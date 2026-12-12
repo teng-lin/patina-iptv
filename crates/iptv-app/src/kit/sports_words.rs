@@ -1,8 +1,10 @@
 //! Score-safe wording shared by Sports, Search and notifications.
 
 use iptv_core::sports::leagues;
-use iptv_core::sports::{Event, EventStatus, LeagueKey, WatchStatus};
-use iptv_presentation::sports::{Scores, event_title, looks_scored};
+use iptv_core::sports::{
+    Event, EventStatus, LeagueKey, Matchup, WatchStatus, profile::MatchupOrder,
+};
+use iptv_presentation::sports::{Scores, event_title, looks_scored, matchup_title};
 
 use crate::kit::i18n::{tr, trf};
 
@@ -31,12 +33,132 @@ pub(crate) fn reminder_set_for(time: i64) -> String {
     trf("Reminder set for {time}", &[("time", time.as_str().into())])
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StartWording {
+    Kickoff,
+    TipOff,
+    Generic,
+}
+
+impl StartWording {
+    pub(crate) fn for_league(league: &LeagueKey) -> Self {
+        const WORDING: &[(&str, StartWording)] = &[
+            ("nfl", StartWording::Kickoff),
+            ("nba", StartWording::TipOff),
+        ];
+        WORDING
+            .iter()
+            .find_map(|&(key, wording)| (key == league.0).then_some(wording))
+            .unwrap_or(Self::Generic)
+    }
+
+    pub(crate) fn remind_me(self, minutes: u32) -> String {
+        trf(
+            if self == Self::TipOff {
+                "Remind me {count} minutes before tip-off"
+            } else {
+                "Remind me {count} minutes before kickoff"
+            },
+            &[("count", minutes.into())],
+        )
+    }
+
+    pub(crate) fn replay(self) -> &'static str {
+        tr(if self == Self::TipOff {
+            "Watch from tip-off"
+        } else {
+            "Watch from kickoff"
+        })
+    }
+
+    pub(crate) fn watch_notice(self, game: &str, channel: &str) -> String {
+        trf(
+            match self {
+                Self::Kickoff => "Kickoff — {game} has started on {channel}",
+                Self::TipOff => "Tip-off — {game} has started on {channel}",
+                Self::Generic => "{game} has started on {channel}",
+            },
+            &[("game", game.into()), ("channel", channel.into())],
+        )
+    }
+
+    pub(crate) fn reminder_time(self, time: String) -> String {
+        if self == Self::TipOff {
+            trf("Tip-off · {time}", &[("time", time.as_str().into())])
+        } else {
+            time
+        }
+    }
+}
+
+pub(crate) fn strip_matchup(matchup: Matchup<'_>) -> String {
+    let (Some(order), [first, second]) = (matchup.venue_order(), matchup.teams()) else {
+        return matchup_title(matchup);
+    };
+    let [away, home] = order.away_home(first.name.as_str(), second.name.as_str());
+    if away.is_empty() || home.is_empty() {
+        return matchup_title(matchup);
+    }
+    trf(
+        match order {
+            MatchupOrder::AwayFirst => "{away} at {home}",
+            MatchupOrder::HomeFirst => "{home} versus {away}",
+        },
+        &[("away", away.into()), ("home", home.into())],
+    )
+}
+
 pub(crate) fn sport_title(event: &Event) -> String {
     let title = event_title(event);
     if title.is_empty() {
         tr("Sports airing").to_owned()
     } else {
         title
+    }
+}
+
+/// A provider label is free text. Only use it if it is safe before a score reveal.
+pub(crate) fn fixture_title(event: &Event, label: Option<&str>) -> String {
+    label
+        .filter(|label| !looks_scored(label))
+        .map_or_else(|| sport_title(event), str::to_owned)
+}
+
+/// Team names and observed order for speech, without any score data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SpokenMatchup {
+    names: [String; 2],
+    order: Option<MatchupOrder>,
+}
+
+impl SpokenMatchup {
+    pub(crate) fn new(matchup: Matchup<'_>) -> Option<Self> {
+        let pair = matchup.pair()?;
+        if pair.iter().any(|side| side.team.name.is_empty()) {
+            return None;
+        }
+        Some(Self {
+            names: pair.map(|side| side.team.name.clone()),
+            order: matchup.venue_order(),
+        })
+    }
+
+    pub(crate) fn label(&self) -> String {
+        let [first, second] = self.names.each_ref();
+        match self.order {
+            Some(MatchupOrder::AwayFirst) => trf(
+                "{away} versus {home}",
+                &[("away", first.into()), ("home", second.into())],
+            ),
+            Some(MatchupOrder::HomeFirst) => trf(
+                "{home} versus {away}",
+                &[("home", first.into()), ("away", second.into())],
+            ),
+            None => trf(
+                "{first} versus {second}",
+                &[("first", first.into()), ("second", second.into())],
+            ),
+        }
     }
 }
 
@@ -105,5 +227,179 @@ pub(crate) fn group_label(group: &iptv_presentation::sports::GroupKey) -> String
         GroupKey::Following => tr("Favorites").to_owned(),
         GroupKey::League(league) => league_name(league).to_owned(),
         GroupKey::Edition(edition) => edition.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iptv_core::sports::{EventKey, Team, TeamKey, VenueRole};
+
+    use super::*;
+    use crate::kit::i18n::in_language;
+
+    #[test]
+    fn game_start_copy_uses_league_wording_in_english_and_french() {
+        for (language, league, reminder, replay, notice) in [
+            (
+                "en",
+                "nba",
+                "Remind me 10 minutes before tip-off",
+                "Watch from tip-off",
+                "Tip-off — Bayview – Red Valley has started on Local B",
+            ),
+            (
+                "en",
+                "nfl",
+                "Remind me 10 minutes before kickoff",
+                "Watch from kickoff",
+                "Kickoff — Bayview – Red Valley has started on Local B",
+            ),
+            (
+                "fr",
+                "nba",
+                "Me rappeler 10 minutes avant l’entre-deux initial",
+                "Regarder depuis l’entre-deux initial",
+                "Entre-deux initial – Bayview – Red Valley a commencé sur Local B",
+            ),
+            (
+                "fr",
+                "nfl",
+                "Me rappeler 10 minutes avant le début",
+                "Regarder depuis le coup d’envoi",
+                "Coup d’envoi – Bayview – Red Valley a commencé sur Local B",
+            ),
+            (
+                "en",
+                "ncaaf",
+                "Remind me 10 minutes before kickoff",
+                "Watch from kickoff",
+                "Bayview – Red Valley has started on Local B",
+            ),
+        ] {
+            in_language(language, || {
+                let wording = StartWording::for_league(&LeagueKey(league.into()));
+                assert_eq!(wording.remind_me(10), reminder);
+                assert_eq!(wording.replay(), replay);
+                assert_eq!(
+                    wording.watch_notice("Bayview – Red Valley", "Local B"),
+                    notice
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn an_nba_advance_reminder_labels_a_start_after_midnight() {
+        let time = "Sat 12 · 12:05 AM";
+        let notice = in_language("en", || {
+            StartWording::for_league(&LeagueKey("nba".into())).reminder_time(time.into())
+        });
+        assert_eq!(notice, "Tip-off · Sat 12 · 12:05 AM");
+    }
+
+    #[test]
+    fn strip_matchup_follows_the_leagues_display_order() {
+        let mut event = Event {
+            key: EventKey("generated-matchup".into()),
+            league: LeagueKey("nba".into()),
+            participants: [
+                ("bayview", "Bayview Bulls", "BB"),
+                ("red-valley", "Red Valley", "RV"),
+            ]
+            .into_iter()
+            .map(|(key, name, initials)| Team {
+                key: TeamKey(key.into()),
+                name: name.into(),
+                initials: initials.into(),
+            })
+            .collect(),
+            interval: None,
+            status: EventStatus::Live,
+            scores: Some([17, 24]),
+        };
+        let away_first = [VenueRole::Away, VenueRole::Home];
+        let localized = ["en", "ja", "ko"]
+            .map(|language| in_language(language, || strip_matchup(event.matchup(&away_first))));
+        assert_eq!(
+            localized,
+            [
+                "Bayview Bulls at Red Valley",
+                "Bayview Bulls ＠ Red Valley",
+                "Bayview Bulls @ Red Valley",
+            ]
+        );
+        in_language("en", || {
+            assert_eq!(
+                strip_matchup(event.matchup(&[])),
+                "Bayview Bulls – Red Valley"
+            );
+            assert_eq!(
+                strip_matchup(event.matchup(&[VenueRole::Neutral; 2])),
+                "Bayview Bulls – Red Valley"
+            );
+            event.league = LeagueKey("premier-league".into());
+            event.participants.reverse();
+            assert_eq!(
+                strip_matchup(event.matchup(&[VenueRole::Home, VenueRole::Away])),
+                "Red Valley versus Bayview Bulls"
+            );
+        });
+    }
+
+    #[test]
+    fn speech_keeps_team_names_intact_in_venue_and_neutral_order() {
+        let mut game = Event {
+            key: EventKey("generated-match".into()),
+            league: LeagueKey("premier-league".into()),
+            participants: [
+                ("thornwick", "Thornwick – East"),
+                ("calderby", "Calderby Rovers"),
+            ]
+            .map(|(key, name)| Team {
+                key: TeamKey(key.into()),
+                name: name.into(),
+                initials: String::new(),
+            })
+            .to_vec(),
+            interval: None,
+            status: EventStatus::Final,
+            scores: Some([3, 0]),
+        };
+        let remembered =
+            SpokenMatchup::new(game.matchup(&[VenueRole::Home, VenueRole::Away])).unwrap();
+        crate::kit::i18n::in_language("es", || {
+            assert_eq!(
+                remembered.label(),
+                "Thornwick – East contra Calderby Rovers"
+            );
+        });
+        crate::kit::i18n::in_language("en", || {
+            assert_eq!(
+                remembered.label(),
+                "Thornwick – East versus Calderby Rovers"
+            );
+            let home_first = game.matchup(&[VenueRole::Home, VenueRole::Away]);
+            let [home, away] = home_first.pair().unwrap();
+            assert_eq!(home.role, VenueRole::Home);
+            assert_eq!(away.role, VenueRole::Away);
+            assert_eq!(
+                SpokenMatchup::new(home_first).unwrap().label(),
+                "Thornwick – East versus Calderby Rovers"
+            );
+            let neutral = game.matchup(&[VenueRole::Neutral; 2]);
+            assert_eq!(neutral.venue_order(), None);
+            assert_eq!(
+                SpokenMatchup::new(neutral).unwrap().label(),
+                "Thornwick – East versus Calderby Rovers"
+            );
+
+            game.league = LeagueKey("nfl".into());
+            game.participants.reverse();
+            let away_first = game.matchup(&[VenueRole::Away, VenueRole::Home]);
+            assert_eq!(
+                SpokenMatchup::new(away_first).unwrap().label(),
+                "Calderby Rovers versus Thornwick – East"
+            );
+        });
     }
 }

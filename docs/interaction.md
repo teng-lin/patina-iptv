@@ -354,6 +354,10 @@ use the guide's context menu.
   without a game this week shows **Bye week** in an outlined cell, with
   **Next game …** when known. The fan's own team on a bye keeps its row in
   Today and Favorites.
+  In Today, a followed NBA team gets **No game tonight** when the complete
+  local day's schedule shows no game for it. The row appends
+  **Next: Sat 7:05 PM vs Lake City** when a next game is known within the
+  look-ahead. Its panel focuses that game's reminder when available.
   Other leagues use **No games scheduled in this window** where their row
   policy and complete coverage permit an empty row. The compact agenda also
   shows these rows. OK or a press opens the same panel. It can show the next game
@@ -655,13 +659,15 @@ The answers live in the runtime (`Runtime::confirm_sports_channel`,
 game panel reads and sets them through `root::sports_watch::{confirm,
 unconfirm, is_confirmed}`.
 
-When a reminded game has started on a verified channel, an action toast says
-"<game> has started on <channel>" with **Watch** for touch and pointer. It never
-takes focus; on a remote the game is one press away in Live games. Watch plays
-it through the game's path, full screen. Before kickoff, the reminder is a
-system notification. Once saved, the game panel and notice report the reminder
-time when system notifications are allowed. With notifications off, the panel
-keeps the saved reminder and offers **Enable notifications**. That action
+When a reminded game has started on a verified channel, an action toast names
+the game and channel and offers **Watch** for touch and pointer. The NFL toast
+says **Kickoff**, and the NBA toast, reminder and game panel use **Tip-off**.
+The toast leaves focus where it was; on a remote the game is one press away
+in Live games. Watch plays it through the game's path, full screen. The advance
+reminder is a system notification. Once saved, the game panel and notice
+report the reminder time when system notifications are allowed. With
+notifications off, the panel keeps the saved reminder and offers **Enable
+notifications**. That action
 requests permission or opens notification settings if the Android prompt is
 unavailable. The panel refreshes the permission when Patina resumes. Patina
 checks again at kickoff while it is open and in the foreground. Reopening
@@ -682,8 +688,10 @@ shows (#770); the play bar's **Live games** opens it on any device while a game
 plays. From left to right it holds **TV guide**, the live channels
 watched before, and **Clear**. While any game is live (Sports), a live games
 section comes first: **Sports hub**, then the live games a channel of the
-viewer's lists shows, the viewer's teams first, each with its teams' codes,
-its channel and **Playing**, **Your team**, **Not verified** (the channel
+viewer's lists shows, the viewer's teams first. The focused card spells out
+the matchup in the league's display order on one line, with an ellipsis for
+long names. Other cards show the teams' codes. Each shows its channel and
+**Playing**, **Your team**, **Not verified** (the channel
 reads "Local C?") or **Live**. A line above counts the live games no channel
 of the viewer's lists shows, including when all live games are elsewhere.
 The tile marked **Playing** names the channel actually playing. Scores never

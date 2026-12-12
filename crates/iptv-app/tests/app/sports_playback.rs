@@ -35,6 +35,9 @@ fn launch(home: Home, server: &Server, archive: bool) -> Fixture {
     )
 }
 
+const CURRENT_GUIDE_PROGRAMME: &str =
+    "id:guide-row >> text:/Generated live|Northport vs Lake City/";
+
 fn launch_with_guide(
     home: Home,
     server: &Server,
@@ -42,7 +45,10 @@ fn launch_with_guide(
     xml: String,
     configure: impl FnOnce(&mut nsh_engine::EngineConfig),
 ) -> Fixture {
-    launch_inner(home, server, archive, xml, false, |_, _| {}, configure)
+    wait_for_guide(
+        launch_inner(home, server, archive, xml, false, |_, _| {}, configure),
+        CURRENT_GUIDE_PROGRAMME,
+    )
 }
 
 /// [`launch_with_guide`], with `prepare` given the database and the
@@ -55,7 +61,30 @@ pub(super) fn launch_prepared(
     prepare: impl FnOnce(&std::path::Path, iptv_store_sqlite::SourceId),
     configure: impl FnOnce(&mut nsh_engine::EngineConfig),
 ) -> Fixture {
-    launch_inner(home, server, archive, xml, false, prepare, configure)
+    launch_prepared_waiting_for(
+        home,
+        server,
+        archive,
+        xml,
+        prepare,
+        configure,
+        CURRENT_GUIDE_PROGRAMME,
+    )
+}
+
+pub(super) fn launch_prepared_waiting_for(
+    home: Home,
+    server: &Server,
+    archive: bool,
+    xml: String,
+    prepare: impl FnOnce(&std::path::Path, iptv_store_sqlite::SourceId),
+    configure: impl FnOnce(&mut nsh_engine::EngineConfig),
+    guide_programme: &str,
+) -> Fixture {
+    wait_for_guide(
+        launch_inner(home, server, archive, xml, false, prepare, configure),
+        guide_programme,
+    )
 }
 
 /// [`launch_with_guide`], with Local B (the live game's channel) behind
@@ -68,7 +97,10 @@ fn launch_locked(
     locked: bool,
     configure: impl FnOnce(&mut nsh_engine::EngineConfig),
 ) -> Fixture {
-    launch_inner(home, server, archive, xml, locked, |_, _| {}, configure)
+    wait_for_guide(
+        launch_inner(home, server, archive, xml, locked, |_, _| {}, configure),
+        CURRENT_GUIDE_PROGRAMME,
+    )
 }
 
 fn launch_inner(
@@ -106,7 +138,7 @@ fn launch_inner(
     ] {
         settings.set(key, value).unwrap();
     }
-    let mut fixture = launch_playlist(
+    launch_playlist(
         home,
         settings,
         true,
@@ -147,13 +179,11 @@ fn launch_inner(
             configure(config);
         },
         |_| {},
-    );
-    // The guide has published. Some scenarios rename one of these listings.
-    step(
-        fixture
-            .app
-            .wait_for_within("text:/Northport vs (Lake City|Summit)/", WAIT),
-    );
+    )
+}
+
+fn wait_for_guide(mut fixture: Fixture, guide_programme: &str) -> Fixture {
+    step(fixture.app.wait_for_within(guide_programme, WAIT));
     fixture
 }
 
@@ -169,6 +199,74 @@ pub(super) fn wait_open(app: &mut Headless, before: u64) {
         }),
     );
     crate::cov_data_player::send(app, "state", json!({ "state": "ready" }));
+}
+
+#[test]
+fn a_sports_replay_keeps_channel_scores_out_of_playback_labels() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_SPORTS_HUB", "1")],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let playlist = home.path().join("synthetic.m3u");
+    let guide = iptv_app::generated_sports_guide(crate::support::now());
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        true,
+        guide,
+        |path, source| {
+            let channels =
+                iptv_providers::m3u::parse_m3u(&std::fs::read_to_string(playlist).unwrap());
+            open_database(path)
+                .unwrap()
+                .rename_channel(source, &channels.channels.items[1].id, Some("Local B 2:1"))
+                .unwrap();
+        },
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    let before = iptv_app::player_opens(0);
+    step(app.press_key("enter"));
+    let start = "id:sports-start-over >> role:button[Start from beginning]";
+    step(app.wait_for(start));
+    step(app.press(start));
+    step(app.run_for(DELAY));
+    wait_open(app, before);
+    step(app.press("id:sports-preview"));
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+
+    step(app.press_key("i"));
+    step(app.wait_for("id:player-card >> text:/Channel [0-9]+/"));
+    assert!(
+        !app.screen()
+            .matches("id:player-card >> text:/Local B 2:1/")
+            .unwrap()
+    );
+    let before_seek = iptv_app::player_opens(0);
+    step(app.press_key("right"));
+    step(app.wait_for("id:player-time-line >> text:/^⇢/"));
+    step(app.press_key("enter"));
+    wait_open(app, before_seek);
+    assert!(
+        !app.screen()
+            .matches("id:player-card >> text:/Local B 2:1/")
+            .unwrap()
+    );
+    step(app.back());
+    step(app.wait_for_gone("id:player-card", WAIT));
+    step(app.press_key("enter"));
+    step(app.wait_for("id:play-bar-layer >> text:/Channel [0-9]+/"));
+    assert!(
+        !app.screen()
+            .matches("id:play-bar-layer >> text:/Local B 2:1/")
+            .unwrap()
+    );
 }
 
 #[test]
@@ -713,7 +811,7 @@ fn a_saved_reminder_reports_permission_and_rechecks_after_settings() {
     step(app.press("id:sports-agenda-events >> role:button[Northport – Summit]"));
     wait_text(app, "menu-title", OTHER_GAME);
 
-    let add = "id:menu-panel >> role:menuitem[Remind me 10 minutes before kickoff]";
+    let add = "id:menu-panel >> role:menuitem[Remind me 10 minutes before tip-off]";
     let enable = "id:menu-panel >> role:menuitem[Enable notifications]";
     let cancel = "id:menu-panel >> role:menuitem[Cancel reminder]";
     let scheduled = "id:menu-panel >> text:/^Reminder set for /";
@@ -787,15 +885,15 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
     let now = crate::support::now().div_euclid(60) * 60;
     // Kickoff is still in the future, with a ten-minute alarm already due.
     // No clock advances or external notifications are needed.
-    let title = "Northport vs Summit";
+    let reminder_game = "Red Valley – Summit";
     let xml = iptv_app::generated_sports_guide(now).replace(
         &format!(
-            "start=\"{}\" stop=\"{}\"><title>{title}",
+            "start=\"{}\" stop=\"{}\"><title>Northport vs Summit",
             iptv_epg::format_xmltv_time(now + 3_600),
             iptv_epg::format_xmltv_time(now + 9_000)
         ),
         &format!(
-            "start=\"{}\" stop=\"{}\"><title>{title}",
+            "start=\"{}\" stop=\"{}\"><title>Red Valley vs Summit",
             iptv_epg::format_xmltv_time(now + 420),
             iptv_epg::format_xmltv_time(now + 5_820)
         ),
@@ -821,10 +919,10 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
     assert!(!app.screen().matches("id:guide-sports-entry").unwrap());
     open_rail_item(app, "Sports hub");
     step(app.press("id:sports-agenda-groups >> role:tab[NBA]"));
-    let game = "id:sports-agenda-events >> role:button[Northport – Summit]";
+    let game = "id:sports-agenda-events >> role:button[Red Valley – Summit]";
     step(app.press(game));
-    wait_text(app, "menu-title", OTHER_GAME);
-    let add = "id:menu-panel >> role:menuitem[Remind me 10 minutes before kickoff]";
+    wait_text(app, "menu-title", reminder_game);
+    let add = "id:menu-panel >> role:menuitem[Remind me 10 minutes before tip-off]";
     let cancel = "id:menu-panel >> role:menuitem[Cancel reminder]";
     step(app.press(add));
     step(app.wait_for(cancel));
@@ -835,14 +933,16 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
         |items| {
             items.iter().any(|item| matches!(
             item,
-            NotificationCommand::Show { notification, .. } if notification.title == OTHER_GAME
+            NotificationCommand::Show { notification, .. } if notification.title == reminder_game
         ))
         },
     );
     let (request, notice) = shown
         .iter()
         .find_map(|item| match item {
-            NotificationCommand::Show { id, notification } if notification.title == OTHER_GAME => {
+            NotificationCommand::Show { id, notification }
+                if notification.title == reminder_game =>
+            {
                 Some((*id, notification))
             }
             _ => None,
@@ -854,6 +954,7 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
         .unwrap();
     assert_eq!(saved.len(), 1);
     assert_eq!(notice.id, format!("patina-sports-{}", saved[0].key.0));
+    assert!(notice.body.starts_with("Tip-off · "));
     assert_eq!(saved[0].lead_seconds, 600);
 
     let opens = iptv_app::player_opens(0);
@@ -888,7 +989,7 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
             PayloadValue::Str(notice.id.clone()),
         )],
     );
-    wait_text(app, "menu-title", OTHER_GAME);
+    wait_text(app, "menu-title", reminder_game);
     assert_eq!(
         iptv_app::player_opens(0),
         opens,
@@ -1015,7 +1116,7 @@ fn relaunch_at_kickoff(home: Home, server: &Server) -> Fixture {
     step(app.press("id:sports-agenda-groups >> role:tab[NBA]"));
     step(app.press("id:sports-agenda-events >> role:button[Northport – Summit]"));
     wait_text(&mut app, "menu-title", OTHER_GAME);
-    step(app.press("id:menu-panel >> role:menuitem[Remind me 10 minutes before kickoff]"));
+    step(app.press("id:menu-panel >> role:menuitem[Remind me 10 minutes before tip-off]"));
     step(app.wait_for("id:menu-panel >> role:menuitem[Cancel reminder]"));
     drop(app);
 
@@ -1053,7 +1154,7 @@ fn relaunch_at_kickoff(home: Home, server: &Server) -> Fixture {
     );
     step(app.fast_forward(Duration::from_secs(61)));
     step(app.wait_for(&format!(
-        "id:app-notice >> text:{OTHER_GAME} has started on Local C"
+        "id:app-notice >> text:Tip-off — {OTHER_GAME} has started on Local C"
     )));
     Fixture {
         app,

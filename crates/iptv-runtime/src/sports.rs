@@ -22,8 +22,10 @@ use crate::{Error, Runtime};
 use fixture_links::broadcasters;
 use iptv_core::guide::{Schedule, unix_of};
 use iptv_core::sports::leagues::{HubScope, league, matchup_for};
+use iptv_core::sports::profile::KickoffTiming;
 use iptv_core::sports::{
-    Event, EventKey, Interval, LeagueKey, TeamKey, WatchOption, WatchStatus, identity::EventLinks,
+    Event, EventKey, Interval, LeagueKey, TeamKey, VenueRole, WatchOption, WatchStatus,
+    identity::EventLinks,
 };
 use iptv_library::SourceId;
 use iptv_search::ChannelId;
@@ -95,7 +97,7 @@ impl From<Vec<SportsPreference>> for SportsFollows {
                     }
                 }
                 SportsPreference::Team(key) => {
-                    let team = TeamKey(key);
+                    let team = TeamKey(key).into_canonical();
                     if team_enabled(&team) {
                         follows.teams.insert(team);
                     }
@@ -143,9 +145,12 @@ pub struct SportsSnapshot {
     window: Option<Interval>,
     guide_read_error: Option<InspectionError>,
     fixture_events: BTreeSet<EventKey>,
+    suppressed_fixtures: Vec<Event>,
     complete_fixture_windows: BTreeMap<LeagueKey, Interval>,
     fixture_event_labels: HashMap<EventKey, String>,
+    venue_roles: HashMap<EventKey, [VenueRole; 2]>,
     fixture_approvals: Vec<iptv_library::inspection::SportsFixtureApproval>,
+    reminder_projections: Vec<(EventKey, EventKey)>,
     team_logos: HashMap<TeamKey, Vec<fixtures::TeamLogo>>,
 }
 
@@ -155,6 +160,12 @@ impl SportsSnapshot {
         &self.fixture_events
     }
 
+    /// Fixture observations hidden by a schedule conflict. Their participants
+    /// still have a scheduled game for purposes of absence certification.
+    pub fn suppressed_fixtures(&self) -> &[Event] {
+        &self.suppressed_fixtures
+    }
+
     /// Exact intervals with complete, current fixture coverage, by league.
     pub fn complete_fixture_windows(&self) -> &BTreeMap<LeagueKey, Interval> {
         &self.complete_fixture_windows
@@ -162,8 +173,16 @@ impl SportsSnapshot {
 
     /// A provider's bounded display title for a non-team event.
     pub fn fixture_event_label(&self, event: &EventKey) -> Option<&str> {
-        let key = self.links.canonical(event).unwrap_or(event);
+        let key = self.links.projected(event).unwrap_or(event);
         self.fixture_event_labels.get(key).map(String::as_str)
+    }
+
+    /// Venue roles aligned with the event's displayed teams, when recorded.
+    pub fn venue_roles(&self, event: &EventKey) -> &[VenueRole] {
+        let key = self.links.canonical(event).unwrap_or(event);
+        self.venue_roles
+            .get(key)
+            .map_or(&[], |roles| roles.as_slice())
     }
 
     /// Whether the local guide read failed while independent fixtures remained available.
@@ -225,12 +244,14 @@ struct FixtureProof {
     teams: [TeamKey; 2],
     names: retrieval::NameEvidence,
     direct: bool,
+    guide_event: Option<EventKey>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LocalProof {
     dismissal: SportsDismissal,
     prior_dismissal: Option<SportsDismissal>,
+    prior_matchup: Option<EventKey>,
     title: String,
     sub_title: Option<String>,
     category: String,
@@ -332,6 +353,11 @@ impl SportsAdmission {
     }
 }
 
+// Fixture evidence and reporting use the same league policy.
+fn league_timing(key: &str) -> KickoffTiming {
+    matchup_for(key).timing
+}
+
 fn observe_fixtures(cache: &fixtures::Cache, window: Interval, now: i64) -> fixtures::Observations {
     let mut fresh = BTreeSet::new();
     let mut retained_artwork = BTreeSet::new();
@@ -368,10 +394,11 @@ fn fixture_current(proof: &LocalProof, retrieval: &retrieval::Retrieval<'_>) -> 
             record.event.league == proof.event.league
                 && fixture_links::automatic::same_pair(&proof.event, record)
                 && record.event.interval.is_some_and(|kickoff| {
-                    matchup_for(&record.event.league.0)
-                        .timing
-                        .aligns(kickoff.start(), proof.airing.start())
-                        && kickoff.overlaps(proof.airing)
+                    retrieval.timing(&record.event.league.0).aligns_airing(
+                        kickoff.start(),
+                        proof.airing.start(),
+                        Some(proof.airing),
+                    ) && kickoff.overlaps(proof.airing)
                 })
         }
         (Some(fixture), retrieval::Match::Unique(record, names)) => {
@@ -379,12 +406,11 @@ fn fixture_current(proof: &LocalProof, retrieval: &retrieval::Retrieval<'_>) -> 
                 && record.identity == fixture.identity
                 && record.event.key == fixture.event
                 && record.event.interval == Some(fixture.kickoff)
-                && record
-                    .event
-                    .participants
-                    .iter()
-                    .map(|team| &team.key)
-                    .eq(fixture.teams.iter())
+                && record.matchup().pair().is_some_and(|[first, second]| {
+                    let saved = fixture.teams.each_ref();
+                    let current = [&first.team.key, &second.team.key];
+                    current == saved || [current[1], current[0]] == saved
+                })
         }
         _ => false,
     }
@@ -394,17 +420,31 @@ fn recheck_fixture(cache: &fixtures::Cache, proof: &LocalProof, now: i64) -> boo
     let mut nearby = Vec::new();
     for window in cache.windows(proof.window) {
         cache.visit_fresh(&window, now, |record| {
-            if record.event.interval.is_some_and(|interval| {
-                interval.start().abs_diff(proof.airing.start()) <= 90 * 60
-                    || proof.fixture.is_none()
-                        && record.event.league == proof.event.league
-                        && fixture_links::automatic::same_pair(&proof.event, record)
-            }) {
+            if fixture_recheck_candidate(record, proof) {
                 nearby.push(record.clone());
             }
         });
     }
     fixture_current(proof, &retrieval::Retrieval::new(&nearby))
+}
+
+fn fixture_recheck_candidate(record: &fixtures::FixtureRecord, proof: &LocalProof) -> bool {
+    record.event.interval.is_some_and(|interval| {
+        // Descriptions can name several matches across the available slate.
+        // Keep those competitors on refresh even when kickoff is too far to tune.
+        record.event.league == proof.event.league
+            && (proof
+                .fixture
+                .as_ref()
+                .is_some_and(|fixture| fixture.names == retrieval::NameEvidence::ScopedDescription)
+                || proof.fixture.is_none()
+                    && fixture_links::automatic::same_pair(&proof.event, record))
+            || retrieval::near_start(
+                league_timing(&record.event.league.0),
+                interval.start(),
+                proof.airing.start(),
+            )
+    })
 }
 
 fn source_query() -> Query {
@@ -484,9 +524,7 @@ impl Runtime {
                     &source_query(),
                     window,
                     now,
-                    |title, subtitle, category, start| {
-                        retrieval.needs_description(title, subtitle, category, start)
-                    },
+                    |listing| retrieval.wants_description(listing),
                     |title, subtitle, category, description, start| {
                         retrieval.retains_listing(title, subtitle, category, description, start)
                     },
@@ -501,6 +539,7 @@ impl Runtime {
                 if include_fixtures {
                     snapshot.fixture_approvals = store.sports_fixture_approvals()?;
                 }
+                snapshot.reminder_projections = store.sports_reminder_projections()?;
                 Ok(Ok((snapshot, hints)))
             },
             |(snapshot, hints)| {
@@ -808,7 +847,7 @@ impl Runtime {
             let description_at = proof
                 .fixture
                 .as_ref()
-                .filter(|fixture| fixture.names == retrieval::NameEvidence::Description)
+                .filter(|fixture| fixture.names.uses_description())
                 .map(|_| window.from);
             let read = recheck_sports_airing(
                 self,
@@ -817,7 +856,10 @@ impl Runtime {
                 window,
                 now,
                 description_at,
-                move |evidence, dismissed| local::recheck(evidence, &proof, now, dismissed),
+                move |evidence, dismissed| {
+                    let timing = league_timing(&proof.event.league.0);
+                    local::recheck(evidence, &proof, now, dismissed, timing)
+                },
             );
             (read, fences)
         });

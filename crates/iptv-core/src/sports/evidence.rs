@@ -113,12 +113,17 @@ pub fn kickoff_aligned(kickoff: i64, listing_start: i64) -> bool {
 /// Supply a current fixture with independently established, unique participant identity.
 /// The option retains the original guide interval for playback and archive checks.
 pub fn classify_fixture_airing(event: &Event, evidence: &Evidence, now: i64) -> WatchStatus {
-    classify_aligned(
-        event,
-        evidence,
-        now,
-        Some(matchup_for(&event.league.0).timing),
-    )
+    classify_fixture_airing_with_timing(event, evidence, now, matchup_for(&event.league.0).timing)
+}
+
+/// Classifies schedule-backed evidence with the supplied league's timing profile.
+pub fn classify_fixture_airing_with_timing(
+    event: &Event,
+    evidence: &Evidence,
+    now: i64,
+    timing: KickoffTiming,
+) -> WatchStatus {
+    classify_aligned(event, evidence, now, Some(timing))
 }
 
 fn classify_aligned(
@@ -159,7 +164,11 @@ fn classify_aligned(
     };
     let aligned = event.interval.is_some_and(|scheduled| {
         let starts = timing.map_or(scheduled.start() == option.airing.start(), |timing| {
-            timing.aligns(scheduled.start(), option.airing.start())
+            timing.aligns_airing(
+                scheduled.start(),
+                option.airing.start(),
+                Some(option.airing),
+            )
         });
         starts && scheduled.overlaps(option.airing)
     });

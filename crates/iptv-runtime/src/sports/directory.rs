@@ -26,11 +26,14 @@ mod synthetic {
 
     macro_rules! team {
         ($key:literal, $name:literal, $initials:literal) => {
+            team!($key, $name, $initials, "")
+        };
+        ($key:literal, $name:literal, $initials:literal, $aliases:literal) => {
             TeamEntry {
                 key: $key,
                 name: $name,
                 initials: $initials,
-                aliases: "",
+                aliases: $aliases,
                 group: None,
                 subgroup: None,
                 first_season: None,
@@ -79,6 +82,62 @@ mod synthetic {
             aliases: "mossgate",
             ..team!("990002", "Mossgate City", "MGC")
         },
+        team!("991001", "Thornwick United", "THU"),
+        team!("991005", "Calderby Rovers", "CAL"),
+        team!("991003", "West Halden United", "WHU"),
+    ];
+
+    const SYNTHETIC_NCAAF_TEAMS: &[TeamEntry] = &[
+        team!(
+            "990001",
+            "Briarport (Coast) Glimmers",
+            "BCG",
+            "briarport coast"
+        ),
+        team!(
+            "990002",
+            "Briarport (Vale) Thrumwings",
+            "BVT",
+            "briarport vale"
+        ),
+        team!(
+            "990003",
+            "Quillgate State Rimebirds",
+            "QSR",
+            "quillgate state|quillgate st"
+        ),
+        team!("990004", "Quillgate Sunweavers", "QSU"),
+        team!(
+            "990005",
+            "Driftmere A&M Gales",
+            "DMA",
+            "driftmere a and m|driftmere am"
+        ),
+        team!(
+            "990006",
+            "Fablewick A&M Lanterns",
+            "FWA",
+            "fablewick a and m|fablewick am"
+        ),
+        team!(
+            "990007",
+            "Thistlewick Glimmers",
+            "TWG",
+            "thistlewick|thistlewick university"
+        ),
+        team!(
+            "990008",
+            "Rimebrook Thrumwings",
+            "RBT",
+            "rimebrook|rimebrook university"
+        ),
+        team!("990010", "Emberwick Blazes", "EWB", "emberwick"),
+        team!(
+            "990011",
+            "Emberwick State Gliders",
+            "ESG",
+            "emberwick state|emberwick st"
+        ),
     ];
 
     pub(super) fn teams(league: &League) -> &'static [TeamEntry] {
@@ -86,6 +145,7 @@ mod synthetic {
             "nba" => SYNTHETIC_NBA_TEAMS,
             "nfl" => SYNTHETIC_NFL_TEAMS,
             "mlb" => SYNTHETIC_MLB_TEAMS,
+            "ncaaf" => SYNTHETIC_NCAAF_TEAMS,
             "premier-league" => SYNTHETIC_PREMIER_LEAGUE_TEAMS,
             _ => &[],
         }
@@ -257,6 +317,17 @@ pub fn roster_team_key(league: &LeagueKey, participant: &Team) -> Option<TeamKey
     Some(team_value(scope, participant_entry(scope.key, participant)?).key)
 }
 
+pub(super) fn matchup_teams(event: &iptv_core::sports::Event) -> Vec<TeamKey> {
+    let mut teams: Vec<_> = event
+        .participants
+        .iter()
+        .map(|team| roster_team_key(&event.league, team).unwrap_or_else(|| team.key.clone()))
+        .collect();
+    teams.sort_unstable();
+    teams.dedup();
+    teams
+}
+
 pub(super) fn provider_roster_id<'a>(league: &str, key: &'a TeamKey) -> Option<&'a str> {
     let namespace = self::league(league)?.roster?.namespace;
     if matches!(namespace, TeamKeyNamespace::ProviderId { .. }) {
@@ -351,7 +422,9 @@ pub(super) fn channel_listing(name: &str) -> Option<Listing> {
     }
     let mut matches = LEAGUES
         .iter()
-        .filter(|league| league.supports_exact_team_identity())
+        .filter(|league| {
+            league.supports_exact_team_identity() && !league.matchup.scoped_roster_aliases
+        })
         .filter_map(|league| known_pair(folded.as_str(), league.key));
     let listing = matches.next()?;
     matches.next().is_none().then_some(listing)
@@ -379,6 +452,7 @@ pub(super) fn alias_words(league_key: &LeagueKey, participants: &[Team]) -> Vec<
 pub(super) struct Listing {
     pub league: LeagueKey,
     pub teams: Vec<Team>,
+    pub has_venue_order: bool,
     pub kind: AiringKind,
 }
 
@@ -542,6 +616,35 @@ fn league_and_body<'a>(title: &'a str, category: &str) -> Option<(&'static str, 
         })
 }
 
+pub(super) fn excludes_competition(
+    key: &str,
+    title: &str,
+    category: &str,
+    grammar: &GuideGrammar,
+) -> bool {
+    let exclusions = matchup_for(key).competition_exclusions;
+    if exclusions.is_empty() {
+        return false;
+    }
+    let title = strip_title_markers(title, grammar);
+    let title = strip_leading_word(title, grammar.new).unwrap_or(title);
+    let body = title_league(title)
+        .map(|(_, body)| body)
+        .or_else(|| {
+            std::iter::once("football")
+                .chain(grammar.generic_sports_categories.iter().copied())
+                .chain(grammar.sport_categories.iter().map(|&(label, _)| label))
+                .find_map(|prefix| title.strip_prefix(prefix)?.strip_prefix(' '))
+        })
+        .map(|body| strip_title_markers(body, grammar));
+    exclusions.iter().any(|label| {
+        std::iter::once(title).chain(body).any(|text| {
+            text.strip_prefix(label)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        }) || has_phrase(category, label)
+    })
+}
+
 pub(super) fn is_sports_listing(title: &str, category: &str) -> bool {
     let title = iptv_search::fold(title);
     let title = strip_title_markers(&title, &COMPATIBILITY_GRAMMAR);
@@ -645,34 +748,49 @@ fn parse_folded(
     } else {
         league
     };
+    if excludes_competition(league, title, category, grammar) {
+        return None;
+    }
     let kind = listing_kind(title, category, broadcast, grammar);
     let body = strip_title_markers(body, grammar);
-    let identify_pair = |body: &str| {
+    let identify_teams = |body: &str| {
         grammar.separators.iter().find_map(|separator| {
-            let (left, right) = body.split_once(separator.text)?;
-            let left = team(league, left)?;
-            let right = team(league, right)?;
+            let (left_name, right_name) = body.split_once(separator.text)?;
+            let left = team(league, left_name);
+            let right = team(league, right_name);
             let order = separator.venue_order.unwrap_or(grammar.listing_order);
-            (left.key != right.key).then(|| order.away_home(left, right))
+            match (left, right) {
+                (Some(left), Some(right)) if left.key != right.key => Some((
+                    Vec::from(order.away_home(left, right)),
+                    separator.venue_order.is_some(),
+                )),
+                (Some(known), None) if right_name == grammar.placeholder_title => {
+                    Some((vec![known], false))
+                }
+                (None, Some(known)) if left_name == grammar.placeholder_title => {
+                    Some((vec![known], false))
+                }
+                _ => None,
+            }
         })
     };
     let gender_conflict = genders
         .into_iter()
         .flatten()
         .any(|hint| !hint.allows_league(league));
-    let pair = if gender_conflict {
+    let (teams, has_venue_order) = if gender_conflict {
         None
     } else {
-        identify_pair(body).or_else(|| {
+        identify_teams(body).or_else(|| {
             if broadcast != Broadcast::New {
                 return None;
             }
             strip_leading_word(body, grammar.new)
-                .and_then(identify_pair)
-                .or_else(|| strip_trailing_word(body, grammar.new).and_then(identify_pair))
+                .and_then(identify_teams)
+                .or_else(|| strip_trailing_word(body, grammar.new).and_then(identify_teams))
         })
-    };
-    let teams = pair.map_or_else(Vec::new, Vec::from);
+    }
+    .unwrap_or_default();
     Some(Listing {
         league: LeagueKey(league.to_owned()),
         kind: if teams.len() != 2 && kind == AiringKind::FirstRun {
@@ -681,6 +799,7 @@ fn parse_folded(
             kind
         },
         teams,
+        has_venue_order,
     })
 }
 
@@ -763,6 +882,11 @@ pub(super) fn listing_kind(
     }
 }
 
+pub(super) fn lists_multiple_games(title: &str, subtitle: Option<&str>) -> bool {
+    let multiple = |text: &str| text.contains(['•', '∙', '·']);
+    multiple(title) || subtitle.is_some_and(multiple)
+}
+
 pub(super) fn subtitle_exclusion(raw: &str, grammar: &GuideGrammar) -> Option<AiringKind> {
     let title = fold_matchup(raw, grammar);
     // A tournament name can contain words such as classic.
@@ -777,7 +901,7 @@ pub(super) fn subtitle_exclusion(raw: &str, grammar: &GuideGrammar) -> Option<Ai
     }
 }
 
-fn has_phrase(title: &str, phrase: &str) -> bool {
+pub(super) fn has_phrase(title: &str, phrase: &str) -> bool {
     title.match_indices(phrase).any(|(start, _)| {
         let end = start + phrase.len();
         (start == 0 || title.as_bytes()[start - 1] == b' ')
@@ -895,6 +1019,16 @@ mod tests {
     }
 
     #[test]
+    fn college_channel_aliases_require_explicit_scope() {
+        let unscoped = "Briarport Coast at Quillgate St";
+        assert!(channel_listing(unscoped).is_none());
+        let marked = format!("NCAAF: {unscoped}");
+        let listing = channel_listing(&marked).unwrap();
+        assert_eq!(listing.league.0, "ncaaf");
+        assert_eq!(listing.teams.len(), 2);
+    }
+
+    #[test]
     fn the_nfl_directory_lists_32_teams_in_eight_divisions_of_four() {
         let roster = league("nfl").unwrap().roster.unwrap();
         let mut divisions = BTreeMap::<_, usize>::new();
@@ -920,7 +1054,17 @@ mod tests {
         let nba = LeagueKey("nba".into());
         let listed = listed_teams(&nfl, Schedule::for_league(&nfl.0).empty_rows);
         assert!(listed.iter().all(|team| team.key.0.starts_with("nfl:")));
-        assert!(listed_teams(&nba, Schedule::for_league(&nba.0).empty_rows).is_empty());
+        assert_eq!(
+            Schedule::for_league(&nba.0).empty_rows,
+            EmptyRows::FollowedTeams
+        );
+        let nba_candidates = listed_teams(&nba, EmptyRows::FollowedTeams);
+        assert!(!nba_candidates.is_empty());
+        assert!(
+            nba_candidates
+                .iter()
+                .all(|team| team.key.0.starts_with("nba:"))
+        );
     }
 
     #[test]

@@ -187,7 +187,7 @@ impl Scores {
     pub fn for_event(self, event: &Event) -> Option<[u16; 2]> {
         match self {
             Self::Hidden => None,
-            Self::Visible => event.scores,
+            Self::Visible => event.matchup(&[]).scores(),
         }
     }
 }
@@ -195,8 +195,13 @@ impl Scores {
 /// A score-safe composed title using only normalized participant names.
 /// Empty names yield an empty string so the view can use a localized fallback.
 pub fn event_title(event: &Event) -> String {
-    event
-        .participants
+    matchup_title(event.matchup(&[]))
+}
+
+/// Formats the published team order independently of score visibility.
+pub fn matchup_title(matchup: iptv_core::sports::Matchup<'_>) -> String {
+    matchup
+        .teams()
         .iter()
         .map(|team| team.name.as_str())
         .filter(|name| !name.is_empty())

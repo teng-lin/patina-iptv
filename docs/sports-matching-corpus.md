@@ -54,12 +54,16 @@ Unresolved listings are counted by their in-window starts.
 ## Matchup profiles
 
 The league catalog selects the built-in guide grammar and kickoff timing.
-Every shipped league uses the compatibility grammar and the same timing policy.
-A listing can start within 15 minutes of kickoff in either direction. A listing
-that starts on the preceding half-hour boundary can also be up to 29 minutes
-and 59 seconds early. The projection, recheck and backtest test covers both
-rules against the same generated fixtures. Backtest uses the profile's bounds
-to check whether the schedule and listing windows cover each case.
+Every shipped league uses the compatibility grammar. Under compatibility timing,
+a listing can start within 15 minutes of kickoff in either direction, or up to 29
+minutes and 59 seconds early on the preceding half-hour boundary. Premier League
+keeps the 15-minute late tolerance and can verify a first-run listing up to an
+hour early when both clubs identify one fixture and the published interval
+contains kickoff. For listings more than 15 minutes early, Premier League
+requires that interval even on the half-hour boundary.
+Tests cover projection, recheck and backtest against the same generated fixtures.
+Backtest uses the profile's bounds to check whether the schedule and listing
+windows cover each case.
 
 The compatibility grammar retains away-first local participant order, the
 existing league prefixes, name decorations, and replay, studio and time-shift
@@ -88,13 +92,13 @@ python3 tools/make-sports-collision-corpus.py
 python3 tools/make-sports-collision-corpus.py --check
 ```
 
-The generator uses the team tables referenced by [the Patina league catalog](../crates/iptv-core/src/sports/leagues.rs). It selects cross-league pairs with equal or similar full names, shared places, shared mascots, or matching aliases or initials. Similar full names have a folded character similarity ratio of at least 0.82 using Python's `SequenceMatcher`. Each pair gets fictional display names and two directions. The listing substitutes the other league's team for one side of the sole fresh fixture. The shared name or code remains visible in the title. Exact full-name collisions carry an explicit league hint to distinguish otherwise identical titles.
+The generator keeps the frozen cross-league rows and adds within-FBS cases. It uses the team tables referenced by [the Patina league catalog](../crates/iptv-core/src/sports/leagues.rs). It selects cross-league pairs with equal or similar full names, shared places, shared mascots, or matching aliases or initials. Similar full names have a folded character similarity ratio of at least 0.82 using Python's `SequenceMatcher`. Each pair gets fictional display names and two directions. The listing substitutes the other league's team for one side of the sole fresh fixture. The shared name or code remains visible in the title. Exact full-name collisions carry an explicit league hint to distinguish otherwise identical titles.
 
 The generated cases exercise full-name collisions. The grammar file also covers the effect of supplementing full names with provider-supplied location and mascot aliases. Both use fictional teams, channels, and guide and schedule records.
 
 ## Add a title grammar case
 
-Use `confirmed` for an exact live watch option and `abstain` when the evidence should yield no Confirmed options. The `away` and `home` columns accept `full name|short name|location|mascot|abbreviation`. For a named non-team competition, put the schedule label in `away` and leave `home` empty. For an individual tennis draw, use both columns for the scheduled players. Listings start at 2030-03-17 17:47 UTC plus the row's offset in minutes.
+Use `confirmed` for an exact live watch option and `abstain` when the evidence should yield no Confirmed options. The `away` and `home` columns accept `full name|short name|location|mascot|abbreviation`. Append a sixth field with a synthetic ESPN team ID to exercise provider-scoped identities. For a named non-team competition, put the schedule label in `away` and leave `home` empty. For an individual tennis draw, use both columns for the scheduled players. Listings start at 2030-03-17 17:47 UTC plus the row's offset in minutes.
 
 Use `ordinary` for one fresh fixture. The scenarios in the test can add overlapping candidates, such as `other-gender`, `other-league:<key>`, `reverse-fixture`, `doubleheader` or `other-session:<label>`. Keep the target based on the title and schedule. Enter `-` in `known_failure` unless the case demonstrates an engine gap:
 

@@ -9,7 +9,7 @@ use iptv_core::sports::identity::EventLinks;
 use iptv_core::sports::leagues::{EmptyRows, Schedule};
 use iptv_core::sports::reminders::{Delivery, Reminder, ReminderKey};
 use iptv_core::sports::{
-    BrowsePreferences, Event, EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey,
+    BrowsePreferences, Event, EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey, VenueRole,
     WatchOption, WatchStatus,
 };
 use iptv_nav::Action;
@@ -50,7 +50,9 @@ pub(crate) struct Snapshot {
     pub fixture_status: FixtureCoverage,
     pub reminder_events: std::collections::BTreeSet<EventKey>,
     pub fixture_events: BTreeSet<EventKey>,
+    pub suppressed_fixtures: Vec<Event>,
     pub fixture_labels: BTreeMap<EventKey, String>,
+    pub venue_roles: BTreeMap<EventKey, [VenueRole; 2]>,
     pub follows: SportsFollows,
     /// Known roster teams for leagues that can display empty rows.
     pub directory: BTreeMap<LeagueKey, Vec<Team>>,
@@ -68,7 +70,9 @@ impl Default for Snapshot {
             fixture_status: FixtureCoverage::Unsupported,
             reminder_events: Default::default(),
             fixture_events: BTreeSet::new(),
+            suppressed_fixtures: Vec::new(),
             fixture_labels: BTreeMap::new(),
+            venue_roles: BTreeMap::new(),
             directory: BTreeMap::new(),
             follows: SportsFollows::default(),
         }
@@ -77,7 +81,7 @@ impl Default for Snapshot {
 
 impl Snapshot {
     fn canonical<'a>(&'a self, original: &'a EventKey) -> &'a EventKey {
-        self.links.canonical(original).unwrap_or(original)
+        self.links.projected(original).unwrap_or(original)
     }
 
     fn guide_events(&self) -> impl Iterator<Item = &Event> {
@@ -86,6 +90,10 @@ impl Snapshot {
             // Schedule sources can still supply real events without teams.
             !event.participants.is_empty() || self.fixture_events.contains(&event.key)
         })
+    }
+
+    fn absence_evidence(&self) -> impl Iterator<Item = &Event> {
+        self.guide_events().chain(&self.suppressed_fixtures)
     }
 }
 
@@ -1086,8 +1094,7 @@ impl SportsStore {
             ) => true,
             _ => return Vec::new(),
         };
-        // Today keeps followed teams with no game in the wider displayed schedule.
-        let interval = self.displayed_window(schedule);
+        let interval = self.absence_window(group, league, schedule);
         let snapshot = self.snapshot();
         let preferences = self.organization.get();
         if !covers(snapshot.complete_fixture_windows.get(league), interval)
@@ -1101,7 +1108,7 @@ impl SportsStore {
             return Vec::new();
         };
         let playing: BTreeSet<_> = snapshot
-            .guide_events()
+            .absence_evidence()
             .filter(|event| in_schedule(event, league, interval))
             .flat_map(|event| &event.participants)
             .map(|team| schedule_team_key(league, team))
@@ -1129,20 +1136,35 @@ impl SportsStore {
             .collect()
     }
 
+    fn absence_window(self, group: &GroupKey, league: &LeagueKey, schedule: Schedule) -> Interval {
+        // NBA off nights use the local day in Today. Other groups keep their
+        // browsing range, and the NFL keeps its week even in Today.
+        if league.0 == "nba" && *group == GroupKey::Today {
+            self.today.get()
+        } else {
+            self.displayed_window(schedule)
+        }
+    }
+
     fn absence_is_current(self, absence: &Absence) -> bool {
         let schedule = Schedule::for_league(&absence.league.0);
-        if self.displayed_window(schedule) != absence.interval {
+        if self.absence_window(&self.focus.get().group, &absence.league, schedule)
+            != absence.interval
+        {
             return false;
         }
         self.snapshot.with(|snapshot| {
-            covers(
-                snapshot.complete_fixture_windows.get(&absence.league),
-                absence.interval,
-            ) && snapshot
-                .directory
-                .get(&absence.league)
-                .is_some_and(|roster| roster.iter().any(|team| team.key == absence.team.key))
-                && !snapshot.guide_events().any(|event| {
+            (schedule.empty_rows != EmptyRows::FollowedTeams
+                || snapshot.follows.teams.contains(&absence.team.key))
+                && covers(
+                    snapshot.complete_fixture_windows.get(&absence.league),
+                    absence.interval,
+                )
+                && snapshot
+                    .directory
+                    .get(&absence.league)
+                    .is_some_and(|roster| roster.iter().any(|team| team.key == absence.team.key))
+                && !snapshot.absence_evidence().any(|event| {
                     in_schedule(event, &absence.league, absence.interval)
                         && event
                             .participants
@@ -1154,9 +1176,10 @@ impl SportsStore {
 
     /// A game's title: the fixture's own label, else its teams.
     fn display_title(self, event: &Event) -> String {
-        self.snapshot
-            .with(|snapshot| snapshot.fixture_labels.get(&event.key).cloned())
-            .unwrap_or_else(|| crate::kit::sports_words::sport_title(event))
+        self.snapshot.with(|snapshot| {
+            let label = snapshot.fixture_labels.get(&event.key).map(String::as_str);
+            crate::kit::sports_words::fixture_title(event, label)
+        })
     }
 
     pub(crate) fn choices(self, key: &EventKey) -> Vec<Choice> {

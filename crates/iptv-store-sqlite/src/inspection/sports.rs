@@ -5,8 +5,8 @@ use crate::{Store, StoreError};
 use iptv_epg::FeedId;
 use iptv_library::SourceId;
 use iptv_library::inspection::{
-    CandidateRef, ChannelRef, InspectionError, Query, SportsAiring, SportsChannel, SportsDismissal,
-    SportsEvidence, SportsPreference, TimeWindow,
+    CandidateRef, ChannelRef, InspectionError, Query, SportsAiring, SportsChannel,
+    SportsDescriptionInput, SportsDismissal, SportsEvidence, SportsPreference, TimeWindow,
 };
 use iptv_providers::ContentId;
 use rusqlite::{OptionalExtension, params, params_from_iter, types::Value};
@@ -44,13 +44,13 @@ impl Store {
             window,
             now,
             channel,
-            |_, _, _, _| true,
+            |_| true,
             |title, _, category, description, start| retain(title, category, description, start),
         )
     }
 
     /// Reads Sports candidates in one database snapshot on the analysis lane.
-    /// `wants_description` selects listings whose title, subtitle and category need a description lookup.
+    /// `wants_description` selects listings that need a description lookup.
     /// The start passed to both predicates includes the effective guide offset.
     pub fn sports_evidence_with_descriptions(
         &self,
@@ -58,7 +58,7 @@ impl Store {
         window: TimeWindow,
         now: i64,
         channel: Option<&ChannelRef>,
-        wants_description: impl Fn(&str, Option<&str>, &str, i64) -> bool,
+        wants_description: impl Fn(&SportsDescriptionInput<'_>) -> bool,
         retain: impl Fn(&str, Option<&str>, &str, Option<&str>, i64) -> bool,
     ) -> Result<SportsEvidence> {
         if !window.valid()
@@ -215,6 +215,8 @@ impl Store {
 
     /// Reads the profile's Sports organization preferences.
     pub fn sports_browse_preferences(&self) -> crate::Result<iptv_core::sports::BrowsePreferences> {
+        use iptv_core::sports::{BrowsePreferences, TeamKey};
+        use std::collections::BTreeSet;
         let json: Option<String> = self
             .conn
             .query_row(
@@ -223,10 +225,23 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?;
-        Ok(json
+        let mut preferences: BrowsePreferences = json
             .map(|value| serde_json::from_str(&value))
             .transpose()?
-            .unwrap_or_default())
+            .unwrap_or_default();
+        let mut seen = BTreeSet::new();
+        preferences.team_order = preferences
+            .team_order
+            .into_iter()
+            .map(TeamKey::into_canonical)
+            .filter(|team| seen.insert(team.clone()))
+            .collect();
+        preferences.hidden_teams = preferences
+            .hidden_teams
+            .into_iter()
+            .map(|(team, label)| (team.into_canonical(), label))
+            .collect();
+        Ok(preferences)
     }
 
     /// Replaces the Sports organization preferences in one write.
@@ -250,7 +265,7 @@ impl Store {
             Ok(if row.get_ref(0)?.as_str()? == "league" {
                 SportsPreference::League(key)
             } else {
-                SportsPreference::Team(key)
+                SportsPreference::Team(iptv_core::sports::TeamKey(key).into_canonical().0)
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -263,9 +278,15 @@ impl Store {
         enabled: bool,
     ) -> crate::Result<Vec<SportsPreference>> {
         let (kind, key) = match follow {
-            SportsPreference::League(key) => ("league", key),
-            SportsPreference::Team(key) => ("team", key),
+            SportsPreference::League(key) => ("league", key.clone()),
+            SportsPreference::Team(key) => (
+                "team",
+                iptv_core::sports::TeamKey(key.clone()).into_canonical().0,
+            ),
         };
+        let legacy_team = (kind == "team")
+            .then(|| iptv_core::sports::TeamKey(key.clone()).legacy_college_football())
+            .flatten();
         if key.is_empty()
             || key.len() > 160
             || key
@@ -275,6 +296,12 @@ impl Store {
             return Err(StoreError::InvalidData("invalid sports follow key".into()));
         }
         let tx = self.conn.transaction()?;
+        if let Some(legacy) = legacy_team {
+            tx.execute(
+                "DELETE FROM sports_follows WHERE kind='team' AND follow_key=?1",
+                [legacy],
+            )?;
+        }
         if enabled {
             let count: u32 =
                 tx.query_row("SELECT COUNT(*) FROM sports_follows", [], |row| row.get(0))?;
@@ -345,7 +372,7 @@ impl Store {
 
 type FeedEvidence = (Option<String>, Option<i64>);
 type AiringFilter<'a> = dyn Fn(&str, Option<&str>, &str, Option<&str>, i64) -> bool + 'a;
-type DescriptionFilter<'a> = dyn Fn(&str, Option<&str>, &str, i64) -> bool + 'a;
+type DescriptionFilter<'a> = dyn Fn(&SportsDescriptionInput<'_>) -> bool + 'a;
 struct Collect<'a> {
     store: &'a Store,
     window: TimeWindow,
@@ -569,12 +596,22 @@ impl Collect<'_> {
             }
             let sub_title: Option<String> = row.get(7)?;
             let sub_title = sub_title.filter(|value| !value.trim().is_empty());
-            let description =
-                if (self.wants_description)(&title, sub_title.as_deref(), &category, from) {
-                    self.store.sports_description_at(row.get(6)?, start)?
-                } else {
-                    None
-                };
+            let description = if (self.wants_description)(&SportsDescriptionInput {
+                title: &title,
+                sub_title: sub_title.as_deref(),
+                category: &category,
+                broadcast,
+                start: from,
+                published_end: explicit_end.then_some(to),
+                verified_station: selected
+                    .station_name
+                    .as_deref()
+                    .filter(|_| binding.verified),
+            }) {
+                self.store.sports_description_at(row.get(6)?, start)?
+            } else {
+                None
+            };
             if !(self.retain)(
                 &title,
                 sub_title.as_deref(),

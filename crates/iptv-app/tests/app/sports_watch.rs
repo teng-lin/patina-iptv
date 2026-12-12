@@ -10,9 +10,7 @@ use crate::{
     browse_fixture::open_rail_item,
     personalization::{Fixture, step},
     resume_favorites::{set_pin, unlock},
-    sports_playback::{
-        CURRENT_GAME, DELAY, OTHER_GAME, WAIT, launch_prepared, select, streams, wait_open,
-    },
+    sports_playback::{CURRENT_GAME, DELAY, WAIT, launch_prepared, select, streams, wait_open},
     sports_ui::{has_text, wait_text},
     support::Server,
 };
@@ -27,17 +25,19 @@ macro_rules! sports_home {
     }};
 }
 
+const OTHER_GAME: &str = "Red Valley – Summit";
+
 #[path = "sports_state_regressions.rs"]
 mod regressions;
 
 /// Both generated games live now: Northport – Lake City on Local B, and
-/// Northport – Summit on Local C. Without `verified`, Local C's listing
+/// Red Valley – Summit on Local C. Without `verified`, Local C's listing
 /// lacks its live marker and nothing verifies that it shows the game.
 fn two_live_games(now: i64, verified: bool) -> String {
     let now = now.div_euclid(60) * 60;
-    let title = "Northport vs Summit";
+    let title = "Red Valley vs Summit";
     let later = format!(
-        "start=\"{}\" stop=\"{}\"><title>{title}</title><category>NBA</category><live/>",
+        "start=\"{}\" stop=\"{}\"><title>Northport vs Summit</title><category>NBA</category><live/>",
         iptv_epg::format_xmltv_time(now + 3_600),
         iptv_epg::format_xmltv_time(now + 9_000)
     );
@@ -58,13 +58,13 @@ fn two_candidates(now: i64) -> String {
     assert!(xml.contains(news));
     xml.replace(
         news,
-        "<title>Northport vs Summit</title><category>NBA</category>",
+        "<title>Red Valley vs Summit</title><category>NBA</category>",
     )
 }
 
 fn open_candidate_panel(app: &mut Headless) {
     open_rail_item(app, "Sports hub");
-    let game = "id:sports-game >> text:Northport – Summit >> nth=0";
+    let game = "id:sports-game >> text:Red Valley – Summit >> nth=0";
     step(app.long_press(game));
     wait_text(app, "menu-title", OTHER_GAME);
     step(app.wait_for("id:menu-panel >> role:menuitem[/^Local A/]"));
@@ -166,6 +166,120 @@ fn texts(app: &Headless, id: &str) -> Vec<String> {
         .filter(|node| !node.hidden && node.test_id.as_deref() == Some(id))
         .filter_map(|node| node.text.map(|text| text.text.text.to_string()))
         .collect()
+}
+
+#[test]
+fn nfl_strip_spells_out_only_the_focused_game_in_the_same_card_space() {
+    let Some(home) = sports_home!() else { return };
+    check_nfl_strip(home, nsh_core::platform::Idiom::Tv);
+}
+
+#[test]
+fn nfl_strip_ellipsizes_the_matchup_on_a_tablet() {
+    let Some(home) = sports_home!() else { return };
+    check_nfl_strip(home, nsh_core::platform::Idiom::Pad);
+}
+
+fn check_nfl_strip(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
+    use nsh_core::{Size, platform::Idiom, prelude::px};
+
+    let server = streams();
+    let xml = two_live_games(crate::support::now(), true)
+        .replace("<category>NBA</category>", "<category>NFL</category>")
+        .replace("Red Valley vs Summit", "New Harbor at High Plains");
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        xml,
+        |_, _| {},
+        |config| {
+            config.environment.idiom = idiom;
+            if idiom == Idiom::Pad {
+                config.viewport = Size::new(px(740.0), px(900.0));
+            }
+        },
+    );
+    let app = &mut fixture.app;
+    let opens = iptv_app::player_opens(0);
+    open_rail_item(app, "Sports hub");
+    if idiom == Idiom::Pad {
+        step(app.press("role:button[More options for Northport – Lake City]"));
+    } else {
+        step(app.long_press("id:sports-timeline >> role:cell[/^Northport – Lake City/] >> nth=0"));
+    }
+    step(app.press("id:menu-panel >> role:menuitem[/^Local B/]"));
+    wait_open(app, opens);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    if idiom == Idiom::Pad {
+        step(app.press("label:Video"));
+    }
+    open_live_games(app);
+
+    const TITLE: &str = "recent-strip-game-matchup";
+    const OTHER: &str = "New Harbor at High Plains";
+    wait_text(app, TITLE, OTHER);
+    let names = texts(app, TITLE);
+    assert_eq!(names.len(), 2);
+    let direction = if names[0] == OTHER { "right" } else { "left" };
+    assert!(names.iter().any(|name| name == "NP · LC"));
+    assert!(
+        app.screen()
+            .matches("id:recent-strip >> label:/New Harbor versus High Plains, Live, Local C/")
+            .unwrap()
+    );
+
+    check_matchup_bounds(app, TITLE, OTHER);
+    if idiom == Idiom::Pad {
+        return;
+    }
+
+    let cards = |app: &Headless| {
+        app.screen()
+            .layout_nodes()
+            .into_iter()
+            .filter(|node| node.test_id.as_deref() == Some("recent-strip-game"))
+            .map(|node| (node.id, node.bounds))
+            .collect::<Vec<_>>()
+    };
+    let initial_cards = cards(app);
+    step(app.press_key(direction));
+    wait_text(app, TITLE, "Northport – Lake City");
+    check_matchup_bounds(app, TITLE, "Northport – Lake City");
+    assert!(texts(app, TITLE).iter().any(|name| name == "NH · HP"));
+    assert_eq!(cards(app), initial_cards);
+}
+
+fn check_matchup_bounds(app: &Headless, id: &str, title: &str) {
+    use nsh_core::{ApproxTextEngine, EllipsizeMode, TextEngine};
+
+    let nodes = app.screen().layout_nodes();
+    let label = nodes
+        .iter()
+        .find(|node| {
+            node.test_id.as_deref() == Some(id)
+                && node
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| text.text.text == title)
+        })
+        .expect("focused matchup text");
+    let picture = nodes.iter().find(|node| node.id == label.parent).unwrap();
+    let card = nodes.iter().find(|node| node.id == picture.parent).unwrap();
+    let text = label.text.as_ref().unwrap();
+    let font = ApproxTextEngine;
+    let natural = font.measure(&font.prepare(&text.text), None);
+    assert!(text.content.size.width.0 > 0.0 && natural.width > text.content.size.width);
+    assert!(text.content.is_contained_within(&card.bounds));
+    assert_eq!(text.text.max_lines, 1);
+    assert_eq!(text.text.ellipsize, EllipsizeMode::Middle);
+    for sibling in nodes.iter().filter(|node| {
+        node.text.is_some()
+            && node.id != label.id
+            && (node.parent == picture.id || node.parent == card.id)
+    }) {
+        assert!(!text.content.intersects(&sibling.bounds));
+    }
 }
 
 #[test]
@@ -301,11 +415,11 @@ fn sports_playback_keeps_provider_scores_out_of_labels_and_announcements() {
     step(app.wait_for_gone("id:sports-screen", WAIT));
 
     open_live_games(app);
-    let tile = "id:recent-strip >> label:/^Northport versus Summit, Live, /";
+    let tile = "id:recent-strip >> label:/^Red Valley versus Summit, Live, /";
     step(app.wait_for(tile));
     let tile_safe = !app
         .screen()
-        .matches("id:recent-strip >> label:/^Northport versus Summit, Live, Local Sports 24-17/")
+        .matches("id:recent-strip >> label:/^Red Valley versus Summit, Live, Local Sports 24-17/")
         .unwrap();
     let opens = iptv_app::player_opens(0);
     step(app.press_key("enter"));
@@ -318,12 +432,12 @@ fn sports_playback_keeps_provider_scores_out_of_labels_and_announcements() {
     let spoken = speech.wait(app, "Summit switch was announced", WAIT, |announcements| {
         announcements
             .iter()
-            .any(|text| text.starts_with("Now playing Northport versus Summit on "))
+            .any(|text| text.starts_with("Now playing Red Valley versus Summit on "))
     });
     let speech_safe = spoken.iter().all(|text| !text.contains("24-17"));
 
     step(app.press_key("i"));
-    step(app.wait_for("id:player-card >> text:Northport – Summit"));
+    step(app.wait_for("id:player-card >> text:Red Valley – Summit"));
     let card_safe = !app
         .screen()
         .matches("id:player-card >> text:/24[- —]+17/")
@@ -368,7 +482,7 @@ fn ask_about_summit(app: &mut Headless) -> u64 {
     assert!(
         app.screen()
             .matches(
-                "id:recent-strip >> label:/Northport versus Summit, Live, Local C, Not verified/"
+                "id:recent-strip >> label:/Red Valley versus Summit, Live, Local C, Not verified/"
             )
             .unwrap()
     );
@@ -377,7 +491,7 @@ fn ask_about_summit(app: &mut Headless) -> u64 {
     step(app.wait_for("id:game-check"));
     assert!(
         app.screen()
-            .matches("id:game-check >> text:Is this Northport – Summit?")
+            .matches("id:game-check >> text:Is this Red Valley – Summit?")
             .unwrap()
     );
     iptv_app::player_opens(0)
@@ -515,7 +629,7 @@ fn a_tv_game_keeps_its_watch_hints_at_least_sixteen_points() {
     );
     step(app.press_key("enter"));
     wait_open(app, opens);
-    step(app.wait_for("id:game-check >> text:Is this Northport – Summit?"));
+    step(app.wait_for("id:game-check >> text:Is this Red Valley – Summit?"));
     let status = font(app, "id:game-check >> text:Local C · Not verified");
     let explanation = font(app, "id:game-check >> text:/^This channel's guide says/");
 
@@ -633,7 +747,7 @@ fn the_game_panel_exposes_static_headings_and_hides_the_hub() {
     let mut fixture = launch(&server, home, false, &[]);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
-    let game = "id:sports-game >> text:Northport – Summit >> nth=0";
+    let game = "id:sports-game >> text:Red Valley – Summit >> nth=0";
     step(app.long_press(game));
     wait_text(app, "menu-title", OTHER_GAME);
     let heading = "role:header[Not sure which channel. These might be showing it]";
@@ -811,7 +925,7 @@ fn yes_saves_the_game_on_this_tv_with_undo() {
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:game-check", WAIT));
     step(app.wait_for(
-        "text:Saved on this TV: Northport – Summit is on Local C. Undo it in Program details.",
+        "text:Saved on this TV: Red Valley – Summit is on Local C. Undo it in Program details.",
     ));
     assert!(!app.screen().matches("id:game-unverified-tag").unwrap());
     assert_eq!(iptv_app::player_opens(0), opens, "the video keeps playing");
@@ -847,7 +961,7 @@ fn exhausting_candidates_offers_live_games_without_switching_or_taking_focus() {
 
     // Reopen the same question while the notice's normal timer is still live.
     step(app.back());
-    let game = "id:sports-game >> text:Northport – Summit >> nth=0";
+    let game = "id:sports-game >> text:Red Valley – Summit >> nth=0";
     step(app.wait_for(game));
     step(app.long_press(game));
     let candidate = "id:menu-panel >> role:menuitem[/^Local C ·/]";

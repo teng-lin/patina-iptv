@@ -148,6 +148,14 @@ pub const COMPATIBILITY_GRAMMAR: GuideGrammar = GuideGrammar {
         "repeat",
         "encore",
         "classic",
+        "classics",
+        "archive",
+        "archives",
+        "replays",
+        "repeats",
+        "encores",
+        "rebroadcasts",
+        "reruns",
         "tape",
         "delayed",
         "rebroadcast",
@@ -259,9 +267,15 @@ pub struct MatchupProfile {
     pub timing: KickoffTiming,
     /// Folded competition prefixes, in priority order.
     pub prefixes: &'static [&'static str],
+    /// Folded labels for rival competitions. These block title prefixes and category cues.
+    pub competition_exclusions: &'static [&'static str],
     pub names: NameDecorations,
     /// How generic guide labels interact with the competition.
     pub guide_scope: GuideLeagueScope,
+    /// Require the competition to be named before using directory-supplied aliases.
+    pub scoped_roster_aliases: bool,
+    /// Keep schedule-backed events under their established provider event keys.
+    pub retain_provider_event: bool,
 }
 
 impl MatchupProfile {
@@ -271,8 +285,11 @@ impl MatchupProfile {
             grammar: &COMPATIBILITY_GRAMMAR,
             timing: COMPATIBILITY_TIMING,
             prefixes,
+            competition_exclusions: &[],
             names: NameDecorations::PLAIN,
             guide_scope: GuideLeagueScope::Competition,
+            scoped_roster_aliases: false,
+            retain_provider_event: false,
         }
     }
 }

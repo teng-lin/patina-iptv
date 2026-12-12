@@ -10,6 +10,7 @@
 //! of the viewer's lists.
 
 use iptv_presentation::play_bar::strip::{Item, Row, clear_enabled};
+use nsh_core::EllipsizeMode;
 use nsh_core::prelude::*;
 
 use super::{BAR_BOTTOM_MARGIN, PANEL_ALPHA, PANEL_PAD_Y, PANEL_PADDING, WHITE, bar_margin};
@@ -380,11 +381,29 @@ fn game_tile(
         picture()
             .gap(px(2.0))
             .child(
-                text(move || game.with(|game| game.codes.clone()))
-                    .number_of_lines(1)
-                    .text_size(px(OSD_COMPACT_DETAIL + 2.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(WHITE)),
+                text(move || {
+                    game.with(|game| {
+                        if focused() {
+                            game.focused_title.clone()
+                        } else {
+                            game.codes.clone()
+                        }
+                    })
+                })
+                .test_id("recent-strip-game-matchup")
+                .w_full()
+                .number_of_lines(1)
+                .text_overflow(move || {
+                    if focused() {
+                        EllipsizeMode::Middle
+                    } else {
+                        EllipsizeMode::Tail
+                    }
+                })
+                .text_center()
+                .text_size(px(OSD_COMPACT_DETAIL + 2.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(WHITE)),
             )
             .child(
                 text(move || game.with(game_status).to_owned())
@@ -413,14 +432,11 @@ fn game_tile(
 /// A game tile for a screen reader: "Northport versus Lake City, Live,
 /// Local B, Playing".
 fn game_label(game: &LiveGame) -> String {
-    let matchup = match game.teams.as_slice() {
-        [home, away] => trf(
-            "{home} versus {away}",
-            &[("home", home.into()), ("away", away.into())],
-        ),
-        _ => game.title.clone(),
-    };
-    let mut facts = vec![matchup, tr("Live").to_owned(), game.channel.clone()];
+    let mut facts = vec![
+        game.spoken_title.clone(),
+        tr("Live").to_owned(),
+        game.channel.clone(),
+    ];
     match game.sure {
         Sure::Verified => {}
         Sure::Confirmed => facts.push(crate::kit::sports_words::channel_confirmed().to_owned()),

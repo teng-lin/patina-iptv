@@ -215,7 +215,7 @@ pub(crate) fn search_matches(ui: Owner, query: &str) -> Vec<SportsHit> {
             }
         }
         let mut aliases = BTreeMap::<_, Vec<_>>::new();
-        for (original, canonical) in index.links.redirects() {
+        for (original, canonical) in index.links.projection_redirects() {
             if watches.contains_key(canonical) {
                 aliases.entry(canonical).or_default().push(original.clone());
             }
@@ -224,7 +224,10 @@ pub(crate) fn search_matches(ui: Owner, query: &str) -> Vec<SportsHit> {
             .into_iter()
             .map(|event| SportsHit {
                 event: event.clone(),
-                event_label: index.fixture_event_label(&event.key).map(str::to_owned),
+                event_label: index
+                    .fixture_event_label(&event.key)
+                    .filter(|label| !iptv_presentation::sports::looks_scored(label))
+                    .map(str::to_owned),
                 aliases: aliases.remove(&event.key).unwrap_or_default(),
                 watch: watches.get(&event.key).copied().flatten(),
             })
@@ -397,10 +400,35 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                             let time = game.start() - i64::from(reminder.lead_seconds);
                             ReminderOutcome::Added(reminder, time)
                         }),
-                    ReminderEdit::Cancel(key) => runtime
-                        .cancel_sports_reminder(key.clone())
-                        .await
-                        .map(|()| ReminderOutcome::Canceled(key)),
+                    ReminderEdit::Cancel(key) => {
+                        let keys = index
+                            .with(|snapshot| {
+                                let snapshot = snapshot.as_ref()?;
+                                reminders.with(|prefs| {
+                                    let original =
+                                        &prefs.iter().find(|pref| pref.key == key)?.event;
+                                    let game =
+                                        snapshot.links.projected(original).unwrap_or(original);
+                                    Some(
+                                        prefs
+                                            .iter()
+                                            .filter_map(|pref| {
+                                                let event = snapshot
+                                                    .links
+                                                    .projected(&pref.event)
+                                                    .unwrap_or(&pref.event);
+                                                (event == game).then(|| pref.key.clone())
+                                            })
+                                            .collect(),
+                                    )
+                                })
+                            })
+                            .unwrap_or_else(|| vec![key]);
+                        runtime
+                            .cancel_sports_reminders(keys.clone())
+                            .await
+                            .map(|()| ReminderOutcome::Canceled(keys))
+                    }
                 };
                 if !ui.is_live() {
                     return;
@@ -853,6 +881,7 @@ fn publish_snapshot(
             .cloned()
             .collect(),
         fixture_events: snapshot.fixture_event_keys().clone(),
+        suppressed_fixtures: snapshot.suppressed_fixtures().to_vec(),
         fixture_labels: snapshot
             .events
             .iter()
@@ -860,6 +889,14 @@ fn publish_snapshot(
                 snapshot
                     .fixture_event_label(&event.key)
                     .map(|label| (event.key.clone(), label.to_owned()))
+            })
+            .collect(),
+        venue_roles: snapshot
+            .events
+            .iter()
+            .filter_map(|event| {
+                let roles = snapshot.venue_roles(&event.key).try_into().ok()?;
+                Some((event.key.clone(), roles))
             })
             .collect(),
         follows: snapshot.follows.clone(),
@@ -879,7 +916,7 @@ fn publish_snapshot(
 
 enum ReminderOutcome {
     Added(Reminder, i64),
-    Canceled(iptv_core::sports::reminders::ReminderKey),
+    Canceled(Vec<iptv_core::sports::reminders::ReminderKey>),
 }
 
 fn apply_reminder_edit(
@@ -900,9 +937,11 @@ fn apply_reminder_edit(
             permission.saved(ui, reminders, key, time);
             refresh(ui);
         }
-        Ok(ReminderOutcome::Canceled(key)) => {
-            close(&key);
-            reminders.update(|prefs| prefs.retain(|pref| pref.key != key));
+        Ok(ReminderOutcome::Canceled(keys)) => {
+            for key in &keys {
+                close(key);
+            }
+            reminders.update(|prefs| prefs.retain(|pref| !keys.contains(&pref.key)));
             refresh(ui);
         }
         Err(error) => {

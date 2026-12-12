@@ -20,6 +20,8 @@ pub struct EventRecord {
 pub enum LinkAuthority {
     /// A confirmed fixture identity in a provider's explicit namespace.
     Fixture(FixtureRef),
+    /// A confirmed guide alias for an established provider event, the second key of the link.
+    FixtureAlias(FixtureRef),
     /// A confirmed identity from a specific published lineup and airing.
     Airing {
         /// Exact channel and source incarnation.
@@ -49,11 +51,12 @@ pub struct VerifiedLink {
 pub struct EventLinks {
     records: BTreeMap<EventKey, Option<i64>>,
     redirects: BTreeMap<EventKey, EventKey>,
+    projection: BTreeMap<EventKey, EventKey>,
 }
 
 impl EventLinks {
-    /// Collapses connected components of currently verified links. Persisted
-    /// identities win in timestamp order, then equal ranks break by key.
+    /// Collapses connected components of currently verified links. A fixture alias keeps the
+    /// established provider key. Other keys rank by persistence timestamp and then by key.
     ///
     /// The current owner supplies original records and only active links.
     /// Rebuilding from the narrower evidence restores the original identities
@@ -72,6 +75,7 @@ impl EventLinks {
         }
 
         let mut neighbours: BTreeMap<&EventKey, Vec<&EventKey>> = BTreeMap::new();
+        let mut provider_keys = BTreeSet::new();
         for link in links {
             if link.revision.is_empty() || link.first == link.second || !link.authority.is_scoped()
             {
@@ -83,6 +87,9 @@ impl EventLinks {
             ) else {
                 continue;
             };
+            if matches!(link.authority, LinkAuthority::FixtureAlias(_)) {
+                provider_keys.insert(second);
+            }
             neighbours.entry(first).or_default().push(second);
             neighbours.entry(second).or_default().push(first);
         }
@@ -104,6 +111,7 @@ impl EventLinks {
                 .copied()
                 .min_by_key(|key| {
                     (
+                        !provider_keys.contains(key),
                         persistence_rank(originals.get(*key).copied().flatten()),
                         *key,
                     )
@@ -117,6 +125,7 @@ impl EventLinks {
         Self {
             records: originals,
             redirects,
+            projection: BTreeMap::new(),
         }
     }
 
@@ -132,6 +141,29 @@ impl EventLinks {
         self.redirects.iter()
     }
 
+    /// Adds same-game aliases for browsing and reminder lookup. Targets are
+    /// surviving projected events. These aliases carry no verification authority.
+    pub fn with_projection(mut self, aliases: BTreeMap<EventKey, EventKey>) -> Self {
+        self.projection = aliases;
+        self
+    }
+
+    /// Resolves an observation to its current displayed game.
+    pub fn projected(&self, original: &EventKey) -> Option<&EventKey> {
+        let canonical = self.canonical(original);
+        self.projection
+            .get(canonical.unwrap_or(original))
+            .or(canonical)
+    }
+
+    /// All aliases for visible game lookup, including currently verified links.
+    pub fn projection_redirects(&self) -> impl Iterator<Item = (&EventKey, &EventKey)> {
+        self.redirects
+            .iter()
+            .map(|(key, canonical)| (key, self.projection.get(canonical).unwrap_or(canonical)))
+            .chain(self.projection.iter())
+    }
+
     /// Original keys and their persistence rank, including those redirected.
     pub fn original_records(&self) -> impl Iterator<Item = (&EventKey, Option<i64>)> {
         self.records.iter().map(|(key, at)| (key, *at))
@@ -145,7 +177,7 @@ fn persistence_rank(persisted_at: Option<i64>) -> (bool, Option<i64>) {
 impl LinkAuthority {
     fn is_scoped(&self) -> bool {
         match self {
-            Self::Fixture(fixture) => [
+            Self::Fixture(fixture) | Self::FixtureAlias(fixture) => [
                 &fixture.provider,
                 &fixture.sport,
                 &fixture.league,
