@@ -372,7 +372,7 @@ fn import_fixture(host: &Host, server: &Server, now: i64) -> (Source, ChannelRef
         owner,
         data::Job {
             source: source.clone(),
-            epg_url: Some(server.url("/guide.xml")),
+            epg_url: Some(data::ImportGuide::Required(server.url("/guide.xml"))),
             stored: None,
             purpose: data::Purpose::Add,
             edit: false,

@@ -385,6 +385,8 @@ mod lan_subnet_tests {
 
 /// Public entry points of the native hosts.
 pub mod exports {
+    #[cfg(target_os = "linux")]
+    pub use super::sports_coverage::run as sports_coverage_report;
     /// Installs a generated receiver for an isolated headless app journey.
     #[cfg(feature = "test-support")]
     pub fn install_test_cast_port(port: std::sync::Arc<dyn iptv_runtime::cast::Port>) {
@@ -477,3 +479,6 @@ pub mod exports {
         mpv::register(components, super::transport::policy);
     }
 }
+
+#[cfg(target_os = "linux")]
+mod sports_coverage;

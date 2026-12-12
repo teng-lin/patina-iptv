@@ -26,11 +26,12 @@
 //! state's wording are the shell's own (i18n), not stored here.
 
 use iptv_core::add_playlist::{UrlError, UrlScheme, url_origin, validate_url};
+use iptv_providers::xtream::xmltv_url_from_m3u;
 use std::collections::BTreeMap;
 
 pub use iptv_core::add_playlist::{
-    DraftSource, FailureKind, ImportCounts, ImportFailure, ImportId, ImportInput, ImportProgress,
-    ImportStage, PlaylistDraft, SecretText, UrlText, normalize_mac,
+    DraftGuide, DraftSource, FailureKind, ImportCounts, ImportFailure, ImportId, ImportInput,
+    ImportProgress, ImportStage, PlaylistDraft, SecretText, UrlText, normalize_mac,
 };
 use std::fmt;
 
@@ -453,6 +454,8 @@ pub struct Wizard {
     step: Step,
     kind: PlaylistKind,
     values: FormValues,
+    /// A cleared guide counts as an edit so later playlist changes leave it blank.
+    epg_url_edited: bool,
     restore_available: bool,
     sync_available: bool,
     sports_available: bool,
@@ -546,6 +549,7 @@ impl Wizard {
             _ => return,
         }
         self.kind = PlaylistKind::M3uUrl;
+        self.update_epg_suggestion();
         self.errors.clear();
         self.failure = None;
         self.file_origin = None;
@@ -573,6 +577,7 @@ impl Wizard {
             step,
             kind: PlaylistKind::M3uUrl,
             values: FormValues::default(),
+            epg_url_edited: false,
             restore_available: false,
             sync_available: false,
             sports_available: false,
@@ -785,6 +790,7 @@ impl Wizard {
     fn choose(&mut self, kind: PlaylistKind) {
         if kind != self.kind {
             self.kind = kind;
+            self.update_epg_suggestion();
             self.errors.clear();
             self.failure = None;
         }
@@ -922,8 +928,32 @@ impl Wizard {
                 Err(e) => *error = e,
             }
         }
+        if field == Field::EpgUrl && self.value(field).trim() != value.trim() {
+            self.epg_url_edited = true;
+        }
         self.values.set(field, value);
+        if field == Field::PlaylistUrl {
+            self.update_epg_suggestion();
+        }
         self.focus_field(field);
+    }
+
+    fn update_epg_suggestion(&mut self) {
+        if self.epg_url_edited {
+            return;
+        }
+        let mut guide = None;
+        if self.kind == PlaylistKind::M3uUrl {
+            let playlist = self.value(Field::PlaylistUrl);
+            if validate_field(Field::PlaylistUrl, playlist).is_ok() {
+                guide = xmltv_url_from_m3u(playlist);
+            }
+        }
+        if guide.is_some() && self.value(Field::EpgUrl).is_empty() {
+            self.optional_expanded = true;
+        }
+        self.values
+            .set(Field::EpgUrl, guide.as_ref().map_or("", |url| url.expose()));
     }
 
     fn request_paste(&mut self, field: Field) -> Option<WizardEffect> {
@@ -1012,19 +1042,27 @@ impl Wizard {
                 .has_field(Field::EpgUrl)
                 .then(|| optional(Field::EpgUrl))
                 .flatten()
-                .map(UrlText::new),
+                .map(UrlText::new)
+                .map(if self.epg_url_edited {
+                    DraftGuide::Required
+                } else {
+                    DraftGuide::Suggested
+                }),
         }
     }
 
     fn on_processing(&mut self, running: ImportId, event: WizardEvent) -> Option<WizardEffect> {
         match event {
             WizardEvent::Cancel | WizardEvent::Back | WizardEvent::Tap(Target::CancelImport) => {
-                if self.value(Field::EpgUrl).trim().is_empty() {
-                    self.fail(ImportFailure::new(FailureKind::Canceled));
-                } else {
+                if self.epg_url_edited
+                    && self.kind.has_field(Field::EpgUrl)
+                    && !self.value(Field::EpgUrl).trim().is_empty()
+                {
                     // The required guide can have swapped in just before
                     // Cancel. Wait for that import's answer before retry.
                     self.step = Step::Canceling { id: running };
+                } else {
+                    self.fail(ImportFailure::new(FailureKind::Canceled));
                 }
                 Some(WizardEffect::CancelImport { id: running })
             }
@@ -1515,6 +1553,82 @@ mod tests {
 
     // --- Validation ---
 
+    const PANEL_PLAYLIST: &str =
+        "https://panel.example.test/get.php?username=demo&password=sample&type=m3u";
+    const PANEL_GUIDE: &str = "https://panel.example.test/xmltv.php?username=demo&password=sample";
+
+    #[test]
+    fn pasting_an_xtream_m3u_link_suggests_a_guide_for_that_playlist() {
+        let mut w = Wizard::add_playlist();
+        assert_eq!(
+            w.handle(E::Tap(Target::PastePlaylistLink)),
+            Some(WizardEffect::ReadClipboard { field: PlaylistUrl })
+        );
+        w.handle(E::ClipboardText {
+            field: PlaylistUrl,
+            text: Some(PANEL_PLAYLIST.into()),
+        });
+        assert_eq!(w.value(EpgUrl), PANEL_GUIDE);
+        assert!(w.optional_expanded());
+        assert_eq!(w.focus(), Some(Target::Field(PlaylistUrl)));
+        assert_eq!(
+            w.handle(E::Tap(Target::Field(EpgUrl))),
+            Some(WizardEffect::EditField { field: EpgUrl })
+        );
+
+        w.handle(E::Tap(Target::SourceType));
+        w.handle(E::Tap(Target::Kind(PlaylistKind::M3uFile)));
+        assert_eq!(w.value(EpgUrl), "");
+        w.set_files(false);
+        assert_eq!(w.value(EpgUrl), PANEL_GUIDE);
+
+        set(&mut w, PlaylistUrl, "https://panel.example.test/plain.m3u");
+        assert_eq!(w.value(EpgUrl), "");
+        set(&mut w, PlaylistUrl, PANEL_PLAYLIST);
+        let (_, draft) = submit(&mut w).unwrap();
+        assert_eq!(
+            draft.epg_url,
+            Some(DraftGuide::Suggested(UrlText::new(PANEL_GUIDE)))
+        );
+    }
+
+    #[test]
+    fn inspecting_a_suggestion_keeps_it_tied_to_the_playlist() {
+        let mut w = Wizard::add_playlist();
+        set(&mut w, PlaylistUrl, PANEL_PLAYLIST);
+        set(&mut w, EpgUrl, PANEL_GUIDE);
+        set(
+            &mut w,
+            PlaylistUrl,
+            "https://panel.example.test/get.php?username=other&password=example",
+        );
+        assert_eq!(
+            w.value(EpgUrl),
+            "https://panel.example.test/xmltv.php?username=other&password=example"
+        );
+    }
+
+    #[test]
+    fn a_manual_or_cleared_guide_survives_playlist_edits() {
+        let manual = "https://guide.example.test/custom.xml";
+        let mut w = Wizard::add_playlist();
+        set(&mut w, EpgUrl, manual);
+        set(&mut w, PlaylistUrl, PANEL_PLAYLIST);
+        assert_eq!(w.value(EpgUrl), manual);
+
+        let mut w = Wizard::add_playlist();
+        set(&mut w, PlaylistUrl, PANEL_PLAYLIST);
+        assert_eq!(w.value(EpgUrl), PANEL_GUIDE);
+        set(&mut w, EpgUrl, "");
+        set(
+            &mut w,
+            PlaylistUrl,
+            "https://panel.example.test/get.php?username=other&password=example",
+        );
+        let (_, draft) = submit(&mut w).unwrap();
+        assert_eq!(draft.epg_url, None);
+    }
+
     #[test]
     fn required_fields_per_type() {
         for kind in PlaylistKind::ALL {
@@ -1680,8 +1794,10 @@ mod tests {
         assert_eq!(username.expose(), "synthetic-user");
         assert_eq!(password.expose(), " pass with spaces ");
         assert_eq!(
-            draft.epg_url.as_ref().map(UrlText::expose),
-            Some("http://epg.example.test/x.xml.gz")
+            draft.epg_url,
+            Some(DraftGuide::Required(UrlText::new(
+                "http://epg.example.test/x.xml.gz"
+            )))
         );
         assert_eq!(draft.name, None);
 
@@ -2089,11 +2205,13 @@ mod tests {
         );
         let mut stalker = filled(PlaylistKind::Stalker);
         let (_, stalker_draft) = submit(&mut stalker).unwrap();
+        let (_, m3u_draft) = submit(&mut m3u).unwrap();
         let dumps = [
             format!("{w:?}"),
             format!("{draft:?}"),
             format!("{:?}", w.values()),
             format!("{m3u:?}"),
+            format!("{m3u_draft:?}"),
             format!("{stalker:?}"),
             format!("{stalker_draft:?}"),
         ];

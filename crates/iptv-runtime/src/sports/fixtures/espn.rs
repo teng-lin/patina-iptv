@@ -38,7 +38,8 @@ type TeamDirectory = BTreeMap<TeamKey, ProviderTeam>;
 type DayRecords = Arc<[FixtureRecord]>;
 type ScoreboardDay = (&'static str, NaiveDate);
 
-pub(super) struct Espn {
+pub(in crate::sports) struct Espn {
+    sample_paused: bool,
     client: Client,
     college_client: Client,
     services: Services,
@@ -70,7 +71,10 @@ struct CachedDay {
 }
 
 impl Espn {
-    pub(super) fn new(network: &dyn Network, services: Services) -> Result<Self, FixtureError> {
+    pub(in crate::sports) fn new(
+        network: &dyn Network,
+        services: Services,
+    ) -> Result<Self, FixtureError> {
         Self::with_clients(network, services, "Patina-Sports", false)
     }
 
@@ -83,6 +87,7 @@ impl Espn {
         let client = fixture_client(network, agent, local, MAX_BODY)?;
         let college_client = fixture_client(network, agent, local, COLLEGE_SCOREBOARD_BYTES)?;
         Ok(Self {
+            sample_paused: false,
             client,
             college_client,
             services,
@@ -91,6 +96,20 @@ impl Espn {
             #[cfg(test)]
             loopback: None,
         })
+    }
+
+    /// Use the same normalized observations for a standalone diagnostic.
+    pub(in crate::sports) fn for_coverage(mut self) -> Self {
+        self.sample_paused = true;
+        self
+    }
+
+    fn league(&self, key: &str) -> Option<&'static League> {
+        if self.sample_paused {
+            super::espn_league(key)
+        } else {
+            espn_discovery_league(key)
+        }
     }
 
     #[cfg(test)]
@@ -345,13 +364,13 @@ impl FixtureProvider for Espn {
     fn leagues(&self) -> Vec<LeagueKey> {
         LEAGUES
             .iter()
-            .filter(|league| espn_discovery_league(league.key).is_some())
+            .filter(|league| self.league(league.key).is_some())
             .map(|league| LeagueKey(league.key.to_owned()))
             .collect()
     }
 
     fn supports(&self, key: &LeagueKey) -> bool {
-        espn_discovery_league(&key.0).is_some()
+        self.league(&key.0).is_some()
     }
 
     fn clear_observations(&self) {
@@ -368,8 +387,9 @@ impl FixtureProvider for Espn {
         cancel: CancelToken,
     ) -> NetFuture<'_, Result<FixtureBatch, FixtureError>> {
         Box::pin(async move {
-            let configured =
-                espn_discovery_league(&window.league().0).ok_or(FixtureError::Unsupported)?;
+            let configured = self
+                .league(&window.league().0)
+                .ok_or(FixtureError::Unsupported)?;
             let endpoint = configured.espn.as_ref().ok_or(FixtureError::Unsupported)?;
             // Leave time for the owner to accept observed records before its
             // hard deadline, even if another league holds the HTTP permits.

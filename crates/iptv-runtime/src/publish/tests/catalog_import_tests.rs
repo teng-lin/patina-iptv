@@ -366,7 +366,9 @@ fn typed_guide_add() -> Job {
     Job {
         source: synthetic_source(),
         stored: None,
-        epg_url: Some(SecretUrl::new(GUIDE_URL)),
+        epg_url: Some(crate::imports::ImportGuide::Required(SecretUrl::new(
+            GUIDE_URL,
+        ))),
         purpose: Purpose::Add,
         edit: false,
     }

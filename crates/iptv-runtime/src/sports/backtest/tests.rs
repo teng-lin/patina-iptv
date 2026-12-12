@@ -313,3 +313,91 @@ fn a_half_hour_floor_below_the_timestamp_range_is_uncovered() {
     assert!(!super::listings_covered(covered, i64::MIN));
     assert!(super::listings_covered(covered, i64::MIN + 1_800));
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn report_lead_in_can_explain_a_game_without_counting_other_early_airings() {
+    let profile = profile();
+    let league = LeagueKey("demo-league".into());
+    let [north, lake, bay] = ["demo:north", "demo:lake", "demo:bay"].map(|id| TeamKey(id.into()));
+    let fixtures = [fixture(&league, "demo-game", 5_400, [&north, &lake])];
+    let covered = BTreeMap::from([(league.clone(), Interval::new(3_200, 16_000).unwrap())]);
+    let schedule = BacktestSchedule {
+        window: Interval::new(5_000, 15_000).unwrap(),
+        covered: &covered,
+        fixtures: &fixtures,
+    };
+    let channel = Identity {
+        source: 7,
+        incarnation: "demo-v1".into(),
+        channel: "demo-channel".into(),
+    };
+    let claim = claim(4_800, &[]);
+    let listings = [[&north, &lake], [&north, &bay]].map(|pair| BacktestClaim {
+        channel: &channel,
+        listed_start: 4_800,
+        claim: &claim,
+        league: Some(&league),
+        participants: Some(pair),
+        channel_team: None,
+    });
+    assert_eq!(evaluate(&profile, schedule, listings).coverage.explained, 0);
+    let report = evaluate_report(&profile, schedule, listings, &EventLinks::default());
+    assert_eq!(
+        report.coverage,
+        FixtureCoverage {
+            eligible: 1,
+            explained: 1
+        }
+    );
+    assert_eq!(report.unresolved_airings, 0);
+}
+
+/// A listing on the hour fits a kickoff 25 minutes later, so the report's
+/// lead-in reaches back a half hour: a 12:00 listing explains a 12:25 game
+/// in a window that starts at 12:20.
+#[cfg(feature = "native")]
+#[test]
+fn report_lead_in_reaches_back_a_half_hour() {
+    let noon = 1_765_540_800;
+    let profile = profile();
+    let league = LeagueKey("demo-league".into());
+    let [north, lake] = ["demo:north", "demo:lake"].map(|id| TeamKey(id.into()));
+    let fixtures = [fixture(
+        &league,
+        "demo-game",
+        noon + 25 * 60,
+        [&north, &lake],
+    )];
+    let covered = BTreeMap::from([(
+        league.clone(),
+        Interval::new(noon - 3_600, noon + 7_200).unwrap(),
+    )]);
+    let schedule = BacktestSchedule {
+        window: Interval::new(noon + 20 * 60, noon + 3_600).unwrap(),
+        covered: &covered,
+        fixtures: &fixtures,
+    };
+    let channel = Identity {
+        source: 7,
+        incarnation: "demo-v1".into(),
+        channel: "demo-channel".into(),
+    };
+    let claim = claim(noon, &[]);
+    let listings = [BacktestClaim {
+        channel: &channel,
+        listed_start: noon,
+        claim: &claim,
+        league: Some(&league),
+        participants: Some([&north, &lake]),
+        channel_team: None,
+    }];
+    let report = evaluate_report(&profile, schedule, listings, &EventLinks::default());
+    assert_eq!(
+        report.coverage,
+        FixtureCoverage {
+            eligible: 1,
+            explained: 1
+        }
+    );
+}

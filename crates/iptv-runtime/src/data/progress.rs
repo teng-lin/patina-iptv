@@ -128,7 +128,7 @@ pub(crate) fn start_import_with(
                 // result even after Cancel. Waiting for an unrelated import
                 // on the browser lane should not delay that result.
                 let cancel_while_queued =
-                    (job.stored.is_none() && job.epg_url.is_some()).then(|| cancel.clone());
+                    (job.stored.is_none() && job.has_required_guide()).then(|| cancel.clone());
                 if !services.submit_import(
                     visible,
                     cancel_while_queued,

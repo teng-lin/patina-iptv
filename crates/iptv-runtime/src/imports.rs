@@ -126,9 +126,7 @@ impl Publication {
 #[derive(Clone)]
 pub struct Job {
     pub source: Source,
-    /// A guide the user named, tried before the source's own guides. When
-    /// set, it must load for the import to succeed.
-    pub epg_url: Option<SecretUrl>,
+    pub epg_url: Option<ImportGuide>,
     /// `None`: add the source to the store once it imported. `Some`:
     /// refresh that stored source.
     pub stored: Option<SourceId>,
@@ -137,6 +135,21 @@ pub struct Job {
     /// source: they replace the stored ones once they imported; a failure
     /// leaves the stored source and its data as they were.
     pub edit: bool,
+}
+
+/// A guide attached to a new playlist import.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImportGuide {
+    /// A user-entered guide that must load before publishing the playlist.
+    Required(SecretUrl),
+    /// An inferred guide that can load after publishing the playlist.
+    Suggested(SecretUrl),
+}
+
+impl Job {
+    pub(crate) fn has_required_guide(&self) -> bool {
+        matches!(self.epg_url, Some(ImportGuide::Required(_)))
+    }
 }
 
 /// Why a source is imported, which decides what reaches the screen.
@@ -834,7 +847,7 @@ impl CatalogPipeline<'_> {
             Some(id) => {
                 services.blocking_read(move |store| store.plan_provider_guides(id, &guide_urls))
             }
-            None => guides::sync_provider(&planned_guides(services, job), &guide_urls)
+            None => plan_new_guides(job.epg_url.as_ref(), &guide_urls)
                 .map_err(|error| StoreError::InvalidData(error.to_string())),
         }
         .map_err(|error| {
@@ -854,7 +867,7 @@ impl CatalogPipeline<'_> {
             channels: &catalog.channels,
             overrides: &overrides,
         };
-        let typed = if job.epg_url.is_some() {
+        let typed = if job.has_required_guide() {
             let mut progress = Forward(tx);
             match download_guide(
                 net,
@@ -994,7 +1007,7 @@ impl CatalogPipeline<'_> {
             channels: &catalog.channels,
             overrides: &saved.overrides,
         };
-        if job.epg_url.is_some() {
+        if job.has_required_guide() {
             let guide = match saved.typed.take() {
                 Some(import) => {
                     keep_guide(
@@ -1148,16 +1161,39 @@ fn create_catalog_stage(services: &Services) -> Result<CatalogStage, ImportFailu
 
 /// The guide sources an import starts from: the stored source's, or the
 /// guide typed for a new source.
-pub(crate) fn planned_guides(services: &Services, job: &Job) -> Vec<GuideSource> {
-    match (job.stored, &job.epg_url) {
-        (Some(id), _) => stored::guide_sources(services, id),
-        (None, Some(url)) => vec![guides::user_source(
-            guides::FIRST_USER_FEED,
-            url.clone(),
-            None,
-        )],
-        (None, None) => Vec::new(),
+fn plan_new_guides(
+    guide: Option<&ImportGuide>,
+    provider_urls: &[SecretUrl],
+) -> Result<Vec<GuideSource>, guides::GuideFeedError> {
+    let required = match guide {
+        Some(ImportGuide::Required(url)) => {
+            vec![guides::user_source(
+                guides::FIRST_USER_FEED,
+                url.clone(),
+                None,
+            )]
+        }
+        _ => Vec::new(),
+    };
+    let mut sources = guides::sync_provider(&required, provider_urls)?;
+    if let Some(ImportGuide::Suggested(url)) = guide
+        && !provider_urls.contains(url)
+    {
+        let feed = guides::next_user_feed(&sources)?;
+        sources.push(guides::user_source(feed, url.clone(), None));
     }
+    Ok(sources)
+}
+
+#[cfg(test)]
+#[test]
+fn a_matching_header_guide_reuses_the_provider_feed() {
+    let url = SecretUrl::new("https://panel.example.test/xmltv.php?username=demo&password=sample");
+    let suggestion = ImportGuide::Suggested(url.clone());
+    let sources = plan_new_guides(Some(&suggestion), std::slice::from_ref(&url)).unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].provider_index, Some(0));
+    assert_eq!(sources[0].url, url);
 }
 
 /// A downloaded guide not stored yet: how it matched, and its programs

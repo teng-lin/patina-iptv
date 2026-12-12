@@ -2,7 +2,7 @@
 mod artwork;
 mod cache;
 #[cfg(feature = "native")]
-mod espn;
+pub(super) mod espn;
 #[cfg(any(feature = "native", test, feature = "test-support"))]
 mod scoreboard;
 #[cfg(all(test, feature = "native"))]

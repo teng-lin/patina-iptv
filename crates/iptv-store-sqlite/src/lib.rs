@@ -354,6 +354,32 @@ impl Store {
         if let Some(key) = &self.key {
             key.apply(&conn)?;
         }
+        Self::reader(conn, self.key.clone(), self.fts_index, self.fts, self.clock)
+    }
+
+    /// Reads an existing encrypted profile without initializing or migrating its database.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the file, key or schema cannot be read by this build.
+    pub fn open_encrypted_reader(path: &Path, key: &DatabaseKey) -> Result<Self> {
+        crate::files_available()?;
+        crate::initialize_sqlite()?;
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        key.apply(&conn)?;
+        Self::reader(conn, Some(key.clone()), false, false, system_now)
+    }
+
+    fn reader(
+        conn: Connection,
+        key: Option<DatabaseKey>,
+        fts_index: bool,
+        fts: bool,
+        clock: fn() -> i64,
+    ) -> Result<Self> {
         conn.busy_timeout(OpenOptions::default().busy_timeout)?;
         conn.pragma_update(None, "cache_size", -CACHE_KIB)?;
         conn.pragma_update(None, "query_only", true)?;
@@ -366,10 +392,10 @@ impl Store {
         Ok(Self {
             inspection_access: Default::default(),
             conn,
-            fts_index: self.fts_index,
-            fts: self.fts,
-            clock: self.clock,
-            key: self.key.clone(),
+            fts_index,
+            fts,
+            clock,
+            key,
             #[cfg(target_family = "wasm")]
             browser: None,
         })
