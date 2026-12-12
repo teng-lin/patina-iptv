@@ -795,7 +795,7 @@ mod tests {
             fixture: GameOnScreen {
                 event: EventKey("generated-fixture".into()),
                 state: GameState::Final,
-                codes: None,
+                matchup: None,
                 title: "Generated Bayview – Red Valley".into(),
                 channel: "Local B".into(),
                 sure: Sure::Unsure,

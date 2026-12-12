@@ -8,9 +8,11 @@ use nsh_core::prelude::*;
 
 use crate::kit::clock::clock;
 use crate::kit::fonts::{
-    OSD_BADGE, OSD_COMPACT_DETAIL, OSD_COMPACT_TITLE, OSD_COMPACT_TV_TITLE, OSD_DETAIL,
+    OSD_BADGE, OSD_COMPACT_DETAIL, OSD_COMPACT_TITLE, OSD_COMPACT_TV_TITLE, OSD_DETAIL, SANS,
+    fit_text_size, unscaled_text_width,
 };
 use crate::kit::i18n::tr;
+use crate::kit::scale::font_px;
 use crate::stores::play_bar::PlayBarStore;
 use crate::theme::{RADIUS, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::{Playback, tint};
@@ -110,12 +112,10 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
         let compact = compact_game();
         game.with(|game| program_info(store, game.as_ref(), compact))
     });
-    let codes = computed(move || {
-        if !compact_game() {
-            return None;
-        }
-        game.with(|game| game.as_ref()?.codes.as_ref().map(|codes| codes.join(" · ")))
-    });
+    let compact_matchup = move || {
+        compact_game() && game.with(|game| game.as_ref().is_some_and(|game| game.matchup.is_some()))
+    };
+    let title_width = signal(0.0_f32);
     let number = computed(move || {
         program.with(|program| program.as_ref()?.channel_number.map(|n| n.to_string()))
     });
@@ -180,6 +180,21 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
             .unwrap_or_default()
     };
     let accessible_title = full_title.clone();
+    let measure = move || unscaled_text_width(title_size, SANS, 700);
+    let fitted_title = computed(move || {
+        if compact_matchup() {
+            let width = title_width.get();
+            let measure = measure();
+            return game.with(|game| {
+                game.as_ref()
+                    .and_then(|game| game.matchup.as_ref())
+                    .map_or_else(&full_title, |matchup| {
+                        matchup.compact_title(|text| measure(text) <= width)
+                    })
+            });
+        }
+        full_title()
+    });
     let next_label = move || {
         text(move || {
             next.with(|p| {
@@ -239,19 +254,38 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
                     },
                 ))
                 .child(
-                    text(move || codes.get().unwrap_or_else(&full_title))
+                    text(move || fitted_title.get())
                         .test_id("bar-title")
                         .label(accessible_title)
-                        .flex_shrink(move || -> f32 {
-                            if codes.with(Option::is_some) {
-                                0.0
+                        .min_w(px(0.0))
+                        .flex_shrink(1.0)
+                        .style_when(compact_matchup, |style| style.flex_1())
+                        .on_layout(move |bounds: &Bounds<Points>| {
+                            title_width.set(bounds.size.width.0)
+                        })
+                        .number_of_lines(1)
+                        .font_family(SANS)
+                        .text_overflow(move || {
+                            if compact_matchup() {
+                                nsh_core::EllipsizeMode::Clip
                             } else {
-                                1.0
+                                nsh_core::EllipsizeMode::default()
                             }
                         })
-                        .min_w(px(0.0))
-                        .number_of_lines(1)
-                        .text_size(px(title_size))
+                        .text_size(move || {
+                            if compact_matchup() {
+                                fitted_title.with(|text| {
+                                    fit_text_size(
+                                        font_px(title_size),
+                                        text,
+                                        title_width.get(),
+                                        measure(),
+                                    )
+                                })
+                            } else {
+                                px(title_size)
+                            }
+                        })
                         .font_weight(FontWeight::BOLD)
                         .text_color(rgb(WHITE)),
                 )

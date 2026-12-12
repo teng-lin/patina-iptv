@@ -6,7 +6,10 @@ use nsh_core::Checked;
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::fonts::{HEADER_BODY, HEADER_TIMES, LIST_ITEM, MEDIUM, SANS, SECTION, TITLE};
+use crate::kit::fonts::{
+    HEADER_BODY, HEADER_TIMES, LIST_ITEM, MEDIUM, SANS, SECTION, TITLE, text_size_to_fit,
+    text_width,
+};
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::{self, Mark, ROW};
 use crate::kit::scale::{Scale, tv_hint_size};
@@ -247,6 +250,20 @@ fn heading_band(
     panel: Memo<MenuPanelView>,
 ) -> View {
     let heading = move || panel.with(|p| p.fixed_heading.clone().unwrap_or_default());
+    let heading_width = signal(0.0_f32);
+    let has_matchup = move || panel.with(|p| p.matchup.is_some());
+    let fitted_heading = computed(move || {
+        let width = heading_width.get();
+        panel.with(|p| {
+            p.matchup
+                .as_ref()
+                .filter(|_| width > 0.0)
+                .map_or_else(heading, |matchup| {
+                    let measure = text_width(size, TITLE, SANS, 400);
+                    matchup.panel_title(|text| text.lines().all(|line| measure(line) <= width))
+                })
+        })
+    });
     let kicker = move || panel.with(|p| p.kicker.clone());
     let state = move || panel.with(|p| p.state.clone());
     let score = move || panel.with(|p| p.score.clone());
@@ -295,13 +312,40 @@ fn heading_band(
                     },
                 ))
                 .child(
-                    ui_kit::title(size, heading)
+                    ui_kit::title(size, move || fitted_heading.get())
                         .test_id("menu-title")
                         .role(AccessibilityRole::Header)
+                        .label(heading)
+                        .on_layout(move |bounds: &Bounds<Points>| {
+                            heading_width.set(bounds.size.width.0)
+                        })
                         .number_of_lines(move || match store.sports_panel() {
                             Some((iptv_presentation::sports::Panel::Absence(_), _)) => 0_u32,
                             _ if kicker().is_some() => 2_u32,
                             _ => 1_u32,
+                        })
+                        .text_overflow(move || {
+                            if has_matchup() {
+                                nsh_core::EllipsizeMode::Clip
+                            } else {
+                                nsh_core::EllipsizeMode::default()
+                            }
+                        })
+                        .text_size(move || {
+                            if has_matchup() {
+                                fitted_heading.with(|title| {
+                                    text_size_to_fit(
+                                        size,
+                                        TITLE,
+                                        SANS,
+                                        400,
+                                        title,
+                                        heading_width.get(),
+                                    )
+                                })
+                            } else {
+                                size.text_px(TITLE)
+                            }
                         }),
                 )
                 .child(when(

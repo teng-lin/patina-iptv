@@ -29,8 +29,8 @@ use crate::playback::player::TuneGroup;
 use crate::root::sports_tune::SportsPlaybackAction;
 use crate::stores::sports::ChoiceOrder;
 use crate::{Playback, ViewMode};
-use iptv_presentation::sports::matchup_title;
 use iptv_presentation::sports::watching::{GameOnScreen, GameState, LiveGame, LiveGames, Sure};
+use iptv_presentation::sports::{MatchupLabels, matchup_title};
 
 /// How long an answer outlasts the game's listing: room for overtime.
 const OVERTIME_SECONDS: i64 = 3 * 60 * 60;
@@ -78,7 +78,7 @@ struct Game {
     event: EventKey,
     title: String,
     speech: Option<SpokenMatchup>,
-    codes: Option<[String; 2]>,
+    matchup: Option<MatchupLabels>,
     option: WatchOption,
     guide_reason: Option<GuideCandidateReason>,
     fixture_replay: Option<FixtureReplay>,
@@ -748,7 +748,7 @@ pub(crate) fn on_screen(ui: Owner) -> Option<GameOnScreen> {
         state: game_state(ui, &game),
         event: game.event,
         title: game.title,
-        codes: game.codes,
+        matchup: game.matchup,
         channel: channel_name(ui, &game.option),
         back_to,
         can_verify,
@@ -896,16 +896,15 @@ fn labels(
     ui: Owner,
     option: &WatchOption,
     matchup: Option<Matchup<'_>>,
-) -> (String, Option<SpokenMatchup>, Option<[String; 2]>) {
+) -> (String, Option<SpokenMatchup>, Option<MatchupLabels>) {
     if let Some(matchup) = matchup {
         let title = matchup_title(matchup);
         if !title.is_empty() {
-            let codes = matchup.display_pair().and_then(|pair| {
-                pair.iter()
-                    .all(|side| !side.team.initials.trim().is_empty())
-                    .then(|| pair.map(|side| side.team.initials.clone()))
-            });
-            return (title, SpokenMatchup::new(matchup), codes);
+            return (
+                title,
+                SpokenMatchup::new(matchup),
+                MatchupLabels::new(matchup),
+            );
         }
     }
     (channel_name(ui, option), None, None)
@@ -915,7 +914,7 @@ fn matchup_labels(
     ui: Owner,
     key: &EventKey,
     option: &WatchOption,
-) -> (String, Option<SpokenMatchup>, Option<[String; 2]>) {
+) -> (String, Option<SpokenMatchup>, Option<MatchupLabels>) {
     let Some(store) = crate::root::sports::store(ui) else {
         return labels(ui, option, None);
     };
@@ -1006,7 +1005,7 @@ fn watch_choice(
             }
         }
     };
-    let (title, speech, codes) = matchup_labels(ui, &event, &choice.option);
+    let (title, speech, matchup) = matchup_labels(ui, &event, &choice.option);
     let ask = choice.option.status == WatchStatus::Possible
         && !untracked(|| is_confirmed(ui, &event, &choice.option.channel));
     let fixture_replay =
@@ -1022,7 +1021,7 @@ fn watch_choice(
             event,
             title,
             speech,
-            codes,
+            matchup,
             option: choice.option,
             guide_reason,
             fixture_replay,
@@ -1077,7 +1076,7 @@ pub(crate) fn watch_unsure(ui: Owner, candidates: Vec<WatchOption>, at: usize, f
         return false;
     };
     let event = option.event.clone();
-    let (title, speech, codes) = matchup_labels(ui, &event, &option);
+    let (title, speech, matchup) = matchup_labels(ui, &event, &option);
     let answered = untracked(|| is_confirmed(ui, &event, &option.channel));
     let guide_reason = choice.guide_candidate_reason();
     let pending = Pending {
@@ -1085,7 +1084,7 @@ pub(crate) fn watch_unsure(ui: Owner, candidates: Vec<WatchOption>, at: usize, f
             event,
             title,
             speech,
-            codes,
+            matchup,
             option,
             guide_reason,
             fixture_replay: None,
@@ -1114,14 +1113,14 @@ pub(crate) fn watch_guide_listing(
     archive: Option<iptv_core::guide::Program>,
 ) {
     let event = option.event.clone();
-    let (title, speech, codes) = matchup_labels(ui, &event, &option);
+    let (title, speech, matchup) = matchup_labels(ui, &event, &option);
     let answered = untracked(|| is_confirmed(ui, &event, &option.channel));
     let pending = Pending {
         game: Game {
             event,
             title,
             speech,
-            codes,
+            matchup,
             option,
             guide_reason: None,
             fixture_replay: None,
@@ -1203,7 +1202,7 @@ pub(crate) fn watch_club_listing(ui: Owner, cup: iptv_runtime::sports::GuideCupA
             event,
             title: cup.title,
             speech: None,
-            codes: None,
+            matchup: None,
             option,
             guide_reason: None,
             fixture_replay: None,
@@ -1824,18 +1823,8 @@ pub(crate) fn live_games(ui: Owner) -> Option<LiveGames> {
                 event: event.key.clone(),
                 spoken_title: SpokenMatchup::new(matchup)
                     .map_or_else(|| matchup_title(matchup), |speech| speech.label()),
-                codes: matchup.display_pair().map_or_else(
-                    || {
-                        matchup
-                            .teams()
-                            .iter()
-                            .map(|team| team.initials.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" · ")
-                    },
-                    |pair| pair.map(|side| side.team.initials.as_str()).join(" · "),
-                ),
-                focused_title: crate::kit::sports_words::strip_matchup(matchup),
+                matchup: MatchupLabels::new(matchup),
+                title: crate::kit::sports_words::strip_matchup(matchup),
                 channel: channel_name(ui, option),
                 sure,
                 playing: active.is_some(),
@@ -1963,7 +1952,7 @@ pub(crate) fn pick(ui: Owner, event: &EventKey) {
 /// The kickoff notice's Watch: the game through its one path, full
 /// screen. The admission rechecks its evidence, PIN and capacity.
 pub(crate) fn kickoff(ui: Owner, choice: SportsOption, event: Event, roles: [VenueRole; 2]) {
-    let (title, speech, codes) = labels(ui, &choice.option, Some(event.matchup(&roles)));
+    let (title, speech, matchup) = labels(ui, &choice.option, Some(event.matchup(&roles)));
     let rejected = {
         let option = choice.option.clone();
         move || refused(ui, &option)
@@ -1984,7 +1973,7 @@ pub(crate) fn kickoff(ui: Owner, choice: SportsOption, event: Event, roles: [Ven
             event: event.key,
             title,
             speech,
-            codes,
+            matchup,
             option: choice.option,
             guide_reason: None,
             fixture_replay: None,
