@@ -203,17 +203,20 @@ pub(crate) fn vod_source(
     })
 }
 
+fn watch_request(
+    input: impl Fn() -> (Option<Key>, String) + 'static,
+    load: impl Fn((Option<Key>, String)) + 'static,
+) {
+    // NSH cancels tasks before rerunning their effect. Compare requests
+    // upstream so a guide page refresh keeps the same URL's waiter alive.
+    let request = computed(input);
+    effect(move || load(request.get()));
+}
+
 fn image_source(input: impl Fn() -> (Option<Key>, String) + 'static) -> impl Fn() -> String {
     let shown = signal(no_logo());
     let generation = signal(0u64);
-    let requested = stored(None);
-    effect(move || {
-        let request = input();
-        if requested.with(|previous| previous.as_ref() == Some(&request)) {
-            return;
-        }
-        let (key, url) = request.clone();
-        requested.replace(Some(request));
+    watch_request(input, move |(key, url)| {
         let current = generation.get_untracked().wrapping_add(1);
         generation.set(current);
         let remote_artwork = key.filter(|_| url.starts_with("emby-artwork:"));
@@ -298,6 +301,44 @@ mod tests {
         });
         ports.network.client(&config).unwrap()
     }
+
+    #[test]
+    fn guide_refresh_keeps_the_pending_logo_until_the_row_changes() {
+        use nsh_core::element::{Runtime, create_root};
+        use std::{cell::RefCell, rc::Rc};
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let pending = Rc::clone(&requests);
+        let (owner, (pages, channel)) = create_root(|| {
+            let pages = signal(0);
+            let channel = signal(1);
+            watch_request(
+                move || {
+                    let _ = pages.get();
+                    (None, format!("http://art.example.test/{}", channel.get()))
+                },
+                move |(_, url)| {
+                    let (tx, rx) = oneshot::channel::<String>();
+                    pending.borrow_mut().push((url, tx));
+                    // The task awaiting the download lives under this effect.
+                    cleanup(move || drop(rx));
+                },
+            );
+            (pages, channel)
+        });
+        pages.set(1);
+        assert_eq!(requests.borrow().len(), 1);
+        assert!(!requests.borrow()[0].1.is_canceled());
+        channel.set(2);
+        assert!(requests.borrow()[0].1.is_canceled());
+        assert_eq!(requests.borrow()[1].0, "http://art.example.test/2");
+        assert!(!requests.borrow()[1].1.is_canceled());
+        owner.dispose();
+        assert!(requests.borrow()[1].1.is_canceled());
+    }
+
     #[test]
     fn raster_headers_cannot_expand_beyond_the_decode_budget() {
         // Synthetic PNG IHDR: enough to inspect dimensions without allocating
