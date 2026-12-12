@@ -807,7 +807,7 @@ fn entering_full_screen_hides_following_results_after_show_scores() {
             wait_open(app, before);
             wait_text(app, "player-banner-game", game);
         }
-        seen.push((result, next_result_on_player_surfaces(app, game, result)));
+        seen.push((result, next_title_on_player_surfaces(app, game, result)));
     }
     assert!(
         seen.iter().all(|(_, surfaces)| *surfaces == [false; 4]),
@@ -818,7 +818,11 @@ fn entering_full_screen_hides_following_results_after_show_scores() {
     step(app.wait_for("role:button[Show scores]"));
 }
 
-fn next_result_on_player_surfaces(app: &mut Headless, game: &str, result: &str) -> [bool; 4] {
+pub(super) fn next_title_on_player_surfaces(
+    app: &mut Headless,
+    game: &str,
+    result: &str,
+) -> [bool; 4] {
     fn contains_result(app: &Headless, scope: &str, result: &str) -> [bool; 2] {
         let screen = app.screen();
         let mut pending = vec![screen.accessibility(None).unwrap().expect("player tree")];

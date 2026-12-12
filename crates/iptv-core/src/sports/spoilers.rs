@@ -50,6 +50,28 @@ pub fn looks_scored(text: &str) -> bool {
             })
 }
 
+/// Whether a programme title carries a spoiler while scores are hidden.
+pub fn programme_title_looks_scored(text: &str, names_hidden_team: impl FnOnce() -> bool) -> bool {
+    looks_scored(text)
+        || ((text.chars().any(char::is_numeric) || contains_outcome(text)) && names_hidden_team())
+}
+
+fn contains_outcome(text: &str) -> bool {
+    let words: Vec<_> = text
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    COMPATIBILITY_GRAMMAR.outcome_terms().any(|term| {
+        let term = term.split_ascii_whitespace();
+        words.windows(term.clone().count()).any(|window| {
+            window
+                .iter()
+                .zip(term.clone())
+                .all(|(word, result)| word.eq_ignore_ascii_case(result))
+        })
+    })
+}
+
 fn named_result(text: &str) -> bool {
     let grammar = &COMPATIBILITY_GRAMMAR;
     let headed = text.split_once(':').filter(|(cue, _)| result_heading(cue));
@@ -178,7 +200,46 @@ fn trailing_digits(text: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::looks_scored;
+    use super::{looks_scored, programme_title_looks_scored};
+
+    #[test]
+    fn programme_results_use_the_hidden_teams() {
+        for title in [
+            "Thornwick United 2 v 1 Calderby Rovers (FT)",
+            "Thornwick United 2 Calderby Rovers 1 Highlights",
+            "Thornwick United wins on penalties",
+            "Thornwick United 2 Calderby Rovers 1 (FT)",
+            "Thornwick Utd 3 Calderby 0",
+            "Highlights: Saltmarsh Town 3",
+            "THORN UTD · AET · highlights",
+            "Thornwick United after extra time — highlights",
+            "Thornwick United v Calderby Rovers 17:30",
+        ] {
+            assert!(programme_result(title), "{title}");
+        }
+    }
+
+    fn programme_result(title: &str) -> bool {
+        programme_title_looks_scored(title, || {
+            let words: Vec<_> = title
+                .split(|ch: char| !ch.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .map(str::to_ascii_lowercase)
+                .collect();
+            // Two snapshot games, including their short names and registry aliases.
+            [
+                &["thornwick", "united"][..],
+                &["thornwick", "utd"],
+                &["thorn", "utd"],
+                &["calderby", "rovers"],
+                &["calderby"],
+                &["saltmarsh", "town"],
+                &["thornwick", "city"],
+            ]
+            .into_iter()
+            .any(|name| words.windows(name.len()).any(|words| words == name))
+        })
+    }
 
     #[test]
     fn archive_labels_do_not_unmask_scores() {

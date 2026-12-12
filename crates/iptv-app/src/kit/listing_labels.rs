@@ -1,8 +1,12 @@
 //! Guide labels at the app's current language.
 
+use std::{collections::BTreeSet, rc::Rc};
+
 use iptv_core::guide::{GroupName, Listing, Schedule};
+use iptv_core::sports::Event;
 use iptv_presentation::lists::Entry;
 use iptv_presentation::sports::{Scores, looks_scored};
+use iptv_runtime::sports::participant_roster_names;
 use nsh_core::prelude::{Memo, computed, provide_context, use_context};
 
 pub fn listing(listing: Option<Listing>) -> String {
@@ -45,23 +49,76 @@ pub(crate) fn listing_with_score_privacy(value: Option<Listing>, protect: bool) 
 }
 
 pub(crate) fn score_safe_listing(listing: Option<Listing>) -> Option<Listing> {
-    listing.filter(|item| match item {
-        Listing::Title(title) | Listing::Live(title) => !looks_scored(title),
-        Listing::Gap | Listing::Loading => true,
-    })
+    listing.filter(|item| !listing_looks_scored(item))
 }
 
-#[derive(Clone, Copy)]
-struct SportsScores(Memo<Scores>);
+fn listing_looks_scored(listing: &Listing) -> bool {
+    match listing {
+        Listing::Title(title) | Listing::Live(title) => programme_title_looks_scored(title),
+        Listing::Gap | Listing::Loading => false,
+    }
+}
 
-pub(crate) fn provide_sports_scores(scores: impl Fn() -> Scores + 'static) {
-    provide_context(SportsScores(computed(scores)));
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProgrammeTeams(BTreeSet<Vec<String>>);
+
+impl ProgrammeTeams {
+    pub(crate) fn from_events(events: &[Event]) -> Self {
+        Self(
+            events
+                .iter()
+                .flat_map(|event| {
+                    event.participants.iter().flat_map(|team| {
+                        let display_names = std::iter::once(team.name.as_str())
+                            .chain(team.short_name.as_deref())
+                            .map(iptv_search::tokens);
+                        let roster_names =
+                            participant_roster_names(&event.league, team).map(iptv_search::tokens);
+                        display_names.chain(roster_names)
+                    })
+                })
+                .filter(|name| !name.is_empty())
+                .collect(),
+        )
+    }
+
+    pub(crate) fn hides(&self, title: &str) -> bool {
+        iptv_core::sports::programme_title_looks_scored(title, || {
+            let words = iptv_search::tokens(title);
+            self.0
+                .iter()
+                .any(|name| words.windows(name.len()).any(|phrase| phrase == name))
+        })
+    }
+}
+
+#[derive(Clone)]
+struct SportsScores {
+    scores: Memo<Scores>,
+    hides_title: Rc<dyn Fn(&str) -> bool>,
+}
+
+pub(crate) fn provide_sports_scores(
+    scores: impl Fn() -> Scores + 'static,
+    hides_title: impl Fn(&str) -> bool + 'static,
+) {
+    provide_context(SportsScores {
+        scores: computed(scores),
+        hides_title: Rc::new(hides_title),
+    });
+}
+
+pub(crate) fn programme_title_looks_scored(title: &str) -> bool {
+    match use_context::<SportsScores>() {
+        Some(context) => (context.hides_title)(title),
+        None => iptv_core::sports::programme_title_looks_scored(title, || false),
+    }
 }
 
 /// Applies the current Sports score preference to a following programme.
 pub(crate) fn sports_next_visible(title: &str) -> bool {
-    !looks_scored(title)
-        || use_context::<SportsScores>().is_some_and(|scores| scores.0.get() == Scores::Visible)
+    use_context::<SportsScores>().is_some_and(|context| context.scores.get() == Scores::Visible)
+        || !programme_title_looks_scored(title)
 }
 
 /// Safe fallbacks for a replay entered from Sports.
@@ -81,11 +138,11 @@ pub(crate) enum FixtureReplayStart {
 }
 
 impl ReplayLabels {
-    pub(crate) fn listing(&self, title: String) -> String {
-        if looks_scored(&title) {
+    pub(crate) fn listing(&self, programme: Option<Listing>) -> String {
+        if programme.as_ref().is_some_and(listing_looks_scored) {
             self.title.clone()
         } else {
-            title
+            listing(programme)
         }
     }
 }

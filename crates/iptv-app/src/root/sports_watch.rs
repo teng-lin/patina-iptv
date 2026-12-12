@@ -1461,7 +1461,8 @@ fn question_copy(
     overlaps: bool,
     guide_candidate: bool,
 ) -> (Option<String>, Option<String>) {
-    let listing = listing.filter(|listing| !iptv_presentation::sports::looks_scored(listing));
+    let listing = listing
+        .filter(|listing| !crate::kit::listing_labels::programme_title_looks_scored(listing));
     let repeats_matchup = listing.as_deref().is_some_and(|listing| {
         let listed = iptv_search::tokens(listing);
         listed == iptv_search::tokens(title)

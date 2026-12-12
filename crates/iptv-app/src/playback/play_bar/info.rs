@@ -97,7 +97,7 @@ fn program_info(
             || {
                 let listing = catalog.listing(channel, program);
                 match &replay {
-                    Some(replay) => replay.listing(crate::kit::listing_labels::listing(listing)),
+                    Some(replay) => replay.listing(listing),
                     None => {
                         crate::kit::listing_labels::listing_with_score_privacy(listing, protect)
                     }

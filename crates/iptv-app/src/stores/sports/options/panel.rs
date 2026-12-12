@@ -570,7 +570,9 @@ impl SportsStore {
             .listing
             .as_ref()
             .filter(|listing| {
-                unlocked && tag == PanelTag::NotVerified && (!hidden || !looks_scored(listing))
+                unlocked
+                    && tag == PanelTag::NotVerified
+                    && (!hidden || !self.snapshot().programme_teams.hides(listing))
             })
             .map_or_else(String::new, |listing| {
                 if !iptv_core::sports::leagues::matchup_for(&event.league.0)

@@ -15,7 +15,7 @@ pub use evidence::{
     kickoff_aligned,
 };
 
-pub use spoilers::looks_scored;
+pub use spoilers::{looks_scored, programme_title_looks_scored};
 
 /// Patina's identity for one fixture, stable across verified corrections.
 #[derive(
