@@ -31,7 +31,13 @@ pub(crate) fn playback_channel(
 pub(crate) struct ReplayLabels {
     pub(crate) title: String,
     pub(crate) channel: String,
-    pub(crate) from_fixture_start: bool,
+    pub(crate) fixture_replay: Option<FixtureReplayStart>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FixtureReplayStart {
+    Kickoff,
+    Programme,
 }
 
 impl ReplayLabels {

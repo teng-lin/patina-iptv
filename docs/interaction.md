@@ -693,6 +693,8 @@ Upcoming, Postponed or Canceled), the channel and how sure Patina is: **On your 
 playback and announcements keep scores hidden even when the hub shows them.
 Back from a replay started in Sports returns to its game. Back from the same
 programme opened through Live TV returns to the guide.
+A replay banner names kickoff when the archive opens there. If the archive
+opens at the programme start, the banner says **Watching from the start**.
 A channel name containing a score uses a channel label, and the info card and
 play bar skip a score-bearing Next listing. The shared mask keeps programme
 titles such as “News at 10-30” and “Darts: 6-4 Classic” and hides results such

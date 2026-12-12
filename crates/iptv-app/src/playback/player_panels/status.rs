@@ -65,7 +65,8 @@ fn status_of(store: PanelsStore) -> Status {
     match health {
         MainHealthFact::Hidden => Status::Hidden,
         MainHealthFact::Over => Status::Over {
-            fixture_replay: (hooks.replay_labels)().is_some_and(|replay| replay.from_fixture_start),
+            fixture_replay: (hooks.replay_labels)()
+                .is_some_and(|replay| replay.fixture_replay.is_some()),
         },
         MainHealthFact::Waiting {
             reason,

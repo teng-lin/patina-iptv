@@ -481,13 +481,24 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
                         let title = crate::kit::listing_labels::listing(
                             catalog().listing(channel(), program(store).1),
                         );
-                        replay.with(|replay| match replay {
-                            Some(replay) if replay.from_fixture_start => trf(
-                                "Watching from kickoff · {game} · scores hidden",
-                                &[("game", replay.title.as_str().into())],
-                            ),
-                            Some(replay) => replay.listing(title),
-                            None => title,
+                        use crate::kit::listing_labels::FixtureReplayStart;
+
+                        replay.with(|replay| {
+                            let Some(replay) = replay else { return title };
+                            match replay.fixture_replay {
+                                Some(start) => trf(
+                                    match start {
+                                        FixtureReplayStart::Kickoff => {
+                                            "Watching from kickoff · {game} · scores hidden"
+                                        }
+                                        FixtureReplayStart::Programme => {
+                                            "Watching from the start · {game} · scores hidden"
+                                        }
+                                    },
+                                    &[("game", replay.title.as_str().into())],
+                                ),
+                                None => replay.listing(title),
+                            }
                         })
                     })
                     .flex_1()

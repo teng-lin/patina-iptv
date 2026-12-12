@@ -52,6 +52,27 @@ pub(crate) enum From {
     Panel,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FixtureReplay {
+    Kickoff(i64),
+    ProgrammeStart,
+}
+
+impl FixtureReplay {
+    fn applied(self, ui: Owner) -> Self {
+        let Playback::CatchUp { start, offset } = crate::root::player::playback(ui) else {
+            return Self::ProgrammeStart;
+        };
+        let schedule = crate::wiring::runtime_owner::schedule();
+        let opened_at = iptv_core::guide::unix_of(&*schedule, start) + i64::from(offset);
+        if self == Self::Kickoff(opened_at) {
+            self
+        } else {
+            Self::ProgrammeStart
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Game {
     event: EventKey,
@@ -60,7 +81,7 @@ struct Game {
     codes: Option<[String; 2]>,
     option: WatchOption,
     guide_reason: Option<GuideCandidateReason>,
-    fixture_replay: bool,
+    fixture_replay: Option<FixtureReplay>,
     /// An unverified game's candidate channels, in order ("No, try…").
     candidates: Vec<WatchOption>,
     from_hub: bool,
@@ -417,7 +438,7 @@ fn current(ui: Owner, pending: &Pending) -> bool {
 
 fn commit(ui: Owner, watch: Watch, pending: Pending) {
     let Pending {
-        game,
+        mut game,
         ask,
         overlap,
         fullscreen,
@@ -425,10 +446,11 @@ fn commit(ui: Owner, watch: Watch, pending: Pending) {
         ..
     } = pending;
     let channel = game.option.channel.clone();
-    let replay_banner = replay && game.fixture_replay;
+    let replay_banner = replay && game.fixture_replay.is_some();
     let allow_question = !replay || game.option.status == WatchStatus::Possible;
     if replay {
         if let Some(start) = main_start(ui) {
+            game.fixture_replay = game.fixture_replay.map(|replay| replay.applied(ui));
             watch.replay.set(Some((start.session, game)));
         }
     } else {
@@ -776,19 +798,29 @@ pub(crate) fn replay_labels(ui: Owner) -> Option<crate::kit::listing_labels::Rep
     let watch = state(ui)?;
     replay_start(ui)?;
     let start = main_start(ui)?;
-    let labels = |game: &Game| crate::kit::listing_labels::ReplayLabels {
+    use crate::kit::listing_labels::{FixtureReplayStart, ReplayLabels};
+
+    let labels = |game: &Game, fixture_replay: Option<FixtureReplay>| ReplayLabels {
         title: game.title.clone(),
         channel: channel_name(ui, &game.option),
-        from_fixture_start: game.fixture_replay,
+        fixture_replay: fixture_replay.map(|replay| match replay {
+            FixtureReplay::Kickoff(_) => FixtureReplayStart::Kickoff,
+            FixtureReplay::ProgrammeStart => FixtureReplayStart::Programme,
+        }),
     };
 
-    replay_game(ui).as_ref().map(labels).or_else(|| {
-        watch.pending.with(|pending| {
-            let pending = pending.as_ref()?;
-            (pending.replay && pending.selected(&start) && current(ui, pending))
-                .then(|| labels(&pending.game))
+    replay_game(ui)
+        .as_ref()
+        .map(|game| labels(game, game.fixture_replay))
+        .or_else(|| {
+            watch.pending.with(|pending| {
+                let pending = pending.as_ref()?;
+                (pending.replay && pending.selected(&start) && current(ui, pending)).then(|| {
+                    let replay = pending.game.fixture_replay.map(|replay| replay.applied(ui));
+                    labels(&pending.game, replay)
+                })
+            })
         })
-    })
 }
 
 fn event_for_replay(ui: Owner, key: &EventKey) -> bool {
@@ -972,7 +1004,12 @@ fn watch_choice(
     let (title, speech, codes) = matchup_labels(ui, &event, &choice.option);
     let ask = choice.option.status == WatchStatus::Possible
         && !untracked(|| is_confirmed(ui, &event, &choice.option.channel));
-    let fixture_replay = action == SportsPlaybackAction::StartOver && event_for_replay(ui, &event);
+    let fixture_replay =
+        (action == SportsPlaybackAction::StartOver && event_for_replay(ui, &event)).then(|| {
+            choice
+                .kickoff()
+                .map_or(FixtureReplay::ProgrammeStart, FixtureReplay::Kickoff)
+        });
     let guide_reason = choice.guide_candidate_reason();
     let overlap = choice.listing_overlaps();
     let pending = Pending {
@@ -1046,7 +1083,7 @@ pub(crate) fn watch_unsure(ui: Owner, candidates: Vec<WatchOption>, at: usize, f
             codes,
             option,
             guide_reason,
-            fixture_replay: false,
+            fixture_replay: None,
             candidates,
             from_hub: from_hub(ui, from),
         },
@@ -1082,7 +1119,7 @@ pub(crate) fn watch_guide_listing(
             codes,
             option,
             guide_reason: None,
-            fixture_replay: false,
+            fixture_replay: None,
             candidates: Vec::new(),
             from_hub: false,
         },
@@ -1164,7 +1201,7 @@ pub(crate) fn watch_club_listing(ui: Owner, cup: iptv_runtime::sports::GuideCupA
             codes: None,
             option,
             guide_reason: None,
-            fixture_replay: false,
+            fixture_replay: None,
             candidates: Vec::new(),
             from_hub: true,
         },
@@ -1924,7 +1961,7 @@ pub(crate) fn kickoff(ui: Owner, choice: SportsOption, event: Event, roles: [Ven
             codes,
             option: choice.option,
             guide_reason: None,
-            fixture_replay: false,
+            fixture_replay: None,
             candidates: Vec::new(),
             from_hub: from_hub(ui, From::Kickoff),
         },

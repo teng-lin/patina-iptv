@@ -44,14 +44,26 @@ fn launch_matchday(
     scenario: PremierLeagueScenario,
     follow: &str,
 ) -> (Fixture, i64, Server) {
-    let day = 86_400;
-    let now = crate::support::now().div_euclid(day) * day + 15 * 3600 + 50 * 60;
+    launch_matchday_with_guide(home, scenario, follow, |guide, _| guide)
+}
+
+fn launch_matchday_with_guide(
+    home: Home,
+    scenario: PremierLeagueScenario,
+    follow: &str,
+    edit_guide: impl FnOnce(String, i64) -> String,
+) -> (Fixture, i64, Server) {
+    const DAY: i64 = 86_400;
+    // Guide evidence is committed on real time, before the app's fixture clock.
+    let earliest = crate::support::now() + 300;
+    let slot = earliest.div_euclid(DAY) * DAY + 15 * 3600 + 50 * 60;
+    let now = slot + if slot < earliest { DAY } else { 0 };
     let server = streams();
     let (playlist, guide) = generated_premier_league_lineup(scenario, now, |channel| {
         server.url(&format!("/a.m3u8?channel={channel}"))
     });
     let guide_path = home.path().join("pl.xml");
-    std::fs::write(&guide_path, guide).unwrap();
+    std::fs::write(&guide_path, edit_guide(guide, now)).unwrap();
     let mut settings = Settings::new();
     for (key, value) in [
         (keys::SPORTS_ENABLED.as_str(), Value::Bool(true)),
@@ -245,6 +257,50 @@ fn premier_league_live_question_defaults_to_live_and_keeps_replay_one_left_away(
             .unwrap()
     );
     assert_eq!(iptv_app::player_opens(0), before + 1);
+}
+
+#[test]
+fn premier_league_replay_after_kickoff_labels_the_programme_start() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::Matchday;
+    let Some(home) = isolated(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, now, _server) =
+        launch_matchday_with_guide(home, scenario, "THU", |guide, now| {
+            let kickoff = scenario.kickoff(now);
+            let prefix = "<programme channel=\"crown-main\" start=\"";
+            let early = iptv_epg::format_xmltv_time(kickoff - 3600);
+            let late = iptv_epg::format_xmltv_time(kickoff + 5 * 60);
+            let original = format!("{prefix}{early}");
+            assert!(guide.contains(&original));
+            guide.replacen(&original, &format!("{prefix}{late}"), 1)
+        });
+    let app = &mut fixture.app;
+    let sources = crate::tv_shared_controls::record_players(app);
+    open_hub(app, MAIN);
+    league_agenda(app);
+    step(app.wait_for(
+        "id:sports-agenda-events >> role:button[Riverhall Borough – Barrowfen Mariners]",
+    ));
+    open_panel(app, MAIN);
+    let before = iptv_app::player_opens(0);
+    step(app.press("id:menu-panel >> role:menuitem[/^Watch from kickoff/]"));
+    wait_open(app, before);
+    let utc = format!("utc={}", scenario.kickoff(now) + 5 * 60);
+    sources.wait(
+        app,
+        "archive opens at the later programme start",
+        WAIT,
+        |fact| {
+            fact.sources
+                .last()
+                .is_some_and(|source| source.contains(&utc))
+        },
+    );
+    step(app.wait_for(&format!(
+        "id:player-banner >> text:Watching from the start · {MAIN} · scores hidden"
+    )));
 }
 
 #[test]
