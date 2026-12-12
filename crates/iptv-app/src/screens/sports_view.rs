@@ -18,7 +18,7 @@ use crate::kit::scale::Scale;
 use crate::kit::sports_words::{event_time, kickoff_time, league_name, watch_label};
 use crate::kit::ui_kit::{self, TOUCH, round_back};
 use crate::stores::sports::{
-    FixtureCoverage, GuideCoverage, Pane, PlaybackIntent, SportsControl, SportsStore,
+    ChannelNotice, FixtureCoverage, GuideCoverage, Pane, PlaybackIntent, SportsControl, SportsStore,
 };
 use crate::theme::{BRIGHT_TEXT, RADIUS, TEXT_SECONDARY_ALPHA};
 use crate::tint;
@@ -329,9 +329,11 @@ fn preview_card(
     )
 }
 
-fn ended_listing(store: SportsStore, event: &Event) -> Option<&'static str> {
-    (event.status == EventStatus::Live && store.live_listing_has_ended(&event.key))
-        .then(|| tr("The guide listing has ended"))
+fn channel_notice_text(notice: ChannelNotice) -> &'static str {
+    match notice {
+        ChannelNotice::ListingEnded => tr("The guide listing has ended"),
+        ChannelNotice::NoChannel => tr("Not on your channels"),
+    }
 }
 
 fn hub_event_time(event: &Event, scores: Scores) -> String {
@@ -398,8 +400,8 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
                 secondary(size, move || {
                     focused.with(|event| {
                         event.as_ref().map_or_else(String::new, |event| {
-                            if let Some(label) = ended_listing(store, event) {
-                                return label.to_owned();
+                            if store.channel_notice(event) == Some(ChannelNotice::ListingEnded) {
+                                return channel_notice_text(ChannelNotice::ListingEnded).to_owned();
                             }
                             store.first_channel(&event.key).map_or_else(
                                 || tr("Not on your channels").to_owned(),

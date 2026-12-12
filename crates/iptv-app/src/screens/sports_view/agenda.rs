@@ -1,6 +1,6 @@
 //! A single scrollable schedule for narrow windows and handheld devices.
 
-use iptv_core::sports::{Event, EventStatus};
+use iptv_core::sports::Event;
 use iptv_presentation::{
     browse::RailItem,
     sports::{Absence, Row, RowKey},
@@ -320,16 +320,7 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
     let event_key = event.key.clone();
     let availability = computed({
         let event = event.clone();
-        move || {
-            if event.status == EventStatus::Postponed {
-                return None;
-            }
-            super::ended_listing(store, &event).or_else(|| {
-                store
-                    .schedule_only(&event.key)
-                    .then(|| tr("Not on your channels"))
-            })
-        }
+        move || store.channel_notice(&event).map(super::channel_notice_text)
     });
     let label = event.clone();
     let context_key = event.key.clone();

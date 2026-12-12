@@ -177,6 +177,12 @@ pub(crate) enum SearchOrigin {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChannelNotice {
+    ListingEnded,
+    NoChannel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LoadState {
     pub loading: bool,
     pub failed: bool,
@@ -770,31 +776,31 @@ impl SportsStore {
         })
     }
 
-    pub(crate) fn live_listing_has_ended(self, key: &EventKey) -> bool {
+    pub(crate) fn channel_notice(self, event: &Event) -> Option<ChannelNotice> {
+        if event.status == EventStatus::Postponed {
+            return None;
+        }
         let now = self.now();
         self.snapshot.with(|snapshot| {
-            let key = snapshot.canonical(key);
-            let mut airings = snapshot
+            let key = snapshot.canonical(&event.key);
+            let mut choices = snapshot
                 .options
                 .iter()
-                .filter(|choice| {
-                    &choice.option.event == key
-                        && choice.option.status != WatchStatus::Restricted
-                        && choice.listing.is_some()
-                })
-                .map(|choice| choice.option.airing);
-            airings.clone().any(|airing| airing.end() <= now)
-                && !airings.any(|airing| airing.contains(now))
-        })
-    }
-
-    pub(crate) fn schedule_only(self, key: &EventKey) -> bool {
-        self.snapshot.with(|snapshot| {
-            let key = snapshot.canonical(key);
-            snapshot.fixture_events.contains(key)
-                && !snapshot.options.iter().any(|choice| {
-                    &choice.option.event == key && choice.option.status == WatchStatus::Confirmed
-                })
+                .filter(|choice| &choice.option.event == key);
+            if event.status == EventStatus::Live {
+                let mut listings = choices.clone().filter_map(|choice| {
+                    (choice.option.status != WatchStatus::Restricted && choice.listing.is_some())
+                        .then_some(choice.option.airing)
+                });
+                if listings.clone().any(|airing| airing.end() <= now)
+                    && !listings.any(|airing| airing.contains(now))
+                {
+                    return Some(ChannelNotice::ListingEnded);
+                }
+            }
+            (snapshot.fixture_events.contains(key)
+                && !choices.any(|choice| choice.option.status == WatchStatus::Confirmed))
+            .then_some(ChannelNotice::NoChannel)
         })
     }
 

@@ -1,7 +1,7 @@
 use super::{
-    AgendaAction, Choice, DetailsAction, FixtureCoverage, FollowState, GroupKey, GuideCoverage,
-    Hooks, LoadState, OpenEventFrom, Pane, Panel, PlaybackIntent, ReminderEdit, Scores, Snapshot,
-    SportsControl, SportsFollow, SportsFollows, SportsStore,
+    AgendaAction, ChannelNotice, Choice, DetailsAction, FixtureCoverage, FollowState, GroupKey,
+    GuideCoverage, Hooks, LoadState, OpenEventFrom, Pane, Panel, PlaybackIntent, ReminderEdit,
+    Scores, Snapshot, SportsControl, SportsFollow, SportsFollows, SportsStore,
 };
 use crate::stores::ports::BoxFuture;
 use iptv_core::{
@@ -287,7 +287,7 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
             );
             assert_eq!(store.event(&live.key), Some(live.clone()));
             assert_eq!(store.event(&next.key), Some(next.clone()));
-            assert!(store.schedule_only(&live.key));
+            assert_eq!(store.channel_notice(&live), Some(ChannelNotice::NoChannel));
             assert_eq!(store.snapshot().guide, GuideCoverage::Stale);
             assert_eq!(store.snapshot().fixture_status, FixtureCoverage::Stale);
             assert!(store.snapshot().complete_fixture_windows.is_empty());
@@ -609,7 +609,7 @@ fn fixture_consent_uses_the_saved_result_and_disabling_hides_fixture_data() {
                 },
                 ..Snapshot::default()
             }));
-            assert!(store.schedule_only(&next.key));
+            assert_eq!(store.channel_notice(&next), Some(ChannelNotice::NoChannel));
             store.configure_fixtures(true, false);
             assert!(!store.fixture_enabled());
             assert_eq!(store.event(&next.key), None);
@@ -1532,9 +1532,14 @@ fn hub_preview_skips_ended_listings_for_live_games() {
 
         store.publish(Some(snapshot.clone()));
         assert_eq!(store.first_channel(&game.key), None);
+        assert_eq!(
+            store.channel_notice(&game),
+            Some(ChannelNotice::ListingEnded)
+        );
 
         snapshot.options.push(choice(&game, "Meridian Sport 1"));
         store.publish(Some(snapshot));
+        assert_eq!(store.channel_notice(&game), None);
         assert_eq!(
             store.first_channel(&game.key),
             Some(("Meridian Sport 1".into(), WatchStatus::Confirmed)),
