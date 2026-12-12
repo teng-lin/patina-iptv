@@ -35,6 +35,9 @@ fn launch(home: Home, server: &Server, archive: bool) -> Fixture {
     )
 }
 
+const CURRENT_GUIDE_PROGRAMME: &str =
+    "id:guide-row >> text:/Generated live|Northport vs Lake City/";
+
 fn launch_with_guide(
     home: Home,
     server: &Server,
@@ -42,7 +45,10 @@ fn launch_with_guide(
     xml: String,
     configure: impl FnOnce(&mut nsh_engine::EngineConfig),
 ) -> Fixture {
-    launch_inner(home, server, archive, xml, false, |_, _| {}, configure)
+    wait_for_guide(
+        launch_inner(home, server, archive, xml, false, |_, _| {}, configure),
+        CURRENT_GUIDE_PROGRAMME,
+    )
 }
 
 /// [`launch_with_guide`], with `prepare` given the database and the
@@ -55,7 +61,30 @@ pub(super) fn launch_prepared(
     prepare: impl FnOnce(&std::path::Path, iptv_store_sqlite::SourceId),
     configure: impl FnOnce(&mut nsh_engine::EngineConfig),
 ) -> Fixture {
-    launch_inner(home, server, archive, xml, false, prepare, configure)
+    launch_prepared_waiting_for(
+        home,
+        server,
+        archive,
+        xml,
+        prepare,
+        configure,
+        CURRENT_GUIDE_PROGRAMME,
+    )
+}
+
+pub(super) fn launch_prepared_waiting_for(
+    home: Home,
+    server: &Server,
+    archive: bool,
+    xml: String,
+    prepare: impl FnOnce(&std::path::Path, iptv_store_sqlite::SourceId),
+    configure: impl FnOnce(&mut nsh_engine::EngineConfig),
+    guide_programme: &str,
+) -> Fixture {
+    wait_for_guide(
+        launch_inner(home, server, archive, xml, false, prepare, configure),
+        guide_programme,
+    )
 }
 
 /// [`launch_with_guide`], with Local B (the live game's channel) behind
@@ -68,7 +97,10 @@ fn launch_locked(
     locked: bool,
     configure: impl FnOnce(&mut nsh_engine::EngineConfig),
 ) -> Fixture {
-    launch_inner(home, server, archive, xml, locked, |_, _| {}, configure)
+    wait_for_guide(
+        launch_inner(home, server, archive, xml, locked, |_, _| {}, configure),
+        CURRENT_GUIDE_PROGRAMME,
+    )
 }
 
 fn launch_inner(
@@ -106,7 +138,7 @@ fn launch_inner(
     ] {
         settings.set(key, value).unwrap();
     }
-    let mut fixture = launch_playlist(
+    launch_playlist(
         home,
         settings,
         true,
@@ -147,13 +179,11 @@ fn launch_inner(
             configure(config);
         },
         |_| {},
-    );
-    // Each scenario leaves at least one of these current programs in the
-    // guide. A later game's cell can be outside the visible time range.
-    step(fixture.app.wait_for_within(
-        "id:guide-row >> text:/Generated live|Northport vs Lake City/",
-        WAIT,
-    ));
+    )
+}
+
+fn wait_for_guide(mut fixture: Fixture, guide_programme: &str) -> Fixture {
+    step(fixture.app.wait_for_within(guide_programme, WAIT));
     fixture
 }
 
@@ -855,15 +885,15 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
     let now = crate::support::now().div_euclid(60) * 60;
     // Kickoff is still in the future, with a ten-minute alarm already due.
     // No clock advances or external notifications are needed.
-    let title = "Northport vs Summit";
+    let reminder_game = "Red Valley – Summit";
     let xml = iptv_app::generated_sports_guide(now).replace(
         &format!(
-            "start=\"{}\" stop=\"{}\"><title>{title}",
+            "start=\"{}\" stop=\"{}\"><title>Northport vs Summit",
             iptv_epg::format_xmltv_time(now + 3_600),
             iptv_epg::format_xmltv_time(now + 9_000)
         ),
         &format!(
-            "start=\"{}\" stop=\"{}\"><title>{title}",
+            "start=\"{}\" stop=\"{}\"><title>Red Valley vs Summit",
             iptv_epg::format_xmltv_time(now + 420),
             iptv_epg::format_xmltv_time(now + 5_820)
         ),
@@ -889,9 +919,9 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
     assert!(!app.screen().matches("id:guide-sports-entry").unwrap());
     open_rail_item(app, "Sports hub");
     step(app.press("id:sports-agenda-groups >> role:tab[NBA]"));
-    let game = "id:sports-agenda-events >> role:button[Northport – Summit]";
+    let game = "id:sports-agenda-events >> role:button[Red Valley – Summit]";
     step(app.press(game));
-    wait_text(app, "menu-title", OTHER_GAME);
+    wait_text(app, "menu-title", reminder_game);
     let add = "id:menu-panel >> role:menuitem[Remind me 10 minutes before tip-off]";
     let cancel = "id:menu-panel >> role:menuitem[Cancel reminder]";
     step(app.press(add));
@@ -903,14 +933,16 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
         |items| {
             items.iter().any(|item| matches!(
             item,
-            NotificationCommand::Show { notification, .. } if notification.title == OTHER_GAME
+            NotificationCommand::Show { notification, .. } if notification.title == reminder_game
         ))
         },
     );
     let (request, notice) = shown
         .iter()
         .find_map(|item| match item {
-            NotificationCommand::Show { id, notification } if notification.title == OTHER_GAME => {
+            NotificationCommand::Show { id, notification }
+                if notification.title == reminder_game =>
+            {
                 Some((*id, notification))
             }
             _ => None,
@@ -957,7 +989,7 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
             PayloadValue::Str(notice.id.clone()),
         )],
     );
-    wait_text(app, "menu-title", OTHER_GAME);
+    wait_text(app, "menu-title", reminder_game);
     assert_eq!(
         iptv_app::player_opens(0),
         opens,

@@ -489,7 +489,7 @@ root/sports_watch.rs	question	builder-or-workflow	-
 root/sports_watch.rs	replay_labels	builder-or-workflow	-
 root/sports_watch.rs	returns_to_hub	builder-or-workflow	-
 root/sports_watch.rs	reused	builder-or-workflow	-
-root/sports_watch.rs	unconfirm	forwarder	-
+root/sports_watch.rs	unconfirm	builder-or-workflow	-
 root/sports_watch.rs	unverified_tag	builder-or-workflow	-
 root/sports_watch.rs	watch	builder-or-workflow	-
 root/sports_watch.rs	watch_guide_listing	builder-or-workflow	-
