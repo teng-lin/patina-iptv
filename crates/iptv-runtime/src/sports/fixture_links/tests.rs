@@ -144,6 +144,7 @@ fn replay_kickoff_prefers_the_fixture_to_the_listing_start() {
         names: NameEvidence::Title,
         direct: true,
         guide_event: None,
+        candidate: None,
     });
 
     assert_eq!(choice.option.airing.start(), 10_000);
