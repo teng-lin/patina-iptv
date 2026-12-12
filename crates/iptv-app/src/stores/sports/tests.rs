@@ -2559,3 +2559,78 @@ fn hub_ok_keeps_snapshot_order_for_live_only_feeds_in_every_league() {
         );
     }
 }
+
+#[test]
+fn playable_candidates_precede_the_guide_and_get_initial_focus_in_every_league() {
+    use iptv_presentation::menu::SportsItem;
+
+    for league in ["nfl", "nba", "ncaaf", "ncaab", "premier-league"] {
+        with_store(Hooks::default(), |store| {
+            let mut live = event("generated-live", -900, EventStatus::Live);
+            live.league = LeagueKey(league.into());
+            let mut first = choice(&live, "Generated candidate Alpha");
+            first.option.status = WatchStatus::Possible;
+            let mut second = choice(&live, "Generated candidate Beta");
+            second.option.status = WatchStatus::Possible;
+            second.number = Some(8);
+            let mut third = choice(&live, "Generated candidate Gamma");
+            third.option.status = WatchStatus::Possible;
+            third.number = Some(9);
+            let mut fourth = choice(&live, "Generated candidate Delta");
+            fourth.option.status = WatchStatus::Possible;
+            fourth.number = Some(10);
+            let mut earlier = choice(&live, "Generated ended listing");
+            earlier.option.status = WatchStatus::Possible;
+            earlier.option.airing = interval(-900, -60);
+            earlier.number = Some(1);
+            let mut snapshot = Snapshot {
+                events: vec![live.clone()],
+                options: vec![earlier, second, first, third, fourth],
+                ..Snapshot::default()
+            };
+            store.publish(Some(snapshot.clone()));
+            let panel = game(&live);
+            let rows = store.panel_rows(&panel).unwrap();
+            let expected = panel_lines(store, &panel)
+                .into_iter()
+                .filter_map(|(item, title)| item.map(|item| (item, title)))
+                .collect::<Vec<_>>();
+            assert!(
+                matches!(expected.as_slice(), [(SportsItem::Watch(_), first), (SportsItem::Watch(_), second), ..]
+                    if first == "Generated candidate Alpha" && second == "Generated candidate Beta"),
+                "{league}: {expected:?}"
+            );
+            assert_eq!(rows.initial, Some(expected[0].0), "{league}");
+            assert!(
+                expected
+                    .iter()
+                    .position(|(item, _)| *item == SportsItem::Guide)
+                    .is_some_and(|position| position >= 2),
+                "{league}: {expected:?}"
+            );
+            let PanelOutcome::ChangeChannelPage(next, focus) =
+                store.panel_choose(&panel, SportsItem::ShowMoreChannels)
+            else {
+                panic!("{league}: expected a second candidate page");
+            };
+            let second_page = panel_lines(store, &next);
+            assert!(
+                matches!(second_page.iter().find_map(|(item, title)| item.map(|item| (item, title))),
+                    Some((item @ SportsItem::Watch(_), title))
+                        if Some(item) == focus && title == "Generated candidate Delta"),
+                "{league}: {second_page:?}, focus {focus:?}"
+            );
+            snapshot.options.clear();
+            store.publish(Some(snapshot));
+            let rows = store.panel_rows(&panel).unwrap();
+            assert_eq!(rows.initial, Some(SportsItem::Guide), "{league}");
+            assert_eq!(
+                panel_lines(store, &panel)
+                    .iter()
+                    .find_map(|(item, _)| *item),
+                Some(SportsItem::Guide),
+                "{league}"
+            );
+        });
+    }
+}

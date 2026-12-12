@@ -330,7 +330,15 @@ fn premier_league_candidates_explain_the_guess_and_exhaust_into_the_guide() {
     wait_text(app, "menu-title", CANDIDATE);
     step(app.wait_for("id:menu-panel >> text:Not sure which channel. These might be showing it"));
     assert_eq!(iptv_app::player_opens(0), before);
-    step(app.press("id:menu-panel >> role:menuitem[/^Harbor Sports/]"));
+    let candidate = "id:menu-panel >> role:menuitem[/^Harbor Sports/]";
+    step(
+        app.wait_until("the first candidate has focus", WAIT, |screen| {
+            screen
+                .accessibility_state(candidate)
+                .is_ok_and(|state| state.selected)
+        }),
+    );
+    step(app.press_key("enter"));
     wait_open(app, before);
     step(app.wait_for("id:game-check >> text:/The guide lists this match from.*before kick-off/"));
     step(app.wait_for(

@@ -196,6 +196,12 @@ impl SportsStore {
             0
         };
         let only_guesses = candidates > 0 && channels.iter().all(|choice| !self.trusted(choice));
+        let first_candidate = only_guesses
+            && !finished
+            && channels
+                .first()
+                .is_some_and(|choice| self.playable_candidate(choice));
+        let first = channel_offset(channel_page, channels.len());
         actions.retain(|action| {
             if matches!(action, DetailsAction::Reminder(_)) {
                 self.push_action(&mut rows, &event, action);
@@ -215,7 +221,9 @@ impl SportsStore {
             channels
                 .first()
                 .map(|choice| SportsItem::FromKickoff(channel_id(&choice.option)))
-        } else if channels.is_empty() || (only_guesses && profile.prefer_guide_for_candidates) {
+        } else if channels.is_empty()
+            || (only_guesses && !first_candidate && profile.prefer_guide_for_candidates)
+        {
             if channels.is_empty() {
                 rows.note(tr(match GameNoun::for_league(&event.league.0) {
                     GameNoun::Game => {
@@ -228,10 +236,11 @@ impl SportsStore {
             }
             self.push_guide(&mut rows, &event);
             Some(SportsItem::Guide)
+        } else if first_candidate {
+            channels.get(first).map(|choice| self.channel_item(choice))
         } else {
             None
         };
-        let first = channel_offset(channel_page, channels.len());
         for (position, choice) in channels.iter().enumerate().skip(first).take(CHANNEL_LIMIT) {
             if finished {
                 let line = self.archive_line(&event, choice, position == 0);
@@ -279,6 +288,9 @@ impl SportsStore {
                 SportsItem::PreviousChannels,
                 tr("Previous channels").to_owned(),
             );
+        }
+        if first_candidate {
+            self.push_guide(&mut rows, &event);
         }
         actions.retain(|action| match action {
             DetailsAction::Watch(_) | DetailsAction::Switch(_) | DetailsAction::Guide(_) => false,
@@ -382,8 +394,14 @@ impl SportsStore {
             if channels.iter().any(|choice| self.trusted(choice)) {
                 channels.retain(|choice| self.trusted(choice));
             }
+        } else if channels.iter().all(|choice| !self.trusted(choice)) {
+            channels.sort_by_key(|choice| !self.playable_candidate(choice));
         }
         channels
+    }
+
+    fn playable_candidate(self, choice: &Choice) -> bool {
+        choice.option.status == WatchStatus::Possible && self.watchable(choice)
     }
 
     /// How many current guide channels can be tried when the game has no verified channel.
