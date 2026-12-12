@@ -117,7 +117,7 @@ fn sports_entry_focuses_followed_byes_and_games_as_the_schedule_arrives() {
         assert_eq!(store.focus().group, GroupKey::Today);
         assert_eq!(store.focus().row.as_ref(), Some(&followed_row));
         assert_eq!(store.focus().event.as_ref(), Some(&finished.key));
-        assert_eq!(store.pan_reset().1, Some(NOW - 3_800));
+        assert_eq!(store.timeline_facts().pan_target, Some(NOW - 3_800));
 
         // A live game on that row takes precedence over the next kickoff.
         let mut followed_live = event("generated-followed-live", -450, EventStatus::Live);

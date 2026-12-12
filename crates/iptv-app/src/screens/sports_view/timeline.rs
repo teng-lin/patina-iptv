@@ -213,9 +213,15 @@ pub(super) fn grid(
 ) -> impl IntoElement {
     let group = computed(move || store.focus().group);
     let events = computed(move || group.with(|group| store.group_events(group)));
+    let timeline = computed(move || store.timeline_facts());
     let projection = computed(move || {
         events.with(|events| {
-            Timeline::new(store.window(), store.now(), Coverage::ListedGames, events)
+            Timeline::new(
+                timeline.get().window,
+                store.now(),
+                Coverage::ListedGames,
+                events,
+            )
         })
     });
     let viewport = Viewport::new(projection, size);
@@ -264,7 +270,8 @@ pub(super) fn grid(
         if w <= 0.0 {
             return;
         }
-        let (generation, target) = store.pan_reset();
+        let facts = timeline.get();
+        let (generation, target) = (facts.pan_generation, facts.pan_target);
         let at = (focus.group.clone(), generation);
         let (group_changed, reset) = previous.with(|last| {
             last.replace(at)

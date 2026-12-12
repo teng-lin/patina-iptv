@@ -61,10 +61,11 @@ pub(super) fn content(
     let layout = preview.layout;
     let entries = computed(move || agenda_entries(store));
     let list_ref = element_ref();
-    let last_pan = stored(store.pan_reset().0);
+    let pan_generation = computed(move || store.timeline_facts().pan_generation);
+    let last_pan = stored(pan_generation.get());
     let last_empty_row = stored(None);
     effect(move || {
-        let (generation, _) = store.pan_reset();
+        let generation = pan_generation.get();
         let focus = store.focus();
         let empty_row = focus
             .row

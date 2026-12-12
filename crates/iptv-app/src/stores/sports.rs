@@ -151,6 +151,13 @@ pub(crate) struct ClubRowText {
     pub cup: Option<(String, bool)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TimelineFacts {
+    pub window: Interval,
+    pub pan_generation: u64,
+    pub pan_target: Option<i64>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HubLoad {
     pub reading_guide: bool,
@@ -684,8 +691,14 @@ impl SportsStore {
         self.reconcile();
     }
 
-    pub(crate) fn pan_reset(self) -> (u64, Option<i64>) {
-        self.reset_pan.get()
+    /// The visible schedule range and its latest navigation request.
+    pub(crate) fn timeline_facts(self) -> TimelineFacts {
+        let (pan_generation, pan_target) = self.reset_pan.get();
+        TimelineFacts {
+            window: self.window(),
+            pan_generation,
+            pan_target,
+        }
     }
 
     fn request_pan(self, instant: Option<i64>) {
@@ -696,7 +709,7 @@ impl SportsStore {
     }
 
     /// The displayed interval for the active Sports group.
-    pub(crate) fn window(self) -> Interval {
+    fn window(self) -> Interval {
         let schedule = match self.focus().group {
             GroupKey::League(league) => Schedule::for_league(&league.0),
             _ => Schedule::overview(),
