@@ -1,6 +1,6 @@
 //! Bounded, coherent sports evidence reads over the effective guide.
 use super::{Result, digest, scope};
-use crate::epg::{PROGRAM_EXPLICIT_END, program_broadcast};
+use crate::epg::{PROGRAM_EXPLICIT_END, PROGRAM_OVERLAP_TRIMMED, program_broadcast};
 use crate::{Store, StoreError};
 use iptv_epg::FeedId;
 use iptv_library::SourceId;
@@ -634,7 +634,9 @@ impl Collect<'_> {
                 title.clone(),
                 category.clone(),
                 explicit_end.to_string(),
-                flags.to_string(),
+                // Preserve existing dismissals when an identical reimport
+                // records why the guide end was shortened.
+                (flags & !PROGRAM_OVERLAP_TRIMMED).to_string(),
                 binding.verified.to_string(),
                 selected.station_name.clone().unwrap_or_default(),
             ]);
@@ -653,6 +655,7 @@ impl Collect<'_> {
                 category,
                 description,
                 explicit_end,
+                overlap_trimmed: flags & PROGRAM_OVERLAP_TRIMMED != 0,
                 broadcast,
                 fresh_until: binding.fresh_until,
                 revision,

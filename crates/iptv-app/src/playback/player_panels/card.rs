@@ -7,7 +7,7 @@
 //! A game (Sports) adds to both: the matchup as the title, its state, the
 //! channel and how sure Patina is that it shows the game.
 
-use iptv_core::guide::{Airing, Program};
+use iptv_core::guide::{Airing, Listing, Program};
 use iptv_presentation::panels::Line;
 use iptv_presentation::player_info::{StreamFormat, badges, minutes_left, rates};
 use nsh_core::prelude::*;
@@ -206,18 +206,51 @@ pub(super) fn info_card(
     let channel = move || program(store).0;
     let now = move || program(store).1;
     let catalog_next = hooks.catalog.clone();
-    let next = move || catalog_next().program_at(channel(), now().end);
     let stream_format = hooks.stream_format.clone();
     let format = move || stream_format();
     let on_demand_logo = hooks.on_demand_active.clone();
     let recorded_title = hooks.recorded_info.clone();
     let catalog_title = hooks.catalog.clone();
     let on_demand_next = hooks.on_demand_active.clone();
-    let catalog_next_listing = hooks.catalog.clone();
     let game_title = hooks.game.clone();
     let game_hook = hooks.game.clone();
     let game_line = computed(move || game_hook());
     let replay = computed(move || panel_replay(store));
+    let next = computed(move || {
+        if on_demand_next() {
+            return None;
+        }
+        let p = catalog_next().program_at(channel(), now().end);
+        let listing = catalog_next().listing(channel(), p);
+        let title = if game_line.with(Option::is_some) || replay.with(Option::is_some) {
+            match listing {
+                Some(Listing::Title(title) | Listing::Live(title))
+                    if p.start >= now().end
+                        && !title.trim().is_empty()
+                        && !looks_scored(&title) =>
+                {
+                    title
+                }
+                _ => return None,
+            }
+        } else {
+            crate::kit::listing_labels::listing(listing)
+        };
+        Some(crate::kit::i18n::trf(
+            "Next  {time}  {title}",
+            &[
+                ("time", (&clock(p.start)).into()),
+                ("title", (&title).into()),
+            ],
+        ))
+    });
+    let logo_url = computed(move || {
+        if on_demand_logo() {
+            None
+        } else {
+            logo(store, channel())
+        }
+    });
     view()
         .test_id("player-card")
         .flex_row()
@@ -227,29 +260,29 @@ pub(super) fn info_card(
         .py(px(16.0))
         .rounded(px(RADIUS_LARGE))
         .bg(panel)
-        .child(
-            // The logo slot stays when a channel has none.
-            view()
-                .w(px(LOGO_W))
-                .h(px(LOGO_H))
-                .rounded(px(RADIUS))
-                .bg(tint(WHITE, RESTING_ALPHA))
-                .child(
-                    image(crate::kit::content_image::source(move || {
-                        if on_demand_logo() {
-                            no_logo()
-                        } else {
-                            logo(store, channel()).unwrap_or_else(no_logo)
-                        }
-                    }))
-                    .w_full()
-                    .h_full()
-                    .object_fit(ResizeMode::Contain),
-                ),
-        )
+        .child(when(
+            move || game_line.with(Option::is_none) || logo_url.with(Option::is_some),
+            move || {
+                view()
+                    .w(px(LOGO_W))
+                    .h(px(LOGO_H))
+                    .flex_shrink_0()
+                    .rounded(px(RADIUS))
+                    .bg(tint(WHITE, RESTING_ALPHA))
+                    .child(
+                        image(crate::kit::content_image::source(move || {
+                            logo_url.get().unwrap_or_else(no_logo)
+                        }))
+                        .w_full()
+                        .h_full()
+                        .object_fit(ResizeMode::Contain),
+                    )
+            },
+        ))
         .child(
             view()
                 .flex_1()
+                .min_w(px(0.0))
                 .gap(px(5.0))
                 .child(
                     view()
@@ -272,12 +305,20 @@ pub(super) fn info_card(
                                     })
                                 })
                             })
+                            .test_id("player-card-channel")
                             .flex_1()
-                            .number_of_lines(1)
+                            .min_w(px(0.0))
+                            .number_of_lines(move || {
+                                if game_line.with(Option::is_some) {
+                                    2_u32
+                                } else {
+                                    1
+                                }
+                            })
                             .text_size(px(OSD_DETAIL))
                             .text_color(secondary()),
                         )
-                        .children((0..3).map(move |i| badge(store, format.clone(), i))),
+                        .children((0..3).map(move |i| badge(store, format.clone(), i, game_line))),
                 )
                 .child(
                     text(move || {
@@ -294,7 +335,14 @@ pub(super) fn info_card(
                             })
                         })
                     })
-                    .number_of_lines(1)
+                    .test_id("player-card-title")
+                    .number_of_lines(move || {
+                        if game_line.with(Option::is_some) {
+                            2_u32
+                        } else {
+                            1
+                        }
+                    })
                     .text_size(px(OSD_TITLE))
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(WHITE)),
@@ -303,7 +351,7 @@ pub(super) fn info_card(
                     move || game_line.with(Option::is_some),
                     move || {
                         text(move || {
-                            game_line.with(|g| g.as_ref().map(where_line).unwrap_or_default())
+                            game_line.with(|g| g.as_ref().map(game_status).unwrap_or_default())
                         })
                         .test_id("player-card-game")
                         .number_of_lines(1)
@@ -312,32 +360,16 @@ pub(super) fn info_card(
                     },
                 ))
                 .child(time_line(store, kit))
-                .child(
-                    text(move || {
-                        if on_demand_next() {
-                            return String::new();
-                        }
-                        let p = next();
-                        let title = crate::kit::listing_labels::listing(
-                            catalog_next_listing().listing(channel(), p),
-                        );
-                        if (game_line.with(Option::is_some) || replay.with(Option::is_some))
-                            && looks_scored(&title)
-                        {
-                            return String::new();
-                        }
-                        crate::kit::i18n::trf(
-                            "Next  {time}  {title}",
-                            &[
-                                ("time", (&clock(p.start)).into()),
-                                ("title", (&title).into()),
-                            ],
-                        )
-                    })
-                    .number_of_lines(1)
-                    .text_size(px(OSD_DETAIL))
-                    .text_color(secondary()),
-                )
+                .child(when(
+                    move || next.with(Option::is_some),
+                    move || {
+                        text(move || next.get().unwrap_or_default())
+                            .test_id("player-card-next")
+                            .number_of_lines(1)
+                            .text_size(px(OSD_DETAIL))
+                            .text_color(secondary())
+                    },
+                ))
                 .child(when(
                     move || rates_line(store).is_some(),
                     move || {
@@ -446,14 +478,27 @@ fn state_word(game: &GameOnScreen) -> &'static str {
     }
 }
 
-/// "Local B · On your channels": the channel and how sure Patina is.
-fn where_line(game: &GameOnScreen) -> String {
+/// The stage of play and the strength of the local evidence.
+fn game_status(game: &GameOnScreen) -> String {
+    let state = state_word(game);
     let sure = match game.sure {
         Sure::Verified => crate::kit::i18n::tr("On your channels"),
         Sure::Confirmed => crate::kit::sports_words::channel_confirmed(),
-        Sure::Unsure => crate::kit::i18n::tr("Not verified"),
+        Sure::Unsure => return state.to_owned(),
     };
-    format!("{} · {} · {sure}", state_word(game), game.channel)
+    format!("{state} · {sure}")
+}
+
+fn banner_status(game: &GameOnScreen) -> String {
+    if game.sure == Sure::Unsure {
+        format!(
+            "{} · {}",
+            state_word(game),
+            crate::kit::i18n::tr("Not verified")
+        )
+    } else {
+        game_status(game)
+    }
 }
 
 /// The remote's shortcut to Live games and, after a switch, the previous game.
@@ -486,7 +531,12 @@ fn game_view(
         .test_id("player-banner")
         .accessible(true)
         .label(read(|game| {
-            format!("{} · {}", game.title, where_line(game))
+            format!(
+                "{} · {} · {}",
+                game.title,
+                game.channel,
+                banner_status(game)
+            )
         }))
         .gap(px(4.0))
         .px(px(20.0))
@@ -496,15 +546,22 @@ fn game_view(
         .child(
             text(read(|game| game.title.clone()))
                 .test_id("player-banner-game")
-                .number_of_lines(1)
+                .number_of_lines(2)
                 .text_size(px(OSD_TEXT))
                 .font_weight(FontWeight::BOLD)
                 .text_color(rgb(WHITE)),
         )
         .child(
-            text(read(where_line))
+            text(read(|game| game.channel.clone()))
+                .test_id("player-banner-channel")
+                .number_of_lines(2)
+                .text_size(px(OSD_DETAIL))
+                .text_color(secondary()),
+        )
+        .child(
+            text(read(banner_status))
                 .test_id("player-banner-where")
-                .number_of_lines(1)
+                .number_of_lines(2)
                 .text_size(px(OSD_DETAIL))
                 .text_color(rgb(WHITE)),
         )
@@ -535,11 +592,19 @@ fn badge(
     store: PanelsStore,
     format: impl Fn() -> StreamFormat + Clone + 'static,
     index: usize,
+    game: Memo<Option<GameOnScreen>>,
 ) -> impl IntoElement {
     let hooks = store.hooks();
     let playing_a = hooks.playing_channel.clone();
     let playing_b = hooks.playing_channel.clone();
-    let value = move || badges(&format()).get(index).cloned();
+    let value = move || {
+        let mut format = format();
+        // On Sports cards report fps only once, in the rates line when present.
+        if game.with(Option::is_some) && rates_line(store).is_some() {
+            format.fps = 0.0;
+        }
+        badges(&format).get(index).cloned()
+    };
     let value_px = value.clone();
     let value_bg = value.clone();
     text(move || value().unwrap_or_default())

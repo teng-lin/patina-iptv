@@ -71,6 +71,7 @@ fn option(channel: &str, event: Event) -> SportsOption {
             fixture: None,
             fresh_until: Some(25_000),
             initially_confirmed: true,
+            overlap_trimmed: false,
         }),
         option,
         source_name: "Generated lineup".into(),

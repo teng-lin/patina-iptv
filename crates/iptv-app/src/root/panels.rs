@@ -45,6 +45,7 @@ pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
                     ) == Some(Action::ShowRecent)
             }),
             any_overlay_open: Rc::new(move || crate::wiring::navigation::any_overlay_open(owner)),
+            unverified_badge: Rc::new(move || crate::root::sports_watch::unverified_badge(owner)),
             seek_keys_choice: Rc::new(move || {
                 crate::root::shared::settings_version(owner);
                 crate::wiring::settings::choice(iptv_settings::keys::SEEK_KEYS)
@@ -243,6 +244,14 @@ pub(crate) fn snapshot_untracked(owner: Owner) -> Panels {
 }
 
 pub(crate) fn command(owner: Owner, cmd: PanelCommand) {
+    // A tune can finish after the list has opened and retired the last banner.
+    if matches!(
+        cmd,
+        PanelCommand::ShowBanner | PanelCommand::HideAndShowBanner
+    ) && crate::root::channels_list::is_open_untracked(owner)
+    {
+        return;
+    }
     if let Some(s) = store(owner) {
         s.command(cmd);
     }

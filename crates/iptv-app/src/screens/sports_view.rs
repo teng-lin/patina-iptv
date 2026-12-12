@@ -46,8 +46,12 @@ pub(crate) fn layer(
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let size = Scale::new();
-    let modal =
-        computed(move || matches!(store.pane(), Pane::StartOver(..) | Pane::FixtureConsent(_)));
+    let modal = computed(move || {
+        matches!(
+            store.pane(),
+            Pane::StartOver { .. } | Pane::FixtureConsent(_)
+        )
+    });
     view()
         .test_id("sports-screen")
         .absolute()
@@ -500,20 +504,20 @@ fn confirmation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> 
         .justify_center()
         .child(dynamic(move || match store.pane() {
             Pane::FixtureConsent(at) => Some(fixture_consent(store, kit, touch, size, at)),
-            Pane::StartOver(option, at, _) => {
+            Pane::StartOver {
+                option,
+                title: matchup,
+                at,
+                ..
+            } => {
                 let live = option.clone();
-                let key = option.event.clone();
                 Some(
                     ui_kit::dialog_card_kit(kit, size, 540.0)
                         .test_id("sports-details")
                         .child(
-                            title(size, move || {
-                                store.event(&key).map_or_else(
-                                    || tr("Game details").to_owned(),
-                                    |event| display_title(store, &event),
-                                )
-                            })
-                            .test_id("sports-details-title"),
+                            title(size, move || matchup.clone())
+                                .number_of_lines(4)
+                                .test_id("sports-details-title"),
                         )
                         .child(secondary(size, || {
                             tr("How would you like to watch?").to_owned()

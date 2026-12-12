@@ -174,7 +174,6 @@ playback/game_check.rs	root::sports_watch::Question
 playback/game_check.rs	root::sports_watch::answer
 playback/game_check.rs	root::sports_watch::answer_button
 playback/game_check.rs	root::sports_watch::question
-playback/game_check.rs	root::sports_watch::unverified_tag
 playback/interruption.rs	root::multiview::MultiviewCommand
 playback/interruption.rs	root::multiview::command
 playback/interruption.rs	root::multiview::is_open
@@ -739,6 +738,7 @@ root/organization.rs	stores::organization::OrganizationStore
 root/organization.rs	stores::organization::is_contents_hidden
 root/organization.rs	stores::window::WindowSet
 root/organization.rs	stores::window::WindowSet.organization
+root/panels.rs	root::channels_list::is_open_untracked
 root/panels.rs	root::chooser::is_any_open_untracked
 root/panels.rs	root::chrome::ChromeCommand
 root/panels.rs	root::chrome::apply
@@ -771,6 +771,7 @@ root/panels.rs	root::shared::now_ms
 root/panels.rs	root::shared::settings_version
 root/panels.rs	root::sports_watch::on_screen
 root/panels.rs	root::sports_watch::replay_labels
+root/panels.rs	root::sports_watch::unverified_badge
 root/panels.rs	stores::panels::MainHealthFact
 root/panels.rs	stores::panels::PanelCommand
 root/panels.rs	stores::panels::PanelsHooks
@@ -1042,9 +1043,9 @@ root/sports_watch.rs	root::live_tune::tune
 root/sports_watch.rs	root::panels::channel_number_active
 root/sports_watch.rs	root::panels::show_playing
 root/sports_watch.rs	root::panels::shown
-root/sports_watch.rs	root::play_bar::captures
 root/sports_watch.rs	root::play_bar::hide
 root/sports_watch.rs	root::play_bar::open_live_games
+root/sports_watch.rs	root::play_bar::shows
 root/sports_watch.rs	root::play_bar::strip_open
 root/sports_watch.rs	root::player::playback
 root/sports_watch.rs	root::player::playing

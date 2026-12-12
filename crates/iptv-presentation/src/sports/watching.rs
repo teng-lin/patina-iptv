@@ -34,6 +34,8 @@ pub struct GameOnScreen {
     pub event: EventKey,
     /// The matchup, "Northport – Lake City".
     pub title: String,
+    /// Both team identifiers when the matchup has them, in display order.
+    pub codes: Option<[String; 2]>,
     /// The channel's name or its score-free channel label.
     pub channel: String,
     /// How sure Patina is that the channel shows it.

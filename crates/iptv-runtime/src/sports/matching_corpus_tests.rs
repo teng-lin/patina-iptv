@@ -143,6 +143,7 @@ impl<'a> Case<'a> {
                 description: program.desc,
                 category: program.categories.join(" "),
                 explicit_end: program.stop.is_some(),
+                overlap_trimmed: false,
                 broadcast: program.broadcast,
                 fresh_until: Some(if self.scenario == "stale-guide" {
                     now - MINUTE

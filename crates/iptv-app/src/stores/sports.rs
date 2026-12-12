@@ -124,7 +124,12 @@ pub(crate) enum Pane {
     Controls(SportsControl),
     /// The question before watching a live game with hidden scores; `true`
     /// when Back returns to the game's panel.
-    StartOver(WatchOption, usize, bool),
+    StartOver {
+        option: WatchOption,
+        title: String,
+        at: usize,
+        details: bool,
+    },
     FixtureConsent(usize),
 }
 
@@ -1034,7 +1039,7 @@ impl SportsStore {
             Some(RowKey::Team(team)) if focus.event.as_ref() == Some(&event) => Some(team.clone()),
             _ => None,
         });
-        if matches!(self.panel.get_untracked(), Pane::StartOver(..)) {
+        if matches!(self.panel.get_untracked(), Pane::StartOver { .. }) {
             self.panel.set(Pane::Grid);
         }
         let open = self.hooks.with(|hooks| Rc::clone(&hooks.open_panel));
@@ -1438,8 +1443,23 @@ impl SportsStore {
     fn choose_live(self, choice: &Choice, details: bool) {
         if choice.start_over && self.scores() == Scores::Hidden {
             self.hooks.with(|hooks| (hooks.cancel_play)());
-            self.panel
-                .set(Pane::StartOver(choice.option.clone(), 0, details));
+            let title = self.event(&choice.option.event).map_or_else(
+                || {
+                    choice
+                        .listing
+                        .as_deref()
+                        .filter(|title| !title.trim().is_empty() && !sports::looks_scored(title))
+                        .unwrap_or_else(|| crate::kit::i18n::tr("Sports airing"))
+                        .to_owned()
+                },
+                |event| self.display_title(&event),
+            );
+            self.panel.set(Pane::StartOver {
+                option: choice.option.clone(),
+                title,
+                at: 0,
+                details,
+            });
         } else {
             self.play(choice.option.clone(), PlaybackIntent::Live);
         }
@@ -1466,8 +1486,12 @@ impl SportsStore {
                 self.hooks.with(|hooks| (hooks.return_search)());
             }
             Pane::Grid | Pane::Controls(_) | Pane::Groups | Pane::Rail(_) => self.exit_browse(),
-            Pane::StartOver(_, _, false) => self.panel.set(Pane::Grid),
-            Pane::StartOver(option, _, true) => self.show_details(option.event, false),
+            Pane::StartOver { details: false, .. } => self.panel.set(Pane::Grid),
+            Pane::StartOver {
+                option,
+                details: true,
+                ..
+            } => self.show_details(option.event, false),
             Pane::FixtureConsent(_) => self.close(),
         }
     }
@@ -1564,12 +1588,18 @@ impl SportsStore {
                     _ => {}
                 }
             }
-            Pane::StartOver(option, at, details) => match action {
-                Action::MoveLeft | Action::MoveRight => self.panel.set(Pane::StartOver(
+            Pane::StartOver {
+                option,
+                title,
+                at,
+                details,
+            } => match action {
+                Action::MoveLeft | Action::MoveRight => self.panel.set(Pane::StartOver {
                     option,
-                    neighbor(at, 2, action == Action::MoveRight),
+                    title,
+                    at: neighbor(at, 2, action == Action::MoveRight),
                     details,
-                )),
+                }),
                 Action::Select => self.play(
                     option,
                     if at == 0 {
