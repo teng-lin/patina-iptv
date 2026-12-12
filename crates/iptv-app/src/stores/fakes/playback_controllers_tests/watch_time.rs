@@ -206,7 +206,7 @@ fn run_watch_time_scenario(scenario: Scenario) -> Vec<String> {
                                     drop(set_timeout(Duration::from_secs(2), move || {
                                         with_runtime(Rc::clone(&rt_step2), || {
                                             watch_time::observe(ui, 0, 6_000);
-                                            watch_time::reset(ui);
+                                            fx.player.reset_watch_history();
                                             watch_time::flush(ui);
                                         });
                                         drop(spawn(async move {
@@ -231,8 +231,7 @@ fn run_watch_time_scenario(scenario: Scenario) -> Vec<String> {
                                                             .await;
                                                     *lock(&RESULT) = Some(order);
                                                     with_runtime(Rc::clone(&rt_step3), || {
-                                                        fx.dispose();
-                                                        watch_time::reset(ui);
+                                                        fx.dispose()
                                                     });
                                                     drop(dir);
                                                     stage.set("done");

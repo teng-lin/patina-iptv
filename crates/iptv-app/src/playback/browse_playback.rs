@@ -170,8 +170,7 @@ fn policy_for(ui: nsh_core::prelude::Owner, target: Option<&Target>) -> Policy {
     }
     p
 }
-fn sync(ui: nsh_core::prelude::Owner) {
-    let target = current(ui);
+fn sync(ui: nsh_core::prelude::Owner, target: Option<Target>) {
     let p = policy_for(ui, target.as_ref());
     let now = crate::root::shared::now_ms(ui);
     crate::root::guide::command(
@@ -205,12 +204,17 @@ pub fn select(ui: nsh_core::prelude::Owner) {
 fn run(ui: nsh_core::prelude::Owner, selected: bool) {
     // Revalidate before using a queued identity. Making a choice retires an
     // earlier wait immediately, even if the new choice still has a delay.
-    sync(ui);
+    let target = current(ui);
     let tune_epoch = crate::root::live_tune::LiveTuneEpoch::of(ui);
+    if selected && let Some(epoch) = tune_epoch {
+        epoch.choose_live(
+            target
+                .as_ref()
+                .and_then(|t| crate::guide::favorites::channel_of(&t.key)),
+        );
+    }
+    sync(ui, target);
     if selected {
-        if let Some(epoch) = tune_epoch {
-            epoch.advance();
-        }
         crate::root::guide::command(
             ui,
             crate::root::guide::GuideCommand::BrowseSelect(crate::root::shared::now_ms(ui)),
@@ -223,8 +227,9 @@ fn run(ui: nsh_core::prelude::Owner, selected: bool) {
             fullscreen,
             chosen,
         }) => {
+            let channel = crate::guide::favorites::channel_of(&target.key);
             if let Some(epoch) = tune_epoch {
-                epoch.advance();
+                epoch.choose_live(channel);
             }
             let cancel_pending_zap = || {
                 crate::root::player::command(
@@ -232,7 +237,7 @@ fn run(ui: nsh_core::prelude::Owner, selected: bool) {
                     crate::root::player::PlayerCommand::CancelPendingZap,
                 );
             };
-            if let Some(channel) = crate::guide::favorites::channel_of(&target.key)
+            if let Some(channel) = channel
                 && crate::playback::player::allow_guide_channel(channel)
             {
                 if chosen && crate::playback::external_player::maybe_open(ui, channel, None) {
@@ -256,6 +261,10 @@ fn run(ui: nsh_core::prelude::Owner, selected: bool) {
                         ui,
                         crate::root::guide::GuideCommand::SetBrowsePlayback(state),
                     );
+                } else if let Some(epoch) = tune_epoch {
+                    // Zapping back to the current channel skips admission.
+                    // Only the committed target can consume its parked resume.
+                    epoch.resume_deferred();
                 }
                 if target.surface == Surface::Player {
                     cancel_pending_zap();
@@ -314,15 +323,26 @@ fn full(ui: nsh_core::prelude::Owner) {
 }
 fn arm(ui: nsh_core::prelude::Owner) {
     if let Some(at) = crate::root::guide::browse_deadline_untracked(ui) {
+        let on_cancel = crate::root::live_tune::LiveTuneEpoch::of(ui)
+            .and_then(|epoch| epoch.on_switch_cancel())
+            .filter(|_| crate::root::guide::browse_playback_untracked(ui).tune_pending());
         ui.run(|| {
             drop(set_timeout(
                 Duration::from_millis(at.saturating_sub(crate::root::shared::now_ms(ui))),
                 move || {
-                    // Input may have extended this deadline; old timers do nothing.
+                    // Input may have extended or canceled this deadline.
                     if crate::root::guide::browse_deadline_untracked(ui)
                         .is_some_and(|at| crate::root::shared::now_ms(ui) >= at)
                     {
                         run(ui, false);
+                    }
+                    // Opening a menu can clear the delay without a Tune effect.
+                    // Check after revalidation so a replacement or an admitted
+                    // tune keeps control of the parked session.
+                    if let Some(resume) = on_cancel
+                        && !crate::root::guide::browse_playback_untracked(ui).tune_pending()
+                    {
+                        resume();
                     }
                 },
             ));

@@ -225,6 +225,7 @@ fn fullscreen_resume_enters_fullscreen_before_showing_the_playback_banner() {
                 .with(guide)
                 .with(panels)
                 .provide();
+            crate::root::live_tune::LiveTuneEpoch::new(0).provide();
 
             assert!(modes.borrow().is_empty());
             apply(
@@ -262,6 +263,7 @@ fn resume_channel_changes_guide_focus_only_after_playback_starts() {
                 .with(player)
                 .with(shared)
                 .provide();
+            crate::root::live_tune::LiveTuneEpoch::new(0).provide();
             guide
         });
         let focused_playback = Rc::new(RefCell::new(Vec::new()));

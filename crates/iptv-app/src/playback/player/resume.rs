@@ -44,7 +44,7 @@ impl super::Player {
 
     fn adopt_early(self, key: &str) {
         self.main().key.set(Some(key.to_owned()));
-        self.history.update(|history| history.played(key));
+        self.remember_live_channel(key);
         self.early.set(None);
     }
 }

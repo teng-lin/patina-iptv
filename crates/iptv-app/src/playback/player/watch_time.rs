@@ -15,6 +15,10 @@ pub(super) struct Session {
 }
 
 impl Session {
+    pub(super) fn reset(&mut self) {
+        self.time = WatchTime::default();
+    }
+
     fn save(&mut self) {
         let elapsed_ms = self.time.take_ms();
         if elapsed_ms > 0 {
@@ -89,16 +93,6 @@ pub(crate) fn flush(owner: Owner) {
         && let Some(mut session) = player.watching.replace(None)
     {
         session.save();
-    }
-}
-
-pub(crate) fn reset(owner: Owner) {
-    if let Some(player) = crate::root::player::try_player(owner) {
-        player.watching.with(|watching| {
-            if let Some(session) = watching {
-                session.time = WatchTime::default();
-            }
-        });
     }
 }
 

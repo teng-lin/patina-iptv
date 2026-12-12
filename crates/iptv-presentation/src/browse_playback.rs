@@ -146,6 +146,10 @@ impl BrowsePlayback {
             self.arm_fullscreen(now);
         }
     }
+    /// A fullscreen inactivity deadline alone does not own a channel switch.
+    pub fn tune_pending(&self) -> bool {
+        self.pending.is_some()
+    }
     pub fn deadline(&self) -> Option<u64> {
         self.pending
             .map(|p| p.at)

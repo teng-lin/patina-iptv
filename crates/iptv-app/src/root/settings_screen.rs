@@ -89,12 +89,7 @@ pub(crate) fn build_settings_store(
                 .task_open()
                 .then(|| crate::root::playlists::hint(ui))
         }),
-        reset_watch_history: Rc::new(move || {
-            crate::playback::player::watch_time::reset(ui);
-            crate::root::player::player(ui)
-                .history
-                .set(iptv_presentation::playback::ChannelHistory::default());
-        }),
+        reset_watch_history: Rc::new(move || player.reset_watch_history()),
         pacing_so_far: Rc::new(move || crate::playback::pacing::so_far(&player)),
         format_timestamp: Rc::new(|unix| {
             crate::guide::clock::label(unix, crate::guide::clock::wall_unix())

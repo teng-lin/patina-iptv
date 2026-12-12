@@ -201,6 +201,40 @@ pub(super) fn wait_open(app: &mut Headless, before: u64) {
     crate::cov_data_player::send(app, "state", json!({ "state": "ready" }));
 }
 
+/// Shutdown drains the writer. The recent list gives us the order, but it
+/// collapses repeats, so also count the rows in this disposable fixture.
+#[track_caller]
+pub(super) fn assert_live_plays(fixture: Fixture, newest_first: &[&str]) {
+    drop(fixture.app);
+    let mut store = open_database(&fixture.path).unwrap();
+    let playlist = std::fs::read_to_string(fixture.home.path().join("synthetic.m3u")).unwrap();
+    let channels = iptv_providers::m3u::parse_m3u(&playlist).channels.items;
+    let entries = store
+        .recent(
+            Some(fixture.source),
+            Some(iptv_providers::model::ContentKind::Live),
+            10,
+        )
+        .unwrap();
+    let names: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            channels
+                .iter()
+                .find(|channel| channel.id == entry.item_id)
+                .unwrap()
+                .name
+                .as_str()
+        })
+        .collect();
+    assert_eq!(names, newest_first);
+    assert_eq!(
+        store.clear_live_history(&[fixture.source]).unwrap(),
+        newest_first.len(),
+        "one durable play per channel in this journey"
+    );
+}
+
 #[test]
 fn a_sports_replay_keeps_channel_scores_out_of_playback_labels() {
     fn here() {}
@@ -461,7 +495,16 @@ fn watching_a_verified_airing_previews_then_promotes_and_back_restores_the_game(
     step(app.press_key("left"));
     wait_text(app, "sports-focused-event", CURRENT_GAME);
 
+    let source = crate::tv_shared_controls::record_players(app);
+    let game_url = server.url("/b.m3u8");
     select(app);
+    source.wait(
+        app,
+        "the first OK publishes the preview",
+        WAIT,
+        |lifetime| lifetime.sources.last() == Some(&game_url),
+    );
+    assert!(has_text(app.screen(), "sports-focused-event", CURRENT_GAME));
     wait_open(app, ordinary);
     let sports = iptv_app::player_opens(0);
     assert_eq!(iptv_app::main_tune_requests(), requests + 1);
@@ -482,6 +525,7 @@ fn watching_a_verified_airing_previews_then_promotes_and_back_restores_the_game(
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     assert_eq!(iptv_app::player_opens(0), sports);
     assert_eq!(crate::vod_library::player(app), surface);
+    assert_live_plays(fixture, &["Local B", "Local A"]);
 }
 
 #[test]
@@ -783,7 +827,11 @@ fn play_late_join_choice(test: &str, replay: bool) {
     let server = streams();
     let now = crate::support::now().div_euclid(60) * 60;
     let guide = iptv_app::generated_sports_guide(now);
-    let mut fixture = launch_with_guide(home, &server, true, guide, |_| {});
+    let window = Size::new(px(1920.0), px(1080.0));
+    let mut fixture = launch_with_guide(home, &server, true, guide, |config| {
+        config.viewport = window;
+        config.environment.window = window;
+    });
     let app = &mut fixture.app;
     let source = crate::tv_shared_controls::record_players(app);
     let player = crate::vod_library::player(app);
@@ -794,6 +842,8 @@ fn play_late_join_choice(test: &str, replay: bool) {
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.press_key("enter"));
+    let phase = if replay { "independent" } else { "live" };
+    let preparation = iptv_runtime::boundary_delay::hold_next("source_preparation", phase);
     if replay {
         step(app.press("id:sports-start-over >> role:button[Start from beginning]"));
     } else {
@@ -808,6 +858,14 @@ fn play_late_join_choice(test: &str, replay: bool) {
         step(app.press_key("enter"));
     }
     step(app.run_for(DELAY));
+    step(
+        app.wait_outside("the selected feed is preparing", WAIT, || {
+            preparation.is_entered()
+        }),
+    );
+    assert!(app.screen().matches("id:sports-screen").unwrap());
+    assert_eq!(iptv_app::player_opens(0), opens);
+    preparation.release();
     let published = source.wait(app, "selected feed reaches the player", WAIT, |lifetime| {
         !lifetime.sources.is_empty()
     });
@@ -817,9 +875,18 @@ fn play_late_join_choice(test: &str, replay: bool) {
     } else {
         assert_eq!(published.sources[0], live_url);
     }
-    // The admitted source must fill the screen while the player is loading.
-    // Ready adds the playing panel rather than triggering the layout change.
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    // Publication fills the window. Only Ready adds the playing panel.
+    step(
+        app.wait_until("the loading player fills the window", WAIT, |screen| {
+            !screen.matches("id:sports-screen").unwrap()
+                && screen
+                    .layout_nodes()
+                    .iter()
+                    .any(|node| node.id == player && !node.hidden && node.bounds.size == window)
+        }),
+    );
+    assert!(!app.screen().matches("id:player-banner").unwrap());
+    assert!(!app.screen().matches("id:player-card").unwrap());
     assert!(!app.screen().matches("id:player-card-kickoff").unwrap());
     wait_open(app, opens);
     if replay {
@@ -844,6 +911,7 @@ fn play_late_join_choice(test: &str, replay: bool) {
     step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
     assert_eq!(iptv_app::player_opens(0), opens + 1);
     assert_eq!(crate::vod_library::player(app), player);
+    assert_live_plays(fixture, if replay { &[] } else { &["Local B"] });
 }
 
 #[test]
@@ -942,6 +1010,155 @@ fn watch_live_promotes_a_verified_preview_after_reopening_sports() {
         "the still-playing verified preview was rejected"
     );
     wait_text(app, "player-banner-game", CURRENT_GAME);
+    assert_eq!(iptv_app::player_opens(0), opens);
+}
+
+#[test]
+fn watch_live_can_restart_after_canceling_preparation_and_reopening_sports() {
+    use std::time::UNIX_EPOCH;
+
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "pl"),
+            ("IPTV_TEST_USE_ENGINE_WALL_CLOCK", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let server = streams();
+    // Guide imports use real time. Start the app clock after the import.
+    let minute = crate::support::now().div_euclid(60) * 60 + 120;
+    let now = minute + 20;
+    const MATCH: &str = "Thornwick United – Calderby Rovers";
+    let guide = iptv_app::generated_sports_guide(now);
+    let first = guide.find("<programme channel=\"b\"").unwrap();
+    let last = first + guide[first..].find("</programme>").unwrap() + "</programme>".len();
+    let airing = guide[first..last]
+        .replace(
+            &iptv_epg::format_xmltv_time(minute - 1_800),
+            &iptv_epg::format_xmltv_time(minute - 3_600),
+        )
+        .replace(
+            "Northport vs Lake City",
+            "Calderby Rovers v Thornwick United",
+        )
+        .replace(
+            "<category>NBA</category>",
+            "<category>Premier League</category>",
+        );
+    let duplicate = airing.replace("channel=\"b\"", "channel=\"c\"");
+    let guide = guide.replace(&guide[first..last], &airing);
+    let guide = guide.replace("</tv>", &format!("{duplicate}</tv>"));
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        true,
+        guide,
+        |path, _| {
+            let team = iptv_app::premier_league_team_key("THU").unwrap();
+            open_database(path)
+                .unwrap()
+                .set_sports_follow(
+                    &iptv_library::inspection::SportsPreference::Team(team.0),
+                    true,
+                )
+                .unwrap();
+            let file = path.parent().unwrap().join("settings.json");
+            let (mut settings, _) =
+                Settings::from_json(&std::fs::read_to_string(&file).unwrap()).unwrap();
+            settings
+                .set("guide.espn_fixtures", Value::Bool(true))
+                .unwrap();
+            std::fs::write(file, settings.to_json_string()).unwrap();
+        },
+        |config| {
+            config.clock = nsh_core::time::Clock::manual(
+                UNIX_EPOCH + Duration::from_secs(now.try_into().unwrap()),
+            );
+            config.environment.os = nsh_core::platform::Os::Android;
+        },
+    );
+    let app = &mut fixture.app;
+    let before = iptv_app::player_opens(0);
+    open_rail_item(app, "Sports hub");
+    // The fixture orders the teams differently from the guide listing.
+    wait_text(app, "sports-focused-event", MATCH);
+    step(app.press_key("m"));
+    let local_b = "id:menu-panel >> role:menuitem[/^Local B.*Verified/]";
+    let local_c = "id:menu-panel >> role:menuitem[/^Local C.*Verified/]";
+    let warning = "id:menu-panel >> text:This airing changed or is unavailable";
+    step(app.wait_for(local_b));
+    step(app.wait_for(local_c));
+    assert!(!app.screen().matches(warning).unwrap());
+    step(app.back());
+    step(app.wait_for_gone(local_b, WAIT));
+    let watch_live = |app: &mut Headless| {
+        step(app.press_key("enter"));
+        step(app.wait_for("id:sports-start-over >> role:button[Watch from kick-off]"));
+        let watch_live = "id:sports-start-over >> role:button[Watch live]";
+        assert!(
+            app.screen()
+                .accessibility_state(watch_live)
+                .unwrap()
+                .selected
+        );
+        select(app);
+    };
+
+    // Reopen the hub while the canceled tune's preparation is still in flight.
+    // Its completion must leave the fixture available for a fresh choice.
+    let preparation = iptv_app::hold_source_preparation();
+    let finished =
+        iptv_app::watch_playback_continuation(0, iptv_app::PlaybackContinuation::LivePreparation);
+    watch_live(app);
+    step(
+        app.wait_outside("the fixture's first tune is preparing", WAIT, || {
+            preparation.wait_entered(Duration::ZERO)
+        }),
+    );
+    step(app.back());
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", MATCH);
+    drop(preparation);
+    step(app.wait_outside("the canceled tune finishes", WAIT, || {
+        finished.load(std::sync::atomic::Ordering::Acquire)
+    }));
+    assert_eq!(iptv_app::player_opens(0), before);
+    assert!(!app.screen().matches(warning).unwrap());
+
+    // Watch live fills the screen; Back returns to the hub, where the game
+    // keeps playing in the preview.
+    watch_live(app);
+    wait_open(app, before);
+    wait_text(app, "player-banner-game", MATCH);
+    let opens = iptv_app::player_opens(0);
+    step(app.back());
+    step(app.back());
+    wait_text(app, "sports-focused-event", MATCH);
+    step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
+
+    step(app.back());
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", MATCH);
+    // The fixture was fetched 20 seconds into the minute. Advance past
+    // its 60-second polling TTL, before the following minute's refresh.
+    step(app.run_for(Duration::from_secs(62)));
+    select(app);
+    step(
+        app.wait_until("the playing game promotes or is rejected", WAIT, |screen| {
+            screen.matches(warning).unwrap() || screen.matches("id:player-banner-game").unwrap()
+        }),
+    );
+    assert!(
+        !app.screen().matches(warning).unwrap(),
+        "the still-playing verified preview was rejected"
+    );
+    wait_text(app, "player-banner-game", MATCH);
     assert_eq!(iptv_app::player_opens(0), opens);
 }
 

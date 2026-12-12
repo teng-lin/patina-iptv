@@ -8,7 +8,8 @@
 use std::time::Duration;
 
 use iptv_core::playback::{ErrorKind, PlayerState};
-use iptv_presentation::playback_health::{Phase, Retry};
+use iptv_presentation::playback::Reopen;
+use iptv_presentation::playback_health::Retry;
 use nsh_core::prelude::*;
 
 use super::{Stream, begin_recovery, later, open, resume as startup, target};
@@ -31,9 +32,8 @@ pub(super) fn fail(
     let health = stream.health;
     log::warn!("iptv player {surface}: {kind:?} ({detail})");
     let now = crate::root::shared::now_ms(ui);
-    let mut retry = None;
     let carded = health.with_untracked(|h| h.failure().is_some());
-    health.update(|h| retry = h.on_error(kind, detail, now));
+    let retry = player.update_health(ui, surface, |h| h.on_error(kind, detail, now));
     if !carded && let Some(f) = health.with_untracked(|h| h.failure().cloned()) {
         log::warn!(
             "iptv player {surface}: failure card ({:?}, retrying: {})",
@@ -180,9 +180,7 @@ pub(super) fn watch_stall(ui: nsh_core::prelude::Owner, surface: usize) {
             return;
         }
         let now = crate::root::shared::now_ms(ui);
-        let mut retry = None;
-        health.update(|h| retry = h.tick(now));
-        if let Some(r) = retry {
+        if let Some(r) = player.update_health(ui, surface, |h| h.tick(now)) {
             log::warn!("iptv player {surface}: stalled");
             schedule_retry(ui, surface, r);
         }
@@ -202,20 +200,7 @@ pub fn on_state(ui: nsh_core::prelude::Owner, surface: usize, state: PlayerState
     let health = stream.health;
     let now = crate::root::shared::now_ms(ui);
     let before = health.with_untracked(|h| h.stall_deadline());
-    let mut retry = None;
-    health.update(|h| retry = h.on_state(state, now));
-    if surface == 0
-        && state == PlayerState::Ready
-        && health.with_untracked(|h| matches!(h.phase(), Phase::Playing))
-        && let Some((ticket, history)) = player.pending_live_history.with(Option::take)
-        && crate::root::live_tune::LiveTuneEpoch::of(ui)
-            .is_some_and(|epoch| epoch.continues(ticket))
-        && stream
-            .key
-            .with_untracked(|key| key.as_ref() == Some(&history.key))
-    {
-        player.record_live_history(ui, history);
-    }
+    let retry = player.update_health(ui, surface, |h| h.on_state(state, now));
     if let Some(r) = retry {
         schedule_retry(ui, surface, r);
     } else if health.with_untracked(|h| h.stall_deadline()) != before {
@@ -308,10 +293,10 @@ pub fn retry_surface(
     {
         return;
     }
-    let stream = crate::root::player::player(ui).stream(surface);
-    if let Some(attempt) =
-        super::airing::attempt(ui, stream, stream.health.get_untracked().session())
-    {
+    let player = crate::root::player::player(ui);
+    let stream = player.stream(surface);
+    let previous = stream.health.with_untracked(|health| health.session());
+    if let Some(attempt) = super::airing::attempt(ui, stream, previous) {
         if surface == 0
             && attempt.playback == Playback::Live
             && stream.health.with_untracked(|health| {
@@ -336,7 +321,13 @@ pub fn retry_surface(
             );
             return;
         }
-        crate::root::sports_tune::retry(ui, surface, attempt.choice, attempt.playback);
+        crate::root::sports_tune::retry(
+            ui,
+            surface,
+            attempt.choice,
+            attempt.playback,
+            Reopen::Retry,
+        );
         return;
     }
     if stream.health.with_untracked(|h| {
@@ -362,6 +353,11 @@ pub fn retry_surface(
     stream
         .health
         .update(|health| session = health.retry_now(now));
+    if surface == 0 {
+        player
+            .selection
+            .with(|selection| selection.rebind(previous, session, Reopen::Retry));
+    }
     begin_recovery(surface);
     open(ui, surface, session, preference, seek_position);
 }
