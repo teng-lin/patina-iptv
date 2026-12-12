@@ -5,10 +5,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use iptv_presentation::menu::{Heading, Row, SportsItem};
 use iptv_presentation::sports::{Absence, AbsenceReason};
-use nsh_core::notifications::NotificationPermission;
+use nsh_core::{notifications::NotificationPermission, platform::Os};
 
 use super::*;
 use crate::kit::i18n::{tr, trf};
+use crate::kit::reminder_words;
 use crate::kit::sports_words::{
     StartWording, league_name, look_for_game, panel_state, score_safe_channel, sport_title,
 };
@@ -411,8 +412,14 @@ impl SportsStore {
         let channel = |option: &WatchOption| self.channel_label(option);
         let start = StartWording::for_league(&event.league);
         let line = match action {
-            DetailsAction::Reminder(ReminderEdit::Add(..)) => PanelLine {
-                title: start.remind_me(REMINDER_LEAD_MINUTES),
+            DetailsAction::Reminder(ReminderEdit::Add(_, _, time)) => PanelLine {
+                title: match time {
+                    ReminderTime::Kickoff(_) => start.remind_me(REMINDER_LEAD_MINUTES),
+                    ReminderTime::Airing(_) => trf(
+                        "Remind me {count} minutes before the airing",
+                        &[("count", REMINDER_LEAD_MINUTES.into())],
+                    ),
+                },
                 wraps: true,
                 ..PanelLine::default()
             },
@@ -424,22 +431,41 @@ impl SportsStore {
                             .into_iter()
                             .find(|reminder| &reminder.key == key)?
                             .lead_seconds;
-                        let time = event.interval?.start() - i64::from(lead);
-                        Some(crate::kit::sports_words::reminder_set_for(time))
+                        let time = self.snapshot().reminder_time(event)?;
+                        Some(reminder_words::saved(
+                            time,
+                            &event.league,
+                            lead,
+                            self.now(),
+                            false,
+                        ))
                     }),
-                    Some(_) => Some(tr("Notifications are off").to_owned()),
+                    Some(_) => Some(tr("Reminder saved").to_owned()),
                     None => None,
                 };
                 if let Some(text) = text {
                     rows.note(&text);
+                    if permission == Some(NotificationPermission::Granted) {
+                        rows.note(tr("Reminders appear while Patina is open"));
+                    }
                 }
                 if matches!(
                     permission,
                     Some(NotificationPermission::Default | NotificationPermission::Denied)
                 ) {
-                    rows.titled(
+                    rows.action(
                         SportsItem::EnableReminderNotifications,
-                        tr("Enable notifications").to_owned(),
+                        PanelLine {
+                            title: tr("Enable notifications").to_owned(),
+                            subtitle: tr(if os() == Os::Android {
+                                "Android notifications are off"
+                            } else {
+                                "Notifications are off"
+                            })
+                            .to_owned(),
+                            wraps: true,
+                            ..PanelLine::default()
+                        },
                     );
                 }
                 PanelLine {
@@ -577,25 +603,22 @@ impl SportsStore {
         let team = &absence.team.key;
         let name = absence.team.name.clone();
         let mut rows = Rows::default();
-        let initials = self.team_initials(team);
-        rows.info(PanelLine {
-            title: name.clone(),
-            well: initials,
-            ..PanelLine::default()
-        });
-        let next = self.next_game(absence);
-        rows.info(PanelLine {
-            title: next.as_ref().map_or_else(
-                || tr("No games scheduled in this window").to_owned(),
-                |event| self.next_game_text(team, event),
-            ),
-            wraps: true,
-            ..PanelLine::default()
-        });
-        if let Some(event) = &next {
+        rows.note(absence_status(absence.reason));
+        if let Some(event) = self.next_game(absence) {
+            let channel = self
+                .choices(&event.key, ChoiceOrder::PANEL)
+                .into_iter()
+                .find(|choice| choice.option.status == WatchStatus::Confirmed)
+                .map_or_else(String::new, |choice| self.channel_label(&choice.option));
+            rows.info(PanelLine {
+                title: self.next_game_text(absence, &event),
+                subtitle: channel,
+                wraps: true,
+                ..PanelLine::default()
+            });
             for action in self.details_actions(&event.key, Some(team)) {
                 if matches!(action, DetailsAction::Reminder(_)) {
-                    self.push_action(&mut rows, event, &action);
+                    self.push_action(&mut rows, &event, &action);
                 }
             }
         }
@@ -619,11 +642,7 @@ impl SportsStore {
             },
         );
         Some(PanelRows {
-            kicker: format!(
-                "{} · {}",
-                league_name(&absence.league),
-                absence_label(absence)
-            ),
+            kicker: league_name(&absence.league).to_owned(),
             title: name,
             rows: rows.rows,
             ..PanelRows::default()
@@ -739,20 +758,12 @@ impl SportsStore {
         Some((self.channel_label(&choice.option), choice.option.status))
     }
 
-    /// The covered empty-window label and the next game, when known.
-    pub(crate) fn absence_text(self, absence: &Absence) -> String {
-        let label = absence_label(absence);
-        self.next_game(absence).map_or_else(
-            || label.to_owned(),
-            |event| {
-                let next = if absence.league.0 == "nba" {
-                    nba_next_game_text(&absence.team.key, &event)
-                } else {
-                    self.next_game_text(&absence.team.key, &event)
-                };
-                format!("{label} · {next}")
-            },
-        )
+    /// The covered-window status and the next game, when known.
+    pub(crate) fn absence_text(self, absence: &Absence) -> (&'static str, Option<String>) {
+        let next = self
+            .next_game(absence)
+            .map(|event| self.next_game_text(absence, &event));
+        (absence_status(absence.reason), next)
     }
 
     fn next_game(self, absence: &Absence) -> Option<Event> {
@@ -765,94 +776,68 @@ impl SportsStore {
                 .guide_events()
                 .filter(|event| {
                     event.league == absence.league
-                        && is_upcoming(event, now)
-                        && event.interval.is_some_and(|game| game.start() < end)
+                        && reminder_status_allows(event.status)
+                        && snapshot.reminder_time(event).is_some_and(|time| {
+                            (absence.interval.end().max(now)..end)
+                                .contains(&time.interval().start())
+                        })
                         && event.participants.iter().any(|entry| {
                             schedule_team_key(&event.league, entry) == absence.team.key
                         })
                 })
-                .min_by_key(|event| event.interval.map(Interval::start))
+                .min_by_key(|event| {
+                    snapshot
+                        .reminder_time(event)
+                        .map(|time| time.interval().start())
+                })
                 .cloned()
         })
     }
 
-    /// "Next game Sun 20 Dec, 1:00 PM vs Harbor City", with the channel
-    /// when one is verified.
-    fn next_game_text(self, team: &TeamKey, event: &Event) -> String {
-        let opponent = next_opponent(team, event);
-        let when = event.interval.map_or_else(
-            || tr("Time to be announced").to_owned(),
-            |interval| {
-                format!(
-                    "{}, {}",
-                    crate::kit::clock::date_only(interval.start()),
-                    crate::kit::clock::time_only(interval.start())
-                )
-            },
-        );
-        let channel = self
-            .choices(&event.key, ChoiceOrder::PANEL)
-            .into_iter()
-            .find(|choice| choice.option.status == WatchStatus::Confirmed)
-            .map(|choice| self.channel_label(&choice.option));
-        match channel {
-            Some(channel) => trf(
-                "Next game {when} vs {team} on {channel}",
+    /// A compact opponent and time line for an idle team.
+    fn next_game_text(self, absence: &Absence, event: &Event) -> String {
+        let opponent = event
+            .participants
+            .iter()
+            .find(|entry| schedule_team_key(&event.league, entry) != absence.team.key)
+            .map_or_else(|| sport_title(event), |entry| entry.name.clone());
+        let Some(time) = self.snapshot().reminder_time(event) else {
+            return tr("Time to be announced").to_owned();
+        };
+        let start = time.interval().start();
+        let time = crate::kit::clock::time_only(start);
+        if absence.reason == AbsenceReason::NoGameTonight {
+            use iptv_presentation::clock::{day_at, weekday_at};
+            let offset = crate::kit::clock::offset_minutes(start);
+            let day = weekday_at(day_at(start, offset), crate::kit::i18n::clock_style());
+            return trf(
+                "Next: {day} {time} vs {team}",
                 &[
-                    ("when", when.as_str().into()),
-                    ("team", opponent.as_str().into()),
-                    ("channel", channel.as_str().into()),
-                ],
-            ),
-            None => trf(
-                "Next game {when} vs {team}",
-                &[
-                    ("when", when.as_str().into()),
+                    ("day", day.into()),
+                    ("time", time.as_str().into()),
                     ("team", opponent.as_str().into()),
                 ],
-            ),
+            );
         }
+        let when = format!(
+            "{}, {}",
+            crate::kit::clock::date_only(start),
+            time.replace(' ', "\u{a0}"),
+        );
+        trf(
+            "Next: {team} · {when}",
+            &[
+                ("team", opponent.as_str().into()),
+                ("when", when.as_str().into()),
+            ],
+        )
     }
 }
 
-fn next_opponent(team: &TeamKey, event: &Event) -> String {
-    // Fixture participants arrive in display order. Resolve the followed
-    // identity before taking the first opponent in that order.
-    event
-        .participants
-        .iter()
-        .find(|entry| schedule_team_key(&event.league, entry) != *team)
-        .map_or_else(|| sport_title(event), |entry| entry.name.clone())
-}
-
-fn nba_next_game_text(team: &TeamKey, event: &Event) -> String {
-    use crate::kit::clock::{offset_minutes, time_only};
-    use iptv_presentation::clock::{day_at, weekday_at};
-
-    let Some(interval) = event.interval else {
-        return tr("Time to be announced").to_owned();
-    };
-    let start = interval.start();
-    let day = weekday_at(
-        day_at(start, offset_minutes(start)),
-        crate::kit::i18n::clock_style(),
-    );
-    let time = time_only(start);
-    let opponent = next_opponent(team, event);
-    trf(
-        "Next: {day} {time} vs {team}",
-        &[
-            ("day", day.into()),
-            ("time", time.as_str().into()),
-            ("team", opponent.as_str().into()),
-        ],
-    )
-}
-
-fn absence_label(absence: &Absence) -> &'static str {
-    match absence.reason {
+fn absence_status(reason: AbsenceReason) -> &'static str {
+    match reason {
         AbsenceReason::CertifiedBye => tr("Bye week"),
-        AbsenceReason::NoGame if absence.league.0 == "nba" => tr("No game tonight"),
+        AbsenceReason::NoGameTonight => tr("No game tonight"),
         AbsenceReason::NoGame => tr("No games scheduled in this window"),
     }
 }

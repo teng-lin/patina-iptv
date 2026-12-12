@@ -10,7 +10,10 @@ use iptv_core::sports::{
     reminders::{Alarm, Delivery, ReminderKey},
 };
 use iptv_import::CancelToken;
-use iptv_runtime::{inspection::InspectionControl, sports::Kickoff};
+use iptv_runtime::{
+    inspection::InspectionControl,
+    sports::{Kickoff, ReminderTime},
+};
 use nsh_core::{notifications::Notification, platform::Lifecycle, prelude::*};
 
 const PREFIX: &str = "patina-sports-";
@@ -169,6 +172,7 @@ pub(super) fn kickoff(
         key,
         event,
         roles,
+        time,
         choice,
     }: Kickoff,
 ) {
@@ -188,17 +192,21 @@ pub(super) fn kickoff(
         // Masked as the game panel shows it while scores are hidden.
         let channel = crate::root::sports_watch::channel_name(ui, &choice.option);
         let start = crate::kit::sports_words::StartWording::for_league(&event.league);
-        let text = start.watch_notice(&title, &channel);
-        let shown = crate::kit::toast::notify_action_on(
-            0,
-            &text,
-            crate::kit::i18n::tr("Watch"),
-            move || {
-                if foreground(ui) {
-                    crate::root::sports_watch::kickoff(ui, choice, event, roles);
-                }
-            },
-        );
+        let text = match time {
+            ReminderTime::Kickoff(_) => start.watch_notice(&title, &channel),
+            ReminderTime::Airing(_) => crate::kit::i18n::trf(
+                "{game} is airing on {channel}",
+                &[
+                    ("game", title.as_str().into()),
+                    ("channel", channel.as_str().into()),
+                ],
+            ),
+        };
+        let shown = crate::kit::toast::notify_sports_watch(&text, move || {
+            if foreground(ui) {
+                crate::root::sports_watch::kickoff(ui, choice, event, roles);
+            }
+        });
         notice.with(|notice| *notice = shown.map(|dismissal| (key, dismissal)));
     });
 }
@@ -214,7 +222,7 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
         return;
     };
     crate::wiring::tasks::spawn_in_app(async move {
-        let Ok(Some(event)) = owner
+        let Ok(Some(notice)) = owner
             .resolve_sports_reminder_notice(
                 alarm.clone(),
                 window,
@@ -225,12 +233,11 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
         else {
             return;
         };
-        let Some(game) = event.interval.filter(|_| foreground(ui)) else {
+        if !foreground(ui) {
             return;
-        };
-        let title = game_title(&event);
-        let start = crate::kit::sports_words::StartWording::for_league(&event.league);
-        let kickoff = start.reminder_time(crate::kit::clock::label(game.start(), now));
+        }
+        let title = crate::kit::reminder_words::matchup(&notice.event, &notice.roles);
+        let kickoff = crate::kit::reminder_words::start(notice.time, &notice.event.league, now);
         let id = notification_id(&alarm.key);
         let notification = Notification::new(&id, &title, &kickoff);
         let shown = show_notification(notification).await;

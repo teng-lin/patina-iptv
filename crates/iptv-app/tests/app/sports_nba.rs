@@ -238,9 +238,11 @@ fn a_covered_nba_off_night_opens_the_next_games_reminder() {
         kickoff.div_euclid(DAY),
         iptv_presentation::clock::Style::english_24(),
     );
-    let words = format!("No game tonight · Next: {day} 6:05 PM vs Lake City");
+    let next = format!("Next: {day} 6:05 PM vs Lake City");
+    let words = format!("No game tonight · {next}");
     step(app.wait_for_within("id:sports-absence", WAIT));
-    step(app.wait_for(&format!("id:sports-absence >> text:{words}")));
+    step(app.wait_for("id:sports-absence >> text:No game tonight"));
+    step(app.wait_for(&format!("id:sports-absence >> text:{next}")));
     step(app.wait_for(&format!(
         "id:sports-timeline >> role:button[Bayview · {words}]"
     )));
@@ -253,7 +255,8 @@ fn a_covered_nba_off_night_opens_the_next_games_reminder() {
     step(app.set_viewport(Size::new(px(580.0), px(2200.0))));
     let absence = format!("{AGENDA} >> role:button[Bayview]");
     step(app.wait_for(&absence));
-    step(app.wait_for(&format!("id:sports-agenda-absence >> text:{words}")));
+    step(app.wait_for("id:sports-agenda-absence >> text:No game tonight"));
+    step(app.wait_for(&format!("id:sports-agenda-absence >> text:{next}")));
     step(app.press(&absence));
     wait_text(app, "menu-title", "Bayview");
     step(app.wait_for(&format!(

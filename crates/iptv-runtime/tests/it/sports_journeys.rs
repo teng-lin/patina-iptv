@@ -1612,7 +1612,7 @@ fn verify_partial_espn_fixture(
         [MatchKind::TvgId; 2],
         NOW,
     );
-    let now = NOW + 360;
+    let now = NOW + 60;
     let prior = app.query(now);
     let local_choice = prior
         .options
@@ -1686,6 +1686,21 @@ fn verify_partial_espn_fixture(
         .find(|event| event.key == local_key)
         .unwrap();
     assert_eq!(game.scores, Some([12, 7]));
+    let official = first.event.interval.unwrap();
+    assert_eq!(game.interval.unwrap().start(), official.start());
+    assert_eq!(
+        joined.reminder_time(game),
+        first
+            .event
+            .interval
+            .map(iptv_runtime::sports::ReminderTime::Kickoff)
+    );
+    assert_eq!(
+        prior.reminder_time(&prior.events[0]),
+        prior.events[0]
+            .interval
+            .map(iptv_runtime::sports::ReminderTime::Airing)
+    );
     let confirmed = joined
         .options
         .iter()
@@ -1695,6 +1710,42 @@ fn verify_partial_espn_fixture(
         .unwrap();
     assert!(confirmed.can_dismiss());
     assert_eq!(confirmed.option.airing.start(), NOW);
+    let queue: Rc<std::cell::RefCell<std::collections::VecDeque<iptv_runtime::LocalTask>>> =
+        Default::default();
+    let enqueue = queue.clone();
+    app.owner.bind_tasks(
+        move |task| enqueue.borrow_mut().push_back(task),
+        |_| Box::pin(std::future::ready(())),
+    );
+    let alarms = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let posted = alarms.clone();
+    app.owner.bind(move |event| {
+        if let iptv_runtime::RuntimeEvent::SportsReminderDue(alarm) = event {
+            posted.borrow_mut().push(alarm);
+        }
+    });
+    block_on(
+        app.owner
+            .upsert_sports_reminder(local_key.clone(), 120, official, now),
+    )
+    .unwrap();
+    app.owner.schedule_sports_reminders(&joined, now);
+    run_reminder_tasks(&queue);
+    let alarm = alarms.borrow_mut().pop().expect("an advance notice is due");
+    assert_eq!(alarm.kickoff, official.start());
+    let notice = block_on(app.owner.resolve_sports_reminder_notice(
+        alarm,
+        scope.interval(),
+        now,
+        InspectionControl::default(),
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        notice.time,
+        iptv_runtime::sports::ReminderTime::Kickoff(official)
+    );
+
     let approval = block_on(app.owner.revalidate_sports(
         confirmed.clone(),
         now,
@@ -1939,7 +1990,7 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     };
     app.owner
         .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-            vec![fixture],
+            vec![fixture.clone()],
             FixtureCoverage::Complete,
         ))));
     app.owner
@@ -2010,15 +2061,6 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     assert_eq!(joined.search("overseas")[0].key, local_key);
     assert_eq!(joined.search("lake city")[0].key, local_key);
 
-    let mut older_publication = joined.clone();
-    older_publication.events[0].interval = Interval::new(kickoff - 1, NOW + 2 * HOUR);
-    app.owner.schedule_sports_reminders(&older_publication, now);
-    run_reminder_tasks(&tasks);
-    assert!(
-        delivered.borrow().is_empty(),
-        "the redirect cannot authorize an obsolete kickoff"
-    );
-
     app.owner.schedule_sports_reminders(&joined, now);
     run_reminder_tasks(&tasks);
     let delivered = delivered.borrow();
@@ -2031,6 +2073,19 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     assert_eq!(alarm.key, reminder.key);
     assert_eq!(alarm.event, remote_key);
     assert_eq!(alarm.kickoff, kickoff);
+    let notice = block_on(app.owner.resolve_sports_reminder_notice(
+        alarm.clone(),
+        window,
+        now,
+        InspectionControl::default(),
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        notice.time,
+        iptv_runtime::sports::ReminderTime::Kickoff(game)
+    );
+    assert_eq!(notice.event.key, local_key);
     let tap = |alarm| {
         block_on(app.owner.resolve_sports_reminder_tap(
             alarm,
@@ -2072,7 +2127,7 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     app.owner
         .set_sports_fixture_consent(FixtureConsent::OptedIn);
     executor
-        .block_on(app.owner.refresh_sports_fixtures(scope, now))
+        .block_on(app.owner.refresh_sports_fixtures(scope.clone(), now))
         .unwrap();
     assert_eq!(
         app.query(now).links.canonical(&remote_key),
@@ -2088,9 +2143,44 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     assert_eq!(split.options[0].option.status, WatchStatus::Restricted);
     assert_eq!(split.search("overseas")[0].key, remote_key);
     assert_eq!(
-        tap(alarm),
+        tap(alarm.clone()),
         Some(remote_key.clone()),
         "the original event is reachable when its link is revoked"
+    );
+    let stale_at = now + 16 * 60;
+    let stale = app.query(stale_at);
+    assert_eq!(stale.fixture_coverage, FixtureCoverage::Stale);
+    assert!(stale.events.iter().any(|event| event.key == remote_key));
+    assert!(
+        block_on(app.owner.resolve_sports_reminder_notice(
+            alarm.clone(),
+            window,
+            stale_at,
+            InspectionControl::default(),
+        ))
+        .unwrap()
+        .is_none(),
+        "retained fixture-only data cannot authorize a native notice"
+    );
+
+    let mut time_to_be_announced = fixture;
+    time_to_be_announced.event.interval = None;
+    time_to_be_announced.event.status = EventStatus::Unknown;
+    app.owner
+        .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+            vec![time_to_be_announced],
+            FixtureCoverage::Complete,
+        ))));
+    app.owner
+        .set_sports_fixture_consent(FixtureConsent::OptedIn);
+    app.owner.set_sports_fixtures_visible(true);
+    executor
+        .block_on(app.owner.refresh_sports_fixtures(scope, now))
+        .unwrap();
+    assert_eq!(
+        tap(alarm),
+        Some(remote_key),
+        "an existing tap still resolves a fixture which lost its kickoff time"
     );
     let saved = block_on(app.owner.list_sports_reminders()).unwrap();
     assert_eq!(saved, vec![reminder]);

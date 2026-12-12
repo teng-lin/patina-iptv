@@ -20,6 +20,7 @@ pub(crate) mod organization_words;
 pub(crate) mod overlay;
 pub(crate) mod playback_words;
 pub(crate) mod playlists_words;
+pub(crate) mod reminder_words;
 pub(crate) mod remote_keys;
 pub(crate) mod reorder_drag;
 pub(crate) mod scale;

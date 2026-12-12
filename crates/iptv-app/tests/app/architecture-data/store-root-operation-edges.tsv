@@ -1028,6 +1028,7 @@ root/sports.rs	root::sports_watch::watch_possible
 root/sports.rs	stores::sports::Choice
 root/sports.rs	stores::sports::Hooks
 root/sports.rs	stores::sports::OpenEventFrom
+root/sports.rs	stores::sports::Pane
 root/sports.rs	stores::sports::PlaybackIntent
 root/sports.rs	stores::sports::REMINDER_LEAD_MINUTES
 root/sports.rs	stores::sports::ReminderEdit
@@ -1232,6 +1233,7 @@ shell/app.rs	root::sports::offered
 shell/app.rs	root::sports::open
 shell/app.rs	root::sports::store
 shell/app.rs	root::sports::visible
+shell/app.rs	root::sports::watch_notice_allowed
 shell/app.rs	root::sports_watch::asking
 shell/app.rs	root::updates::hooks
 shell/app.rs	root::vod::source_vods
@@ -1317,6 +1319,7 @@ shell/back.rs	root::search::apply
 shell/back.rs	root::settings_screen::back
 shell/back.rs	root::sports::restore_preview
 shell/back.rs	root::sports::store
+shell/back.rs	root::sports::watch_notice_allowed
 shell/back.rs	root::sports_watch::asking
 shell/back.rs	root::sports_watch::hide
 shell/back.rs	root::updates::back
@@ -1433,6 +1436,7 @@ shell/input/modal_actions.rs	root::rate_match::key
 shell/input/modal_actions.rs	root::search::key
 shell/input/modal_actions.rs	root::settings_screen::key
 shell/input/modal_actions.rs	root::sports::store
+shell/input/modal_actions.rs	root::sports::watch_notice_allowed
 shell/input/modal_actions.rs	root::updates::key
 shell/input/modal_actions.rs	root::updates::notice_key
 shell/input/modal_actions.rs	stores::window::WindowSet
