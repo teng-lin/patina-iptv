@@ -444,13 +444,7 @@ fn game_tile(
 ) -> impl IntoElement {
     const TITLE_SIZE: f32 = OSD_COMPACT_DETAIL + 2.0;
     let width = signal(0.0_f32);
-    let measure = move || {
-        unscaled_text_width(
-            TITLE_SIZE * crate::wiring::settings::text_factor(),
-            SANS,
-            700,
-        )
-    };
+    let measure = move || unscaled_text_width(TITLE_SIZE, SANS, 700);
     let matchup = computed(move || {
         let width = width.get();
         let measure = measure();

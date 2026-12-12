@@ -42,14 +42,14 @@ pub(crate) enum StartWording {
 
 impl StartWording {
     pub(crate) fn for_league(league: &LeagueKey) -> Self {
-        const WORDING: &[(&str, StartWording)] = &[
-            ("nfl", StartWording::Kickoff),
-            ("nba", StartWording::TipOff),
-        ];
-        WORDING
-            .iter()
-            .find_map(|&(key, wording)| (key == league.0).then_some(wording))
-            .unwrap_or(Self::Generic)
+        match leagues::league(&league.0)
+            .map(|league| league.game_start)
+            .unwrap_or_default()
+        {
+            leagues::GameStart::Kickoff => Self::Kickoff,
+            leagues::GameStart::TipOff => Self::TipOff,
+            leagues::GameStart::Generic => Self::Generic,
+        }
     }
 
     pub(crate) fn remind_me(self, minutes: u32) -> String {
@@ -97,7 +97,7 @@ impl StartWording {
         if self == Self::TipOff {
             trf("Tip-off · {time}", &[("time", time.as_str().into())])
         } else {
-            time
+            trf("Kickoff at {time}", &[("time", time.as_str().into())])
         }
     }
 }
@@ -264,13 +264,13 @@ pub(crate) fn panel_state(event: &Event, now: i64) -> String {
 }
 
 fn sport_name(event: &Event) -> &str {
-    match leagues::league(&event.league.0).and_then(|league| league.espn.map(|espn| espn.sport)) {
-        Some("basketball") => tr("Basketball"),
-        Some("football") => tr("American football"),
-        Some("soccer") => tr("Soccer"),
-        Some("baseball") => tr("Baseball"),
-        Some("hockey") => tr("Hockey"),
-        _ => league_name(&event.league),
+    if let Some(league_label) = leagues::league(&event.league.0)
+        .and_then(|league| league.espn)
+        .and_then(leagues::EspnLeague::sport_name)
+    {
+        tr(league_label)
+    } else {
+        league_name(&event.league)
     }
 }
 

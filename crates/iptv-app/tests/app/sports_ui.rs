@@ -672,6 +672,7 @@ fn espn_is_named_at_the_native_fixture_consent_prompt() {
     let mut app = Headless::start_controlled(config).unwrap();
     step(app.press("id:wizard-welcome-sports"));
     step(app.wait_for("id:sports-fixture-consent >> text:Enable fixture data from ESPN?"));
+    step(app.wait_for("id:sports-empty >> text:Sports schedules and scores are off"));
     let cancel = "id:sports-fixture-consent >> role:button[Cancel]";
     assert!(app.screen().accessibility_state(cancel).unwrap().selected);
     step(app.press_key("home"));
@@ -747,7 +748,7 @@ fn fixture_browsing_starts_enabled_and_back_returns_to_setup() {
 
     step(app.press("id:wizard-welcome-sports"));
     step(app.press("id:sports-screen >> role:button[Settings]"));
-    let setting = "id:settings-content >> role:switch[/^Fixture data/]";
+    let setting = "id:settings-content >> role:switch[/^ESPN schedules and scores/]";
     step(app.wait_for(setting));
     assert_eq!(
         app.screen().accessibility_state(setting).unwrap().checked,
@@ -1286,7 +1287,7 @@ fn sports_master_setting_defaults_off_and_updates_the_live_rail() {
     const TAB: &str = "id:navigation-rail >> role:tab[Sports hub]";
     const SETTINGS: &str = "id:navigation-rail >> role:tab[Settings]";
     const SWITCH: &str = "id:settings-content >> role:switch[/^Sports Hub/]";
-    const FIXTURES: &str = "id:settings-content >> role:switch[/^Fixture data/]";
+    const FIXTURES: &str = "id:settings-content >> role:switch[/^ESPN schedules and scores/]";
     const CLOSE: &str = "id:settings-content >> role:button[Close]";
     const WAIT: Duration = Duration::from_secs(5);
 

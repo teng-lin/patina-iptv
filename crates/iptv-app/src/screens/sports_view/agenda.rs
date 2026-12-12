@@ -3,7 +3,7 @@
 use iptv_core::sports::Event;
 use iptv_presentation::{
     browse::RailItem,
-    sports::{Absence, Row, RowKey, fit_matchup},
+    sports::{Absence, fit_matchup},
 };
 use nsh_core::prelude::*;
 
@@ -34,13 +34,15 @@ fn agenda_entries(store: SportsStore) -> Vec<Entry> {
     if absences.is_empty() {
         return events.into_iter().map(Entry::Game).collect();
     }
-    let mut rows = store.rows(&events, &absences).into_iter();
-    let absence_card = |row: Row<'_>| row.absence.cloned().map(Entry::Absence);
-    // Retain the agenda's game order and use the same order as remote focus for empty rows.
-    let mut entries: Vec<_> = rows.by_ref().map_while(absence_card).collect();
-    let remaining_absences: Vec<_> = rows.filter_map(absence_card).collect();
+    let followed = &store.snapshot().follows.teams;
+    let (first_absences, remaining_absences): (Vec<_>, Vec<_>) = store
+        .rows(&events, &absences)
+        .into_iter()
+        .filter_map(|row| row.absence.cloned())
+        .partition(|absence| followed.contains(&absence.team.key));
+    let mut entries: Vec<_> = first_absences.into_iter().map(Entry::Absence).collect();
     entries.extend(events.into_iter().map(Entry::Game));
-    entries.extend(remaining_absences);
+    entries.extend(remaining_absences.into_iter().map(Entry::Absence));
     entries
 }
 
@@ -60,6 +62,7 @@ pub(super) fn content(
     let list_ref = element_ref();
     let last_pan = stored(store.pan_reset().0);
     let last_empty_row = stored(None);
+    let last_group = stored(None);
     effect(move || {
         let (generation, _) = store.pan_reset();
         let focus = store.focus();
@@ -74,6 +77,12 @@ pub(super) fn content(
             *last = empty_row;
             changed
         });
+        let changed_group = last_group
+            .with(|last| last.replace(focus.group.clone()).as_ref() != Some(&focus.group));
+        if changed_group && !panned {
+            list_ref.scroll_to_index(0, percentage(0.0), px(0.0), false);
+            return;
+        }
         if !panned && !changed_row {
             return;
         }
@@ -82,8 +91,7 @@ pub(super) fn content(
                 entries.iter().position(|entry| match entry {
                     Entry::Game(event) => focus.event.as_ref() == Some(&event.key),
                     Entry::Absence(absence) => {
-                        focus.event.is_none()
-                            && matches!(&focus.row, Some(RowKey::Team(team)) if team == &absence.team.key)
+                        focus.event.is_none() && focus.row.as_ref() == Some(&absence.row_key())
                     }
                 })
             }) {
@@ -268,20 +276,25 @@ fn absence_card(
     size: Scale,
     absence: Absence,
 ) -> View {
-    let row = RowKey::Team(absence.team.key.clone());
+    let row = absence.row_key();
     let selected = computed(move || {
         let focus = store.focus();
         focus.event.is_none() && focus.row.as_ref() == Some(&row)
     });
     let absence = stored(absence);
-    let words = move || absence.with(|absence| store.absence_text(absence));
+    let words = computed(move || absence.with(|absence| store.absence_text(absence)));
     let name = move || absence.with(|absence| absence.team.name.clone());
     view().px(px(PREVIEW_MARGIN)).py(px(3.0)).child(
         view()
             .test_id("sports-agenda-absence")
             .role(AccessibilityRole::Button)
             .label(name)
-            .hint(words)
+            .hint(move || {
+                words.with(|(status, next)| {
+                    next.as_ref()
+                        .map_or_else(|| (*status).to_owned(), |next| format!("{status} · {next}"))
+                })
+            })
             .accessibility_state(move || AccessibilityState {
                 selected: selected.get(),
                 ..Default::default()
@@ -294,8 +307,8 @@ fn absence_card(
             .bg(move || rgb(kit.with_theme(|theme| theme.guide().cell)))
             .on_press(move || {
                 touch.notify();
-                let team = absence.with(|absence| absence.team.key.clone());
-                store.activate_team(&team);
+                let row = absence.with(|absence| absence.row_key());
+                store.activate_team(&row);
             })
             .child(
                 text(name)
@@ -310,7 +323,14 @@ fn absence_card(
                         })
                     }),
             )
-            .child(secondary(size, words)),
+            .child(secondary(size, move || {
+                words.with(|(status, _)| (*status).to_owned())
+            }))
+            .child(dynamic(move || {
+                words
+                    .with(|(_, next)| next.clone())
+                    .map(|next| secondary(size, move || next.clone()))
+            })),
     )
 }
 
@@ -495,11 +515,88 @@ mod tests {
         EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey, WatchStatus,
     };
     use iptv_nav::Action;
-    use iptv_presentation::sports::GroupKey;
+    use iptv_presentation::sports::{GroupKey, RowKey};
     use nsh_core::element::{Runtime, create_root};
 
     use crate::stores::sports::{Choice, Hooks, Snapshot};
     use iptv_core::{live::Identity, sports::WatchOption};
+
+    #[test]
+    fn followed_idle_teams_appear_first_in_the_league_and_favorites_agendas() {
+        use iptv_core::sports::{EventKey, EventStatus};
+        use iptv_runtime::sports::SportsFollows;
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let today = Interval::new(0, 86_400).unwrap();
+            let window = Interval::new(0, 12 * 86_400).unwrap();
+            let store = SportsStore::new(
+                Hooks {
+                    agenda: || true,
+                    ..Hooks::default()
+                },
+                100,
+                today,
+                window,
+            );
+            store.show(false);
+            for (league, next_start, status) in [
+                ("nfl", 7 * 86_400 + 100, "Bye week"),
+                ("nba", 86_400 + 100, "No game tonight"),
+            ] {
+                let league = LeagueKey(league.into());
+                let make_team = |name: &str, code: &str| Team {
+                    key: TeamKey(format!("{}:{}", league.0, name.to_lowercase())),
+                    name: name.to_owned(),
+                    initials: code.to_owned(),
+                    short_name: None,
+                };
+                let idle = make_team("Cedar", "CE");
+                let opponent = make_team("Harbor", "HA");
+                let game = |key: &str, at, participants| Event {
+                    key: EventKey(key.to_owned()),
+                    league: league.clone(),
+                    interval: Interval::new(at, at + 3_600),
+                    status: EventStatus::Scheduled,
+                    participants,
+                    scores: None,
+                };
+                let next = game("next", next_start, vec![idle.clone(), opponent.clone()]);
+                store.publish(Some(Snapshot {
+                    events: vec![game("today", 3_600, vec![opponent]), next],
+                    complete_fixture_windows: [(league.clone(), window)].into(),
+                    directory: [(league.clone(), vec![idle.clone()])].into(),
+                    follows: SportsFollows {
+                        teams: [idle.key.clone()].into(),
+                        leagues: [league.clone()].into(),
+                    },
+                    ..Snapshot::default()
+                }));
+                for group in [GroupKey::League(league), GroupKey::Following] {
+                    store.select_group(group);
+                    let entries = agenda_entries(store);
+                    let Some(Entry::Absence(absence)) = entries.first() else {
+                        panic!("A followed idle team should precede scheduled games");
+                    };
+                    assert_eq!(absence.team, idle);
+                    let (actual, next) = store.absence_text(absence);
+                    assert_eq!(actual, status);
+                    let next = next.unwrap();
+                    assert!(
+                        next.starts_with("Next: ") && next.contains("Harbor"),
+                        "{next}"
+                    );
+                    assert!(entries.iter().any(
+                        |entry| matches!(entry, Entry::Game(event) if event.key.0 == "today")
+                    ));
+                    store.activate_team(&absence.row_key());
+                    assert_eq!(store.focus().row, Some(absence.row_key()));
+                }
+            }
+        });
+        owner.dispose();
+    }
 
     #[test]
     fn empty_agenda_cards_follow_remote_row_order() {

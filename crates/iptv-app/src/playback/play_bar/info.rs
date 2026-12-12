@@ -180,13 +180,7 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
             .unwrap_or_default()
     };
     let accessible_title = full_title.clone();
-    let measure = move || {
-        unscaled_text_width(
-            title_size * crate::wiring::settings::text_factor(),
-            SANS,
-            700,
-        )
-    };
+    let measure = move || unscaled_text_width(title_size, SANS, 700);
     let fitted_title = computed(move || {
         if compact_matchup() {
             let width = title_width.get();
