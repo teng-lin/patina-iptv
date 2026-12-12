@@ -37,6 +37,16 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Last accepted consolidation for each saved listing preference.
+    pub fn sports_reminder_projections(&self) -> Result<Vec<(EventKey, EventKey)>> {
+        let mut query = self.conn.prepare_cached(
+            "SELECT event_key,projected_event FROM sports_reminders
+               WHERE projected_event IS NOT NULL ORDER BY event_key",
+        )?;
+        let rows = query.query_map([], |row| Ok((EventKey(row.get(0)?), EventKey(row.get(1)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Looks up the exact current preference for a notification tap.
     pub fn sports_reminder(&self, key: &ReminderKey) -> Result<Option<Reminder>> {
         Ok(self
@@ -63,6 +73,35 @@ impl Store {
                 reminder,
             )
             .optional()?)
+    }
+
+    /// Whether an advance notice can follow a consolidation to its displayed
+    /// kickoff. Later genuine reschedules need their own matching receipt.
+    pub fn sports_reminder_notice_matches_projection(
+        &self,
+        alarm: &Alarm,
+        survivor: &EventKey,
+        kickoff: i64,
+    ) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM sports_reminders r
+                 WHERE r.id=?1 AND r.event_key=?2 AND r.revision=?3
+                   AND ((r.projected_event IS NOT ?4 AND r.kickoff=?5) OR r.kickoff=?6)
+                   AND EXISTS (SELECT 1 FROM sports_reminder_deliveries d
+                                WHERE d.reminder_id=r.id AND d.revision=r.revision
+                                  AND d.kickoff=r.kickoff)
+            )",
+            params![
+                alarm.key.0,
+                alarm.event.0,
+                store_revision(alarm.revision)?,
+                survivor.0,
+                alarm.kickoff,
+                kickoff
+            ],
+            |row| row.get(0),
+        )?)
     }
 
     /// Creates a fixture reminder or updates the same preference without changing its ID.
@@ -145,13 +184,35 @@ impl Store {
         now: i64,
         game_for: impl Fn(&EventKey) -> Option<Interval>,
     ) -> Result<Vec<Reminder>> {
+        self.reconcile_projected_sports_reminders(now, |key| game_for(key).map(|game| (game, None)))
+    }
+
+    /// Refreshes kickoff plans and remembers the surviving game of a merged listing.
+    pub fn reconcile_projected_sports_reminders(
+        &mut self,
+        now: i64,
+        game_for: impl Fn(&EventKey) -> Option<(Interval, Option<EventKey>)>,
+    ) -> Result<Vec<Reminder>> {
         let saved = self.sports_reminders()?;
         let tx = self.conn.transaction()?;
         for record in saved {
-            if let Some(game) = game_for(&record.event) {
+            if let Some((game, projected)) = game_for(&record.event) {
+                let projected = projected.as_ref().map(|event| &event.0);
+                if projected.is_some() {
+                    // Move an already delivered receipt once, when consolidation
+                    // changes the occurrence. A later reschedule can notify again.
+                    tx.execute(
+                        "INSERT OR IGNORE INTO sports_reminder_deliveries (reminder_id,revision,kickoff)
+                         SELECT r.id,r.revision,?2
+                           FROM sports_reminders r JOIN sports_reminder_deliveries d
+                             ON d.reminder_id=r.id AND d.revision=r.revision AND d.kickoff=r.kickoff
+                          WHERE r.id=?1 AND r.projected_event IS NOT ?3",
+                        params![record.key.0, game.start(), projected],
+                    )?;
+                }
                 tx.execute(
-                    "UPDATE sports_reminders SET kickoff=?2, ends_at=?3 WHERE id=?1",
-                    params![record.key.0, game.start(), game.end()],
+                    "UPDATE sports_reminders SET kickoff=?2, ends_at=?3, projected_event=?4 WHERE id=?1",
+                    params![record.key.0, game.start(), game.end(), projected],
                 )?;
             }
         }
@@ -162,15 +223,52 @@ impl Store {
 
     /// Removes a reminder and makes any queued notification tap obsolete.
     pub fn cancel_sports_reminder(&mut self, key: &ReminderKey) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM sports_reminders WHERE id=?1", [&key.0])?;
+        self.cancel_sports_reminders(std::slice::from_ref(key))
+    }
+
+    /// Cancels the saved preferences for a single projected game atomically.
+    pub fn cancel_sports_reminders(&mut self, keys: &[ReminderKey]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut remove = tx.prepare_cached("DELETE FROM sports_reminders WHERE id=?1")?;
+            for key in keys {
+                remove.execute([&key.0])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
     /// Claims one current kickoff and preference revision exactly once.
     pub fn claim_sports_alarm(&mut self, alarm: &Alarm) -> Result<bool> {
+        self.claim_projected_sports_alarm(alarm, &alarm.event, &[])
+    }
+
+    /// Claims a kickoff notice for a game with current listing aliases.
+    /// A receipt for this kickoff on any of the original preferences counts.
+    pub fn claim_projected_sports_alarm(
+        &mut self,
+        alarm: &Alarm,
+        event: &EventKey,
+        aliases: &[EventKey],
+    ) -> Result<bool> {
         let revision = store_revision(alarm.revision)?;
         let tx = self.conn.transaction()?;
+        if !aliases.is_empty() {
+            let mut delivered = tx.prepare_cached(
+                "SELECT 1 FROM sports_reminders r JOIN sports_reminder_deliveries d
+                   ON d.reminder_id=r.id AND d.revision=r.revision
+                  WHERE r.event_key=?1 AND d.kickoff=?2",
+            )?;
+            if delivered.exists(params![event.0, alarm.kickoff])? {
+                return Ok(false);
+            }
+            for alias in aliases {
+                if delivered.exists(params![alias.0, alarm.kickoff])? {
+                    return Ok(false);
+                }
+            }
+        }
         let inserted = tx.execute(
             "INSERT OR IGNORE INTO sports_reminder_deliveries (reminder_id,revision,kickoff)
              SELECT id,revision,?4 FROM sports_reminders
@@ -242,6 +340,54 @@ mod tests {
                 delivery: Delivery::Foreground,
             })
             .unwrap()
+    }
+
+    #[test]
+    fn consolidation_keeps_a_receipt_but_a_later_reschedule_can_notify() {
+        let mut store = Store::open_in_memory().unwrap();
+        let later = Interval::new(2_000, 4_000).unwrap();
+        let merged = Interval::new(1_000, 3_000).unwrap();
+        let postponed = Interval::new(5_000, 7_000).unwrap();
+        let reminder = add(&mut store, 1, later, 900).unwrap();
+        let survivor = EventKey("generated-survivor".into());
+        let old_notice = Alarm {
+            key: reminder.key.clone(),
+            event: reminder.event.clone(),
+            revision: reminder.revision,
+            kickoff: later.start(),
+            due_at: later.start() - 300,
+            delivery: Delivery::Foreground,
+        };
+        assert!(deliver(&mut store, &reminder, later));
+
+        store
+            .reconcile_projected_sports_reminders(900, |_| Some((merged, Some(survivor.clone()))))
+            .unwrap();
+        assert_eq!(
+            store.sports_reminder_projections().unwrap(),
+            vec![(reminder.event.clone(), survivor.clone())]
+        );
+        assert!(!deliver(&mut store, &reminder, merged));
+        assert!(
+            store
+                .sports_reminder_notice_matches_projection(&old_notice, &survivor, merged.start())
+                .unwrap()
+        );
+        store
+            .reconcile_projected_sports_reminders(900, |_| {
+                Some((postponed, Some(survivor.clone())))
+            })
+            .unwrap();
+        assert!(
+            !store
+                .sports_reminder_notice_matches_projection(
+                    &old_notice,
+                    &survivor,
+                    postponed.start()
+                )
+                .unwrap()
+        );
+        assert!(deliver(&mut store, &reminder, postponed));
     }
 
     #[test]

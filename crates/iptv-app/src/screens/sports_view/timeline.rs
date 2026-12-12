@@ -88,6 +88,8 @@ impl TeamRow {
                                     0
                                 }
                             }
+                            // Projected games for a team share one timeline lane.
+                            Some(_) if matches!(&row.key, RowKey::Team(_)) => 0,
                             Some(interval) => lane_for(&mut ends, interval.start(), interval.end()),
                             None => at / 3,
                         };

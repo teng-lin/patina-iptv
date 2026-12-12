@@ -344,10 +344,10 @@ fn score_case(case: &Case<'_>, score: &mut Score) -> &'static str {
     let window = Interval::new(KICKOFF - 2 * DAY, KICKOFF + 2 * DAY).unwrap();
     let now = KICKOFF.max(case.start()) + MINUTE;
     let (target, observed) = case.fixtures(window);
-    let expected_fixtures: BTreeSet<_> = observed
+    let expected_fixtures: Vec<_> = observed
         .records
         .iter()
-        .map(|record| record.event.key.clone())
+        .map(|record| record.event.clone())
         .collect();
     assert_eq!(
         observed.fresh_records().count(),
@@ -376,15 +376,32 @@ fn score_case(case: &Case<'_>, score: &mut Score) -> &'static str {
 
     let mut published_fixtures = BTreeSet::new();
     for event in &expected_fixtures {
-        let canonical = snapshot.links.canonical(event).unwrap_or(event);
+        let canonical = snapshot.links.canonical(&event.key).unwrap_or(&event.key);
         assert!(
             published_fixtures.insert(canonical),
             "{}: different fixtures must retain distinct identities",
             case.id
         );
         assert!(
-            snapshot.events.iter().any(|event| &event.key == canonical),
-            "{}: every fixture must remain discoverable for Details",
+            snapshot
+                .events
+                .iter()
+                .any(|visible| &visible.key == canonical)
+                || snapshot.events.iter().any(|winner| {
+                    snapshot.fixture_event_keys().contains(&winner.key)
+                        && event.league == winner.league
+                        && event
+                            .interval
+                            .zip(winner.interval)
+                            .is_some_and(|(left, right)| left.overlaps(right))
+                        && event.participants.iter().any(|team| {
+                            winner
+                                .participants
+                                .iter()
+                                .any(|other| team.key == other.key)
+                        })
+                }),
+            "{}: every fixture must remain visible unless a conflicting fixture won",
             case.id
         );
     }

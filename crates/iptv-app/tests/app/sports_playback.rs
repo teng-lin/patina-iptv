@@ -787,15 +787,15 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
     let now = crate::support::now().div_euclid(60) * 60;
     // Kickoff is still in the future, with a ten-minute alarm already due.
     // No clock advances or external notifications are needed.
-    let title = "Northport vs Summit";
+    let reminder_game = "Red Valley – Summit";
     let xml = iptv_app::generated_sports_guide(now).replace(
         &format!(
-            "start=\"{}\" stop=\"{}\"><title>{title}",
+            "start=\"{}\" stop=\"{}\"><title>Northport vs Summit",
             iptv_epg::format_xmltv_time(now + 3_600),
             iptv_epg::format_xmltv_time(now + 9_000)
         ),
         &format!(
-            "start=\"{}\" stop=\"{}\"><title>{title}",
+            "start=\"{}\" stop=\"{}\"><title>Red Valley vs Summit",
             iptv_epg::format_xmltv_time(now + 420),
             iptv_epg::format_xmltv_time(now + 5_820)
         ),
@@ -821,9 +821,9 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
     assert!(!app.screen().matches("id:guide-sports-entry").unwrap());
     open_rail_item(app, "Sports hub");
     step(app.press("id:sports-agenda-groups >> role:tab[NBA]"));
-    let game = "id:sports-agenda-events >> role:button[Northport – Summit]";
+    let game = "id:sports-agenda-events >> role:button[Red Valley – Summit]";
     step(app.press(game));
-    wait_text(app, "menu-title", OTHER_GAME);
+    wait_text(app, "menu-title", reminder_game);
     let add = "id:menu-panel >> role:menuitem[Remind me 10 minutes before kickoff]";
     let cancel = "id:menu-panel >> role:menuitem[Cancel reminder]";
     step(app.press(add));
@@ -835,14 +835,16 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
         |items| {
             items.iter().any(|item| matches!(
             item,
-            NotificationCommand::Show { notification, .. } if notification.title == OTHER_GAME
+            NotificationCommand::Show { notification, .. } if notification.title == reminder_game
         ))
         },
     );
     let (request, notice) = shown
         .iter()
         .find_map(|item| match item {
-            NotificationCommand::Show { id, notification } if notification.title == OTHER_GAME => {
+            NotificationCommand::Show { id, notification }
+                if notification.title == reminder_game =>
+            {
                 Some((*id, notification))
             }
             _ => None,
@@ -888,7 +890,7 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
             PayloadValue::Str(notice.id.clone()),
         )],
     );
-    wait_text(app, "menu-title", OTHER_GAME);
+    wait_text(app, "menu-title", reminder_game);
     assert_eq!(
         iptv_app::player_opens(0),
         opens,

@@ -50,6 +50,7 @@ pub(crate) struct Snapshot {
     pub fixture_status: FixtureCoverage,
     pub reminder_events: std::collections::BTreeSet<EventKey>,
     pub fixture_events: BTreeSet<EventKey>,
+    pub suppressed_fixtures: Vec<Event>,
     pub fixture_labels: BTreeMap<EventKey, String>,
     pub follows: SportsFollows,
     /// Known roster teams for leagues that can display empty rows.
@@ -68,6 +69,7 @@ impl Default for Snapshot {
             fixture_status: FixtureCoverage::Unsupported,
             reminder_events: Default::default(),
             fixture_events: BTreeSet::new(),
+            suppressed_fixtures: Vec::new(),
             fixture_labels: BTreeMap::new(),
             directory: BTreeMap::new(),
             follows: SportsFollows::default(),
@@ -77,7 +79,7 @@ impl Default for Snapshot {
 
 impl Snapshot {
     fn canonical<'a>(&'a self, original: &'a EventKey) -> &'a EventKey {
-        self.links.canonical(original).unwrap_or(original)
+        self.links.projected(original).unwrap_or(original)
     }
 
     fn guide_events(&self) -> impl Iterator<Item = &Event> {
@@ -86,6 +88,10 @@ impl Snapshot {
             // Schedule sources can still supply real events without teams.
             !event.participants.is_empty() || self.fixture_events.contains(&event.key)
         })
+    }
+
+    fn absence_evidence(&self) -> impl Iterator<Item = &Event> {
+        self.guide_events().chain(&self.suppressed_fixtures)
     }
 }
 
@@ -1101,7 +1107,7 @@ impl SportsStore {
             return Vec::new();
         };
         let playing: BTreeSet<_> = snapshot
-            .guide_events()
+            .absence_evidence()
             .filter(|event| in_schedule(event, league, interval))
             .flat_map(|event| &event.participants)
             .map(|team| schedule_team_key(league, team))
@@ -1142,7 +1148,7 @@ impl SportsStore {
                 .directory
                 .get(&absence.league)
                 .is_some_and(|roster| roster.iter().any(|team| team.key == absence.team.key))
-                && !snapshot.guide_events().any(|event| {
+                && !snapshot.absence_evidence().any(|event| {
                     in_schedule(event, &absence.league, absence.interval)
                         && event
                             .participants

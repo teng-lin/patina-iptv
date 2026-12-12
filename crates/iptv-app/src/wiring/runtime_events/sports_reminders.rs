@@ -209,16 +209,21 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
     };
     crate::wiring::tasks::spawn_in_app(async move {
         let Ok(Some(event)) = owner
-            .resolve_sports_reminder_tap(alarm.clone(), window, now, InspectionControl::default())
+            .resolve_sports_reminder_notice(
+                alarm.clone(),
+                window,
+                now,
+                InspectionControl::default(),
+            )
             .await
         else {
             return;
         };
-        if !foreground(ui) || event.interval.map(Interval::start) != Some(alarm.kickoff) {
+        let Some(game) = event.interval.filter(|_| foreground(ui)) else {
             return;
-        }
+        };
         let title = game_title(&event);
-        let kickoff = crate::kit::clock::label(alarm.kickoff, now);
+        let kickoff = crate::kit::clock::label(game.start(), now);
         let id = notification_id(&alarm.key);
         let notification = Notification::new(&id, &title, &kickoff);
         let shown = show_notification(notification).await;
@@ -255,7 +260,7 @@ async fn open_saved(ui: Owner, key: ReminderKey) {
     // The non-reused reminder key identifies the saved fixture, not a channel.
     let current_key = snapshot
         .links
-        .canonical(&saved.event)
+        .projected(&saved.event)
         .unwrap_or(&saved.event);
     let available = snapshot.reminder_event_keys().contains(current_key)
         && snapshot.events.iter().any(|event| {

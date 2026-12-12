@@ -1347,6 +1347,16 @@ fn a_partial_or_short_schedule_window_makes_no_absence_claim() {
             assert!(store.panel_rows(&panel).is_none(), "{status:?}");
         }
 
+        let mut conflict = event("generated-hidden-fixture", 4_000, EventStatus::Scheduled);
+        conflict.league = nfl.clone();
+        conflict.participants = vec![absence.team];
+        store.publish(Some(Snapshot {
+            suppressed_fixtures: vec![conflict],
+            ..snapshot.clone()
+        }));
+        assert!(store.absences(&group).is_empty());
+        assert!(store.panel_rows(&panel).is_none());
+
         snapshot.complete_fixture_windows.clear();
         store.publish(Some(snapshot));
         assert!(store.panel_rows(&panel).is_none(), "coverage was withdrawn");

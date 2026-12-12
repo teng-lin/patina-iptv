@@ -59,6 +59,7 @@ fn option(channel: &str, event: Event) -> SportsOption {
                 revision: option.revision.clone(),
             },
             prior_dismissal: None,
+            prior_matchup: false,
             category: String::new(),
             description: None,
             station: String::new(),
@@ -74,6 +75,36 @@ fn option(channel: &str, event: Event) -> SportsOption {
         option,
         source_name: "Generated lineup".into(),
         canonical: None,
+    }
+}
+
+#[test]
+fn display_groups_nonoverlapping_listings_only_within_league_timing() {
+    for league in ["nfl", "premier-league"] {
+        for (offset, expected_count) in [(10, 1), (59, 2)] {
+            let start = 10_000;
+            let later = start + offset * 60;
+            let mut early = game("generated-early", ["team-a", "team-b"]);
+            early.league = LeagueKey(league.into());
+            early.interval = Interval::new(start, start + 5 * 60);
+            let mut late = game("generated-late", ["team-b", "team-a"]);
+            late.league = early.league.clone();
+            late.interval = Interval::new(later, later + 5 * 60);
+            let mut snapshot = SportsSnapshot {
+                options: vec![
+                    option("generated-later-channel", late.clone()),
+                    option("generated-earlier-channel", early.clone()),
+                ],
+                events: vec![late.clone(), early.clone()],
+                ..Default::default()
+            };
+            let aliases = display::consolidate(&mut snapshot);
+            assert_eq!(snapshot.events.len(), expected_count, "{league}, {offset}");
+            assert_eq!(
+                aliases.get(&late.key),
+                (expected_count == 1).then_some(&early.key)
+            );
+        }
     }
 }
 

@@ -47,6 +47,7 @@ pub(super) fn project_with_fixtures<E>(
         };
         let local = from_guide(&airing, airing_interval, now);
         let local_event = local.as_ref().map(|(event, _)| event.key.clone());
+        let mut prior_matchup = false;
         let found = retrieval.find(
             &airing.title,
             airing.sub_title.as_deref(),
@@ -69,6 +70,13 @@ pub(super) fn project_with_fixtures<E>(
                 else {
                     continue;
                 };
+                prior_matchup = local.as_ref().is_some_and(|(event, kind)| {
+                    event.league == record.event.league
+                        && *kind == AiringKind::FirstRun
+                        && event.participants.len() == 2
+                        && directory::matchup_teams(event)
+                            == directory::matchup_teams(&record.event)
+                });
                 let legacy = local.filter(|(event, local_kind)| {
                     names == NameEvidence::Title
                         && *local_kind == AiringKind::FirstRun
@@ -144,6 +152,7 @@ pub(super) fn project_with_fixtures<E>(
         let proof = LocalProof {
             dismissal,
             prior_dismissal,
+            prior_matchup,
             title: airing.title.clone(),
             sub_title: airing.sub_title.clone(),
             category: airing.category.clone(),

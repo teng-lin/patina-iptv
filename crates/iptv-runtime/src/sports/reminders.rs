@@ -24,7 +24,7 @@ const MAX_LOOKUP_RETRIES: usize = 2;
 pub(crate) struct State {
     active: RefCell<Option<ActivePlan>>,
     kickoffs: Rc<RefCell<BTreeMap<ReminderKey, ArmedKickoff>>>,
-    shown_kickoffs: RefCell<BTreeSet<(i64, ReminderKey, u64)>>,
+    shown_kickoffs: RefCell<BTreeSet<(i64, EventKey)>>,
 }
 
 /// The verified matchup and airing for a saved kickoff reminder.
@@ -84,7 +84,7 @@ impl State {
             .collect();
         schedule.sort_unstable();
         let redirects: Vec<_> = links
-            .redirects()
+            .projection_redirects()
             .map(|(original, canonical)| (original.clone(), canonical.clone()))
             .collect();
         let mut active = self.active.borrow_mut();
@@ -137,10 +137,16 @@ impl State {
         }
     }
 
-    fn claim_kickoff(&self, alarm: &Alarm, window: Interval) -> bool {
+    fn claim_kickoff(&self, alarm: &Alarm, window: Interval, links: &EventLinks) -> bool {
+        let event = links.projected(&alarm.event).unwrap_or(&alarm.event);
         let mut shown = self.shown_kickoffs.borrow_mut();
-        shown.retain(|(kickoff, _, _)| *kickoff >= window.start());
-        shown.insert((alarm.kickoff, alarm.key.clone(), alarm.revision))
+        shown.retain(|(kickoff, _)| *kickoff >= window.start());
+        if shown.iter().any(|(kickoff, previous)| {
+            *kickoff == alarm.kickoff && links.projected(previous).unwrap_or(previous) == event
+        }) {
+            return false;
+        }
+        shown.insert((alarm.kickoff, event.clone()))
     }
 }
 
@@ -195,23 +201,38 @@ impl Runtime {
         &self,
         key: ReminderKey,
     ) -> impl Future<Output = Result<(), Error>> + use<> {
+        self.cancel_sports_reminders(vec![key])
+    }
+
+    /// Cancels all saved preferences currently published as the same game.
+    pub fn cancel_sports_reminders(
+        &self,
+        keys: Vec<ReminderKey>,
+    ) -> impl Future<Output = Result<(), Error>> + use<> {
         let reminders = &self.sports_state().reminders;
         reminders.retire_advance();
         let kickoffs = Rc::clone(&reminders.kickoffs);
-        let cancel = kickoffs.borrow().get(&key).map(|wake| wake.cancel.clone());
-        let saved_key = key.clone();
+        let cancel: Vec<_> = {
+            let armed = kickoffs.borrow();
+            keys.iter()
+                .filter_map(|key| armed.get(key).map(|wake| wake.cancel.clone()))
+                .collect()
+        };
+        let saved_keys = keys.clone();
         let write = self.services().call(move |store| {
-            store.cancel_sports_reminder(&saved_key)?;
-            if let Some(cancel) = cancel {
+            store.cancel_sports_reminders(&saved_keys)?;
+            for cancel in cancel {
                 cancel.cancel();
             }
             Ok(())
         });
         async move {
             write.await?;
-            let retired = kickoffs.borrow_mut().remove(&key);
-            if let Some(wake) = retired {
-                wake.cancel.cancel();
+            let mut armed = kickoffs.borrow_mut();
+            for key in keys {
+                if let Some(wake) = armed.remove(&key) {
+                    wake.cancel.cancel();
+                }
             }
             Ok(())
         }
@@ -272,11 +293,13 @@ impl Runtime {
                 if publication.is_canceled() {
                     return Ok(Vec::new());
                 }
-                store.reconcile_sports_reminders(now, |key| {
-                    by_event
-                        .get(lookup_links.canonical(key).unwrap_or(key))
-                        .copied()
-                        .flatten()
+                store.reconcile_projected_sports_reminders(now, |key| {
+                    let visible = lookup_links.projected(key).unwrap_or(key);
+                    let game = by_event.get(visible).copied().flatten()?;
+                    let projected = (visible != key
+                        && lookup_links.canonical(key) != Some(visible))
+                    .then(|| visible.clone());
+                    Some((game, projected))
                 })
             });
             let Ok(preferences) = schedule.await else {
@@ -293,7 +316,7 @@ impl Runtime {
             let mut alarms: Vec<_> = preferences
                 .iter()
                 .filter_map(|reminder| {
-                    let key = links.canonical(&reminder.event).unwrap_or(&reminder.event);
+                    let key = links.projected(&reminder.event).unwrap_or(&reminder.event);
                     let event = *by_event.get(key)?;
                     reminder.alarm(&as_original(event, &reminder.event), now, delivery)
                 })
@@ -317,6 +340,28 @@ impl Runtime {
         now: i64,
         control: InspectionControl,
     ) -> impl Future<Output = InspectionResult<Option<Event>>> + use<> {
+        self.resolve_sports_reminder(alarm, window, now, control, false)
+    }
+
+    /// Resolves a claimed advance notice to the current kickoff of its game.
+    pub fn resolve_sports_reminder_notice(
+        &self,
+        alarm: Alarm,
+        window: Interval,
+        now: i64,
+        control: InspectionControl,
+    ) -> impl Future<Output = InspectionResult<Option<Event>>> + use<> {
+        self.resolve_sports_reminder(alarm, window, now, control, true)
+    }
+
+    fn resolve_sports_reminder(
+        &self,
+        alarm: Alarm,
+        window: Interval,
+        now: i64,
+        control: InspectionControl,
+        notice: bool,
+    ) -> impl Future<Output = InspectionResult<Option<Event>>> + use<> {
         let services = self.services();
         let event = self.query_sports(window, now, control);
         async move {
@@ -333,7 +378,7 @@ impl Runtime {
             };
             let key = snapshot
                 .links
-                .canonical(&alarm.event)
+                .projected(&alarm.event)
                 .unwrap_or(&alarm.event);
             let event = snapshot
                 .events
@@ -345,6 +390,36 @@ impl Runtime {
                         .is_some()
                 })
                 .cloned();
+            if notice {
+                let Some(game) = event.as_ref().and_then(|event| event.interval) else {
+                    return Ok(None);
+                };
+                if saved.revision != alarm.revision {
+                    return Ok(None);
+                }
+                if game.start() != alarm.kickoff {
+                    if key == &alarm.event || snapshot.links.canonical(&alarm.event) == Some(key) {
+                        return Ok(None);
+                    }
+                    let survivor = key.clone();
+                    let allowed = services
+                        .call(move |store| {
+                            store.sports_reminder_notice_matches_projection(
+                                &alarm,
+                                &survivor,
+                                game.start(),
+                            )
+                        })
+                        .await
+                        .map_err(|_| InspectionError::Storage)?;
+                    if !services.is_current() {
+                        return Err(InspectionError::OwnerClosed);
+                    }
+                    if !allowed {
+                        return Ok(None);
+                    }
+                }
+            }
             Ok(event)
         }
     }
@@ -377,7 +452,7 @@ impl SportsSnapshot {
 }
 
 fn current_event<'a>(snapshot: &'a SportsSnapshot, key: &EventKey) -> Option<&'a Event> {
-    let key = snapshot.links.canonical(key).unwrap_or(key);
+    let key = snapshot.links.projected(key).unwrap_or(key);
     snapshot
         .reminder_event_keys()
         .contains(key)
@@ -385,7 +460,7 @@ fn current_event<'a>(snapshot: &'a SportsSnapshot, key: &EventKey) -> Option<&'a
         .flatten()
 }
 
-// Portable alarms verify the original durable key. The verified redirect
+// Portable alarms verify the original durable key. The current projection
 // supplies current event facts without rewriting the preference or receipt.
 fn as_original<'a>(event: &'a Event, original: &EventKey) -> Cow<'a, Event> {
     if event.key == *original {
@@ -531,6 +606,20 @@ async fn run_alarms(
         let services = active.services();
         let pending = alarm.clone();
         let original = as_original(current, &alarm.event).into_owned();
+        let event = current.key.clone();
+        let mut aliases = Vec::new();
+        if stage == Stage::Advance {
+            let mut consolidated = false;
+            for (alias, target) in snapshot.links.projection_redirects() {
+                if target == &event {
+                    aliases.push(alias.clone());
+                    consolidated |= snapshot.links.canonical(alias) != Some(target);
+                }
+            }
+            if !consolidated {
+                aliases.clear();
+            }
+        }
         let accepting = cancel.clone();
         let claim = services.call(move |store| {
             if accepting.is_canceled() {
@@ -544,13 +633,33 @@ async fn run_alarms(
                 return Ok(false);
             }
             match stage {
-                Stage::Advance => store.claim_sports_alarm(&pending),
+                Stage::Advance => store.claim_projected_sports_alarm(&pending, &event, &aliases),
                 Stage::Kickoff => Ok(true),
             }
         });
         drop(active);
-        if matches!(claim.await, Ok(true))
-            && !cancel.is_canceled()
+        if !matches!(claim.await, Ok(true)) {
+            continue;
+        }
+        if stage == Stage::Advance && cancel.is_canceled() {
+            // A replacement plan can find this receipt before the old plan
+            // receives its write result. Deliver it if the preference still
+            // exists and the owner is still scheduling reminders.
+            let key = alarm.key.clone();
+            let saved = services
+                .call(move |store| store.sports_reminder(&key))
+                .await;
+            if matches!(saved, Ok(Some(saved)) if saved.revision == alarm.revision && saved.event == alarm.event)
+                && let Some(active) = owner.upgrade()
+                && active.sports_state().reminders.active.borrow().is_some()
+                && services.is_current()
+                && active.sports_reminder_delivery() == delivery
+            {
+                active.emit(RuntimeEvent::SportsReminderDue(alarm));
+            }
+            continue;
+        }
+        if !cancel.is_canceled()
             && let Some(active) = owner.upgrade()
             && services.is_current()
             && active.sports_reminder_delivery() == delivery
@@ -561,7 +670,7 @@ async fn run_alarms(
                 if active
                     .sports_state()
                     .reminders
-                    .claim_kickoff(&alarm, window)
+                    .claim_kickoff(&alarm, window, &snapshot.links)
                 {
                     active.emit(RuntimeEvent::SportsReminderKickoff(Box::new(Kickoff {
                         key: alarm.key.clone(),

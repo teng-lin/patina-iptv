@@ -65,6 +65,13 @@ const SYNTHETIC_MLB_TEAMS: &[TeamEntry] = &[
     team!("pine-island", "Pine Island", "PI"),
 ];
 
+#[cfg(any(test, feature = "test-support"))]
+const SYNTHETIC_PREMIER_LEAGUE_TEAMS: &[TeamEntry] = &[
+    team!("thornwick-united", "Thornwick United", "THU"),
+    team!("calderby-rovers", "Calderby Rovers", "CAL"),
+    team!("west-halden-united", "West Halden United", "WHU"),
+];
+
 pub(super) fn teams(league: &League) -> impl Iterator<Item = TeamEntry> {
     let entries = league
         .roster
@@ -81,6 +88,7 @@ fn synthetic_teams(league: &League) -> &'static [TeamEntry] {
         "nba" => SYNTHETIC_NBA_TEAMS,
         "nfl" => SYNTHETIC_NFL_TEAMS,
         "mlb" => SYNTHETIC_MLB_TEAMS,
+        "premier-league" => SYNTHETIC_PREMIER_LEAGUE_TEAMS,
         _ => &[],
     }
 }
@@ -235,6 +243,17 @@ pub fn roster_team_key(league: &LeagueKey, participant: &Team) -> Option<TeamKey
         return Some(participant.key.clone());
     }
     Some(team_value(scope, participant_entry(scope.key, participant)?).key)
+}
+
+pub(super) fn matchup_teams(event: &iptv_core::sports::Event) -> Vec<TeamKey> {
+    let mut teams: Vec<_> = event
+        .participants
+        .iter()
+        .map(|team| roster_team_key(&event.league, team).unwrap_or_else(|| team.key.clone()))
+        .collect();
+    teams.sort_unstable();
+    teams.dedup();
+    teams
 }
 
 pub(super) fn provider_roster_id<'a>(league: &str, key: &'a TeamKey) -> Option<&'a str> {
@@ -605,32 +624,39 @@ fn parse_folded(
     };
     let kind = listing_kind(title, category, broadcast, grammar);
     let body = strip_title_markers(body, grammar);
-    let identify_pair = |body: &str| {
+    let identify_teams = |body: &str| {
         grammar.separators.iter().find_map(|separator| {
-            let (left, right) = body.split_once(separator.text)?;
-            let left = team(league, left)?;
-            let right = team(league, right)?;
+            let (left_name, right_name) = body.split_once(separator.text)?;
+            let left = team(league, left_name);
+            let right = team(league, right_name);
             let order = separator.venue_order.unwrap_or(grammar.listing_order);
-            (left.key != right.key).then(|| order.away_home(left, right))
+            match (left, right) {
+                (Some(left), Some(right)) if left.key != right.key => {
+                    Some(Vec::from(order.away_home(left, right)))
+                }
+                (Some(known), None) if right_name == grammar.placeholder_title => Some(vec![known]),
+                (None, Some(known)) if left_name == grammar.placeholder_title => Some(vec![known]),
+                _ => None,
+            }
         })
     };
     let gender_conflict = genders
         .into_iter()
         .flatten()
         .any(|hint| !hint.allows_league(league));
-    let pair = if gender_conflict {
+    let teams = if gender_conflict {
         None
     } else {
-        identify_pair(body).or_else(|| {
+        identify_teams(body).or_else(|| {
             if broadcast != Broadcast::New {
                 return None;
             }
             strip_leading_word(body, grammar.new)
-                .and_then(identify_pair)
-                .or_else(|| strip_trailing_word(body, grammar.new).and_then(identify_pair))
+                .and_then(identify_teams)
+                .or_else(|| strip_trailing_word(body, grammar.new).and_then(identify_teams))
         })
-    };
-    let teams = pair.map_or_else(Vec::new, Vec::from);
+    }
+    .unwrap_or_default();
     Some(Listing {
         league: LeagueKey(league.to_owned()),
         kind: if teams.len() != 2 && kind == AiringKind::FirstRun {

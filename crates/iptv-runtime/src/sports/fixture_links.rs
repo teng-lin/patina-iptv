@@ -218,7 +218,6 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
         .map(|(key, persisted_at)| EventRecord { key, persisted_at })
         .collect();
     let links = EventLinks::from_verified(&originals, &verified);
-    let fixture_index = display::fixture_index(&fixtures, &links);
     let mut events: BTreeMap<_, _> = std::mem::take(&mut snapshot.events)
         .into_iter()
         .map(|event| (event.key.clone(), event))
@@ -243,6 +242,8 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
             if let Some(mapping) =
                 published_mappings.get(&(record.identity.clone(), canonical.clone()))
             {
+                local.interval = fixture_event.interval.or(local.interval);
+                local.status = fixture_event.status;
                 local.scores = scores_in_display_order(&record, mapping, &local.participants);
                 if let Some(observation) = artwork_observation {
                     publish_team_logos(
@@ -315,11 +316,50 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
             .or_insert_with(|| directory::alias_words(&event.league, &event.participants));
         snapshot.events.push(event);
     }
-    display::collapse_duplicates(snapshot, &fixture_index);
+    let mut aliases = display::consolidate(snapshot);
+    // A directly matched fixture can replace a guide occurrence before the
+    // overlap pass sees it. Retain the old key for existing game preferences.
+    let mut previous = BTreeMap::new();
+    for choice in &snapshot.options {
+        if let Ok(proof) = choice.proof()
+            && proof.initially_confirmed
+            && proof.prior_matchup
+            && let Some(prior) = &proof.prior_dismissal
+        {
+            let key = iptv_core::sports::EventKey(prior.event.clone());
+            if links.canonical(&key).is_none() {
+                let target = &choice.option.event;
+                previous
+                    .entry(key)
+                    .and_modify(|seen| {
+                        if *seen != Some(target) {
+                            *seen = None;
+                        }
+                    })
+                    .or_insert(Some(target));
+            }
+        }
+    }
+    aliases.extend(
+        previous
+            .into_iter()
+            .filter_map(|(key, target)| Some((key, target?.clone()))),
+    );
+    let visible: BTreeSet<_> = snapshot.events.iter().map(|event| &event.key).collect();
+    for (original, survivor) in std::mem::take(&mut snapshot.reminder_projections) {
+        if links.canonical(&original).is_some() || aliases.contains_key(&original) {
+            continue;
+        }
+        let survivor = links.canonical(&survivor).unwrap_or(&survivor);
+        let survivor = aliases.get(survivor).unwrap_or(survivor);
+        if visible.contains(survivor) {
+            aliases.insert(original, survivor.clone());
+        }
+    }
     snapshot
         .options
         .sort_by(|left, right| super::local::rank(left).cmp(&super::local::rank(right)));
-    snapshot.links = links;
+    snapshot.links = links.with_projection(aliases);
 }
 
 type TeamMapping<'a> = [(&'a TeamKey, &'a str); 2];
