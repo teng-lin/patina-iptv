@@ -16,6 +16,7 @@ const ACTION_FOR: Duration = Duration::from_secs(6);
 
 struct Action {
     label: String,
+    sports_watch: bool,
     run: Box<dyn FnOnce()>,
 }
 
@@ -60,6 +61,7 @@ pub(crate) fn active() -> usize {
 pub(crate) struct Notice {
     pub(crate) text: Signal<Option<String>>,
     shown: Signal<u64>,
+    focused: Signal<bool>,
     action: Stored<Option<Action>>,
     owner: Owner,
 }
@@ -70,6 +72,7 @@ impl Notice {
         Self {
             text: signal(None),
             shown: signal(0),
+            focused: signal(false),
             action: stored(None),
             owner: Owner::current(),
         }
@@ -93,7 +96,7 @@ pub(crate) enum Placement {
 /// The main window's notice line.
 pub(crate) fn layer(
     placement: impl Fn() -> Placement + Copy + 'static,
-    action_allowed: impl Fn() -> bool + Copy + 'static,
+    action_allowed: impl Fn(bool) -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let state = Notice::new();
     register(0, Some(state));
@@ -126,7 +129,7 @@ pub(crate) fn window_layer(
         "window-notice",
         move || state.text.get(),
         placement,
-        Some((state, action_allowed)),
+        Some((state, move |_| action_allowed())),
     )
 }
 
@@ -134,10 +137,10 @@ pub(crate) fn line(
     id: &'static str,
     text: impl Fn() -> Option<String> + Copy + 'static,
 ) -> impl IntoElement {
-    line_at::<fn() -> bool>(id, text, || Placement::Bottom, None)
+    line_at::<fn(bool) -> bool>(id, text, || Placement::Bottom, None)
 }
 
-fn line_at<A: Fn() -> bool + Copy + 'static>(
+fn line_at<A: Fn(bool) -> bool + Copy + 'static>(
     id: &'static str,
     text: impl Fn() -> Option<String> + Copy + 'static,
     placement: impl Fn() -> Placement + Copy + 'static,
@@ -151,7 +154,8 @@ fn line_at<A: Fn() -> bool + Copy + 'static>(
             let has_action = move || {
                 notice.is_some_and(|(n, allowed)| {
                     n.shown.get();
-                    allowed() && n.action.with(|action| action.is_some())
+                    n.action
+                        .with(|action| action.as_ref().is_some_and(|a| allowed(a.sports_watch)))
                 })
             };
             view()
@@ -223,7 +227,7 @@ fn line_at<A: Fn() -> bool + Copy + 'static>(
 fn action_bubble(
     notice: Notice,
     size: Scale,
-    allowed: impl Fn() -> bool + Copy + 'static,
+    allowed: impl Fn(bool) -> bool + Copy + 'static,
 ) -> impl IntoElement {
     each(
         move || {
@@ -239,9 +243,12 @@ fn action_bubble(
         |shown| *shown,
         move |shown, _| {
             let shown = shown.get_untracked();
-            let label = notice
-                .action
-                .with(|action| action.as_ref().map(|a| a.label.clone()).unwrap_or_default());
+            let (label, sports_watch) = notice.action.with(|action| {
+                action
+                    .as_ref()
+                    .map(|a| (a.label.clone(), a.sports_watch))
+                    .unwrap_or_default()
+            });
             view()
                 .test_id("toast-bubble")
                 .max_w(percentage(1.0))
@@ -268,32 +275,41 @@ fn action_bubble(
                         .accessible(true)
                         .role(AccessibilityRole::Button)
                         .label(label.clone())
+                        .focusable(sports_watch)
+                        .accessibility_state(move || AccessibilityState {
+                            selected: notice.focused.get(),
+                            ..Default::default()
+                        })
                         .min_w(px(ui_kit::TOUCH))
                         .min_h(px(ui_kit::TOUCH))
                         .px(move || size.px(10.0))
                         .rounded(px(RADIUS))
-                        .bg(tint(0xFFFFFF, crate::theme::RESTING_ALPHA))
+                        .bg(move || {
+                            if notice.focused.get() {
+                                rgb(crate::theme::FOCUSED_CELL)
+                            } else {
+                                tint(0xFFFFFF, crate::theme::RESTING_ALPHA)
+                            }
+                        })
                         .items_center()
                         .justify_center()
                         .cursor(Cursor::Pointer)
                         .hover(|s| s.bg(tint(0xFFFFFF, crate::theme::RESTING_ALPHA * 2)))
                         .on_press(move || {
-                            if notice.shown.get_untracked() != shown || !allowed() {
-                                return;
-                            }
-                            let action = batch(|| {
-                                let action = notice.action.replace(None);
-                                notice.text.set(None);
-                                action
-                            });
-                            if let Some(action) = action {
-                                (action.run)();
+                            if notice.shown.get_untracked() == shown && allowed(sports_watch) {
+                                perform(notice);
                             }
                         })
                         .child(
                             ui_kit::body(size, label)
                                 .font_weight(crate::kit::fonts::MEDIUM)
-                                .text_color(rgb(crate::theme::FOCUSED_CELL)),
+                                .text_color(move || {
+                                    rgb(if notice.focused.get() {
+                                        crate::theme::FOCUSED_TEXT
+                                    } else {
+                                        crate::theme::FOCUSED_CELL
+                                    })
+                                }),
                         ),
                 )
         },
@@ -323,6 +339,7 @@ impl Dismissal {
         if notice.owner.is_live() && notice.shown.get_untracked() == shown {
             batch(|| {
                 notice.action.replace(None);
+                notice.focused.set(false);
                 notice.text.set(None);
             });
         }
@@ -341,9 +358,67 @@ pub(crate) fn notify_action_on(
         text,
         Some(Action {
             label: label.to_owned(),
+            sports_watch: false,
             run: Box::new(run),
         }),
     )
+}
+
+/// The kickoff notice can be selected from the Sports hub with the remote.
+pub(crate) fn notify_sports_watch(text: &str, run: impl FnOnce() + 'static) -> Option<Dismissal> {
+    show(
+        0,
+        text,
+        Some(Action {
+            label: crate::kit::i18n::tr("Watch").to_owned(),
+            sports_watch: true,
+            run: Box::new(run),
+        }),
+    )
+}
+
+pub(crate) fn sports_key(action: iptv_nav::Action) -> bool {
+    use iptv_nav::Action;
+    let Some(notice) = notice_of(0).filter(|notice| notice.owner.is_live()) else {
+        return false;
+    };
+    if !notice
+        .action
+        .with(|action| action.as_ref().is_some_and(|a| a.sports_watch))
+    {
+        return false;
+    }
+    match action {
+        Action::MoveDown => {
+            notice.focused.set(true);
+            true
+        }
+        Action::Select if notice.focused.get_untracked() => {
+            perform(notice);
+            true
+        }
+        Action::MoveUp | Action::Back if notice.focused.get_untracked() => {
+            notice.focused.set(false);
+            true
+        }
+        Action::MoveLeft | Action::MoveRight => {
+            notice.focused.set(false);
+            false
+        }
+        _ => false,
+    }
+}
+
+fn perform(notice: Notice) {
+    let action = batch(|| {
+        let action = notice.action.replace(None);
+        notice.focused.set(false);
+        notice.text.set(None);
+        action
+    });
+    if let Some(action) = action {
+        (action.run)();
+    }
 }
 
 fn show(surface: usize, text: &str, action: Option<Action>) -> Option<Dismissal> {
@@ -360,6 +435,7 @@ fn show(surface: usize, text: &str, action: Option<Action>) -> Option<Dismissal>
             return None;
         }
         notice.action.replace(action);
+        notice.focused.set(false);
         // An older toast with the same message must expire on its own timer.
         notice.shown.update(|n| *n = n.wrapping_add(1));
         Some(notice.shown.get_untracked())

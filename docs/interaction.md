@@ -427,15 +427,16 @@ use the guide's context menu.
   order (`iptv_presentation::sports::order_rows`). With complete schedule
   coverage, each NFL team keeps a row from the built-in team list. A team
   without a game this week shows **Bye week** in an outlined cell, with
-  **Next game …** when known. The fan's own team on a bye keeps its row in
+  **Next …** with an opponent and time when known. The fan's own team on a bye keeps its row in
   Today and Favorites.
-  In Today, a followed NBA team gets **No game tonight** when the complete
+  In Today and in the compact agenda, a followed NBA team gets **No game tonight** when the complete
   local day's schedule shows no game for it. The row appends
   **Next: Sat 7:05 PM vs Lake City** when a next game is known within the
   look-ahead. Its panel focuses that game's reminder when available.
   Other leagues use **No games scheduled in this window** where their row
   policy and complete coverage permit an empty row. The compact agenda also
-  shows these rows. A group containing only covered empty rows starts with the
+  shows these rows, with following teams first and status and next fixture on
+  separate lines. A group containing only covered empty rows starts with the
   first one focused. OK or a press opens the same panel. It can show the next game
   beyond the displayed range, up to the league's look-ahead bound. Partial
   coverage leaves a team's absence unknown.
@@ -789,9 +790,13 @@ unconfirm, is_confirmed}`.
 When a reminded game has started on a verified channel, an action toast names
 the game and channel and offers **Watch** for touch and pointer. The NFL toast
 says **Kickoff**, and the NBA toast, reminder and game panel use **Tip-off**.
+Premier League starts use **Kick-off** in the hub, reminder, replay and guide.
 The toast leaves focus where it was; on a remote the game is one press away
 in Live games. Watch plays it through the game's path, full screen. The advance
-reminder is a system notification. Once saved, the game panel and notice
+reminder uses the official fixture start when known and the guide airing
+time otherwise. If the lead time has passed, an upcoming reminder can send
+immediately. Native delivery falls back to a toast while Patina is open.
+Once saved, the game panel and notice
 report the reminder time when system notifications are allowed. With
 notifications off, the panel keeps the saved reminder and offers **Enable
 notifications**. That action
@@ -814,6 +819,14 @@ Search, the details heading, and the player use the fixture's finished
 label. The Premier League uses **Full time**. Its verification copy and guide
 return hint call the fixture a **match**. Other leagues use **Final** and
 **game**. The strip is called **Live games**.
+
+### Sports wording
+
+League-scoped Sports text follows the fixture’s league. The Premier League
+uses **match**, **matches** and **Full time**. The NFL, NBA and college
+leagues use **game**, **games** and **Final**. **Live games** is the shared
+strip name. Its count uses **match** or **matches** when every unavailable
+fixture counted uses that noun. Mixed counts use the shared wording.
 
 ### Recently watched strip
 

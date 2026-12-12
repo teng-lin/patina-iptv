@@ -115,7 +115,7 @@ Overlay::Settings	shell/back.rs	1
 Overlay::Settings	shell/input.rs	1
 Overlay::Settings	shell/input/modal_actions.rs	3
 Overlay::Settings	shell/overlays.rs	2
-Overlay::Sports	shell/app.rs	1
+Overlay::Sports	shell/app.rs	2
 Overlay::Sports	shell/back.rs	1
 Overlay::Sports	shell/input/modal_actions.rs	3
 Overlay::Sports	shell/overlays.rs	2
