@@ -178,7 +178,7 @@ impl SportsSnapshot {
 
     /// Venue roles aligned with the event's displayed teams, when recorded.
     pub fn venue_roles(&self, event: &EventKey) -> &[VenueRole] {
-        let key = self.links.projected(event).unwrap_or(event);
+        let key = self.links.canonical(event).unwrap_or(event);
         self.venue_roles
             .get(key)
             .map_or(&[], |roles| roles.as_slice())

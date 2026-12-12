@@ -970,7 +970,7 @@ fn consolidated_matchups_keep_a_fixture_and_leave_the_conflict_in_the_guide() {
         let joined = app.query(now);
         assert_eq!(joined.events, vec![event.clone()]);
         assert_eq!(joined.venue_roles(&event.key), roles);
-        assert_eq!(joined.venue_roles(&prior_key), roles);
+        assert!(joined.venue_roles(&prior_key).is_empty());
         assert_eq!(joined.links.projected(&prior_key), Some(&event.key));
         assert_eq!(joined.links.canonical(&prior_key), None);
         assert_eq!(joined.options.len(), 1);
