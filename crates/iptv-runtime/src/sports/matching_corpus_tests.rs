@@ -2177,6 +2177,61 @@ fn guide_candidate_survives_the_end_of_a_verified_listing() {
 }
 
 #[test]
+fn final_keeps_an_ended_archive_candidate_when_a_verified_listing_is_still_on_air() {
+    let candidate = Case {
+        id: "ended-archive-candidate",
+        eligible: false,
+        scenario: "final-draw",
+        league: "premier-league",
+        away: "Calderby Rovers",
+        home: "Thornwick United",
+        channel: "Meridian Sport 1",
+        title: "Live Premier League Football",
+        description: "",
+        offset: 0,
+        xmltv_mark: "live",
+        known_failure: "",
+        category: "Premier League",
+        kickoff: KICKOFF,
+        stop_offset: Some(120),
+    };
+    let linear = Case {
+        id: "long-linear-listing",
+        channel: "Pinnacle Network",
+        title: "Premier League: Thornwick United v Calderby Rovers",
+        stop_offset: Some(150),
+        ..candidate
+    };
+    let now = KICKOFF + 125 * MINUTE;
+    let window = Interval::new(KICKOFF - DAY, KICKOFF + DAY).unwrap();
+    let (target, observed) = candidate.fixtures(window);
+    let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
+    let mut evidence = candidate.evidence(now);
+    evidence.airings.extend(linear.evidence(now).airings);
+    let (mut snapshot, _) =
+        super::project_guide(evidence, window, now, &retrieval, Vec::new(), |_| {
+            Ok::<_, Infallible>(false)
+        })
+        .unwrap();
+    super::finish_snapshot(&mut snapshot, observed, Vec::new(), now);
+
+    assert!(snapshot.options.iter().any(|choice| {
+        choice.option.confirms_live(&target, now) && choice.option.name == linear.channel
+    }));
+    let replay = snapshot
+        .options
+        .iter()
+        .find(|choice| {
+            choice.option.event == target
+                && choice.option.name == candidate.channel
+                && choice.guide_candidate_reason() == Some(super::GuideCandidateReason::LeagueOnly)
+        })
+        .expect("the archive candidate survives the overlapping linear listing");
+    assert_eq!(replay.option.airing.end(), KICKOFF + 120 * MINUTE);
+    assert_eq!(replay.listing_title(), None);
+}
+
+#[test]
 fn replay_subtitles_exclude_guide_candidates() {
     let case = include_str!("fixture_links/matching-candidates.tsv")
         .lines()

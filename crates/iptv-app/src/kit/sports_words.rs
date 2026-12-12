@@ -333,10 +333,20 @@ pub(crate) fn panel_state_for_league(event: &Event, now: i64) -> String {
     use crate::kit::clock::{date_only, time_only};
     let start = event.interval.map(|interval| interval.start());
     match (event.status, start) {
-        (EventStatus::Live, Some(start)) => trf(
-            "Live · started {time}",
-            &[("time", time_only(start).as_str().into())],
-        ),
+        (status @ (EventStatus::Live | EventStatus::Scheduled), Some(start)) => {
+            let status = tr(if status == EventStatus::Live {
+                "Live"
+            } else {
+                "Upcoming"
+            });
+            let time = StartWording::for_league(&event.league).header_time(time_only(start));
+            let date = date_only(start);
+            if date == date_only(now) {
+                format!("{status} · {time}")
+            } else {
+                format!("{status} · {date} · {time}")
+            }
+        }
         (EventStatus::Live, None) => tr("Live").to_owned(),
         (EventStatus::Final, _) => finished_label(Some(&event.league)).to_owned(),
         (EventStatus::Postponed, _) => tr("Postponed").to_owned(),

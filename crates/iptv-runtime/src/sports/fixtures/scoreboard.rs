@@ -675,7 +675,7 @@ fn artwork(team: &TeamKey, value: &Value, variant: Option<&str>) -> Option<LogoC
 fn status(kind: &Value) -> EventStatus {
     match kind["name"].as_str() {
         Some("STATUS_POSTPONED") => EventStatus::Postponed,
-        Some("STATUS_CANCELED") => EventStatus::Canceled,
+        Some("STATUS_CANCELED" | "STATUS_ABANDONED") => EventStatus::Canceled,
         Some("STATUS_TBD") => EventStatus::Unknown,
         _ => match kind["state"].as_str() {
             Some("pre") => EventStatus::Scheduled,

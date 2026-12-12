@@ -1137,6 +1137,73 @@ fn equal_finals_are_visible_only_after_a_score_reveal() {
 }
 
 #[test]
+fn an_unlisted_upcoming_game_focuses_the_reminder_promised_by_the_hub() {
+    use iptv_presentation::menu::SportsItem;
+
+    with_store(
+        Hooks {
+            reminder_delivery: Rc::new(|| Delivery::Foreground),
+            ..Hooks::default()
+        },
+        |store| {
+            for league in ["premier-league", "nba"] {
+                let mut next = event("generated-upcoming", 4_000, EventStatus::Scheduled);
+                next.league = LeagueKey(league.into());
+                store.publish(Some(Snapshot {
+                    events: vec![next.clone()],
+                    fixture_events: [next.key.clone()].into(),
+                    reminder_events: [next.key.clone()].into(),
+                    official_reminder_times: [(next.key.clone(), next.interval.unwrap())].into(),
+                    ..Snapshot::default()
+                }));
+                assert!(store.focus_event(None, &next.key), "{league}");
+                assert_eq!(store.hub_header().hint, Some(HubHint::Reminder), "{league}");
+                let panel = game(&next);
+                let details = store.panel_rows(&panel).unwrap();
+                let first_action = panel_lines(store, &panel)
+                    .into_iter()
+                    .find_map(|(item, _)| item);
+                assert_eq!(
+                    details.initial.or(first_action),
+                    Some(SportsItem::Remind),
+                    "{league}"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn live_and_upcoming_panels_use_the_leagues_start_word() {
+    with_store(Hooks::default(), |store| {
+        for (league, word) in [
+            ("premier-league", "Kick-off"),
+            ("nfl", "Kickoff"),
+            ("nba", "Tip-off"),
+        ] {
+            for (status, start, label) in [
+                (EventStatus::Live, -60, "Live"),
+                (EventStatus::Scheduled, 600, "Upcoming"),
+            ] {
+                let mut fixture = event("generated-game", start, status);
+                fixture.league = LeagueKey(league.into());
+                store.publish(Some(Snapshot {
+                    events: vec![fixture.clone()],
+                    ..Snapshot::default()
+                }));
+                let time = crate::kit::clock::time_only(NOW + start);
+                let expected = format!("{label} · {word} {time}");
+                assert_eq!(
+                    store.panel_rows(&game(&fixture)).unwrap().state.as_deref(),
+                    Some(expected.as_str()),
+                    "{league} {status:?}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
 fn an_upcoming_games_panel_offers_the_reminder_first_and_the_channel_now() {
     with_store(
         Hooks {
@@ -1755,6 +1822,83 @@ fn a_covered_nba_empty_row_only_keeps_the_followed_team() {
 }
 
 #[test]
+fn certified_league_week_ends_at_local_midnight_during_fall_back() {
+    // October 30 at noon EDT through November 6 at midnight EST.
+    certified_league_week_across_dst(1_793_376_000, 1_793_941_200);
+}
+
+#[test]
+fn certified_league_week_ends_at_local_midnight_during_spring_forward() {
+    // March 6 at noon EST through March 13 at midnight EDT.
+    certified_league_week_across_dst(1_772_816_400, 1_773_374_400);
+}
+
+fn certified_league_week_across_dst(now: i64, midnight: i64) {
+    // Only the Unix clock host reads the subprocess's TZ setting.
+    if std::env::consts::FAMILY != "unix" {
+        return;
+    }
+    const CHILD: &str = "PATINA_TEST_CERTIFIED_WEEK_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let test = std::thread::current().name().unwrap().to_owned();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture"])
+            .env("TZ", "America/New_York")
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "New York schedule boundary");
+        return;
+    }
+    crate::host::reload_time_zone();
+    with_store(Hooks::default(), |store| {
+        use iptv_core::sports::leagues::Schedule;
+
+        let league = LeagueKey("premier-league".into());
+        let group = GroupKey::League(league.clone());
+        let club = team("premier-league:thornwick-united", "Thornwick United");
+        let schedule = Schedule::for_league(&league.0);
+        let (today, request) = crate::kit::clock::sports_windows(now, schedule).unwrap();
+        store.set_time(now, today, request);
+        store.focus.update(|focus| focus.group = group.clone());
+
+        for kickoff in [midnight - 1_800, midnight - 1, midnight] {
+            let mut match_ = event("boundary", kickoff - NOW, EventStatus::Scheduled);
+            match_.league = league.clone();
+            match_.participants = vec![club.clone()];
+            store.publish(Some(Snapshot {
+                fresh_fixture_events: [match_.key.clone()].into(),
+                fixture_events: [match_.key.clone()].into(),
+                complete_fixture_windows: [(league.clone(), request)].into(),
+                directory: [(league.clone(), vec![club.clone()])].into(),
+                follows: SportsFollows {
+                    teams: [club.key.clone()].into(),
+                    ..SportsFollows::default()
+                },
+                events: vec![match_],
+                ..Snapshot::default()
+            }));
+            let absences = store.absences(&group);
+            assert_eq!(
+                absences.len(),
+                usize::from(kickoff == midnight),
+                "kickoff {kickoff}"
+            );
+            assert_eq!(
+                store
+                    .next_schedule_day()
+                    .map(|(_, event)| event.interval.unwrap().start()),
+                (kickoff == midnight).then_some(midnight),
+                "jump for kickoff {kickoff}"
+            );
+            if let [absence] = absences.as_slice() {
+                assert!(store.certified_club_week(absence));
+            }
+        }
+    });
+}
+
+#[test]
 fn a_partial_or_short_schedule_window_makes_no_absence_claim() {
     with_store(Hooks::default(), |store| {
         let nfl = LeagueKey("nfl".into());
@@ -1997,7 +2141,7 @@ fn the_game_panel_expands_ranked_channels_and_keeps_shared_actions_single() {
                 rows.state
                     .as_deref()
                     .unwrap()
-                    .starts_with("Live · started ")
+                    .starts_with("Live · Tip-off ")
             );
             assert_eq!(rows.score, None);
             let channels = |rows: &iptv_presentation::sports::PanelRows| {
@@ -2394,8 +2538,8 @@ fn a_cached_cup_listing_is_rechecked_after_its_channel_is_locked() {
     let played = Rc::clone(&plays);
     with_store(
         Hooks {
-            cup_channel_available: Rc::new(move |channel| {
-                channel.channel != "generated-cup-main" || !allowed.get()
+            channel_available: Rc::new(move |channel| {
+                Some(channel.channel != "generated-cup-main" || !allowed.get())
             }),
             watch_cup: Rc::new(move |_| played.set(played.get() + 1)),
             ..Hooks::default()

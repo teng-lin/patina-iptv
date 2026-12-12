@@ -36,6 +36,8 @@ pub enum PremierLeagueScenario {
     Break,
     /// The same break with partial coverage, which cannot certify an absence.
     BreakPartial,
+    /// A partial slate with another club's match and no Thornwick United fixture.
+    BreakPartialMissing,
     /// The `pl-break-long` schedule with every next fixture outside two weeks.
     BreakLong,
     /// The `pl-messy` matchday, with long channel names and five verified feeds.
@@ -51,6 +53,7 @@ impl PremierLeagueScenario {
             Self::Playing => "pl-playing",
             Self::Break => "pl-break",
             Self::BreakPartial => "pl-break-partial",
+            Self::BreakPartialMissing => "pl-break-partial-missing",
             Self::BreakLong => "pl-break-long",
             Self::Messy => "pl-messy",
         }
@@ -63,6 +66,7 @@ impl PremierLeagueScenario {
             Self::Playing,
             Self::Break,
             Self::BreakPartial,
+            Self::BreakPartialMissing,
             Self::BreakLong,
             Self::Messy,
         ]
@@ -77,11 +81,14 @@ impl PremierLeagueScenario {
     }
 
     fn is_break(self) -> bool {
-        matches!(self, Self::Break | Self::BreakPartial | Self::BreakLong)
+        matches!(
+            self,
+            Self::Break | Self::BreakPartial | Self::BreakPartialMissing | Self::BreakLong
+        )
     }
 
     pub(super) fn provider(self, now: i64) -> SyntheticProvider {
-        let coverage = if self == Self::BreakPartial {
+        let coverage = if matches!(self, Self::BreakPartial | Self::BreakPartialMissing) {
             FixtureCoverage::Partial
         } else {
             FixtureCoverage::Complete
@@ -156,6 +163,9 @@ impl FixtureProvider for ClubRowsProvider {
     ) -> NetFuture<'_, Result<FixtureBatch, FixtureError>> {
         Box::pin(async move {
             let mut records = records(PremierLeagueScenario::ClubRows, self.0);
+            if std::env::var_os("PATINA_TEST_PL_ABANDONED").is_some() {
+                apply_abandoned_scoreboard(&mut records);
+            }
             let moved_by = MOVED_BY.load(Ordering::SeqCst);
             if let Some(record) = records
                 .iter_mut()
@@ -180,6 +190,44 @@ impl FixtureProvider for ClubRowsProvider {
                 .await
         })
     }
+}
+
+// Preserve the generated club and fixture keys so the usual guide and follows
+// are exercised with the provider parser's actual status and score.
+fn apply_abandoned_scoreboard(records: &mut [FixtureRecord]) {
+    let record = records
+        .iter_mut()
+        .find(|record| record.event.key.0 == "generated/pl/abbotsleigh")
+        .expect("the synthetic Abbotsleigh fixture");
+    let interval = record.event.interval.expect("the scheduled kickoff");
+    let xmltv = iptv_epg::format_xmltv_time(interval.start());
+    let date = format!(
+        "{}-{}-{}T{}:{}:{}Z",
+        &xmltv[..4],
+        &xmltv[4..6],
+        &xmltv[6..8],
+        &xmltv[8..10],
+        &xmltv[10..12],
+        &xmltv[12..14],
+    );
+    let board = serde_json::json!({"events": [{
+        "id": "abandoned",
+        "date": date,
+        "status": {"type": {"name": "STATUS_ABANDONED", "state": "post", "completed": true}},
+        "competitions": [{
+            "id": "abandoned",
+            "competitors": [
+                {"homeAway": "home", "score": 2, "team": {"id": "abb", "displayName": "Abbotsleigh"}},
+                {"homeAway": "away", "score": 1, "team": {"id": "kpr", "displayName": "Kestrel Park Rangers"}}
+            ]
+        }]
+    }]});
+    let window = FixtureWindow::new(record.event.league.clone(), interval).unwrap();
+    let batch =
+        iptv_runtime::sports::fixtures::parse_scoreboard(board.to_string().as_bytes(), &window)
+            .unwrap();
+    record.event.status = batch.records[0].event.status;
+    record.event.scores = batch.records[0].event.scores;
 }
 
 struct ControlledProvider(SyntheticProvider);
@@ -340,14 +388,17 @@ fn records(scenario: PremierLeagueScenario, now: i64) -> Vec<FixtureRecord> {
     let teams = teams();
     let slot = scenario.kickoff(now);
     if scenario.is_break() {
-        let days = if scenario == PremierLeagueScenario::BreakLong {
-            16
-        } else {
-            12
+        let days = match scenario {
+            PremierLeagueScenario::BreakLong => 16,
+            PremierLeagueScenario::BreakPartialMissing => 2,
+            _ => 12,
         };
         let now = now.div_euclid(MINUTE) * MINUTE;
         return BREAK_MATCHES
             .iter()
+            .filter(|clubs| {
+                scenario != PremierLeagueScenario::BreakPartialMissing || !clubs.contains(&"THU")
+            })
             .map(|&clubs| {
                 Game::new(clubs[0], clubs, days * DAY_MINUTES, Scheduled, None).record(&teams, now)
             })

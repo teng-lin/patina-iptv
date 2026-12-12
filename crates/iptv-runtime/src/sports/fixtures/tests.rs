@@ -100,6 +100,20 @@ fn scoreboard_requires_positive_complete_coverage_and_preserves_zero_scores() {
 }
 
 #[test]
+fn abandoned_scoreboard_fixture_keeps_no_partial_score() {
+    let mut abandoned = fixture("abandoned", NOW + 1, Some(1));
+    abandoned["competitions"][0]["status"]["type"] = json!({
+        "name": "STATUS_ABANDONED",
+        "state": "post",
+        "completed": true,
+    });
+
+    let batch = parse_scoreboard(&json_board(vec![abandoned], true), &window()).unwrap();
+    let event = &batch.records[0].event;
+    assert_eq!((event.status, event.scores), (EventStatus::Canceled, None));
+}
+
+#[test]
 fn premier_league_team_directory_preserves_saved_follows_and_provider_ids() {
     let league = iptv_core::sports::leagues::league("premier-league").unwrap();
     let data = json!({"sports": [{"leagues": [{"teams": [{"team": {

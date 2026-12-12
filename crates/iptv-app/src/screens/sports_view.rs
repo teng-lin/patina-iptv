@@ -431,6 +431,12 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
                             if event.status == EventStatus::Postponed {
                                 return String::new();
                             }
+                            if let Some(replay) = &header.replay_retention {
+                                return match &header.channel {
+                                    Some((channel, _)) => format!("{channel} · {replay}"),
+                                    None => replay.clone(),
+                                };
+                            }
                             if header.channel_notice == Some(ChannelNotice::ListingEnded) {
                                 return channel_notice_text(ChannelNotice::ListingEnded).to_owned();
                             }

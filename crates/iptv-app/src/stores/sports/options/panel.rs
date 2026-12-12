@@ -354,7 +354,7 @@ impl SportsStore {
             }),
             state: Some(state),
             score,
-            initial,
+            initial: initial.filter(|_| !upcoming || self.hub_hint(&event) != HubHint::Reminder),
             rows: rows.rows,
         })
     }
@@ -421,7 +421,8 @@ impl SportsStore {
 
     /// How many current guide channels can be tried when the game has no verified channel.
     fn candidate_count(self, key: &EventKey) -> usize {
-        let choices = self.choices(key, ChoiceOrder::SNAPSHOT);
+        let mut choices = self.choices(key, ChoiceOrder::SNAPSHOT);
+        choices.retain(|choice| self.choice_available(choice));
         if choices.iter().any(|choice| self.trusted(choice)) {
             return 0;
         }
@@ -1056,8 +1057,7 @@ impl SportsStore {
                 self.choices(key, ChoiceOrder::SNAPSHOT)
                     .into_iter()
                     .find(|choice| {
-                        choice.option.status != WatchStatus::Restricted
-                            && playing(&choice.option).is_some()
+                        self.choice_available(choice) && playing(&choice.option).is_some()
                     })
             })
             .flatten();
@@ -1097,6 +1097,13 @@ impl SportsStore {
             && event
                 .as_ref()
                 .is_some_and(|event| matchup_for(&event.league.0).show_guide_candidate_count);
+        let replay_retention = event
+            .as_ref()
+            .and_then(|event| self.finished_replay_text(event));
+        let finished = event
+            .as_ref()
+            .zip(replay_retention.as_ref())
+            .map(|(event, replay)| format!("{} · {replay}", finished_label(Some(&event.league))));
         ChannelFacts {
             candidates: if show_candidates {
                 self.candidate_count(key)
@@ -1108,9 +1115,8 @@ impl SportsStore {
                 .filter(|_| !use_viewer_channel)
                 .and_then(|event| self.channel_notice(event)),
             first,
-            finished: event
-                .as_ref()
-                .and_then(|event| self.finished_row_text(event)),
+            finished,
+            replay_retention,
         }
     }
 
@@ -1137,10 +1143,23 @@ impl SportsStore {
             );
         }
         let status = if next.is_none() && self.cup_airing(absence).is_none() {
-            tr(match noun {
-                GameNoun::Game => "No game in the next two weeks",
-                GameNoun::Match => "No match in the next two weeks",
-            })
+            let schedule = Schedule::for_league(&absence.league.0);
+            let certified = self.club_look_ahead(schedule).is_some_and(|horizon| {
+                self.snapshot.with(|snapshot| {
+                    covers(
+                        snapshot.complete_fixture_windows.get(&absence.league),
+                        horizon,
+                    )
+                })
+            });
+            if certified {
+                tr(match noun {
+                    GameNoun::Game => "No game in the next two weeks",
+                    GameNoun::Match => "No match in the next two weeks",
+                })
+            } else {
+                tr("Fixture coverage is incomplete or out of date")
+            }
         } else if self.certified_club_week(absence) {
             tr(match noun {
                 GameNoun::Game => "No league game this week",
@@ -1192,21 +1211,16 @@ impl SportsStore {
         })
     }
 
-    fn finished_row_text(self, event: &Event) -> Option<String> {
-        if !self.retained_final(&event.key) {
-            return None;
-        }
-        let replay = self.replay_until(&event.key).map_or_else(
-            || tr("No replay kept").to_owned(),
-            |end| {
-                let when = club_datetime(end);
-                trf("Replay until {when}", &[("when", when.as_str().into())])
-            },
-        );
-        Some(format!(
-            "{} · {replay}",
-            finished_label(Some(&event.league))
-        ))
+    fn finished_replay_text(self, event: &Event) -> Option<String> {
+        self.retained_final(&event.key).then(|| {
+            self.replay_until(&event.key).map_or_else(
+                || tr("No replay kept").to_owned(),
+                |end| {
+                    let when = club_datetime(end);
+                    trf("Replay until {when}", &[("when", when.as_str().into())])
+                },
+            )
+        })
     }
 
     pub(crate) fn play_cup(self, absence: &Absence) {
@@ -1267,11 +1281,19 @@ impl SportsStore {
         })
     }
 
+    fn club_look_ahead(self, schedule: Schedule) -> Option<Interval> {
+        let now = self.now();
+        let (_, request) = crate::kit::clock::sports_windows(now, schedule)?;
+        Interval::new(now, request.end())
+    }
+
     fn next_game(self, absence: &Absence) -> Option<Event> {
         let now = self.now();
         let schedule = Schedule::for_league(&absence.league.0);
-        let (_, look_ahead) = crate::kit::clock::sports_windows(now, schedule)?;
-        let end = look_ahead.end().min(self.window.get().end());
+        let end = self
+            .club_look_ahead(schedule)?
+            .end()
+            .min(self.window.get().end());
         let first = if schedule.next_fixture_for_idle_club {
             now
         } else {

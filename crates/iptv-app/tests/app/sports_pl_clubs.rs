@@ -42,7 +42,7 @@ fn launch(
     home: Home,
     scenario: PremierLeagueScenario,
     club: &str,
-    blocked: bool,
+    blocked: Option<&str>,
 ) -> (Fixture, crate::support::Server, i64) {
     let earliest = crate::support::now() + 300;
     let morning = earliest.div_euclid(DAY) * DAY + 8 * 3_600 + 20 * 60;
@@ -58,9 +58,21 @@ fn launch(
         ("sports.enabled", Value::Bool(true)),
         ("guide.espn_fixtures", Value::Bool(true)),
         ("guide.autoplay", Value::Bool(false)),
+        (
+            "guide.switch_delay",
+            Value::ms(crate::sports_playback::DELAY.as_millis() as i64),
+        ),
         ("general.resume_last_channel", Value::Bool(false)),
         ("general.clock", Value::choice("h12")),
-        ("parental.live_enabled", Value::Bool(blocked)),
+        ("parental.live_enabled", Value::Bool(blocked.is_some())),
+        (
+            "parental.unlock_window",
+            Value::choice("until_unblocked_channel"),
+        ),
+        (
+            "guide.switch_delay",
+            Value::ms(crate::sports_playback::DELAY.as_millis() as i64),
+        ),
         ("epg.update", Value::choice("on_request")),
     ] {
         settings.set(key, value).unwrap();
@@ -89,13 +101,13 @@ fn launch(
             store
                 .set_sports_follow(&SportsPreference::Team(team.0), true)
                 .unwrap();
-            if blocked {
+            if let Some(blocked) = blocked {
                 let parsed = iptv_providers::m3u::parse_m3u(&playlist);
                 let channel = parsed
                     .channels
                     .items
                     .iter()
-                    .find(|item| item.name == "Meridian Sport 2")
+                    .find(|item| item.name == blocked)
                     .unwrap();
                 crate::resume_favorites::set_pin(&mut store);
                 store
@@ -147,6 +159,10 @@ fn sports_text(app: &Headless) -> Vec<String> {
                 "Abbotsleigh",
                 "Next match",
                 "No match",
+                "No league",
+                "No replay",
+                "incomplete",
+                "Loading matches",
                 "Play from",
                 "Notify",
                 "Full time",
@@ -165,7 +181,7 @@ fn moved_home_fixture_keeps_the_club_first() {
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "FHA", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "FHA", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     selected(
@@ -185,7 +201,7 @@ fn a_partial_window_allows_a_reminder_and_reopens_on_safe_status() {
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "THU", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "THU", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     selected(app, "role:button[/^Next match.*Calderby Rovers/]");
@@ -220,7 +236,7 @@ fn a_certified_empty_week_jumps_to_the_next_fixture_day() {
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "THU", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "THU", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     selected(app, "role:button[/No league match this week.*Next match/]");
@@ -239,7 +255,7 @@ fn without_a_fixture_the_club_panel_explains_the_horizon() {
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "THU", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "THU", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     selected(app, "role:button[No match in the next two weeks]");
@@ -249,13 +265,116 @@ fn without_a_fixture_the_club_panel_explains_the_horizon() {
 }
 
 #[test]
+fn without_a_fixture_a_partial_horizon_stays_uncertain() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::BreakPartialMissing;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server, _) = launch(home, scenario, "THU", None);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    step(app.press("id:sports-groups >> role:tab[Premier League]"));
+    // A different club's fixture shows the partial response has been published.
+    step(app.wait_for("role:cell[/Thornwick City.*Saltmarsh Town/]"));
+    let words = "Fixture coverage is incomplete or out of date";
+    let status = format!("{CLUB} >> text:{words}");
+    let unqualified = format!("{CLUB} >> text:No match in the next two weeks");
+    step(app.wait_until(
+        "the fixture response settles the club row",
+        WAIT,
+        |screen| screen.matches(&status).unwrap() || screen.matches(&unqualified).unwrap(),
+    ));
+    assert!(
+        app.screen().matches(&status).unwrap(),
+        "expected uncertainty in the row, got {:?}",
+        sports_text(app)
+    );
+    step(app.press(CLUB));
+    let panel_status = format!("id:menu-panel >> text:{words}");
+    step(app.wait_for(&panel_status));
+    assert!(!app.screen().matches(REMIND).unwrap());
+    step(app.back());
+    step(app.wait_for_gone(&panel_status, WAIT));
+    step(app.set_environment("portrait touch", |env| env.idiom = Idiom::Pad));
+    step(app.set_viewport(Size::new(px(540.0), px(880.0))));
+    step(app.wait_for(&format!("id:sports-agenda-absence >> text:{words}")));
+    assert!(!app.shows("No match in the next two weeks"));
+    assert!(!app.screen().matches(REMIND).unwrap());
+}
+
+#[test]
+fn the_finished_panel_hides_a_relocked_replay_in_the_cached_snapshot() {
+    use crate::{resume_favorites::unlock, sports_playback::DELAY, sports_ui::wait_panel_title};
+
+    fn here() {}
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let channel = "Meridian Sport 1";
+    let (mut fixture, _server, _) = launch(home, scenario, "ABB", Some(channel));
+    let app = &mut fixture.app;
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:guide-groups >> role:tab[Regional Sports]"));
+    step(app.press("id:guide-row >> label:/Meridian Sport 1$/"));
+    step(app.run_for(DELAY));
+    unlock(app);
+    wait_open(app, opens);
+
+    let game = "Abbotsleigh – Kestrel Park Rangers";
+    let title = "id:menu-title >> text:Abbotsleigh – Kestrel Park Rangers";
+    let game_row =
+        "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time/]";
+    let final_row = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time.*Replay until/]";
+    let replay = "id:menu-panel >> role:menuitem[/^Watch from kick-off.*Meridian Sport 1/]";
+    open_rail_item(app, "Sports hub");
+    selected(app, game_row);
+    step(app.press_key("enter"));
+    step(app.wait_for(replay));
+    step(app.back());
+    step(app.wait_for_gone(title, WAIT));
+    step(app.wait_for(final_row));
+    step(app.back());
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+
+    let (entered, release) = iptv_app::hold_analysis();
+    step(
+        app.wait_outside("the cached replay cannot refresh", WAIT, || {
+            entered.try_recv().is_ok()
+        }),
+    );
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:guide-row >> label:/Meridian Sport 2$/"));
+    step(app.run_for(DELAY));
+    wait_open(app, opens);
+    open_rail_item(app, "Sports hub");
+    selected(app, game_row);
+    let has_cached_expiry = app.screen().matches(final_row).unwrap();
+    step(app.press_key("enter"));
+    wait_panel_title(app, game);
+    assert_eq!(
+        (
+            app.screen()
+                .matches("id:menu-panel >> text:/Meridian Sport 1/")
+                .unwrap(),
+            has_cached_expiry,
+        ),
+        (false, false),
+        "the relocked replay and its expiry must both be hidden"
+    );
+    step(app.wait_for("id:menu-panel >> text:No replay kept"));
+    drop(release);
+}
+
+#[test]
 fn the_cup_line_plays_through_live_tv() {
     fn here() {}
     let scenario = PremierLeagueScenario::ClubRows;
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "WHU", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "WHU", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     let result = app.wait_for("role:button[/From the guide: County Shield.*West Halden United v Pennyford Town.*Meridian Sport 2.*Not verified/]");
@@ -304,13 +423,124 @@ fn assert_cup_qualifier_fits(app: &Headless) {
 }
 
 #[test]
+fn saved_club_timeline_fits_next_match_reminder_and_focused_cup() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server, _) = launch(home, scenario, "WHU", None);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    step(app.wait_for(CUP));
+    step(app.wait_for("text:/Next match.*away at Fenwick & Holme Albion/"));
+    selected(app, CLUB);
+    step(app.press_key("enter"));
+    step(app.press(REMIND));
+    step(app.wait_for("id:sports-club-reminder-status"));
+
+    for (idiom, width, height) in [(Idiom::Tv, 960.0, 540.0), (Idiom::Pad, 1024.0, 720.0)] {
+        for scale in [1.0, 1.3] {
+            step(app.set_environment("wide Sports geometry", |env| {
+                env.idiom = idiom;
+                env.font_scale = scale;
+            }));
+            step(app.set_viewport(Size::new(px(width), px(height))));
+            step(app.wait_for("id:sports-timeline >> id:sports-club-reminder-status"));
+            selected(app, CLUB);
+            assert_club_row_fits(app, idiom, scale, false);
+
+            step(app.press_key("right"));
+            selected(app, CUP);
+            assert_club_row_fits(app, idiom, scale, true);
+            step(app.press_key("left"));
+        }
+    }
+}
+
+fn assert_club_row_fits(app: &Headless, idiom: Idiom, scale: f32, focused: bool) {
+    let screen = app.screen();
+    let nodes = screen.layout_nodes();
+    let node = |id| nodes.iter().find(|node| node.id == id).unwrap();
+    let club = node(screen.id(CLUB).unwrap());
+    let cup = node(screen.id(CUP).unwrap());
+    let programs = node(node(club.parent).parent);
+    let row = node(programs.parent);
+    let neighbors: Vec<_> = nodes
+        .iter()
+        .filter(|neighbor| {
+            neighbor.id != row.id && neighbor.test_id == row.test_id && !neighbor.hidden
+        })
+        .collect();
+    assert!(
+        !neighbors.is_empty(),
+        "{idiom:?} scale {scale}: expected a neighboring row"
+    );
+    let mut lines = 0;
+    let mut cup_lines = Vec::new();
+    for child in nodes.iter().filter(|child| {
+        !child.hidden
+            && child.text.is_some()
+            && ([club.id, cup.id].contains(&child.parent)
+                || node(child.parent).parent == cup.id
+                || (child.test_id.as_deref() == Some("sports-team-name")
+                    && node(child.parent).parent == row.id))
+    }) {
+        let parent = node(child.parent);
+        let text = child.text.as_ref().unwrap();
+        let context = format!(
+            "{idiom:?} scale {scale}, cup focused={focused}, {:?}",
+            text.text.text
+        );
+        assert!(
+            child.bounds.is_contained_within(&parent.bounds),
+            "{context}: {:?} outside {:?}",
+            child.bounds,
+            parent.bounds
+        );
+        assert!(
+            child.bounds.is_contained_within(&row.bounds),
+            "{context}: {:?} outside {:?}",
+            child.bounds,
+            row.bounds
+        );
+        for neighbor in &neighbors {
+            assert!(
+                child.bounds.origin.y + child.bounds.size.height <= neighbor.bounds.origin.y
+                    || neighbor.bounds.origin.y + neighbor.bounds.size.height
+                        <= child.bounds.origin.y,
+                "{context} overlaps neighboring row {:?}",
+                neighbor.bounds
+            );
+        }
+        if child.parent == cup.id || node(child.parent).parent == cup.id {
+            assert!(child.bounds.is_contained_within(&cup.bounds), "{context}");
+            cup_lines.push(text);
+        }
+        lines += 1;
+    }
+    assert_eq!(lines, 5 + usize::from(focused), "{idiom:?} scale {scale}");
+    assert!(cup_lines[0].text.text.starts_with("Not verified"));
+    if focused {
+        let details = cup_lines[1];
+        assert_eq!(details.text.text, "Meridian Sport 2, 7:30 AM");
+        let prepared = ApproxTextEngine.prepare(&details.text);
+        let natural = ApproxTextEngine.measure(&prepared, None);
+        assert!(
+            natural.width <= details.content.size.width,
+            "{idiom:?} scale {scale}: {details:?}"
+        );
+    }
+}
+
+#[test]
 fn a_locked_cup_channel_stays_out_of_sports() {
     fn here() {}
     let scenario = PremierLeagueScenario::ClubRows;
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "WHU", true);
+    let (mut fixture, _server, _) = launch(home, scenario, "WHU", Some("Meridian Sport 2"));
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     selected(
@@ -327,17 +557,77 @@ fn a_locked_cup_channel_stays_out_of_sports() {
 }
 
 #[test]
+fn abandoned_club_fixture_does_not_keep_a_finished_row_or_replay() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", scenario.fixture_name()),
+            ("PATINA_TEST_PL_ABANDONED", "1"),
+            ("IPTV_TEST_USE_ENGINE_WALL_CLOCK", "1"),
+            ("IPTV_TEST_UTC_OFFSET_MINUTES", "0"),
+            ("TZ", "UTC0"),
+        ],
+    ) else {
+        return;
+    };
+    let (mut fixture, _server, _) = launch(home, scenario, "ABB", None);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    let result = "id:sports-team-row >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time/]";
+    let next = "Abbotsleigh – Riverhall Borough";
+    let loaded = app.wait_until("the followed club row has loaded", WAIT, |screen| {
+        screen.matches(result).unwrap()
+            || crate::sports_ui::has_text(screen, "sports-focused-event", next)
+    });
+    assert!(loaded.is_ok(), "Sports: {:?}", sports_text(app));
+    assert!(
+        !app.screen().matches(result).unwrap(),
+        "the abandoned fixture was retained as a final: {:?}",
+        sports_text(app)
+    );
+    crate::sports_ui::wait_text(app, "sports-focused-event", next);
+    step(app.press("role:button[Show scores]"));
+    step(app.wait_for("role:button[Hide scores]"));
+    let screen = app.screen();
+    assert!(
+        !screen
+            .matches("id:sports-team-row >> text:/Replay until/")
+            .unwrap()
+    );
+    assert!(
+        !screen
+            .matches("id:sports-team-row >> text:/2[–:-]1/")
+            .unwrap()
+    );
+}
+
+#[test]
 fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     fn here() {}
     let scenario = PremierLeagueScenario::ClubRows;
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "ABB", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "ABB", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     let final_row = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time.*Replay until/]";
     selected(app, final_row);
+    let timeline = app
+        .screen()
+        .accessibility(Some(final_row))
+        .unwrap()
+        .unwrap()
+        .name;
+    let retention = timeline
+        .split(" · ")
+        .find(|part| part.starts_with("Replay until "))
+        .expect("the saved final's replay retention");
+    wait_watch_state(app, retention);
+    crate::sports_ui::wait_text(app, "sports-ok-hint", "OK: see the replay");
     assert_finished_score_hidden(app);
     step(app.press_key("enter"));
     let replay =
@@ -354,6 +644,8 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     step(app.fast_forward(Duration::from_secs((DAY - 3 * 3_600) as u64)));
     let expired = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time.*No replay kept/]";
     selected(app, expired);
+    wait_watch_state(app, "No replay kept");
+    crate::sports_ui::wait_text(app, "sports-ok-hint", "OK: see the channels");
     assert_finished_score_hidden(app);
     step(app.back());
     step(app.wait_for_gone("id:sports-screen", WAIT));
@@ -365,6 +657,19 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
         "Abbotsleigh – Riverhall Borough",
     );
     step(app.wait_for_gone(expired, WAIT));
+}
+
+fn wait_watch_state(app: &mut Headless, words: &str) {
+    step(app.wait_until(words, WAIT, |screen| {
+        screen.layout_nodes().iter().any(|node| {
+            !node.hidden
+                && node.test_id.as_deref() == Some("sports-watch-state")
+                && node
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| text.text.text.contains(words))
+        })
+    }));
 }
 
 fn assert_finished_score_hidden(app: &Headless) {
@@ -427,7 +732,7 @@ fn a_postponement_with_an_original_date_cancels_the_reminder() {
 
 fn check_postponed_reminder(home: Home, postpone: impl FnOnce()) {
     let scenario = PremierLeagueScenario::ClubRows;
-    let (mut fixture, _server, _) = launch(home, scenario, "FHA", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "FHA", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     selected(
@@ -459,13 +764,175 @@ fn check_postponed_reminder(home: Home, postpone: impl FnOnce()) {
 }
 
 #[test]
+fn a_near_term_reminder_fires_once_in_the_guide() {
+    fn here() {}
+    check_near_term_reminder(std::any::type_name_of_val(&here), ReminderSurface::Guide);
+}
+
+#[test]
+fn a_near_term_reminder_fires_once_over_full_screen_live_tv() {
+    fn here() {}
+    check_near_term_reminder(
+        std::any::type_name_of_val(&here),
+        ReminderSurface::FullScreen,
+    );
+}
+
+#[test]
+fn a_near_term_reminder_fires_once_over_the_play_bar() {
+    fn here() {}
+    check_near_term_reminder(std::any::type_name_of_val(&here), ReminderSurface::PlayBar);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReminderSurface {
+    Guide,
+    FullScreen,
+    PlayBar,
+}
+
+fn check_near_term_reminder(test: &str, surface: ReminderSurface) {
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = home(test, scenario) else {
+        return;
+    };
+    // Move the fixture to 13 minutes from now. With other games live, the
+    // fixture cache will be stale by the time this alarm is due in 3 minutes.
+    iptv_app::move_generated_club_fixture(Some(63 * 60 - 9 * DAY));
+    let (mut fixture, _server, _) = launch(home, scenario, "FHA", None);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    crate::sports_ui::wait_text(
+        app,
+        "sports-focused-event",
+        "Fenwick & Holme Albion – West Halden United",
+    );
+    step(app.press_key("enter"));
+    step(app.press(REMIND));
+    step(app.wait_for("id:app-notice >> text:/Reminder set/"));
+    if app.screen().matches("id:menu-title").unwrap() {
+        step(app.back());
+        step(app.wait_for_gone("id:menu-title", WAIT));
+    }
+    step(app.press("id:sports-corner-back"));
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    let guide = "id:guide-ui >> id:guide-row >> text:/^(★ )?Local A$/";
+    step(app.wait_for(guide));
+    if surface != ReminderSurface::Guide {
+        let opens = iptv_app::player_opens(0);
+        step(app.press(guide));
+        step(app.run_for(crate::sports_playback::DELAY));
+        wait_open(app, opens);
+        step(app.press("id:guide-preview"));
+        step(app.wait_for("id:player-banner >> text:/Local A/"));
+        step(
+            app.wait_until("guide leaves the accessibility tree", WAIT, |screen| {
+                screen
+                    .accessibility(Some(guide))
+                    .is_ok_and(|node| node.is_none())
+            }),
+        );
+    }
+
+    let speech = crate::sports_watch::record_announcements(app);
+    let notice = "id:app-notice >> text:/Fenwick & Holme Albion.*West Halden United.*Kick-off/";
+    let deliveries = |texts: &Vec<String>| {
+        texts
+            .iter()
+            .filter(|text| {
+                text.starts_with("Fenwick & Holme Albion – West Halden United · Kick-off")
+            })
+            .count()
+    };
+    step(app.fast_forward(
+        Duration::from_secs(179)
+            - crate::sports_playback::DELAY * u32::from(surface != ReminderSurface::Guide),
+    ));
+    assert!(
+        !app.screen().matches(notice).unwrap(),
+        "reminder arrived early"
+    );
+    let focus = match surface {
+        ReminderSurface::Guide => "id:guide-row >> label:/Local A/",
+        ReminderSurface::PlayBar => {
+            step(app.press_key("enter"));
+            step(app.wait_for("id:play-bar-layer"));
+            "id:play-bar-play-pause"
+        }
+        ReminderSurface::FullScreen => {
+            assert!(app.screen().accessibility(Some(guide)).unwrap().is_none());
+            assert!(!app.screen().matches("id:play-bar-layer").unwrap());
+            ""
+        }
+    };
+    let selected_before =
+        (!focus.is_empty()).then(|| app.screen().accessibility_state(focus).unwrap().selected);
+    let opens = iptv_app::player_opens(0);
+    step(app.run_for(Duration::from_secs(1)));
+    step(app.wait_for_within(notice, WAIT));
+    let heard = speech.wait(app, "the passive reminder was announced", WAIT, |texts| {
+        deliveries(texts) > 0
+    });
+    assert_eq!(deliveries(&heard), 1);
+    assert_eq!(app.screen().count(notice).unwrap(), 1);
+    let toast = app
+        .screen()
+        .layout("id:app-notice")
+        .unwrap()
+        .unwrap()
+        .bounds;
+    if surface == ReminderSurface::PlayBar {
+        let bar = app
+            .screen()
+            .layout("id:play-bar-panel")
+            .unwrap()
+            .unwrap()
+            .bounds;
+        assert!(
+            toast.origin.y + toast.size.height <= bar.origin.y,
+            "{toast:?} overlaps {bar:?}"
+        );
+    }
+    assert!(
+        app.screen()
+            .matches("id:app-notice >> id:toast-bubble")
+            .unwrap(),
+        "the reminder is passive"
+    );
+    if let Some(expected) = selected_before {
+        assert_eq!(
+            app.screen().accessibility_state(focus).unwrap().selected,
+            expected
+        );
+    }
+    assert_eq!(iptv_app::player_opens(0), opens);
+    step(app.run_for(Duration::from_secs(8)));
+    step(app.wait_for_gone(notice, WAIT));
+    // A guide refresh and returning to Sports must not present the same alarm again.
+    if surface != ReminderSurface::Guide {
+        step(app.back());
+        if app.screen().accessibility(Some(guide)).unwrap().is_none() {
+            step(app.back());
+        }
+        step(app.wait_for(guide));
+    }
+    open_rail_item(app, "Sports hub");
+    step(app.press("role:button[Update guide]"));
+    step(app.fast_forward(Duration::from_secs(30)));
+    assert!(!app.screen().matches(notice).unwrap());
+    speech.never("reminder was delivered twice", |texts| {
+        deliveries(texts) > 1
+    });
+}
+
+#[test]
 fn a_saved_clubs_partial_fixture_reminder_fires_in_live_tv_after_relaunch() {
     fn here() {}
     let scenario = PremierLeagueScenario::BreakPartial;
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (fixture, _server, now) = launch(home, scenario, "THU", false);
+    let (fixture, _server, now) = launch(home, scenario, "THU", None);
     let Fixture {
         mut app,
         home: _home,
@@ -502,7 +969,7 @@ fn relaunch_rebuilds_the_foreground_reminder_without_tuning() {
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (fixture, _server, now) = launch(home, scenario, "FHA", false);
+    let (fixture, _server, now) = launch(home, scenario, "FHA", None);
     let Fixture { mut app, home, .. } = fixture;
     open_rail_item(&mut app, "Sports hub");
     selected(

@@ -2,6 +2,8 @@
 
 use iptv_core::guide::{GroupName, Listing, Schedule};
 use iptv_presentation::lists::Entry;
+use iptv_presentation::sports::{Scores, looks_scored};
+use nsh_core::prelude::{Memo, computed, provide_context, use_context};
 
 pub fn listing(listing: Option<Listing>) -> String {
     iptv_presentation::listings::listing_text(listing, crate::kit::i18n::language())
@@ -21,13 +23,13 @@ pub(crate) fn playback_channel(
     game_channel: Option<&str>,
 ) -> String {
     match game_channel {
-        Some(label) if iptv_presentation::sports::looks_scored(name) => label.to_owned(),
+        Some(label) if looks_scored(name) => label.to_owned(),
         _ => numbered(number, name),
     }
 }
 
 pub(crate) fn channel_with_score_privacy(name: &str, number: Option<u32>, protect: bool) -> String {
-    if protect && iptv_presentation::sports::looks_scored(name) {
+    if protect && looks_scored(name) {
         crate::kit::sports_words::score_safe_channel(name, || number)
     } else {
         numbered(number, name)
@@ -44,11 +46,22 @@ pub(crate) fn listing_with_score_privacy(value: Option<Listing>, protect: bool) 
 
 pub(crate) fn score_safe_listing(listing: Option<Listing>) -> Option<Listing> {
     listing.filter(|item| match item {
-        Listing::Title(title) | Listing::Live(title) => {
-            !iptv_presentation::sports::looks_scored(title)
-        }
+        Listing::Title(title) | Listing::Live(title) => !looks_scored(title),
         Listing::Gap | Listing::Loading => true,
     })
+}
+
+#[derive(Clone, Copy)]
+struct SportsScores(Memo<Scores>);
+
+pub(crate) fn provide_sports_scores(scores: impl Fn() -> Scores + 'static) {
+    provide_context(SportsScores(computed(scores)));
+}
+
+/// Applies the current Sports score preference to a following programme.
+pub(crate) fn sports_next_visible(title: &str) -> bool {
+    !looks_scored(title)
+        || use_context::<SportsScores>().is_some_and(|scores| scores.0.get() == Scores::Visible)
 }
 
 /// Safe fallbacks for a replay entered from Sports.
@@ -69,7 +82,7 @@ pub(crate) enum FixtureReplayStart {
 
 impl ReplayLabels {
     pub(crate) fn listing(&self, title: String) -> String {
-        if iptv_presentation::sports::looks_scored(&title) {
+        if looks_scored(&title) {
             self.title.clone()
         } else {
             title

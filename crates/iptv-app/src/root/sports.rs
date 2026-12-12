@@ -404,7 +404,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let fixture_runtime = Rc::clone(&runtime);
     let reminder_runtime = Rc::clone(&runtime);
     let delivery_runtime = Rc::clone(&runtime);
-    let cup_runtime = Rc::clone(&runtime);
+    let channel_runtime = Rc::clone(&runtime);
     let retained_final_cutoff = signal(None);
     let hooks = Hooks {
         final_cutoff_changed: Some(Rc::new(move |cutoff| retained_final_cutoff.set(cutoff))),
@@ -694,24 +694,32 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         }),
         organization: None,
         watch_cup: Rc::new(move |cup| crate::root::sports_watch::watch_club_listing(ui, cup)),
-        cup_channel_available: Rc::new(move |channel| {
+        channel_available: Rc::new(move |channel| {
             let _ = crate::root::shared::data_version(ui);
-            let schedule = cup_runtime.schedule();
+            if !channel_runtime.parental_allowed(&iptv_core::parental::Target::live(
+                channel.source,
+                &channel.channel,
+            )) {
+                return Some(false);
+            }
+            let schedule = channel_runtime.schedule();
             let identity = iptv_search::ChannelId::in_source(
                 channel.source,
                 &channel.incarnation,
                 &channel.channel,
             );
-            cup_runtime
-                .resolve_search_channel(&identity, &*schedule)
-                .is_some_and(|row| {
+            if let Some(row) = channel_runtime.resolve_search_channel(&identity, &*schedule) {
+                return Some(
                     !schedule.channel_hidden(row)
-                        && schedule.channel_block(row) == iptv_core::organization::Block::None
-                })
-                && cup_runtime.parental_allowed(&iptv_core::parental::Target::live(
-                    channel.source,
-                    &channel.channel,
-                ))
+                        && schedule.channel_block(row) == iptv_core::organization::Block::None,
+                );
+            }
+            // Only choices from another playlist can offer a playlist switch.
+            channel_runtime
+                .shown_sources()
+                .iter()
+                .any(|source| source.0 == channel.source)
+                .then_some(false)
         }),
         watch: Rc::new(move |option, action| {
             watch_now(ui, owner, index, watch_enabled, option, action);
@@ -747,6 +755,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let store = SportsStore::new(hooks, now, today, window);
     owner.with(|value| *value = Some(store));
     provide_context(store);
+    crate::kit::listing_labels::provide_sports_scores(move || store.scores());
     // After the store: the games over video read it.
     crate::root::sports_watch::provide(ui);
     effect({
@@ -1176,8 +1185,8 @@ fn publish_snapshot(
             if let Some(until) = replay {
                 replay_until
                     .entry(choice.option.event.clone())
-                    .and_modify(|end: &mut i64| *end = (*end).max(until))
-                    .or_insert(until);
+                    .or_insert_with(Vec::new)
+                    .push((choice.option.channel.clone(), until));
             }
             Choice {
                 option: choice.option.clone(),
