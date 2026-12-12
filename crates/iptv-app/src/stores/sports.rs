@@ -785,8 +785,11 @@ impl SportsStore {
 
     fn displayed_window(self, schedule: Schedule) -> Interval {
         let window = self.window.get();
-        let days = i64::from(schedule.displayed_days_after_today);
-        let shown = self.today.get().end().saturating_add(days * 86_400);
+        let shown = crate::kit::clock::local_days_after(
+            self.today.get().end(),
+            schedule.displayed_days_after_today,
+        )
+        .unwrap_or(window.end());
         Interval::new(window.start(), window.end().min(shown)).unwrap_or(window)
     }
 

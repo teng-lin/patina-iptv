@@ -238,7 +238,7 @@ pub enum AbsenceReason {
 /// Local-day horizons and empty-row policy for Sports browsing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Schedule {
-    /// Fixed 24-hour days to display after the end of local today.
+    /// Local calendar days to display after the end of today.
     pub displayed_days_after_today: u16,
     /// The local midnight ending the request, in days from today's start.
     pub look_ahead_days_from_today: u16,

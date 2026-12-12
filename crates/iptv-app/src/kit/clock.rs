@@ -96,6 +96,23 @@ pub fn time_only(unix: i64) -> String {
     iptv_presentation::clock::time_at(unix, offset_minutes(unix), crate::kit::i18n::clock_style())
 }
 
+const DAY: i64 = 86_400;
+
+// Resolve a local timestamp with the offset at its destination.
+fn unix_at_local(local: i64, offset: i64, offset_minutes: impl Fn(i64) -> i32) -> Option<i64> {
+    let near = local.checked_sub(offset)?;
+    local.checked_sub(i64::from(offset_minutes(near)) * 60)
+}
+
+/// The same local time a number of calendar days later.
+pub(crate) fn local_days_after(unix: i64, days: u16) -> Option<i64> {
+    let offset = i64::from(offset_minutes(unix)) * 60;
+    let local = unix
+        .checked_add(offset)?
+        .checked_add(i64::from(days) * DAY)?;
+    unix_at_local(local, offset, offset_minutes)
+}
+
 /// Local-day windows for Sports browsing and reminder revalidation.
 pub(crate) fn sports_windows(
     now: i64,
@@ -111,13 +128,9 @@ fn sports_windows_with_offset(
 ) -> Option<(iptv_core::sports::Interval, iptv_core::sports::Interval)> {
     use iptv_core::sports::{Interval, leagues::Schedule};
 
-    const DAY: i64 = 86_400;
     let offset = i64::from(offset_minutes(now)) * 60;
     let local_midnight = now.checked_add(offset)?.div_euclid(DAY).checked_mul(DAY)?;
-    let midnight = |local: i64| {
-        let near = local.checked_sub(offset)?;
-        local.checked_sub(i64::from(offset_minutes(near)) * 60)
-    };
+    let midnight = |local| unix_at_local(local, offset, &offset_minutes);
     let start = midnight(local_midnight)?;
     let today = Interval::new(start, midnight(local_midnight.checked_add(DAY)?)?)?;
     // Include yesterday. Bound the request even when the UTC offset changes.

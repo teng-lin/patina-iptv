@@ -1755,6 +1755,83 @@ fn a_covered_nba_empty_row_only_keeps_the_followed_team() {
 }
 
 #[test]
+fn certified_league_week_ends_at_local_midnight_during_fall_back() {
+    // October 30 at noon EDT through November 6 at midnight EST.
+    certified_league_week_across_dst(1_793_376_000, 1_793_941_200);
+}
+
+#[test]
+fn certified_league_week_ends_at_local_midnight_during_spring_forward() {
+    // March 6 at noon EST through March 13 at midnight EDT.
+    certified_league_week_across_dst(1_772_816_400, 1_773_374_400);
+}
+
+fn certified_league_week_across_dst(now: i64, midnight: i64) {
+    // Only the Unix clock host reads the subprocess's TZ setting.
+    if std::env::consts::FAMILY != "unix" {
+        return;
+    }
+    const CHILD: &str = "PATINA_TEST_CERTIFIED_WEEK_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let test = std::thread::current().name().unwrap().to_owned();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture"])
+            .env("TZ", "America/New_York")
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "New York schedule boundary");
+        return;
+    }
+    crate::host::reload_time_zone();
+    with_store(Hooks::default(), |store| {
+        use iptv_core::sports::leagues::Schedule;
+
+        let league = LeagueKey("premier-league".into());
+        let group = GroupKey::League(league.clone());
+        let club = team("premier-league:thornwick-united", "Thornwick United");
+        let schedule = Schedule::for_league(&league.0);
+        let (today, request) = crate::kit::clock::sports_windows(now, schedule).unwrap();
+        store.set_time(now, today, request);
+        store.focus.update(|focus| focus.group = group.clone());
+
+        for kickoff in [midnight - 1_800, midnight - 1, midnight] {
+            let mut match_ = event("boundary", kickoff - NOW, EventStatus::Scheduled);
+            match_.league = league.clone();
+            match_.participants = vec![club.clone()];
+            store.publish(Some(Snapshot {
+                fresh_fixture_events: [match_.key.clone()].into(),
+                fixture_events: [match_.key.clone()].into(),
+                complete_fixture_windows: [(league.clone(), request)].into(),
+                directory: [(league.clone(), vec![club.clone()])].into(),
+                follows: SportsFollows {
+                    teams: [club.key.clone()].into(),
+                    ..SportsFollows::default()
+                },
+                events: vec![match_],
+                ..Snapshot::default()
+            }));
+            let absences = store.absences(&group);
+            assert_eq!(
+                absences.len(),
+                usize::from(kickoff == midnight),
+                "kickoff {kickoff}"
+            );
+            assert_eq!(
+                store
+                    .next_schedule_day()
+                    .map(|(_, event)| event.interval.unwrap().start()),
+                (kickoff == midnight).then_some(midnight),
+                "jump for kickoff {kickoff}"
+            );
+            if let [absence] = absences.as_slice() {
+                assert!(store.certified_club_week(absence));
+            }
+        }
+    });
+}
+
+#[test]
 fn a_partial_or_short_schedule_window_makes_no_absence_claim() {
     with_store(Hooks::default(), |store| {
         let nfl = LeagueKey("nfl".into());
