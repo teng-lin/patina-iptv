@@ -132,11 +132,18 @@ pub(crate) struct PanelsHooks {
     pub(crate) takes_swipes: Rc<dyn Fn() -> bool>,
     pub(crate) touch_zap_apply: Rc<dyn Fn(SwipeOutcome, f32)>,
     /// The game on screen (Sports), for the card and the banner.
-    pub(crate) game: Rc<dyn Fn() -> Option<iptv_presentation::sports::watching::GameOnScreen>>,
+    pub(crate) game: Rc<dyn Fn() -> Option<PanelGame>>,
     /// Score-free fallbacks for a Sports replay.
     pub(crate) replay_labels: Rc<dyn Fn() -> Option<crate::kit::listing_labels::ReplayLabels>>,
     /// The scheduled start of the current Sports replay.
     pub(crate) replay_kickoff: Rc<dyn Fn() -> Option<i64>>,
+}
+
+/// The player overlay's fixture and the league resolved for that same event.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PanelGame {
+    pub(crate) fixture: iptv_presentation::sports::watching::GameOnScreen,
+    pub(crate) league: Option<iptv_core::sports::LeagueKey>,
 }
 
 /// Per-window store for OSD panels, swipe preview, and channel-number digits.

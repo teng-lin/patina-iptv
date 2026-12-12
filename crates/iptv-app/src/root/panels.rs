@@ -156,7 +156,16 @@ pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
             channel_name: Rc::new(crate::channel_name),
             takes_swipes: Rc::new(move || touch_zap_takes_swipes(owner)),
             touch_zap_apply: Rc::new(move |outcome, y| touch_zap_apply(owner, outcome, y)),
-            game: Rc::new(move || crate::root::sports_watch::on_screen(owner)),
+            game: Rc::new(move || {
+                let game = crate::root::sports_watch::on_screen(owner)?;
+                let league = crate::root::sports::store(owner)
+                    .and_then(|store| store.event(&game.event))
+                    .map(|event| event.league);
+                Some(crate::stores::panels::PanelGame {
+                    fixture: game,
+                    league,
+                })
+            }),
             replay_labels: Rc::new(move || crate::root::sports_watch::replay_labels(owner)),
             replay_kickoff: Rc::new(move || crate::playback::player::sports_replay_kickoff(owner)),
         },

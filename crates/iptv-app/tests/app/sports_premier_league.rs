@@ -304,7 +304,10 @@ fn premier_league_candidates_explain_the_guess_and_exhaust_into_the_guide() {
     assert_eq!(iptv_app::player_opens(0), before);
     step(app.press("id:menu-panel >> role:menuitem[/^Harbor Sports/]"));
     wait_open(app, before);
-    step(app.wait_for("id:game-check >> text:/The guide lists this game from.*before kickoff/"));
+    step(app.wait_for("id:game-check >> text:/The guide lists this match from.*before kickoff/"));
+    step(app.wait_for(
+        "id:game-check >> text:Yes saves this channel for this match on this TV. You can undo it.",
+    ));
     step(app.wait_for("id:game-check-no >> text:No, try Matchday Extra 2"));
     step(app.press_key("enter"));
     wait_text(
@@ -314,7 +317,7 @@ fn premier_league_candidates_explain_the_guess_and_exhaust_into_the_guide() {
     );
 
     step(app.press_key("enter"));
-    wait_text(app, "player-banner-hint", "OK: Is this the game?");
+    wait_text(app, "player-banner-hint", "OK: Is this the match?");
     step(app.press_key("enter"));
     step(app.wait_for("id:game-check"));
     let before = iptv_app::player_opens(0);
@@ -329,7 +332,7 @@ fn premier_league_candidates_explain_the_guess_and_exhaust_into_the_guide() {
     wait_text(
         app,
         "guide-game-title",
-        "Looking for Dunmoor Forest – Northaven City · kickoff 3:00 PM · Back: return to the game",
+        "Looking for Dunmoor Forest – Northaven City · kickoff 3:00 PM · Back: return to the match",
     );
 }
 
@@ -345,6 +348,7 @@ fn premier_league_final_panel_reveals_the_draw_once_and_plays_an_archive() {
     open_hub(app, MAIN);
     league_agenda(app);
     open_panel(app, FINISHED);
+    wait_text(app, "menu-game-state", "Full time");
     let score = "id:menu-panel >> text:Abbotsleigh 1 – 1 Kestrel Park Rangers";
     assert!(!app.screen().matches(score).unwrap());
     assert!(!app.screen().matches("id:menu-panel >> text:Draw").unwrap());
@@ -474,4 +478,21 @@ fn premier_league_failure_card_tries_another_verified_channel() {
     step(app.press_key("enter"));
     wait_open(app, before);
     step(app.wait_for("id:player-banner >> text:/Crown Sports Main Event/"));
+}
+
+#[test]
+fn premier_league_search_reads_full_time_on_a_finished_match() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::Playing;
+    let Some(home) = isolated(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _, _server) = launch_matchday(home, scenario, "THU");
+    let app = &mut fixture.app;
+    open_hub(app, MAIN);
+    step(app.press("id:sports-screen >> role:button[Search]"));
+    step(app.type_text("id:search-field", "Abbotsleigh"));
+    step(app.run_for(Duration::from_millis(200)));
+    let result = "id:search-screen >> role:button[Abbotsleigh – Kestrel Park Rangers]";
+    step(app.wait_for(&format!("{result} >> text:/^Premier League · Full time ·/")));
 }

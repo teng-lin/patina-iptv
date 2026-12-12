@@ -773,6 +773,13 @@ Temporary retries keep the new choice pending, and a terminal failure clears
 it. A channel played another way (the guide, a number) plays as a channel. A
 game is forgotten three hours after its listing ends.
 
+#### League wording
+
+Search, the details heading, and the player use the fixture's finished
+label. The Premier League uses **Full time**. Its verification copy and guide
+return hint call the fixture a **match**. Other leagues use **Final** and
+**game**. The strip is called **Live games**.
+
 ### Recently watched strip
 
 On a TV, Hold OK over full-screen live video opens a strip where the play bar
