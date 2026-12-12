@@ -2,6 +2,18 @@
 # Each cross-league pair is tried with only one league's fixture available, in both directions.
 # Within-league pairs keep the alternate team off the slate and use its qualified name.
 id	target	scenario	league	away	home	channel	title	description	minutes_from_kickoff	xmltv_mark
+bare-club-suffix-afc-ordinary	abstain	ordinary	premier-league	Briarport Rovers	Quillgate AFC|||AFC	Generated Collision Feed	AFC v Briarport Rovers		0	live
+bare-club-suffix-afc-other-league	abstain	other-league:championship	premier-league	Briarport Rovers	Quillgate AFC|||AFC	Generated Collision Feed	Premier League: AFC v Briarport Rovers		0	live
+bare-club-suffix-city-ordinary	abstain	ordinary	premier-league	Briarport Rovers	Quillgate City|||City	Generated Collision Feed	City v Briarport Rovers		0	live
+bare-club-suffix-city-other-league	abstain	other-league:championship	premier-league	Briarport Rovers	Quillgate City|||City	Generated Collision Feed	Premier League: City v Briarport Rovers		0	live
+bare-club-suffix-fc-ordinary	abstain	ordinary	premier-league	Briarport Rovers	Quillgate FC|||FC	Generated Collision Feed	FC v Briarport Rovers		0	live
+bare-club-suffix-fc-other-league	abstain	other-league:championship	premier-league	Briarport Rovers	Quillgate FC|||FC	Generated Collision Feed	Premier League: FC v Briarport Rovers		0	live
+bare-club-suffix-united-ordinary	abstain	ordinary	premier-league	Briarport Rovers	Quillgate United|||United	Generated Collision Feed	United v Briarport Rovers		0	live
+bare-club-suffix-united-other-league	abstain	other-league:championship	premier-league	Briarport Rovers	Quillgate United|||United	Generated Collision Feed	Premier League: United v Briarport Rovers		0	live
+bare-club-suffix-utd-ordinary	abstain	ordinary	premier-league	Briarport Rovers	Quillgate Utd|||Utd	Generated Collision Feed	Utd v Briarport Rovers		0	live
+bare-club-suffix-utd-other-league	abstain	other-league:championship	premier-league	Briarport Rovers	Quillgate Utd|||Utd	Generated Collision Feed	Premier League: Utd v Briarport Rovers		0	live
+bare-club-suffix-villa-ordinary	abstain	ordinary	premier-league	Briarport Rovers	Quillgate Villa|||Villa	Generated Collision Feed	Villa v Briarport Rovers		0	live
+bare-club-suffix-villa-other-league	abstain	other-league:championship	premier-league	Briarport Rovers	Quillgate Villa|||Villa	Generated Collision Feed	Premier League: Villa v Briarport Rovers		0	live
 near-name-4fbdd4a59f-mlb	abstain	ordinary	mlb	Thistlelock Driftreach Kites	Thistlegate Thrumwings	Generated Collision Feed	Thistlelock Driftreach Kites vs Thistlegate Thrumlings		0	live
 near-name-4fbdd4a59f-nhl	abstain	ordinary	nhl	Thistlelock Driftreach Kites	Thistlegate Thrumlings	Generated Collision Feed	Thistlelock Driftreach Kites vs Thistlegate Thrumwings		0	live
 near-name-539c749032-nba	abstain	ordinary	nba	Emberreach Embergate Kites	Fablehaven Glimmers	Generated Collision Feed	Emberreach Embergate Kites vs Fablehaven Glinners		0	live
@@ -26,6 +38,8 @@ near-name-f2403b6429-mlb	abstain	ordinary	mlb	Driftport Driftreach Kites	Emberre
 near-name-f2403b6429-nfl	abstain	ordinary	nfl	Driftport Driftreach Kites	Emberreach Glinners	Generated Collision Feed	Driftport Driftreach Kites vs Emberreach Glimmers		0	live
 near-name-fbda45818b-mlb	abstain	ordinary	mlb	Fablegate Emberhaven Kites	Fablewick Flitterjays	Generated Collision Feed	Fablegate Emberhaven Kites vs Fablewick Flutterjays		0	live
 near-name-fbda45818b-nhl	abstain	ordinary	nhl	Fablegate Emberhaven Kites	Fablewick Flutterjays	Generated Collision Feed	Fablegate Emberhaven Kites vs Fablewick Flitterjays		0	live
+shared-alias-3f74bd8922-nba	abstain	ordinary	nba	Embermere Rimemere Kites	Thistlewick Rimebirds||||QHH	Generated Collision Feed	Embermere Rimemere Kites vs QHH Sunweavers		0	live
+shared-alias-3f74bd8922-premier-league	abstain	ordinary	premier-league	Embermere Rimemere Kites	Briarbrook Sunweavers||||QHH	Generated Collision Feed	Embermere Rimemere Kites vs QHH Rimebirds		0	live
 shared-alias-d06ea6f162-nba	abstain	ordinary	nba	Embermere Rimereach Kites	Briarhaven Rimebirds||||QKH	Generated Collision Feed	Embermere Rimereach Kites vs QKH Sunweavers		0	live
 shared-alias-d06ea6f162-nfl	abstain	ordinary	nfl	Embermere Rimereach Kites	Drifthaven Sunweavers||||QKH	Generated Collision Feed	Embermere Rimereach Kites vs QKH Rimebirds		0	live
 shared-mascot-2fd4a51c41-nfl	abstain	ordinary	nfl	Driftbrook Quillhaven Kites	Thistleport Glimmers	Generated Collision Feed	Driftbrook Quillhaven Kites vs Briarreach Glimmers		0	live
@@ -244,10 +258,24 @@ within-near-name-1a5a0deba7-nba-0	abstain	ordinary	nba	Thistlemere Driftlock Kit
 within-near-name-1a5a0deba7-nba-1	abstain	ordinary	nba	Thistlemere Driftlock Kites	Emberlock Flutterjays	Generated Collision Feed	Thistlemere Driftlock Kites vs Emberlock Flitterjays		0	live
 within-near-name-6a4eac0e7e-nhl-0	abstain	ordinary	nhl	Rimewick Quillreach Kites	Emberport Flitterjays	Generated Collision Feed	Rimewick Quillreach Kites vs Emberport Flutterjays		0	live
 within-near-name-6a4eac0e7e-nhl-1	abstain	ordinary	nhl	Rimewick Quillreach Kites	Emberport Flutterjays	Generated Collision Feed	Rimewick Quillreach Kites vs Emberport Flitterjays		0	live
+within-shared-mascot-07fff12285-premier-league-0	abstain	ordinary	premier-league	Quillbrook Fablelock Kites	Thistlebrook Glowfinches	Generated Collision Feed	Quillbrook Fablelock Kites vs Briargate Glowfinches		0	live
+within-shared-mascot-07fff12285-premier-league-1	abstain	ordinary	premier-league	Quillbrook Fablelock Kites	Briargate Glowfinches	Generated Collision Feed	Quillbrook Fablelock Kites vs Thistlebrook Glowfinches		0	live
+within-shared-mascot-1346b7f652-premier-league-0	abstain	ordinary	premier-league	Emberhaven Driftport Kites	Fablehaven Flitterjays	Generated Collision Feed	Emberhaven Driftport Kites vs Flinthaven Flitterjays		0	live
+within-shared-mascot-1346b7f652-premier-league-1	abstain	ordinary	premier-league	Emberhaven Driftport Kites	Flinthaven Flitterjays	Generated Collision Feed	Emberhaven Driftport Kites vs Fablehaven Flitterjays		0	live
+within-shared-mascot-3341617c1d-premier-league-0	abstain	ordinary	premier-league	Quilllock Driftwick Kites	Fablereach Thrumwings	Generated Collision Feed	Quilllock Driftwick Kites vs Flintreach Thrumwings		0	live
+within-shared-mascot-3341617c1d-premier-league-1	abstain	ordinary	premier-league	Quilllock Driftwick Kites	Flintreach Thrumwings	Generated Collision Feed	Quilllock Driftwick Kites vs Fablereach Thrumwings		0	live
+within-shared-mascot-3e8cf96f35-premier-league-0	abstain	ordinary	premier-league	Quillreach Driftport Kites	Rimewick Glimmers	Generated Collision Feed	Quillreach Driftport Kites vs Thistlewick Glimmers		0	live
+within-shared-mascot-3e8cf96f35-premier-league-1	abstain	ordinary	premier-league	Quillreach Driftport Kites	Thistlewick Glimmers	Generated Collision Feed	Quillreach Driftport Kites vs Rimewick Glimmers		0	live
+within-shared-mascot-8227f32fd5-premier-league-0	abstain	ordinary	premier-league	Quillhaven Quillport Kites	Emberbrook Glowfinches	Generated Collision Feed	Quillhaven Quillport Kites vs Fablebrook Glowfinches		0	live
+within-shared-mascot-8227f32fd5-premier-league-1	abstain	ordinary	premier-league	Quillhaven Quillport Kites	Fablebrook Glowfinches	Generated Collision Feed	Quillhaven Quillport Kites vs Emberbrook Glowfinches		0	live
+within-shared-mascot-8ce3526e81-premier-league-0	abstain	ordinary	premier-league	Driftbrook Emberwick Kites	Flintgate Glowfinches	Generated Collision Feed	Driftbrook Emberwick Kites vs Quillgate Glowfinches		0	live
+within-shared-mascot-8ce3526e81-premier-league-1	abstain	ordinary	premier-league	Driftbrook Emberwick Kites	Quillgate Glowfinches	Generated Collision Feed	Driftbrook Emberwick Kites vs Flintgate Glowfinches		0	live
 within-shared-place-4406007879-nfl-0	abstain	ordinary	nfl	Driftwick Fablegate Kites	Flintbrook Rimebirds	Generated Collision Feed	Driftwick Fablegate Kites vs Flintbrook Sunweavers		0	live
 within-shared-place-4406007879-nfl-1	abstain	ordinary	nfl	Driftwick Fablegate Kites	Flintbrook Sunweavers	Generated Collision Feed	Driftwick Fablegate Kites vs Flintbrook Rimebirds		0	live
 within-shared-place-45ccee1ffc-mlb-0	abstain	ordinary	mlb	Flintwick Quillreach Kites	Quillbrook Rimebirds	Generated Collision Feed	Flintwick Quillreach Kites vs Quillbrook Sunweavers		0	live
 within-shared-place-45ccee1ffc-mlb-1	abstain	ordinary	mlb	Flintwick Quillreach Kites	Quillbrook Sunweavers	Generated Collision Feed	Flintwick Quillreach Kites vs Quillbrook Rimebirds		0	live
+within-shared-place-54bde7470b-premier-league-0	abstain	ordinary	premier-league	Fablegate Quillport Kites	Flinthaven Rimebirds	Generated Collision Feed	Fablegate Quillport Kites vs Flinthaven Sunweavers		0	live
+within-shared-place-54bde7470b-premier-league-1	abstain	ordinary	premier-league	Fablegate Quillport Kites	Flinthaven Sunweavers	Generated Collision Feed	Fablegate Quillport Kites vs Flinthaven Rimebirds		0	live
 within-shared-place-bcfd061cce-nfl-0	abstain	ordinary	nfl	Rimegate Driftmere Kites	Flintwick Rimebirds	Generated Collision Feed	Rimegate Driftmere Kites vs Flintwick Sunweavers		0	live
 within-shared-place-bcfd061cce-nfl-1	abstain	ordinary	nfl	Rimegate Driftmere Kites	Flintwick Sunweavers	Generated Collision Feed	Rimegate Driftmere Kites vs Flintwick Rimebirds		0	live
 within-shared-place-ce22cd9640-mlb-0	abstain	ordinary	mlb	Briarbrook Fablewick Kites	Rimegate Rimebirds	Generated Collision Feed	Briarbrook Fablewick Kites vs Rimegate Sunweavers		0	live

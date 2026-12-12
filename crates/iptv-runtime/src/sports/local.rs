@@ -46,7 +46,14 @@ pub(super) fn project_with_fixtures<E>(
             continue;
         };
         let local = from_guide(&airing, airing_interval, now);
-        let local_event = local.as_ref().map(|(event, _)| event.key.clone());
+        let guide_dismissal_key = local.as_ref().map(|(event, _)| {
+            if event.league.0 == "premier-league" && event.participants.len() == 2 {
+                // Keep the airing key used before the league had an exact team pair.
+                listing_key(&airing, airing_interval)
+            } else {
+                event.key.clone()
+            }
+        });
         let found = retrieval.find(
             &airing.title,
             airing.sub_title.as_deref(),
@@ -70,7 +77,10 @@ pub(super) fn project_with_fixtures<E>(
                     continue;
                 };
                 let legacy = local.filter(|(event, local_kind)| {
-                    names == NameEvidence::Title
+                    // Premier League fixture-backed airings already use the provider's
+                    // event key and status, including a completed match still on air.
+                    event.league.0 != "premier-league"
+                        && names == NameEvidence::Title
                         && *local_kind == AiringKind::FirstRun
                         && kind == AiringKind::FirstRun
                         && automatic::applies(record)
@@ -134,13 +144,12 @@ pub(super) fn project_with_fixtures<E>(
             event: event.key.0.clone(),
             revision: airing.revision.clone(),
         };
-        let prior_dismissal =
-            local_event
-                .filter(|local_key| *local_key != event.key)
-                .map(|local_key| SportsDismissal {
-                    event: local_key.0,
-                    ..dismissal.clone()
-                });
+        let prior_dismissal = guide_dismissal_key
+            .filter(|guide_key| *guide_key != event.key)
+            .map(|guide_key| SportsDismissal {
+                event: guide_key.0,
+                ..dismissal.clone()
+            });
         let proof = LocalProof {
             dismissal,
             prior_dismissal,
@@ -360,8 +369,7 @@ fn event_key(
     kind: AiringKind,
     interval: Interval,
 ) -> EventKey {
-    let start = interval.start().to_string();
-    let digest = if kind == AiringKind::FirstRun
+    if kind == AiringKind::FirstRun
         && station_trusted(airing, matchup_for(&listing.league.0).grammar)
         && airing.explicit_end
         && league(&listing.league.0).is_some_and(|league| league.supports_exact_team_identity())
@@ -372,17 +380,27 @@ fn event_key(
         // team pair must never associate one airing's identity with another.
         let mut teams = [&left.key.0, &right.key.0];
         teams.sort_unstable();
-        sports_observation_key(["fixture-v1", &listing.league.0, teams[0], teams[1], &start])
-    } else {
-        sports_observation_key([
-            "listing-v1",
-            &airing.source_incarnation,
-            airing.channel.content.as_str(),
-            &airing.title,
+        let start = interval.start().to_string();
+        EventKey(sports_observation_key([
+            "fixture-v1",
+            &listing.league.0,
+            teams[0],
+            teams[1],
             &start,
-        ])
-    };
-    EventKey(digest)
+        ]))
+    } else {
+        listing_key(airing, interval)
+    }
+}
+
+fn listing_key(airing: &SportsAiring, interval: Interval) -> EventKey {
+    EventKey(sports_observation_key([
+        "listing-v1",
+        &airing.source_incarnation,
+        airing.channel.content.as_str(),
+        &airing.title,
+        &interval.start().to_string(),
+    ]))
 }
 
 fn decision(

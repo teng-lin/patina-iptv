@@ -9,6 +9,34 @@ use iptv_epg::Broadcast;
 use std::collections::BTreeMap;
 
 pub(super) const OTHER: &str = "other-sports";
+
+// These fragments cannot identify an English club even on a thin fixture slate.
+const PREMIER_LEAGUE_AMBIGUOUS_NAMES: &[&str] = &[
+    "afc",
+    "albion",
+    "athletic",
+    "bri",
+    "city",
+    "fc",
+    "for",
+    "forest",
+    "not",
+    "palace",
+    "rovers",
+    "town",
+    "united",
+    "utd",
+    "villa",
+    "wanderers",
+];
+
+fn ambiguous_names(league: &str) -> &'static [&'static str] {
+    match league {
+        "premier-league" => PREMIER_LEAGUE_AMBIGUOUS_NAMES,
+        _ => &[],
+    }
+}
+
 /// Stable grid extents keep changes to a broadcast's actual finish out of cell geometry.
 pub(super) fn nominal_interval(league_key: &LeagueKey, kickoff: i64) -> Option<Interval> {
     let minutes = league(&league_key.0).map_or(120, |league| league.typical_minutes);
@@ -65,6 +93,18 @@ const SYNTHETIC_MLB_TEAMS: &[TeamEntry] = &[
     team!("pine-island", "Pine Island", "PI"),
 ];
 
+#[cfg(any(test, feature = "test-support"))]
+const SYNTHETIC_PREMIER_LEAGUE_TEAMS: &[TeamEntry] = &[
+    TeamEntry {
+        aliases: "quillhaven utd",
+        ..team!("990001", "Quillhaven United", "QHU")
+    },
+    TeamEntry {
+        aliases: "mossgate",
+        ..team!("990002", "Mossgate City", "MGC")
+    },
+];
+
 pub(super) fn teams(league: &League) -> impl Iterator<Item = TeamEntry> {
     let entries = league
         .roster
@@ -81,6 +121,7 @@ fn synthetic_teams(league: &League) -> &'static [TeamEntry] {
         "nba" => SYNTHETIC_NBA_TEAMS,
         "nfl" => SYNTHETIC_NFL_TEAMS,
         "mlb" => SYNTHETIC_MLB_TEAMS,
+        "premier-league" => SYNTHETIC_PREMIER_LEAGUE_TEAMS,
         _ => &[],
     }
 }
@@ -153,6 +194,9 @@ impl FoldedNames {
 }
 
 fn exact_entry(scope: &League, name: &str) -> Option<TeamEntry> {
+    if ambiguous_names(scope.key).contains(&name) {
+        return None;
+    }
     let entry =
         teams(scope).find(|entry| FoldedNames::new(*entry).exact().any(|alias| alias == name))?;
     let shared = teams(scope)
@@ -258,6 +302,7 @@ fn record_alias(
 }
 
 pub(super) fn alias_owners(
+    league: &str,
     entries: impl IntoIterator<Item = TeamEntry>,
     variants: impl Fn(&str) -> Vec<String>,
 ) -> BTreeMap<String, Option<&'static str>> {
@@ -271,6 +316,11 @@ pub(super) fn alias_owners(
             record_alias(&mut owners, alias, entry.key);
         }
     }
+    owners.extend(
+        ambiguous_names(league)
+            .iter()
+            .map(|&name| (name.to_owned(), None)),
+    );
     owners
 }
 
@@ -768,6 +818,18 @@ fn has_word(title: &str, words: &[&str]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn premier_league_does_not_resolve_bare_club_suffixes() {
+        for suffix in [
+            "United", "Utd", "City", "Town", "Forest", "Palace", "Villa", "Albion", "AFC", "FC",
+        ] {
+            assert!(
+                team_from_name("premier-league", suffix).is_none(),
+                "{suffix}"
+            );
+        }
+    }
 
     #[test]
     fn home_first_guide_rows_normalize_through_their_profile() {

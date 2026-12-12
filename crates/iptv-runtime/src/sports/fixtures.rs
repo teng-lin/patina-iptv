@@ -20,6 +20,14 @@ pub(crate) use cache::Cache;
 #[cfg(any(test, feature = "test-support"))]
 pub use scoreboard::{ProviderTeam, ScoreboardMock, parse_scoreboard, parse_teams};
 
+#[cfg(test)]
+pub(super) fn parse_provider_test_scoreboard(
+    bytes: &[u8],
+    window: &FixtureWindow,
+) -> Result<FixtureBatch, FixtureError> {
+    scoreboard::parse_scoreboard_for(bytes, window, "espn", true)
+}
+
 use super::SportsFollows;
 use crate::Runtime;
 use crate::network::NetFuture;

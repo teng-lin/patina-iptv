@@ -165,6 +165,26 @@ def render():
             )
     if not rows:
         raise ValueError("no collisions found in the Patina team tables")
+    for suffix in ("United", "City", "Villa", "Utd", "FC", "AFC"):
+        for scenario in ("ordinary", "other-league:championship"):
+            scope = "Premier League: " if scenario.startswith("other-league:") else ""
+            rows.append(
+                "\t".join(
+                    (
+                        f"bare-club-suffix-{suffix.lower()}-{scenario.split(':')[0]}",
+                        "abstain",
+                        scenario,
+                        "premier-league",
+                        "Briarport Rovers",
+                        f"Quillgate {suffix}|||{suffix}",
+                        "Generated Collision Feed",
+                        f"{scope}{suffix} v Briarport Rovers",
+                        "",
+                        "0",
+                        "live",
+                    )
+                )
+            )
     return HEADER + "\n".join(sorted(rows)) + "\n"
 
 

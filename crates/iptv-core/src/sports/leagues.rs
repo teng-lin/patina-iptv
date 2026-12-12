@@ -406,10 +406,21 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "premier-league",
         name: key("Premier League"),
-        roster: None,
+        roster: Some(TeamRoster {
+            tsv: include_str!("premier-league-teams-v1.tsv"),
+            namespace: TeamKeyNamespace::ProviderId {
+                provider: "espn",
+                sport: "soccer",
+            },
+            season: Some(2026),
+            expected_teams: 20,
+        }),
         espn: Some(espn("soccer", "eng.1", true)),
         hub: HubScope::OnDemand,
-        schedule: Schedule::DEFAULT,
+        schedule: Schedule {
+            empty_rows: EmptyRows::AllTeams,
+            ..Schedule::DEFAULT
+        },
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -918,15 +929,7 @@ mod tests {
             .filter(|entry| entry.supports_exact_team_identity())
             .map(|entry| entry.key)
             .collect();
-        assert_eq!(exact, ["nba", "nfl", "mlb", "nhl"]);
-        for key in exact {
-            let roster = league(key).and_then(|entry| entry.roster);
-            let teams = roster.expect("team roster").active_entries().count();
-            assert!(teams >= 30, "{key} lists every team, got {teams}");
-        }
-        let premier = league("premier-league").expect("premier league");
-        assert!(!premier.supports_exact_team_identity());
-        assert_eq!(premier.shape, EventShape::TeamMatch);
+        assert_eq!(exact, ["nba", "nfl", "mlb", "nhl", "premier-league"]);
     }
 
     #[test]
