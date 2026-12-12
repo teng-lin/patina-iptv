@@ -1,7 +1,12 @@
 //! Reversible fixture linkage over exact approved provider and airing identities.
 use super::{SportsOption, SportsSnapshot, directory, fixtures};
+#[cfg(test)]
+use iptv_core::sports::Team;
 use iptv_core::sports::identity::{EventLinks, EventRecord, LinkAuthority, VerifiedLink};
-use iptv_core::sports::{EventKey, EventStatus, FixtureRef, Team, TeamKey, leagues::matchup_for};
+use iptv_core::sports::{
+    EventKey, EventStatus, FixtureRef, Matchup, TeamKey, VenueRole, leagues::matchup_for,
+    profile::MatchupOrder,
+};
 use iptv_library::inspection::{SportsDismissal, SportsFixtureApproval};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -256,6 +261,7 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
         .into_iter()
         .map(|event| (event.key.clone(), event))
         .collect();
+    let local_events: BTreeSet<_> = events.keys().cloned().collect();
     for record in fixtures.records {
         let fixture_event = &record.event;
         let artwork_observation = match fixtures.coverage.get(&fixture_event.league) {
@@ -276,7 +282,18 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
             if let Some(mapping) =
                 published_mappings.get(&(record.identity.clone(), canonical.clone()))
             {
-                local.scores = scores_in_display_order(&record, mapping, &local.participants);
+                let sides = mapped_sides(&record, mapping, local.matchup(&[]));
+                local.scores = sides.and_then(|[left, right]| {
+                    left.score
+                        .zip(right.score)
+                        .map(|(left, right)| [left, right])
+                });
+                if let Some([left, right]) = sides {
+                    let roles = [left.role, right.role];
+                    if roles != [VenueRole::Unspecified; 2] {
+                        snapshot.venue_roles.insert(canonical.clone(), roles);
+                    }
+                }
                 if let Some(observation) = artwork_observation {
                     publish_team_logos(
                         &mut snapshot.team_logos,
@@ -309,6 +326,11 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
                     .insert(fixture_event.key.clone(), label);
             }
             snapshot.fixture_events.insert(fixture_event.key.clone());
+            if let Ok(roles) = record.roles.as_slice().try_into() {
+                snapshot
+                    .venue_roles
+                    .insert(fixture_event.key.clone(), roles);
+            }
             events.insert(fixture_event.key.clone(), record.event);
         }
     }
@@ -337,10 +359,30 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
     snapshot
         .options
         .retain(|choice| !published_hints.contains(&choice.option.event));
-    for (key, event) in events {
+    for (key, mut event) in events {
         let selected = links.canonical(&key).unwrap_or(&key);
         if selected != &key || published_hints.contains(&key) {
             continue;
+        }
+        // Local proof keeps the original listing order for existing approvals.
+        // Only the published home-first view may change the order of those slots.
+        let order = matchup_for(&event.league.0).display_order;
+        if order == MatchupOrder::HomeFirst
+            && local_events.contains(&key)
+            && let [left, right] = event.matchup(&[]).teams()
+            && Matchup::reverse_for_display(
+                order,
+                [&left.key, &right.key],
+                snapshot.venue_roles.get(&key).copied().unwrap_or_default(),
+            )
+        {
+            event.participants.swap(0, 1);
+            if let Some(scores) = &mut event.scores {
+                scores.swap(0, 1);
+            }
+            if let Some(roles) = snapshot.venue_roles.get_mut(&key) {
+                roles.swap(0, 1);
+            }
         }
         snapshot
             .search
@@ -466,29 +508,23 @@ fn verified_mapping<'a>(
     Some(mapping)
 }
 
-fn scores_in_display_order(
-    record: &fixtures::FixtureRecord,
+fn mapped_sides<'a>(
+    record: &'a fixtures::FixtureRecord,
     mapping: &TeamMapping<'_>,
-    displayed: &[Team],
-) -> Option<[u16; 2]> {
-    let [first_score, second_score] = record.event.scores?;
-    let [first, second] = record.event.participants.as_slice() else {
+    displayed: Matchup<'_>,
+) -> Option<[iptv_core::sports::MatchupSide<'a>; 2]> {
+    let sides = record.matchup().pair()?;
+    let [left, right] = displayed.teams() else {
         return None;
     };
-    let [left, right] = displayed else {
-        return None;
+    let side = |key: &TeamKey| {
+        let (_, fixture_team) = mapping.iter().find(|(local, _)| *local == key)?;
+        sides
+            .iter()
+            .copied()
+            .find(|side| side.team.key.0 == *fixture_team)
     };
-    let score = |team: &Team| {
-        let (_, fixture_team) = mapping.iter().find(|(key, _)| **key == team.key)?;
-        if *fixture_team == first.key.0 {
-            Some(first_score)
-        } else if *fixture_team == second.key.0 {
-            Some(second_score)
-        } else {
-            None
-        }
-    };
-    Some([score(left)?, score(right)?])
+    Some([side(&left.key)?, side(&right.key)?])
 }
 
 #[cfg(test)]

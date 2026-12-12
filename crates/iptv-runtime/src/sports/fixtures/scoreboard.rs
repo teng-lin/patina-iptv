@@ -11,7 +11,7 @@ use crate::network::{Client, Network, NetworkConfig};
 use chrono::{DateTime, Days, NaiveDateTime, Utc};
 use iptv_core::sports::leagues::{EventShape, League, league};
 use iptv_core::sports::{
-    BroadcastOffer, Event, EventKey, EventStatus, FixtureRef, Interval, Team, TeamKey,
+    BroadcastOffer, Event, EventKey, EventStatus, FixtureRef, Interval, Matchup, Team, TeamKey,
 };
 use iptv_import::{CancelToken, Fetch};
 use iptv_providers::{HttpRequest, HttpResponse, content_url};
@@ -314,10 +314,13 @@ fn normalize(
         Some(Interval::new(start, end)?)
     };
     let (mut participants, event_label) = if team_match {
-        let [away, home] = competition["competitors"].as_array()?.as_slice() else {
+        let [first, second] = competition["competitors"].as_array()?.as_slice() else {
             return None;
         };
-        let participants = [participant(away, namespace)?, participant(home, namespace)?];
+        let participants = [
+            participant(first, namespace)?,
+            participant(second, namespace)?,
+        ];
         if participants[0].team.key == participants[1].team.key {
             return None;
         }
@@ -328,11 +331,22 @@ fn normalize(
             Some(non_team_label(row, competition, namespace.league.shape)?),
         )
     };
-    participants.sort_by(|first, second| {
-        role_order(first.role)
-            .cmp(&role_order(second.role))
-            .then_with(|| first.team.key.cmp(&second.team.key))
-    });
+    let neutral = competition["neutralSite"].as_bool() == Some(true);
+    let order = namespace.league.matchup.display_order;
+    if let [first, second] = participants.as_slice()
+        && Matchup::reverse_for_display(
+            order,
+            [&first.team.key, &second.team.key],
+            // Keep administrative away-first slots for the existing profiles.
+            if neutral && order == iptv_core::sports::profile::MatchupOrder::HomeFirst {
+                [Role::Neutral; 2]
+            } else {
+                [first.role, second.role]
+            },
+        )
+    {
+        participants.swap(0, 1);
+    }
     let scores = match participants.as_slice() {
         [first, second] if matches!(status, EventStatus::Live | EventStatus::Final) => first
             .score
@@ -358,7 +372,13 @@ fn normalize(
         .map(|year| year.to_string());
     let roles = participants
         .iter()
-        .map(|participant| participant.role)
+        .map(|participant| {
+            if neutral {
+                Role::Neutral
+            } else {
+                participant.role
+            }
+        })
         .collect();
     let logos = participants
         .iter()
@@ -645,14 +665,6 @@ fn status(kind: &Value) -> EventStatus {
             Some("post") if kind["completed"].as_bool() == Some(true) => EventStatus::Final,
             _ => EventStatus::Unknown,
         },
-    }
-}
-
-fn role_order(role: Role) -> u8 {
-    match role {
-        Role::Away => 0,
-        Role::Home => 1,
-        Role::Unspecified => 2,
     }
 }
 

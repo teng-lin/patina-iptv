@@ -149,16 +149,7 @@ pub enum FixtureCoverage {
     Complete,
 }
 
-/// Which participant a fixture source marked home or away.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Role {
-    /// Source identifies the host team.
-    Home,
-    /// Source identifies the visiting team.
-    Away,
-    /// Neutral or unspecified participant role.
-    Unspecified,
-}
+pub use iptv_core::sports::VenueRole as Role;
 
 /// A discovered logo reference. The host needs independent rights and transport policy to use it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -198,6 +189,12 @@ pub struct FixtureRecord {
     pub logos: Vec<LogoCandidate>,
     /// Candidates from the team directory, after scoreboard candidates.
     pub directory_logos: Vec<LogoCandidate>,
+}
+
+impl FixtureRecord {
+    pub(super) fn matchup(&self) -> iptv_core::sports::Matchup<'_> {
+        self.event.matchup(&self.roles)
+    }
 }
 
 /// Normalized provider output for one requested window.

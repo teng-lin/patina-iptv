@@ -137,6 +137,48 @@ fn college_football_keeps_saved_espn_team_ids_when_names_match() {
 }
 
 #[test]
+fn generated_home_first_finals_keep_scores_and_teams_aligned() {
+    let scope =
+        FixtureWindow::new(LeagueKey("premier-league".into()), window().interval()).unwrap();
+    let mut result = fixture("generated-result", NOW + 1, Some(1));
+    let competition = &mut result["competitions"][0];
+    competition["status"]["type"] = json!({"state": "post", "completed": true});
+    competition["competitors"].as_array_mut().unwrap().reverse();
+    let batch = parse_scoreboard(&json_board(vec![result], false), &scope).unwrap();
+    let record = &batch.records[0];
+    assert_eq!(record.event.status, EventStatus::Final);
+    assert_eq!(record.roles, [Role::Home, Role::Away]);
+    assert_eq!(record.event.participants[0].name, "Generated Lake City");
+    assert_eq!(record.event.participants[1].name, "Generated Northport");
+    assert_eq!(record.event.scores, Some([3, 1]));
+    assert!(
+        record.matchup_names[0]
+            .iter()
+            .any(|name| name == "Generated Lake City")
+    );
+    assert_eq!(record.logos[0].team, record.event.participants[0].key);
+}
+
+#[test]
+fn neutral_finals_use_identity_order_even_with_administrative_sides() {
+    let scope =
+        FixtureWindow::new(LeagueKey("premier-league".into()), window().interval()).unwrap();
+    let mut result = fixture("generated-neutral", NOW + 1, Some(0));
+    let competition = &mut result["competitions"][0];
+    competition["status"]["type"] = json!({"state": "post", "completed": true});
+    competition["neutralSite"] = json!(true);
+    for competitor in competition["competitors"].as_array_mut().unwrap() {
+        competitor["score"] = json!(0);
+    }
+    let batch = parse_scoreboard(&json_board(vec![result], false), &scope).unwrap();
+    let record = &batch.records[0];
+    assert_eq!(record.roles, [Role::Neutral; 2]);
+    assert_eq!(record.matchup().venue_order(), None);
+    assert!(record.event.participants[0].key < record.event.participants[1].key);
+    assert_eq!(record.event.scores, Some([0, 0]));
+}
+
+#[test]
 fn schedule_abbreviations_require_upstream_evidence() {
     use crate::sports::retrieval::{Match, NameEvidence, Retrieval};
 

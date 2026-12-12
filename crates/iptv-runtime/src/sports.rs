@@ -23,7 +23,8 @@ use fixture_links::broadcasters;
 use iptv_core::guide::{Schedule, unix_of};
 use iptv_core::sports::leagues::{HubScope, league, matchup_for};
 use iptv_core::sports::{
-    Event, EventKey, Interval, LeagueKey, TeamKey, WatchOption, WatchStatus, identity::EventLinks,
+    Event, EventKey, Interval, LeagueKey, TeamKey, VenueRole, WatchOption, WatchStatus,
+    identity::EventLinks,
 };
 use iptv_library::SourceId;
 use iptv_search::ChannelId;
@@ -145,6 +146,7 @@ pub struct SportsSnapshot {
     fixture_events: BTreeSet<EventKey>,
     complete_fixture_windows: BTreeMap<LeagueKey, Interval>,
     fixture_event_labels: HashMap<EventKey, String>,
+    venue_roles: HashMap<EventKey, [VenueRole; 2]>,
     fixture_approvals: Vec<iptv_library::inspection::SportsFixtureApproval>,
     team_logos: HashMap<TeamKey, Vec<fixtures::TeamLogo>>,
 }
@@ -164,6 +166,14 @@ impl SportsSnapshot {
     pub fn fixture_event_label(&self, event: &EventKey) -> Option<&str> {
         let key = self.links.canonical(event).unwrap_or(event);
         self.fixture_event_labels.get(key).map(String::as_str)
+    }
+
+    /// Venue roles aligned with the event's displayed teams, when recorded.
+    pub fn venue_roles(&self, event: &EventKey) -> &[VenueRole] {
+        let key = self.links.canonical(event).unwrap_or(event);
+        self.venue_roles
+            .get(key)
+            .map_or(&[], |roles| roles.as_slice())
     }
 
     /// Whether the local guide read failed while independent fixtures remained available.
@@ -380,12 +390,11 @@ fn fixture_current(proof: &LocalProof, retrieval: &retrieval::Retrieval<'_>) -> 
                 && record.identity == fixture.identity
                 && record.event.key == fixture.event
                 && record.event.interval == Some(fixture.kickoff)
-                && record
-                    .event
-                    .participants
-                    .iter()
-                    .map(|team| &team.key)
-                    .eq(fixture.teams.iter())
+                && record.matchup().pair().is_some_and(|[first, second]| {
+                    let saved = fixture.teams.each_ref();
+                    let current = [&first.team.key, &second.team.key];
+                    current == saved || [current[1], current[0]] == saved
+                })
         }
         _ => false,
     }
