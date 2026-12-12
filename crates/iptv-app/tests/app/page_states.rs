@@ -61,6 +61,10 @@ fn vod_trailer_button_opens_the_link_and_reports_a_missing_handler() {
     app.press("text:Trailer").unwrap();
     app.wait_for("text:No app on this device can open the trailer link.")
         .unwrap();
+    app.press("id:vod-screen >> role:button[Close]").unwrap();
+    app.wait_for_gone("text:Trailer", GONE).unwrap();
+    app.press(VOD_TITLE).unwrap();
+    app.wait_for("text:Trailer").unwrap();
 }
 
 #[test]

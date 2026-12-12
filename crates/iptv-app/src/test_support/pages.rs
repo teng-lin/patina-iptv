@@ -212,14 +212,10 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
 
 fn mount_vod(state: State, tasks: FixtureTasks, kit: Kit, touch: TouchHook) -> impl IntoElement {
     let has_titles = !matches!(state, State::VodEmpty);
-    let mut detail = None;
     let cards = if has_titles {
         let mut card = vod::card("Aurora");
         card.poster = None;
         card.plot = Some("A synthetic film for trying the title details view.".into());
-        if matches!(state, State::VodTrailer) {
-            detail = Some(card.key.clone());
-        }
         vec![card]
     } else {
         Vec::new()
@@ -249,8 +245,15 @@ fn mount_vod(state: State, tasks: FixtureTasks, kit: Kit, touch: TouchHook) -> i
         },
     );
     store.open(Kind::Movie);
-    if let Some(key) = detail {
-        store.select(key);
+    if matches!(state, State::VodTrailer) {
+        let pending = stored(true);
+        effect(move || {
+            if let Some(card) = store.card_at(0)
+                && pending.with(std::mem::take)
+            {
+                untracked(|| store.select(card.key));
+            }
+        });
     }
     vod_view::layer(store, kit, touch, || false)
 }
