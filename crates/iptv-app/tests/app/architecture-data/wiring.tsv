@@ -30,7 +30,7 @@ callback	root/recordings.rs	record_sports	1
 callback	root/recordings.rs	subscribe	1
 callback	root/search.rs	hooks	14
 callback	root/settings_screen.rs	build_settings_store	20
-callback	root/sports.rs	install	32
+callback	root/sports.rs	install	34
 callback	root/sports_tune.rs	prompt	2
 callback	root/updates.rs	hooks	7
 callback	shell/app.rs	install_secondary_window_stores	3
@@ -45,6 +45,7 @@ effect	root/rate_match.rs	bind	6
 effect	root/settings_screen.rs	build_settings_store	2
 effect	root/sports.rs	install	5
 effect	root/sports/artwork.rs	Artwork::source	1
+effect	root/sports/reminder_permission.rs	Permission::new	1
 effect	root/sports_watch.rs	provide	2
 effect	shell/app.rs	App	1
 effect	shell/app.rs	guide_layer	2

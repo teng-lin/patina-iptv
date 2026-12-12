@@ -1582,7 +1582,7 @@ impl MenuStore {
                     enabled,
                     title,
                     subtitle: line.subtitle,
-                    wraps: line.wraps,
+                    wraps: line.wraps || matches!(row, Row::Heading(Heading::NotSure)),
                     playlist_checked: None,
                     info: matches!(row, Row::Info(_)),
                     well: line.well,

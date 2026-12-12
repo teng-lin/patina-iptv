@@ -54,7 +54,10 @@ impl TeamRow {
         byes: &[iptv_core::sports::Team],
         shown: impl Fn(&Event) -> bool,
         middle: i64,
+        viewport: Viewport,
+        size: Scale,
     ) -> Vec<Self> {
+        let touch = crate::kit::ui_kit::touch_surface();
         store
             .rows(events, byes)
             .into_iter()
@@ -73,12 +76,21 @@ impl TeamRow {
                     .min_by_key(|event| event.interval.map(Interval::start))
                     .map(|event| (*event).clone());
                 let mut ends = Vec::new();
+                let mut touch_ends = Vec::new();
                 let cells = visible
                     .into_iter()
                     .enumerate()
                     .map(|(at, event)| {
                         let lane = match event.interval {
-                            Some(interval) => lane_for(&mut ends, interval),
+                            interval if touch => {
+                                let (left, width) = cell_geometry(viewport, interval, at, size);
+                                if width > 0.0 {
+                                    lane_for(&mut touch_ends, left, left + width)
+                                } else {
+                                    0
+                                }
+                            }
+                            Some(interval) => lane_for(&mut ends, interval.start(), interval.end()),
                             None => at / 3,
                         };
                         Cell {
@@ -91,6 +103,7 @@ impl TeamRow {
                     .last()
                     .map_or(0, |cell| cell.lane + 1)
                     .max(ends.len())
+                    .max(touch_ends.len())
                     .max(1);
                 Self {
                     key: row.key,
@@ -106,13 +119,13 @@ impl TeamRow {
     }
 }
 
-fn lane_for(ends: &mut Vec<i64>, interval: Interval) -> usize {
-    if let Some(lane) = ends.iter().position(|end| *end <= interval.start()) {
-        ends[lane] = interval.end();
+fn lane_for<T: PartialOrd + Copy>(ends: &mut Vec<T>, start: T, end: T) -> usize {
+    if let Some(lane) = ends.iter().position(|prior_end| *prior_end <= start) {
+        ends[lane] = end;
         lane
     } else {
         let lane = ends.len();
-        ends.push(interval.end());
+        ends.push(end);
         lane
     }
 }
@@ -239,7 +252,7 @@ pub(super) fn grid(
                     seen > 0.0 && seen + 1.0 >= readable.min(whole)
                 })
         };
-        byes.with(|byes| TeamRow::build(store, &events, byes, shown, middle))
+        byes.with(|byes| TeamRow::build(store, &events, byes, shown, middle, viewport, size))
     });
     let list_ref = element_ref();
     let previous = stored(None);
@@ -306,7 +319,7 @@ pub(super) fn grid(
             })
         },
     )
-    .estimated_item_size(move || px(size.whole(ROW)))
+    .estimated_item_size(move || px(lane_height(size)))
     .element_ref(&list_ref)
     .flex_1();
     let now_x = computed(move || viewport.position(store.now()));
@@ -591,8 +604,15 @@ fn team_row(
         || tr("Other sports")
     };
     let label = stored(name.unwrap_or_else(|| fallback().to_owned()));
-    let lanes = row.lanes;
-    let height = move || px(size.whole(ROW) * lanes as f32);
+    let touch_targets = crate::kit::ui_kit::touch_surface();
+    let has_chips = chips.iter().any(Option::is_some);
+    let chips_lane = if touch_targets && has_chips && !row.cells.is_empty() {
+        row.lanes
+    } else {
+        0
+    };
+    let lanes = row.lanes + usize::from(chips_lane > 0);
+    let height = move || px(lane_height(size) * lanes as f32);
     let team_column = view()
         .test_id("sports-team-channel")
         .w(move || viewport.team_width.get())
@@ -604,7 +624,7 @@ fn team_row(
         .flex_row()
         .items_center()
         .child((lanes > 1).then(|| {
-            let inset = move || px(((size.whole(ROW) - size.whole(look::CELL_H)) / 2.0).floor());
+            let inset = move || px(cell_inset(size));
             view()
                 .absolute()
                 .top(inset)
@@ -662,21 +682,32 @@ fn team_row(
                     )
                 }))
                 .child(bye.then(|| bye_cell(store, kit, touch, size, selected, bye_team.clone())))
-                .child(chips.iter().any(Option::is_some).then(|| {
-                    // Chips sit at the row's ends, over its first lane.
+                .child(has_chips.then(|| {
+                    // On touch, chips occupy a separate lane when the row has games.
                     let [before, after] = chips;
                     let end = |event: Option<Event>, after: bool| match event {
                         Some(event) => {
                             edge_chip(store, kit, touch, size, chip_row.clone(), event, after)
+                                .style_when(
+                                    move || touch_targets,
+                                    |style| {
+                                        style
+                                            .max_w(move || {
+                                                px((viewport.width.get() / 2.0 - size.of(4.0))
+                                                    .max(0.0))
+                                            })
+                                            .overflow_hidden()
+                                    },
+                                )
                         }
                         None => view(),
                     };
                     view()
                         .absolute()
-                        .top(px(0.0))
+                        .top(move || px(lane_height(size) * chips_lane as f32))
                         .left(px(0.0))
                         .w(move || px(viewport.width.get()))
-                        .h(move || px(size.whole(ROW)))
+                        .h(move || px(lane_height(size)))
                         .px(move || size.px(4.0))
                         .flex_row()
                         .items_center()
@@ -686,6 +717,23 @@ fn team_row(
                         .child(end(after, true))
                 })),
         )
+}
+
+fn cell_height(size: Scale) -> f32 {
+    let height = size.whole(look::CELL_H);
+    if crate::kit::ui_kit::touch_surface() {
+        height.max(crate::kit::ui_kit::TOUCH)
+    } else {
+        height
+    }
+}
+
+fn lane_height(size: Scale) -> f32 {
+    size.whole(ROW).max(cell_height(size))
+}
+
+fn cell_inset(size: Scale) -> f32 {
+    ((lane_height(size) - cell_height(size)) / 2.0).floor()
 }
 
 /// A bye week's row: a transparent cell with an ink-alt outline saying
@@ -708,7 +756,7 @@ fn bye_cell(
                 .map_or_else(|| tr("Bye week").to_owned(), |team| store.bye_text(team))
         })
     };
-    let inset = move || px(((size.whole(ROW) - size.whole(look::CELL_H)) / 2.0).floor());
+    let inset = move || px(cell_inset(size));
     view()
         .test_id("sports-bye")
         .role(AccessibilityRole::Button)
@@ -719,7 +767,7 @@ fn bye_cell(
         })
         .absolute()
         .top(inset)
-        .bottom(inset)
+        .h(move || px(cell_height(size)))
         .left(move || size.px(4.0))
         .right(move || size.px(4.0))
         .px(move || size.px(12.0))
@@ -804,7 +852,10 @@ fn edge_chip(
         .test_id("sports-edge-chip")
         .role(AccessibilityRole::Button)
         .label(spoken)
-        .h(move || px(size.whole(look::CELL_H)))
+        .h(move || px(cell_height(size)))
+        .style_when(crate::kit::ui_kit::touch_surface, |style| {
+            style.min_w(px(crate::kit::ui_kit::TOUCH))
+        })
         .px(move || size.px(10.0))
         .justify_center()
         .rounded(move || size.px(look::CELL_RADIUS))
@@ -882,7 +933,7 @@ fn game(
     cell: Cell,
 ) -> View {
     let interval = cell.event.interval;
-    let geometry = memo_geometry(viewport, interval, index, size);
+    let geometry = computed(move || cell_geometry(viewport, interval, index, size));
     let key = cell.event.key.clone();
     let event_selected =
         computed(move || row_selected.get() && store.focus().event.as_ref() == Some(&key));
@@ -921,6 +972,7 @@ fn game(
         }
     };
     look::program_cell(size)
+        .h(move || px(cell_height(size)))
         .test_id("sports-game")
         .role(AccessibilityRole::Cell)
         .label(label)
@@ -931,10 +983,7 @@ fn game(
         })
         .absolute()
         .left(move || px(geometry.get().0))
-        .top(move || {
-            px(size.whole(ROW) * lane as f32
-                + ((size.whole(ROW) - size.whole(look::CELL_H)) / 2.0).floor())
-        })
+        .top(move || px(lane_height(size) * lane as f32 + cell_inset(size)))
         .w(move || px(geometry.get().1))
         .style_when(move || geometry.get().1 <= 0.0, |style| style.invisible())
         .accessibility_elements_hidden(move || geometry.get().1 <= 0.0)
@@ -979,22 +1028,32 @@ fn click(store: SportsStore, touch: TouchHook, row: &RowKey, key: &EventKey) {
     }
 }
 
-fn memo_geometry(
+fn cell_geometry(
     viewport: Viewport,
     interval: Option<Interval>,
     index: usize,
     size: Scale,
-) -> Memo<(f32, f32)> {
-    computed(move || {
-        let width = viewport.width.get();
-        let gap = size.of(look::CELL_GAP);
-        let Some(interval) = interval else {
+) -> (f32, f32) {
+    let width = viewport.width.get();
+    let gap = size.of(look::CELL_GAP);
+    let (left, seen) = match interval {
+        Some(interval) => viewport.timed_cell(interval, width, gap),
+        None => {
             let column = width / 3.0;
             let left = (index % 3) as f32 * column;
-            return clip_cell(left, left + column, width, gap);
-        };
-        viewport.timed_cell(interval, width, gap)
-    })
+            clip_cell(left, left + column, width, gap)
+        }
+    };
+    if seen > 0.0 && crate::kit::ui_kit::touch_surface() {
+        touch_cell(left, seen, width)
+    } else {
+        (left, seen)
+    }
+}
+
+fn touch_cell(left: f32, seen: f32, viewport_width: f32) -> (f32, f32) {
+    let target = seen.max(crate::kit::ui_kit::TOUCH).min(viewport_width);
+    (left.min(viewport_width - target), target)
 }
 
 /// Intersect a game with its row viewport before applying spacing, so the
@@ -1073,7 +1132,7 @@ fn trackball(viewport: Viewport, touch: TouchHook, body: View) -> impl IntoEleme
 
 #[cfg(test)]
 mod tests {
-    use super::clip_cell;
+    use super::{clip_cell, lane_for, touch_cell};
 
     #[test]
     fn sports_cells_fit_the_viewport_across_both_edges() {
@@ -1083,5 +1142,19 @@ mod tests {
         assert_eq!(clip_cell(-50.0, -5.0, 100.0, 3.0), (0.0, 0.0));
         assert_eq!(clip_cell(110.0, 150.0, 100.0, 3.0), (100.0, 0.0));
         assert_eq!(clip_cell(99.0, 120.0, 100.0, 3.0), (99.0, 0.0));
+    }
+
+    #[test]
+    fn clipped_touch_targets_fit_the_viewport_and_do_not_share_space() {
+        let mut ends = Vec::new();
+        for (clip, expected) in [
+            ((1.5, 42.0), (1.5, 48.0, 0)),
+            ((39.5, 10.0), (39.5, 48.0, 1)),
+            ((61.5, 37.0), (52.0, 48.0, 0)),
+        ] {
+            let (left, width) = touch_cell(clip.0, clip.1, 100.0);
+            let lane = lane_for(&mut ends, left, left + width);
+            assert_eq!((left, width, lane), expected);
+        }
     }
 }

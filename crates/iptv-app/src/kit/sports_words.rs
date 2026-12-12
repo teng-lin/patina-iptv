@@ -4,7 +4,20 @@ use iptv_core::sports::leagues;
 use iptv_core::sports::{Event, EventStatus, LeagueKey, WatchStatus};
 use iptv_presentation::sports::{Scores, event_title};
 
-use crate::kit::i18n::tr;
+use crate::kit::i18n::{tr, trf};
+
+pub(crate) fn channel_confirmed() -> &'static str {
+    if crate::kit::scale::tv() {
+        tr("Confirmed on this TV")
+    } else {
+        tr("Confirmed on this device")
+    }
+}
+
+pub(crate) fn reminder_set_for(time: i64) -> String {
+    let time = crate::kit::clock::label(time, crate::kit::clock::wall_unix());
+    trf("Reminder set for {time}", &[("time", time.as_str().into())])
+}
 
 pub(crate) fn sport_title(event: &Event) -> String {
     let title = event_title(event);

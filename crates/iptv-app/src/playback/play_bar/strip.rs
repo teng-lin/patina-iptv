@@ -423,7 +423,7 @@ fn game_label(game: &LiveGame) -> String {
     let mut facts = vec![matchup, tr("Live").to_owned(), game.channel.clone()];
     match game.sure {
         Sure::Verified => {}
-        Sure::Confirmed => facts.push(tr("Confirmed on this TV").to_owned()),
+        Sure::Confirmed => facts.push(crate::kit::sports_words::channel_confirmed().to_owned()),
         Sure::Unsure => facts.push(tr("Not verified").to_owned()),
     }
     if game.playing {

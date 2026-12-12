@@ -148,7 +148,11 @@ fn launch_inner(
         },
         |_| {},
     );
-    step(fixture.app.wait_for_within("text:Generated live", WAIT));
+    step(
+        fixture
+            .app
+            .wait_for_within("text:/Northport vs Lake City/", WAIT),
+    );
     fixture
 }
 
@@ -176,11 +180,14 @@ fn portrait_tap_plays_a_game_and_more_options_leaves_the_preview_in_place() {
         return;
     };
     let server = streams();
+    let now = crate::support::now().div_euclid(60) * 60;
+    let normal_end = iptv_epg::format_xmltv_time(now + 9_000);
+    let short_end = iptv_epg::format_xmltv_time(now + 4_200);
     let mut fixture = launch_with_guide(
         home,
         &server,
         false,
-        iptv_app::generated_sports_guide(crate::support::now()),
+        iptv_app::generated_sports_guide(now).replace(&normal_end, &short_end),
         |config| {
             config.environment.idiom = Idiom::Phone;
             config.environment.os = nsh_core::platform::Os::Android;
@@ -192,15 +199,41 @@ fn portrait_tap_plays_a_game_and_more_options_leaves_the_preview_in_place() {
     let requests = iptv_app::main_tune_requests();
     let before = iptv_app::player_opens(0);
     open_rail_item(app, "Sports hub");
-    step(app.wait_for("id:sports-timeline >> id:sports-game"));
+    step(app.wait_for("id:sports-timeline >> role:cell[/^Northport – Summit/]"));
     assert!(!app.screen().matches("id:sports-agenda").unwrap());
+    for node in app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .filter(|node| !node.hidden && node.test_id.as_deref() == Some("sports-game"))
+    {
+        let target = node.bounds.size;
+        assert!(
+            target.width.0 >= 48.0 && target.height.0 >= 48.0,
+            "{node:?}"
+        );
+    }
+    let area = |app: &Headless, selector: &str| {
+        app.screen().layout(selector).unwrap().unwrap().bounds.size
+    };
+    let rail = area(app, "id:sports-navigation-rail >> role:tab[Sports hub]");
+    assert!(rail.width.0 >= 48.0 && rail.height.0 >= 48.0, "{rail:?}");
+    let back = area(app, "id:sports-corner-back");
+    assert!(back.width.0 >= 48.0 && back.height.0 >= 48.0, "{back:?}");
 
     step(app.set_viewport(Size::new(px(390.0), px(740.0))));
     let game = "id:sports-agenda-events >> role:button[Northport – Lake City]";
     step(app.wait_for(game));
+    let rail = area(app, "id:sports-navigation-rail >> role:tab[Sports hub]");
+    assert!(rail.width.0 >= 48.0 && rail.height.0 >= 48.0, "{rail:?}");
     step(app.press("role:button[More options for Northport – Lake City]"));
     wait_text(app, "menu-title", CURRENT_GAME);
     assert_eq!(iptv_app::main_tune_requests(), requests);
+    let drawer_back = area(app, "id:menu-back");
+    assert!(
+        drawer_back.width.0 >= 48.0 && drawer_back.height.0 >= 48.0,
+        "{drawer_back:?}"
+    );
     step(app.press("id:menu-panel >> role:button[Back]"));
     step(app.wait_for_gone("id:menu-title", WAIT));
 
@@ -587,6 +620,152 @@ fn a_verified_game_adds_a_tile_without_restarting_the_main_player() {
     ));
     assert!(iptv_app::player_has_source(0));
     assert_eq!(iptv_app::player_opens(0), main);
+}
+
+#[test]
+fn a_saved_reminder_reports_permission_and_rechecks_after_settings() {
+    use nsh_core::{
+        Command, EventKind, EventPayload, PayloadValue, ROOT_ID,
+        notifications::{NotificationCommand, NotificationEvent},
+        platform::Lifecycle,
+    };
+
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_SPORTS_HUB", "1")],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let xml = iptv_app::generated_sports_guide(crate::support::now());
+    let mut fixture = launch_with_guide(home, &server, false, xml, |config| {
+        config.environment.notifications = true;
+        config.environment.app_settings = true;
+        config.environment.idiom = Idiom::Pad;
+        config.environment.os = nsh_core::platform::Os::Android;
+    });
+    let app = &mut fixture.app;
+    let commands = crate::recorded::Recorded::<Vec<Command>>::default();
+    let recorded = commands.clone();
+    app.observe(move |_, batch| {
+        for item in &batch.items {
+            if let MountItem::Command { command, .. } = item
+                && matches!(
+                    command,
+                    Command::Notification(_) | Command::OpenAppSettings { .. }
+                )
+            {
+                recorded.record(|commands| commands.push(command.clone()));
+            }
+        }
+    });
+    let notify = |app: &Headless, event, fields| {
+        app.engine()
+            .control()
+            .dispatch_event(ROOT_ID, event, EventPayload::Map(fields));
+    };
+    let mut consumed = 0;
+    let mut permission = |app: &mut Headless, ask, status: &str| {
+        let observed = commands.wait(app, "permission request", WAIT, |items| {
+            items[consumed..].iter().any(|item| {
+                matches!(
+                    item,
+                    Command::Notification(NotificationCommand::Permission { .. })
+                )
+            })
+        });
+        let (at, request, asks) = observed
+            .iter()
+            .enumerate()
+            .skip(consumed)
+            .find_map(|(at, item)| match item {
+                Command::Notification(NotificationCommand::Permission { id, ask }) => {
+                    Some((at, *id, *ask))
+                }
+                _ => None,
+            })
+            .unwrap();
+        consumed = at + 1;
+        assert_eq!(
+            asks, ask,
+            "only the explicit enable action requests permission"
+        );
+        notify(
+            app,
+            EventKind::Notification,
+            vec![
+                (
+                    NotificationEvent::ID,
+                    PayloadValue::Number(f64::from(request)),
+                ),
+                (
+                    NotificationEvent::PERMISSION,
+                    PayloadValue::Str(status.to_owned()),
+                ),
+            ],
+        );
+    };
+    step(app.set_viewport(Size::new(px(390.0), px(740.0))));
+    open_rail_item(app, "Sports hub");
+    step(app.press("id:sports-agenda-groups >> role:tab[NBA]"));
+    step(app.press("id:sports-agenda-events >> role:button[Northport – Summit]"));
+    wait_text(app, "menu-title", OTHER_GAME);
+
+    let add = "id:menu-panel >> role:menuitem[Remind me 10 minutes before kickoff]";
+    let enable = "id:menu-panel >> role:menuitem[Enable notifications]";
+    let cancel = "id:menu-panel >> role:menuitem[Cancel reminder]";
+    let scheduled = "id:menu-panel >> text:/^Reminder set for /";
+    step(app.press(add));
+    permission(app, false, "default");
+    step(app.wait_for("id:menu-panel >> text:Notifications are off"));
+    step(app.wait_for("id:app-notice >> text:Notifications are off"));
+    step(app.wait_for(cancel));
+    assert!(!app.screen().matches(scheduled).unwrap());
+
+    step(app.press(enable));
+    permission(app, false, "default");
+    permission(app, true, "denied");
+    permission(app, false, "denied");
+    step(app.wait_for(enable));
+
+    step(app.press(enable));
+    permission(app, false, "denied");
+    let opened = commands.wait(app, "open this app's system settings", WAIT, |items| {
+        items
+            .iter()
+            .any(|item| matches!(item, Command::OpenAppSettings { .. }))
+    });
+    let request = opened
+        .iter()
+        .find_map(|item| match item {
+            Command::OpenAppSettings { id } => Some(*id),
+            _ => None,
+        })
+        .unwrap();
+    notify(
+        app,
+        EventKind::OpenAppSettings,
+        vec![
+            ("id", PayloadValue::Number(f64::from(request))),
+            ("opened", PayloadValue::Bool(true)),
+        ],
+    );
+    permission(app, false, "denied");
+    step(app.set_environment("Android settings in front", |env| {
+        env.lifecycle = Lifecycle::Background
+    }));
+    step(app.set_environment("return to Patina", |env| env.lifecycle = Lifecycle::Active));
+    permission(app, false, "granted");
+    step(app.wait_for(scheduled));
+    step(app.wait_for_gone(enable, WAIT));
+
+    step(app.press(cancel));
+    step(app.wait_for(add));
+    step(app.press(add));
+    permission(app, false, "granted");
+    step(app.wait_for("id:app-notice >> text:/^Reminder set for /"));
+    step(app.wait_for(scheduled));
 }
 
 #[test]

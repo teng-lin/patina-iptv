@@ -74,6 +74,8 @@ pub(crate) fn item_button(
         selected,
         height,
     } = state;
+    let touch_sports =
+        move || item == RailItem::Sports && !expanded() && super::ui_kit::touch_surface();
     let color = move || {
         if focused() {
             rgb(FOCUSED_TEXT)
@@ -90,8 +92,21 @@ pub(crate) fn item_button(
             selected: selected(),
             ..Default::default()
         })
-        .h(move || px(if visible() { height() } else { 0.0 }))
-        .mx(px(ITEM_SIDE_MARGIN))
+        .h(move || {
+            let height = if touch_sports() {
+                height().max(super::ui_kit::TOUCH)
+            } else {
+                height()
+            };
+            px(if visible() { height } else { 0.0 })
+        })
+        .mx(move || {
+            px(if touch_sports() {
+                (RAIL_W - super::ui_kit::TOUCH) / 2.0
+            } else {
+                ITEM_SIDE_MARGIN
+            })
+        })
         .my(move || px(if visible() { ITEM_MARGIN } else { 0.0 }))
         .px(px(11.0))
         .flex_row()

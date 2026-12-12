@@ -106,6 +106,12 @@ pub const BUTTON: f32 = SECTION;
 /// The least height of anything tapped (dp at full size): buttons, tabs,
 /// fields; rows keep theirs through their pitch (`list_rows.rs`).
 pub const TOUCH: f32 = 48.0;
+
+/// A window on a phone or tablet has to work by touch even after a key press.
+pub(crate) fn touch_surface() -> bool {
+    use nsh_core::platform::Idiom;
+    matches!(idiom(), Idiom::Phone | Idiom::Pad) && !crate::kit::scale::tv()
+}
 /// A heading's row in a list (settings, the key list).
 pub const HEADING_ROW: f32 = 40.0;
 /// A row with three lines (a playlist, a guide source): name, summary,

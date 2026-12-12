@@ -49,6 +49,25 @@ fn two_live_games(now: i64, verified: bool) -> String {
     xml.replace(&later, &live)
 }
 
+fn two_candidates(now: i64) -> String {
+    let xml = two_live_games(now, false);
+    let news = "<title>Generated live</title><category>News</category>";
+    assert!(xml.contains(news));
+    xml.replace(
+        news,
+        "<title>Northport vs Summit</title><category>NBA</category>",
+    )
+}
+
+fn open_candidate_panel(app: &mut Headless) {
+    open_rail_item(app, "Sports hub");
+    let game = "id:sports-game >> text:Northport – Summit >> nth=0";
+    step(app.long_press(game));
+    wait_text(app, "menu-title", OTHER_GAME);
+    step(app.wait_for("id:menu-panel >> role:menuitem[/^Local A/]"));
+    step(app.wait_for("id:menu-panel >> role:menuitem[/^Local C/]"));
+}
+
 /// Protects the named live channels until the synthetic PIN is entered.
 /// Watching an unblocked channel revokes the unlock.
 fn lock(
@@ -371,18 +390,159 @@ fn a_tv_game_keeps_its_watch_hints_at_least_sixteen_points() {
 }
 
 #[test]
+fn a_candidate_switch_explains_yes_and_labels_the_other_channel() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        two_candidates(crate::support::now()),
+        |_, _| {},
+        |config| {
+            config.environment.idiom = nsh_core::platform::Idiom::Pad;
+            config.environment.os = nsh_core::platform::Os::Android;
+        },
+    );
+    let app = &mut fixture.app;
+    open_candidate_panel(app);
+    // The guide can publish the two equally plausible listings in either
+    // order. Start with the first candidate so the other remains available.
+    let first_row = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
+    let first = app
+        .screen()
+        .accessibility(Some(first_row))
+        .unwrap()
+        .unwrap()
+        .name;
+    let other = if first.starts_with("Local A") {
+        "Local C"
+    } else {
+        "Local A"
+    };
+    let opens = iptv_app::player_opens(0);
+    step(app.press(first_row));
+    wait_open(app, opens);
+    step(app.wait_for(&format!("id:game-check-no >> text:Try {other}")));
+    step(app.wait_for(
+        "id:game-check >> text:Yes saves this channel for this game on this device. You can undo it.",
+    ));
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:game-check-no"));
+    wait_open(app, opens);
+    step(app.wait_for("id:game-check-no >> text:No, it isn't"));
+    step(app.wait_for(&format!("id:game-check >> text:{other} · Not verified")));
+    step(app.press("id:game-check-yes"));
+    step(app.wait_for("id:app-notice >> text:/^Saved on this device:/"));
+}
+
+#[test]
+fn large_text_keeps_both_candidate_names_and_the_full_instruction() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        two_candidates(crate::support::now()),
+        |_, _| {},
+        |config| {
+            config.environment.idiom = nsh_core::platform::Idiom::Pad;
+            config.environment.os = nsh_core::platform::Os::Android;
+            config.environment.font_scale = 1.3;
+        },
+    );
+    let app = &mut fixture.app;
+    open_candidate_panel(app);
+    for words in [
+        "Not sure which channel. These might be showing it",
+        "Local A",
+        "Local C",
+    ] {
+        let selector = format!("id:menu-panel >> text:{words}");
+        step(app.wait_for(&selector));
+        let id = app.screen().id(&selector).unwrap();
+        let text = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.id == id)
+            .unwrap()
+            .text
+            .unwrap()
+            .text;
+        assert_eq!(text.max_lines, 0, "{words} needs room to wrap");
+        assert!(!text.no_wrap, "{words} should wrap");
+    }
+}
+
+#[test]
+fn the_game_panel_exposes_static_headings_and_hides_the_hub() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &[]);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    let game = "id:sports-game >> text:Northport – Summit >> nth=0";
+    step(app.long_press(game));
+    wait_text(app, "menu-title", OTHER_GAME);
+    let heading = "role:header[Not sure which channel. These might be showing it]";
+    step(app.wait_for(heading));
+    for selector in [heading, "role:header[More]"] {
+        assert!(app.screen().matches(selector).unwrap());
+        assert_eq!(
+            app.screen().press_target(selector).unwrap(),
+            None,
+            "{selector}"
+        );
+    }
+    assert!(
+        app.screen()
+            .accessibility(Some("id:sports-screen"))
+            .unwrap()
+            .is_none()
+    );
+    step(app.back());
+    step(app.wait_for_gone("id:menu-title", WAIT));
+    assert!(
+        app.screen()
+            .accessibility(Some("id:sports-screen"))
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
 fn a_stray_ok_on_the_unverified_game_card_saves_nothing() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
     let mut fixture = launch(&server, home, false, &[]);
     let app = &mut fixture.app;
     let opens = ask_about_summit(app);
+    assert!(
+        app.screen()
+            .accessibility(Some("id:game-check"))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        app.screen()
+            .accessibility(Some("id:video"))
+            .unwrap()
+            .is_none()
+    );
     // OK lands on Not sure yet: the card hides, nothing is saved, the
     // video keeps playing and the tag stays.
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:game-check", WAIT));
     wait_text(app, "game-unverified-tag", "Local C · Not verified");
     assert_eq!(iptv_app::player_opens(0), opens);
+    assert!(
+        app.screen()
+            .accessibility(Some("id:video"))
+            .unwrap()
+            .is_some()
+    );
     step(app.press_key("i"));
     wait_text(app, "player-card-game", "Live · Local C · Not verified");
 }
@@ -422,7 +582,7 @@ fn yes_saves_the_game_on_this_tv_with_undo() {
 }
 
 #[test]
-fn no_tries_the_next_channel_and_says_so_after_the_last() {
+fn exhausting_candidates_offers_live_games_without_switching_or_taking_focus() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
     let mut fixture = launch(&server, home, false, &[]);
@@ -438,9 +598,44 @@ fn no_tries_the_next_channel_and_says_so_after_the_last() {
     step(app.press_key("right"));
     step(app.press_key("enter"));
     step(app.wait_for(
-        "text:None of these channels is showing this game. Your provider may not carry it. Live games has the others.",
+        "id:toast-bubble >> text:None of these channels is showing this game. Your provider may not carry it.",
     ));
+    let action = "id:toast-bubble >> role:button[Live games]";
+    step(app.wait_for(action));
+    assert!(!app.screen().accessibility_state(action).unwrap().selected);
     assert!(!app.screen().matches("id:game-check").unwrap());
+    assert_eq!(iptv_app::player_opens(0), opens);
+
+    // Reopen the same question while the notice's normal timer is still live.
+    step(app.back());
+    let game = "id:sports-game >> text:Northport – Summit >> nth=0";
+    step(app.wait_for(game));
+    step(app.long_press(game));
+    let candidate = "id:menu-panel >> role:menuitem[/^Local C ·/]";
+    step(app.wait_for(candidate));
+    step(app.press(candidate));
+    step(app.wait_for("id:game-check"));
+    assert!(
+        app.screen()
+            .accessibility(Some("id:app-notice"))
+            .unwrap()
+            .is_none()
+    );
+    assert!(!app.screen().matches(action).unwrap());
+    step(app.press_key("enter"));
+    step(app.wait_for_gone("id:game-check", WAIT));
+    step(app.wait_for(action));
+    let opens = iptv_app::player_opens(0);
+
+    // TV OK still acts on the video while the notice is actionable.
+    step(app.press_key("enter"));
+    step(app.wait_for("id:play-bar-live-games"));
+    assert!(!app.screen().matches("id:recent-strip-hub").unwrap());
+    step(app.press(action));
+    step(app.wait_for("id:recent-strip-hub"));
+    step(app.wait_for_gone(action, WAIT));
+    step(app.back());
+    step(app.wait_for_gone("id:recent-strip-hub", WAIT));
     assert_eq!(iptv_app::player_opens(0), opens);
 }
 

@@ -73,6 +73,7 @@ open class TvActivity : Activity() {
         initializeDataDirectory(filesDir.absolutePath)
         CredentialKey.initialize(this)
         RecordingHost.attach(this)
+        NotificationSettings.attach(this)
         ExternalPlayerHost.attach(this)
         if (!CaptureLimits.tv(this)) CastHost.attach(this)
         UpdateHost.attach(this)

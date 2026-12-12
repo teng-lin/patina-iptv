@@ -188,6 +188,9 @@ pub(crate) struct Hooks {
     pub record: Rc<dyn Fn(WatchOption)>,
     pub reminders: Rc<dyn Fn() -> Vec<Reminder>>,
     pub reminder_delivery: Rc<dyn Fn() -> Delivery>,
+    pub reminder_permission:
+        Rc<dyn Fn() -> Option<nsh_core::notifications::NotificationPermission>>,
+    pub enable_reminder_notifications: Rc<dyn Fn()>,
     pub edit_reminder: Rc<dyn Fn(ReminderEdit)>,
     pub cancel_play: Rc<dyn Fn()>,
     pub open_search: Rc<dyn Fn()>,
@@ -231,6 +234,8 @@ impl Default for Hooks {
             record: Rc::new(|_| {}),
             reminders: Rc::new(Vec::new),
             reminder_delivery: Rc::new(|| Delivery::Unavailable),
+            reminder_permission: Rc::new(|| None),
+            enable_reminder_notifications: Rc::new(|| {}),
             edit_reminder: Rc::new(|_| {}),
             cancel_play: Rc::new(|| {}),
             open_search: Rc::new(|| {}),

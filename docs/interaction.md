@@ -585,8 +585,10 @@ one) returns to the hub, focused on the game playing, with the video carrying
 on in the preview.
 
 **Is this <game>?** shows over the video in the corner with **Not sure yet**
-(focused), **Yes, keep watching** and **No, try <next channel>** (**No, it
-isn't** with no other channel). It holds the arrows and OK while it shows; a
+(focused), **Yes, keep watching** and **Try <next channel>** (**No, it
+isn't** with no other channel). The question explains that Yes saves this
+channel for this game on this TV or device and can be undone. It holds the
+arrows and OK while it shows; a
 key held as it opens does nothing until released, so a stray or doubled OK
 lands on Not sure yet and saves nothing.
 
@@ -602,22 +604,24 @@ Anything that opens above the video (a PIN, "Keep this picture mode?", a menu,
 the play bar or the strip, a channel number being typed) covers the card: it steps aside, keys and screen reader included, and comes
 back when that closes. A screen reader hears the question with the switch
 ("Now playing … , Not verified. Is this …? Not sure yet") and each answer the
-arrows move to.
+arrows move to. While the card or the game panel is open, controls beneath
+it are out of the accessibility tree. Toast actions wait out the question.
+The game panel's headings are read as text and taking focus skips them.
 
 - **Not sure yet** and Back hide the card. A small **<channel> · Not verified**
   tag stays in the corner. The card does not come back on its own.
 - **Yes** saves that this game is on this channel, for this game only and on
-  this TV, until the game's end plus room for overtime or until Patina
-  closes, whichever comes first. The toast says
-  "Saved on this TV: <game> is on <channel>. Undo it in Program details.", with
-  an **Undo** button for touch and pointer. The video keeps playing.
+  this device, until the game's end plus room for overtime or until Patina
+  closes, whichever comes first. The toast confirms the channel and offers
+  **Undo** for touch and pointer. The video keeps playing.
 - **Program details** (Info again, or ⓘ) opens the game's panel, where the
-  channel reads **Confirmed on this TV** and **Not this game on <channel>**
-  takes the answer back.
-- **No** tries the next candidate channel, skipping channels gone from the
-  guide or needing a PIN not entered, and asks again. After the last: "None of
-  these channels is showing this game. Your provider may not carry it. Live
-  games has the others."
+  channel reads **Confirmed on this TV** or **Confirmed on this device**.
+  **Not this game on <channel>** takes the answer back.
+- **Try <next channel>** switches without saving an answer, skips channels
+  gone from the guide or needing a PIN and asks again. After the last, **No,
+  it isn't** explains that the provider may not carry the game. The toast's
+  **Live games** button opens the strip for touch and pointer. It never takes
+  TV focus.
 
 The answers live in the runtime (`Runtime::confirm_sports_channel`,
 `unconfirm_sports_channel`, `sports_channel_confirmed`), for this session; the
@@ -627,9 +631,13 @@ unconfirm, is_confirmed}`.
 When a reminded game has started on a verified channel, an action toast says
 "<game> has started on <channel>" with **Watch** for touch and pointer. It never
 takes focus; on a remote the game is one press away in Live games. Watch plays
-it through the game's path, full screen. Before kickoff, the reminder is the
-system notification, as before; Patina, if open, looks again at kickoff and
-shows the toast then. The game, its channel and the card belong to a start
+it through the game's path, full screen. Before kickoff, the reminder is a
+system notification. Once saved, the game panel and notice report the reminder
+time when system notifications are allowed. With notifications off, the panel
+keeps the saved reminder and offers **Enable notifications**. That action
+requests permission or opens notification settings if the Android prompt is
+unavailable. The panel refreshes the permission when Patina resumes. If Patina
+is open at kickoff, it looks again for the game and shows the Watch toast. The game, its channel and the card belong to a start
 only once its channel plays through the tune that start made: a start refused
 (PIN canceled, no capacity) or overtaken (a newer tune, a cancel) leaves
 nothing behind, and a channel played another way (the
