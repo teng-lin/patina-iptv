@@ -200,6 +200,7 @@ fn heading_band(
     let kicker = move || panel.with(|p| p.kicker.clone());
     let score = move || panel.with(|p| p.score.clone());
     view()
+        .test_id("menu-heading-band")
         .flex_shrink(0.0)
         .flex_row()
         .items_center()
@@ -235,30 +236,12 @@ fn heading_band(
                 .flex_1()
                 .min_w(px(0.0))
                 .child(when(
-                    move || kicker().is_some() || score().is_some(),
+                    move || kicker().is_some(),
                     move || {
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap(move || size.px(8.0))
-                            .child(
-                                ui_kit::caption(size, move || kicker().unwrap_or_default())
-                                    .test_id("menu-kicker")
-                                    .text_color(Mark::Plain.secondary())
-                                    .number_of_lines(1)
-                                    .flex_1()
-                                    .min_w(px(0.0)),
-                            )
-                            .child(when(
-                                move || score().is_some(),
-                                move || {
-                                    ui_kit::caption(size, move || score().unwrap_or_default())
-                                        .font_weight(MEDIUM)
-                                        .text_color(rgb(LIST_TEXT))
-                                        .number_of_lines(1)
-                                        .flex_shrink(0.0)
-                                },
-                            ))
+                        ui_kit::caption(size, move || kicker().unwrap_or_default())
+                            .test_id("menu-kicker")
+                            .text_color(Mark::Plain.secondary())
+                            .number_of_lines(1)
                     },
                 ))
                 .child(
@@ -266,7 +249,15 @@ fn heading_band(
                         .test_id("menu-title")
                         .role(AccessibilityRole::Header)
                         .number_of_lines(move || if kicker().is_some() { 2_u32 } else { 1 }),
-                ),
+                )
+                .child(when(
+                    move || score().is_some(),
+                    move || {
+                        list_rows::name(size, move || score().unwrap_or_default())
+                            .font_weight(MEDIUM)
+                            .text_color(rgb(LIST_TEXT))
+                    },
+                )),
         )
 }
 

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use iptv_settings::{Settings, Target, Value, keys::SPORTS_ENABLED};
 use nsh_core::{
-    ApproxTextEngine, Checked, EventKind, EventPayload, PayloadValue, Size, TextEngine,
+    ApproxTextEngine, Checked, EventKind, EventPayload, PayloadValue, Points, Size, TextEngine,
     platform::{Idiom, Os},
     prelude::px,
 };
@@ -160,16 +160,59 @@ fn assert_tv_panel_score_reveal(state: &str) {
     }
     step(app.wait_for(show));
     assert!(!app.screen().matches("id:menu-panel >> text:/1–1/").unwrap());
+    let row_label_size = app
+        .screen()
+        .span_style("id:menu-panel >> text:Show the score")
+        .unwrap()
+        .font_size;
+    let hidden_height = panel_heading_height(&app);
 
     step(app.press(show));
     step(app.wait_for(hide));
+    assert_tv_panel_score(&app, row_label_size, hidden_height);
+    assert!(app.screen().accessibility_state(hide).unwrap().selected);
+    assert!(!app.screen().layout(hide).unwrap().unwrap().clipped);
+    assert!(!app.screen().layout_nodes().iter().any(|node| {
+        node.test_id.as_deref() == Some("sports-event-time")
+            && node
+                .text
+                .as_ref()
+                .is_some_and(|text| text.text.text.contains("1–1"))
+    }));
+
+    step(app.press(hide));
+    step(app.wait_for(show));
+    assert!(!app.screen().matches("id:menu-panel >> text:/1–1/").unwrap());
+    assert_eq!(panel_heading_height(&app), hidden_height);
+
+    step(app.press_key("escape"));
+    step(app.wait_for_gone("id:menu-title", Duration::from_secs(3)));
+    step(app.press("role:button[Show scores]"));
+    step(app.wait_for("role:button[Hide scores]"));
+    step(app.press_key("m"));
+    step(app.wait_for("id:menu-panel >> text:1–1"));
+    assert_tv_panel_score(&app, row_label_size, hidden_height);
+}
+
+fn panel_heading_height(app: &Headless) -> Points {
+    app.screen()
+        .layout("id:menu-heading-band")
+        .unwrap()
+        .unwrap()
+        .bounds
+        .size
+        .height
+}
+
+fn assert_tv_panel_score(app: &Headless, row_label_size: Points, hidden_height: Points) {
+    let score_id = app.screen().id("id:menu-panel >> text:/1–1/").unwrap();
     let score = app
         .screen()
         .layout_nodes()
         .into_iter()
-        .filter_map(|node| (!node.hidden).then_some(node.text).flatten())
-        .find(|text| text.text.text.contains("1–1"))
-        .unwrap_or_else(|| panic!("{state}: the panel draws the revealed score"));
+        .find(|node| node.id == score_id && !node.hidden)
+        .and_then(|node| node.text)
+        .expect("the panel draws the revealed score");
     let full = ApproxTextEngine.measure(&ApproxTextEngine.prepare(&score.text), None);
     assert!(
         full.width <= score.content.size.width,
@@ -184,18 +227,34 @@ fn assert_tv_panel_score_reveal(state: &str) {
         .unwrap()
         .unwrap();
     assert!(!visible_score.clipped && !visible_score.hidden);
-    assert!(app.screen().accessibility_state(hide).unwrap().selected);
-    assert!(!app.screen().layout_nodes().iter().any(|node| {
-        node.test_id.as_deref() == Some("sports-event-time")
-            && node
-                .text
-                .as_ref()
-                .is_some_and(|text| text.text.text.contains("1–1"))
-    }));
-
-    step(app.press(hide));
-    step(app.wait_for(show));
-    assert!(!app.screen().matches("id:menu-panel >> text:/1–1/").unwrap());
+    let score_size = score.text.spans[0].style.font_size;
+    assert!(
+        score_size >= row_label_size && score_size >= px(16.0),
+        "score size {} pt is smaller than the {} pt row label or 16 pt minimum",
+        score_size.0,
+        row_label_size.0
+    );
+    let heading = app
+        .screen()
+        .layout("id:menu-heading-band")
+        .unwrap()
+        .unwrap()
+        .bounds;
+    let title = app
+        .screen()
+        .layout("id:menu-title")
+        .unwrap()
+        .unwrap()
+        .bounds;
+    assert_eq!(
+        heading.intersect(&visible_score.bounds),
+        visible_score.bounds
+    );
+    assert!(visible_score.bounds.origin.y >= title.origin.y + title.size.height);
+    assert_eq!(
+        heading.size.height,
+        hidden_height + visible_score.bounds.size.height
+    );
 }
 
 #[test]
