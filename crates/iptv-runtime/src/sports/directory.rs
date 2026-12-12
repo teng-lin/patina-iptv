@@ -352,6 +352,19 @@ pub(super) fn participant_entry(league: &str, participant: &Team) -> Option<Team
     None
 }
 
+/// Registry spellings of a participant, looked up by its identity in this league.
+pub fn participant_roster_names(
+    league: &LeagueKey,
+    participant: &Team,
+) -> impl Iterator<Item = &'static str> {
+    participant_entry(&league.0, participant)
+        .into_iter()
+        .flat_map(|entry| {
+            std::iter::once(entry.name)
+                .chain(entry.aliases.split('|').filter(|name| !name.is_empty()))
+        })
+}
+
 /// Resolve a fixture participant for roster comparisons. Saved keys and
 /// provider-ID rosters retain their exact identity through label changes.
 pub fn roster_team_key(league: &LeagueKey, participant: &Team) -> Option<TeamKey> {

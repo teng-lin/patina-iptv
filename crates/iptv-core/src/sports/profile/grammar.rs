@@ -113,6 +113,16 @@ pub struct GuideGrammar {
     pub numbered_shift_marker: &'static str,
 }
 
+impl GuideGrammar {
+    pub(in crate::sports) fn outcome_terms(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.result_verbs
+            .iter()
+            .chain(self.result_end_markers)
+            .chain(self.result_outcome_phrases)
+            .copied()
+    }
+}
+
 /// Each shipped league uses the existing built-in guide dialect.
 pub const COMPATIBILITY_GRAMMAR: GuideGrammar = GuideGrammar {
     separators: &[

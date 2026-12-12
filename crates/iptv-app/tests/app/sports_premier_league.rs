@@ -212,6 +212,82 @@ fn open_panel(app: &mut Headless, game: &str) {
 }
 
 #[test]
+fn premier_league_next_masks_scores_separated_by_versus() {
+    fn here() {}
+    assert_next_title(
+        std::any::type_name_of_val(&here),
+        "Thornwick United 2 v 1 Calderby Rovers (FT)",
+        false,
+    );
+}
+
+#[test]
+fn premier_league_next_masks_scores_in_highlights() {
+    fn here() {}
+    assert_next_title(
+        std::any::type_name_of_val(&here),
+        "Thornwick United 2 Calderby Rovers 1 Highlights",
+        false,
+    );
+}
+
+#[test]
+fn premier_league_next_keeps_ordinary_programmes_about_drawing() {
+    fn here() {}
+    assert_next_title(
+        std::any::type_name_of_val(&here),
+        "How to Draw Animals",
+        true,
+    );
+}
+
+#[test]
+fn premier_league_next_keeps_the_team_preview() {
+    fn here() {}
+    assert_next_title(
+        std::any::type_name_of_val(&here),
+        "Thornwick United Preview",
+        true,
+    );
+}
+
+fn assert_next_title(test: &str, title: &str, visible: bool) {
+    let scenario = PremierLeagueScenario::Matchday;
+    let Some(home) = isolated(test, scenario) else {
+        return;
+    };
+    let (mut fixture, _, _server) = launch_with_guide(home, scenario, "THU", |mut guide, now| {
+        let end = scenario.kickoff(now) + 120 * 60;
+        let start = iptv_epg::format_xmltv_time(end);
+        let stop = iptv_epg::format_xmltv_time(end + 60 * 60);
+        guide.insert_str(
+            guide.len() - "</tv>".len(),
+            &format!(
+                "<programme channel=\"pinnacle\" start=\"{start}\" stop=\"{stop}\">\
+                 <title>{title}</title></programme>"
+            ),
+        );
+        guide
+    });
+    let app = &mut fixture.app;
+    open_hub(app, MAIN);
+    league_agenda(app);
+    open_panel(app, MAIN);
+    let before = iptv_app::player_opens(0);
+    step(app.press("id:menu-panel >> role:menuitem[/^Pinnacle Network/]"));
+    step(app.run_for(DELAY));
+    wait_open(app, before);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    step(app.set_viewport(Size::new(px(1920.0), px(1080.0))));
+    wait_text(app, "player-banner-game", MAIN);
+    assert_eq!(
+        super::sports_watch::next_title_on_player_surfaces(app, MAIN, title),
+        [visible; 4],
+        "{title:?} in card text, card accessibility, bar text and bar accessibility",
+    );
+}
+
+#[test]
 fn premier_league_live_question_defaults_to_live_and_keeps_replay_one_left_away() {
     fn here() {}
     let scenario = PremierLeagueScenario::Matchday;

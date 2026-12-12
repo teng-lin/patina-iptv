@@ -704,10 +704,11 @@ Back from a replay started in Sports returns to its game. Back from the same
 programme opened through Live TV returns to the guide.
 A replay banner names kickoff when the archive opens there. If the archive
 opens at the programme start, the banner says **Watching from the start**.
-A channel name containing a score uses a channel label, and the info card and
-play bar skip a score-bearing Next listing. The shared mask keeps programme
-titles such as “News at 10-30” and “Darts: 6-4 Classic” and hides results such
-as “FT: Alderwick 2 Brackenford 1”. With the default TV bindings the
+A channel name containing a score uses a channel label. When scores are hidden,
+the info card and play bar skip a Next title that names a team in the current
+Sports snapshot and contains a number or result wording. Explicit scores such
+as “FT: Alderwick 2 Brackenford 1” are also hidden. Ordinary titles such as
+“How to Draw Animals” and “News at 10-30” still show. With the default TV bindings the
 banner says **Hold OK for Live games**. After a switch from another game it
 adds **Right: back to <game>**. Right is the previous channel, unchanged.
 During the switch delay, the banner and info card show the destination's guide

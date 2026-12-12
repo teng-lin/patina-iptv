@@ -26,6 +26,7 @@ use iptv_runtime::sports::{GuideCupAiring, ReminderTime, SportsFollows};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
+use crate::kit::listing_labels::ProgrammeTeams;
 use crate::stores::ports::BoxFuture;
 
 // Maximum time a followed team's final stays in Today after the fixture ends.
@@ -63,6 +64,8 @@ impl ChoiceOrder {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Snapshot {
     pub events: Vec<Event>,
+    /// Team names derived from the published events for score-hidden listings.
+    pub programme_teams: ProgrammeTeams,
     pub links: EventLinks,
     pub options: Vec<Choice>,
     pub guide: GuideCoverage,
@@ -88,6 +91,7 @@ impl Default for Snapshot {
     fn default() -> Self {
         Self {
             events: Vec::new(),
+            programme_teams: ProgrammeTeams::default(),
             links: EventLinks::default(),
             options: Vec::new(),
             guide: GuideCoverage::Unknown,
@@ -952,6 +956,7 @@ impl SportsStore {
                     }
                 }
                 snapshot.events.extend(carry);
+                snapshot.programme_teams = ProgrammeTeams::from_events(&snapshot.events);
                 self.snapshot.set(Rc::new(snapshot));
             } else {
                 // Keep the last schedule visible while its choices lose authority.
@@ -2357,7 +2362,10 @@ impl SportsStore {
                     choice
                         .listing
                         .as_deref()
-                        .filter(|title| !title.trim().is_empty() && !sports::looks_scored(title))
+                        .filter(|title| {
+                            !title.trim().is_empty()
+                                && !self.snapshot().programme_teams.hides(title)
+                        })
                         .unwrap_or_else(|| crate::kit::i18n::tr("Sports airing"))
                         .to_owned()
                 },

@@ -35,7 +35,7 @@ use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub use directory::{listed_teams, roster_team_key};
+pub use directory::{listed_teams, participant_roster_names, roster_team_key};
 pub use local::guide_cups::GuideCupAiring;
 pub use reminders::{Kickoff, ReminderNotice, ReminderTime};
 

@@ -345,9 +345,7 @@ pub(super) fn info_card(
                         recorded_title().map(|(title, _)| title).unwrap_or_else(|| {
                             let listing = catalog_title().listing(channel(), now());
                             replay.with(|replay| match replay {
-                                Some(replay) => {
-                                    replay.listing(crate::kit::listing_labels::listing(listing))
-                                }
+                                Some(replay) => replay.listing(listing),
                                 None => crate::kit::listing_labels::listing_with_score_privacy(
                                     listing,
                                     (store.hooks().score_privacy)(),
@@ -519,8 +517,7 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
                                     .map_or(StartWording::Generic, StartWording::for_league),
                                 Some(FixtureReplayStart::Programme) => StartWording::Programme,
                                 None => {
-                                    return replay
-                                        .listing(crate::kit::listing_labels::listing(listing));
+                                    return replay.listing(listing);
                                 }
                             };
                             wording.watching_replay(&replay.title)
