@@ -1089,14 +1089,46 @@ pub(crate) fn pick(ui: Owner, event: &EventKey) {
 
 /// The kickoff notice's Watch: the game through its one path, full
 /// screen. The admission rechecks its evidence, PIN and capacity.
-pub(crate) fn kickoff(ui: Owner, choice: SportsOption) {
-    watch(
-        ui,
-        choice,
-        SportsPlaybackAction::WatchLive,
-        From::Kickoff,
-        || {},
-    );
+pub(crate) fn kickoff(ui: Owner, choice: SportsOption, event: Event) {
+    let Some((_, key)) = row_of(&choice) else {
+        return;
+    };
+    let title = iptv_presentation::sports::event_title(&event);
+    let title = if title.is_empty() {
+        channel_name(ui, &choice.option)
+    } else {
+        title
+    };
+    let teams = event
+        .participants
+        .into_iter()
+        .map(|team| team.name)
+        .collect();
+    let pending = Pending {
+        key: key.clone(),
+        game: Game {
+            event: event.key.clone(),
+            title,
+            teams,
+            option: choice.option.clone(),
+            candidates: Vec::new(),
+            from_hub: from_hub(ui, From::Kickoff),
+        },
+        ask: false,
+        fullscreen: true,
+        replay: false,
+        ticket: 0,
+    };
+    start(ui, pending, || {
+        crate::root::sports_tune::select_now(
+            ui,
+            choice,
+            SportsPlaybackAction::WatchLive,
+            move || {
+                refused(ui, &key, &event.key);
+            },
+        );
+    });
 }
 
 /// The Sports hub tile: Back to the hub, the video in its preview.

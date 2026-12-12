@@ -1,5 +1,5 @@
 //! Durable kickoff preferences and owner-bound foreground notification scheduling.
-use super::SportsSnapshot;
+use super::{SportsOption, SportsSnapshot};
 use crate::inspection::{InspectionControl, InspectionError, InspectionResult};
 use crate::{Error, Runtime, RuntimeEvent};
 use iptv_core::sports::{
@@ -10,7 +10,7 @@ use iptv_core::sports::{
 use iptv_import::CancelToken;
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::rc::{Rc, Weak};
@@ -21,7 +21,21 @@ const LOOKUP_RETRY_DELAY: Duration = Duration::from_millis(250);
 const MAX_LOOKUP_RETRIES: usize = 2;
 
 #[derive(Default)]
-pub(crate) struct State(RefCell<Option<ActivePlan>>);
+pub(crate) struct State {
+    active: RefCell<Option<ActivePlan>>,
+    kickoffs: Rc<RefCell<BTreeMap<ReminderKey, ArmedKickoff>>>,
+    shown_kickoffs: RefCell<BTreeSet<(i64, ReminderKey, u64)>>,
+}
+
+/// The verified matchup and airing for a saved kickoff reminder.
+pub struct Kickoff {
+    /// The preference that owns the notice.
+    pub key: ReminderKey,
+    /// The fixture facts from the kickoff lookup.
+    pub event: Event,
+    /// The current verified channel choice.
+    pub choice: SportsOption,
+}
 
 struct ActivePlan {
     cancel: CancelToken,
@@ -30,9 +44,21 @@ struct ActivePlan {
     redirects: Vec<(EventKey, EventKey)>,
 }
 
+struct ArmedKickoff {
+    alarm: Alarm,
+    cancel: CancelToken,
+}
+
 impl State {
     pub(crate) fn retire(&self) {
-        let old = self.0.borrow_mut().take();
+        self.retire_advance();
+        for wake in self.kickoffs.take().into_values() {
+            wake.cancel.cancel();
+        }
+    }
+
+    fn retire_advance(&self) {
+        let old = self.active.borrow_mut().take();
         if let Some(old) = old {
             old.cancel.cancel();
         }
@@ -42,7 +68,7 @@ impl State {
         // Replacing or retiring an active plan always cancels its token.
         // Failure of an older preference read cannot retire its successor.
         if !failed.is_canceled() {
-            self.retire();
+            self.retire_advance();
         }
     }
 
@@ -61,7 +87,7 @@ impl State {
             .redirects()
             .map(|(original, canonical)| (original.clone(), canonical.clone()))
             .collect();
-        let mut active = self.0.borrow_mut();
+        let mut active = self.active.borrow_mut();
         if active.as_ref().is_some_and(|plan| {
             plan.window == window && plan.events == schedule && plan.redirects == redirects
         }) {
@@ -79,6 +105,42 @@ impl State {
             old.cancel.cancel();
         }
         Some(cancel)
+    }
+
+    fn arm_kickoff(&self, alarm: &Alarm) -> Option<CancelToken> {
+        let mut kickoffs = self.kickoffs.borrow_mut();
+        if kickoffs
+            .get(&alarm.key)
+            .is_some_and(|wake| &wake.alarm == alarm)
+        {
+            return None;
+        }
+        let cancel = CancelToken::new();
+        let previous = kickoffs.insert(
+            alarm.key.clone(),
+            ArmedKickoff {
+                alarm: alarm.clone(),
+                cancel: cancel.clone(),
+            },
+        );
+        drop(kickoffs);
+        if let Some(previous) = previous {
+            previous.cancel.cancel();
+        }
+        Some(cancel)
+    }
+
+    fn retire_kickoff(&self, key: &ReminderKey) {
+        let previous = self.kickoffs.borrow_mut().remove(key);
+        if let Some(previous) = previous {
+            previous.cancel.cancel();
+        }
+    }
+
+    fn claim_kickoff(&self, alarm: &Alarm, window: Interval) -> bool {
+        let mut shown = self.shown_kickoffs.borrow_mut();
+        shown.retain(|(kickoff, _, _)| *kickoff >= window.start());
+        shown.insert((alarm.kickoff, alarm.key.clone(), alarm.revision))
     }
 }
 
@@ -119,7 +181,7 @@ impl Runtime {
         let key = (services.ports().entropy)(&mut bytes)
             .map(|()| ReminderKey(bytes.iter().map(|byte| format!("{byte:02x}")).collect()))
             .map_err(|_| Error::unavailable("could not assign Sports reminder identity"));
-        self.sports_state().reminders.retire();
+        self.sports_state().reminders.retire_advance();
         let pending = key.map(|key| {
             services.call(move |store| {
                 store.upsert_sports_reminder(&key, &event, lead_seconds, game, now)
@@ -133,11 +195,26 @@ impl Runtime {
         &self,
         key: ReminderKey,
     ) -> impl Future<Output = Result<(), Error>> + use<> {
-        self.sports_state().reminders.retire();
-        let write = self
-            .services()
-            .call(move |store| store.cancel_sports_reminder(&key));
-        async move { Ok(write.await?) }
+        let reminders = &self.sports_state().reminders;
+        reminders.retire_advance();
+        let kickoffs = Rc::clone(&reminders.kickoffs);
+        let cancel = kickoffs.borrow().get(&key).map(|wake| wake.cancel.clone());
+        let saved_key = key.clone();
+        let write = self.services().call(move |store| {
+            store.cancel_sports_reminder(&saved_key)?;
+            if let Some(cancel) = cancel {
+                cancel.cancel();
+            }
+            Ok(())
+        });
+        async move {
+            write.await?;
+            let retired = kickoffs.borrow_mut().remove(&key);
+            if let Some(wake) = retired {
+                wake.cancel.cancel();
+            }
+            Ok(())
+        }
     }
 
     /// Retires the running foreground timer when the host is backgrounded or closed.
@@ -183,8 +260,9 @@ impl Runtime {
         let links = snapshot.links.clone();
         let owner = Rc::downgrade(self);
         let services = self.services();
+        let started = crate::time::Instant::now();
         self.spawn(async move {
-            let by_event: std::collections::BTreeMap<_, _> = current
+            let by_event: BTreeMap<_, _> = current
                 .iter()
                 .map(|event| (event.key.clone(), event.interval))
                 .collect();
@@ -207,7 +285,10 @@ impl Runtime {
                 }
                 return;
             };
-            let by_event: std::collections::BTreeMap<_, _> =
+            let Some(active) = owner.upgrade().filter(|_| !cancel.is_canceled()) else {
+                return;
+            };
+            let by_event: BTreeMap<_, _> =
                 current.iter().map(|event| (&event.key, event)).collect();
             let mut alarms: Vec<_> = preferences
                 .iter()
@@ -217,8 +298,14 @@ impl Runtime {
                     reminder.alarm(&as_original(event, &reminder.event), now, delivery)
                 })
                 .collect();
+            // A saved game's kickoff stays armed through guide publications
+            // and unrelated edits, including while its wake is being checked.
+            for alarm in &alarms {
+                start_kickoff(&active, alarm, window, now, started);
+            }
+            drop(active);
             alarms.sort_unstable_by(|a, b| (a.due_at, &a.key).cmp(&(b.due_at, &b.key)));
-            run_alarms(owner, cancel, alarms, window, now).await;
+            run_alarms(owner, cancel, Stage::Advance, alarms, window, now, started).await;
         });
     }
 
@@ -303,14 +390,53 @@ fn as_original<'a>(event: &'a Event, original: &EventKey) -> Cow<'a, Event> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Advance,
+    Kickoff,
+}
+
+fn start_kickoff(
+    active: &Rc<Runtime>,
+    alarm: &Alarm,
+    window: Interval,
+    now: i64,
+    started: crate::time::Instant,
+) {
+    let Some(cancel) = active.sports_state().reminders.arm_kickoff(alarm) else {
+        return;
+    };
+    let owner = Rc::downgrade(active);
+    let key = alarm.key.clone();
+    let alarm = alarm.clone();
+    active.spawn(async move {
+        run_alarms(
+            owner.clone(),
+            cancel.clone(),
+            Stage::Kickoff,
+            vec![alarm],
+            window,
+            now,
+            started,
+        )
+        .await;
+        if !cancel.is_canceled()
+            && let Some(active) = owner.upgrade()
+        {
+            active.sports_state().reminders.retire_kickoff(&key);
+        }
+    });
+}
+
 async fn run_alarms(
     owner: Weak<Runtime>,
     cancel: CancelToken,
+    stage: Stage,
     alarms: Vec<Alarm>,
     window: Interval,
     mut now: i64,
+    started: crate::time::Instant,
 ) {
-    let started = crate::time::Instant::now();
     let initial = now;
     let elapsed_now = || {
         let elapsed = i64::try_from(
@@ -322,13 +448,17 @@ async fn run_alarms(
         initial.saturating_add(elapsed)
     };
     for alarm in alarms {
+        let at = match stage {
+            Stage::Advance => alarm.due_at,
+            Stage::Kickoff => alarm.kickoff,
+        };
         let Some(active) = owner.upgrade().filter(|active| {
             !cancel.is_canceled() && active.sports_reminder_delivery() == alarm.delivery
         }) else {
             return;
         };
         now = now.max(elapsed_now());
-        let seconds = alarm.due_at.saturating_sub(now).max(0) as u64;
+        let seconds = at.saturating_sub(now).max(0) as u64;
         let delay = (seconds > 0).then(|| active.delay(Duration::from_secs(seconds)));
         drop(active);
         if let Some(delay) = delay
@@ -343,7 +473,7 @@ async fn run_alarms(
                 };
                 let read = active.query_sports(
                     window,
-                    alarm.due_at.max(elapsed_now()),
+                    at.max(elapsed_now()),
                     InspectionControl {
                         cancel: cancel.clone(),
                         ..InspectionControl::default()
@@ -368,7 +498,7 @@ async fn run_alarms(
             },
         )
         .await;
-        now = alarm.due_at.max(elapsed_now());
+        now = at.max(elapsed_now());
         let Some(snapshot) = lookup else {
             continue;
         };
@@ -378,22 +508,38 @@ async fn run_alarms(
         let Some(active) = owner.upgrade().filter(|_| !cancel.is_canceled()) else {
             return;
         };
+        let choice = (now >= alarm.kickoff)
+            .then(|| {
+                snapshot.options.iter().find(|choice| {
+                    choice.option.confirms_live(&current.key, now)
+                        && active.sports_option_in_current_schedule(choice)
+                })
+            })
+            .flatten()
+            .cloned();
+        if stage == Stage::Kickoff && choice.is_none() {
+            continue;
+        }
         let delivery = active.sports_reminder_delivery();
         let services = active.services();
         let pending = alarm.clone();
-        let current = as_original(current, &alarm.event).into_owned();
+        let original = as_original(current, &alarm.event).into_owned();
         let accepting = cancel.clone();
         let claim = services.call(move |store| {
             if accepting.is_canceled() {
                 return Ok(false);
             }
-            let Some(saved) = store.sports_reminder(&pending.key)? else {
+            let Some(saved) = store.sports_reminder_at_kickoff(&pending.key, pending.kickoff)?
+            else {
                 return Ok(false);
             };
-            if !pending.is_due(&saved, &current, now, delivery) {
+            if !pending.is_due(&saved, &original, now, delivery) {
                 return Ok(false);
             }
-            store.claim_sports_alarm(&pending)
+            match stage {
+                Stage::Advance => store.claim_sports_alarm(&pending),
+                Stage::Kickoff => Ok(true),
+            }
         });
         drop(active);
         if matches!(claim.await, Ok(true))
@@ -402,7 +548,23 @@ async fn run_alarms(
             && services.is_current()
             && active.sports_reminder_delivery() == delivery
         {
-            active.emit(RuntimeEvent::SportsReminderDue(alarm));
+            if let Some(choice) =
+                choice.filter(|choice| active.sports_option_in_current_schedule(choice))
+            {
+                if active
+                    .sports_state()
+                    .reminders
+                    .claim_kickoff(&alarm, window)
+                {
+                    active.emit(RuntimeEvent::SportsReminderKickoff(Box::new(Kickoff {
+                        key: alarm.key.clone(),
+                        event: current.clone(),
+                        choice,
+                    })));
+                }
+            } else if stage == Stage::Advance {
+                active.emit(RuntimeEvent::SportsReminderDue(alarm));
+            }
         }
     }
 }

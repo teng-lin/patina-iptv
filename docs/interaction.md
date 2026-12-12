@@ -348,8 +348,9 @@ context menu with game rows, not a separate surface.
   (`iptv_presentation::sports::order_rows`). Each NFL team keeps a row from the
   built-in team list, and a team without a game this week shows **Bye week ·
   Next game …** in a transparent cell with an outline. OK on it opens the bye
-  week's panel. The fan's own team on a bye keeps its row in Today and
-  Favorites.
+  week's panel. If the loaded schedule has no upcoming game for that team,
+  the panel says **No games scheduled in this window**. The fan's own team on
+  a bye keeps its row in Today and Favorites.
 - **Now:** a game outside the visible hours, or clipped narrower than about
   150 points, becomes an edge chip such as **Sun 13 Dec 4:05 PM ›**; choosing
   it jumps to the game. The focused game always stays a cell.
@@ -628,13 +629,15 @@ When a reminded game has started on a verified channel, an action toast says
 "<game> has started on <channel>" with **Watch** for touch and pointer. It never
 takes focus; on a remote the game is one press away in Live games. Watch plays
 it through the game's path, full screen. Before kickoff, the reminder is the
-system notification, as before; Patina, if open, looks again at kickoff and
-shows the toast then. The game, its channel and the card belong to a start
-only once its channel plays through the tune that start made: a start refused
-(PIN canceled, no capacity) or overtaken (a newer tune, a cancel) leaves
-nothing behind, and a channel played another way (the
-guide, a number) plays as a channel. A game is forgotten three hours after its
-listing ends.
+system notification. Patina checks again at kickoff while it is open and in
+the foreground. Reopening before kickoff rebuilds that check from the saved
+reminder, even after the advance notification has fired.
+Canceling the reminder also dismisses its Watch toast. The game, its channel
+and the card belong to a start only once its channel plays through the tune
+that start made. A start refused (PIN canceled, no capacity) or overtaken
+(a newer tune, a cancel) leaves nothing behind. A channel played another way
+(the guide, a number) plays as a channel. A game is forgotten three hours
+after its listing ends.
 
 ### Recently watched strip
 

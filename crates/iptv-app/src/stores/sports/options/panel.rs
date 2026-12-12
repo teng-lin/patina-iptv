@@ -418,7 +418,7 @@ impl SportsStore {
         let next = self.next_game(team);
         rows.info(PanelLine {
             title: next.as_ref().map_or_else(
-                || tr("No game in the next two weeks").to_owned(),
+                || tr("No games scheduled in this window").to_owned(),
                 |event| self.next_game_text(team, event),
             ),
             wraps: true,

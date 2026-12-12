@@ -465,7 +465,7 @@ root/sports_watch.rs	confirm	forwarder	-
 root/sports_watch.rs	hide	forwarder	-
 root/sports_watch.rs	is_confirmed	builder-or-workflow	-
 root/sports_watch.rs	key	builder-or-workflow	-
-root/sports_watch.rs	kickoff	feature-operation	-
+root/sports_watch.rs	kickoff	builder-or-workflow	-
 root/sports_watch.rs	live_games	builder-or-workflow	-
 root/sports_watch.rs	on_screen	builder-or-workflow	-
 root/sports_watch.rs	open_hub	builder-or-workflow	-

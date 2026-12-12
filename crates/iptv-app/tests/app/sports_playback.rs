@@ -737,6 +737,119 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
 }
 
 #[test]
+fn kickoff_watch_keeps_the_matchup_without_opening_sports_after_relaunch() {
+    fn here() {}
+    let Some(home) = kickoff_test_home(std::any::type_name_of_val(&here)) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = relaunch_at_kickoff(home, &server);
+    let app = &mut fixture.app;
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:app-notice >> role:button[Watch]"));
+    wait_open(app, opens);
+    wait_text(app, "player-banner-game", OTHER_GAME);
+}
+
+#[test]
+fn canceling_a_live_reminder_dismisses_its_displayed_watch_toast() {
+    fn here() {}
+    let Some(home) = kickoff_test_home(std::any::type_name_of_val(&here)) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = relaunch_at_kickoff(home, &server);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    step(app.press("id:sports-agenda-groups >> role:tab[NBA]"));
+    step(app.press("role:button[More options for Northport – Summit]"));
+    wait_text(app, "menu-title", OTHER_GAME);
+    let cancel = "id:menu-panel >> role:menuitem[Cancel reminder]";
+    step(app.press(cancel));
+    step(app.wait_for_gone(cancel, WAIT));
+    step(app.wait_for_gone("id:app-notice", WAIT));
+}
+
+fn kickoff_test_home(name: &str) -> Option<Home> {
+    crate::isolated::run_with_env(
+        name,
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("IPTV_TEST_USE_ENGINE_WALL_CLOCK", "1"),
+        ],
+    )
+}
+
+fn relaunch_at_kickoff(home: Home, server: &Server) -> Fixture {
+    use nsh_core::{Command, element::Root, notifications::NotificationCommand, time::Clock};
+    use std::time::UNIX_EPOCH;
+
+    let now = crate::support::now().div_euclid(60) * 60;
+    let kickoff = now + 3_600;
+    let clock = |seconds_before| {
+        Clock::manual(UNIX_EPOCH + Duration::from_secs((kickoff - seconds_before) as u64))
+    };
+    let Fixture {
+        mut app,
+        path,
+        source,
+        home,
+    } = launch_with_guide(
+        home,
+        server,
+        false,
+        iptv_app::generated_sports_guide(now),
+        |config| {
+            config.clock = clock(900);
+            config.environment.notifications = true;
+        },
+    );
+    step(app.set_viewport(Size::new(px(390.0), px(740.0))));
+    open_rail_item(&mut app, "Sports hub");
+    step(app.press("id:sports-agenda-groups >> role:tab[NBA]"));
+    step(app.press("id:sports-agenda-events >> role:button[Northport – Summit]"));
+    wait_text(&mut app, "menu-title", OTHER_GAME);
+    step(app.press("id:menu-panel >> role:menuitem[Remind me 10 minutes before kickoff]"));
+    step(app.wait_for("id:menu-panel >> role:menuitem[Cancel reminder]"));
+    drop(app);
+
+    let mut config = nsh_engine::EngineConfig::new(Root::of::<iptv_app::App>());
+    config.clock = clock(60);
+    config.viewport = Size::new(px(390.0), px(740.0));
+    config.environment.notifications = true;
+    let mut app = Headless::start_controlled(config).unwrap();
+    let messages = crate::recorded::Recorded::<Vec<String>>::default();
+    let recorded = messages.clone();
+    app.observe(move |_, batch| {
+        for item in &batch.items {
+            if let MountItem::Command {
+                command: Command::Notification(NotificationCommand::Show { notification, .. }),
+                ..
+            } = item
+            {
+                recorded.record(|titles| titles.push(notification.title.clone()));
+            }
+        }
+    });
+    messages.wait(
+        &mut app,
+        "the advance notification reached the host",
+        WAIT,
+        |titles| titles.iter().any(|title| title == OTHER_GAME),
+    );
+    step(app.fast_forward(Duration::from_secs(61)));
+    step(app.wait_for(&format!(
+        "id:app-notice >> text:{OTHER_GAME} has started on Local C"
+    )));
+    Fixture {
+        app,
+        path,
+        source,
+        home,
+    }
+}
+
+#[test]
 fn adding_a_team_to_favorites_updates_the_group_and_persists_the_exact_team() {
     use iptv_library::inspection::SportsPreference;
 

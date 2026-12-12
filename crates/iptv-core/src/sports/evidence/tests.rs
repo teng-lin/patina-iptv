@@ -248,3 +248,10 @@ fn a_fixture_kicking_off_at_25_past_confirms_its_listing_on_the_hour() {
     assert_eq!(place(35, listed), WatchStatus::Possible);
     assert_eq!(place(25, listed + 7 * 60), WatchStatus::Possible);
 }
+#[test]
+fn distant_half_hour_listing_does_not_overflow_kickoff_alignment() {
+    let far = 9_000_000_000_000_000_000;
+    assert!(!kickoff_aligned(far, -far));
+    assert!(!kickoff_aligned(-far, far));
+    assert!(kickoff_aligned(i64::MAX, i64::MAX - 1));
+}

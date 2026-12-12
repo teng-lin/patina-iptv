@@ -750,7 +750,7 @@ fn foreground_reminder_uses_current_event_and_preference_and_duplicate_taps_neve
     let enqueue = task_queue.clone();
     app.owner.bind_tasks(
         move |task| enqueue.borrow_mut().push_back(task),
-        |_| panic!("the generated alarm is already due"),
+        |_| Box::pin(std::future::ready(())),
     );
     let deliveries: Rc<RefCell<Vec<_>>> = Default::default();
     let seen = deliveries.clone();
@@ -780,16 +780,14 @@ fn foreground_reminder_uses_current_event_and_preference_and_duplicate_taps_neve
     let original_schedule = app.owner.schedule();
 
     app.owner.schedule_sports_reminders(&snapshot, now);
-    let timer = task_queue.borrow_mut().pop_front().unwrap();
-    block_on(timer);
+    run_reminder_tasks(&task_queue);
     let alarm = deliveries.borrow()[0].clone();
     assert_eq!(alarm.revision, edited.revision);
     assert_eq!(alarm.event, event.key);
     assert_eq!(alarm.kickoff, NOW + HOUR);
     app.owner.quiesce_sports_reminders();
     app.owner.schedule_sports_reminders(&snapshot, now);
-    let next_timer = task_queue.borrow_mut().pop_front().unwrap();
-    block_on(next_timer);
+    run_reminder_tasks(&task_queue);
     assert_eq!(deliveries.borrow().len(), 1);
 
     let from_tap = block_on(app.owner.resolve_sports_reminder_tap(
@@ -814,6 +812,148 @@ fn foreground_reminder_uses_current_event_and_preference_and_duplicate_taps_neve
         .is_none(),
         "a canceled preference must retire old taps"
     );
+}
+
+#[test]
+fn relaunch_rebuilds_the_kickoff_wake_after_an_advance_receipt() {
+    kickoff_after_advance(KickoffEdit::None);
+}
+
+#[test]
+fn kickoff_rechecks_the_preference_even_if_the_timer_plan_is_still_active() {
+    kickoff_after_advance(KickoffEdit::Cancel);
+}
+
+#[test]
+fn kickoff_survives_saving_an_unrelated_reminder_at_the_wake() {
+    kickoff_after_advance(KickoffEdit::UnrelatedSave);
+}
+
+#[test]
+fn kickoff_rechecks_a_rescheduled_time_before_publishing_the_old_matchup() {
+    kickoff_after_advance(KickoffEdit::MoveKickoff);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KickoffEdit {
+    None,
+    Cancel,
+    UnrelatedSave,
+    MoveKickoff,
+}
+
+fn kickoff_after_advance(edit: KickoffEdit) {
+    use iptv_core::sports::{EventKey, reminders::Delivery};
+    use iptv_runtime::{LocalTask, RuntimeEvent};
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::time::Duration;
+
+    let mut app = App::new();
+    let kickoff = NOW + HOUR;
+    let now = kickoff - 60;
+    app.publish(
+        &[(ARENA[0], kickoff, Some(NOW + 2 * HOUR), FIRST)],
+        [MatchKind::TvgId; 2],
+        NOW,
+    );
+    let snapshot = app.query(now);
+    let event = snapshot.search("lake")[0];
+    let reminder = block_on(app.owner.upsert_sports_reminder(
+        event.key.clone(),
+        600,
+        event.interval.unwrap(),
+        now,
+    ))
+    .unwrap();
+    let alarm = reminder.alarm(event, now, Delivery::Foreground).unwrap();
+    assert!(app.store.claim_sports_alarm(&alarm).unwrap());
+
+    let mut ports = Ports::new(app.directory.path().into(), |_| {
+        Ok(DatabaseKey::from_bytes(KEY))
+    });
+    ports.sports_reminder_delivery = Delivery::Foreground;
+    let owner = Rc::new(Runtime::new(ports));
+    owner.set_test_schedule(app.owner.schedule());
+    assert!(app.owner.drain_services());
+    app.owner = owner;
+    iptv_runtime::stored::note_shown(&app.owner, Some(app.source));
+    app.owner.start_services();
+
+    let tasks: Rc<RefCell<VecDeque<LocalTask>>> = Default::default();
+    let enqueue = Rc::clone(&tasks);
+    let db_path = app.directory.path().join("iptv.sqlite");
+    let owner = Rc::downgrade(&app.owner);
+    app.owner.bind_tasks(
+        move |task| enqueue.borrow_mut().push_back(task),
+        move |delay| {
+            assert!((Duration::from_secs(30)..=Duration::from_secs(60)).contains(&delay));
+            if edit == KickoffEdit::Cancel {
+                // A store change outside this plan must be noticed even
+                // though its cancellation token has not been invalidated.
+                Store::open_encrypted(&db_path, &DatabaseKey::from_bytes(KEY))
+                    .unwrap()
+                    .cancel_sports_reminder(&reminder.key)
+                    .unwrap();
+            } else if edit == KickoffEdit::MoveKickoff {
+                // The new schedule is durable, but its UI publication and
+                // replacement wake have not reached this owner yet.
+                Store::open_encrypted(&db_path, &DatabaseKey::from_bytes(KEY))
+                    .unwrap()
+                    .reconcile_sports_reminders(kickoff, |event| {
+                        (event == &reminder.event)
+                            .then(|| Interval::new(kickoff + HOUR, kickoff + 2 * HOUR).unwrap())
+                    })
+                    .unwrap();
+            } else if edit == KickoffEdit::UnrelatedSave {
+                block_on(owner.upgrade().unwrap().upsert_sports_reminder(
+                    EventKey("generated-unrelated-game".into()),
+                    600,
+                    Interval::new(kickoff + HOUR, kickoff + 2 * HOUR).unwrap(),
+                    kickoff,
+                ))
+                .unwrap();
+            }
+            Box::pin(std::future::ready(()))
+        },
+    );
+    let kickoffs = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&kickoffs);
+    app.owner.bind(move |event| match event {
+        RuntimeEvent::SportsReminderDue(_) => panic!("the advance receipt is durable"),
+        RuntimeEvent::SportsReminderKickoff(kickoff) => seen.borrow_mut().push(kickoff),
+        _ => {}
+    });
+
+    app.owner.schedule_sports_reminders(&snapshot, now);
+    run_reminder_tasks(&tasks);
+    let kickoffs = kickoffs.borrow();
+    if matches!(edit, KickoffEdit::Cancel | KickoffEdit::MoveKickoff) {
+        assert!(
+            kickoffs.is_empty(),
+            "the saved kickoff was retired before delivery"
+        );
+    } else {
+        assert_eq!(
+            kickoffs.len(),
+            1,
+            "the saved game should deliver kickoff once"
+        );
+        let notice = &kickoffs[0];
+        assert_eq!(notice.key, alarm.key);
+        assert_eq!(notice.event.participants, event.participants);
+        assert!(notice.choice.option.confirms_live(&event.key, kickoff));
+    }
+}
+
+fn run_reminder_tasks(
+    tasks: &std::cell::RefCell<std::collections::VecDeque<iptv_runtime::LocalTask>>,
+) {
+    loop {
+        let next = tasks.borrow_mut().pop_front();
+        let Some(timer) = next else { return };
+        block_on(timer);
+    }
 }
 
 #[test]
@@ -1512,7 +1652,7 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     let enqueue = tasks.clone();
     app.owner.bind_tasks(
         move |task| enqueue.borrow_mut().push_back(task),
-        |_| panic!("the generated alarm is already due"),
+        |_| Box::pin(std::future::ready(())),
     );
     let delivered: Rc<RefCell<Vec<_>>> = Default::default();
     let seen = delivered.clone();
@@ -1545,16 +1685,14 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     let mut older_publication = joined.clone();
     older_publication.events[0].interval = Interval::new(kickoff - 1, NOW + 2 * HOUR);
     app.owner.schedule_sports_reminders(&older_publication, now);
-    let timer = tasks.borrow_mut().pop_front().unwrap();
-    block_on(timer);
+    run_reminder_tasks(&tasks);
     assert!(
         delivered.borrow().is_empty(),
         "the redirect cannot authorize an obsolete kickoff"
     );
 
     app.owner.schedule_sports_reminders(&joined, now);
-    let timer = tasks.borrow_mut().pop_front().unwrap();
-    block_on(timer);
+    run_reminder_tasks(&tasks);
     let delivered = delivered.borrow();
     assert_eq!(
         delivered.len(),

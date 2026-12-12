@@ -63,6 +63,8 @@ pub enum RuntimeEvent {
     GuideChanged,
     /// A current kickoff reminder claimed by this foreground owner.
     SportsReminderDue(iptv_core::sports::reminders::Alarm),
+    /// A saved game reached kickoff with a verified live option.
+    SportsReminderKickoff(Box<crate::sports::Kickoff>),
     LibraryChanged,
     SettingsChanged,
     SyncUpdated(crate::model::SyncStatus),

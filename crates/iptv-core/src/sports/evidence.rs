@@ -109,10 +109,11 @@ const HALF_HOUR_SECONDS: i64 = 30 * 60;
 /// Guides round a broadcast's start down to the half hour; a later
 /// listing, or one more than half an hour early, is another program.
 pub fn kickoff_aligned(kickoff: i64, listing_start: i64) -> bool {
-    kickoff.abs_diff(listing_start) <= FIXTURE_AIRING_TOLERANCE_SECONDS
+    let seconds = kickoff.abs_diff(listing_start);
+    seconds <= FIXTURE_AIRING_TOLERANCE_SECONDS
         || (listing_start.rem_euclid(HALF_HOUR_SECONDS) == 0
             && listing_start <= kickoff
-            && kickoff - listing_start < HALF_HOUR_SECONDS)
+            && seconds < HALF_HOUR_SECONDS as u64)
 }
 
 /// Classifies schedule-backed evidence with a small guide-to-kickoff time allowance.
