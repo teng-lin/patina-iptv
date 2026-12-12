@@ -1,5 +1,7 @@
 //! Recognize score-bearing text from an unstructured programme guide.
 
+use super::profile::COMPATIBILITY_GRAMMAR;
+
 /// Whether free-form text carries a score. Ambiguous clock and date forms are kept.
 pub fn looks_scored(text: &str) -> bool {
     named_result(text)
@@ -16,7 +18,7 @@ pub fn looks_scored(text: &str) -> bool {
                 }
                 let (prefix, left) = start.split_at(start.len() - left_len);
                 let (right, suffix) = end.split_at(right_len);
-                if separator == '-' && programme_number(prefix, left, right, suffix) {
+                if programme_number(separator, prefix, left, right, suffix) {
                     return false;
                 }
                 if start.len() != before.len() || end.len() != after.len() {
@@ -55,14 +57,18 @@ fn named_result(text: &str) -> bool {
     scores >= 2
 }
 
-fn programme_number(prefix: &str, left: &str, right: &str, suffix: &str) -> bool {
+fn programme_number(separator: char, prefix: &str, left: &str, right: &str, suffix: &str) -> bool {
     let last_word = prefix.split_whitespace().next_back().unwrap_or_default();
-    (last_word.eq_ignore_ascii_case("at") && clock_like(prefix, left, right))
-        || (last_word.eq_ignore_ascii_case("darts:")
-            && suffix
-                .split_whitespace()
-                .next()
-                .is_some_and(|word| word.eq_ignore_ascii_case("classic")))
+    (separator == '-' && last_word.eq_ignore_ascii_case("at") && clock_like(prefix, left, right))
+        || suffix
+            .split(|ch: char| !ch.is_alphanumeric())
+            .find(|word| !word.is_empty())
+            .is_some_and(|word| {
+                COMPATIBILITY_GRAMMAR
+                    .replay_words
+                    .iter()
+                    .any(|replay| word.eq_ignore_ascii_case(replay))
+            })
 }
 
 fn clock_like(prefix: &str, left: &str, right: &str) -> bool {

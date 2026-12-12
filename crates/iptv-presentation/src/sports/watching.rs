@@ -89,6 +89,30 @@ mod tests {
     }
 
     #[test]
+    fn keeps_numbered_programmes_with_an_archive_word_after_the_pair() {
+        for title in [
+            "Generated Curling: 6-4 Classic",
+            "Generated Curling 6–4 Classics",
+            "Generated Curling 6 — 4 RERUN",
+            "Generated Curling 6:4 · (Replay)",
+        ] {
+            assert!(!looks_scored(title), "{title}");
+        }
+    }
+
+    #[test]
+    fn masks_number_pairs_without_an_immediate_archive_word() {
+        for title in [
+            "Generated Football 24-17",
+            "Generated Football 24-17 Tonight",
+            "Generated Football 24-17 Tonight Replay",
+            "Classic: Alderwick 3-2 Brackenford",
+        ] {
+            assert!(looks_scored(title), "{title}");
+        }
+    }
+
+    #[test]
     fn masks_full_time_results_with_clubs_between_the_scores() {
         for title in [
             "FT: Alderwick 2 Brackenford 1",
