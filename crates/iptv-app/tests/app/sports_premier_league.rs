@@ -44,8 +44,11 @@ fn launch_matchday(
     scenario: PremierLeagueScenario,
     follow: &str,
 ) -> (Fixture, i64, Server) {
-    let day = 86_400;
-    let now = crate::support::now().div_euclid(day) * day + 15 * 3600 + 50 * 60;
+    const DAY: i64 = 86_400;
+    // Guide import records real time, so its evidence must precede the app clock.
+    let earliest = crate::support::now() + 300;
+    let slot = earliest.div_euclid(DAY) * DAY + 15 * 3_600 + 50 * 60;
+    let now = slot + if slot < earliest { DAY } else { 0 };
     let server = streams();
     let (playlist, guide) = generated_premier_league_lineup(scenario, now, |channel| {
         server.url(&format!("/a.m3u8?channel={channel}"))
