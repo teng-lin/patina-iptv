@@ -10,7 +10,8 @@ pub mod reminders;
 
 pub use evidence::{
     Access, AiringIdentity, AiringKind, Evidence, FIXTURE_AIRING_TOLERANCE_SECONDS, StationTrust,
-    TimingTrust, classify, classify_fixture_airing, kickoff_aligned,
+    TimingTrust, classify, classify_fixture_airing, classify_fixture_airing_with_timing,
+    kickoff_aligned,
 };
 
 /// Patina's identity for one fixture, stable across verified corrections.
@@ -30,6 +31,67 @@ pub struct LeagueKey(pub String);
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub struct TeamKey(pub String);
+
+impl TeamKey {
+    /// Build the stable fallback identity for a fixture provider's team.
+    pub fn fixture(provider: &str, sport: &str, league: &str, id: &str) -> Self {
+        let league = leagues::FixtureTeamNamespace::for_scope(provider, sport, league)
+            .map_or(league, |namespace| namespace.canonical);
+        Self(format!("fixture:{provider}:{sport}:{league}:{id}"))
+    }
+
+    /// Use the current provider namespace for a saved college football team.
+    pub fn into_canonical(self) -> Self {
+        if let Some([provider, sport, league, id]) = self.fixture_scope()
+            && let Some(namespace) =
+                leagues::FixtureTeamNamespace::for_scope(provider, sport, league)
+            && league == namespace.legacy
+        {
+            return Self::fixture(provider, sport, namespace.canonical, id);
+        }
+        self
+    }
+
+    /// Previous persisted team key used for college football ranks and event hashes.
+    pub fn legacy_college_football(&self) -> Option<String> {
+        let namespace = leagues::COLLEGE_FOOTBALL_TEAM_NAMESPACE;
+        let id = self.fixture_id(namespace.provider, namespace.sport, namespace.legacy)?;
+        Some(format!(
+            "fixture:{}:{}:{}:{id}",
+            namespace.provider, namespace.sport, namespace.legacy
+        ))
+    }
+
+    /// Canonical league segment, including for legacy slash-separated local keys.
+    pub fn league(&self) -> Option<&str> {
+        if self.0.starts_with("fixture:") {
+            self.fixture_scope()
+                .map(|[provider, sport, league, _]| Self::fixture_league(provider, sport, league))
+        } else {
+            let (league, id) = self.0.split_once([':', '/'])?;
+            (!league.is_empty() && !id.is_empty()).then_some(league)
+        }
+    }
+
+    /// Provider ID only when all scope segments agree.
+    pub fn fixture_id(&self, provider: &str, sport: &str, league: &str) -> Option<&str> {
+        let [key_provider, key_sport, key_league, id] = self.fixture_scope()?;
+        let key_league = Self::fixture_league(key_provider, key_sport, key_league);
+        let league = Self::fixture_league(provider, sport, league);
+        ((key_provider, key_sport, key_league) == (provider, sport, league)).then_some(id)
+    }
+
+    fn fixture_league<'a>(provider: &str, sport: &str, league: &'a str) -> &'a str {
+        leagues::FixtureTeamNamespace::for_scope(provider, sport, league)
+            .map_or(league, |namespace| namespace.legacy)
+    }
+
+    fn fixture_scope(&self) -> Option<[&str; 4]> {
+        let mut parts = self.0.strip_prefix("fixture:")?.split(':');
+        let scope = [parts.next()?, parts.next()?, parts.next()?, parts.next()?];
+        (scope.iter().all(|part| !part.is_empty()) && parts.next().is_none()).then_some(scope)
+    }
+}
 
 /// Profile-wide visibility and ordering of the Sports browser's leagues and team rows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -54,6 +116,9 @@ pub struct Team {
     pub name: String,
     /// Text mark used when approved artwork is unavailable.
     pub initials: String,
+    /// Short display name supplied by the roster or fixture provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_name: Option<String>,
 }
 
 /// A valid, non-empty half-open interval of Unix seconds.
@@ -144,6 +209,105 @@ pub struct Event {
     pub status: EventStatus,
     /// Complete score pair in participant order. Zero is a known score.
     pub scores: Option<[u16; 2]>,
+}
+
+impl Event {
+    /// Views the published participant order and any available venue metadata.
+    pub fn matchup<'a>(&'a self, roles: &'a [VenueRole]) -> Matchup<'a> {
+        Matchup { event: self, roles }
+    }
+}
+
+/// A team's venue assignment, independent of its listing position.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum VenueRole {
+    /// The home team.
+    Home,
+    /// The away team.
+    Away,
+    /// The source identifies a neutral venue.
+    Neutral,
+    /// The source has no reliable venue assignment.
+    #[default]
+    Unspecified,
+}
+
+/// A participant and its result in the matchup's display order.
+#[derive(Clone, Copy)]
+pub struct MatchupSide<'a> {
+    /// The participant's identity and display labels.
+    pub team: &'a Team,
+    /// The observed venue role.
+    pub role: VenueRole,
+    /// The participant's score from a complete result, if supplied.
+    pub score: Option<u16>,
+}
+
+/// An ordered matchup over the compatible event and source role fields.
+/// All positional metadata belongs to the team in the same slot.
+#[derive(Clone, Copy)]
+pub struct Matchup<'a> {
+    event: &'a Event,
+    roles: &'a [VenueRole],
+}
+
+impl<'a> Matchup<'a> {
+    /// The teams in display order, also used for team marks and artwork.
+    pub fn teams(self) -> &'a [Team] {
+        &self.event.participants
+    }
+
+    /// The complete score in display order, including zero and equal pairs.
+    pub fn scores(self) -> Option<[u16; 2]> {
+        self.event.scores
+    }
+
+    /// The two team identities, venue roles and scores for a team match.
+    pub fn pair(self) -> Option<[MatchupSide<'a>; 2]> {
+        let [first, second] = self.teams() else {
+            return None;
+        };
+        let roles = self.roles.try_into().unwrap_or([VenueRole::Unspecified; 2]);
+        Some([0, 1].map(|index| MatchupSide {
+            team: [first, second][index],
+            role: roles[index],
+            score: self.scores().map(|scores| scores[index]),
+        }))
+    }
+
+    /// Whether the source establishes both venue roles in the displayed pair.
+    pub fn venue_order(self) -> Option<profile::MatchupOrder> {
+        venue_order(self.pair()?.map(|side| side.role))
+    }
+
+    /// Both sides in league display order, retaining published order when roles are unknown.
+    pub fn display_pair(self) -> Option<[MatchupSide<'a>; 2]> {
+        let mut pair = self.pair()?;
+        let preferred = leagues::matchup_for(&self.event.league.0).display_order;
+        if venue_order(pair.map(|side| side.role)).is_some_and(|order| order != preferred) {
+            pair.swap(0, 1);
+        }
+        Some(pair)
+    }
+
+    /// Whether a provider pair needs to switch slots for the league's display order.
+    /// The canonical keys break ties when the source supplies no usable venue order.
+    pub fn reverse_for_display(
+        preferred: profile::MatchupOrder,
+        teams: [&TeamKey; 2],
+        roles: [VenueRole; 2],
+    ) -> bool {
+        venue_order(roles).map_or(teams[0] > teams[1], |order| order != preferred)
+    }
+}
+
+fn venue_order(roles: [VenueRole; 2]) -> Option<profile::MatchupOrder> {
+    use profile::MatchupOrder;
+    match roles {
+        [VenueRole::Home, VenueRole::Away] => Some(MatchupOrder::HomeFirst),
+        [VenueRole::Away, VenueRole::Home] => Some(MatchupOrder::AwayFirst),
+        _ => None,
+    }
 }
 
 /// Provider-local event identity, including sport and league namespaces.

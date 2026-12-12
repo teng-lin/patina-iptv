@@ -1,6 +1,6 @@
 # Sports matching corpus
 
-Run the three runtime corpus scores and the XMLTV category check from the repo root.
+Run the runtime corpus scores, the XMLTV category check and the projection/recheck/backtest timing test from the repo root.
 
 ```sh
 cargo test --locked -p iptv-runtime --lib matching_corpus_tests:: -- --nocapture
@@ -47,8 +47,36 @@ does not establish that the source carried zero games. A `partial` Watch
 input means the all-source Sports projection could omit options, for example
 when a playlist exhausts its global read budget. Explanations and unresolved
 listings are relative to the observed schedule sample. An in-window game can
-be explained by a matching listing that starts up to 15 minutes before the
-window. Unresolved listings are counted by their in-window starts.
+be explained by a matching listing that starts up to 29 minutes and 59 seconds
+before the window when it starts on the half-hour boundary for that kickoff.
+Unresolved listings are counted by their in-window starts.
+
+## Matchup profiles
+
+The league catalog selects the built-in guide grammar and kickoff timing.
+Every shipped league uses the compatibility grammar. Under compatibility timing,
+a listing can start within 15 minutes of kickoff in either direction, or up to 29
+minutes and 59 seconds early on the preceding half-hour boundary. Premier League
+keeps the 15-minute late tolerance and can verify a first-run listing up to an
+hour early when both clubs identify one fixture and the published interval
+contains kickoff. For listings more than 15 minutes early, Premier League
+requires that interval even on the half-hour boundary.
+Tests cover projection, recheck and backtest against the same generated fixtures.
+Backtest uses the profile's bounds to check whether the schedule and listing
+windows cover each case.
+
+The compatibility grammar retains away-first local participant order, the
+existing league prefixes, name decorations, and replay, studio and time-shift
+exclusions. An `at` separator can express venue order. Neutral delimiters such
+as `vs` and `v` leave the venue unspecified. A synthetic opt-in profile narrows
+a reversed matchup only when an explicit competition, corroborating ordered
+subtitle and known fixture roles agree. Conflicting venue order under that
+profile can rule out the sole candidate. The shipped grammar leaves this
+narrowing disabled, including for the recorded reversed-fixture cases. A
+fixture source needs verified venue semantics before using the opt-in,
+including a way to identify neutral sites with designated home and away teams.
+Premier League declares a home-first display preference for a future display
+consumer and still uses the shared guide grammar.
 
 To run the report against generated inputs:
 
@@ -64,13 +92,13 @@ python3 tools/make-sports-collision-corpus.py
 python3 tools/make-sports-collision-corpus.py --check
 ```
 
-The generator uses the team tables referenced by [the Patina league catalog](../crates/iptv-core/src/sports/leagues.rs). It selects cross-league pairs with equal or similar full names, shared places, shared mascots, or matching aliases or initials. Similar full names have a folded character similarity ratio of at least 0.82 using Python's `SequenceMatcher`. Each pair gets fictional display names and two directions. The listing substitutes the other league's team for one side of the sole fresh fixture. The shared name or code remains visible in the title. Exact full-name collisions carry an explicit league hint to distinguish otherwise identical titles.
+The generator keeps the frozen cross-league rows and adds within-FBS cases. It uses the team tables referenced by [the Patina league catalog](../crates/iptv-core/src/sports/leagues.rs). It selects cross-league pairs with equal or similar full names, shared places, shared mascots, or matching aliases or initials. Similar full names have a folded character similarity ratio of at least 0.82 using Python's `SequenceMatcher`. Each pair gets fictional display names and two directions. The listing substitutes the other league's team for one side of the sole fresh fixture. The shared name or code remains visible in the title. Exact full-name collisions carry an explicit league hint to distinguish otherwise identical titles.
 
 The generated cases exercise full-name collisions. The grammar file also covers the effect of supplementing full names with provider-supplied location and mascot aliases. Both use fictional teams, channels, and guide and schedule records.
 
 ## Add a title grammar case
 
-Use `confirmed` for an exact live watch option and `abstain` when the evidence should yield no Confirmed options. The `away` and `home` columns accept `full name|short name|location|mascot|abbreviation`. For a named non-team competition, put the schedule label in `away` and leave `home` empty. For an individual tennis draw, use both columns for the scheduled players. Listings start at 2030-03-17 17:47 UTC plus the row's offset in minutes.
+Use `confirmed` for an exact live watch option and `abstain` when the evidence should yield no Confirmed options. The `away` and `home` columns accept `full name|short name|location|mascot|abbreviation`. Append a sixth field with a synthetic ESPN team ID to exercise provider-scoped identities. For a named non-team competition, put the schedule label in `away` and leave `home` empty. For an individual tennis draw, use both columns for the scheduled players. Listings start at 2030-03-17 17:47 UTC plus the row's offset in minutes.
 
 Use `ordinary` for one fresh fixture. The scenarios in the test can add overlapping candidates, such as `other-gender`, `other-league:<key>`, `reverse-fixture`, `doubleheader` or `other-session:<label>`. Keep the target based on the title and schedule. Enter `-` in `known_failure` unless the case demonstrates an engine gap:
 

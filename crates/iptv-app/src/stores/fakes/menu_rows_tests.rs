@@ -1235,7 +1235,10 @@ fn cases() -> Vec<Case> {
             ),
             open: |s| {
                 assert!(s.open_empty_group_settings());
-                s.perform(MenuItem::GroupEpgOffset);
+                s.perform(
+                    MenuItem::GroupEpgOffset,
+                    crate::stores::menu::MenuActivation::SELECT,
+                );
             },
             expected: RecordedMenu {
                 fixed_heading: Some("Guide time offset · 0:00".to_owned()),
@@ -1444,7 +1447,10 @@ fn cases() -> Vec<Case> {
             ),
             open: |s| {
                 s.open();
-                s.perform(MenuItem::GroupOptions);
+                s.perform(
+                    MenuItem::GroupOptions,
+                    crate::stores::menu::MenuActivation::SELECT,
+                );
             },
             expected: RecordedMenu {
                 fixed_heading: Some("Sports".to_owned()),
@@ -1618,7 +1624,7 @@ fn ActivationFixture() -> impl IntoElement {
         // Clear any open-time setup calls (e.g. Remember(origin)) so we capture
         // only what activating `item` itself fires.
         log.borrow_mut().clear();
-        store.perform(item);
+        store.perform(item, crate::stores::menu::MenuActivation::SELECT);
         ActivationOutcome {
             item: name,
             calls: log.borrow().clone(),
@@ -2252,7 +2258,10 @@ fn LateMenuReplyFixture() -> impl IntoElement {
     assert!(!enabled(MenuItem::Description));
     assert!(enabled(MenuItem::AssignEpg));
     assert!(enabled(MenuItem::WatchInNewWindow));
-    store.perform(MenuItem::Description);
+    store.perform(
+        MenuItem::Description,
+        crate::stores::menu::MenuActivation::SELECT,
+    );
     assert!(
         store.is_menu_open(),
         "a stale program action cannot be activated"
@@ -2276,13 +2285,25 @@ fn LateMenuReplyFixture() -> impl IntoElement {
 
     reply.set(CatalogReply::Pending);
     store.open();
-    store.perform(MenuItem::GroupOptions);
-    store.perform(MenuItem::GroupSettings);
+    store.perform(
+        MenuItem::GroupOptions,
+        crate::stores::menu::MenuActivation::SELECT,
+    );
+    store.perform(
+        MenuItem::GroupSettings,
+        crate::stores::menu::MenuActivation::SELECT,
+    );
     assert!(!enabled(MenuItem::GroupExternalPlayer));
     publish(CatalogReply::Reordered);
     assert!(enabled(MenuItem::GroupExternalPlayer));
-    store.perform(MenuItem::GroupEpgOffset);
-    store.perform(MenuItem::IncreaseEpgOffset);
+    store.perform(
+        MenuItem::GroupEpgOffset,
+        crate::stores::menu::MenuActivation::SELECT,
+    );
+    store.perform(
+        MenuItem::IncreaseEpgOffset,
+        crate::stores::menu::MenuActivation::SELECT,
+    );
     let edited = store.panel_view().fixed_heading.unwrap();
     assert!(edited.contains("+0:15"), "{edited}");
     publish(CatalogReply::Pending);
@@ -2314,7 +2335,10 @@ fn LateMenuReplyFixture() -> impl IntoElement {
     publish(CatalogReply::Reordered);
     assert_eq!(focus(), Some(MenuItem::StopExternalPlayer));
     reply.set(CatalogReply::GroupRemoved);
-    store.perform(MenuItem::StopExternalPlayer);
+    store.perform(
+        MenuItem::StopExternalPlayer,
+        crate::stores::menu::MenuActivation::SELECT,
+    );
     assert!(
         !store.is_menu_open(),
         "activation rechecks that the group still exists"

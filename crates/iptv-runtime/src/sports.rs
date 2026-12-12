@@ -21,34 +21,32 @@ use crate::inspection::{
 use crate::{Error, Runtime};
 use fixture_links::broadcasters;
 use iptv_core::guide::{Schedule, unix_of};
+use iptv_core::sports::leagues::{HubScope, league, matchup_for};
+use iptv_core::sports::profile::KickoffTiming;
 use iptv_core::sports::{
-    Event, EventKey, Interval, LeagueKey, TeamKey, WatchOption, WatchStatus, identity::EventLinks,
+    Event, EventKey, Interval, LeagueKey, TeamKey, VenueRole, WatchOption, WatchStatus,
+    identity::EventLinks,
 };
 use iptv_library::SourceId;
 use iptv_search::ChannelId;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub use directory::listed_teams;
-pub use reminders::Kickoff;
+pub use directory::{listed_teams, roster_team_key};
+pub use reminders::{Kickoff, ReminderNotice, ReminderTime};
 
 /// Whether the league participates in the current Sports Hub rollout.
 pub fn league_enabled(key: &str) -> bool {
-    matches!(key, "nba" | "nfl" | "ncaaf" | "premier-league")
+    league(key).is_some_and(|entry| entry.hub != HubScope::Disabled)
 }
 
 /// Whether a saved team can participate in the current Sports Hub rollout.
 pub fn team_enabled(key: &TeamKey) -> bool {
-    let league = if let Some(provider_key) = key.0.strip_prefix("fixture:") {
-        // Provider-scoped team keys are fixture:provider:sport:league:team.
-        provider_key.split(':').nth(2)
-    } else {
-        key.0.split_once([':', '/']).map(|(league, _)| league)
-    };
     // Saved keys without a known league stay available for profile management.
-    league
+    key.league()
         .is_none_or(|key| iptv_core::sports::leagues::league(key).is_none() || league_enabled(key))
 }
 
@@ -100,7 +98,7 @@ impl From<Vec<SportsPreference>> for SportsFollows {
                     }
                 }
                 SportsPreference::Team(key) => {
-                    let team = TeamKey(key);
+                    let team = TeamKey(key).into_canonical();
                     if team_enabled(&team) {
                         follows.teams.insert(team);
                     }
@@ -144,31 +142,123 @@ pub struct SportsSnapshot {
     pub links: EventLinks,
     /// Profile follows at the time of this snapshot.
     pub follows: SportsFollows,
+    plays: std::collections::BTreeMap<ChannelRef, u32>,
+    sports_listings: Vec<SportsGuideListing>,
     search: HashMap<iptv_core::sports::EventKey, Vec<String>>,
     window: Option<Interval>,
     guide_read_error: Option<InspectionError>,
     fixture_events: BTreeSet<EventKey>,
-    complete_fixture_leagues: BTreeSet<LeagueKey>,
+    suppressed_fixtures: Vec<Event>,
+    reminder_fixtures: BTreeMap<EventKey, (Interval, iptv_core::sports::EventStatus)>,
+    complete_fixture_windows: BTreeMap<LeagueKey, Interval>,
     fixture_event_labels: HashMap<EventKey, String>,
+    venue_roles: HashMap<EventKey, [VenueRole; 2]>,
     fixture_approvals: Vec<iptv_library::inspection::SportsFixtureApproval>,
+    reminder_projections: Vec<(EventKey, EventKey)>,
     team_logos: HashMap<TeamKey, Vec<fixtures::TeamLogo>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SportsGuideListing {
+    channel: iptv_core::live::Identity,
+    name: String,
+    airing: Interval,
+    revision: String,
+    sports: [Option<&'static str>; 2],
+}
+
+impl SportsGuideListing {
+    fn from_airing(airing: &iptv_library::inspection::SportsAiring) -> Option<Self> {
+        let sports = directory::listing_sports(&airing.title, &airing.category);
+        if sports == [None, None] && !directory::is_sports_listing(&airing.title, &airing.category)
+        {
+            return None;
+        }
+        Some(Self {
+            channel: iptv_core::live::Identity {
+                source: airing.channel.source.0,
+                incarnation: airing.source_incarnation.clone(),
+                channel: airing.channel.content.to_string(),
+            },
+            name: airing.channel_name.clone(),
+            airing: Interval::new(airing.from, airing.to)?,
+            revision: airing.revision.clone(),
+            sports,
+        })
+    }
+}
+
+/// A sports listing and whether the guide names the game's sport.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SportsGuideOption {
+    /// The unverified listing offered through the ordinary guide.
+    pub option: WatchOption,
+    /// Whether its title or category identifies the game's sport.
+    pub same_sport: bool,
+}
+
 impl SportsSnapshot {
+    /// Plays from the same saved history used by Recently watched.
+    pub fn channel_plays(&self, channel: &iptv_core::live::Identity) -> u32 {
+        self.plays
+            .get(&ChannelRef {
+                source: SourceId(channel.source),
+                content: iptv_providers::ContentId::from_stored(&channel.channel),
+            })
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Sports listings in the requested interval of the accepted guide read.
+    pub fn sports_guide_options(&self, event: &Event, window: Interval) -> Vec<SportsGuideOption> {
+        let sport = league(&event.league.0)
+            .and_then(|league| league.espn.map(|espn| espn.sport))
+            .or_else(|| (event.league.0 == "soccer").then_some("soccer"));
+        self.sports_listings
+            .iter()
+            .filter(|listing| listing.airing.overlaps(window))
+            .map(|listing| SportsGuideOption {
+                option: WatchOption {
+                    revision: listing.revision.clone(),
+                    event: event.key.clone(),
+                    channel: listing.channel.clone(),
+                    name: listing.name.clone(),
+                    airing: listing.airing,
+                    status: WatchStatus::Possible,
+                },
+                same_sport: sport.is_some() && listing.sports.contains(&sport),
+            })
+            .collect()
+    }
+
     /// Canonical event keys with an observed fixture record in the accepted window.
     pub fn fixture_event_keys(&self) -> &BTreeSet<EventKey> {
         &self.fixture_events
     }
 
-    /// Leagues with complete, current fixture coverage for their exact queried windows.
-    pub fn complete_fixture_leagues(&self) -> &BTreeSet<LeagueKey> {
-        &self.complete_fixture_leagues
+    /// Fixture observations hidden by a schedule conflict. Their participants
+    /// still have a scheduled game for purposes of absence certification.
+    pub fn suppressed_fixtures(&self) -> &[Event] {
+        &self.suppressed_fixtures
+    }
+
+    /// Exact intervals with complete, current fixture coverage, by league.
+    pub fn complete_fixture_windows(&self) -> &BTreeMap<LeagueKey, Interval> {
+        &self.complete_fixture_windows
     }
 
     /// A provider's bounded display title for a non-team event.
     pub fn fixture_event_label(&self, event: &EventKey) -> Option<&str> {
-        let key = self.links.canonical(event).unwrap_or(event);
+        let key = self.links.projected(event).unwrap_or(event);
         self.fixture_event_labels.get(key).map(String::as_str)
+    }
+
+    /// Venue roles aligned with the event's displayed teams, when recorded.
+    pub fn venue_roles(&self, event: &EventKey) -> &[VenueRole] {
+        let key = self.links.canonical(event).unwrap_or(event);
+        self.venue_roles
+            .get(key)
+            .map_or(&[], |roles| roles.as_slice())
     }
 
     /// Whether the local guide read failed while independent fixtures remained available.
@@ -230,12 +320,14 @@ struct FixtureProof {
     teams: [TeamKey; 2],
     names: retrieval::NameEvidence,
     direct: bool,
+    guide_event: Option<EventKey>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LocalProof {
     dismissal: SportsDismissal,
     prior_dismissal: Option<SportsDismissal>,
+    prior_matchup: Option<EventKey>,
     title: String,
     sub_title: Option<String>,
     category: String,
@@ -247,6 +339,7 @@ struct LocalProof {
     fixture: Option<FixtureProof>,
     fresh_until: Option<i64>,
     initially_confirmed: bool,
+    overlap_trimmed: bool,
 }
 
 impl LocalProof {
@@ -280,6 +373,13 @@ impl SportsOption {
     /// data proposed it.
     pub fn listing_title(&self) -> Option<&str> {
         self.proof.as_ref().map(|proof| proof.title.as_str())
+    }
+
+    /// Whether the guide cut this listing short where the next listing starts.
+    pub fn listing_overlaps(&self) -> bool {
+        self.proof
+            .as_ref()
+            .is_some_and(|proof| proof.overlap_trimmed)
     }
 
     /// Scheduled fixture kickoff, or the locally identified game's start.
@@ -348,6 +448,11 @@ impl SportsAdmission {
     }
 }
 
+// Fixture evidence and reporting use the same league policy.
+fn league_timing(key: &str) -> KickoffTiming {
+    matchup_for(key).timing
+}
+
 fn observe_fixtures(cache: &fixtures::Cache, window: Interval, now: i64) -> fixtures::Observations {
     let mut fresh = BTreeSet::new();
     let mut retained_artwork = BTreeSet::new();
@@ -384,8 +489,11 @@ fn fixture_current(proof: &LocalProof, retrieval: &retrieval::Retrieval<'_>) -> 
             record.event.league == proof.event.league
                 && fixture_links::automatic::same_pair(&proof.event, record)
                 && record.event.interval.is_some_and(|kickoff| {
-                    fixture_links::automatic::kickoff_matches(kickoff.start(), proof.airing.start())
-                        && kickoff.overlaps(proof.airing)
+                    retrieval.timing(&record.event.league.0).aligns_airing(
+                        kickoff.start(),
+                        proof.airing.start(),
+                        Some(proof.airing),
+                    ) && kickoff.overlaps(proof.airing)
                 })
         }
         (Some(fixture), retrieval::Match::Unique(record, names)) => {
@@ -393,12 +501,11 @@ fn fixture_current(proof: &LocalProof, retrieval: &retrieval::Retrieval<'_>) -> 
                 && record.identity == fixture.identity
                 && record.event.key == fixture.event
                 && record.event.interval == Some(fixture.kickoff)
-                && record
-                    .event
-                    .participants
-                    .iter()
-                    .map(|team| &team.key)
-                    .eq(fixture.teams.iter())
+                && record.matchup().pair().is_some_and(|[first, second]| {
+                    let saved = fixture.teams.each_ref();
+                    let current = [&first.team.key, &second.team.key];
+                    current == saved || [current[1], current[0]] == saved
+                })
         }
         _ => false,
     }
@@ -408,17 +515,31 @@ fn recheck_fixture(cache: &fixtures::Cache, proof: &LocalProof, now: i64) -> boo
     let mut nearby = Vec::new();
     for window in cache.windows(proof.window) {
         cache.visit_fresh(&window, now, |record| {
-            if record.event.interval.is_some_and(|interval| {
-                interval.start().abs_diff(proof.airing.start()) <= 90 * 60
-                    || proof.fixture.is_none()
-                        && record.event.league == proof.event.league
-                        && fixture_links::automatic::same_pair(&proof.event, record)
-            }) {
+            if fixture_recheck_candidate(record, proof) {
                 nearby.push(record.clone());
             }
         });
     }
     fixture_current(proof, &retrieval::Retrieval::new(&nearby))
+}
+
+fn fixture_recheck_candidate(record: &fixtures::FixtureRecord, proof: &LocalProof) -> bool {
+    record.event.interval.is_some_and(|interval| {
+        // Descriptions can name several matches across the available slate.
+        // Keep those competitors on refresh even when kickoff is too far to tune.
+        record.event.league == proof.event.league
+            && (proof
+                .fixture
+                .as_ref()
+                .is_some_and(|fixture| fixture.names == retrieval::NameEvidence::ScopedDescription)
+                || proof.fixture.is_none()
+                    && fixture_links::automatic::same_pair(&proof.event, record))
+            || retrieval::near_start(
+                league_timing(&record.event.league.0),
+                interval.start(),
+                proof.airing.start(),
+            )
+    })
 }
 
 fn source_query() -> Query {
@@ -493,28 +614,82 @@ impl Runtime {
             authorization,
             move |store| {
                 let retrieval = retrieval::Retrieval::new(initial.fresh_records());
-                let evidence = match crate::inspection::sports_guide_evidence(
-                    store,
+                // Many guide rows repeat a title and category across time slots.
+                let last_listing = RefCell::new(None::<(String, String, bool)>);
+                let (evidence, supplemental) = match store.sports_evidence_and_listings(
                     &source_query(),
-                    window,
+                    iptv_library::inspection::TimeWindow {
+                        from: window.start(),
+                        to: window.end(),
+                    },
                     now,
-                    |title, subtitle, category, start| {
-                        retrieval.needs_description(title, subtitle, category, start)
-                    },
-                    |title, subtitle, category, description, start| {
-                        retrieval.retains_listing(title, subtitle, category, description, start)
-                    },
+                    None,
+                    (
+                        |listing| retrieval.wants_description(listing),
+                        |title, subtitle, category, description, start| {
+                            retrieval.retains_listing(title, subtitle, category, description, start)
+                        },
+                        |title, category| {
+                            let mut last = last_listing.borrow_mut();
+                            if let Some((prior_title, prior_category, known_sport)) = last.as_ref()
+                                && title == prior_title
+                                && category == prior_category
+                            {
+                                return *known_sport;
+                            }
+                            let known_sport =
+                                directory::listing_sports(title, category) != [None, None];
+                            *last = Some((title.to_owned(), category.to_owned(), known_sport));
+                            known_sport
+                        },
+                    ),
                 )? {
-                    Ok(evidence) => evidence,
+                    Ok(read) => read,
                     Err(error) => return Ok(Err(error)),
                 };
+                let sports_listings = evidence
+                    .airings
+                    .iter()
+                    .chain(&supplemental)
+                    .filter_map(SportsGuideListing::from_airing)
+                    .collect::<Vec<_>>();
                 let (mut snapshot, hints) =
                     project_guide(evidence, window, now, &retrieval, broadcasts, |dismissal| {
                         store.sports_dismissed(dismissal)
                     })?;
+                snapshot.sports_listings = sports_listings;
+                let matching_channels = snapshot
+                    .options
+                    .iter()
+                    .chain(
+                        hints
+                            .iter()
+                            .flat_map(|group| &group.options)
+                            .map(|option| &option.choice),
+                    )
+                    .map(|choice| &choice.option.channel);
+                for channel in matching_channels.chain(
+                    snapshot
+                        .sports_listings
+                        .iter()
+                        .map(|listing| &listing.channel),
+                ) {
+                    let key = ChannelRef {
+                        source: SourceId(channel.source),
+                        content: iptv_providers::ContentId::from_stored(&channel.channel),
+                    };
+                    if let std::collections::btree_map::Entry::Vacant(entry) =
+                        snapshot.plays.entry(key)
+                    {
+                        let key = entry.key();
+                        let count = store.live_play_count(key.source, &key.content)?;
+                        entry.insert(count);
+                    }
+                }
                 if include_fixtures {
                     snapshot.fixture_approvals = store.sports_fixture_approvals()?;
                 }
+                snapshot.reminder_projections = store.sports_reminder_projections()?;
                 Ok(Ok((snapshot, hints)))
             },
             |(snapshot, hints)| {
@@ -534,6 +709,10 @@ impl Runtime {
                         ),
                     })
                     .collect();
+                channels.extend(snapshot.sports_listings.iter().map(|listing| ChannelRef {
+                    source: SourceId(listing.channel.source),
+                    content: iptv_providers::ContentId::from_stored(&listing.channel.channel),
+                }));
                 channels.sort();
                 channels.dedup();
                 channels
@@ -756,21 +935,36 @@ impl Runtime {
         self.sports_schedule_row(&*self.schedule(), choice).ok()
     }
 
+    /// Whether the published Sports evidence verifies the listing displayed on this row now.
+    pub fn sports_has_verified_live_listing(
+        &self,
+        snapshot: &SportsSnapshot,
+        row: usize,
+        minute: i32,
+        now: i64,
+    ) -> bool {
+        let schedule = self.schedule();
+        // The guide displays the listing at the last second of each minute.
+        let displayed_at = unix_of(&*schedule, minute) + 59;
+        snapshot.options.iter().any(|choice| {
+            choice.option.confirms_live(&choice.option.event, now)
+                && choice.proof().is_ok_and(|proof| {
+                    proof.initially_confirmed
+                        && proof.airing.contains(displayed_at)
+                        && proof.fresh_until.is_some_and(|until| now < until)
+                        && self.sports_schedule_row(&*schedule, choice) == Ok(row)
+                        && Self::sports_exact_listing(&*schedule, row, proof)
+                })
+        })
+    }
+
     fn sports_schedule_row(
         &self,
         schedule: &dyn Schedule,
         choice: &SportsOption,
     ) -> InspectionResult<usize> {
-        let combined = schedule
-            .as_any()
-            .is_some_and(|value| value.is::<iptv_guide::combined::CombinedSchedule>());
-        if combined != self.catalog.combined() {
-            return Err(InspectionError::ChannelMissing);
-        }
-        let channel = &choice.option.channel;
-        let identity = ChannelId::in_source(channel.source, &channel.incarnation, &channel.channel);
         let row = self
-            .resolve_search_channel(&identity, schedule)
+            .sports_guide_channel(&choice.option, schedule)
             .ok_or(InspectionError::ChannelMissing)?;
         if schedule.channel_hidden(row)
             || schedule.channel_block(row) != iptv_core::organization::Block::None
@@ -778,6 +972,23 @@ impl Runtime {
             return Err(InspectionError::PermissionDenied);
         }
         Ok(row)
+    }
+
+    /// Resolves a guide candidate without supplying evidence of the matchup.
+    pub fn sports_guide_channel(
+        &self,
+        option: &WatchOption,
+        schedule: &dyn Schedule,
+    ) -> Option<usize> {
+        let combined = schedule
+            .as_any()
+            .is_some_and(|value| value.is::<iptv_guide::combined::CombinedSchedule>());
+        if combined != self.catalog.combined() {
+            return None;
+        }
+        let channel = &option.channel;
+        let identity = ChannelId::in_source(channel.source, &channel.incarnation, &channel.channel);
+        self.resolve_search_channel(&identity, schedule)
     }
 
     /// Checks the original exact option on the analysis lane, without switching playlists
@@ -822,7 +1033,7 @@ impl Runtime {
             let description_at = proof
                 .fixture
                 .as_ref()
-                .filter(|fixture| fixture.names == retrieval::NameEvidence::Description)
+                .filter(|fixture| fixture.names.uses_description())
                 .map(|_| window.from);
             let read = recheck_sports_airing(
                 self,
@@ -831,7 +1042,10 @@ impl Runtime {
                 window,
                 now,
                 description_at,
-                move |evidence, dismissed| local::recheck(evidence, &proof, now, dismissed),
+                move |evidence, dismissed| {
+                    let timing = league_timing(&proof.event.league.0);
+                    local::recheck(evidence, &proof, now, dismissed, timing)
+                },
             );
             (read, fences)
         });
@@ -989,5 +1203,49 @@ impl Runtime {
             iptv_guide::playback::Resolution::Play(_)
         )
         .then_some(start)
+    }
+}
+
+#[cfg(test)]
+mod rollout_tests {
+    use super::*;
+
+    #[test]
+    fn league_rollout_filters_hub_search_and_saved_follows() {
+        for (key, enabled, team_enabled) in [
+            ("nba", true, true),
+            ("nfl", true, true),
+            ("ncaaf", true, true),
+            ("premier-league", true, true),
+            ("mlb", false, false),
+            ("ncaab", false, false),
+            ("olympics", false, false),
+            ("generated-league", false, true),
+            ("NBA", false, true),
+        ] {
+            assert_eq!(league_enabled(key), enabled, "{key}");
+            let team_keys = [
+                format!("{key}:generated"),
+                format!("{key}/generated"),
+                format!("fixture:espn:generated-sport:{key}:generated"),
+            ];
+            let follows = SportsFollows::from(
+                std::iter::once(SportsPreference::League(key.into()))
+                    .chain(team_keys.iter().cloned().map(SportsPreference::Team))
+                    .collect::<Vec<_>>(),
+            );
+            assert_eq!(
+                follows.leagues.contains(&LeagueKey(key.into())),
+                enabled,
+                "{key}"
+            );
+            for team in team_keys {
+                assert_eq!(
+                    follows.teams.contains(&TeamKey(team)),
+                    team_enabled,
+                    "{key}"
+                );
+            }
+        }
     }
 }

@@ -56,7 +56,7 @@ impl Focus {
         now: i64,
     ) -> bool {
         for row in rows {
-            if !matches!(&row.key, RowKey::Team(team) if followed.contains(team)) {
+            if !row.key.team().is_some_and(|team| followed.contains(team)) {
                 continue;
             }
             let playable_times = row.events.iter().copied().filter_map(|event| {
@@ -76,7 +76,7 @@ impl Focus {
                 self.anchor = now.max(interval.start());
                 return true;
             }
-            if row.is_bye() {
+            if row.absence.is_some() {
                 self.select_row(row);
                 return true;
             }
@@ -90,7 +90,7 @@ impl Focus {
         self.reconcile_current(rows, None);
     }
 
-    /// Remaps visible focus through the owner's current verified redirects.
+    /// Remaps visible focus through the owner's current game projection.
     /// Keeps the original selection so a revoked link can restore it.
     pub fn reconcile_with_links(&mut self, rows: &[Row<'_>], links: &EventLinks) {
         self.reconcile_current(rows, Some(links));
@@ -100,7 +100,7 @@ impl Focus {
         let mut preferred_row = self.row.as_ref();
         let mut selected = self.event.as_ref();
         if let (Some(links), Some((origin_row, origin_event))) = (links, &self.original) {
-            let current = links.canonical(origin_event).unwrap_or(origin_event);
+            let current = links.projected(origin_event).unwrap_or(origin_event);
             if selected != Some(current) {
                 preferred_row = Some(origin_row);
                 selected = Some(current);
@@ -130,17 +130,17 @@ impl Focus {
             self.set(row, event);
             return;
         }
-        // A bye week's row has no game to hold focus: it holds it itself.
-        if let Some(row) = focused_row.filter(|row| row.is_bye()) {
+        // An empty team row holds focus by its own identity.
+        if let Some(row) = focused_row.filter(|row| row.absence.is_some()) {
             self.set_row(row);
             return;
         }
         self.focus_at(rows, self.anchor);
     }
 
-    /// Focuses a row with no game (a bye week's).
+    /// Focuses a row with a certified absence.
     pub fn select_row(&mut self, row: &Row<'_>) {
-        if row.is_bye() {
+        if row.absence.is_some() {
             self.set_row(row);
         }
     }
@@ -193,7 +193,7 @@ impl Focus {
                 };
                 match nearest(row, self.anchor) {
                     Some(event) => self.set(row, event),
-                    None if row.is_bye() => self.set_row(row),
+                    None if row.absence.is_some() => self.set_row(row),
                     None => return false,
                 }
             }
@@ -214,7 +214,7 @@ impl Focus {
             .min_by_key(|(_, event)| distance(event, anchor));
         if let Some((row, event)) = nearest {
             self.set(row, event);
-        } else if let Some(row) = rows.iter().find(|row| row.is_bye()) {
+        } else if let Some(row) = rows.iter().find(|row| row.absence.is_some()) {
             self.set_row(row);
         } else {
             self.row = None;
@@ -282,6 +282,7 @@ mod tests {
                 key: TeamKey("generated-team".into()),
                 name: "Generated Team".into(),
                 initials: "GT".into(),
+                short_name: None,
             }],
             interval,
             status: EventStatus::Scheduled,
@@ -301,6 +302,7 @@ mod tests {
             key: opponent.clone(),
             name: "Synthetic Opponent".into(),
             initials: "SO".into(),
+            short_name: None,
         });
         let mut focus = Focus::new(GroupKey::Today, 140);
         assert!(focus.step(&rows(&events), Move::Down));
@@ -321,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn focus_follows_verified_identity_and_returns_to_the_unlinked_original() {
+    fn focus_follows_game_aliases_and_returns_to_the_unlinked_original() {
         let mut original = fixture("later-observation", Interval::new(150, 220));
         original.participants[0].key = TeamKey("observed-team".into());
         let canonical = fixture("earlier-observation", Interval::new(100, 160));
@@ -355,27 +357,32 @@ mod tests {
             }],
         );
         let unlinked = EventLinks::from_verified(&records, &[]);
-        let original_row = RowKey::Team(original.participants[0].key.clone());
-        let mut focus = Focus::new(GroupKey::Today, 150);
-        focus.reconcile_with_links(&rows(std::slice::from_ref(&original)), &unlinked);
-        assert_eq!(focus.event.as_ref(), Some(&original.key));
+        let projected = unlinked
+            .clone()
+            .with_projection([(original.key.clone(), canonical.key.clone())].into());
+        for links in [linked, projected] {
+            let original_row = RowKey::Team(original.participants[0].key.clone());
+            let mut focus = Focus::new(GroupKey::Today, 150);
+            focus.reconcile_with_links(&rows(std::slice::from_ref(&original)), &unlinked);
+            assert_eq!(focus.event.as_ref(), Some(&original.key));
 
-        let published = [canonical.clone(), other.clone()];
-        focus.reconcile_with_links(&rows(&published), &linked);
-        assert_eq!(focus.event.as_ref(), Some(&canonical.key));
-        assert_eq!(focus.anchor, 100);
-        focus.reconcile(&rows(&published));
+            let published = [canonical.clone(), other.clone()];
+            focus.reconcile_with_links(&rows(&published), &links);
+            assert_eq!(focus.event.as_ref(), Some(&canonical.key));
+            assert_eq!(focus.anchor, 100);
+            focus.reconcile(&rows(&published));
 
-        let split = [canonical.clone(), original.clone(), other.clone()];
-        focus.reconcile_with_links(&rows(&split), &unlinked);
-        assert_eq!(focus.event.as_ref(), Some(&original.key));
-        assert_eq!(focus.row, Some(original_row));
-        assert_eq!(focus.anchor, 150);
+            let split = [canonical.clone(), original.clone(), other.clone()];
+            focus.reconcile_with_links(&rows(&split), &unlinked);
+            assert_eq!(focus.event.as_ref(), Some(&original.key));
+            assert_eq!(focus.row, Some(original_row));
+            assert_eq!(focus.anchor, 150);
 
-        focus.reconcile_with_links(&rows(&published), &linked);
-        assert!(focus.step(&rows(&published), Move::Right));
-        focus.reconcile_with_links(&rows(&split), &unlinked);
-        assert_eq!(focus.event.as_ref(), Some(&other.key));
+            focus.reconcile_with_links(&rows(&published), &links);
+            assert!(focus.step(&rows(&published), Move::Right));
+            focus.reconcile_with_links(&rows(&split), &unlinked);
+            assert_eq!(focus.event.as_ref(), Some(&other.key));
+        }
     }
 
     fn team(key: &str) -> Team {
@@ -383,6 +390,7 @@ mod tests {
             key: TeamKey(key.into()),
             name: key.into(),
             initials: key[..2].to_uppercase(),
+            short_name: None,
         }
     }
 
@@ -397,8 +405,22 @@ mod tests {
         }
     }
 
-    fn order(events: &[Event], byes: &[Team], favorites: &[&str], now: i64) -> Vec<String> {
-        let mut rows = crate::sports::rows_with_byes(events, byes);
+    fn bye(key: &str) -> crate::sports::Absence {
+        crate::sports::Absence {
+            team: team(key),
+            league: LeagueKey("nfl".into()),
+            interval: Interval::new(0, 200).unwrap(),
+            reason: crate::sports::AbsenceReason::CertifiedBye,
+        }
+    }
+
+    fn order(
+        events: &[Event],
+        byes: &[crate::sports::Absence],
+        favorites: &[&str],
+        now: i64,
+    ) -> Vec<String> {
+        let mut rows = crate::sports::rows_with_absences(events, byes);
         let favorites = favorites.iter().map(|key| TeamKey((*key).into())).collect();
         crate::sports::order_rows(&mut rows, &favorites, now);
         rows.iter()
@@ -417,7 +439,7 @@ mod tests {
             game("soon", &["elm", "fir"], 200, EventStatus::Scheduled),
             game("saved", &["gum", "hazel"], 400, EventStatus::Scheduled),
         ];
-        let byes = [team("ivy"), team("juniper")];
+        let byes = [bye("ivy"), bye("juniper")];
         assert_eq!(
             order(&events, &byes, &["juniper", "hazel"], 100),
             [
@@ -442,8 +464,8 @@ mod tests {
 
     #[test]
     fn focus_starts_on_the_first_bye_when_the_group_has_no_games() {
-        let byes = [team("alder"), team("birch")];
-        let bye_rows = crate::sports::rows_with_byes(&[], &byes);
+        let byes = [bye("alder"), bye("birch")];
+        let bye_rows = crate::sports::rows_with_absences(&[], &byes);
         let mut focus = Focus::new(GroupKey::Following, 100);
 
         focus.reconcile(&bye_rows);
@@ -463,8 +485,8 @@ mod tests {
             game("first", &["alder"], 100, EventStatus::Scheduled),
             game("second", &["cedar"], 300, EventStatus::Scheduled),
         ];
-        let byes = [team("birch")];
-        let rows = crate::sports::rows_with_byes(&events, &byes);
+        let byes = [bye("birch")];
+        let rows = crate::sports::rows_with_absences(&events, &byes);
         let mut focus = Focus::new(GroupKey::Today, 100);
         focus.select(&rows[0], &events[0]);
         assert!(focus.step(&rows, Move::Down));
@@ -478,5 +500,30 @@ mod tests {
         assert!(focus.step(&rows, Move::Up));
         assert!(focus.step(&rows, Move::Up));
         assert_eq!(focus.event, Some(EventKey("first".into())));
+    }
+
+    #[test]
+    fn a_covered_roster_without_games_can_be_navigated_by_team() {
+        use crate::sports::{Absence, AbsenceReason, rows_with_absences};
+
+        let league = LeagueKey("ncaaf".into());
+        let absences: Vec<_> = (0..138)
+            .map(|index| Absence {
+                team: team(&format!("generated-{index:03}")),
+                league: league.clone(),
+                interval: Interval::new(0, 200).unwrap(),
+                reason: AbsenceReason::NoGame,
+            })
+            .collect();
+        let rows = rows_with_absences(&[], &absences);
+        let mut focus = Focus::new(GroupKey::League(league), 100);
+        focus.reconcile(&rows);
+        assert_eq!(focus.row.as_ref(), Some(&rows[0].key));
+        for row in &rows[1..] {
+            assert!(focus.step(&rows, Move::Down));
+            assert_eq!(focus.row.as_ref(), Some(&row.key));
+        }
+        assert!(focus.event.is_none());
+        assert!(!focus.step(&rows, Move::Down));
     }
 }

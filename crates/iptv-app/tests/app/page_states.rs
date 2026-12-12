@@ -144,19 +144,16 @@ fn sports_guide_details_opens_the_game_panel_on_mount() {
         "sports-guide-details",
         "id:menu-panel >> text:Northport – Lake City",
     );
-    app.wait_for(
-        "id:menu-panel >> role:menuitem[Arena 1 · Guide says “Northport at Lake City” · Verified]",
-    )
-    .unwrap();
+    app.wait_for("id:menu-panel >> role:menuitem[Arena 1 · Verified]")
+        .unwrap();
 }
 
 #[test]
 fn sports_guide_bye_keeps_the_saved_teams_row_first_with_its_next_game() {
     let Some(_home) = isolated!() else { return };
-    let mut app = open(
-        "sports-guide-bye",
-        "id:sports-bye >> text:/^Bye week · Next game .* vs Bayview on Arena 9$/",
-    );
+    let mut app = open("sports-guide-bye", "id:sports-bye >> text:Bye week");
+    app.wait_for("id:sports-bye >> text:/^Next: Bayview · /")
+        .unwrap();
     let first = app
         .screen()
         .layout_nodes()
@@ -170,8 +167,33 @@ fn sports_guide_bye_keeps_the_saved_teams_row_first_with_its_next_game() {
         "the saved team comes first"
     );
     app.press("id:sports-bye").unwrap();
-    app.wait_for("id:menu-panel >> text:Harbor City").unwrap();
-    app.wait_for("id:menu-panel >> text:/^Next game .* vs Bayview on Arena 9$/")
+    let title = "id:menu-panel >> text:Harbor City";
+    app.wait_for(title).unwrap();
+    assert_eq!(app.screen().count(title).unwrap(), 1);
+    app.wait_for("id:menu-panel >> text:Bye week").unwrap();
+    app.wait_for("id:menu-panel >> text:/^Next: Bayview · /")
+        .unwrap();
+    app.wait_for("id:menu-panel >> text:Arena 9").unwrap();
+}
+
+#[test]
+fn sports_compact_agenda_opens_an_empty_teams_next_game() {
+    let Some(_home) = isolated!() else { return };
+    let row = "id:sports-agenda-absence >> text:Bye week";
+    let mut app = open_at("sports-guide-bye", row, Idiom::Phone, 430.0, 800.0);
+    app.wait_for("id:sports-agenda-absence >> text:/^Next: Bayview · /")
+        .unwrap();
+    app.press("id:sports-agenda-absence").unwrap();
+    let title = "id:menu-panel >> text:Harbor City";
+    app.wait_for(title).unwrap();
+    assert_eq!(app.screen().count(title).unwrap(), 1);
+    app.wait_for("id:menu-panel >> text:Bye week").unwrap();
+    app.wait_for("id:menu-panel >> text:/^Next: Bayview · /")
+        .unwrap();
+    app.wait_for("id:menu-panel >> text:Arena 9").unwrap();
+    app.press("id:menu-panel >> role:menuitem[More options for Harbor City]")
+        .unwrap();
+    app.wait_for("id:menu-panel >> role:menuitem[Hide team]")
         .unwrap();
 }
 

@@ -1,9 +1,13 @@
 //! Notification permission is independent of the durable reminder preference.
 
-use iptv_core::sports::reminders::{Reminder, ReminderKey};
+use iptv_core::sports::{
+    LeagueKey,
+    reminders::{Reminder, ReminderKey},
+};
+use iptv_runtime::sports::ReminderTime;
 use nsh_core::{notifications::NotificationPermission, platform::Lifecycle, prelude::*};
 
-use crate::kit::{i18n::tr, sports_words::reminder_set_for};
+use crate::kit::{i18n::tr, reminder_words};
 
 #[derive(Clone, Copy)]
 pub(super) struct Permission {
@@ -15,7 +19,8 @@ pub(super) struct Permission {
 struct Saved {
     reminders: Signal<Vec<Reminder>>,
     key: ReminderKey,
-    time: i64,
+    league: LeagueKey,
+    time: ReminderTime,
 }
 
 impl Permission {
@@ -42,13 +47,15 @@ impl Permission {
         ui: Owner,
         reminders: Signal<Vec<Reminder>>,
         key: ReminderKey,
-        time: i64,
+        league: LeagueKey,
+        time: ReminderTime,
     ) {
         self.refresh(
             ui,
             Some(Saved {
                 reminders,
                 key,
+                league,
                 time,
             }),
         );
@@ -77,15 +84,23 @@ impl Permission {
                 if let Some(Saved {
                     reminders,
                     key,
+                    league,
                     time,
                 }) = saved
-                    && reminders.with_untracked(|reminders| reminders.iter().any(|r| r.key == key))
+                    && let Some(lead) = reminders.with_untracked(|items| {
+                        items
+                            .iter()
+                            .find(|reminder| reminder.key == key)
+                            .map(|reminder| reminder.lead_seconds)
+                    })
                 {
-                    if status == NotificationPermission::Granted {
-                        crate::kit::toast::notify(&reminder_set_for(time));
+                    let message = if status == NotificationPermission::Granted {
+                        let now = crate::kit::clock::wall_unix();
+                        reminder_words::saved(time, &league, lead, now, true)
                     } else {
-                        crate::kit::toast::notify(tr("Notifications are off"));
-                    }
+                        tr("Reminder saved").to_owned()
+                    };
+                    crate::kit::toast::notify(&message);
                 }
             });
         });

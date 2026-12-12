@@ -10,14 +10,17 @@
 //! of the viewer's lists.
 
 use iptv_presentation::play_bar::strip::{Item, Row, clear_enabled};
+use nsh_core::EllipsizeMode;
 use nsh_core::prelude::*;
 
 use super::{BAR_BOTTOM_MARGIN, PANEL_ALPHA, PANEL_PAD_Y, PANEL_PADDING, WHITE, bar_margin};
 use crate::kit::content_image::no_logo;
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::fonts::OSD_COMPACT_DETAIL;
+use crate::kit::fonts::{
+    OSD_COMPACT_DETAIL, SANS, fit_text_size, roboto_font, unscaled_text_width,
+};
 use crate::kit::i18n::{tr, trf};
-use crate::kit::scale::tv_hint_size;
+use crate::kit::scale::{font_px, tv_hint_size};
 use crate::kit::ui_kit::icons::{self, Icon};
 use crate::stores::play_bar::{PlayBarCommand, PlayBarStore};
 use crate::theme::{
@@ -56,8 +59,19 @@ pub(super) fn strip(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl Int
     });
     let entries = computed(move || store.strip_entries());
     let games = computed(move || store.strip_games());
+    let height = move || {
+        if games.with(|games| games.as_ref().is_some_and(|games| !games.games.is_empty())) {
+            tile_height() + name_height()
+        } else {
+            tile_height()
+        }
+    };
     let row = computed(move || store.strip_row());
     let focus = computed(move || row.with(|row| store.strip_index(row)));
+    let focused_channel = computed(move || {
+        let game_index = focus.get()?.checked_sub(1)?;
+        games.with(|games| games.as_ref()?.games.get(game_index).map(game_channel_name))
+    });
     let handle = element_ref();
     let offset = signal(0.0_f32);
     let width = signal(0.0_f32);
@@ -106,12 +120,38 @@ pub(super) fn strip(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl Int
                 .child(when(
                     move || games.with(Option::is_some),
                     move || {
-                        text(move || games.with(|games| summary(games.as_ref())))
-                            .test_id("recent-strip-games-summary")
+                        view()
+                            .flex_row()
+                            .gap(px(TILE_GAP))
                             .pb(px(PANEL_PAD_Y))
-                            .number_of_lines(1)
-                            .text_size(move || tv_hint_size(px(OSD_COMPACT_DETAIL)))
-                            .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA))
+                            .child(
+                                text(move || {
+                                    let available = width.get();
+                                    let channel_focused = focused_channel.with(Option::is_some);
+                                    games.with(|games| {
+                                        heading_summary(games.as_ref(), available, channel_focused)
+                                    })
+                                })
+                                .test_id("recent-strip-games-summary")
+                                .flex_shrink_0()
+                                .max_w(percentage(1.0))
+                                .text_size(move || tv_hint_size(px(OSD_COMPACT_DETAIL)))
+                                .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA)),
+                            )
+                            .child(when(
+                                move || focused_channel.with(Option::is_some),
+                                move || {
+                                    text(move || focused_channel.get().unwrap_or_default())
+                                        .test_id("recent-strip-focused-channel")
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .number_of_lines(1)
+                                        .text_overflow(EllipsizeMode::Middle)
+                                        .text_right()
+                                        .text_size(move || tv_hint_size(px(OSD_COMPACT_DETAIL)))
+                                        .text_color(rgb(WHITE))
+                                },
+                            ))
                     },
                 ))
                 .child(
@@ -126,11 +166,12 @@ pub(super) fn strip(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl Int
                                     .map(|games| SharedString::from(summary(Some(games))))
                             })
                         })
-                        .h(move || px(tile_height()))
+                        .h(move || px(height()))
                         .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
                         .on_scroll(move |e: &ScrollEvent| offset.set(e.offset.x.0))
                         .child(
                             view()
+                                .h_full()
                                 .flex_row()
                                 .gap(px(TILE_GAP))
                                 .child(when(
@@ -191,7 +232,7 @@ fn tile(
         })
         .flex_shrink_0()
         .w(px(width))
-        .h(move || px(tile_height()))
+        .h_full()
         .p(px(TILE_PADDING))
         .gap(px(NAME_GAP))
         .rounded(px(RADIUS))
@@ -218,7 +259,7 @@ fn picture() -> View {
         .justify_center()
 }
 
-fn name(text_of: impl Fn() -> String + 'static) -> impl IntoElement {
+fn name(text_of: impl Fn() -> String + 'static) -> Text {
     text(text_of)
         .w_full()
         .h(move || px(name_height()))
@@ -302,7 +343,19 @@ fn channel(
                 },
             )),
     )
-    .child(name(move || channel_name(channel())))
+    .child(
+        name(move || {
+            let title = channel_name(channel());
+            // The browser renderer only supports tail ellipsis. A logo
+            // occupies the number's usual place, so lead with the number.
+            if crate::host::REMOTE_ONLY && logo.with(Option::is_some) {
+                crate::kit::listing_labels::numbered(Some(number.get()), &title)
+            } else {
+                title
+            }
+        })
+        .text_overflow(EllipsizeMode::Middle),
+    )
 }
 
 /// The live games section's line: what it holds, and how many live games
@@ -321,6 +374,29 @@ fn summary(games: Option<&LiveGames>) -> String {
             )
         )
     }
+}
+
+/// Use the short count when the full summary crowds the strip header.
+fn heading_summary(games: Option<&LiveGames>, available: f32, channel_focused: bool) -> String {
+    let full = summary(games);
+    let elsewhere = games.map_or(0, |games| games.elsewhere);
+    if elsewhere == 0 || available <= 0.0 {
+        return full;
+    }
+    let size = tv_hint_size(px(OSD_COMPACT_DETAIL)).0 * font_scale();
+    // Leave room for the ellipsis and a character on either side.
+    let channel_room = if channel_focused {
+        TILE_GAP + 3.0 * size
+    } else {
+        0.0
+    };
+    if measure_text(&roboto_font(size), &full).0.ceil() + channel_room <= available {
+        return full;
+    }
+    trf(
+        "{count, plural, one {# more not on your channels} other {# more not on your channels}}",
+        &[("count", elsewhere.into())],
+    )
 }
 
 /// The Sports hub, first in the live games section.
@@ -366,6 +442,23 @@ fn game_tile(
     game: ReadSignal<LiveGame>,
     focused: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
+    const TITLE_SIZE: f32 = OSD_COMPACT_DETAIL + 2.0;
+    let width = signal(0.0_f32);
+    let measure = move || unscaled_text_width(TITLE_SIZE, SANS, 700);
+    let matchup = computed(move || {
+        let width = width.get();
+        let measure = measure();
+        game.with(|game| {
+            game.matchup.as_ref().map_or_else(
+                || game.title.clone(),
+                |matchup| {
+                    matchup.tile_title(|text| {
+                        width <= 0.0 || text.lines().all(|line| measure(line) <= width)
+                    })
+                },
+            )
+        })
+    });
     tile(
         store,
         kit,
@@ -380,9 +473,19 @@ fn game_tile(
         picture()
             .gap(px(2.0))
             .child(
-                text(move || game.with(|game| game.codes.clone()))
-                    .number_of_lines(1)
-                    .text_size(px(OSD_COMPACT_DETAIL + 2.0))
+                text(move || matchup.get())
+                    .test_id("recent-strip-game-matchup")
+                    .w_full()
+                    .on_layout(move |bounds: &Bounds<Points>| width.set(bounds.size.width.0))
+                    .number_of_lines(2)
+                    .text_overflow(EllipsizeMode::Clip)
+                    .text_center()
+                    .font_family(SANS)
+                    .text_size(move || {
+                        matchup.with(|text| {
+                            fit_text_size(font_px(TITLE_SIZE), text, width.get(), measure())
+                        })
+                    })
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(WHITE)),
             )
@@ -399,28 +502,25 @@ fn game_tile(
                     }),
             ),
     )
-    .child(name(move || {
-        game.with(|game| {
-            if game.sure == Sure::Unsure {
-                format!("{}?", game.channel)
-            } else {
-                game.channel.clone()
-            }
-        })
-    }))
+    .child(name(move || game.with(game_channel_name)).text_overflow(EllipsizeMode::Middle))
+}
+
+fn game_channel_name(game: &LiveGame) -> String {
+    if game.sure == Sure::Unsure {
+        format!("{}?", game.channel)
+    } else {
+        game.channel.clone()
+    }
 }
 
 /// A game tile for a screen reader: "Northport versus Lake City, Live,
 /// Local B, Playing".
 fn game_label(game: &LiveGame) -> String {
-    let matchup = match game.teams.as_slice() {
-        [home, away] => trf(
-            "{home} versus {away}",
-            &[("home", home.into()), ("away", away.into())],
-        ),
-        _ => game.title.clone(),
-    };
-    let mut facts = vec![matchup, tr("Live").to_owned(), game.channel.clone()];
+    let mut facts = vec![
+        game.spoken_title.clone(),
+        tr("Live").to_owned(),
+        game.channel.clone(),
+    ];
     match game.sure {
         Sure::Verified => {}
         Sure::Confirmed => facts.push(crate::kit::sports_words::channel_confirmed().to_owned()),

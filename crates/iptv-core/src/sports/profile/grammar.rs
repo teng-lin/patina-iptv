@@ -1,0 +1,295 @@
+//! Vocabulary for built-in guide listings, independent of source-profile v0.
+
+use super::{COMPATIBILITY_TIMING, KickoffTiming};
+
+/// Which side is listed first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchupOrder {
+    AwayFirst,
+    HomeFirst,
+}
+
+impl MatchupOrder {
+    /// Put a left/right pair in canonical away/home order.
+    pub fn away_home<T>(self, left: T, right: T) -> [T; 2] {
+        match self {
+            Self::AwayFirst => [left, right],
+            Self::HomeFirst => [right, left],
+        }
+    }
+}
+
+/// The roles, if any, asserted by a folded delimiter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MatchSeparator {
+    pub text: &'static str,
+    pub venue_order: Option<MatchupOrder>,
+}
+
+/// Name variants specific to a competition.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NameDecorations {
+    pub expand_state: bool,
+    pub state_suffixes: &'static [&'static str],
+    pub club_affixes: &'static [&'static str],
+}
+
+impl NameDecorations {
+    pub const PLAIN: Self = Self {
+        expand_state: false,
+        state_suffixes: &[],
+        club_affixes: &[],
+    };
+    pub const COLLEGE_HOCKEY: Self = Self {
+        state_suffixes: &[
+            "ma", "pa", "ny", "oh", "fl", "ca", "tx", "in", "il", "mn", "wi", "nc", "sc",
+        ],
+        ..Self::PLAIN
+    };
+    pub const COLLEGE: Self = Self {
+        expand_state: true,
+        ..Self::COLLEGE_HOCKEY
+    };
+    pub const SOCCER: Self = Self {
+        club_affixes: &[
+            "fc", "cf", "afc", "ac", "sc", "sk", "aif", "fk", "sv", "if", "bk",
+        ],
+        ..Self::PLAIN
+    };
+}
+
+/// Built-in listing vocabulary shared across competitions and sources.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuideGrammar {
+    pub separators: &'static [MatchSeparator],
+    pub separator_folds: &'static [(&'static str, &'static str)],
+    pub prefix_delimiters: &'static [&'static str],
+    pub raw_delimiters: &'static [char],
+    pub delimiter_words: &'static [&'static str],
+    pub explicit_separator_words: &'static [&'static str],
+    /// Fallback slot order for exact local pairs. Neutral delimiters assert no venue.
+    pub listing_order: MatchupOrder,
+    /// Opt in for guide dialects with independently corroborated venue wording.
+    pub corroborated_venue: bool,
+    pub college_basketball: &'static [&'static str],
+    /// Folded guide words that explicitly identify a women's competition.
+    pub women_markers: &'static [&'static str],
+    /// Provider sports that a bare football label may identify.
+    pub football_sports: &'static [&'static str],
+    pub sport_categories: &'static [(&'static str, &'static str)],
+    pub generic_sports_categories: &'static [&'static str],
+    pub live: &'static str,
+    pub new: &'static str,
+    pub replay_words: &'static [&'static str],
+    pub studio_words: &'static [&'static str],
+    pub studio_phrases: &'static [&'static str],
+    pub placeholder_phrases: &'static [&'static str],
+    pub placeholder_title: &'static str,
+    pub subtitle_replay_words: &'static [&'static str],
+    pub subtitle_studio_words: &'static [&'static str],
+    pub subtitle_decorations: &'static [&'static str],
+    pub subtitle_rank_limit: u8,
+    pub qualifier_length: usize,
+    pub shifted_station_words: &'static [&'static str],
+    pub numbered_shift_marker: &'static str,
+}
+
+/// Each shipped league uses the existing built-in guide dialect.
+pub const COMPATIBILITY_GRAMMAR: GuideGrammar = GuideGrammar {
+    separators: &[
+        MatchSeparator {
+            text: " at ",
+            venue_order: Some(MatchupOrder::AwayFirst),
+        },
+        MatchSeparator {
+            text: " versus ",
+            venue_order: None,
+        },
+        MatchSeparator {
+            text: " vs ",
+            venue_order: None,
+        },
+        MatchSeparator {
+            text: " v ",
+            venue_order: None,
+        },
+        MatchSeparator {
+            text: " c ",
+            venue_order: None,
+        },
+    ],
+    separator_folds: &[("@", " at "), (" - ", " vs "), ("–", " vs "), ("—", " vs ")],
+    prefix_delimiters: &[":", " - ", "–", "—"],
+    raw_delimiters: &['@', ':', '–', '—'],
+    delimiter_words: &["at", "versus", "vs", "vs.", "v", "v.", "c.", "-"],
+    explicit_separator_words: &["vs", "vs.", "versus", "v", "v.", "c."],
+    listing_order: MatchupOrder::AwayFirst,
+    corroborated_venue: false,
+    college_basketball: &["ncaab", "ncaa basketball", "college basketball"],
+    women_markers: &[
+        "women", "womens", "ncaaw", "ncaawb", "wbb", "lady", "ladies", "femenino", "femenina",
+        "feminino", "feminina",
+    ],
+    football_sports: &["football", "soccer"],
+    sport_categories: &[
+        ("soccer", "soccer"),
+        ("association football", "soccer"),
+        ("basketball", "basketball"),
+        ("baseball", "baseball"),
+        ("american football", "football"),
+        ("hockey", "hockey"),
+        ("ice hockey", "hockey"),
+    ],
+    generic_sports_categories: &["sports", "sport", "sporting event"],
+    live: "live",
+    new: "new",
+    replay_words: &[
+        "replay",
+        "repeat",
+        "encore",
+        "classic",
+        "classics",
+        "archive",
+        "archives",
+        "replays",
+        "repeats",
+        "encores",
+        "rebroadcasts",
+        "reruns",
+        "tape",
+        "delayed",
+        "rebroadcast",
+        "rerun",
+    ],
+    studio_words: &[
+        "highlight",
+        "highlights",
+        "pregame",
+        "postgame",
+        "preview",
+        "recap",
+        "studio",
+        "analysis",
+        "countdown",
+        "magazine",
+        "roundtable",
+        "roundup",
+        "discussion",
+        "review",
+        "interview",
+        "gameday",
+        "news",
+        "watchalong",
+        "warmup",
+    ],
+    studio_phrases: &[
+        "pre game",
+        "post game",
+        "pre match",
+        "post match",
+        "in game",
+        "goals show",
+        "press conference",
+        "watch along",
+        "warm up",
+    ],
+    placeholder_phrases: &[
+        "no game",
+        "no event",
+        "next game",
+        "next event",
+        "todays event has ended",
+        "today s event has ended",
+        "signing off",
+        "off air",
+        "to be announced",
+        "no information",
+        "no program",
+    ],
+    placeholder_title: "tba",
+    subtitle_replay_words: &["replay", "encore", "rebroadcast", "rerun"],
+    subtitle_studio_words: &["highlight", "highlights", "pregame", "postgame", "recap"],
+    subtitle_decorations: &[
+        "w",
+        "f",
+        "m",
+        "women",
+        "men",
+        "femenino",
+        "femenina",
+        "feminino",
+        "feminina",
+        "masculino",
+        "masculina",
+        "hd",
+        "fhd",
+        "uhd",
+        "4k",
+        "1080p",
+        "720p",
+    ],
+    subtitle_rank_limit: 25,
+    qualifier_length: 3,
+    shifted_station_words: &["timeshift", "delayed", "encore"],
+    numbered_shift_marker: "plus",
+};
+
+/// How a competition participates in generic guide labels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuideLeagueScope {
+    /// Labels identify just this competition.
+    Competition,
+    /// This generic label can qualify a competition in the given provider sport.
+    Sport(&'static str),
+    /// The broad college basketball label needs an independent gender cue.
+    CollegeBasketball {
+        /// Whether this is the women's competition.
+        women: bool,
+    },
+}
+
+impl GuideLeagueScope {
+    /// Provider sport described by a generic guide label.
+    pub const fn generic_sport(self) -> Option<&'static str> {
+        match self {
+            Self::Sport(sport) => Some(sport),
+            _ => None,
+        }
+    }
+}
+
+/// Matchup metadata for one league.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MatchupProfile {
+    /// Preferred fixture display order for consumers that opt into display profiles.
+    pub display_order: MatchupOrder,
+    pub grammar: &'static GuideGrammar,
+    pub timing: KickoffTiming,
+    /// Folded competition prefixes, in priority order.
+    pub prefixes: &'static [&'static str],
+    /// Folded labels for rival competitions. These block title prefixes and category cues.
+    pub competition_exclusions: &'static [&'static str],
+    pub names: NameDecorations,
+    /// How generic guide labels interact with the competition.
+    pub guide_scope: GuideLeagueScope,
+    /// Require the competition to be named before using directory-supplied aliases.
+    pub scoped_roster_aliases: bool,
+    /// Keep schedule-backed events under their established provider event keys.
+    pub retain_provider_event: bool,
+}
+
+impl MatchupProfile {
+    pub const fn compatibility(prefixes: &'static [&'static str]) -> Self {
+        Self {
+            display_order: MatchupOrder::AwayFirst,
+            grammar: &COMPATIBILITY_GRAMMAR,
+            timing: COMPATIBILITY_TIMING,
+            prefixes,
+            competition_exclusions: &[],
+            names: NameDecorations::PLAIN,
+            guide_scope: GuideLeagueScope::Competition,
+            scoped_roster_aliases: false,
+            retain_provider_event: false,
+        }
+    }
+}

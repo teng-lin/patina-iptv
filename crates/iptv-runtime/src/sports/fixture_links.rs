@@ -1,7 +1,12 @@
 //! Reversible fixture linkage over exact approved provider and airing identities.
 use super::{SportsOption, SportsSnapshot, directory, fixtures};
+#[cfg(test)]
+use iptv_core::sports::Team;
 use iptv_core::sports::identity::{EventLinks, EventRecord, LinkAuthority, VerifiedLink};
-use iptv_core::sports::{EventStatus, FixtureRef, Team, TeamKey};
+use iptv_core::sports::{
+    EventKey, EventStatus, FixtureRef, Matchup, TeamKey, VenueRole, leagues::matchup_for,
+    profile::MatchupOrder,
+};
 use iptv_library::inspection::{SportsDismissal, SportsFixtureApproval};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -105,11 +110,9 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
     };
 
     snapshot.fixture_coverage = fixtures.summary();
-    snapshot.complete_fixture_leagues = fixtures
-        .coverage
-        .iter()
-        .filter_map(|(key, status)| (*status == Complete).then_some(key.clone()))
-        .collect();
+    snapshot
+        .complete_fixture_windows
+        .clone_from(&fixtures.complete_windows);
     let candidates = automatic_candidates(snapshot, &fixtures, now);
     let hints = automatic::name_hints(fixtures.fresh_records(), &snapshot.options);
     let mut originals: BTreeMap<_, _> = snapshot
@@ -215,15 +218,63 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
             }
         }
     }
+    let mut guide_aliases = BTreeMap::<EventKey, Option<VerifiedLink>>::new();
+    for option in &snapshot.options {
+        let Ok(proof) = option.proof() else {
+            continue;
+        };
+        if let Some(fixture) = &proof.fixture
+            && let Some(guide_event) = &fixture.guide_event
+            && proof.initially_confirmed
+        {
+            guide_aliases
+                .entry(guide_event.clone())
+                .and_modify(|linked| {
+                    if linked
+                        .as_ref()
+                        .is_some_and(|link| link.second != fixture.event)
+                    {
+                        *linked = None;
+                    }
+                })
+                .or_insert_with(|| {
+                    Some(VerifiedLink {
+                        first: guide_event.clone(),
+                        second: fixture.event.clone(),
+                        authority: LinkAuthority::FixtureAlias(fixture.identity.clone()),
+                        revision: proof.dismissal.revision.clone(),
+                    })
+                });
+        }
+    }
+    for alias in guide_aliases.into_values().flatten() {
+        originals.entry(alias.first.clone()).or_default();
+        verified.push(alias);
+    }
     let originals: Vec<_> = originals
         .into_iter()
         .map(|(key, persisted_at)| EventRecord { key, persisted_at })
         .collect();
     let links = EventLinks::from_verified(&originals, &verified);
-    let fixture_index = display::fixture_index(&fixtures, &links);
     let mut events: BTreeMap<_, _> = std::mem::take(&mut snapshot.events)
         .into_iter()
         .map(|event| (event.key.clone(), event))
+        .collect();
+    let local_events: BTreeSet<_> = events.keys().cloned().collect();
+    snapshot.reminder_fixtures = fixtures
+        .fresh_records()
+        .filter_map(|record| {
+            let event = &record.event;
+            let key = match links.canonical(&event.key) {
+                Some(key) if key != &event.key => {
+                    published_mappings.get(&(record.identity.clone(), key.clone()))?;
+                    key
+                }
+                _ if !local_events.contains(&event.key) => &event.key,
+                _ => return None,
+            };
+            Some((key.clone(), (event.interval?, event.status)))
+        })
         .collect();
     for record in fixtures.records {
         let fixture_event = &record.event;
@@ -245,7 +296,25 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
             if let Some(mapping) =
                 published_mappings.get(&(record.identity.clone(), canonical.clone()))
             {
-                local.scores = scores_in_display_order(&record, mapping, &local.participants);
+                local.interval = fixture_event.interval.or(local.interval);
+                local.status = fixture_event.status;
+                let sides = mapped_sides(&record, mapping, local.matchup(&[]));
+                local.scores = sides.and_then(|[left, right]| {
+                    left.score
+                        .zip(right.score)
+                        .map(|(left, right)| [left, right])
+                });
+                if let Some([left, right]) = sides {
+                    let roles = [left.role, right.role];
+                    if roles != [VenueRole::Unspecified; 2] {
+                        snapshot.venue_roles.insert(canonical.clone(), roles);
+                    }
+                    for (team, side) in local.participants.iter_mut().zip([left, right]) {
+                        if team.short_name.is_none() {
+                            team.short_name.clone_from(&side.team.short_name);
+                        }
+                    }
+                }
                 if let Some(observation) = artwork_observation {
                     publish_team_logos(
                         &mut snapshot.team_logos,
@@ -278,6 +347,11 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
                     .insert(fixture_event.key.clone(), label);
             }
             snapshot.fixture_events.insert(fixture_event.key.clone());
+            if let Ok(roles) = record.roles.as_slice().try_into() {
+                snapshot
+                    .venue_roles
+                    .insert(fixture_event.key.clone(), roles);
+            }
             events.insert(fixture_event.key.clone(), record.event);
         }
     }
@@ -306,10 +380,30 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
     snapshot
         .options
         .retain(|choice| !published_hints.contains(&choice.option.event));
-    for (key, event) in events {
+    for (key, mut event) in events {
         let selected = links.canonical(&key).unwrap_or(&key);
         if selected != &key || published_hints.contains(&key) {
             continue;
+        }
+        // Local proof keeps the original listing order for existing approvals.
+        // Only the published home-first view may change the order of those slots.
+        let order = matchup_for(&event.league.0).display_order;
+        if order == MatchupOrder::HomeFirst
+            && local_events.contains(&key)
+            && let [left, right] = event.matchup(&[]).teams()
+            && Matchup::reverse_for_display(
+                order,
+                [&left.key, &right.key],
+                snapshot.venue_roles.get(&key).copied().unwrap_or_default(),
+            )
+        {
+            event.participants.swap(0, 1);
+            if let Some(scores) = &mut event.scores {
+                scores.swap(0, 1);
+            }
+            if let Some(roles) = snapshot.venue_roles.get_mut(&key) {
+                roles.swap(0, 1);
+            }
         }
         snapshot
             .search
@@ -317,11 +411,48 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
             .or_insert_with(|| directory::alias_words(&event.league, &event.participants));
         snapshot.events.push(event);
     }
-    display::collapse_duplicates(snapshot, &fixture_index);
+    let mut aliases = display::consolidate(snapshot);
+    // A directly matched fixture can replace a guide occurrence before the
+    // overlap pass sees it. Retain the old key for existing game preferences.
+    let mut previous = BTreeMap::new();
+    for choice in &snapshot.options {
+        if let Ok(proof) = choice.proof()
+            && proof.initially_confirmed
+            && let Some(key) = &proof.prior_matchup
+            && key != &choice.option.event
+            && links.canonical(key).is_none()
+        {
+            let target = &choice.option.event;
+            previous
+                .entry(key.clone())
+                .and_modify(|seen| {
+                    if *seen != Some(target) {
+                        *seen = None;
+                    }
+                })
+                .or_insert(Some(target));
+        }
+    }
+    aliases.extend(
+        previous
+            .into_iter()
+            .filter_map(|(key, target)| Some((key, target?.clone()))),
+    );
+    let visible: BTreeSet<_> = snapshot.events.iter().map(|event| &event.key).collect();
+    for (original, survivor) in std::mem::take(&mut snapshot.reminder_projections) {
+        if links.canonical(&original).is_some() || aliases.contains_key(&original) {
+            continue;
+        }
+        let survivor = links.canonical(&survivor).unwrap_or(&survivor);
+        let survivor = aliases.get(survivor).unwrap_or(survivor);
+        if visible.contains(survivor) {
+            aliases.insert(original, survivor.clone());
+        }
+    }
     snapshot
         .options
         .sort_by(|left, right| super::local::rank(left).cmp(&super::local::rank(right)));
-    snapshot.links = links;
+    snapshot.links = links.with_projection(aliases);
 }
 
 type TeamMapping<'a> = [(&'a TeamKey, &'a str); 2];
@@ -401,7 +532,9 @@ fn verified_mapping<'a>(
     let proof = option.proof().ok()?;
     let kickoff = record.event.interval?.start();
     let aligned = if approval.review_revision == automatic::REVISION {
-        automatic::kickoff_matches(kickoff, proof.airing.start())
+        matchup_for(&record.event.league.0)
+            .timing
+            .aligns(kickoff, proof.airing.start())
     } else {
         kickoff == proof.airing.start()
     };
@@ -433,29 +566,23 @@ fn verified_mapping<'a>(
     Some(mapping)
 }
 
-fn scores_in_display_order(
-    record: &fixtures::FixtureRecord,
+fn mapped_sides<'a>(
+    record: &'a fixtures::FixtureRecord,
     mapping: &TeamMapping<'_>,
-    displayed: &[Team],
-) -> Option<[u16; 2]> {
-    let [first_score, second_score] = record.event.scores?;
-    let [first, second] = record.event.participants.as_slice() else {
+    displayed: Matchup<'_>,
+) -> Option<[iptv_core::sports::MatchupSide<'a>; 2]> {
+    let sides = record.matchup().pair()?;
+    let [left, right] = displayed.teams() else {
         return None;
     };
-    let [left, right] = displayed else {
-        return None;
+    let side = |key: &TeamKey| {
+        let (_, fixture_team) = mapping.iter().find(|(local, _)| *local == key)?;
+        sides
+            .iter()
+            .copied()
+            .find(|side| side.team.key.0 == *fixture_team)
     };
-    let score = |team: &Team| {
-        let (_, fixture_team) = mapping.iter().find(|(key, _)| **key == team.key)?;
-        if *fixture_team == first.key.0 {
-            Some(first_score)
-        } else if *fixture_team == second.key.0 {
-            Some(second_score)
-        } else {
-            None
-        }
-    };
-    Some([score(left)?, score(right)?])
+    Some([side(&left.key)?, side(&right.key)?])
 }
 
 #[cfg(test)]

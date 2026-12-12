@@ -87,7 +87,9 @@ pub(crate) struct PanelsHooks {
     pub(crate) mode: Rc<dyn Fn() -> ViewMode>,
     pub(crate) keys_shown: Rc<dyn Fn() -> bool>,
     pub(crate) live_games_hold: Rc<dyn Fn() -> bool>,
+    pub(crate) verified_live_listing: Rc<dyn Fn() -> bool>,
     pub(crate) any_overlay_open: Rc<dyn Fn() -> bool>,
+    pub(crate) unverified_badge: Rc<dyn Fn() -> bool>,
     pub(crate) seek_keys_choice: Rc<dyn Fn() -> &'static str>,
     pub(crate) multiview_open: Rc<dyn Fn() -> bool>,
     pub(crate) multiview_detour: Rc<dyn Fn() -> bool>,
@@ -131,6 +133,8 @@ pub(crate) struct PanelsHooks {
     pub(crate) touch_zap_apply: Rc<dyn Fn(SwipeOutcome, f32)>,
     /// The game on screen (Sports), for the card and the banner.
     pub(crate) game: Rc<dyn Fn() -> Option<iptv_presentation::sports::watching::GameOnScreen>>,
+    /// Score-free fallbacks for a Sports replay.
+    pub(crate) replay_labels: Rc<dyn Fn() -> Option<crate::kit::listing_labels::ReplayLabels>>,
     /// The scheduled start of the current Sports replay.
     pub(crate) replay_kickoff: Rc<dyn Fn() -> Option<i64>>,
 }
@@ -383,7 +387,9 @@ mod tests {
             mode: Rc::new(|| ViewMode::Fullscreen),
             keys_shown: Rc::new(|| false),
             live_games_hold: Rc::new(|| false),
+            verified_live_listing: Rc::new(|| false),
             any_overlay_open: Rc::new(|| false),
+            unverified_badge: Rc::new(|| false),
             seek_keys_choice: Rc::new(|| ""),
             multiview_open: Rc::new(|| false),
             multiview_detour: Rc::new(|| false),
@@ -431,6 +437,7 @@ mod tests {
             takes_swipes: Rc::new(|| false),
             touch_zap_apply: Rc::new(|_, _| {}),
             game: Rc::new(|| None),
+            replay_labels: Rc::new(|| None),
             replay_kickoff: Rc::new(|| None),
         }
     }

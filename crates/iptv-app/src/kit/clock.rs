@@ -96,11 +96,20 @@ pub fn time_only(unix: i64) -> String {
     iptv_presentation::clock::time_at(unix, offset_minutes(unix), crate::kit::i18n::clock_style())
 }
 
-/// The same local-day windows for Sports browsing and reminder revalidation.
+/// Local-day windows for Sports browsing and reminder revalidation.
 pub(crate) fn sports_windows(
     now: i64,
+    schedule: iptv_core::sports::leagues::Schedule,
 ) -> Option<(iptv_core::sports::Interval, iptv_core::sports::Interval)> {
-    use iptv_core::sports::Interval;
+    sports_windows_with_offset(now, schedule, offset_minutes)
+}
+
+fn sports_windows_with_offset(
+    now: i64,
+    schedule: iptv_core::sports::leagues::Schedule,
+    offset_minutes: impl Fn(i64) -> i32,
+) -> Option<(iptv_core::sports::Interval, iptv_core::sports::Interval)> {
+    use iptv_core::sports::{Interval, leagues::Schedule};
 
     const DAY: i64 = 86_400;
     let offset = i64::from(offset_minutes(now)) * 60;
@@ -111,16 +120,50 @@ pub(crate) fn sports_windows(
     };
     let start = midnight(local_midnight)?;
     let today = Interval::new(start, midnight(local_midnight.checked_add(DAY)?)?)?;
-    // The fixture request includes yesterday and covers at most 14 days in
-    // total, DST included. A bye row can name the next game in that window.
+    // Include yesterday. Bound the request even when the UTC offset changes.
     let from = midnight(local_midnight.checked_sub(DAY)?)?;
-    let until = midnight(local_midnight.checked_add(13 * DAY)?)?.min(from.checked_add(14 * DAY)?);
-    let week = Interval::new(from, until)?;
-    Some((today, week))
+    let horizon = i64::from(schedule.look_ahead_days_from_today) * DAY;
+    let until = midnight(local_midnight.checked_add(horizon)?)?
+        .min(from.checked_add(Schedule::MAX_QUERY_SECONDS)?);
+    Some((today, Interval::new(from, until)?))
 }
 
 /// Time until just after the next guide minute boundary.
 pub(crate) fn next_tick() -> Duration {
     let secs = guide::secs_to_next_minute(&*schedule(), wall_unix(), shown_secs());
     Duration::from_millis(secs * 1000 + 20)
+}
+
+/// Remote guide minute for an absolute kickoff in the current schedule.
+pub(crate) fn minute_of(schedule: &dyn guide::Schedule, unix: i64) -> i32 {
+    unix.saturating_sub(schedule.epoch_unix())
+        .div_euclid(60)
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iptv_core::sports::leagues::Schedule;
+
+    #[test]
+    fn sports_request_includes_local_yesterday_and_caps_a_long_dst_window() {
+        const DAY: i64 = 86_400;
+        const HOUR: i64 = 3_600;
+        let now = 20 * DAY + 18 * HOUR;
+        let transition = 20 * DAY + 6 * HOUR;
+        let offset = |at| if at < transition { -240 } else { -300 };
+        let (today, request) = sports_windows_with_offset(now, Schedule::DEFAULT, offset).unwrap();
+        assert_eq!(today.start(), 20 * DAY + 4 * HOUR);
+        assert_eq!(today.duration(), DAY + HOUR);
+        assert_eq!(request.start(), 19 * DAY + 4 * HOUR);
+        assert_eq!(request.duration(), 14 * DAY);
+
+        let short = Schedule {
+            look_ahead_days_from_today: 8,
+            ..Schedule::DEFAULT
+        };
+        let (_, request) = sports_windows_with_offset(now, short, offset).unwrap();
+        assert_eq!(request.end(), 28 * DAY + 5 * HOUR);
+    }
 }

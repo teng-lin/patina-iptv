@@ -208,6 +208,57 @@ pub(crate) fn roboto_font(size: f32) -> String {
     format!("{size}px Roboto")
 }
 
+/// Measures the same effective type size that the native text view draws.
+pub(crate) fn text_width(
+    size: crate::kit::scale::Scale,
+    sp: f32,
+    family: &str,
+    weight: u16,
+) -> impl Fn(&str) -> f32 {
+    text_width_at(sp * size.text_factor_unit(), family, weight)
+}
+
+/// Measures text for controls that do not use the guide's window scale.
+pub(crate) fn unscaled_text_width(sp: f32, family: &str, weight: u16) -> impl Fn(&str) -> f32 {
+    text_width_at(sp * crate::wiring::settings::text_factor(), family, weight)
+}
+
+fn text_width_at(sp: f32, family: &str, weight: u16) -> impl Fn(&str) -> f32 {
+    let font = format!("{weight} {sp}px {family}");
+    move |line| measure_text(&font, line).0.ceil()
+}
+
+/// The compact fallback keeps complete labels in extremely narrow boxes.
+pub(crate) fn text_size_to_fit(
+    size: crate::kit::scale::Scale,
+    sp: f32,
+    family: &str,
+    weight: u16,
+    text: &str,
+    width: f32,
+) -> Points {
+    fit_text_size(
+        size.text_px(sp),
+        text,
+        width,
+        text_width(size, sp, family, weight),
+    )
+}
+
+/// Shrinks a complete label only when its smallest available form exceeds its box.
+pub(crate) fn fit_text_size(
+    base: Points,
+    text: &str,
+    width: f32,
+    measure: impl Fn(&str) -> f32,
+) -> Points {
+    if width <= 0.0 {
+        return base;
+    }
+    let needed = text.lines().map(measure).fold(1.0, f32::max);
+    px(base.0 * (width / needed).clamp(0.01, 1.0))
+}
+
 /// [`two_dots`] with the platform's text engine, in `size` sp Roboto.
 pub fn fit(name: &str, width: f32, size: f32) -> String {
     let key = (name.to_owned(), width.to_bits(), size.to_bits());

@@ -1,4 +1,4 @@
-use iptv_core::sports::{BrowsePreferences, LeagueKey, Team, TeamKey};
+use iptv_core::sports::{BrowsePreferences, LeagueKey, TeamKey};
 use iptv_presentation::sports::Follow;
 use iptv_runtime::sports::{league_enabled, team_enabled};
 
@@ -52,9 +52,13 @@ impl SportsStore {
     }
 
     /// A group's rows: the fan's teams, then live games, then by kickoff,
-    /// then bye weeks, with the viewer's own team order over that.
-    pub(crate) fn rows<'a>(self, events: &'a [Event], byes: &'a [Team]) -> Vec<sports::Row<'a>> {
-        let mut rows = sports::rows_with_byes(events, byes);
+    /// then certified empty rows, with the viewer's own team order over that.
+    pub(crate) fn rows<'a>(
+        self,
+        events: &'a [Event],
+        absences: &'a [sports::Absence],
+    ) -> Vec<sports::Row<'a>> {
+        let mut rows = sports::rows_with_absences(events, absences);
         let favorites = self
             .snapshot
             .with(|snapshot| snapshot.follows.teams.clone());
@@ -62,10 +66,12 @@ impl SportsStore {
         self.organization.with(|preferences| {
             if let Some(preferences) = preferences {
                 rows.retain(|row| {
-                    !matches!(&row.key, RowKey::Team(team) if preferences.hidden_teams.contains_key(team))
+                    !row.key
+                        .team()
+                        .is_some_and(|team| preferences.hidden_teams.contains_key(team))
                 });
                 rows.sort_by_cached_key(|row| {
-                    if let RowKey::Team(team) = &row.key {
+                    if let Some(team) = row.key.team() {
                         position(&preferences.team_order, team)
                     } else {
                         usize::MAX
@@ -73,6 +79,12 @@ impl SportsStore {
                 });
             }
         });
+        if self.agenda.get() {
+            rows.sort_by_key(|row| {
+                !row.absence
+                    .is_some_and(|absence| favorites.contains(&absence.team.key))
+            });
+        }
         rows
     }
 
@@ -94,22 +106,15 @@ impl SportsStore {
         })
     }
 
-    /// A team's short code, when the published schedule or directory names it.
-    fn team_initials(self, key: &TeamKey) -> Option<String> {
-        self.snapshot.with(|snapshot| {
-            snapshot
-                .known_team(key)
-                .map(|team| team.initials.clone())
-                .filter(|initials| !initials.is_empty())
-        })
-    }
-
-    /// A press on a team: plays or opens its game, or a bye week's panel.
-    pub(crate) fn activate_team(self, team: &TeamKey) {
-        if self.focus_team(team).is_some() {
-            self.activate_focused();
+    /// A press on a team: plays or opens its game, or its empty-row panel.
+    pub(crate) fn activate_team(self, row: &RowKey) {
+        let Some(team) = row.team() else {
+            return;
+        };
+        if matches!(row, RowKey::IdleTeam(_)) || self.focus_team(team).is_none() {
+            self.press_absence(team);
         } else {
-            self.press_bye(team);
+            self.activate_focused();
         }
     }
 
@@ -212,11 +217,12 @@ impl SportsStore {
                 ));
                 if editable {
                     if self.agenda.get() {
-                        let focused = self.focus();
+                        let group = self.focus().group;
                         if self
-                            .group_events(&focused.group)
+                            .group_events(&group)
                             .iter()
                             .any(|event| event.participants.iter().any(|team| &team.key == key))
+                            || self.absences(&group).iter().any(|row| &row.team.key == key)
                         {
                             actions.push(Hide);
                         }
@@ -245,7 +251,10 @@ impl SportsStore {
                     actions.push(ManageHidden);
                 }
             }
-            Panel::Game { .. } | Panel::Bye(_) | Panel::Unfollow(_) => {}
+            Panel::Game { .. }
+            | Panel::ChannelAnswer { .. }
+            | Panel::Absence(_)
+            | Panel::Unfollow(_) => {}
         }
         actions
     }
@@ -289,7 +298,11 @@ impl SportsStore {
                     Panel::Team { team, .. } => Some(team.clone()),
                     _ => None,
                 };
-                return Some(Panel::Game { event, team });
+                return Some(Panel::Game {
+                    event,
+                    team,
+                    channel_page: 0,
+                });
             }
             ManageHidden => return Some(Panel::Hidden),
             _ => self.edit_organization(target.clone(), action),
@@ -352,13 +365,12 @@ impl SportsStore {
 
     fn team_keys(self) -> Vec<TeamKey> {
         let group = self.focus().group;
-        let (events, byes) = (self.group_events(&group), self.byes(&group));
-        self.rows(&events, &byes)
+        let (events, absences) = (self.group_events(&group), self.absences(&group));
+        let mut seen = BTreeSet::new();
+        self.rows(&events, &absences)
             .into_iter()
-            .filter_map(|row| match row.key {
-                RowKey::Team(team) => Some(team),
-                _ => None,
-            })
+            .filter_map(|row| row.key.team().cloned())
+            .filter(|team| seen.insert(team.clone()))
             .collect()
     }
 }

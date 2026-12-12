@@ -1,16 +1,21 @@
 //! All rows use the same timeline coordinates and common guide chrome.
 
-use iptv_core::sports::{Event, EventKey, Interval, TeamKey};
-use iptv_presentation::sports::{Coverage, RowKey, Timeline};
+use iptv_core::sports::{Event, EventKey, EventStatus, Interval, Team};
+use iptv_presentation::sports::{
+    Absence, AbsenceReason, Coverage, RowKey, Timeline, fit_timeline_matchup, team_code,
+    team_short_name,
+};
 use nsh_core::prelude::*;
 
+use super::hub_event_time;
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::fonts::{CAPTION, CHANNEL, MEDIUM, RULER, SANS, roboto_font};
+use crate::kit::fonts::{
+    CELL_TITLE, CHANNEL, CONDENSED, MEDIUM, RULER, SANS, text_size_to_fit, text_width,
+};
 use crate::kit::guide_appearance::{self as look, Look};
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::ROW;
 use crate::kit::scale::{Scale, tv_hint_size};
-use crate::kit::sports_words::event_time;
 use crate::stores::sports::{Pane, SportsControl, SportsStore};
 use crate::theme::{BRIGHT_TEXT, with_alpha};
 
@@ -19,12 +24,10 @@ const MAX_TEAM_WIDTH_FRACTION: f32 = 0.48;
 const MINUTE: i64 = 60;
 const VIEW_SECONDS: f32 = 4.0 * 60.0 * 60.0;
 const TICK_STEP: i64 = 30 * MINUTE;
-const TICK_LABEL_WIDTH: f32 = 72.0;
+const CELL_PADDING: f32 = 14.0;
 const DRAG_SLOP: f32 = 8.0;
 /// A game narrower than this on screen shows as an edge chip.
 const CHIP_BELOW: f32 = 150.0;
-const CHIP_EDGE_PAD: f32 = 4.0;
-const CHIP_TEXT_PAD: f32 = 10.0;
 const WHEEL_PAD: f32 = 20_000.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,16 +39,13 @@ struct Cell {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TeamRow {
     key: RowKey,
-    name: Option<String>,
-    initials: Option<String>,
+    team: Option<Team>,
     cells: Vec<Cell>,
     lanes: usize,
-    /// A team with no game in view: its bye week.
-    bye: bool,
+    absence: Option<Absence>,
     /// The nearest game before and after the visible hours (or too narrow
     /// to read), shown as a chip at that edge.
     chips: [Option<Event>; 2],
-    chips_lane: usize,
 }
 
 impl TeamRow {
@@ -54,7 +54,7 @@ impl TeamRow {
     fn build(
         store: SportsStore,
         events: &[Event],
-        byes: &[iptv_core::sports::Team],
+        absences: &[Absence],
         shown: impl Fn(&Event) -> bool,
         middle: i64,
         viewport: Viewport,
@@ -62,10 +62,9 @@ impl TeamRow {
     ) -> Vec<Self> {
         let touch = crate::kit::ui_kit::touch_surface();
         store
-            .rows(events, byes)
+            .rows(events, absences)
             .into_iter()
             .map(|row| {
-                let bye = row.is_bye();
                 let (visible, hidden): (Vec<&Event>, Vec<&Event>) =
                     row.events.iter().copied().partition(|event| shown(event));
                 let before = hidden
@@ -93,6 +92,8 @@ impl TeamRow {
                                     0
                                 }
                             }
+                            // Projected games for a team share one timeline lane.
+                            Some(_) if matches!(&row.key, RowKey::Team(_)) => 0,
                             Some(interval) => lane_for(&mut ends, interval.start(), interval.end()),
                             None => at / 3,
                         };
@@ -108,24 +109,13 @@ impl TeamRow {
                     .max(ends.len())
                     .max(touch_ends.len())
                     .max(1);
-                let chips = [before, after];
-                let chips_lane = if !cells.is_empty()
-                    && chips.iter().any(Option::is_some)
-                    && (touch || chips_overlap_cells(&chips, &cells, store.now(), viewport, size))
-                {
-                    lanes
-                } else {
-                    0
-                };
                 Self {
                     key: row.key,
-                    name: row.team.map(|team| team.name.clone()),
-                    initials: row.team.map(|team| team.initials.clone()),
+                    team: row.team.cloned(),
                     cells,
                     lanes,
-                    bye,
-                    chips,
-                    chips_lane,
+                    absence: row.absence.cloned(),
+                    chips: [before, after],
                 }
             })
             .collect()
@@ -232,7 +222,7 @@ pub(super) fn grid(
         })
     });
     let viewport = Viewport::new(projection, size);
-    let byes = computed(move || group.with(|group| store.byes(group)));
+    let absences = computed(move || group.with(|group| store.absences(group)));
     let rows = computed(move || {
         let width = viewport.width.get();
         let gap = size.of(look::CELL_GAP);
@@ -256,7 +246,7 @@ pub(super) fn grid(
                     seen > 0.0 && seen + 1.0 >= readable.min(whole)
                 })
         };
-        byes.with(|byes| TeamRow::build(store, &events, byes, shown, middle, viewport, size))
+        absences.with(|rows| TeamRow::build(store, &events, rows, shown, middle, viewport, size))
     });
     let list_ref = element_ref();
     let previous = stored(None);
@@ -337,26 +327,30 @@ pub(super) fn grid(
         .label(move || super::group_label(&group.get()))
         .child(ruler(store, kit, size, viewport, now_x))
         .child(
-            view().flex_1().child(row_views).child(
-                view()
-                    .absolute()
-                    .top(px(0.0))
-                    .bottom(px(0.0))
-                    .left(move || viewport.team_width.get())
-                    .right(px(0.0))
-                    .overflow_hidden()
-                    .pointer_events(PointerEvents::None)
-                    .child(
-                        view()
-                            .absolute()
-                            .top(px(0.0))
-                            .bottom(px(0.0))
-                            .left(move || px(now_x.get().unwrap_or(0.0) - look::NOW_W / 2.0))
-                            .w(px(look::NOW_W))
-                            .opacity(move || if now_x.get().is_some() { 1.0_f32 } else { 0.0 })
-                            .bg(move || rgb(kit.with_theme(|t| t.guide().now_line))),
-                    ),
-            ),
+            view()
+                .flex_1()
+                .child(
+                    view()
+                        .test_id("sports-now-rule")
+                        .absolute()
+                        .top(px(0.0))
+                        .bottom(px(0.0))
+                        .left(move || viewport.team_width.get())
+                        .right(px(0.0))
+                        .overflow_hidden()
+                        .pointer_events(PointerEvents::None)
+                        .child(
+                            view()
+                                .absolute()
+                                .top(px(0.0))
+                                .bottom(px(0.0))
+                                .left(move || px(now_x.get().unwrap_or(0.0) - look::NOW_W / 2.0))
+                                .w(px(look::NOW_W))
+                                .opacity(move || if now_x.get().is_some() { 1.0_f32 } else { 0.0 })
+                                .bg(move || rgb(kit.with_theme(|t| t.guide().now_line))),
+                        ),
+                )
+                .child(row_views),
         );
     trackball(viewport, touch, drag(body, viewport, touch))
 }
@@ -369,9 +363,18 @@ fn ruler(
     now_x: Memo<Option<f32>>,
 ) -> View {
     let separator = move || rgb(kit.with_theme(|t| t.guide().separator));
+    let line = move || (RULER * size.text_factor_unit() * 1.25).ceil();
+    let step = computed(move || {
+        let measure = text_width(size, RULER, SANS, 400);
+        let start = store.now().div_euclid(TICK_STEP) * TICK_STEP;
+        let widest = (0..48)
+            .map(|i| measure(&crate::kit::clock::time_only(start + i * TICK_STEP)))
+            .fold(0.0, f32::max);
+        tick_step(widest + size.of(look::TICK_INSET) + 1.0, viewport.scale())
+    });
     view()
         .flex_row()
-        .h(move || px(size.whole(look::RULER_H) + look::SEPARATOR_H))
+        .h(move || px(2.0 * line() + size.of(look::DOT) + look::SEPARATOR_H))
         .child(
             view()
                 .w(move || viewport.team_width.get())
@@ -381,21 +384,22 @@ fn ruler(
                 .px(move || size.px(14.0))
                 .border_b(px(look::SEPARATOR_H))
                 .border_color(separator)
-                .child(
-                    text(move || {
-                        let shown = viewport.instant_at(0.0);
-                        let date = crate::kit::clock::date_only(shown);
-                        let time = crate::kit::clock::time_only(store.now());
-                        if size.text_factor_unit() > size.get() {
-                            format!("{} · {time}", tr("Now"))
-                        } else {
-                            format!("{} · {time}   ·   {date}", tr("Now"))
-                        }
-                    })
-                    .font_family(SANS)
-                    .text_size(move || size.text_px(RULER))
-                    .number_of_lines(1)
-                    .text_color(move || rgb(kit.with_theme(|t| t.guide().ruler_date))),
+                .children(
+                    [
+                        look::ruler_tick(size, move || {
+                            crate::kit::clock::date_only(viewport.instant_at(0.0))
+                        }),
+                        look::ruler_tick(size, move || {
+                            format!(
+                                "{} · {}",
+                                tr("Now"),
+                                crate::kit::clock::time_only(store.now())
+                            )
+                        }),
+                    ]
+                    .map(|label| {
+                        label.text_color(move || rgb(kit.with_theme(|t| t.guide().ruler_date)))
+                    }),
                 ),
         )
         .child(
@@ -406,19 +410,37 @@ fn ruler(
                 .on_layout(move |b: &Bounds<Points>| viewport.width.set(b.size.width.0))
                 .child(dynamic(move || {
                     let scale = viewport.scale();
-                    let step = if size.text_factor_unit() > size.get()
-                        || TICK_STEP as f32 * scale < size.text_scaled(TICK_LABEL_WIDTH)
-                    {
-                        TICK_STEP * 2
-                    } else {
-                        TICK_STEP
-                    };
                     let inset = size.of(look::TICK_INSET);
                     let width = viewport.width.get();
                     let start = viewport.instant_at(0.0);
                     let (segments, ticks, breaks) = viewport.projection.with(|projection| {
-                        ruler_parts(projection, start, viewport.offset.get(), width, scale, step)
+                        ruler_parts(
+                            projection,
+                            start,
+                            viewport.offset.get(),
+                            width,
+                            scale,
+                            step.get(),
+                        )
                     });
+                    let measure = text_width(size, RULER, SANS, 400);
+                    let mut dates = ruler_labels(
+                        ticks.iter().filter(|tick| tick.date),
+                        width,
+                        inset,
+                        &measure,
+                        crate::kit::clock::date_only,
+                    );
+                    for date in &mut dates {
+                        date.date = true;
+                    }
+                    let times = ruler_labels(
+                        ticks.iter(),
+                        width,
+                        inset,
+                        measure,
+                        crate::kit::clock::time_only,
+                    );
                     view()
                         .h_full()
                         .children(segments.into_iter().map(move |(left, right)| {
@@ -448,25 +470,13 @@ fn ruler(
                                         .bg(move || rgb(kit.with_theme(|t| t.guide().ruler_date)))
                                 }))
                         }))
-                        .children(ticks.into_iter().map(move |tick| {
-                            look::ruler_tick(size, move || {
-                                let time = crate::kit::clock::time_only(tick.instant);
-                                if tick.date {
-                                    let date = crate::kit::clock::date_only(tick.instant);
-                                    if size.text_factor_unit() > size.get() {
-                                        format!("{time} · {date}")
-                                    } else {
-                                        format!("{date} · {time}")
-                                    }
-                                } else {
-                                    time
-                                }
-                            })
-                            .absolute()
-                            .left(px(tick.x + inset))
-                            .top(move || size.px(8.0))
-                            .w(px((tick.width.min(width - tick.x) - inset).max(0.0)))
-                            .text_overflow(nsh_core::EllipsizeMode::Tail)
+                        .children(dates.into_iter().chain(times).map(move |label| {
+                            let day = label.date;
+                            look::ruler_tick(size, move || label.text.clone())
+                                .absolute()
+                                .left(px(label.x))
+                                .top(move || px(if day { 0.0 } else { line() }))
+                                .w(px(label.width))
                         }))
                 }))
                 .child(
@@ -487,8 +497,48 @@ fn ruler(
 struct Tick {
     instant: i64,
     x: f32,
-    width: f32,
     date: bool,
+}
+
+struct RulerLabel {
+    x: f32,
+    width: f32,
+    text: String,
+    date: bool,
+}
+
+fn tick_step(label_width: f32, scale: f32) -> i64 {
+    [TICK_STEP, 2 * TICK_STEP, 4 * TICK_STEP]
+        .into_iter()
+        .find(|step| *step as f32 * scale >= label_width)
+        .unwrap_or(4 * TICK_STEP)
+}
+
+fn ruler_labels<'a>(
+    ticks: impl Iterator<Item = &'a Tick>,
+    width: f32,
+    inset: f32,
+    measure: impl Fn(&str) -> f32,
+    format: impl Fn(i64) -> String,
+) -> Vec<RulerLabel> {
+    let mut end = 0.0;
+    ticks
+        .filter_map(|tick| {
+            let text = format(tick.instant);
+            let label_width = measure(&text) + 1.0;
+            let x = tick.x + inset;
+            if tick.x < 0.0 || x < end || x + label_width > width {
+                return None;
+            }
+            end = x + label_width + inset;
+            Some(RulerLabel {
+                x,
+                width: label_width,
+                text,
+                date: false,
+            })
+        })
+        .collect()
 }
 
 type RulerParts = (Vec<(f32, f32)>, Vec<Tick>, Vec<f32>);
@@ -519,15 +569,13 @@ fn ruler_parts(
         let right = x(end);
         if left < width && right > 0.0 {
             segments.push((left.max(0.0), right.min(width)));
-            let mut at = prior.max(first.saturating_sub(step));
+            let at = prior.max(first.saturating_sub(step));
             if at == prior && prior != window.start() {
                 ticks.push(Tick {
                     instant: at,
                     x: left,
-                    width: (2 * step).min(end - at) as f32 * scale,
                     date: true,
                 });
-                at = at.saturating_add(step);
             }
             let local_offset = i64::from(crate::kit::clock::offset_minutes(at)) * MINUTE;
             let mut at = (at + local_offset).div_euclid(step) * step - local_offset + step;
@@ -542,16 +590,11 @@ fn ruler_parts(
                         (instant + shift).div_euclid(24 * 60 * MINUTE)
                     };
                     let date = local_day(at - step) != local_day(at);
-                    let extent = if date { 2 * step } else { step };
                     ticks.push(Tick {
                         instant: at,
                         x: left,
-                        width: extent.min(end - at) as f32 * scale,
                         date,
                     });
-                    if date {
-                        at += step;
-                    }
                 }
                 at += step;
             }
@@ -577,21 +620,14 @@ fn team_row(
 ) -> View {
     let key = row.key.clone();
     let selected = computed(move || store.focus().row.as_ref() == Some(&key));
-    let (bye, chips, chip_row) = (row.bye, row.chips.clone(), row.key.clone());
-    let bye_team = match &row.key {
-        RowKey::Team(team) => Some(team.clone()),
-        _ => None,
-    };
-    let name = row.name;
-    let team = stored(match &row.key {
-        RowKey::Team(team) => Some(team.clone()),
-        _ => None,
-    });
+    let (chips, chip_row) = (row.chips.clone(), row.key.clone());
+    let name = row.team.as_ref().map(|team| team.name.clone());
+    let short_name = row.team.as_ref().map(team_short_name).map(str::to_owned);
+    let action_row = stored(row.key.clone());
+    let team = stored(row.key.team().cloned());
     let select_team = move || {
         touch.notify();
-        if let Some(team) = team.with(|team| team.clone()) {
-            store.activate_team(&team);
-        }
+        action_row.with(|row| store.activate_team(row));
     };
     let team_options = move || {
         touch.notify();
@@ -599,53 +635,109 @@ fn team_row(
             store.open_team_options(team);
         }
     };
-    let logo = match (&row.key, row.initials) {
-        (RowKey::Team(team), Some(initials)) => Some(team_logo(store, kit, size, team, initials)),
-        _ => None,
-    };
+    let logo = row
+        .team
+        .as_ref()
+        .map(|team| team_logo(store, kit, size, team, look::LOGO_W));
     let fallback: fn() -> &'static str = if row.key == RowKey::Unscheduled {
         || tr("Time to be announced")
     } else {
         || tr("Other sports")
     };
     let label = stored(name.unwrap_or_else(|| fallback().to_owned()));
+    let short_label = stored(short_name.unwrap_or_else(|| fallback().to_owned()));
+    let label_width = signal(0.0_f32);
+    let fitted_label = computed(move || {
+        label.with(|full| {
+            let width = label_width.get();
+            if selected.get() || width <= 0.0 {
+                return full.clone();
+            }
+            short_label.with(|short| {
+                fit_team_header(full, short, width, text_width(size, CHANNEL, SANS, 400))
+            })
+        })
+    });
     let touch_targets = crate::kit::ui_kit::touch_surface();
     let has_chips = chips.iter().any(Option::is_some);
-    let chips_lane = row.chips_lane;
-    let lanes = row.lanes + usize::from(chips_lane > 0);
-    let height = move || px(lane_height(size) * lanes as f32);
+    let chip_edges = chips.each_ref().map(Option::is_some);
+    let first_lane = row
+        .cells
+        .iter()
+        .enumerate()
+        .filter(|(_, cell)| cell.lane == 0)
+        .map(|(index, cell)| (index, cell.event.interval))
+        .collect::<Vec<_>>();
+    let chips_separate = computed(move || {
+        has_chips
+            && !first_lane.is_empty()
+            && (touch_targets
+                || first_lane.iter().any(|&(index, interval)| {
+                    let bounds = cell_geometry(viewport, interval, index, size);
+                    let inset = edge_chip_width(size) + size.of(8.0);
+                    chip_gutter_hides_game(
+                        bounds,
+                        viewport.width.get(),
+                        inset,
+                        size.of(30.0),
+                        chip_edges,
+                    )
+                }))
+    });
+    let has_postponed = row
+        .cells
+        .iter()
+        .any(|cell| cell.event.status == EventStatus::Postponed);
+    let row_lane_height = computed(move || lane_height(size).max(game_height(size, has_postponed)));
+    let game_lanes = row.lanes;
+    let lanes = move || game_lanes + usize::from(chips_separate.get());
+    let games_height = move || row_lane_height.get() * game_lanes as f32;
+    let height =
+        move || px(games_height() + lane_height(size) * usize::from(chips_separate.get()) as f32);
     let team_column = view()
         .test_id("sports-team-channel")
         .w(move || viewport.team_width.get())
-        .h(height)
+        .min_h(height)
         .flex_shrink_0()
         .overflow_hidden()
         .px(move || size.px(8.0))
         .gap(move || size.px(10.0))
         .flex_row()
         .items_center()
-        .child((lanes > 1).then(|| {
-            let inset = move || px(cell_inset(size));
-            view()
-                .absolute()
-                .top(inset)
-                .bottom(inset)
-                .left(move || size.px(4.0))
-                .right(move || size.px(4.0))
-                .rounded(move || size.px(look::CELL_RADIUS))
-                .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
-                .pointer_events(PointerEvents::None)
-        }))
+        .child(when(
+            move || lanes() > 1,
+            move || {
+                let inset = move || px(cell_inset(size));
+                view()
+                    .absolute()
+                    .top(inset)
+                    .bottom(inset)
+                    .left(move || size.px(4.0))
+                    .right(move || size.px(4.0))
+                    .rounded(move || size.px(look::CELL_RADIUS))
+                    .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
+                    .pointer_events(PointerEvents::None)
+            },
+        ))
         .child(logo)
         .child(
-            text(move || label.with(|label| label.clone()))
+            text(move || fitted_label.get())
                 .test_id("sports-team-name")
                 .flex_1()
                 .min_w(px(0.0))
+                .on_layout(move |bounds: &Bounds<Points>| label_width.set(bounds.size.width.0))
                 .font_family(SANS)
-                .number_of_lines(1)
-                .text_overflow(nsh_core::EllipsizeMode::Tail)
-                .text_size(move || size.text_px(CHANNEL))
+                .number_of_lines(move || if selected.get() { 0_u32 } else { 2 })
+                .text_overflow(nsh_core::EllipsizeMode::Clip)
+                .text_size(move || {
+                    if selected.get() {
+                        size.text_px(CHANNEL)
+                    } else {
+                        fitted_label.with(|text| {
+                            text_size_to_fit(size, CHANNEL, SANS, 400, text, label_width.get())
+                        })
+                    }
+                })
                 .text_color(rgb(BRIGHT_TEXT)),
         );
     let team_column = if team.with(|team| team.is_some()) {
@@ -660,7 +752,7 @@ fn team_row(
     };
     view()
         .test_id("sports-team-row")
-        .h(height)
+        .min_h(height)
         .flex_row()
         .child(team_column)
         .child(
@@ -676,15 +768,18 @@ fn team_row(
                         touch,
                         size,
                         viewport,
+                        row_lane_height,
                         selected,
                         row.key.clone(),
-                        index,
-                        cell,
+                        (index, cell, chips_separate, chip_edges),
                     )
                 }))
-                .child(bye.then(|| bye_cell(store, kit, touch, size, selected, bye_team.clone())))
+                .child(
+                    row.absence
+                        .map(|absence| absence_cell(store, kit, touch, size, selected, absence)),
+                )
                 .child(has_chips.then(|| {
-                    // Reserve a lane when chips would cover a game or its touch target.
+                    // A separate chip lane starts below all game lanes.
                     let [before, after] = chips;
                     let end = |event: Option<Event>, after: bool| match event {
                         Some(event) => {
@@ -694,9 +789,8 @@ fn team_row(
                                     |style| {
                                         style
                                             .max_w(move || {
-                                                px((viewport.width.get() / 2.0
-                                                    - size.of(CHIP_EDGE_PAD))
-                                                .max(0.0))
+                                                px((viewport.width.get() / 2.0 - size.of(4.0))
+                                                    .max(0.0))
                                             })
                                             .overflow_hidden()
                                     },
@@ -706,11 +800,17 @@ fn team_row(
                     };
                     view()
                         .absolute()
-                        .top(move || px(lane_height(size) * chips_lane as f32))
+                        .top(move || {
+                            px(if chips_separate.get() {
+                                games_height()
+                            } else {
+                                0.0
+                            })
+                        })
                         .left(px(0.0))
                         .w(move || px(viewport.width.get()))
                         .h(move || px(lane_height(size)))
-                        .px(move || size.px(CHIP_EDGE_PAD))
+                        .px(move || size.px(4.0))
                         .flex_row()
                         .items_center()
                         .justify_between()
@@ -721,13 +821,43 @@ fn team_row(
         )
 }
 
+fn fit_team_header(full: &str, short: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
+    for name in [full, short] {
+        if measure(name) <= width {
+            return name.to_owned();
+        }
+        for (at, _) in name.rmatch_indices(char::is_whitespace) {
+            let (first, second) = (name[..at].trim_end(), name[at..].trim_start());
+            if !first.is_empty()
+                && !second.is_empty()
+                && measure(first) <= width
+                && measure(second) <= width
+            {
+                return format!("{first}\n{second}");
+            }
+        }
+    }
+    short.to_owned()
+}
+
 fn cell_height(size: Scale) -> f32 {
-    let height = size.whole(look::CELL_H);
+    let height = size
+        .whole(look::CELL_H)
+        .max(CELL_TITLE * size.text_factor_unit() * 2.4);
     if crate::kit::ui_kit::touch_surface() {
         height.max(crate::kit::ui_kit::TOUCH)
     } else {
         height
     }
+}
+
+fn game_height(size: Scale, postponed: bool) -> f32 {
+    cell_height(size)
+        + if postponed {
+            RULER * size.text_factor_unit() * 1.3
+        } else {
+            0.0
+        }
 }
 
 fn lane_height(size: Scale) -> f32 {
@@ -738,31 +868,40 @@ fn cell_inset(size: Scale) -> f32 {
     ((lane_height(size) - cell_height(size)) / 2.0).floor()
 }
 
-/// A bye week's row: a transparent cell with an ink-alt outline saying
-/// so, and when the team plays next.
-fn bye_cell(
+/// An empty schedule cell with the reason and the next known game.
+fn absence_cell(
     store: SportsStore,
     kit: Kit,
     touch: TouchHook,
     size: Scale,
     row_selected: Memo<bool>,
-    team: Option<TeamKey>,
+    absence: Absence,
 ) -> View {
-    let team = stored(team);
+    let test_id = match absence.reason {
+        AbsenceReason::CertifiedBye => "sports-bye",
+        AbsenceReason::NoGame | AbsenceReason::NoGameTonight => "sports-absence",
+    };
+    let absence = stored(absence);
     let focused = computed(move || {
         row_selected.get() && store.focus().event.is_none() && matches!(store.pane(), Pane::Grid)
     });
-    let words = move || {
-        team.with(|team| {
-            team.as_ref()
-                .map_or_else(|| tr("Bye week").to_owned(), |team| store.bye_text(team))
+    let words = computed(move || absence.with(|absence| store.absence_text(absence)));
+    let label = move || {
+        let (status, next) = words.get();
+        let text = next.map_or_else(|| status.to_owned(), |next| format!("{status} · {next}"));
+        absence.with(|absence| {
+            if absence.reason == AbsenceReason::NoGameTonight {
+                format!("{} · {text}", absence.team.name)
+            } else {
+                text
+            }
         })
     };
     let inset = move || px(cell_inset(size));
     view()
-        .test_id("sports-bye")
+        .test_id(test_id)
         .role(AccessibilityRole::Button)
-        .label(words)
+        .label(label)
         .accessibility_state(move || AccessibilityState {
             selected: focused.get(),
             ..Default::default()
@@ -792,86 +931,45 @@ fn bye_cell(
         })
         .on_press(move || {
             touch.notify();
-            if let Some(team) = team.with(|team| team.clone()) {
-                store.activate_team(&team);
+            let row = absence.with(|absence| absence.row_key());
+            store.activate_team(&row);
+        })
+        .child(absence_line(kit, size, focused, move || {
+            words.with(|(status, _)| (*status).to_owned())
+        }))
+        .child(dynamic(move || {
+            words
+                .with(|(_, next)| next.clone())
+                .map(|next| absence_line(kit, size, focused, move || next.clone()))
+        }))
+}
+
+fn absence_line(
+    kit: Kit,
+    size: Scale,
+    focused: Memo<bool>,
+    words: impl Fn() -> String + 'static,
+) -> Text {
+    text(words)
+        .font_family(SANS)
+        .number_of_lines(1)
+        .text_overflow(nsh_core::EllipsizeMode::Tail)
+        .text_size(move || tv_hint_size(size.text_px(RULER)))
+        .text_color(move || {
+            if focused.get() {
+                rgb(crate::theme::FOCUSED_TEXT)
+            } else {
+                rgba(look::colors(Look::Rest, false, &kit.with_theme(|t| t.guide()), 0, None).1)
             }
         })
-        .child(
-            text(words)
-                .font_family(SANS)
-                .number_of_lines(1)
-                .text_overflow(nsh_core::EllipsizeMode::Tail)
-                .text_size(move || tv_hint_size(size.text_px(RULER)))
-                .text_color(move || {
-                    if focused.get() {
-                        rgb(crate::theme::FOCUSED_TEXT)
-                    } else {
-                        rgba(
-                            look::colors(
-                                Look::Rest,
-                                false,
-                                &kit.with_theme(|t| t.guide()),
-                                0,
-                                None,
-                            )
-                            .1,
-                        )
-                    }
-                }),
-        )
 }
 
-fn chips_overlap_cells(
-    chips: &[Option<Event>; 2],
-    cells: &[Cell],
-    now: i64,
-    viewport: Viewport,
-    size: Scale,
-) -> bool {
-    let font = roboto_font(tv_hint_size(size.text_px(CAPTION)).0 * font_scale());
-    let chip_span = |event: &Option<Event>, after: bool| {
-        event.as_ref().map_or(0.0, |event| {
-            let label = chip_label(&chip_time(now, event), after);
-            measure_text(&font, &label).0.ceil() + size.of(CHIP_EDGE_PAD + 2.0 * CHIP_TEXT_PAD)
-        })
-    };
-    let before_end = chip_span(&chips[0], false);
-    let after_start = viewport.width.get() - chip_span(&chips[1], true);
-    // The default chip lane shares its vertical bounds with lane zero.
-    cells
-        .iter()
-        .enumerate()
-        .filter(|(_, cell)| cell.lane == 0)
-        .any(|(index, cell)| {
-            let (left, width) = cell_geometry(viewport, cell.event.interval, index, size);
-            width > 0.0 && (left < before_end || left + width > after_start)
-        })
+fn edge_chip_width(size: Scale) -> f32 {
+    size.whole(crate::kit::scale::text_room(32.0))
 }
 
-fn chip_time(now: i64, event: &Event) -> String {
-    event.interval.map_or_else(String::new, |interval| {
-        let start = interval.start();
-        let today = crate::kit::clock::date_only(now);
-        let date = crate::kit::clock::date_only(start);
-        let time = crate::kit::clock::time_only(start);
-        if date == today {
-            time
-        } else {
-            format!("{date} {time}")
-        }
-    })
-}
-
-fn chip_label(when: &str, after: bool) -> String {
-    if after {
-        format!("{when} ›")
-    } else {
-        format!("‹ {when}")
-    }
-}
-
-/// A game outside the visible hours, at that edge: "Sun 4:05 PM ›". A
-/// press focuses it and brings it into view.
+/// A game outside the visible hours. Pressing its arrow focuses it and
+/// brings it into view.
 fn edge_chip(
     store: SportsStore,
     kit: Kit,
@@ -881,8 +979,18 @@ fn edge_chip(
     event: Event,
     after: bool,
 ) -> View {
-    let when = chip_time(store.now(), &event);
-    let label = chip_label(&when, after);
+    let when = event.interval.map_or_else(String::new, |interval| {
+        let start = interval.start();
+        let today = crate::kit::clock::date_only(store.now());
+        let date = crate::kit::clock::date_only(start);
+        let time = crate::kit::clock::time_only(start);
+        if date == today {
+            time
+        } else {
+            format!("{date} {time}")
+        }
+    });
+    let label = if after { "›" } else { "‹" };
     let spoken = format!("{} · {when}", super::display_title(store, &event));
     let key = event.key.clone();
     view()
@@ -893,7 +1001,11 @@ fn edge_chip(
         .style_when(crate::kit::ui_kit::touch_surface, |style| {
             style.min_w(px(crate::kit::ui_kit::TOUCH))
         })
-        .px(move || size.px(CHIP_TEXT_PAD))
+        .style_when(
+            || !crate::kit::ui_kit::touch_surface(),
+            |style| style.w(move || px(edge_chip_width(size))),
+        )
+        .px(move || size.px(10.0))
         .justify_center()
         .rounded(move || size.px(look::CELL_RADIUS))
         .bg(move || rgb(kit.with_theme(|t| t.background.alt)))
@@ -905,9 +1017,10 @@ fn edge_chip(
         })
         .child(
             text(label)
+                .accessible(false)
                 .font_family(SANS)
                 .number_of_lines(1)
-                .text_size(move || tv_hint_size(size.text_px(CAPTION)))
+                .text_size(move || tv_hint_size(size.text_px(crate::kit::fonts::CAPTION)))
                 .text_color(rgb(crate::theme::LIST_TEXT)),
         )
 }
@@ -916,21 +1029,34 @@ pub(super) fn team_logo(
     store: SportsStore,
     kit: Kit,
     size: Scale,
-    team: &TeamKey,
-    initials: String,
+    team: &Team,
+    minimum_width: f32,
 ) -> View {
     let dark = computed(move || {
         let cell = kit.with_theme(|theme| theme.guide().cell);
         crate::theme::contrast(cell, 0xFFFFFF) > crate::theme::contrast(cell, 0)
     });
-    let logo = store.team_image(team.clone(), dark);
+    let logo = store.team_image(team.key.clone(), dark);
+    let code = team_code(team);
     let failed = signal(None);
-    look::logo_well(size, || true)
+    let source = computed(move || logo().filter(|source| failed.get().as_ref() != Some(source)));
+    let has_code = code.is_some();
+    let shown = move || has_code || source.get().is_some();
+    let badge_width = computed({
+        let code = code.clone();
+        move || {
+            let measure = text_width(size, RULER, SANS, 500);
+            let width = code.as_deref().map_or(0.0, measure);
+            badge_width(size.of(minimum_width), width, size.of(look::LOGO_PAD))
+        }
+    });
+    look::logo_well(size, shown)
+        .w(move || px(if shown() { badge_width.get() } else { 0.0 }))
         .flex_shrink_0()
         .bg(move || rgb(kit.with_theme(|theme| theme.guide().cell)))
         .accessibility_elements_hidden(true)
         .child(dynamic(move || {
-            if let Some(source) = logo().filter(|source| failed.get().as_ref() != Some(source)) {
+            if let Some(source) = source.get() {
                 let rejected = source.clone();
                 image(source)
                     .test_id("sports-team-logo")
@@ -940,18 +1066,23 @@ pub(super) fn team_logo(
                     .accessible(false)
                     .on_error(move |_: &str| failed.set(Some(rejected.clone())))
                     .into_element()
-            } else {
-                text(initials.clone())
+            } else if let Some(code) = code.clone() {
+                text(code)
                     .test_id("sports-team-initials")
                     .number_of_lines(1)
-                    .text_overflow(nsh_core::EllipsizeMode::Tail)
                     .font_family(SANS)
                     .font_weight(MEDIUM)
                     .text_size(move || size.text_px(RULER))
                     .text_color(move || rgb(kit.with_theme(|theme| theme.accent.light)))
                     .into_element()
+            } else {
+                view().into_element()
             }
         }))
+}
+
+fn badge_width(minimum: f32, measured: f32, padding: f32) -> f32 {
+    minimum.max(measured + 2.0 * padding + 1.0)
 }
 
 #[allow(
@@ -964,13 +1095,23 @@ fn game(
     touch: TouchHook,
     size: Scale,
     viewport: Viewport,
+    row_lane_height: Memo<f32>,
     row_selected: Memo<bool>,
     row: RowKey,
-    index: usize,
-    cell: Cell,
+    (index, cell, chips_separate, chip_edges): (usize, Cell, Memo<bool>, [bool; 2]),
 ) -> View {
     let interval = cell.event.interval;
-    let geometry = computed(move || cell_geometry(viewport, interval, index, size));
+    let postponed = cell.event.status == EventStatus::Postponed;
+    let height = move || game_height(size, postponed);
+    let geometry = computed(move || {
+        let bounds = cell_geometry(viewport, interval, index, size);
+        if cell.lane == 0 && !chips_separate.get() {
+            let inset = edge_chip_width(size) + size.of(8.0);
+            clear_chip_gutters(bounds, viewport.width.get(), inset, chip_edges)
+        } else {
+            bounds
+        }
+    });
     let key = cell.event.key.clone();
     let event_selected =
         computed(move || row_selected.get() && store.focus().event.as_ref() == Some(&key));
@@ -983,20 +1124,23 @@ fn game(
             Look::Rest
         };
         let (g, window) = kit.with_theme(|t| (t.guide(), t.background.window));
-        look::colors(look, false, &g, window, None)
+        let (background, foreground, _) = look::colors(look, false, &g, window, None);
+        let background = if postponed && look != Look::Focused {
+            look::colors(look, true, &g, window, None).0
+        } else {
+            background
+        };
+        (background, foreground)
     });
     let name = super::display_title(store, &cell.event);
     let title = name.clone();
     let key = cell.event.key.clone();
     let lane = cell.lane;
-    let details = computed(move || {
-        let scores = store.scores();
-        (
-            event_time(&cell.event, scores),
-            scores.for_event(&cell.event),
-        )
-    });
-    let label = move || details.with(|(time, _)| format!("{name} · {time}"));
+    let game = stored(cell.event);
+    let label = move || {
+        let time = game.with(|event| hub_event_time(event, store.scores()));
+        format!("{name} · {}", time.replace('\n', ", "))
+    };
     let event_for_menu = key.clone();
     let hover_row = row.clone();
     let hover_key = key.clone();
@@ -1008,8 +1152,37 @@ fn game(
             store.show_details(event_for_menu.clone(), false);
         }
     };
+    let padding = move || size.of(CELL_PADDING).min(geometry.get().1 * 0.12);
+    let available = move || (geometry.get().1 - 2.0 * padding()).max(0.0);
+    let fitted = computed(move || {
+        let measure = text_width(size, CELL_TITLE, CONDENSED, 400);
+        let fits = |text: &str| text.lines().all(|line| measure(line) <= available());
+        game.with(|event| {
+            let snapshot = store.snapshot();
+            let roles = snapshot
+                .venue_roles
+                .get(&event.key)
+                .map_or(&[][..], |r| &r[..]);
+            let matchup = event.matchup(roles);
+            if matchup.display_pair().is_none() {
+                return title.clone();
+            }
+            if store.scores() == iptv_presentation::sports::Scores::Visible
+                && !postponed
+                && let Some([first, second]) = matchup.display_pair()
+                && let Some((first, second)) = first.score.zip(second.score)
+            {
+                let prefix = format!("{first}–{second} · ");
+                let label = fit_timeline_matchup(matchup, |text| fits(&format!("{prefix}{text}")));
+                return format!("{prefix}{label}");
+            }
+            fit_timeline_matchup(matchup, fits)
+        })
+    });
+    let paired = game.with(|event| event.participants.len() == 2);
     look::program_cell(size)
-        .h(move || px(cell_height(size)))
+        .px(move || px(padding()))
+        .h(move || px(height()))
         .test_id("sports-game")
         .role(AccessibilityRole::Cell)
         .label(label)
@@ -1020,7 +1193,10 @@ fn game(
         })
         .absolute()
         .left(move || px(geometry.get().0))
-        .top(move || px(lane_height(size) * lane as f32 + cell_inset(size)))
+        .top(move || {
+            let lane_height = row_lane_height.get();
+            px(lane_height * lane as f32 + ((lane_height - height()) / 2.0).floor())
+        })
         .w(move || px(geometry.get().1))
         .style_when(move || geometry.get().1 <= 0.0, |style| style.invisible())
         .accessibility_elements_hidden(move || geometry.get().1 <= 0.0)
@@ -1048,14 +1224,30 @@ fn game(
         })
         .on_context_menu(move |_: &nsh_core::ContextMenuEvent| options())
         .child(
-            look::program_title(size, move || {
-                details.with(|(_, score)| match score {
-                    Some([first, second]) => format!("{first}–{second} · {title}"),
-                    None => title.clone(),
+            look::program_title(size, move || fitted.get())
+                .test_id("sports-game-title")
+                .number_of_lines(2)
+                .text_size(move || {
+                    if paired {
+                        fitted.with(|text| {
+                            text_size_to_fit(size, CELL_TITLE, CONDENSED, 400, text, available())
+                        })
+                    } else {
+                        size.text_px(CELL_TITLE)
+                    }
                 })
-            })
-            .text_color(move || rgba(color.get().1)),
+                .text_color(move || rgba(color.get().1)),
         )
+        .child(postponed.then(|| {
+            text(|| tr("Postponed"))
+                .test_id("sports-game-status")
+                .font_family(SANS)
+                .number_of_lines(1)
+                .text_size(move || {
+                    text_size_to_fit(size, RULER, SANS, 400, tr("Postponed"), available())
+                })
+                .text_color(move || rgba(color.get().1))
+        }))
 }
 
 fn click(store: SportsStore, touch: TouchHook, row: &RowKey, key: &EventKey) {
@@ -1063,6 +1255,35 @@ fn click(store: SportsStore, touch: TouchHook, row: &RowKey, key: &EventKey) {
     if store.focus_event(Some(row), key) {
         store.activate_focused();
     }
+}
+
+fn chip_gutter_hides_game(
+    bounds: (f32, f32),
+    viewport: f32,
+    inset: f32,
+    readable: f32,
+    chip_edges: [bool; 2],
+) -> bool {
+    let (_, remaining) = clear_chip_gutters(bounds, viewport, inset, chip_edges);
+    remaining < bounds.1.min(readable)
+}
+
+fn clear_chip_gutters(
+    (left, width): (f32, f32),
+    viewport: f32,
+    inset: f32,
+    [before, after]: [bool; 2],
+) -> (f32, f32) {
+    if !before && !after {
+        return (left, width);
+    }
+    let start = if before { left.max(inset) } else { left };
+    let end = if after {
+        (left + width).min(viewport - inset)
+    } else {
+        left + width
+    };
+    (start, (end - start).max(0.0))
 }
 
 fn cell_geometry(
@@ -1169,7 +1390,69 @@ fn trackball(viewport: Viewport, touch: TouchHook, body: View) -> impl IntoEleme
 
 #[cfg(test)]
 mod tests {
-    use super::{clip_cell, lane_for, touch_cell};
+    use super::{
+        TICK_STEP, Tick, badge_width, clip_cell, lane_for, ruler_labels, tick_step, touch_cell,
+    };
+
+    #[test]
+    fn measured_ruler_labels_skip_partial_edges_and_leave_room_for_dates() {
+        assert_eq!(tick_step(61.0, 60.0 / TICK_STEP as f32), 2 * TICK_STEP);
+        assert_eq!(tick_step(60.0, 62.0 / TICK_STEP as f32), TICK_STEP);
+        let ticks = [-4.0, 4.0, 26.0, 68.0, 90.0].map(|x| Tick {
+            instant: x as i64,
+            x,
+            date: x == 26.0,
+        });
+        let measure = |_: &str| 27.0;
+        let times = ruler_labels(ticks.iter(), 100.0, 4.0, measure, |at| at.to_string());
+        let dates = ruler_labels(
+            ticks.iter().filter(|tick| tick.date),
+            100.0,
+            4.0,
+            measure,
+            |_| "Tue 15 Dec".into(),
+        );
+        assert_eq!(
+            times
+                .iter()
+                .map(|tick| tick.text.as_str())
+                .collect::<Vec<_>>(),
+            ["4", "68"]
+        );
+        assert_eq!(dates[0].text, "Tue 15 Dec");
+    }
+
+    #[test]
+    fn four_letter_badge_keeps_the_complete_measured_code_at_large_type() {
+        assert_eq!(badge_width(44.0, 41.0, 4.0), 50.0);
+        assert_eq!(badge_width(44.0, 29.0, 4.0), 44.0);
+    }
+
+    #[test]
+    fn visible_game_boxes_clear_chips_at_both_edges() {
+        assert!(super::chip_gutter_hides_game(
+            (2.0, 30.0),
+            300.0,
+            40.0,
+            30.0,
+            [true, false]
+        ));
+        assert!(!super::chip_gutter_hides_game(
+            (2.0, 150.0),
+            300.0,
+            40.0,
+            30.0,
+            [true, false]
+        ));
+        assert_eq!(
+            super::clear_chip_gutters((2.0, 296.0), 300.0, 40.0, [true, true]),
+            (40.0, 220.0)
+        );
+        assert_eq!(
+            super::clear_chip_gutters((80.0, 80.0), 300.0, 40.0, [true, false]),
+            (80.0, 80.0)
+        );
+    }
 
     #[test]
     fn viewport_midpoint_inside_a_gap_resumes_at_the_next_game() {

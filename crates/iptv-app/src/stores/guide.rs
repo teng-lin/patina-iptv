@@ -23,9 +23,10 @@ use nsh_core::prelude::*;
 use crate::kit::guide_appearance::NowLine;
 
 /// Read-only projection of one window's guide state.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct GuideFacts {
     list: Signal<Rc<ChannelList>>,
+    pub(crate) game_guide: Option<Rc<GameGuide>>,
 }
 
 impl GuideFacts {
@@ -99,6 +100,7 @@ pub(crate) enum GuideCommand {
     FocusGuideTop,
     ReplaceList {
         list: Rc<ChannelList>,
+        game_guide: Option<Rc<GameGuide>>,
         entry: usize,
         owed: bool,
         keep_scroll: bool,
@@ -161,6 +163,7 @@ pub(crate) struct GuideHooks {
     pub(crate) show_playing_panel: Rc<dyn Fn()>,
     pub(crate) now_ms: Rc<dyn Fn() -> u64>,
     pub(crate) guide_data: Rc<dyn Fn() -> u64>,
+    pub(crate) game_guide_includes: Rc<dyn Fn(usize, Program) -> bool>,
     pub(crate) guide_pages: Rc<dyn Fn() -> u64>,
     pub(crate) data_version: Rc<dyn Fn() -> u64>,
     pub(crate) library_version: Rc<dyn Fn() -> u64>,
@@ -236,6 +239,7 @@ impl Default for GuideHooks {
             show_playing_panel: Rc::new(|| {}),
             now_ms: Rc::new(|| 0),
             guide_data: Rc::new(|| 0),
+            game_guide_includes: Rc::new(|_, _| true),
             guide_pages: Rc::new(|| 0),
             data_version: Rc::new(|| 0),
             library_version: Rc::new(|| 0),
@@ -301,6 +305,16 @@ impl Default for GuideHooks {
     }
 }
 
+/// A game and the sports listings available at its guide time.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct GameGuide {
+    pub event: iptv_core::sports::Event,
+    pub title: String,
+    pub at: i64,
+    pub notice: Option<String>,
+    pub options: Vec<iptv_core::sports::WatchOption>,
+}
+
 /// Per-window guide state.
 #[derive(Clone, Copy)]
 pub(crate) struct GuideStore {
@@ -317,6 +331,7 @@ pub(crate) struct GuideStore {
     scroll_list_revision: Signal<u64>,
     visible_rows: Signal<Option<(usize, usize)>>,
     hooks: Stored<Rc<GuideHooks>>,
+    game_guide: Signal<Option<Rc<GameGuide>>>,
 }
 
 impl GuideStore {
@@ -334,6 +349,7 @@ impl GuideStore {
             scroll_list_revision: signal(0),
             visible_rows: signal(None),
             hooks: stored(Rc::new(hooks)),
+            game_guide: signal(None),
         }
     }
 
@@ -361,6 +377,7 @@ impl GuideStore {
             scroll_list_revision: signal(0),
             visible_rows: signal(None),
             hooks: stored(Rc::new(hooks)),
+            game_guide: signal(None),
         }
     }
 
@@ -369,7 +386,10 @@ impl GuideStore {
     }
 
     pub(crate) fn facts(&self) -> GuideFacts {
-        GuideFacts { list: self.list }
+        GuideFacts {
+            list: self.list,
+            game_guide: self.game_guide.get(),
+        }
     }
 
     pub(crate) fn focus(&self) -> Focus {
@@ -502,12 +522,23 @@ impl GuideStore {
         out
     }
 
+    fn game_minute(&self, view: &ListView) -> Option<i32> {
+        let guide = self.game_guide.get_untracked()?;
+        Some(crate::kit::clock::minute_of(&**view.catalog(), guide.at))
+    }
+
     pub(crate) fn step_focus(&self, cols: &Columns, view: &ListView, step: FocusStep) -> Outcome {
         batch(|| {
             let direction = matches!(step, FocusStep::Navigate(_));
             let mut out = Outcome::None;
             self.focus.update(|f| {
                 out = match step {
+                    FocusStep::Navigate(Move::Left | Move::Right)
+                        if f.pane == Pane::Guide
+                            && self.game_guide.with_untracked(Option::is_some) =>
+                    {
+                        Outcome::None
+                    }
                     FocusStep::Navigate(mv) => f.navigate(mv, cols, view),
                     FocusStep::Ok => f.ok(cols, view),
                     FocusStep::Back => f.back(cols, view),
@@ -547,15 +578,28 @@ impl GuideStore {
     pub(crate) fn command(&self, cmd: GuideCommand) {
         match cmd {
             GuideCommand::Tick { now, view } => {
+                let kickoff = self.game_minute(&view);
                 self.focus.update(|f| {
                     f.tick(now, &view);
+                    if let Some(kickoff) = kickoff {
+                        f.cursor = kickoff;
+                        f.window = home_window(kickoff);
+                    }
                 });
             }
             GuideCommand::Tap { row, minute, view } => {
+                let minute = self.game_minute(&view).unwrap_or(minute);
                 self.focus.update(|f| f.tap(row, minute, &view));
             }
             GuideCommand::ShowChannel { row, view } => {
-                self.focus.update(|f| f.show_channel(row, &view));
+                let kickoff = self.game_minute(&view);
+                self.focus.update(|f| {
+                    if let Some(kickoff) = kickoff {
+                        f.tap(row, kickoff, &view);
+                    } else {
+                        f.show_channel(row, &view);
+                    }
+                });
             }
             GuideCommand::SelectGroup(entry) => {
                 self.focus.update(|f| f.group = entry);
@@ -579,6 +623,10 @@ impl GuideStore {
                     f.toggle_groups(&view);
                 });
             }
+            GuideCommand::StepTime { .. }
+            | GuideCommand::PanTo { .. }
+            | GuideCommand::JumpToNow
+                if self.game_guide.with_untracked(Option::is_some) => {}
             GuideCommand::StepTime { minutes, view } => batch(|| {
                 self.focus.update(|f| f.step_time(minutes, &view));
                 self.note_navigation();
@@ -641,6 +689,7 @@ impl GuideStore {
             }
             GuideCommand::ReplaceList {
                 list,
+                game_guide,
                 entry,
                 owed,
                 keep_scroll,
@@ -648,6 +697,9 @@ impl GuideStore {
                 view,
             } => batch(|| {
                 let changed = self.list.with_untracked(|prev| *prev != list);
+                if self.game_guide.with_untracked(|prev| prev != &game_guide) {
+                    self.game_guide.set(game_guide);
+                }
                 self.list.set(list);
                 self.focus.update(|f| {
                     f.group = entry;
@@ -655,6 +707,11 @@ impl GuideStore {
                         f.go_to_top();
                     }
                     f.restore(row, &view);
+                    if let Some(minute) = self.game_minute(&view) {
+                        f.cursor = minute;
+                        f.window = home_window(minute);
+                        f.close_columns();
+                    }
                 });
                 if changed && !keep_scroll {
                     self.scroll_list_revision.update(|n| *n = n.wrapping_add(1));

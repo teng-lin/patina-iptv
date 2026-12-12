@@ -28,6 +28,18 @@ const NBA_BASKETBALL: &str = "NBA Basketball: Northport vs. Lake City";
 const NFL_FOOTBALL: &str = "NFL Football: Ridgefield vs. High Plains";
 const NEXT: &str = "NBA: Northport vs Summit";
 const NON_SPORT: &str = "Generated Documentary";
+const CONSOLIDATION_CASES: [(&str, &str, &str); 2] = [
+    (
+        "nfl",
+        "NFL: Ridgefield at High Plains",
+        "NFL: Ridgefield at New Harbor",
+    ),
+    (
+        "premier-league",
+        "Premier League: Thornwick United v Calderby Rovers",
+        "Premier League: Thornwick United v West Halden United",
+    ),
+];
 
 type Listing<'a> = (&'a str, i64, Option<i64>, &'a str);
 
@@ -243,11 +255,58 @@ impl App {
         ))
         .unwrap()
     }
+
+    fn publish_matchups(&mut self, listings: &[Listing<'_>]) {
+        let metadata: Vec<_> = listings
+            .iter()
+            .map(|&(channel, _, _, _)| AiringMetadata {
+                channel,
+                sub_title: None,
+                description: None,
+                category: None,
+                broadcast: Broadcast::Live,
+            })
+            .collect();
+        self.publish_with_guide(listings, [MatchKind::TvgId; 2], NOW, None, &metadata);
+    }
 }
 impl Drop for App {
     fn drop(&mut self) {
         assert!(self.owner.drain_services());
     }
+}
+
+#[test]
+fn live_listing_verification_follows_the_program_displayed_at_a_subminute_boundary() {
+    let mut app = App::new();
+    let handoff = NOW + HOUR + 30;
+    app.publish(
+        &[
+            (ARENA[0], NOW, Some(handoff), FIRST),
+            (ARENA[0], handoff, Some(NOW + 2 * HOUR), NON_SPORT),
+        ],
+        [MatchKind::TvgId; 2],
+        NOW,
+    );
+    let now = handoff - 15;
+    let snapshot = app.query(now);
+    let choice = &snapshot.options[0];
+    assert!(choice.option.confirms_live(&choice.option.event, now));
+    let row = app.owner.sports_option_current_row(choice).unwrap();
+    let schedule = app.owner.schedule();
+    let minute = iptv_core::guide::now_minute(&*schedule, now, 0);
+    assert_eq!(
+        schedule.listing(row, schedule.program_at(row, minute)),
+        Some(iptv_core::guide::Listing::Title(NON_SPORT.into())),
+    );
+    assert!(
+        app.owner
+            .sports_has_verified_live_listing(&snapshot, row, minute - 1, now - 60)
+    );
+    assert!(
+        !app.owner
+            .sports_has_verified_live_listing(&snapshot, row, minute, now)
+    );
 }
 
 #[test]
@@ -507,7 +566,7 @@ fn renaming_a_timeshifted_station_preserves_its_display_name_and_abstention() {
     app.publish(
         &[
             (ARENA[0], NOW, Some(NOW + 2 * HOUR), FIRST),
-            (ARENA[1], NOW, Some(NOW + 2 * HOUR), NEXT),
+            (ARENA[1], NOW, Some(NOW + 2 * HOUR), FIRST),
         ],
         [MatchKind::TvgId; 2],
         NOW,
@@ -587,7 +646,12 @@ fn inferred_and_trimmed_ends_and_conflicting_manual_bindings_abstain() {
     let listings = [
         (ARENA[0], NOW, None, FIRST),
         (ARENA[0], NOW + HOUR, Some(NOW + 2 * HOUR), NON_SPORT),
-        (ARENA[1], NOW, Some(NOW + HOUR + 120), NEXT),
+        (
+            ARENA[1],
+            NOW,
+            Some(NOW + HOUR + 120),
+            "NBA: East Bay vs Summit",
+        ),
         (ARENA[1], NOW + HOUR, Some(NOW + 2 * HOUR), NON_SPORT),
     ];
     app.publish(&listings, [MatchKind::TvgId; 2], NOW);
@@ -812,6 +876,266 @@ fn foreground_reminder_uses_current_event_and_preference_and_duplicate_taps_neve
         .is_none(),
         "a canceled preference must retire old taps"
     );
+}
+
+#[test]
+fn consolidated_matchups_pool_staggered_channels_and_keep_airing_dismissals() {
+    for (_, title, _) in CONSOLIDATION_CASES {
+        let mut app = App::new();
+        let start = NOW;
+        let now = start + HOUR;
+        for offset in [10, 25, 59, 70] {
+            let later = start + offset * 60;
+            app.publish_matchups(&[
+                (ARENA[0], start, Some(start + 2 * HOUR), title),
+                (ARENA[1], later, Some(later + 2 * HOUR), title),
+            ]);
+            let snapshot = app.query(now);
+            assert_eq!(snapshot.events.len(), 1, "{title}, offset {offset}");
+            let event = &snapshot.events[0];
+            assert_eq!(event.interval.unwrap().start(), start);
+            assert_eq!(snapshot.search(&event.participants[0].name), vec![event]);
+            assert_eq!(snapshot.options.len(), 2);
+            for choice in &snapshot.options {
+                assert_eq!(choice.option.event, event.key);
+                assert_eq!(choice.option.status, WatchStatus::Confirmed);
+                assert!(
+                    block_on(app.owner.revalidate_sports(
+                        choice.clone(),
+                        now,
+                        InspectionControl::default(),
+                    ))
+                    .is_ok()
+                );
+            }
+        }
+        let before = app.query(now);
+        let later = before
+            .options
+            .iter()
+            .find(|choice| choice.option.channel.channel == ARENA[1])
+            .unwrap();
+        block_on(app.owner.dismiss_sports_option(later)).unwrap();
+        let after = app.query(now);
+        assert_eq!(after.events, before.events);
+        for choice in &after.options {
+            let status = if choice.option.channel.channel == ARENA[1] {
+                WatchStatus::Restricted
+            } else {
+                WatchStatus::Confirmed
+            };
+            assert_eq!(choice.option.status, status);
+        }
+    }
+}
+
+#[test]
+fn consolidated_matchups_keep_a_fixture_and_leave_the_conflict_in_the_guide() {
+    use iptv_core::sports::{EventKey, EventStatus, FixtureRef, VenueRole};
+    use iptv_runtime::sports::fixtures::{
+        FixtureConsent, FixtureCoverage, FixtureRecord, FixtureWindow, SyntheticProvider,
+    };
+
+    for (league, title, conflict) in CONSOLIDATION_CASES {
+        let mut app = App::new();
+        let now = NOW + HOUR;
+        // The verified guide listing begins earlier than the provider kickoff.
+        let listings = [
+            (ARENA[0], NOW, Some(NOW + 2 * HOUR), title),
+            (ARENA[1], NOW + 60, Some(NOW + 2 * HOUR), conflict),
+        ];
+        app.publish_matchups(&listings[..1]);
+        let previous = app.query(now);
+        let mut event = previous.events[0].clone();
+        let prior_key = event.key.clone();
+        event.key = EventKey(format!("generated-{league}-fixture"));
+        event.interval = Interval::new(NOW + 5 * 60, NOW + 2 * HOUR);
+        event.status = EventStatus::Live;
+        event.scores = Some([2, 0]);
+        let roles = if league == "nfl" {
+            [VenueRole::Away, VenueRole::Home]
+        } else {
+            [VenueRole::Home, VenueRole::Away]
+        };
+        let record = FixtureRecord {
+            identity: FixtureRef {
+                provider: "generated-schedule".into(),
+                league: league.into(),
+                sport: "generated-team-sport".into(),
+                event: "generated-match".into(),
+            },
+            event: event.clone(),
+            matchup_names: Vec::new(),
+            matchup_abbreviations: Vec::new(),
+            event_label: None,
+            roles: roles.to_vec(),
+            season: None,
+            edition: None,
+            broadcasts: Vec::new(),
+            logos: Vec::new(),
+            directory_logos: Vec::new(),
+        };
+        app.publish_matchups(&listings);
+        let guide_only = app.query(now);
+        assert_eq!(guide_only.events.len(), 1, "earlier verified listing wins");
+        assert_eq!(guide_only.events[0].key, prior_key);
+
+        app.owner
+            .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+                vec![record],
+                FixtureCoverage::Complete,
+            ))));
+        app.owner
+            .set_sports_fixture_consent(FixtureConsent::OptedIn);
+        app.owner.set_sports_fixtures_visible(true);
+        let scope = FixtureWindow::new(
+            LeagueKey(league.into()),
+            Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
+        )
+        .unwrap();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(app.owner.refresh_sports_fixtures(scope, now))
+            .unwrap();
+
+        let joined = app.query(now);
+        assert_eq!(joined.events, vec![event.clone()]);
+        assert_eq!(joined.venue_roles(&event.key), roles);
+        assert!(joined.venue_roles(&prior_key).is_empty());
+        assert_eq!(joined.links.projected(&prior_key), Some(&event.key));
+        assert_eq!(joined.links.canonical(&prior_key), None);
+        assert_eq!(joined.options.len(), 1);
+        assert_eq!(joined.options[0].option.channel.channel, ARENA[0]);
+        let loaded = app
+            .store
+            .load_epg(app.source, &EpgWindow::from(NOW, 4))
+            .unwrap();
+        assert!(
+            loaded
+                .programs(&ChannelKey::new(ARENA[1]), NOW, NOW + 2 * HOUR)
+                .any(|program| program.title() == conflict)
+        );
+    }
+}
+
+#[test]
+fn consolidated_matchups_keep_an_unknown_opponents_channel_unverified() {
+    for ((_, title, _), partial) in CONSOLIDATION_CASES.into_iter().zip([
+        "NFL: Ridgefield at TBA",
+        "Premier League: Thornwick United v TBA",
+    ]) {
+        let mut app = App::new();
+        app.publish_matchups(&[
+            (ARENA[0], NOW, Some(NOW + 2 * HOUR), partial),
+            (ARENA[1], NOW + 60, Some(NOW + 2 * HOUR), title),
+        ]);
+        let snapshot = app.query(NOW + HOUR);
+        let [event] = snapshot.events.as_slice() else {
+            panic!("expected one game for {partial}");
+        };
+        assert_eq!(event.participants.len(), 2);
+        assert_eq!(event.interval.unwrap().start(), NOW + 60);
+        assert_eq!(snapshot.options.len(), 2);
+        for choice in &snapshot.options {
+            assert_eq!(choice.option.event, event.key);
+            assert_eq!(
+                choice.option.status,
+                if choice.option.channel.channel == ARENA[0] {
+                    WatchStatus::Possible
+                } else {
+                    WatchStatus::Confirmed
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn consolidated_matchups_deliver_a_reminder_for_the_later_listing_once() {
+    use iptv_runtime::{LocalTask, RuntimeEvent};
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+
+    for (_, title, _) in CONSOLIDATION_CASES {
+        let mut app = App::new();
+        let kickoff = NOW + HOUR;
+        let later = kickoff + 25 * 60;
+        let now = kickoff - 60;
+        let first_listing = (ARENA[0], kickoff, Some(kickoff + HOUR), title);
+        let later_listing = (ARENA[1], later, Some(later + HOUR), title);
+        app.publish_matchups(&[later_listing]);
+        let before = app.query(now);
+        let event = &before.events[0];
+        let original = block_on(app.owner.upsert_sports_reminder(
+            event.key.clone(),
+            120,
+            event.interval.unwrap(),
+            now,
+        ))
+        .unwrap();
+        app.publish_matchups(&[first_listing, later_listing]);
+        let after = app.query(now);
+        assert_eq!(after.events.len(), 1);
+        let canonical = &after.events[0].key;
+        assert_ne!(canonical, &original.event);
+        assert_eq!(after.links.projected(&original.event), Some(canonical));
+
+        let tasks: Rc<RefCell<VecDeque<LocalTask>>> = Default::default();
+        let enqueue = tasks.clone();
+        app.owner.bind_tasks(
+            move |task| enqueue.borrow_mut().push_back(task),
+            |_| Box::pin(std::future::ready(())),
+        );
+        let deliveries: Rc<RefCell<Vec<_>>> = Default::default();
+        let seen = deliveries.clone();
+        app.owner.bind(move |event| {
+            if let RuntimeEvent::SportsReminderDue(alarm) = event {
+                seen.borrow_mut().push(alarm);
+            }
+        });
+        for _ in 0..2 {
+            app.owner.schedule_sports_reminders(&after, now);
+            run_reminder_tasks(&tasks);
+            app.owner.quiesce_sports_reminders();
+        }
+        app.publish_matchups(&[first_listing]);
+        let after = app.query(now);
+        assert_eq!(after.links.projected(&original.event), Some(canonical));
+        let additional = block_on(app.owner.upsert_sports_reminder(
+            canonical.clone(),
+            120,
+            after.events[0].interval.unwrap(),
+            now,
+        ))
+        .unwrap();
+        app.owner.schedule_sports_reminders(&after, now);
+        run_reminder_tasks(&tasks);
+        let delivered = deliveries.borrow();
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0].key, original.key);
+        assert_eq!(delivered[0].kickoff, kickoff);
+        let tapped = block_on(app.owner.resolve_sports_reminder_tap(
+            delivered[0].clone(),
+            Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
+            now,
+            InspectionControl::default(),
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!(&tapped.key, canonical);
+        block_on(
+            app.owner
+                .cancel_sports_reminders(vec![original.key, additional.key]),
+        )
+        .unwrap();
+        assert!(
+            block_on(app.owner.list_sports_reminders())
+                .unwrap()
+                .is_empty()
+        );
+    }
 }
 
 #[test]
@@ -1100,6 +1424,7 @@ fn espn_broadcasters_suggest_eligible_lineup_feeds_without_watch_authority() {
                     key: TeamKey(format!("nba:{id}")),
                     name: name.into(),
                     initials: String::new(),
+                    short_name: None,
                 })
                 .into(),
             interval: Interval::new(kickoff, NOW + 2 * HOUR),
@@ -1287,7 +1612,7 @@ fn verify_partial_espn_fixture(
         [MatchKind::TvgId; 2],
         NOW,
     );
-    let now = NOW + 360;
+    let now = NOW + 60;
     let prior = app.query(now);
     let local_choice = prior
         .options
@@ -1319,6 +1644,7 @@ fn verify_partial_espn_fixture(
                     key: TeamKey(key.into()),
                     name: name.into(),
                     initials: name.into(),
+                    short_name: None,
                 })
                 .collect(),
             interval: Interval::new(NOW + offset, NOW + 2 * HOUR + offset),
@@ -1360,6 +1686,21 @@ fn verify_partial_espn_fixture(
         .find(|event| event.key == local_key)
         .unwrap();
     assert_eq!(game.scores, Some([12, 7]));
+    let official = first.event.interval.unwrap();
+    assert_eq!(game.interval.unwrap().start(), official.start());
+    assert_eq!(
+        joined.reminder_time(game),
+        first
+            .event
+            .interval
+            .map(iptv_runtime::sports::ReminderTime::Kickoff)
+    );
+    assert_eq!(
+        prior.reminder_time(&prior.events[0]),
+        prior.events[0]
+            .interval
+            .map(iptv_runtime::sports::ReminderTime::Airing)
+    );
     let confirmed = joined
         .options
         .iter()
@@ -1369,6 +1710,42 @@ fn verify_partial_espn_fixture(
         .unwrap();
     assert!(confirmed.can_dismiss());
     assert_eq!(confirmed.option.airing.start(), NOW);
+    let queue: Rc<std::cell::RefCell<std::collections::VecDeque<iptv_runtime::LocalTask>>> =
+        Default::default();
+    let enqueue = queue.clone();
+    app.owner.bind_tasks(
+        move |task| enqueue.borrow_mut().push_back(task),
+        |_| Box::pin(std::future::ready(())),
+    );
+    let alarms = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let posted = alarms.clone();
+    app.owner.bind(move |event| {
+        if let iptv_runtime::RuntimeEvent::SportsReminderDue(alarm) = event {
+            posted.borrow_mut().push(alarm);
+        }
+    });
+    block_on(
+        app.owner
+            .upsert_sports_reminder(local_key.clone(), 120, official, now),
+    )
+    .unwrap();
+    app.owner.schedule_sports_reminders(&joined, now);
+    run_reminder_tasks(&queue);
+    let alarm = alarms.borrow_mut().pop().expect("an advance notice is due");
+    assert_eq!(alarm.kickoff, official.start());
+    let notice = block_on(app.owner.resolve_sports_reminder_notice(
+        alarm,
+        scope.interval(),
+        now,
+        InspectionControl::default(),
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        notice.time,
+        iptv_runtime::sports::ReminderTime::Kickoff(official)
+    );
+
     let approval = block_on(app.owner.revalidate_sports(
         confirmed.clone(),
         now,
@@ -1587,16 +1964,18 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
                     key: remote_teams[1].clone(),
                     name: "Generated Overseas Name".into(),
                     initials: "GO".into(),
+                    short_name: None,
                 },
                 Team {
                     key: remote_teams[0].clone(),
                     name: "Generated Regional Name".into(),
                     initials: "GR".into(),
+                    short_name: None,
                 },
             ]
             .into(),
             interval: Interval::new(kickoff, NOW + 2 * HOUR),
-            status: EventStatus::Live,
+            status: EventStatus::Scheduled,
             scores: Some([3, 0]),
         },
         matchup_names: Vec::new(),
@@ -1611,7 +1990,7 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     };
     app.owner
         .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-            vec![fixture],
+            vec![fixture.clone()],
             FixtureCoverage::Complete,
         ))));
     app.owner
@@ -1682,15 +2061,6 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     assert_eq!(joined.search("overseas")[0].key, local_key);
     assert_eq!(joined.search("lake city")[0].key, local_key);
 
-    let mut older_publication = joined.clone();
-    older_publication.events[0].interval = Interval::new(kickoff - 1, NOW + 2 * HOUR);
-    app.owner.schedule_sports_reminders(&older_publication, now);
-    run_reminder_tasks(&tasks);
-    assert!(
-        delivered.borrow().is_empty(),
-        "the redirect cannot authorize an obsolete kickoff"
-    );
-
     app.owner.schedule_sports_reminders(&joined, now);
     run_reminder_tasks(&tasks);
     let delivered = delivered.borrow();
@@ -1703,6 +2073,19 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     assert_eq!(alarm.key, reminder.key);
     assert_eq!(alarm.event, remote_key);
     assert_eq!(alarm.kickoff, kickoff);
+    let notice = block_on(app.owner.resolve_sports_reminder_notice(
+        alarm.clone(),
+        window,
+        now,
+        InspectionControl::default(),
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        notice.time,
+        iptv_runtime::sports::ReminderTime::Kickoff(game)
+    );
+    assert_eq!(notice.event.key, local_key);
     let tap = |alarm| {
         block_on(app.owner.resolve_sports_reminder_tap(
             alarm,
@@ -1744,7 +2127,7 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     app.owner
         .set_sports_fixture_consent(FixtureConsent::OptedIn);
     executor
-        .block_on(app.owner.refresh_sports_fixtures(scope, now))
+        .block_on(app.owner.refresh_sports_fixtures(scope.clone(), now))
         .unwrap();
     assert_eq!(
         app.query(now).links.canonical(&remote_key),
@@ -1760,9 +2143,44 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     assert_eq!(split.options[0].option.status, WatchStatus::Restricted);
     assert_eq!(split.search("overseas")[0].key, remote_key);
     assert_eq!(
-        tap(alarm),
+        tap(alarm.clone()),
         Some(remote_key.clone()),
         "the original event is reachable when its link is revoked"
+    );
+    let stale_at = now + 16 * 60;
+    let stale = app.query(stale_at);
+    assert_eq!(stale.fixture_coverage, FixtureCoverage::Stale);
+    assert!(stale.events.iter().any(|event| event.key == remote_key));
+    assert!(
+        block_on(app.owner.resolve_sports_reminder_notice(
+            alarm.clone(),
+            window,
+            stale_at,
+            InspectionControl::default(),
+        ))
+        .unwrap()
+        .is_none(),
+        "retained fixture-only data cannot authorize a native notice"
+    );
+
+    let mut time_to_be_announced = fixture;
+    time_to_be_announced.event.interval = None;
+    time_to_be_announced.event.status = EventStatus::Unknown;
+    app.owner
+        .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+            vec![time_to_be_announced],
+            FixtureCoverage::Complete,
+        ))));
+    app.owner
+        .set_sports_fixture_consent(FixtureConsent::OptedIn);
+    app.owner.set_sports_fixtures_visible(true);
+    executor
+        .block_on(app.owner.refresh_sports_fixtures(scope, now))
+        .unwrap();
+    assert_eq!(
+        tap(alarm),
+        Some(remote_key),
+        "an existing tap still resolves a fixture which lost its kickoff time"
     );
     let saved = block_on(app.owner.list_sports_reminders()).unwrap();
     assert_eq!(saved, vec![reminder]);
@@ -1921,10 +2339,10 @@ fn fixture_retrieval_rechecks_the_stored_listing_and_fresh_schedule() {
         Err(InspectionError::StaleEvidence)
     ));
     let ambiguous = app.query(now);
-    for key in [first_key, second_key] {
-        let event = ambiguous.links.canonical(&key).unwrap_or(&key);
-        assert!(ambiguous.events.iter().any(|game| &game.key == event));
-    }
+    assert_eq!(ambiguous.events.len(), 1);
+    assert_eq!(ambiguous.events[0].key, first_key);
+    assert_eq!(ambiguous.links.canonical(&second_key), Some(&second_key));
+    assert_eq!(ambiguous.suppressed_fixtures()[0].key, second_key);
     assert!(
         ambiguous
             .options
@@ -2344,4 +2762,170 @@ fn coverage_report_counts_games_without_changing_the_sports_snapshot() {
     assert!(!output.contains("Generated"));
     assert!(!output.contains("https://"));
     print!("{output}");
+}
+
+fn status_fixture(
+    id: &str,
+    status: iptv_core::sports::EventStatus,
+    interval: Interval,
+) -> iptv_runtime::sports::fixtures::FixtureRecord {
+    use iptv_core::sports::{Event, EventKey, FixtureRef, Team, VenueRole};
+    use iptv_runtime::sports::fixtures::FixtureRecord;
+
+    let league = LeagueKey("nba".into());
+    FixtureRecord {
+        identity: FixtureRef {
+            provider: "espn".into(),
+            sport: "basketball".into(),
+            league: league.0.clone(),
+            event: id.into(),
+        },
+        event: Event {
+            key: EventKey(id.into()),
+            league: league.clone(),
+            participants: [
+                ("generated-lake-city", "Lake City"),
+                ("generated-northport", "Northport"),
+            ]
+            .into_iter()
+            .map(|(key, name)| Team {
+                key: TeamKey(key.into()),
+                name: name.into(),
+                initials: String::new(),
+                short_name: None,
+            })
+            .collect(),
+            interval: Some(interval),
+            status,
+            scores: None,
+        },
+        matchup_names: Vec::new(),
+        matchup_abbreviations: Vec::new(),
+        event_label: None,
+        roles: vec![VenueRole::Away, VenueRole::Home],
+        season: None,
+        edition: None,
+        broadcasts: Vec::new(),
+        logos: Vec::new(),
+        directory_logos: Vec::new(),
+    }
+}
+
+fn publish_status_fixtures(
+    app: &App,
+    fixtures: Vec<iptv_runtime::sports::fixtures::FixtureRecord>,
+    now: i64,
+) {
+    use iptv_runtime::sports::fixtures::{
+        FixtureConsent, FixtureCoverage, FixtureWindow, SyntheticProvider,
+    };
+
+    let league = LeagueKey("nba".into());
+    app.owner
+        .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+            fixtures,
+            FixtureCoverage::Partial,
+        ))));
+    app.owner
+        .set_sports_fixture_consent(FixtureConsent::OptedIn);
+    app.owner.set_sports_fixtures_visible(true);
+    let scope = FixtureWindow::new(league, Interval::new(NOW, NOW + 2 * HOUR).unwrap()).unwrap();
+    block_on(app.owner.refresh_sports_fixtures(scope, now)).unwrap();
+}
+
+#[test]
+fn a_live_fixture_outlasts_its_guide_listing() {
+    use iptv_core::sports::EventStatus;
+
+    let mut app = App::new();
+    let end = NOW + HOUR;
+    app.publish(
+        &[(ARENA[0], NOW, Some(end), FIRST)],
+        [MatchKind::TvgId; 2],
+        NOW,
+    );
+    let now = end + 60;
+    let fixture = status_fixture(
+        "generated-status-fixture",
+        EventStatus::Live,
+        Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
+    );
+    publish_status_fixtures(&app, vec![fixture], now);
+    let snapshot = app.query(now);
+    let statuses: Vec<_> = snapshot.events.iter().map(|event| event.status).collect();
+    assert_eq!(statuses, [EventStatus::Live], "publish one live game");
+    assert!(
+        snapshot
+            .options
+            .iter()
+            .all(|choice| !choice.option.airing.contains(now)),
+        "the expired listing must not be offered as a current channel",
+    );
+}
+
+#[test]
+fn a_postponed_fixture_suppresses_its_reversed_guide_listing() {
+    use iptv_core::sports::EventStatus;
+
+    let mut app = App::new();
+    let now = NOW - 60;
+    app.publish(
+        &[(ARENA[0], NOW, Some(NOW + 2 * HOUR), FIRST)],
+        [MatchKind::TvgId; 2],
+        now,
+    );
+    let fixture = status_fixture(
+        "generated-status-fixture",
+        EventStatus::Postponed,
+        Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
+    );
+    publish_status_fixtures(&app, vec![fixture], now);
+    for (query_time, freshness) in [(now, "fresh"), (now + 16 * 60, "retained")] {
+        let snapshot = app.query(query_time);
+        let statuses: Vec<_> = snapshot.events.iter().map(|event| event.status).collect();
+        assert_eq!(
+            (statuses.as_slice(), snapshot.options.len()),
+            ([EventStatus::Postponed].as_slice(), 0),
+            "the stale guide slot must not supply a row or channel for a {freshness} postponement",
+        );
+    }
+}
+
+#[test]
+fn a_rescheduled_fixture_only_gets_the_new_guide_listing() {
+    use iptv_core::sports::EventStatus;
+
+    let mut app = App::new();
+    let now = NOW - 60;
+    let new_kickoff = NOW + 110 * 60;
+    let end = new_kickoff + HOUR;
+    app.publish(
+        &[
+            (ARENA[0], NOW, Some(NOW + HOUR), FIRST),
+            (ARENA[1], new_kickoff, Some(end), FIRST),
+        ],
+        [MatchKind::TvgId; 2],
+        now,
+    );
+    let original = status_fixture(
+        "generated-original-fixture",
+        EventStatus::Postponed,
+        Interval::new(NOW, NOW + HOUR).unwrap(),
+    );
+    let replacement = status_fixture(
+        "generated-replacement-fixture",
+        EventStatus::Scheduled,
+        Interval::new(new_kickoff, end).unwrap(),
+    );
+    publish_status_fixtures(&app, vec![original, replacement], now);
+    let snapshot = app.query(now);
+
+    assert_eq!(snapshot.events.len(), 2);
+    let [choice] = snapshot.options.as_slice() else {
+        panic!("only the new kickoff can carry the guide listing");
+    };
+    assert_eq!(choice.option.airing.start(), new_kickoff);
+    assert!(snapshot.events.iter().any(|event| {
+        event.key == choice.option.event && event.status == EventStatus::Scheduled
+    }));
 }

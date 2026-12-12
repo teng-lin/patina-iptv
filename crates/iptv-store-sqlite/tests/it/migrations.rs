@@ -60,6 +60,40 @@ fn upgrading_keeps_the_existing_guide_group_order_through_the_next_refresh() {
 }
 
 #[test]
+fn sports_reminder_migration_retains_original_preferences() {
+    use iptv_core::sports::reminders::{Alarm, Delivery};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("generated-v34.db");
+    build_old_file(
+        &path,
+        HISTORY
+            .iter()
+            .find(|version| version.version == 34)
+            .unwrap(),
+    );
+    let mut store = Store::open(path).unwrap();
+    let reminders = store.sports_reminders().unwrap();
+    assert_eq!(reminders.len(), 1);
+    let saved = &reminders[0];
+    assert_eq!(saved.event.0, "generated-fixture");
+    assert_eq!(saved.lead_seconds, 300);
+    assert!(store.sports_reminder_projections().unwrap().is_empty());
+    assert!(
+        !store
+            .claim_sports_alarm(&Alarm {
+                key: saved.key.clone(),
+                event: saved.event.clone(),
+                revision: saved.revision,
+                kickoff: 1_800_000_600,
+                due_at: 1_800_000_300,
+                delivery: Delivery::Foreground,
+            })
+            .unwrap()
+    );
+}
+
+#[test]
 fn guide_preferences_survive_reopening_a_v21_store() {
     use iptv_core::organization::Sort;
     use iptv_library::OrganizationScope;

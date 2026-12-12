@@ -75,11 +75,21 @@ pub(crate) fn build_menu_store(
         }),
         hold_browse_playback: Rc::new(move || crate::playback::browse_playback::hold(ui)),
         can_open_player_window: Rc::new(move |ch| {
-            crate::playback::player_windows::can_open(ui, ch)
+            !crate::root::guide::facts(ui).is_some_and(|guide| guide.game_guide.is_some())
+                && crate::playback::player_windows::can_open(ui, ch)
         }),
         open_player_window: Rc::new(move |ch| crate::playback::player_windows::open(ui, ch)),
         select_archive: Rc::new(move |list, ch, program, playing_context| {
-            crate::playback::archive_playback::select(ui, list, ch, program, playing_context);
+            if !playing_context
+                && crate::root::guide::store(ui)
+                    .is_some_and(|guide| untracked(|| guide.facts().game_guide).is_some())
+            {
+                if let Some(option) = crate::guide::lists::game_guide_option(ui, ch, program) {
+                    crate::root::sports_watch::watch_guide_listing(ui, option, ch, Some(program));
+                }
+            } else {
+                crate::playback::archive_playback::select(ui, list, ch, program, playing_context);
+            }
         }),
         live_target: Rc::new(move |ch| crate::root::live_tune::live_target(ui, ch)),
         stored_channel: Rc::new(move |ch| {
@@ -396,6 +406,18 @@ pub(crate) fn key_menu(owner: Owner, action: iptv_nav::Action) {
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn perform(owner: Owner, item: iptv_presentation::menu::MenuItem) {
     if let Some(s) = store(owner) {
-        s.perform(item);
+        s.perform(item, crate::stores::menu::MenuActivation::SELECT);
     }
+}
+
+pub(crate) fn has_focused_channel_answer(ui: Owner) -> bool {
+    untracked(|| {
+        let menu = store(ui)?;
+        menu.sports_panel()?;
+        let view = menu.panel_view();
+        let focused = view.rows.get(view.focus?)?;
+        (focused.enabled && focused.tag == Some(iptv_presentation::sports::PanelTag::Confirmed))
+            .then_some(())
+    })
+    .is_some()
 }

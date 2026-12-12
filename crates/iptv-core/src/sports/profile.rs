@@ -5,11 +5,18 @@ use serde::{Deserialize, Serialize};
 use super::{Access, EventKey, TeamKey};
 use crate::live::Identity;
 
+mod grammar;
 mod interpret;
 mod time;
+mod timing;
 mod validate;
 
+pub use grammar::{
+    COMPATIBILITY_GRAMMAR, GuideGrammar, GuideLeagueScope, MatchSeparator, MatchupOrder,
+    MatchupProfile, NameDecorations,
+};
 pub use interpret::{AiringInput, AliasMatch, BoundProfile, ChannelInput, ChannelProfile};
+pub use timing::{COMPATIBILITY_TIMING, KickoffTiming};
 pub use validate::{ProfileError, ValidatedProfile};
 
 #[cfg(test)]

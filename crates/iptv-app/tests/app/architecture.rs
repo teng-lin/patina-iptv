@@ -7,6 +7,7 @@ mod counts;
 mod files;
 mod host;
 mod inventory;
+mod league_literals;
 mod lex;
 mod limits;
 mod lists;

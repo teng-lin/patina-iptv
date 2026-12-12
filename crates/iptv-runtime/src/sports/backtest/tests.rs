@@ -1,5 +1,5 @@
-use iptv_core::sports::Team;
 use iptv_core::sports::profile::{AiringFlags, ValidatedProfile};
+use iptv_core::sports::{Team, leagues::matchup_for};
 
 use super::*;
 
@@ -24,6 +24,7 @@ fn fixture(league: &LeagueKey, id: &str, kickoff: i64, teams: [&TeamKey; 2]) -> 
                 key: key.clone(),
                 name: key.0.clone(),
                 initials: String::new(),
+                short_name: None,
             })
             .collect(),
         interval: Interval::new(kickoff, kickoff + 3_600),
@@ -127,6 +128,7 @@ fn computes_exclusive_rule_outcomes_and_distinct_source_coverage() {
     let unresolved = LeagueKey("demo-uncovered".into());
     let listing = |listed_start, claim, teams| BacktestClaim {
         listed_start,
+        published_interval: None,
         channel: &id,
         claim,
         league: Some(&league),
@@ -225,6 +227,7 @@ fn computes_exclusive_rule_outcomes_and_distinct_source_coverage() {
         [5_000, 14_000].map(|listed_start| BacktestClaim {
             channel: &id,
             listed_start,
+            published_interval: None,
             claim: &broken_claim,
             league: Some(&league),
             participants: None,
@@ -290,35 +293,48 @@ fn the_half_hour_tolerance_bounds_both_directions() {
     let noon = 1_765_540_800;
     assert_eq!(noon % 1_800, 0);
     let wide = Interval::new(noon - 3_600, noon + 3_600).unwrap();
+    let timing = matchup_for("nfl").timing;
+    let listings_covered = |covered: Interval, kickoff| {
+        timing
+            .listing_bounds(kickoff)
+            .is_some_and(|(first, last)| covered.contains(first) && covered.contains(last))
+    };
     assert_eq!(
-        super::covered_tolerance(wide, noon),
+        timing.kickoff_bounds(noon, None),
         Some((noon - 15 * 60, noon + 30 * 60 - 1))
     );
     assert_eq!(
-        super::covered_tolerance(wide, noon + 5 * 60),
+        timing.kickoff_bounds(noon + 5 * 60, None),
         Some((noon - 10 * 60, noon + 20 * 60))
     );
     let until_sixteen_past = Interval::new(noon - 900, noon + 960).unwrap();
-    assert!(!super::eligible_kickoff(wide, until_sixteen_past, noon));
+    assert!(!super::eligible_kickoff(
+        timing,
+        wide,
+        until_sixteen_past,
+        noon
+    ));
     let whole_half_hour = Interval::new(noon - 1_800, noon + 1_801).unwrap();
-    assert!(super::eligible_kickoff(wide, whole_half_hour, noon));
-    assert_eq!(
-        super::listing_bounds(noon + 27 * 60),
-        Some((noon, noon + 42 * 60))
-    );
-    assert_eq!(
-        super::listing_bounds(noon),
-        Some((noon - 15 * 60, noon + 15 * 60))
-    );
-    assert_eq!(
-        super::listing_bounds(noon + 10 * 60),
-        Some((noon - 5 * 60, noon + 25 * 60))
-    );
+    assert!(super::eligible_kickoff(timing, wide, whole_half_hour, noon));
+    let from_ten_past = Interval::new(noon + 10 * 60, noon + 3_600).unwrap();
+    assert!(!listings_covered(from_ten_past, noon + 27 * 60));
+    assert!(listings_covered(wide, noon + 27 * 60));
+    let from_quarter_to = Interval::new(noon - 15 * 60, noon + 3_600).unwrap();
+    assert!(listings_covered(from_quarter_to, noon));
+    let from_ten_to = Interval::new(noon - 10 * 60, noon + 3_600).unwrap();
+    assert!(!listings_covered(from_ten_to, noon));
+    assert!(listings_covered(from_ten_to, noon + 10 * 60));
 }
 #[test]
 fn a_half_hour_floor_below_the_timestamp_range_is_uncovered() {
-    assert!(super::listing_bounds(i64::MIN).is_none());
-    assert!(super::listing_bounds(i64::MIN + 1_800).is_some());
+    let covered = Interval::new(i64::MIN, i64::MIN + 4_000).unwrap();
+    let timing = matchup_for("nfl").timing;
+    assert_eq!(timing.listing_bounds(i64::MIN), None);
+    assert!(
+        timing
+            .listing_bounds(i64::MIN + 1_800)
+            .is_some_and(|(first, last)| covered.contains(first) && covered.contains(last))
+    );
 }
 
 #[test]
@@ -347,6 +363,7 @@ fn eligible_fixtures_require_coverage_for_the_full_attribution_horizon() {
             [BacktestClaim {
                 channel: &channel,
                 listed_start: listing,
+                published_interval: None,
                 claim: &claim,
                 league: Some(&league),
                 participants: Some(pair),
@@ -396,13 +413,20 @@ fn report_lead_in_can_explain_a_game_without_counting_other_early_airings() {
     let listings = [[&north, &lake], [&north, &bay]].map(|pair| BacktestClaim {
         channel: &channel,
         listed_start: 4_800,
+        published_interval: None,
         claim: &claim,
         league: Some(&league),
         participants: Some(pair),
         channel_team: None,
     });
     assert_eq!(evaluate(&profile, schedule, listings).coverage.explained, 0);
-    let report = evaluate_report(&profile, schedule, listings, &EventLinks::default());
+    let report = evaluate_report(
+        &profile,
+        schedule,
+        listings,
+        &EventLinks::default(),
+        crate::sports::league_timing,
+    );
     assert_eq!(
         report.coverage,
         FixtureCoverage {
@@ -447,12 +471,19 @@ fn report_lead_in_reaches_back_a_half_hour() {
     let listings = [BacktestClaim {
         channel: &channel,
         listed_start: noon,
+        published_interval: None,
         claim: &claim,
         league: Some(&league),
         participants: Some([&north, &lake]),
         channel_team: None,
     }];
-    let report = evaluate_report(&profile, schedule, listings, &EventLinks::default());
+    let report = evaluate_report(
+        &profile,
+        schedule,
+        listings,
+        &EventLinks::default(),
+        crate::sports::league_timing,
+    );
     assert_eq!(
         report.coverage,
         FixtureCoverage {

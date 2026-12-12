@@ -11,7 +11,7 @@ use crate::network::{Client, Network, NetworkConfig};
 use chrono::{DateTime, Days, NaiveDateTime, Utc};
 use iptv_core::sports::leagues::{EventShape, League, league};
 use iptv_core::sports::{
-    BroadcastOffer, Event, EventKey, EventStatus, FixtureRef, Interval, Team, TeamKey,
+    BroadcastOffer, Event, EventKey, EventStatus, FixtureRef, Interval, Matchup, Team, TeamKey,
 };
 use iptv_import::{CancelToken, Fetch};
 use iptv_providers::{HttpRequest, HttpResponse, content_url};
@@ -19,15 +19,16 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+#[cfg(all(test, feature = "native"))]
+mod roster_tests;
+
 #[cfg(any(test, feature = "test-support"))]
 const GENERATED_PROVIDER: &str = "generated-scoreboard";
-// Full Division I basketball slates can exceed 2 MiB before normalization.
-pub(super) const COLLEGE_SCOREBOARD_BYTES: usize = 3 * 1024 * 1024;
 const MAX_LABEL_BYTES: usize = 120;
 
 #[derive(Clone, Copy)]
 struct Namespace<'a> {
-    league: &'static League,
+    league: &'a League,
     provider: &'a str,
 }
 
@@ -76,6 +77,10 @@ impl ScoreboardMock {
 
 #[cfg(any(test, feature = "test-support"))]
 impl FixtureProvider for ScoreboardMock {
+    fn leagues(&self) -> Vec<iptv_core::sports::LeagueKey> {
+        vec![iptv_core::sports::LeagueKey("nba".into())]
+    }
+
     fn supports(&self, league: &iptv_core::sports::LeagueKey) -> bool {
         iptv_core::sports::leagues::league(&league.0).is_some_and(|league| league.espn.is_some())
     }
@@ -204,7 +209,7 @@ pub fn parse_scoreboard(
     parse_scoreboard_for(bytes, window, GENERATED_PROVIDER, true)
 }
 
-pub(super) fn parse_scoreboard_for(
+pub(in crate::sports) fn parse_scoreboard_for(
     bytes: &[u8],
     window: &FixtureWindow,
     provider: &str,
@@ -214,11 +219,10 @@ pub(super) fn parse_scoreboard_for(
         league: league(&window.league().0).ok_or(FixtureError::Unsupported)?,
         provider,
     };
-    let max_body = if matches!(namespace.league.key, "ncaab" | "ncaawb") {
-        COLLEGE_SCOREBOARD_BYTES
-    } else {
-        MAX_BODY
-    };
+    let max_body = namespace
+        .league
+        .espn
+        .map_or(MAX_BODY, |endpoint| endpoint.scoreboard_body_bytes);
     let json = document(bytes, max_body)?;
     let rows = json["events"]
         .as_array()
@@ -310,10 +314,13 @@ fn normalize(
         Some(Interval::new(start, end)?)
     };
     let (mut participants, event_label) = if team_match {
-        let [away, home] = competition["competitors"].as_array()?.as_slice() else {
+        let [first, second] = competition["competitors"].as_array()?.as_slice() else {
             return None;
         };
-        let participants = [participant(away, namespace)?, participant(home, namespace)?];
+        let participants = [
+            participant(first, namespace)?,
+            participant(second, namespace)?,
+        ];
         if participants[0].team.key == participants[1].team.key {
             return None;
         }
@@ -324,11 +331,22 @@ fn normalize(
             Some(non_team_label(row, competition, namespace.league.shape)?),
         )
     };
-    participants.sort_by(|first, second| {
-        role_order(first.role)
-            .cmp(&role_order(second.role))
-            .then_with(|| first.team.key.cmp(&second.team.key))
-    });
+    let neutral = competition["neutralSite"].as_bool() == Some(true);
+    let order = namespace.league.matchup.display_order;
+    if let [first, second] = participants.as_slice()
+        && Matchup::reverse_for_display(
+            order,
+            [&first.team.key, &second.team.key],
+            // Keep administrative away-first slots for the existing profiles.
+            if neutral && order == iptv_core::sports::profile::MatchupOrder::HomeFirst {
+                [Role::Neutral; 2]
+            } else {
+                [first.role, second.role]
+            },
+        )
+    {
+        participants.swap(0, 1);
+    }
     let scores = match participants.as_slice() {
         [first, second] if matches!(status, EventStatus::Live | EventStatus::Final) => first
             .score
@@ -354,7 +372,13 @@ fn normalize(
         .map(|year| year.to_string());
     let roles = participants
         .iter()
-        .map(|participant| participant.role)
+        .map(|participant| {
+            if neutral {
+                Role::Neutral
+            } else {
+                participant.role
+            }
+        })
         .collect();
     let logos = participants
         .iter()
@@ -484,7 +508,7 @@ pub fn parse_teams(bytes: &[u8]) -> Result<Vec<ProviderTeam>, FixtureError> {
 pub(super) fn parse_teams_for(
     bytes: &[u8],
     provider: &str,
-    league: &'static League,
+    league: &League,
 ) -> Result<Vec<ProviderTeam>, FixtureError> {
     let namespace = Namespace { league, provider };
     let json = document(bytes, MAX_BODY)?;
@@ -541,29 +565,21 @@ fn provider_team(value: &Value, namespace: Namespace<'_>) -> Option<ProviderTeam
     let short = label(&value["shortDisplayName"]);
     let name = label(&value["displayName"]).or(short)?;
     #[cfg(feature = "native")]
-    let canonical = if namespace.provider == super::espn::PROVIDER
-        && !matches!(namespace.league.key, "nhl" | "mlb")
-    {
-        let identify = |name| super::super::directory::team_from_name(namespace.league.key, name);
-        match (identify(name), short.and_then(identify)) {
-            (Some(full), Some(alias)) if full.key != alias.key => None,
-            (full, alias) => full.or(alias),
-        }
-    } else {
-        None
-    };
+    let canonical = (namespace.provider == super::espn::PROVIDER)
+        .then(|| super::super::directory::provider_team_from_names(namespace.league, name, short))
+        .flatten();
     #[cfg(not(feature = "native"))]
     let canonical: Option<Team> = None;
     let key = canonical
         .as_ref()
         .map(|team| team.key.clone())
         .unwrap_or_else(|| {
-            TeamKey(format!(
-                "fixture:{}:{}:{}:{id}",
+            TeamKey::fixture(
                 namespace.provider,
                 namespace.sport(),
-                namespace.league.key
-            ))
+                namespace.league.key,
+                id,
+            )
         });
     let marks = value["logos"]
         .as_array()
@@ -612,11 +628,20 @@ fn provider_team(value: &Value, namespace: Namespace<'_>) -> Option<ProviderTeam
     Some(ProviderTeam {
         names,
         abbreviation: abbreviation.map(str::to_owned),
-        team: canonical.unwrap_or(Team {
-            key,
-            name: name.to_owned(),
-            initials,
-        }),
+        team: canonical.map_or(
+            Team {
+                key,
+                name: name.to_owned(),
+                initials,
+                short_name: short.filter(|short| *short != name).map(str::to_owned),
+            },
+            |mut team| {
+                if team.short_name.is_none() {
+                    team.short_name = short.filter(|short| *short != name).map(str::to_owned);
+                }
+                team
+            },
+        ),
         logos,
     })
 }
@@ -649,14 +674,6 @@ fn status(kind: &Value) -> EventStatus {
             Some("post") if kind["completed"].as_bool() == Some(true) => EventStatus::Final,
             _ => EventStatus::Unknown,
         },
-    }
-}
-
-fn role_order(role: Role) -> u8 {
-    match role {
-        Role::Away => 0,
-        Role::Home => 1,
-        Role::Unspecified => 2,
     }
 }
 

@@ -114,7 +114,9 @@ pub(crate) fn sports_replay_kickoff(ui: Owner) -> Option<i64> {
     if !stream.native_published() {
         return None;
     }
-    let session = stream.health.with(|health| health.session());
+    let session = stream
+        .health
+        .with(|health| health.played().then(|| health.session()))?;
     stream.airing.with(|state| {
         let event = state.event.as_ref().filter(|_| state.session == session)?;
         if matches!(event.playback, Playback::CatchUp { start: saved, .. } if saved == start) {

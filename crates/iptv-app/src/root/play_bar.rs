@@ -170,6 +170,7 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                 // Guide key; Clear empties the list it shows, no more.
                 live_games: Rc::new(move || crate::root::sports_watch::live_games(owner)),
                 game: Rc::new(move || crate::root::sports_watch::on_screen(owner)),
+                replay_labels: Rc::new(move || crate::root::sports_watch::replay_labels(owner)),
                 strip_picked: Rc::new(move |pick| match pick {
                     StripPick::Hub => {
                         log::info!("iptv recent strip: sports hub");
@@ -237,7 +238,7 @@ impl PlayBarCoord {
     }
 
     fn show(self, cmd: PlayBarCommand) {
-        if desktop_game_question(self.0) {
+        if untracked(|| crate::root::sports_watch::asking(self.0)) {
             return;
         }
         if self.panels().shown != iptv_presentation::panels::Shown::Hidden {
@@ -383,28 +384,19 @@ impl PlayBarCoord {
             crate::wiring::capabilities::record_now() == RecordNow::Secondary,
             crate::root::cast::is_remote(self.0),
         );
-        let icon_row = order::arrange(&offered, &priority, measures(false), available);
-        if !icon_row.row.contains(&LiveGames) {
-            return icon_row;
-        }
         use iptv_core::capabilities::FormFactor;
-        let measured = measures(true);
-        let labelled = if crate::kit::scale::tv() {
-            measured.row(&[PlayPause, LiveGames, More]) <= available
-        } else if crate::wiring::device::reported_android_form()
-            .map_or(idiom() == Idiom::Pad, |form| form == FormFactor::Tablet)
+        let tablet = crate::wiring::device::reported_android_form()
+            .map_or(idiom() == Idiom::Pad, |form| form == FormFactor::Tablet);
+        let labelled = measures(true);
+        if (crate::kit::scale::tv() || tablet)
+            && labelled.row(&[PlayPause, LiveGames, More]) <= available
         {
-            measured.row(&icon_row.row) <= available
-        } else {
-            false
-        };
-        if labelled {
-            let row = order::arrange(&offered, &priority, measured, available);
+            let row = order::arrange(&offered, &priority, labelled, available);
             if row.label_live_games {
                 return row;
             }
         }
-        icon_row
+        order::arrange(&offered, &priority, measures(false), available)
     }
 
     fn seek_timeline(self, forward: bool) {
@@ -436,9 +428,9 @@ impl PlayBarCoord {
 
     fn details(self) {
         // A game's details are its panel: where else it shows, the score,
-        // and "Not this game on …" to take back a Yes.
-        if let Some(game) = untracked(|| crate::root::sports_watch::on_screen(self.0))
-            && crate::root::sports::open_game_panel(self.0, &game.event)
+        // and the channel's options to take back a Yes.
+        if let Some(event) = untracked(|| crate::root::sports_watch::details_event(self.0))
+            && crate::root::sports::open_game_panel(self.0, &event)
         {
             hide(self.0);
             return;
@@ -461,17 +453,13 @@ impl PlayBarCoord {
     }
 }
 
-fn desktop_game_question(owner: Owner) -> bool {
-    idiom() == Idiom::Desktop && crate::root::sports_watch::asking(owner)
-}
-
 pub(crate) fn shows(owner: Owner) -> bool {
     crate::root::chrome::mode(owner) == ViewMode::Fullscreen
         && (idiom() == Idiom::Tv || !crate::root::chrome::keys_shown(owner))
         && shown(owner)
         && !crate::playback::multiview::is_open(owner)
         && available()
-        && !desktop_game_question(owner)
+        && !crate::root::sports_watch::asking(owner)
         && (crate::kit::viewport::size().height.0 - safe_area().top.0 - safe_area().bottom.0
             >= 400.0
             || !(crate::root::chooser::is_any_open(owner)

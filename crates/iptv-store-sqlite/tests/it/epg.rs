@@ -102,6 +102,7 @@ fn sports_evidence_fetches_only_requested_descriptions_using_the_unshifted_start
             "Title-only listings skip this text",
         ),
         (2, "Generated oversized fallback", long.as_str()),
+        (3, "Generated tennis studio", "Guide-only listing"),
     ] {
         let from = NOW + index * H;
         feed.push_program(prog(epg_id, from, from + H, title, Some(description)));
@@ -123,19 +124,24 @@ fn sports_evidence_fetches_only_requested_descriptions_using_the_unshifted_start
     staged::replace_epg(&mut store, source, &guide, &[meta(config)], 0).unwrap();
 
     let offset = H / 2;
-    let evidence = store
-        .sports_evidence_with_descriptions(
+    let (evidence, listings) = store
+        .sports_evidence_and_listings(
             &Query::source(source),
             TimeWindow {
                 from: NOW + offset,
-                to: NOW + offset + 3 * H,
+                to: NOW + offset + 4 * H,
             },
             NOW,
             None,
-            |_, _, _, from| from == NOW + offset || from == NOW + offset + 2 * H,
-            |title, _, _, description, _| {
-                title != "Generated fallback" || description == Some("The fallback evidence")
-            },
+            (
+                |listing| listing.start == NOW + offset || listing.start == NOW + offset + 2 * H,
+                |title, _, _, description, _| match title {
+                    "Generated fallback" => description == Some("The fallback evidence"),
+                    "Generated tennis studio" => false,
+                    _ => true,
+                },
+                |title, _| title == "Generated tennis studio",
+            ),
         )
         .unwrap()
         .unwrap();
@@ -152,6 +158,9 @@ fn sports_evidence_fetches_only_requested_descriptions_using_the_unshifted_start
             (NOW + offset + 2 * H, None),
         ]
     );
+    assert_eq!(listings.len(), 1);
+    assert_eq!(listings[0].title, "Generated tennis studio");
+    assert_eq!(listings[0].from, NOW + offset + 3 * H);
 }
 
 fn config(id: u32, priority: i32) -> EpgSourceConfig {

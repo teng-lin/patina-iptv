@@ -6,10 +6,14 @@ use std::{cell::RefCell, rc::Rc};
 
 use iptv_core::sports::{
     Event, Interval,
+    leagues::Schedule,
     reminders::{Alarm, Delivery, ReminderKey},
 };
 use iptv_import::CancelToken;
-use iptv_runtime::{inspection::InspectionControl, sports::Kickoff};
+use iptv_runtime::{
+    inspection::InspectionControl,
+    sports::{Kickoff, ReminderTime},
+};
 use nsh_core::{notifications::Notification, platform::Lifecycle, prelude::*};
 
 const PREFIX: &str = "patina-sports-";
@@ -32,7 +36,7 @@ impl Notice {
 }
 
 fn window(now: i64) -> Option<Interval> {
-    crate::kit::clock::sports_windows(now).map(|(_, window)| window)
+    crate::kit::clock::sports_windows(now, Schedule::overview()).map(|(_, window)| window)
 }
 
 /// Hooks the owning window's lifecycle, guide publication and notification taps.
@@ -162,7 +166,16 @@ fn foreground(ui: Owner) -> bool {
 }
 
 /// Shows the verified Watch notice synchronously with the runtime's final delivery check.
-pub(super) fn kickoff(ui: Owner, Kickoff { key, event, choice }: Kickoff) {
+pub(super) fn kickoff(
+    ui: Owner,
+    Kickoff {
+        key,
+        event,
+        roles,
+        time,
+        choice,
+    }: Kickoff,
+) {
     // The wall clock can be corrected while the runtime's timer is waiting.
     let now = crate::kit::clock::wall_unix();
     if !foreground(ui)
@@ -178,20 +191,22 @@ pub(super) fn kickoff(ui: Owner, Kickoff { key, event, choice }: Kickoff) {
         let title = game_title(&event);
         // Masked as the game panel shows it while scores are hidden.
         let channel = crate::root::sports_watch::channel_name(ui, &choice.option);
-        let text = crate::kit::i18n::trf(
-            "{game} has started on {channel}",
-            &[("game", (&title).into()), ("channel", (&channel).into())],
-        );
-        let shown = crate::kit::toast::notify_action_on(
-            0,
-            &text,
-            crate::kit::i18n::tr("Watch"),
-            move || {
-                if foreground(ui) {
-                    crate::root::sports_watch::kickoff(ui, choice, event);
-                }
-            },
-        );
+        let start = crate::kit::sports_words::StartWording::for_league(&event.league);
+        let text = match time {
+            ReminderTime::Kickoff(_) => start.watch_notice(&title, &channel),
+            ReminderTime::Airing(_) => crate::kit::i18n::trf(
+                "{game} is airing on {channel}",
+                &[
+                    ("game", title.as_str().into()),
+                    ("channel", channel.as_str().into()),
+                ],
+            ),
+        };
+        let shown = crate::kit::toast::notify_sports_watch(&text, move || {
+            if foreground(ui) {
+                crate::root::sports_watch::kickoff(ui, choice, event, roles);
+            }
+        });
         notice.with(|notice| *notice = shown.map(|dismissal| (key, dismissal)));
     });
 }
@@ -207,17 +222,22 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
         return;
     };
     crate::wiring::tasks::spawn_in_app(async move {
-        let Ok(Some(event)) = owner
-            .resolve_sports_reminder_tap(alarm.clone(), window, now, InspectionControl::default())
+        let Ok(Some(notice)) = owner
+            .resolve_sports_reminder_notice(
+                alarm.clone(),
+                window,
+                now,
+                InspectionControl::default(),
+            )
             .await
         else {
             return;
         };
-        if !foreground(ui) || event.interval.map(Interval::start) != Some(alarm.kickoff) {
+        if !foreground(ui) {
             return;
         }
-        let title = game_title(&event);
-        let kickoff = crate::kit::clock::label(alarm.kickoff, now);
+        let title = crate::kit::reminder_words::matchup(&notice.event, &notice.roles);
+        let kickoff = crate::kit::reminder_words::start(notice.time, &notice.event.league, now);
         let id = notification_id(&alarm.key);
         let notification = Notification::new(&id, &title, &kickoff);
         let shown = show_notification(notification).await;
@@ -254,7 +274,7 @@ async fn open_saved(ui: Owner, key: ReminderKey) {
     // The non-reused reminder key identifies the saved fixture, not a channel.
     let current_key = snapshot
         .links
-        .canonical(&saved.event)
+        .projected(&saved.event)
         .unwrap_or(&saved.event);
     let available = snapshot.reminder_event_keys().contains(current_key)
         && snapshot.events.iter().any(|event| {

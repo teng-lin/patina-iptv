@@ -50,6 +50,8 @@ enum State {
     SportsGuide,
     SportsLogos,
     SportsOverlap,
+    SportsFootballOverlap,
+    SportsSoccerOverlap,
     SportsLargeText,
     SportsScores,
     SportsDetails,
@@ -77,6 +79,11 @@ const STATES: &[(&str, State)] = &[
     ("sports-guide", State::SportsGuide),
     ("sports-guide-logos", State::SportsLogos),
     ("sports-guide-overlap", State::SportsOverlap),
+    (
+        "sports-guide-overlap-football",
+        State::SportsFootballOverlap,
+    ),
+    ("sports-guide-overlap-soccer", State::SportsSoccerOverlap),
     ("sports-guide-scores", State::SportsScores),
     ("sports-guide-large-text", State::SportsLargeText),
     ("sports-guide-details", State::SportsDetails),
@@ -186,6 +193,8 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
                 State::SportsGuide
                 | State::SportsLogos
                 | State::SportsOverlap
+                | State::SportsFootballOverlap
+                | State::SportsSoccerOverlap
                 | State::SportsLargeText
                 | State::SportsScores
                 | State::SportsDetails
@@ -206,7 +215,7 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
                 .flex_1()
                 .bg(rgb(theme.background.window))
                 .child(page)
-                .child(toast::layer(|| Placement::Bottom, || true))
+                .child(toast::layer(|| Placement::Bottom, |_| true))
         })
 }
 

@@ -44,7 +44,11 @@ pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
                         Press::Long,
                     ) == Some(Action::ShowRecent)
             }),
+            verified_live_listing: Rc::new(move || {
+                crate::root::sports::verified_live_listing(owner)
+            }),
             any_overlay_open: Rc::new(move || crate::wiring::navigation::any_overlay_open(owner)),
+            unverified_badge: Rc::new(move || crate::root::sports_watch::unverified_badge(owner)),
             seek_keys_choice: Rc::new(move || {
                 crate::root::shared::settings_version(owner);
                 crate::wiring::settings::choice(iptv_settings::keys::SEEK_KEYS)
@@ -153,6 +157,7 @@ pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
             takes_swipes: Rc::new(move || touch_zap_takes_swipes(owner)),
             touch_zap_apply: Rc::new(move |outcome, y| touch_zap_apply(owner, outcome, y)),
             game: Rc::new(move || crate::root::sports_watch::on_screen(owner)),
+            replay_labels: Rc::new(move || crate::root::sports_watch::replay_labels(owner)),
             replay_kickoff: Rc::new(move || crate::playback::player::sports_replay_kickoff(owner)),
         },
     );
@@ -243,9 +248,23 @@ pub(crate) fn snapshot_untracked(owner: Owner) -> Panels {
 }
 
 pub(crate) fn command(owner: Owner, cmd: PanelCommand) {
-    if let Some(s) = store(owner) {
-        s.command(cmd);
+    let Some(s) = store(owner) else { return };
+    // A game can finish tuning after the list has retired the last banner.
+    if matches!(
+        cmd,
+        PanelCommand::ShowBanner | PanelCommand::HideAndShowBanner
+    ) && crate::root::channels_list::is_open_untracked(owner)
+        && untracked(|| {
+            crate::root::sports_watch::playing(owner)
+                || crate::root::sports_watch::pending_live_ticket(owner).is_some()
+        })
+    {
+        if s.shown_untracked() == Shown::Banner {
+            s.command(PanelCommand::Hide);
+        }
+        return;
     }
+    s.command(cmd);
 }
 
 pub(crate) fn select(owner: Owner) -> Pick {

@@ -4,6 +4,7 @@ use crate::inspection::SportsChannel;
 use crate::sports::local;
 use iptv_core::sports::{
     BroadcastOffer, EventKey, EventStatus, FixtureRef, Interval, TeamKey, WatchStatus,
+    leagues::matchup_for,
 };
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -578,7 +579,9 @@ fn covers_game(choice: &SportsOption, game: &Game) -> bool {
     if !airing.overlaps(game.interval) {
         return false;
     }
-    let aligned = automatic::kickoff_matches(game.interval.start(), airing.start());
+    let aligned = matchup_for(&game.identity.league)
+        .timing
+        .aligns(game.interval.start(), airing.start());
     let authoritative = matches!(
         choice.option.status,
         WatchStatus::Confirmed | WatchStatus::Restricted
@@ -640,7 +643,7 @@ pub(in crate::sports) fn attach(snapshot: &mut SportsSnapshot, options: Vec<Spor
     };
     let mut published: BTreeSet<_> = snapshot.options.iter().map(key).collect();
     for mut choice in options {
-        if let Some(canonical) = snapshot.links.canonical(&choice.option.event) {
+        if let Some(canonical) = snapshot.links.projected(&choice.option.event) {
             choice.option.event = canonical.clone();
         }
         if snapshot.fixture_events.contains(&choice.option.event) && published.insert(key(&choice))

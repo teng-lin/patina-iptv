@@ -1306,9 +1306,14 @@ fn ui_layers(
                             toast::Placement::Bottom
                         }
                     },
-                    move || {
-                        !crate::wiring::navigation::any_overlay_open(ui)
-                            && !crate::root::sports_watch::asking(ui)
+                    move |sports_watch| {
+                        use crate::kit::overlay::Overlay;
+                        let top = crate::wiring::navigation::top_overlay(ui);
+                        !crate::root::sports_watch::asking(ui)
+                            && (top.is_none()
+                                || (sports_watch
+                                    && top == Some(Overlay::Sports)
+                                    && crate::root::sports::watch_notice_allowed(ui)))
                     },
                 )),
         )
@@ -1463,7 +1468,10 @@ fn video_catcher(
 pub(crate) fn toggle_panels(ui: nsh_core::prelude::Owner) {
     // A screen of its own covers the video: a tap that fell through its
     // background is not one on the picture.
-    if untracked(|| crate::wiring::navigation::overlay_open(ui, Overlay::covers_video)) {
+    if untracked(|| {
+        crate::root::sports_watch::asking(ui)
+            || crate::wiring::navigation::overlay_open(ui, Overlay::covers_video)
+    }) {
         return;
     }
     // An iPad's tap on the video beside the channel list closes it.

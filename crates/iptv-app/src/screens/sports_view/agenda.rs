@@ -1,22 +1,50 @@
-//! A single scrollable list of fixtures for narrow windows and handheld devices.
+//! A single scrollable schedule for narrow windows and handheld devices.
 
-use iptv_core::sports::{Event, EventKey, WatchStatus};
-use iptv_presentation::browse::RailItem;
+use iptv_core::sports::Event;
+use iptv_presentation::{
+    browse::RailItem,
+    sports::{Absence, fit_matchup},
+};
 use nsh_core::prelude::*;
 
+use super::hub_event_time;
 use super::{
-    Preview, control, control_label, display_title, empty, group_label, preview_card, secondary,
+    Preview, control, display_title, empty, group_label, preview_card, secondary,
     timeline::team_logo,
 };
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::fonts::{LIST_ITEM, MEDIUM, SANS};
+use crate::kit::fonts::{LIST_ITEM, MEDIUM, SANS, text_size_to_fit, text_width};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::layout::{GuideHeader, PREVIEW_MARGIN};
 use crate::kit::scale::Scale;
-use crate::kit::sports_words::{event_time, watch_label};
 use crate::kit::ui_kit;
 use crate::stores::sports::{AgendaAction, OpenEventFrom, Pane, SportsStore};
 use crate::theme::{BRIGHT_TEXT, RADIUS};
+
+#[derive(Clone, PartialEq, Eq)]
+enum Entry {
+    Game(Event),
+    Absence(Absence),
+}
+
+fn agenda_entries(store: SportsStore) -> Vec<Entry> {
+    let group = store.focus().group;
+    let events = store.group_events(&group);
+    let absences = store.absences(&group);
+    if absences.is_empty() {
+        return events.into_iter().map(Entry::Game).collect();
+    }
+    let followed = &store.snapshot().follows.teams;
+    let (first_absences, remaining_absences): (Vec<_>, Vec<_>) = store
+        .rows(&events, &absences)
+        .into_iter()
+        .filter_map(|row| row.absence.cloned())
+        .partition(|absence| followed.contains(&absence.team.key));
+    let mut entries: Vec<_> = first_absences.into_iter().map(Entry::Absence).collect();
+    entries.extend(events.into_iter().map(Entry::Game));
+    entries.extend(remaining_absences.into_iter().map(Entry::Absence));
+    entries
+}
 
 pub(super) fn content(
     store: SportsStore,
@@ -30,20 +58,42 @@ pub(super) fn content(
     >,
 ) -> View {
     let layout = preview.layout;
-    let events = computed(move || store.group_events(&store.focus().group));
+    let entries = computed(move || agenda_entries(store));
     let list_ref = element_ref();
     let last_pan = stored(store.pan_reset().0);
+    let last_empty_row = stored(None);
+    let last_group = stored(None);
     effect(move || {
         let (generation, _) = store.pan_reset();
-        if last_pan.with(|last| std::mem::replace(last, generation)) == generation {
+        let focus = store.focus();
+        let empty_row = focus
+            .row
+            .as_ref()
+            .filter(|_| focus.event.is_none())
+            .cloned();
+        let panned = last_pan.with(|last| std::mem::replace(last, generation) != generation);
+        let changed_row = last_empty_row.with(|last| {
+            let changed = *last != empty_row;
+            *last = empty_row;
+            changed
+        });
+        let changed_group = last_group
+            .with(|last| last.replace(focus.group.clone()).as_ref() != Some(&focus.group));
+        if changed_group && !panned {
+            list_ref.scroll_to_index(0, percentage(0.0), px(0.0), false);
+            return;
+        }
+        if !panned && !changed_row {
             return;
         }
         untracked(|| {
-            let selected = store.focus().event;
-            if let Some(index) = events.with(|events| {
-                events
-                    .iter()
-                    .position(|event| Some(&event.key) == selected.as_ref())
+            if let Some(index) = entries.with(|entries| {
+                entries.iter().position(|entry| match entry {
+                    Entry::Game(event) => focus.event.as_ref() == Some(&event.key),
+                    Entry::Absence(absence) => {
+                        focus.event.is_none() && focus.row.as_ref() == Some(&absence.row_key())
+                    }
+                })
             }) {
                 list_ref.scroll_to_index(index as u32, percentage(0.0), px(0.0), false);
             }
@@ -76,23 +126,32 @@ pub(super) fn content(
                     move || navigation(store, kit, touch, size),
                 ))
                 .child(groups(store, touch, size))
-                .child(actions(store, touch, size))
+                .child(
+                    view()
+                        .test_id("sports-agenda-actions")
+                        .flex_shrink_0()
+                        .px(px(PREVIEW_MARGIN))
+                        .child(super::actions(store, touch, size)),
+                )
                 .child(
                     when(
-                        move || events.with(Vec::is_empty),
+                        move || entries.with(Vec::is_empty),
                         move || empty(store, size),
                     )
                     .otherwise(move || {
                         list(
-                            move || events.with(Vec::len),
+                            move || entries.with(Vec::len),
                             move |at| {
-                                let event = computed(move || {
-                                    events.with(|events| events.get(at.index()).cloned())
+                                let entry = computed(move || {
+                                    entries.with(|entries| entries.get(at.index()).cloned())
                                 });
                                 dynamic(move || {
-                                    event
-                                        .get()
-                                        .map(|event| card(store, kit, touch, size, event))
+                                    entry.get().map(|entry| match entry {
+                                        Entry::Game(event) => card(store, kit, touch, size, event),
+                                        Entry::Absence(absence) => {
+                                            absence_card(store, kit, touch, size, absence)
+                                        }
+                                    })
                                 })
                             },
                         )
@@ -195,24 +254,6 @@ fn groups(store: SportsStore, touch: TouchHook, size: Scale) -> impl IntoElement
         }))
 }
 
-fn actions(store: SportsStore, touch: TouchHook, size: Scale) -> impl IntoElement {
-    strip(size)
-        .test_id("sports-agenda-actions")
-        .child(dynamic(move || {
-            row(size).children(store.controls().into_iter().map(move |action| {
-                let label = action.clone();
-                control(
-                    size,
-                    touch,
-                    move || control_label(&label, store),
-                    || false,
-                    move || store.control(action.clone()),
-                )
-                .flex_shrink_0()
-            }))
-        }))
-}
-
 fn strip(size: Scale) -> Scroll {
     scroll()
         .horizontal()
@@ -228,12 +269,79 @@ fn row(size: Scale) -> View {
         .gap(move || size.px(6.0))
 }
 
+fn absence_card(
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    absence: Absence,
+) -> View {
+    let row = absence.row_key();
+    let selected = computed(move || {
+        let focus = store.focus();
+        focus.event.is_none() && focus.row.as_ref() == Some(&row)
+    });
+    let absence = stored(absence);
+    let words = computed(move || absence.with(|absence| store.absence_text(absence)));
+    let name = move || absence.with(|absence| absence.team.name.clone());
+    view().px(px(PREVIEW_MARGIN)).py(px(3.0)).child(
+        view()
+            .test_id("sports-agenda-absence")
+            .role(AccessibilityRole::Button)
+            .label(name)
+            .hint(move || {
+                words.with(|(status, next)| {
+                    next.as_ref()
+                        .map_or_else(|| (*status).to_owned(), |next| format!("{status} · {next}"))
+                })
+            })
+            .accessibility_state(move || AccessibilityState {
+                selected: selected.get(),
+                ..Default::default()
+            })
+            .focusable(true)
+            .min_h(px(66.0))
+            .p(move || size.px(12.0))
+            .gap(move || size.px(3.0))
+            .rounded(px(RADIUS))
+            .bg(move || rgb(kit.with_theme(|theme| theme.guide().cell)))
+            .on_press(move || {
+                touch.notify();
+                let row = absence.with(|absence| absence.row_key());
+                store.activate_team(&row);
+            })
+            .child(
+                text(name)
+                    .font_family(SANS)
+                    .font_weight(MEDIUM)
+                    .text_size(move || size.text_px(LIST_ITEM))
+                    .text_color(move || {
+                        rgb(if selected.get() {
+                            kit.with_theme(|theme| theme.accent.light)
+                        } else {
+                            BRIGHT_TEXT
+                        })
+                    }),
+            )
+            .child(secondary(size, move || {
+                words.with(|(status, _)| (*status).to_owned())
+            }))
+            .child(dynamic(move || {
+                words
+                    .with(|(_, next)| next.clone())
+                    .map(|next| secondary(size, move || next.clone()))
+            })),
+    )
+}
+
 fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Event) -> View {
     let selected_key = event.key.clone();
     let selected = computed(move || store.focus().event.as_ref() == Some(&selected_key));
     let event_key = event.key.clone();
-    let schedule_key = event.key.clone();
-    let watch_state = computed(move || watch_state(store, &schedule_key));
+    let availability = computed({
+        let event = event.clone();
+        move || store.channel_notice(&event).map(super::channel_notice_text)
+    });
     let label = event.clone();
     let context_key = event.key.clone();
     let more_name = event.clone();
@@ -241,17 +349,51 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
         touch.notify();
         store.open_event(&context_key, OpenEventFrom::Agenda(AgendaAction::Details));
     };
-    let teams = matches!(event.participants.len(), 1 | 2).then(|| {
-        view()
-            .flex_row()
-            .flex_shrink_0()
-            .gap(move || size.px(4.0))
-            .children(event.participants.iter().map(|team| {
-                team_logo(store, kit, size, &team.key, team.initials.clone())
-                    .w(move || px(size.text_scaled(44.0)))
-                    .h(move || px(size.text_scaled(38.0)))
-                    .bg(move || rgb(kit.with_theme(|theme| theme.guide().row_cell)))
-            }))
+    let participants = stored(event.clone());
+    let width = signal(0.0_f32);
+    let teams = dynamic(move || {
+        participants.with(|event| {
+            let snapshot = store.snapshot();
+            let roles = snapshot
+                .venue_roles
+                .get(&event.key)
+                .map_or(&[][..], |r| &r[..]);
+            let matchup = event.matchup(roles);
+            let displayed = match (matchup.display_pair(), matchup.teams()) {
+                (Some([first, second]), _) => vec![first.team, second.team],
+                (None, [team]) => vec![team],
+                _ => Vec::new(),
+            };
+            (!displayed.is_empty()).then(|| {
+                view()
+                    .flex_row()
+                    .flex_shrink_0()
+                    .gap(move || size.px(4.0))
+                    .children(displayed.into_iter().map(|team| {
+                        team_logo(store, kit, size, team, 44.0)
+                            .h(move || px(size.text_scaled(38.0)))
+                            .bg(move || rgb(kit.with_theme(|theme| theme.guide().row_cell)))
+                    }))
+            })
+        })
+    });
+    let fitted_title = computed(move || {
+        participants.with(|event| {
+            let snapshot = store.snapshot();
+            let roles = snapshot
+                .venue_roles
+                .get(&event.key)
+                .map_or(&[][..], |r| &r[..]);
+            let matchup = event.matchup(roles);
+            let width = width.get();
+            if width <= 0.0 || matchup.display_pair().is_none() {
+                return display_title(store, event);
+            }
+            let measure = text_width(size, LIST_ITEM, SANS, 500);
+            fit_matchup(matchup, true, |text| {
+                text.lines().all(|line| measure(line) <= width)
+            })
+        })
     });
     view()
         .px(px(PREVIEW_MARGIN))
@@ -266,9 +408,9 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                 .hint({
                     let event = event.clone();
                     move || {
-                        let time = event_time(&event, store.scores());
-                        if let Some(label) = watch_state.get() {
-                            format!("{time} · {label}")
+                        let time = hub_event_time(&event, store.scores());
+                        if let Some(availability) = availability.get() {
+                            format!("{time} · {availability}")
                         } else {
                             time
                         }
@@ -302,30 +444,45 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                     view()
                         .flex_1()
                         .min_w(px(0.0))
+                        .on_layout(move |bounds: &Bounds<Points>| width.set(bounds.size.width.0))
                         .gap(move || size.px(3.0))
                         .child(
-                            text({
-                                let event = event.clone();
-                                move || display_title(store, &event)
-                            })
-                            .font_family(SANS)
-                            .font_weight(MEDIUM)
-                            .text_size(move || size.text_px(LIST_ITEM))
-                            .text_color(move || {
-                                rgb(if selected.get() {
-                                    kit.with_theme(|theme| theme.accent.light)
-                                } else {
-                                    BRIGHT_TEXT
+                            text(move || fitted_title.get())
+                                .font_family(SANS)
+                                .font_weight(MEDIUM)
+                                .text_size(move || {
+                                    if participants.with(|event| event.participants.len() == 2) {
+                                        fitted_title.with(|text| {
+                                            text_size_to_fit(
+                                                size,
+                                                LIST_ITEM,
+                                                SANS,
+                                                500,
+                                                text,
+                                                width.get(),
+                                            )
+                                        })
+                                    } else {
+                                        size.text_px(LIST_ITEM)
+                                    }
                                 })
-                            })
-                            .number_of_lines(2),
+                                .text_color(move || {
+                                    rgb(if selected.get() {
+                                        kit.with_theme(|theme| theme.accent.light)
+                                    } else {
+                                        BRIGHT_TEXT
+                                    })
+                                })
+                                .number_of_lines(2),
                         )
-                        .child(secondary(size, move || event_time(&event, store.scores())))
+                        .child(secondary(size, move || {
+                            hub_event_time(&event, store.scores())
+                        }))
                         .child(when(
-                            move || watch_state.get().is_some(),
+                            move || availability.get().is_some(),
                             move || {
                                 secondary(size, move || {
-                                    watch_state.get().unwrap_or_default().to_owned()
+                                    availability.get().unwrap_or_default().to_owned()
                                 })
                                 .test_id("sports-agenda-watch-state")
                                 .accessible(false)
@@ -351,32 +508,140 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
         )
 }
 
-fn watch_state(store: SportsStore, event: &EventKey) -> Option<&'static str> {
-    if !store.schedule_only(event) {
-        return None;
-    }
-    let now = store.now();
-    let possible = store.choices(event).iter().any(|choice| {
-        choice.in_schedule
-            && choice.option.status == WatchStatus::Possible
-            && choice.option.airing.contains(now)
-    });
-    Some(if possible {
-        watch_label(WatchStatus::Possible)
-    } else {
-        tr("Not on your channels")
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stores::sports::{Choice, Hooks, Snapshot};
-    use iptv_core::{
-        live::Identity,
-        sports::{Interval, WatchOption},
+    use iptv_core::sports::{
+        EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey, WatchStatus,
     };
+    use iptv_nav::Action;
+    use iptv_presentation::sports::{GroupKey, RowKey};
     use nsh_core::element::{Runtime, create_root};
+
+    use crate::stores::sports::{Choice, Hooks, Snapshot};
+    use iptv_core::{live::Identity, sports::WatchOption};
+
+    #[test]
+    fn followed_idle_teams_appear_first_in_the_league_and_favorites_agendas() {
+        use iptv_core::sports::{EventKey, EventStatus};
+        use iptv_runtime::sports::SportsFollows;
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let today = Interval::new(0, 86_400).unwrap();
+            let window = Interval::new(0, 12 * 86_400).unwrap();
+            let store = SportsStore::new(
+                Hooks {
+                    agenda: || true,
+                    ..Hooks::default()
+                },
+                100,
+                today,
+                window,
+            );
+            store.show(false);
+            for (league, next_start, status) in [
+                ("nfl", 7 * 86_400 + 100, "Bye week"),
+                ("nba", 86_400 + 100, "No game tonight"),
+            ] {
+                let league = LeagueKey(league.into());
+                let make_team = |name: &str, code: &str| Team {
+                    key: TeamKey(format!("{}:{}", league.0, name.to_lowercase())),
+                    name: name.to_owned(),
+                    initials: code.to_owned(),
+                    short_name: None,
+                };
+                let idle = make_team("Cedar", "CE");
+                let opponent = make_team("Harbor", "HA");
+                let game = |key: &str, at, participants| Event {
+                    key: EventKey(key.to_owned()),
+                    league: league.clone(),
+                    interval: Interval::new(at, at + 3_600),
+                    status: EventStatus::Scheduled,
+                    participants,
+                    scores: None,
+                };
+                let next = game("next", next_start, vec![idle.clone(), opponent.clone()]);
+                store.publish(Some(Snapshot {
+                    events: vec![game("today", 3_600, vec![opponent]), next],
+                    complete_fixture_windows: [(league.clone(), window)].into(),
+                    directory: [(league.clone(), vec![idle.clone()])].into(),
+                    follows: SportsFollows {
+                        teams: [idle.key.clone()].into(),
+                        leagues: [league.clone()].into(),
+                    },
+                    ..Snapshot::default()
+                }));
+                for group in [GroupKey::League(league), GroupKey::Following] {
+                    store.select_group(group);
+                    let entries = agenda_entries(store);
+                    let Some(Entry::Absence(absence)) = entries.first() else {
+                        panic!("A followed idle team should precede scheduled games");
+                    };
+                    assert_eq!(absence.team, idle);
+                    let (actual, next) = store.absence_text(absence);
+                    assert_eq!(actual, status);
+                    let next = next.unwrap();
+                    assert!(
+                        next.starts_with("Next: ") && next.contains("Harbor"),
+                        "{next}"
+                    );
+                    assert!(entries.iter().any(
+                        |entry| matches!(entry, Entry::Game(event) if event.key.0 == "today")
+                    ));
+                    store.activate_team(&absence.row_key());
+                    assert_eq!(store.focus().row, Some(absence.row_key()));
+                }
+            }
+        });
+        owner.dispose();
+    }
+
+    #[test]
+    fn empty_agenda_cards_follow_remote_row_order() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let window = Interval::new(0, 200).unwrap();
+            let nfl = LeagueKey("nfl".into());
+            let store = SportsStore::new(Hooks::default(), 100, window, window);
+            store.show(false);
+            let roster: Vec<_> = ["Oak", "Birch"]
+                .into_iter()
+                .map(|name| Team {
+                    key: TeamKey(format!("nfl:{}", name.to_lowercase())),
+                    name: name.into(),
+                    initials: name[..2].to_uppercase(),
+                    short_name: None,
+                })
+                .collect();
+            store.publish(Some(Snapshot {
+                complete_fixture_windows: [(nfl.clone(), window)].into(),
+                directory: [(nfl.clone(), roster)].into(),
+                ..Snapshot::default()
+            }));
+            store.select_group(GroupKey::League(nfl));
+            let names: Vec<_> = agenda_entries(store)
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    Entry::Absence(absence) => Some(absence.team.name),
+                    Entry::Game(_) => None,
+                })
+                .collect();
+            assert_eq!(names, ["Birch", "Oak"]);
+            assert_eq!(
+                store.focus().row,
+                Some(RowKey::Team(TeamKey("nfl:birch".into())))
+            );
+            store.key(Action::MoveDown);
+            assert_eq!(
+                store.focus().row,
+                Some(RowKey::Team(TeamKey("nfl:oak".into())))
+            );
+        });
+        owner.dispose();
+    }
 
     #[test]
     fn agenda_distinguishes_a_possible_airing_from_no_channel() {
@@ -385,17 +650,30 @@ mod tests {
         let (owner, ()) = create_root(|| {
             let window = Interval::new(0, 7_200).unwrap();
             let store = SportsStore::new(Hooks::default(), 3_600, window, window);
-            let event = EventKey("generated-event".into());
+            let event = Event {
+                key: EventKey("generated-event".into()),
+                league: LeagueKey("nfl".into()),
+                participants: Vec::new(),
+                interval: Some(window),
+                status: EventStatus::Live,
+                scores: None,
+            };
+            let notice = || {
+                store
+                    .channel_notice(&event)
+                    .map(super::super::channel_notice_text)
+            };
             let mut snapshot = Snapshot {
-                fixture_events: [event.clone()].into(),
+                events: vec![event.clone()],
+                fixture_events: [event.key.clone()].into(),
                 ..Snapshot::default()
             };
             store.publish(Some(snapshot.clone()));
-            assert_eq!(watch_state(store, &event), Some("Not on your channels"));
+            assert_eq!(notice(), Some("Not on your channels"));
 
             snapshot.options.push(Choice {
                 option: WatchOption {
-                    event: event.clone(),
+                    event: event.key.clone(),
                     channel: Identity {
                         source: 1,
                         incarnation: "fixture".into(),
@@ -409,12 +687,12 @@ mod tests {
                 source: "Fixture".into(),
                 in_schedule: true,
                 start_over: false,
-                dismissible: false,
+                plays: 0,
                 number: None,
                 listing: None,
             });
             store.publish(Some(snapshot));
-            assert_eq!(watch_state(store, &event), Some("Not sure which channel"));
+            assert_eq!(notice(), Some("Not sure which channel"));
         });
         owner.dispose();
     }

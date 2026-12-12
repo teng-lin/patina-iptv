@@ -38,8 +38,8 @@ pub struct GameOnScreen {
     pub event: EventKey,
     /// The matchup, "Northport – Lake City".
     pub title: String,
-    /// The teams' names, in the matchup's order.
-    pub teams: Vec<String>,
+    /// Both team labels for the compact play bar.
+    pub matchup: Option<super::MatchupLabels>,
     /// The channel's name or its score-free channel label.
     pub channel: String,
     /// How sure Patina is that the channel shows it.
@@ -56,12 +56,12 @@ pub struct GameOnScreen {
 pub struct LiveGame {
     /// The game.
     pub event: EventKey,
-    /// The matchup.
+    /// The score-free, localized spoken matchup.
+    pub spoken_title: String,
+    /// Both team labels for the visible tile.
+    pub matchup: Option<super::MatchupLabels>,
+    /// Title for events without a complete pair.
     pub title: String,
-    /// The teams' names, in the matchup's order.
-    pub teams: Vec<String>,
-    /// The teams' short marks, "NPT · LKC".
-    pub codes: String,
     /// The channel it plays on (the first verified one, else a candidate).
     pub channel: String,
     /// How sure Patina is that the channel shows it.
@@ -81,22 +81,118 @@ pub struct LiveGames {
     pub elsewhere: usize,
 }
 
-/// Whether free-form text carries something like a score ("21-17").
+/// Whether free-form text carries a score. Ambiguous clock and date forms are kept.
 pub fn looks_scored(text: &str) -> bool {
     text.char_indices()
         .filter(|&(_, separator)| matches!(separator, '-' | '–' | '—' | ':'))
         .any(|(at, separator)| {
-            let before = text[..at].trim_end();
-            let after = text[at + separator.len_utf8()..].trim_start();
-            let digits_before = before.bytes().rev().take_while(u8::is_ascii_digit).count();
-            let digits_after = after.bytes().take_while(u8::is_ascii_digit).count();
-            (1..=3).contains(&digits_before) && (1..=3).contains(&digits_after)
+            let (before, after) = (&text[..at], &text[at + separator.len_utf8()..]);
+            let (start, end) = (before.trim_end(), after.trim_start());
+            let left_len = start.bytes().rev().take_while(u8::is_ascii_digit).count();
+            let right_len = end.bytes().take_while(u8::is_ascii_digit).count();
+            if !(1..=3).contains(&left_len) || !(1..=3).contains(&right_len) {
+                return false;
+            }
+            let (prefix, left) = start.split_at(start.len() - left_len);
+            let (right, suffix) = end.split_at(right_len);
+            if start.len() != before.len() || end.len() != after.len() {
+                return true;
+            }
+            match separator {
+                ':' => explicit_score(prefix) || !clock_like(prefix, left, right),
+                '-' => !date_like(prefix, left, right, suffix),
+                _ => true,
+            }
         })
+}
+
+fn clock_like(prefix: &str, left: &str, right: &str) -> bool {
+    if right.len() != 2 || !right.parse::<u8>().is_ok_and(|seconds| seconds < 60) {
+        return false;
+    }
+    (left.len() <= 2 && left.parse::<u8>().is_ok_and(|hours| hours < 24))
+        || (left.len() == 2
+            && left.parse::<u8>().is_ok_and(|minutes| minutes < 60)
+            && prefix.strip_suffix(':').is_some_and(|before| {
+                let hours = trailing_digits(before);
+                hours.len() <= 2 && hours.parse::<u8>().is_ok_and(|hours| hours < 24)
+            }))
+}
+
+fn date_like(prefix: &str, left: &str, right: &str, suffix: &str) -> bool {
+    let (Ok(a), Ok(b)) = (left.parse::<u8>(), right.parse::<u8>()) else {
+        return false;
+    };
+    let month_day = |month, day| (1..=12).contains(&month) && (1..=31).contains(&day);
+    if !(month_day(a, b) || month_day(b, a)) {
+        return false;
+    }
+    let year_before = prefix
+        .strip_suffix('-')
+        .is_some_and(|before| trailing_digits(before).len() == 4);
+    let year_after = suffix
+        .strip_prefix('-')
+        .is_some_and(|after| after.bytes().take_while(u8::is_ascii_digit).count() == 4);
+    year_before || year_after || (left.len() == 2 && right.len() == 2 && !explicit_score(prefix))
+}
+
+fn explicit_score(prefix: &str) -> bool {
+    let cue =
+        prefix.trim_end_matches(|ch: char| ch.is_ascii_whitespace() || matches!(ch, ':' | '='));
+    let word = cue
+        .rsplit(|ch: char| !ch.is_ascii_alphabetic())
+        .next()
+        .unwrap_or_default();
+    ["score", "final", "result", "ft"]
+        .iter()
+        .any(|cue| word.eq_ignore_ascii_case(cue))
+}
+
+fn trailing_digits(text: &str) -> &str {
+    let len = text.bytes().rev().take_while(u8::is_ascii_digit).count();
+    &text[text.len() - len..]
 }
 
 #[cfg(test)]
 mod tests {
     use super::looks_scored;
+
+    #[test]
+    fn distinguishes_colon_scores_from_clocks() {
+        for score in ["2:1", "0:0", "24:17", "2 : 1"] {
+            assert!(
+                looks_scored(&format!("Generated Sports {score}")),
+                "{score}"
+            );
+        }
+        for clock in ["19:30", "9:05", "00:00", "19:30:45"] {
+            assert!(
+                !looks_scored(&format!("Generated Sports {clock}")),
+                "{clock}"
+            );
+        }
+    }
+
+    #[test]
+    fn masks_compound_and_explicit_results() {
+        for label in [
+            "Generated Replay 24-17/2026",
+            "Generated Replay 2:1/12-12",
+            "Generated Replay 2-1/3-0",
+            "Generated Arena Final 17-10",
+            "Generated Arena Score: 10-17",
+            "Generated Arena Score: 7:10",
+        ] {
+            assert!(looks_scored(label), "{label}");
+        }
+    }
+
+    #[test]
+    fn preserves_numeric_dates() {
+        for date in ["12-12", "2026-12-12", "12-12-2026", "2026-3-12"] {
+            assert!(!looks_scored(&format!("Generated Sports {date}")), "{date}");
+        }
+    }
 
     #[test]
     fn recognizes_score_separators_with_optional_spaces() {

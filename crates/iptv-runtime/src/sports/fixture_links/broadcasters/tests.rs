@@ -22,6 +22,7 @@ fn fixture(id: &str, start: i64) -> fixtures::FixtureRecord {
                     key: TeamKey(name.into()),
                     name: name.into(),
                     initials: String::new(),
+                    short_name: None,
                 })
                 .collect(),
             interval: Interval::new(start, start + 7_200),
@@ -51,6 +52,7 @@ fn observed(records: Vec<fixtures::FixtureRecord>) -> fixtures::Observations {
         fixtures::FixtureSnapshot {
             records,
             coverage: fixtures::FixtureCoverage::Partial,
+            covered_interval: None,
             observed_at: Some(1_000),
         },
     )])

@@ -93,6 +93,17 @@ impl Store {
         Ok(())
     }
 
+    /// Counts the retained live plays for one channel.
+    pub fn live_play_count(&self, source: SourceId, item: &ContentId) -> Result<u32> {
+        self.conn
+            .prepare_cached(
+                "SELECT COUNT(*) FROM watch_history
+             WHERE source_id = ?1 AND item_id = ?2 AND kind = 'live'",
+            )?
+            .query_row(params![source.0, item.as_str()], |row| row.get(0))
+            .map_err(Into::into)
+    }
+
     /// Most recently watched items, latest first, each item once (its
     /// latest play). Filters by source and kind when given.
     pub fn recent(

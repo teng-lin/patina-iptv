@@ -6,20 +6,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use iptv_core::sports::identity::EventLinks;
+use iptv_core::sports::leagues::{EmptyRows, Schedule};
 use iptv_core::sports::reminders::{Delivery, Reminder, ReminderKey};
 use iptv_core::sports::{
-    BrowsePreferences, Event, EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey,
+    BrowsePreferences, Event, EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey, VenueRole,
     WatchOption, WatchStatus,
 };
 use iptv_nav::Action;
 use iptv_presentation::{
     browse::RailItem,
     guide::Move,
-    sports::{self, Focus, GroupKey, Panel, RowKey, Scores},
+    sports::{self, Absence, AbsenceReason, Focus, GroupKey, Panel, RowKey, Scores},
 };
-use iptv_runtime::sports::SportsFollows;
 pub(crate) use iptv_runtime::sports::fixtures::FixtureCoverage;
 pub(crate) use iptv_runtime::sports::{FollowState, GuideCoverage, SportsFollow};
+use iptv_runtime::sports::{ReminderTime, SportsFollows};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
@@ -31,11 +32,19 @@ pub(crate) struct Choice {
     pub source: String,
     pub in_schedule: bool,
     pub start_over: bool,
-    pub dismissible: bool,
+    pub plays: u32,
     /// The channel's number in the current guide, while it lists the channel.
     pub number: Option<u32>,
     /// The guide listing's own title for this airing.
     pub listing: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChoiceOrder(bool);
+
+impl ChoiceOrder {
+    pub(crate) const SNAPSHOT: Self = Self(false);
+    pub(crate) const PANEL: Self = Self(true);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,14 +53,17 @@ pub(crate) struct Snapshot {
     pub links: EventLinks,
     pub options: Vec<Choice>,
     pub guide: GuideCoverage,
-    pub complete_fixture_leagues: BTreeSet<LeagueKey>,
+    pub complete_fixture_windows: BTreeMap<LeagueKey, Interval>,
     pub fixture_leagues: BTreeSet<LeagueKey>,
     pub fixture_status: FixtureCoverage,
     pub reminder_events: std::collections::BTreeSet<EventKey>,
+    pub official_reminder_times: BTreeMap<EventKey, Interval>,
     pub fixture_events: BTreeSet<EventKey>,
+    pub suppressed_fixtures: Vec<Event>,
     pub fixture_labels: BTreeMap<EventKey, String>,
+    pub venue_roles: BTreeMap<EventKey, [VenueRole; 2]>,
     pub follows: SportsFollows,
-    /// Every team of a league whose rows list each one (the NFL's 32).
+    /// Known roster teams for leagues that can display empty rows.
     pub directory: BTreeMap<LeagueKey, Vec<Team>>,
 }
 
@@ -62,12 +74,15 @@ impl Default for Snapshot {
             links: EventLinks::default(),
             options: Vec::new(),
             guide: GuideCoverage::Unknown,
-            complete_fixture_leagues: BTreeSet::new(),
+            complete_fixture_windows: BTreeMap::new(),
             fixture_leagues: BTreeSet::new(),
             fixture_status: FixtureCoverage::Unsupported,
             reminder_events: Default::default(),
+            official_reminder_times: BTreeMap::new(),
             fixture_events: BTreeSet::new(),
+            suppressed_fixtures: Vec::new(),
             fixture_labels: BTreeMap::new(),
+            venue_roles: BTreeMap::new(),
             directory: BTreeMap::new(),
             follows: SportsFollows::default(),
         }
@@ -76,7 +91,23 @@ impl Default for Snapshot {
 
 impl Snapshot {
     fn canonical<'a>(&'a self, original: &'a EventKey) -> &'a EventKey {
-        self.links.canonical(original).unwrap_or(original)
+        self.links.projected(original).unwrap_or(original)
+    }
+
+    fn reminder_time(&self, event: &Event) -> Option<ReminderTime> {
+        self.official_reminder_times
+            .get(&event.key)
+            .copied()
+            .map(ReminderTime::Kickoff)
+            .or_else(|| event.interval.map(ReminderTime::Airing))
+    }
+
+    fn in_schedule(&self, event: &Event, league: &LeagueKey, interval: Interval) -> bool {
+        // Keep an unresolved date or a postponed game from becoming a bye claim.
+        &event.league == league
+            && self
+                .reminder_time(event)
+                .is_none_or(|time| time.interval().overlaps(interval))
     }
 
     fn guide_events(&self) -> impl Iterator<Item = &Event> {
@@ -85,6 +116,10 @@ impl Snapshot {
             // Schedule sources can still supply real events without teams.
             !event.participants.is_empty() || self.fixture_events.contains(&event.key)
         })
+    }
+
+    fn absence_evidence(&self) -> impl Iterator<Item = &Event> {
+        self.guide_events().chain(&self.suppressed_fixtures)
     }
 }
 
@@ -115,7 +150,7 @@ pub(crate) enum Pane {
     Controls(SportsControl),
     /// The question before watching a live game with hidden scores; `true`
     /// when Back returns to the game's panel.
-    StartOver(WatchOption, usize, bool),
+    StartOver(WatchOption, usize, bool, String),
     FixtureConsent(usize),
 }
 
@@ -130,19 +165,18 @@ pub(crate) enum DetailsAction {
     Switch(WatchOption),
     Follow(SportsFollow, FollowState),
     TeamOptions(TeamKey),
-    Dismiss(WatchOption),
     Multiview(WatchOption),
     Record(WatchOption),
     Reminder(ReminderEdit),
     /// Shows or hides this game's score only.
     Score(EventKey),
     AddPlaylist,
-    Guide,
+    Guide(EventKey),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ReminderEdit {
-    Add(EventKey, Interval),
+    Add(EventKey, LeagueKey, ReminderTime),
     Cancel(ReminderKey),
 }
 
@@ -167,11 +201,26 @@ pub(crate) enum SearchOrigin {
     Sports,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChannelNotice {
+    ListingEnded,
+    NoChannel,
+    Possible,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LoadState {
+    pub loading: bool,
+    pub failed: bool,
+    pub empty_favorites: bool,
+}
+
 pub(crate) struct FixtureFacts {
     pub espn: bool,
     pub enabled: bool,
 }
 
+type ConfirmedGuideChannels = dyn Fn(&Event) -> Vec<Choice>;
 type PlayingGame = dyn Fn(&WatchOption) -> Option<PlaybackIntent>;
 type TeamImage = dyn Fn(TeamKey, Memo<bool>) -> Signal<Option<ImageSrc>>;
 
@@ -199,8 +248,10 @@ pub(crate) struct Hooks {
     pub rail_items: Rc<dyn Fn() -> Vec<RailItem>>,
     pub open_destination: Rc<dyn Fn(RailItem)>,
     pub return_rail: Rc<dyn Fn()>,
-    pub open_guide: Rc<dyn Fn()>,
-    pub dismiss: Rc<dyn Fn(WatchOption) -> BoxFuture<bool>>,
+    pub open_guide: Rc<dyn Fn(Event)>,
+    pub forget_answer: Rc<dyn Fn(&WatchOption)>,
+    pub favorite_channel: Rc<dyn Fn(&WatchOption) -> bool>,
+    pub confirmed_guide_channels: Rc<ConfirmedGuideChannels>,
     /// Whether the viewer said Yes to this channel for its game, on this
     /// TV (tracked).
     pub confirmed: Rc<dyn Fn(&WatchOption) -> bool>,
@@ -244,8 +295,10 @@ impl Default for Hooks {
             rail_items: Rc::new(|| vec![RailItem::Tv, RailItem::Sports]),
             open_destination: Rc::new(|_| {}),
             return_rail: Rc::new(|| {}),
-            open_guide: Rc::new(|| {}),
-            dismiss: Rc::new(|_| Box::pin(async { false })),
+            open_guide: Rc::new(|_| {}),
+            forget_answer: Rc::new(|_| {}),
+            favorite_channel: Rc::new(|_| false),
+            confirmed_guide_channels: Rc::new(|_| Vec::new()),
             confirmed: Rc::new(|_| false),
             refresh_guide: Rc::new(|| {}),
             fixture_consent: Rc::new(|| true),
@@ -482,7 +535,17 @@ impl SportsStore {
         self.reload();
     }
 
+    fn empty_favorites(self) -> bool {
+        self.focus().group == GroupKey::Following
+            && self.snapshot.with(|snapshot| {
+                snapshot.follows.teams.is_empty() && snapshot.follows.leagues.is_empty()
+            })
+    }
+
     pub(crate) fn controls(self) -> Vec<SportsControl> {
+        if self.empty_favorites() {
+            return vec![SportsControl::Search];
+        }
         let focus = self.focus();
         let mut controls = vec![
             SportsControl::Now,
@@ -587,11 +650,19 @@ impl SportsStore {
         });
     }
 
-    /// The hours the guide shows: yesterday through a week ahead. The
-    /// fetched window runs a week further so a bye week can name the next game.
+    /// The displayed interval for the active Sports group.
     pub(crate) fn window(self) -> Interval {
+        let schedule = match self.focus().group {
+            GroupKey::League(league) => Schedule::for_league(&league.0),
+            _ => Schedule::overview(),
+        };
+        self.displayed_window(schedule)
+    }
+
+    fn displayed_window(self, schedule: Schedule) -> Interval {
         let window = self.window.get();
-        let shown = self.today.get().end().saturating_add(6 * 86_400);
+        let days = i64::from(schedule.displayed_days_after_today);
+        let shown = self.today.get().end().saturating_add(days * 86_400);
         Interval::new(window.start(), window.end().min(shown)).unwrap_or(window)
     }
 
@@ -620,42 +691,47 @@ impl SportsStore {
     }
 
     pub(crate) fn publish(self, snapshot: Option<Snapshot>) {
-        self.loading.set(false);
-        self.failed.set(snapshot.is_none());
-        if let Some(snapshot) = snapshot {
-            batch(|| {
+        batch(|| {
+            self.loading.set(false);
+            self.failed.set(snapshot.is_none());
+            if let Some(snapshot) = snapshot {
                 self.snapshot.set(Rc::new(snapshot));
-                self.reconcile();
-            });
-        } else {
-            // Keep the last schedule visible while its choices lose authority.
-            self.snapshot.update(|current| {
-                let current = Rc::make_mut(current);
-                current.guide = GuideCoverage::Stale;
-                current.complete_fixture_leagues.clear();
-                current.reminder_events.clear();
-                if current.fixture_status == FixtureCoverage::Complete {
-                    current.fixture_status = FixtureCoverage::Stale;
-                }
-                for choice in &mut current.options {
-                    choice.start_over = false;
-                    if matches!(
-                        choice.option.status,
-                        WatchStatus::Confirmed | WatchStatus::Possible
-                    ) {
-                        choice.option.status = WatchStatus::Stale;
+            } else {
+                // Keep the last schedule visible while its choices lose authority.
+                self.snapshot.update(|current| {
+                    let current = Rc::make_mut(current);
+                    current.guide = GuideCoverage::Stale;
+                    current.complete_fixture_windows.clear();
+                    current.reminder_events.clear();
+                    current.official_reminder_times.clear();
+                    if current.fixture_status == FixtureCoverage::Complete {
+                        current.fixture_status = FixtureCoverage::Stale;
                     }
-                }
-            });
-        }
+                    for choice in &mut current.options {
+                        choice.start_over = false;
+                        if matches!(
+                            choice.option.status,
+                            WatchStatus::Confirmed | WatchStatus::Possible
+                        ) {
+                            choice.option.status = WatchStatus::Stale;
+                        }
+                    }
+                });
+            }
+            self.reconcile();
+        });
     }
 
     pub(crate) fn snapshot(self) -> Rc<Snapshot> {
         self.snapshot.get()
     }
 
-    pub(crate) fn load_state(self) -> (bool, bool) {
-        (self.loading.get(), self.failed.get())
+    pub(crate) fn load_state(self) -> LoadState {
+        LoadState {
+            loading: self.loading.get(),
+            failed: self.failed.get(),
+            empty_favorites: self.empty_favorites(),
+        }
     }
 
     fn league_keys(self) -> Vec<LeagueKey> {
@@ -688,13 +764,15 @@ impl SportsStore {
         let today = self.today.get();
         let preferences = self.organization.get();
         let agenda = self.agenda.get();
-        let shown = self.window();
         snapshot
             .guide_events()
             .filter(|event| {
-                event
-                    .interval
-                    .is_none_or(|interval| interval.start() < shown.end())
+                event.interval.is_none_or(|interval| {
+                    interval.start()
+                        < self
+                            .displayed_window(Schedule::for_league(&event.league.0))
+                            .end()
+                })
             })
             .filter(|event| {
                 preferences.as_ref().is_none_or(|preferences| {
@@ -734,13 +812,45 @@ impl SportsStore {
         })
     }
 
-    pub(crate) fn schedule_only(self, key: &EventKey) -> bool {
+    pub(crate) fn channel_notice(self, event: &Event) -> Option<ChannelNotice> {
+        if event.status == EventStatus::Postponed {
+            return None;
+        }
+        let now = self.now();
         self.snapshot.with(|snapshot| {
-            let key = snapshot.canonical(key);
-            snapshot.fixture_events.contains(key)
-                && !snapshot.options.iter().any(|choice| {
-                    &choice.option.event == key && choice.option.status == WatchStatus::Confirmed
-                })
+            let key = snapshot.canonical(&event.key);
+            let mut choices = snapshot
+                .options
+                .iter()
+                .filter(|choice| &choice.option.event == key);
+            if event.status == EventStatus::Live {
+                let mut listings = choices.clone().filter_map(|choice| {
+                    (choice.option.status != WatchStatus::Restricted && choice.listing.is_some())
+                        .then_some(choice.option.airing)
+                });
+                if listings.clone().any(|airing| airing.end() <= now)
+                    && !listings.any(|airing| airing.contains(now))
+                {
+                    return Some(ChannelNotice::ListingEnded);
+                }
+            }
+            if !snapshot.fixture_events.contains(key)
+                || choices
+                    .clone()
+                    .any(|choice| choice.option.status == WatchStatus::Confirmed)
+            {
+                return None;
+            }
+            let possible = choices.any(|choice| {
+                choice.in_schedule
+                    && choice.option.status == WatchStatus::Possible
+                    && choice.option.airing.contains(now)
+            });
+            Some(if possible {
+                ChannelNotice::Possible
+            } else {
+                ChannelNotice::NoChannel
+            })
         })
     }
 
@@ -762,7 +872,7 @@ impl SportsStore {
         if source == OpenEventFrom::Agenda(AgendaAction::Play) {
             self.activate_focused();
         } else {
-            self.show_details(key.clone(), false);
+            self.open_details(event.key, false, None);
         }
         true
     }
@@ -784,8 +894,8 @@ impl SportsStore {
             }
         }
         let focus = self.focus();
-        let byes = self.byes(&focus.group);
-        let mut containing = self.rows(&events, &byes).into_iter().filter(|row| {
+        let absences = self.absences(&focus.group);
+        let mut containing = self.rows(&events, &absences).into_iter().filter(|row| {
             row.events
                 .iter()
                 .any(|candidate| candidate.key == event.key)
@@ -820,9 +930,9 @@ impl SportsStore {
 
     fn focus_group(self, group: GroupKey, events: &[Event], anchor: i64) {
         self.entry_focus_pending.replace(false);
-        let byes = self.byes(&group);
+        let absences = self.absences(&group);
         let mut focus = Focus::new(group, anchor);
-        focus.reconcile(&self.rows(events, &byes));
+        focus.reconcile(&self.rows(events, &absences));
         self.focus.set(focus);
         self.panel.set(Pane::Grid);
     }
@@ -838,9 +948,9 @@ impl SportsStore {
                 .is_some_and(|event| self.select_event(&event, false));
         };
         let group = self.focus.get_untracked().group;
-        let (events, byes) = (self.group_events(&group), self.byes(&group));
+        let (events, absences) = (self.group_events(&group), self.absences(&group));
         if let Some(row) = self
-            .rows(&events, &byes)
+            .rows(&events, &absences)
             .into_iter()
             .find(|r| &r.key == row)
             && let Some(event) = row.events.iter().find(|event| &event.key == key)
@@ -865,9 +975,9 @@ impl SportsStore {
         let now = self.now.get_untracked();
         let group = GroupKey::Following;
         let events = self.group_events(&group);
-        let byes = self.byes(&group);
+        let absences = self.absences(&group);
         let mut focus = Focus::new(group, now);
-        if !focus.select_followed(&self.rows(&events, &byes), &snapshot.follows.teams, now) {
+        if !focus.select_followed(&self.rows(&events, &absences), &snapshot.follows.teams, now) {
             return false;
         }
         let today = self.today.get_untracked();
@@ -903,8 +1013,8 @@ impl SportsStore {
             focus.anchor = group_anchor(&focus.group, &events, self.now.get_untracked());
         }
         let snapshot = self.snapshot();
-        let byes = self.byes(&focus.group);
-        focus.reconcile_with_links(&self.rows(&events, &byes), &snapshot.links);
+        let absences = self.absences(&focus.group);
+        focus.reconcile_with_links(&self.rows(&events, &absences), &snapshot.links);
         batch(|| {
             if reveal && focus.event.is_some() {
                 self.request_pan(None);
@@ -915,8 +1025,8 @@ impl SportsStore {
 
     fn move_game(self, direction: Move) {
         let mut focus = self.focus.get_untracked();
-        let (events, byes) = (self.group_events(&focus.group), self.byes(&focus.group));
-        if focus.step(&self.rows(&events, &byes), direction) {
+        let (events, absences) = (self.group_events(&focus.group), self.absences(&focus.group));
+        if focus.step(&self.rows(&events, &absences), direction) {
             self.focus.set(focus);
         } else if direction == Move::Up {
             if let Some(control) = self.controls().into_iter().next() {
@@ -980,7 +1090,7 @@ impl SportsStore {
 
     pub(crate) fn activate_focused(self) {
         let Some(event) = self.focus.get_untracked().event else {
-            self.open_bye();
+            self.open_absence();
             return;
         };
         let snapshot = self.snapshot();
@@ -1010,143 +1120,218 @@ impl SportsStore {
     /// Opens the game's panel on the shared context menu. `failed` says the
     /// chosen airing could not play.
     pub(crate) fn show_details(self, event: EventKey, failed: bool) {
+        let team = if self.agenda.get_untracked() {
+            None
+        } else {
+            self.focus.with_untracked(|focus| match &focus.row {
+                Some(RowKey::Team(team)) if focus.event.as_ref() == Some(&event) => {
+                    Some(team.clone())
+                }
+                _ => None,
+            })
+        };
+        self.open_details(event, failed, team);
+    }
+
+    fn open_details(self, event: EventKey, failed: bool, team: Option<TeamKey>) {
         if !self.open.get_untracked() {
             return;
         }
         self.hooks.with(|hooks| (hooks.cancel_play)());
         self.failed_game.set(failed.then(|| event.clone()));
-        let team = self.focus.with_untracked(|focus| match &focus.row {
-            Some(RowKey::Team(team)) if focus.event.as_ref() == Some(&event) => Some(team.clone()),
-            _ => None,
-        });
         if matches!(self.panel.get_untracked(), Pane::StartOver(..)) {
             self.panel.set(Pane::Grid);
         }
         let open = self.hooks.with(|hooks| Rc::clone(&hooks.open_panel));
-        open(Panel::Game { event, team });
+        open(Panel::Game {
+            event,
+            team,
+            channel_page: 0,
+        });
     }
 
-    /// Opens the focused bye week's panel: the team's next game, with its
-    /// reminder first.
-    fn open_bye(self) {
-        let Some(RowKey::Team(team)) = self.focus.get_untracked().row else {
-            return;
-        };
-        let group = self.focus.get_untracked().group;
-        if !self.byes(&group).iter().any(|bye| bye.key == team) {
-            return;
+    fn focused_absence(self) -> Option<Absence> {
+        let focus = self.focus();
+        if focus.event.is_some() {
+            return None;
         }
-        self.hooks.with(|hooks| (hooks.cancel_play)());
-        let open = self.hooks.with(|hooks| Rc::clone(&hooks.open_panel));
-        open(Panel::Bye(team));
+        let row = focus.row?;
+        self.absences(&focus.group)
+            .into_iter()
+            .find(|absence| absence.row_key() == row)
     }
 
-    /// A press on a bye week's row: focuses it and opens its panel.
-    fn press_bye(self, team: &TeamKey) {
+    fn open_absence(self) {
+        if let Some(absence) = untracked(|| self.focused_absence()) {
+            self.hooks.with(|hooks| (hooks.cancel_play)());
+            let open = self.hooks.with(|hooks| Rc::clone(&hooks.open_panel));
+            open(Panel::Absence(absence));
+        }
+    }
+
+    fn press_absence(self, team: &TeamKey) -> bool {
         let group = self.focus.get_untracked().group;
-        let (events, byes) = (self.group_events(&group), self.byes(&group));
-        let key = RowKey::Team(team.clone());
+        let events = self.group_events(&group);
+        let absences = self.absences(&group);
         if let Some(row) = self
-            .rows(&events, &byes)
+            .rows(&events, &absences)
             .into_iter()
-            .find(|row| row.key == key)
-            && row.is_bye()
+            .find(|row| row.key.team() == Some(team) && row.absence.is_some())
         {
             self.entry_focus_pending.replace(false);
             self.focus.update(|focus| focus.select_row(&row));
-            self.open_bye();
+            self.open_absence();
+            true
+        } else {
+            false
         }
     }
 
-    /// The teams of a group with no game this week, shown as bye weeks: a
-    /// league's whole directory, or (in Today and Favorites) the fan's own
-    /// teams, once that league's fixtures are complete, so a missing game
-    /// is a bye, not missing data.
-    pub(crate) fn byes(self, group: &GroupKey) -> Vec<Team> {
+    pub(crate) fn absences(self, group: &GroupKey) -> Vec<Absence> {
         let snapshot = self.snapshot();
-        let preferences = self.organization.get();
-        let shown = |league: &LeagueKey| {
-            snapshot.complete_fixture_leagues.contains(league)
-                && preferences
-                    .as_ref()
-                    .is_none_or(|preferences| !preferences.hidden_leagues.contains(league))
-        };
-        let candidates: Vec<&Team> = match group {
-            GroupKey::League(league) if shown(league) => snapshot
-                .directory
-                .get(league)
-                .map(|teams| teams.iter().collect())
-                .unwrap_or_default(),
-            GroupKey::Following | GroupKey::Today => snapshot
-                .directory
-                .iter()
-                .filter(|(league, _)| shown(league))
-                .flat_map(|(_, teams)| teams)
-                .filter(|team| snapshot.follows.teams.contains(&team.key))
-                .collect(),
-            _ => Vec::new(),
-        };
-        if candidates.is_empty() {
-            return Vec::new();
-        }
-        // Not playing anywhere in the week shown (not only today): a bye.
-        let events = match group {
-            GroupKey::Today => self.group_events(&GroupKey::Following),
-            _ => self.group_events(group),
-        };
-        // A fixture may name its teams under the provider's keys: a team
-        // whose name plays here is not on a bye either.
-        let playing: BTreeSet<&TeamKey> = events
-            .iter()
-            .flat_map(|event| &event.participants)
-            .map(|team| &team.key)
-            .collect();
-        let names: BTreeSet<String> = events
-            .iter()
-            .flat_map(|event| &event.participants)
-            .map(|team| team.name.to_lowercase())
-            .collect();
-        candidates
-            .into_iter()
-            .filter(|team| {
-                !playing.contains(&team.key)
-                    && !names.contains(&team.name.to_lowercase())
-                    && preferences
-                        .as_ref()
-                        .is_none_or(|preferences| !preferences.hidden_teams.contains_key(&team.key))
-            })
-            .cloned()
+        snapshot
+            .directory
+            .keys()
+            .flat_map(|league| self.league_absences(group, league, Schedule::for_league(&league.0)))
             .collect()
     }
 
-    /// A game's title: the fixture's own label, else its teams.
-    fn display_title(self, event: &Event) -> String {
-        self.snapshot
-            .with(|snapshot| snapshot.fixture_labels.get(&event.key).cloned())
-            .unwrap_or_else(|| crate::kit::sports_words::sport_title(event))
+    fn league_absences(
+        self,
+        group: &GroupKey,
+        league: &LeagueKey,
+        schedule: Schedule,
+    ) -> Vec<Absence> {
+        let follows_only = match (group, schedule.empty_rows) {
+            (GroupKey::League(selected), EmptyRows::AllTeams) if selected == league => false,
+            (GroupKey::League(selected), EmptyRows::FollowedTeams) if selected == league => true,
+            (
+                GroupKey::Today | GroupKey::Following,
+                EmptyRows::AllTeams | EmptyRows::FollowedTeams,
+            ) => true,
+            _ => return Vec::new(),
+        };
+        let interval = self.absence_window(group, schedule);
+        let snapshot = self.snapshot();
+        let preferences = self.organization.get();
+        if !covers(snapshot.complete_fixture_windows.get(league), interval)
+            || preferences
+                .as_ref()
+                .is_some_and(|preferences| preferences.hidden_leagues.contains(league))
+        {
+            return Vec::new();
+        }
+        let Some(roster) = snapshot.directory.get(league) else {
+            return Vec::new();
+        };
+        let playing: BTreeSet<_> = snapshot
+            .absence_evidence()
+            .filter(|event| snapshot.in_schedule(event, league, interval))
+            .flat_map(|event| &event.participants)
+            .map(|team| schedule_team_key(league, team))
+            .collect();
+        let reason = schedule.absence_reason;
+        roster
+            .iter()
+            .filter(|team| {
+                (!follows_only || snapshot.follows.teams.contains(&team.key))
+                    && preferences
+                        .as_ref()
+                        .is_none_or(|preferences| !preferences.hidden_teams.contains_key(&team.key))
+                    && !playing.contains(&team.key)
+            })
+            .map(|team| Absence {
+                team: team.clone(),
+                league: league.clone(),
+                interval,
+                reason,
+            })
+            .collect()
     }
 
-    pub(crate) fn choices(self, key: &EventKey) -> Vec<Choice> {
+    fn absence_window(self, group: &GroupKey, schedule: Schedule) -> Interval {
+        if schedule.absence_reason == AbsenceReason::NoGameTonight
+            && (*group == GroupKey::Today || self.agenda.get())
+        {
+            self.today.get()
+        } else {
+            self.displayed_window(schedule)
+        }
+    }
+
+    fn absence_is_current(self, absence: &Absence) -> bool {
+        let schedule = Schedule::for_league(&absence.league.0);
+        if self.absence_window(&self.focus.get().group, schedule) != absence.interval
+            || schedule.absence_reason != absence.reason
+        {
+            return false;
+        }
         self.snapshot.with(|snapshot| {
+            (schedule.empty_rows != EmptyRows::FollowedTeams
+                || snapshot.follows.teams.contains(&absence.team.key))
+                && covers(
+                    snapshot.complete_fixture_windows.get(&absence.league),
+                    absence.interval,
+                )
+                && snapshot
+                    .directory
+                    .get(&absence.league)
+                    .is_some_and(|roster| roster.iter().any(|team| team.key == absence.team.key))
+                && !snapshot.absence_evidence().any(|event| {
+                    snapshot.in_schedule(event, &absence.league, absence.interval)
+                        && event
+                            .participants
+                            .iter()
+                            .any(|team| schedule_team_key(&event.league, team) == absence.team.key)
+                })
+        })
+    }
+
+    fn display_title(self, event: &Event) -> String {
+        self.snapshot.with(|snapshot| {
+            let roles = snapshot
+                .venue_roles
+                .get(&event.key)
+                .map_or(&[][..], |r| &r[..]);
+            let label = snapshot.fixture_labels.get(&event.key).map(String::as_str);
+            crate::kit::sports_fit::full_title(event, roles, label)
+        })
+    }
+
+    /// Reads the available choices in snapshot order or ranks the channels for the panel.
+    pub(crate) fn choices(self, key: &EventKey, order: ChoiceOrder) -> Vec<Choice> {
+        let mut choices = self.snapshot.with(|snapshot| {
             let key = snapshot.canonical(key);
             snapshot
                 .options
                 .iter()
                 .filter(|choice| &choice.option.event == key)
                 .cloned()
-                .collect()
-        })
-    }
-
-    /// The channels a game's panel lists, verified first. A channel that
-    /// can't show the game (dismissed, blocked, hidden) is left out.
-    fn panel_channels(self, key: &EventKey) -> Vec<Choice> {
-        let mut choices: Vec<_> = self
-            .choices(key)
-            .into_iter()
-            .filter(|choice| choice.option.status != WatchStatus::Restricted)
-            .collect();
-        choices.sort_by_key(|choice| choice.option.status != WatchStatus::Confirmed);
+                .collect::<Vec<_>>()
+        });
+        if order == ChoiceOrder::SNAPSHOT {
+            return choices;
+        }
+        choices.retain(|choice| choice.option.status != WatchStatus::Restricted);
+        self.hooks.with(|hooks| {
+            if let Some(event) = self.event(key) {
+                for choice in (hooks.confirmed_guide_channels)(&event) {
+                    if !choices.iter().any(|entry| {
+                        entry.option.channel == choice.option.channel
+                            && (self.watchable(entry) || !self.watchable(&choice))
+                    }) {
+                        choices.push(choice);
+                    }
+                }
+            }
+            sports::rank_channels(&mut choices, |choice| sports::ChannelRank {
+                trusted: choice.option.status == WatchStatus::Confirmed
+                    || (hooks.confirmed)(&choice.option),
+                favorite: (hooks.favorite_channel)(&choice.option),
+                plays: choice.plays,
+                number: choice.number,
+            });
+        });
         choices
     }
 
@@ -1170,7 +1355,7 @@ impl SportsStore {
         }
     }
 
-    fn details_actions(self, key: &EventKey) -> Vec<DetailsAction> {
+    fn details_actions(self, key: &EventKey, team: Option<&TeamKey>) -> Vec<DetailsAction> {
         let now = self.now();
         let snapshot = self.snapshot();
         let key = snapshot.canonical(key);
@@ -1188,43 +1373,38 @@ impl SportsStore {
         if let Some(event) = &event {
             if let Some(reminder) = reminder {
                 actions.push(DetailsAction::Reminder(ReminderEdit::Cancel(reminder.key)));
-            } else if is_upcoming(event, now)
-                && snapshot.reminder_events.contains(key)
+            } else if snapshot.reminder_events.contains(key)
                 && self.hooks.with(|hooks| (hooks.reminder_delivery)()) != Delivery::Unavailable
-                && let Some(game) = event.interval
+                && let Some(time) = snapshot.reminder_time(event)
+                && time.interval().start() >= now
+                && reminder_status_allows(event.status)
             {
                 actions.push(DetailsAction::Reminder(ReminderEdit::Add(
                     event.key.clone(),
-                    game,
+                    event.league.clone(),
+                    time,
                 )));
             }
         }
-        // A finished game's replay comes first.
-        let replays = self
-            .choices(key)
-            .into_iter()
-            .filter(|choice| {
-                choice.in_schedule && choice.start_over && !choice.option.confirms_live(key, now)
-            })
-            .map(|choice| DetailsAction::FromKickoff(choice.option));
-        if finished {
-            actions.extend(replays.clone());
-        } else {
-            for choice in self.panel_channels(key) {
-                if self.watchable(&choice) {
+        let channels = self.choices(key, ChoiceOrder::PANEL);
+        actions.extend(
+            channels
+                .iter()
+                .find(|choice| choice.in_schedule && choice.start_over)
+                .map(|choice| DetailsAction::FromKickoff(choice.option.clone())),
+        );
+        if !finished {
+            for choice in &channels {
+                if self.watchable(choice) {
                     actions.push(DetailsAction::Watch(choice.option.clone()));
-                    if choice.start_over && choice.option.confirms_live(key, now) {
-                        actions.push(DetailsAction::FromKickoff(choice.option));
-                    }
                 } else if !choice.in_schedule && choice.option.confirms_live(key, now) {
-                    actions.push(DetailsAction::Switch(choice.option));
+                    actions.push(DetailsAction::Switch(choice.option.clone()));
                 }
             }
-            actions.extend(replays);
         }
         actions.extend(
-            self.choices(key)
-                .into_iter()
+            channels
+                .iter()
                 .filter(|choice| {
                     choice.in_schedule
                         && choice.option.confirms_live(key, now)
@@ -1233,54 +1413,44 @@ impl SportsStore {
                             .hooks
                             .with(|hooks| (hooks.can_multiview)(&choice.option))
                 })
-                .map(|choice| DetailsAction::Multiview(choice.option)),
+                .map(|choice| DetailsAction::Multiview(choice.option.clone())),
         );
         actions.extend(
-            self.choices(key)
-                .into_iter()
+            channels
+                .first()
                 .filter(|choice| {
                     choice.in_schedule
                         && choice.option.confirms_live(key, now)
                         && self.hooks.with(|hooks| (hooks.can_record)(&choice.option))
                 })
-                .map(|choice| DetailsAction::Record(choice.option)),
-        );
-        actions.extend(
-            self.choices(key)
-                .into_iter()
-                .filter(|choice| {
-                    (choice.dismissible
-                        || self.hooks.with(|hooks| (hooks.confirmed)(&choice.option)))
-                        && matches!(
-                            choice.option.status,
-                            WatchStatus::Confirmed | WatchStatus::Possible
-                        )
-                })
-                .map(|choice| DetailsAction::Dismiss(choice.option)),
+                .map(|choice| DetailsAction::Record(choice.option.clone())),
         );
         if let Some(event) = &event {
-            for team in &event.participants {
-                let state = toggle_follow(snapshot.follows.teams.contains(&team.key));
+            let participants = &event.participants;
+            let followed = &snapshot.follows.teams;
+            let target = team
+                .and_then(|key| participants.iter().find(|entry| &entry.key == key))
+                .or_else(|| {
+                    participants
+                        .iter()
+                        .find(|entry| followed.contains(&entry.key))
+                })
+                .or_else(|| participants.first());
+            if let Some(target) = target {
+                let state = toggle_follow(followed.contains(&target.key));
                 actions.push(DetailsAction::Follow(
-                    SportsFollow::Team(team.key.clone()),
+                    SportsFollow::Team(target.key.clone()),
                     state,
                 ));
-                actions.push(DetailsAction::TeamOptions(team.key.clone()));
-            }
-            // Unidentified feed listings can be browsed but have no durable league target.
-            if event.league.0 != "other" {
-                let state = toggle_follow(snapshot.follows.leagues.contains(&event.league));
-                actions.push(DetailsAction::Follow(
-                    SportsFollow::League(event.league.clone()),
-                    state,
-                ));
+                actions.push(DetailsAction::TeamOptions(target.key.clone()));
             }
         }
-        actions.push(if self.exploring() {
-            DetailsAction::AddPlaylist
-        } else {
-            DetailsAction::Guide
-        });
+        if channels.is_empty() {
+            actions.push(DetailsAction::Guide(key.clone()));
+        }
+        if self.exploring() {
+            actions.push(DetailsAction::AddPlaylist);
+        }
         // Showing the score is always last.
         if event.as_ref().is_some_and(|event| {
             matches!(event.status, EventStatus::Live | EventStatus::Final)
@@ -1295,7 +1465,7 @@ impl SportsStore {
         match action {
             DetailsAction::Watch(option) => {
                 if self
-                    .panel_channels(&option.event)
+                    .choices(&option.event, ChoiceOrder::PANEL)
                     .iter()
                     .any(|choice| choice.option == option && self.watchable(choice))
                 {
@@ -1304,7 +1474,7 @@ impl SportsStore {
             }
             DetailsAction::FromKickoff(option) => {
                 if self
-                    .choices(&option.event)
+                    .choices(&option.event, ChoiceOrder::SNAPSHOT)
                     .iter()
                     .any(|choice| choice.option == option && choice.start_over)
                 {
@@ -1325,32 +1495,12 @@ impl SportsStore {
             DetailsAction::Record(option) => self.hooks.with(|hooks| (hooks.record)(option)),
             DetailsAction::Reminder(edit) => self.hooks.with(|hooks| (hooks.edit_reminder)(edit)),
             DetailsAction::Score(event) => self.toggle_score(&event),
-            DetailsAction::Dismiss(option) => {
-                self.hooks.with(|hooks| (hooks.cancel_play)());
-                let key = option.event.clone();
-                let (run, dismiss) = self
-                    .hooks
-                    .with(|hooks| (Rc::clone(&hooks.spawn), Rc::clone(&hooks.dismiss)));
-                run(Box::pin(async move {
-                    let dismissed = dismiss(option).await;
-                    if self.open.try_get() == Some(true) {
-                        if dismissed {
-                            self.failed_game.update(|failed| {
-                                if failed.as_ref() == Some(&key) {
-                                    *failed = None;
-                                }
-                            });
-                        } else {
-                            self.failed_game.set(Some(key));
-                        }
-                        self.reload();
-                    }
-                }));
-            }
-            DetailsAction::Guide => {
-                self.leave();
-                let open_guide = self.hooks.with(|hooks| Rc::clone(&hooks.open_guide));
-                open_guide();
+            DetailsAction::Guide(key) => {
+                if let Some(event) = self.event(&key) {
+                    self.leave();
+                    let open_guide = self.hooks.with(|hooks| Rc::clone(&hooks.open_guide));
+                    open_guide(event);
+                }
             }
             DetailsAction::AddPlaylist => self.control(SportsControl::AddPlaylist),
         }
@@ -1388,8 +1538,19 @@ impl SportsStore {
     fn choose_live(self, choice: &Choice, details: bool) {
         if choice.start_over && self.scores() == Scores::Hidden {
             self.hooks.with(|hooks| (hooks.cancel_play)());
+            let title = self.event(&choice.option.event).map_or_else(
+                || {
+                    choice
+                        .listing
+                        .as_deref()
+                        .filter(|title| !title.trim().is_empty() && !sports::looks_scored(title))
+                        .unwrap_or_else(|| crate::kit::i18n::tr("Sports airing"))
+                        .to_owned()
+                },
+                |event| self.display_title(&event),
+            );
             self.panel
-                .set(Pane::StartOver(choice.option.clone(), 0, details));
+                .set(Pane::StartOver(choice.option.clone(), 0, details, title));
         } else {
             self.play(choice.option.clone(), PlaybackIntent::Live, false);
         }
@@ -1416,8 +1577,8 @@ impl SportsStore {
                 self.hooks.with(|hooks| (hooks.return_search)());
             }
             Pane::Grid | Pane::Controls(_) | Pane::Groups | Pane::Rail(_) => self.exit_browse(),
-            Pane::StartOver(_, _, false) => self.panel.set(Pane::Grid),
-            Pane::StartOver(option, _, true) => self.show_details(option.event, false),
+            Pane::StartOver(_, _, false, _) => self.panel.set(Pane::Grid),
+            Pane::StartOver(option, _, true, _) => self.show_details(option.event, false),
             Pane::FixtureConsent(_) => self.close(),
         }
     }
@@ -1457,7 +1618,7 @@ impl SportsStore {
                     if let Some(event) = self.focus.get_untracked().event {
                         self.show_details(event, false);
                     } else {
-                        self.open_bye();
+                        self.open_absence();
                     }
                 }
                 Action::Select => self.activate_focused(),
@@ -1514,11 +1675,12 @@ impl SportsStore {
                     _ => {}
                 }
             }
-            Pane::StartOver(option, at, details) => match action {
+            Pane::StartOver(option, at, details, title) => match action {
                 Action::MoveLeft | Action::MoveRight => self.panel.set(Pane::StartOver(
                     option,
                     neighbor(at, 2, action == Action::MoveRight),
                     details,
+                    title,
                 )),
                 Action::Select => self.play(
                     option,
@@ -1586,13 +1748,28 @@ fn neighbor(at: usize, count: usize, forward: bool) -> usize {
     }
 }
 
-fn is_upcoming(event: &Event, now: i64) -> bool {
+fn covers(covered: Option<&Interval>, interval: Interval) -> bool {
+    covered.is_some_and(|covered| {
+        covered.start() <= interval.start() && covered.end() >= interval.end()
+    })
+}
+
+fn schedule_team_key(league: &LeagueKey, team: &Team) -> TeamKey {
+    iptv_runtime::sports::roster_team_key(league, team).unwrap_or_else(|| team.key.clone())
+}
+
+fn reminder_status_allows(status: EventStatus) -> bool {
     !matches!(
-        event.status,
+        status,
         EventStatus::Canceled | EventStatus::Final | EventStatus::Postponed
-    ) && event
-        .interval
-        .is_some_and(|interval| interval.start() >= now)
+    )
+}
+
+fn is_upcoming(event: &Event, now: i64) -> bool {
+    reminder_status_allows(event.status)
+        && event
+            .interval
+            .is_some_and(|interval| interval.start() >= now)
 }
 
 #[cfg(test)]

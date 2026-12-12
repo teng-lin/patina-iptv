@@ -722,10 +722,16 @@ fn key_event(
                     let action = match key {
                         RemoteKey::Left => Some(Action::MoveLeft),
                         RemoteKey::Right => Some(Action::MoveRight),
+                        RemoteKey::Up => Some(Action::MoveUp),
+                        RemoteKey::Down => Some(Action::MoveDown),
                         RemoteKey::Ok => Some(Action::Select),
                         _ => None,
                     };
                     if let Some(action) = action {
+                        crate::root::chrome::apply(
+                            ui,
+                            crate::root::chrome::ChromeCommand::SetInput(crate::Input::Keys),
+                        );
                         crate::root::sports_watch::key(ui, action);
                     }
                 } else if let Some(store) = ui
@@ -766,8 +772,9 @@ fn key_event(
         if phase == Phase::Down {
             nav.keymap = crate::shell::keymap::keymap();
             if key == RemoteKey::Ok
-                && matches!(here.1, InputOwner::SettingsPlaylist(..))
                 && !crate::shell::keymap::overridden(ctx, key)
+                && (matches!(here.1, InputOwner::SettingsPlaylist(..))
+                    || ctx == Context::Menu && crate::root::menu::has_focused_channel_answer(ui))
             {
                 nav.keymap.set_override(iptv_nav::Binding {
                     context: Some(ctx),
