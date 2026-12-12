@@ -48,6 +48,7 @@ pub(crate) struct ChannelFacts {
     pub candidates: usize,
     pub notice: Option<ChannelNotice>,
     pub finished: Option<String>,
+    pub replay_retention: Option<String>,
     pub first: Option<(String, &'static str)>,
 }
 
@@ -162,6 +163,7 @@ pub(crate) struct HubHeader {
     pub absence_next: Option<String>,
     pub load: HubLoad,
     pub channel: Option<(String, &'static str)>,
+    pub replay_retention: Option<String>,
     pub channel_notice: Option<ChannelNotice>,
     pub candidate_count: usize,
     pub hint: Option<HubHint>,
@@ -1563,7 +1565,7 @@ impl SportsStore {
         let absence = club
             .as_ref()
             .filter(|absence| !self.fixture_row_loading(absence));
-        let channels = event
+        let mut channels = event
             .as_ref()
             .map(|event| self.channel_facts(&event.key, ChoiceOrder::PANEL));
         let hint = if let Some(event) = event.as_ref() {
@@ -1623,6 +1625,9 @@ impl SportsStore {
             load: self.load_state(),
             candidate_count: channels.as_ref().map_or(0, |channels| channels.candidates),
             channel_notice: channels.as_ref().and_then(|channels| channels.notice),
+            replay_retention: channels
+                .as_mut()
+                .and_then(|channels| channels.replay_retention.take()),
             channel: channels.and_then(|channels| channels.first),
             hint,
             next_schedule: self.next_schedule_day(),
@@ -1663,7 +1668,13 @@ impl SportsStore {
         }
         match self.details_actions(&event.key, None).first() {
             Some(DetailsAction::Reminder(_)) => HubHint::Reminder,
-            Some(DetailsAction::FromKickoff(_)) => HubHint::Replay,
+            Some(DetailsAction::FromKickoff(_))
+                if event.status != EventStatus::Final
+                    || !self.retained_final(&event.key)
+                    || self.replay_until(&event.key).is_some() =>
+            {
+                HubHint::Replay
+            }
             _ => HubHint::Channels,
         }
     }

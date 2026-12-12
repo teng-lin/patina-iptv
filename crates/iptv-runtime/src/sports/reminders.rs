@@ -2,7 +2,7 @@
 use super::{SportsOption, SportsSnapshot, roster_team_key};
 use crate::inspection::{InspectionControl, InspectionError, InspectionResult};
 use crate::{Error, Runtime, RuntimeEvent};
-use iptv_core::sports::leagues::ReminderPolicy;
+use iptv_core::sports::leagues::{self, ReminderPolicy};
 use iptv_core::sports::{
     Event, EventKey, EventStatus, Interval, VenueRole, WatchStatus,
     identity::EventLinks,
@@ -332,6 +332,15 @@ impl Runtime {
         else {
             return;
         };
+        // A passive alarm can use the last observed fixture at its persisted
+        // kickoff. Only current evidence above may change the stored kickoff.
+        let retained: Vec<_> = snapshot
+            .events
+            .iter()
+            .filter(|event| !available.contains(&event.key))
+            .filter(|event| snapshot.passive_fixture_time(event).is_some())
+            .cloned()
+            .collect();
         let links = snapshot.links.clone();
         let owner = Rc::downgrade(self);
         let services = self.services();
@@ -393,8 +402,11 @@ impl Runtime {
             if cancel.is_canceled() {
                 return;
             }
-            let by_event: BTreeMap<_, _> =
-                current.iter().map(|event| (&event.key, event)).collect();
+            let by_event: BTreeMap<_, _> = current
+                .iter()
+                .chain(&retained)
+                .map(|event| (&event.key, event))
+                .collect();
             let mut alarms: Vec<_> = preferences
                 .iter()
                 .filter_map(|reminder| {
@@ -448,6 +460,15 @@ impl Runtime {
         now: i64,
         control: InspectionControl,
     ) -> impl Future<Output = InspectionResult<Option<ReminderNotice>>> + use<> {
+        // Keep the timer's request envelope across midnight. The date in the
+        // display window can change before the next fixture fetch.
+        let window = self
+            .sports_state()
+            .reminders
+            .active
+            .borrow()
+            .as_ref()
+            .map_or(window, |plan| plan.window);
         let resolved = self.reminder_snapshot(alarm.key.clone(), window, now, control);
         let services = self.services();
         let delivery = self.sports_reminder_delivery();
@@ -455,10 +476,7 @@ impl Runtime {
             let Some((snapshot, saved)) = resolved.await? else {
                 return Ok(None);
             };
-            let Some(current) = current_event(&snapshot, &alarm.event) else {
-                return Ok(None);
-            };
-            let Some(time) = snapshot.reminder_time(current) else {
+            let Some((current, time)) = alarm_observation(&snapshot, &alarm, Stage::Advance) else {
                 return Ok(None);
             };
             let game = time.interval();
@@ -555,6 +573,14 @@ impl SportsSnapshot {
         Cow::Owned(event)
     }
 
+    fn passive_fixture_time(&self, event: &Event) -> Option<ReminderTime> {
+        let time = ReminderTime::Kickoff(event.interval?);
+        let policy = ReminderPolicy::for_league(&event.league.0);
+        (policy.advance_notice == leagues::ReminderNotice::PassiveToast
+            && self.fixture_event_keys().contains(&event.key))
+        .then_some(time)
+    }
+
     /// Events with guide or fixture authority sufficient for a kickoff reminder.
     pub fn reminder_event_keys(&self) -> BTreeSet<&EventKey> {
         let mut keys: BTreeSet<_> = self
@@ -587,12 +613,27 @@ impl SportsSnapshot {
     }
 }
 
-fn current_event<'a>(snapshot: &'a SportsSnapshot, key: &EventKey) -> Option<&'a Event> {
-    let key = snapshot.links.projected(key).unwrap_or(key);
+fn alarm_observation<'a>(
+    snapshot: &'a SportsSnapshot,
+    alarm: &Alarm,
+    stage: Stage,
+) -> Option<(&'a Event, ReminderTime)> {
+    let key = snapshot
+        .links
+        .projected(&alarm.event)
+        .unwrap_or(&alarm.event);
+    let event = snapshot.events.iter().find(|event| &event.key == key)?;
+    if stage == Stage::Advance
+        && !snapshot.reminder_fixtures.contains_key(key)
+        && let Some(time) = snapshot.passive_fixture_time(event)
+        && time.interval().start() == alarm.kickoff
+    {
+        return Some((event, time));
+    }
     snapshot
         .reminder_event_keys()
         .contains(key)
-        .then(|| snapshot.events.iter().find(|event| &event.key == key))
+        .then(|| snapshot.reminder_time(event).map(|time| (event, time)))
         .flatten()
 }
 
@@ -699,7 +740,7 @@ async fn run_alarms(
                 );
                 drop(active);
                 let snapshot = read.await?;
-                if current_event(&snapshot, &alarm.event).is_none()
+                if alarm_observation(&snapshot, &alarm, stage).is_none()
                     && let Some(error) = snapshot.guide_read_error
                 {
                     return Err(error);
@@ -720,7 +761,7 @@ async fn run_alarms(
         let Some(snapshot) = lookup else {
             continue;
         };
-        let Some(current) = current_event(&snapshot, &alarm.event) else {
+        let Some((current, time)) = alarm_observation(&snapshot, &alarm, stage) else {
             continue;
         };
         let Some(active) = owner.upgrade().filter(|_| !cancel.is_canceled()) else {
@@ -805,12 +846,10 @@ async fn run_alarms(
             if let Some(choice) =
                 choice.filter(|choice| active.sports_option_in_current_schedule(choice))
             {
-                if let Some(time) = snapshot.reminder_time(current)
-                    && active.sports_state().reminders.claim_kickoff(
-                        &alarm,
-                        window,
-                        &snapshot.links,
-                    )
+                if active
+                    .sports_state()
+                    .reminders
+                    .claim_kickoff(&alarm, window, &snapshot.links)
                 {
                     active.emit(RuntimeEvent::SportsReminderKickoff(Box::new(Kickoff {
                         key: alarm.key.clone(),

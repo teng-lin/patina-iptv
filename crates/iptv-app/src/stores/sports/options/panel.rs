@@ -1097,6 +1097,13 @@ impl SportsStore {
             && event
                 .as_ref()
                 .is_some_and(|event| matchup_for(&event.league.0).show_guide_candidate_count);
+        let replay_retention = event
+            .as_ref()
+            .and_then(|event| self.finished_replay_text(event));
+        let finished = event
+            .as_ref()
+            .zip(replay_retention.as_ref())
+            .map(|(event, replay)| format!("{} · {replay}", finished_label(Some(&event.league))));
         ChannelFacts {
             candidates: if show_candidates {
                 self.candidate_count(key)
@@ -1108,9 +1115,8 @@ impl SportsStore {
                 .filter(|_| !use_viewer_channel)
                 .and_then(|event| self.channel_notice(event)),
             first,
-            finished: event
-                .as_ref()
-                .and_then(|event| self.finished_row_text(event)),
+            finished,
+            replay_retention,
         }
     }
 
@@ -1205,21 +1211,16 @@ impl SportsStore {
         })
     }
 
-    fn finished_row_text(self, event: &Event) -> Option<String> {
-        if !self.retained_final(&event.key) {
-            return None;
-        }
-        let replay = self.replay_until(&event.key).map_or_else(
-            || tr("No replay kept").to_owned(),
-            |end| {
-                let when = club_datetime(end);
-                trf("Replay until {when}", &[("when", when.as_str().into())])
-            },
-        );
-        Some(format!(
-            "{} · {replay}",
-            finished_label(Some(&event.league))
-        ))
+    fn finished_replay_text(self, event: &Event) -> Option<String> {
+        self.retained_final(&event.key).then(|| {
+            self.replay_until(&event.key).map_or_else(
+                || tr("No replay kept").to_owned(),
+                |end| {
+                    let when = club_datetime(end);
+                    trf("Replay until {when}", &[("when", when.as_str().into())])
+                },
+            )
+        })
     }
 
     pub(crate) fn play_cup(self, absence: &Absence) {
