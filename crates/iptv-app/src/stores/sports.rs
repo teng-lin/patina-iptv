@@ -9,7 +9,7 @@ use iptv_core::sports::identity::EventLinks;
 use iptv_core::sports::leagues::{EmptyRows, Schedule};
 use iptv_core::sports::reminders::{Delivery, Reminder, ReminderKey};
 use iptv_core::sports::{
-    BrowsePreferences, Event, EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey,
+    BrowsePreferences, Event, EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey, VenueRole,
     WatchOption, WatchStatus,
 };
 use iptv_nav::Action;
@@ -51,6 +51,7 @@ pub(crate) struct Snapshot {
     pub reminder_events: std::collections::BTreeSet<EventKey>,
     pub fixture_events: BTreeSet<EventKey>,
     pub fixture_labels: BTreeMap<EventKey, String>,
+    pub venue_roles: BTreeMap<EventKey, [VenueRole; 2]>,
     pub follows: SportsFollows,
     /// Known roster teams for leagues that can display empty rows.
     pub directory: BTreeMap<LeagueKey, Vec<Team>>,
@@ -69,6 +70,7 @@ impl Default for Snapshot {
             reminder_events: Default::default(),
             fixture_events: BTreeSet::new(),
             fixture_labels: BTreeMap::new(),
+            venue_roles: BTreeMap::new(),
             directory: BTreeMap::new(),
             follows: SportsFollows::default(),
         }
@@ -1168,9 +1170,10 @@ impl SportsStore {
 
     /// A game's title: the fixture's own label, else its teams.
     fn display_title(self, event: &Event) -> String {
-        self.snapshot
-            .with(|snapshot| snapshot.fixture_labels.get(&event.key).cloned())
-            .unwrap_or_else(|| crate::kit::sports_words::sport_title(event))
+        self.snapshot.with(|snapshot| {
+            let label = snapshot.fixture_labels.get(&event.key).map(String::as_str);
+            crate::kit::sports_words::fixture_title(event, label)
+        })
     }
 
     pub(crate) fn choices(self, key: &EventKey) -> Vec<Choice> {

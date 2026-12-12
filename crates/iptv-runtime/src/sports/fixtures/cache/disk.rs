@@ -1,7 +1,10 @@
 //! One bounded, owner-local schedule file per ESPN league.
 use super::{Cache, CachedRecord, Entry, FixtureCoverage, FixtureWindow, RETENTION, Services};
 use crate::sports::fixtures::{MAX_RECORDS, espn_discovery_league, relevant};
-use iptv_core::sports::{Interval, LeagueKey, leagues::LEAGUES};
+use iptv_core::sports::{
+    Interval, LeagueKey,
+    leagues::{LEAGUES, matchup_for},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -172,14 +175,35 @@ impl Schedule {
             return None;
         }
         let mut records = BTreeMap::new();
-        for cached in data.records {
+        for mut cached in data.records {
             let identity = &cached.record.identity;
             if identity.provider == "espn"
                 && cached.observed_at <= data.fetched_at
                 && (0..RETENTION).contains(&now.saturating_sub(cached.observed_at))
                 && relevant(&cached.record, window)
             {
-                records.insert(identity.clone(), cached);
+                let key = identity.clone();
+                let record = &mut cached.record;
+                // Older schedules wrote known roles in away-first order for every league.
+                let preferred = matchup_for(&key.league).display_order;
+                if record
+                    .matchup()
+                    .venue_order()
+                    .is_some_and(|order| order != preferred)
+                {
+                    record.event.participants.swap(0, 1);
+                    record.roles.swap(0, 1);
+                    if let Some(scores) = &mut record.event.scores {
+                        scores.swap(0, 1);
+                    }
+                    if record.matchup_names.len() == 2 {
+                        record.matchup_names.swap(0, 1);
+                    }
+                    if record.matchup_abbreviations.len() == 2 {
+                        record.matchup_abbreviations.swap(0, 1);
+                    }
+                }
+                records.insert(key, cached);
             }
         }
         Some(Entry {
@@ -189,5 +213,54 @@ impl Schedule {
             degraded: data.interval != window.interval(),
             live_grace: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restored_legacy_home_first_scores_and_names_follow_their_teams() {
+        let league = LeagueKey("premier-league".into());
+        let interval = Interval::new(1_800_000_000, 1_800_007_200).unwrap();
+        let start = interval.start();
+        let window = FixtureWindow::new(league, interval).unwrap();
+        let data = serde_json::json!({
+            "version": 1,
+            "interval": interval,
+            "fetched_at": start,
+            "records": [{
+                "observed_at": start,
+                "record": {
+                    "identity": {
+                        "provider": "espn", "sport": "soccer",
+                        "league": "premier-league", "event": "generated-final"
+                    },
+                    "event": {
+                        "key": "generated-final", "league": "premier-league",
+                        "participants": [
+                            {"key": "calderby", "name": "Calderby Rovers", "initials": "CAL"},
+                            {"key": "thornwick", "name": "Thornwick United", "initials": "THU"}
+                        ],
+                        "interval": interval,
+                        "status": "Final", "scores": [0, 3]
+                    },
+                    "roles": ["Away", "Home"],
+                    "matchup_names": [["Calderby"], ["Thornwick"]],
+                    "matchup_abbreviations": [["CAL"], ["THU"]],
+                    "broadcasts": [], "logos": [], "directory_logos": []
+                }
+            }]
+        });
+        let bytes = serde_json::to_vec(&data).unwrap();
+        let entry = Schedule::decode(&bytes, &window, start + 1).unwrap();
+        let record = &entry.records.values().next().unwrap().record;
+        assert_eq!(record.event.participants[0].key.0, "thornwick");
+        assert_eq!(record.event.scores, Some([3, 0]));
+        use iptv_core::sports::VenueRole::{Away, Home};
+        assert_eq!(record.roles, [Home, Away]);
+        assert_eq!(record.matchup_names[0], ["Thornwick"]);
+        assert_eq!(record.matchup_abbreviations[0], ["THU"]);
     }
 }

@@ -131,6 +131,8 @@ pub(crate) struct PanelsHooks {
     pub(crate) touch_zap_apply: Rc<dyn Fn(SwipeOutcome, f32)>,
     /// The game on screen (Sports), for the card and the banner.
     pub(crate) game: Rc<dyn Fn() -> Option<iptv_presentation::sports::watching::GameOnScreen>>,
+    /// Score-free fallbacks for a Sports replay.
+    pub(crate) replay_labels: Rc<dyn Fn() -> Option<crate::kit::listing_labels::ReplayLabels>>,
 }
 
 /// Per-window store for OSD panels, swipe preview, and channel-number digits.
@@ -429,6 +431,7 @@ mod tests {
             takes_swipes: Rc::new(|| false),
             touch_zap_apply: Rc::new(|_, _| {}),
             game: Rc::new(|| None),
+            replay_labels: Rc::new(|| None),
         }
     }
 
