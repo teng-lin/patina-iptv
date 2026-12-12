@@ -2,8 +2,8 @@
 
 use std::fmt::Write as _;
 use std::sync::{
-    Arc, LazyLock,
-    atomic::{AtomicUsize, Ordering},
+    Arc, LazyLock, OnceLock,
+    atomic::{AtomicI64, AtomicUsize, Ordering},
 };
 
 use iptv_core::sports::{
@@ -28,6 +28,8 @@ const CHANNEL_COUNT: usize = 300;
 pub enum PremierLeagueScenario {
     /// The `pl` matchday, including the moved fixture and the cup listing.
     Matchday,
+    /// Matchday with a fictional cup and a saved club's next kickoff after replay expiry.
+    ClubRows,
     /// The `pl-break` schedule, complete with the next fixture in 12 days.
     Break,
     /// The same break with partial coverage, which cannot certify an absence.
@@ -43,6 +45,7 @@ impl PremierLeagueScenario {
     pub fn fixture_name(self) -> &'static str {
         match self {
             Self::Matchday => "pl",
+            Self::ClubRows => "pl-club-rows",
             Self::Break => "pl-break",
             Self::BreakPartial => "pl-break-partial",
             Self::BreakLong => "pl-break-long",
@@ -53,6 +56,7 @@ impl PremierLeagueScenario {
     pub(super) fn from_fixture_name(name: &str) -> Option<Self> {
         [
             Self::Matchday,
+            Self::ClubRows,
             Self::Break,
             Self::BreakPartial,
             Self::BreakLong,
@@ -101,11 +105,60 @@ pub(super) fn fixture_provider(
     scenario: PremierLeagueScenario,
     now: i64,
 ) -> Arc<dyn FixtureProvider> {
+    if scenario == PremierLeagueScenario::ClubRows {
+        return Arc::new(ClubRowsProvider(*CLUB_DATE.get_or_init(|| now)));
+    }
     let provider = scenario.provider(now);
     if std::env::var_os("PATINA_TEST_PL_HUB_CONTROL").is_some() {
         Arc::new(ControlledProvider(provider))
     } else {
         Arc::new(provider)
+    }
+}
+
+static CLUB_DATE: OnceLock<i64> = OnceLock::new();
+static MOVED_BY: AtomicI64 = AtomicI64::new(0);
+
+/// Moves the saved club's fixture in the synthetic club-row scenario.
+pub fn move_generated_club_fixture(seconds: Option<i64>) {
+    MOVED_BY.store(seconds.unwrap_or(i64::MIN), Ordering::SeqCst);
+}
+
+struct ClubRowsProvider(i64);
+
+impl FixtureProvider for ClubRowsProvider {
+    fn leagues(&self) -> Vec<LeagueKey> {
+        vec![LeagueKey(LEAGUE.to_owned())]
+    }
+
+    fn fixtures(
+        &self,
+        window: FixtureWindow,
+        cancel: CancelToken,
+    ) -> NetFuture<'_, Result<FixtureBatch, FixtureError>> {
+        Box::pin(async move {
+            let mut records = records(PremierLeagueScenario::ClubRows, self.0);
+            let moved_by = MOVED_BY.load(Ordering::SeqCst);
+            if let Some(record) = records
+                .iter_mut()
+                .find(|record| record.event.key.0 == "generated/pl/moved")
+            {
+                if moved_by == i64::MIN {
+                    record.event.interval = None;
+                    record.event.status = Postponed;
+                } else {
+                    record.event.interval = record.event.interval.and_then(|game| {
+                        Interval::new(
+                            game.start().saturating_add(moved_by),
+                            game.end().saturating_add(moved_by),
+                        )
+                    });
+                }
+            }
+            SyntheticProvider::new(records, FixtureCoverage::Complete)
+                .fixtures(window, cancel)
+                .await
+        })
     }
 }
 
@@ -285,6 +338,18 @@ fn records(scenario: PremierLeagueScenario, now: i64) -> Vec<FixtureRecord> {
         MATCHDAY
     };
     let mut records: Vec<_> = slate.iter().map(|game| game.record(&teams, slot)).collect();
+    if scenario == PremierLeagueScenario::ClubRows {
+        records.push(
+            Game::new(
+                "next-abbotsleigh",
+                ["ABB", "RIV"],
+                3 * DAY_MINUTES,
+                Scheduled,
+                None,
+            )
+            .record(&teams, slot),
+        );
+    }
     if scenario == PremierLeagueScenario::Messy {
         records.extend(MIDWEEK.iter().map(|&clubs| {
             Game::new(clubs[1], clubs, 3 * DAY_MINUTES + 240, Scheduled, None).record(&teams, slot)
@@ -523,14 +588,15 @@ fn fixtures_in_guide(xml: &mut String, scenario: PremierLeagueScenario, slot: i6
         LEAGUE_NAME,
         true,
     );
-    listing(
-        "meridian-2",
-        "FA Cup: West Halden United v Pennyford Town",
-        0,
-        120,
-        "FA Cup",
-        true,
-    );
+    let (title, cup) = if scenario == PremierLeagueScenario::ClubRows {
+        (
+            "County Shield: West Halden United v Pennyford Town",
+            "County Shield",
+        )
+    } else {
+        ("FA Cup: West Halden United v Pennyford Town", "FA Cup")
+    };
+    listing("meridian-2", title, 0, 120, cup, true);
     listing(
         "crown-football",
         "Live: Saltmarsh Town v Thornwick City",
@@ -547,7 +613,10 @@ fn fixtures_in_guide(xml: &mut String, scenario: PremierLeagueScenario, slot: i6
         LEAGUE_NAME,
         false,
     );
-    if scenario == PremierLeagueScenario::Matchday {
+    if matches!(
+        scenario,
+        PremierLeagueScenario::Matchday | PremierLeagueScenario::ClubRows
+    ) {
         listing(
             "meridian-1",
             "Premier League: Abbotsleigh v KPR",
