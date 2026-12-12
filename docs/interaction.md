@@ -672,8 +672,8 @@ VERIFIED** while nothing verifies that the channel shows the game.
 
 ### Games over the video (Sports)
 
-In Live games, the focused tile uses “Home – Away” for home-first matchups.
-Screen readers announce the home team first with a localized spoken connector.
+In Live games, home-first matchups show the home team first. Screen readers
+announce the full team names in the same order with a localized connector.
 
 A game started from the Sports hub, from Live games, from Right or from the
 kickoff message keeps its channel's entry in the player's history, so the
@@ -842,9 +842,9 @@ shows (#770); the play bar's **Live games** opens it on any device while a game
 plays. From left to right it holds **TV guide**, the live channels
 watched before, and **Clear**. While any game is live (Sports), a live games
 section comes first: **Sports hub**, then the live games a channel of the
-viewer's lists shows, the viewer's teams first. The focused card spells out
-the matchup in the league's display order on one line, with an ellipsis for
-long names. Other cards show the teams' codes. Each shows its channel and
+viewer's lists shows, the viewer's teams first. Each tile fits both teams in
+the league's display order using stacked names or a pair of codes. Each
+shows its channel and
 **Playing**, **Your team**, **Not verified** (the channel
 reads "Local C?") or **Live**. Native channel labels in live games and
 recent tiles use a middle ellipsis when space is tight so the end of the

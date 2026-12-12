@@ -26,6 +26,14 @@ pub(super) fn wait_text(app: &mut Headless, id: &str, value: &str) {
     }));
 }
 
+pub(super) fn wait_panel_title(app: &mut Headless, title: &str) {
+    step(app.wait_until(title, Duration::from_secs(10), |screen| {
+        screen
+            .accessibility(Some("id:menu-title"))
+            .is_ok_and(|heading| heading.is_some_and(|heading| heading.name == title))
+    }));
+}
+
 fn open(idiom: Idiom) -> Headless {
     open_state(idiom, "sports-guide")
 }
@@ -343,7 +351,7 @@ fn overlapping_listings_keep_team_and_game_focus_in_a_single_row() {
         EventKind::AccessibilityAction,
         EventPayload::Map(vec![("actionName", PayloadValue::Str("longpress".into()))]),
     );
-    wait_text(&mut app, "menu-title", "Lake City – Northport");
+    wait_panel_title(&mut app, "Lake City – Northport");
 }
 
 #[test]
@@ -1045,6 +1053,36 @@ fn open_matchup_fixture(idiom: Idiom, width: f32, height: f32) -> Headless {
     let mut app = Headless::start_controlled(config).unwrap();
     step(app.press("id:wizard-welcome-sports"));
     app
+}
+
+#[test]
+fn game_panel_fits_both_long_team_names_at_large_text() {
+    fn here() {}
+    let Some(_home) = crate::isolated::run_with_env(std::any::type_name_of_val(&here), MATCHUP_ENV)
+    else {
+        return;
+    };
+    let mut app = open_matchup_fixture(Idiom::Tv, 960.0, 540.0);
+    step(app.long_press(
+        "id:sports-timeline >> role:cell[/^Southwestern Copper Valley Mountaineers/] >> nth=0",
+    ));
+    step(app.wait_until(
+        "both short names in the game panel title",
+        Duration::from_secs(5),
+        |screen| {
+            screen.layout_nodes().iter().any(|node| {
+                !node.hidden
+                    && node.test_id.as_deref() == Some("menu-title")
+                    && node.text.as_ref().is_some_and(|label| {
+                        matches!(
+                            label.text.text.as_str(),
+                            "Mountaineers – Thunderbirds" | "Mountaineers\nThunderbirds"
+                        ) && label.text.max_lines == 2
+                            && label.text.ellipsize == nsh_core::EllipsizeMode::Clip
+                    })
+            })
+        },
+    ));
 }
 
 #[test]

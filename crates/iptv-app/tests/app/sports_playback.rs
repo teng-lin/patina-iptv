@@ -16,7 +16,7 @@ use crate::{
     browse_fixture::open_rail_item,
     isolated::{Home, open_database},
     personalization::{Fixture, launch_playlist, loaded_stream, step},
-    sports_ui::{has_text, wait_text},
+    sports_ui::{has_text, wait_panel_title, wait_text},
     support::Server,
 };
 
@@ -1037,7 +1037,7 @@ fn a_saved_reminder_reports_permission_and_rechecks_after_settings() {
     open_rail_item(app, "Sports hub");
     step(app.press("id:sports-agenda-groups >> role:tab[NBA]"));
     step(app.press("id:sports-agenda-events >> role:button[Northport – Summit]"));
-    wait_text(app, "menu-title", OTHER_GAME);
+    wait_panel_title(app, OTHER_GAME);
 
     let add = "id:menu-panel >> role:menuitem[Remind me 10 minutes before the airing]";
     let enable = "id:menu-panel >> role:menuitem[/^Enable notifications/]";

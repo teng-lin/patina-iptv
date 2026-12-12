@@ -16,7 +16,7 @@ use crate::{
     isolated::{Home, open_database},
     personalization::{Fixture, launch_playlist, step},
     sports_playback::{DELAY, WAIT, streams, wait_open},
-    sports_ui::wait_text,
+    sports_ui::{wait_panel_title, wait_text},
     support::Server,
 };
 
@@ -111,7 +111,7 @@ fn launch_with_guide(
 }
 
 #[test]
-fn focused_premier_league_strip_card_shows_home_first_with_an_en_dash() {
+fn premier_league_strip_keeps_both_teams_in_home_first_order() {
     fn here() {}
     let scenario = PremierLeagueScenario::Matchday;
     let Some(home) = isolated(std::any::type_name_of_val(&here), scenario) else {
@@ -141,7 +141,7 @@ fn focused_premier_league_strip_card_shows_home_first_with_an_en_dash() {
     step(app.press(
         "id:sports-agenda-events >> role:button[More options for Thornwick United – Calderby Rovers]",
     ));
-    wait_text(app, "menu-title", "Thornwick United – Calderby Rovers");
+    wait_panel_title(app, "Thornwick United – Calderby Rovers");
     let before = iptv_app::player_opens(0);
     step(app.press("id:menu-panel >> role:menuitem[/^Pinnacle Network/]"));
     step(app.run_for(DELAY));
@@ -169,11 +169,8 @@ fn focused_premier_league_strip_card_shows_home_first_with_an_en_dash() {
     );
     step(app.set_viewport(Size::new(px(1920.0), px(1080.0))));
     step(app.press_key("left"));
-    wait_text(
-        app,
-        "recent-strip-game-matchup",
-        "Thornwick United – Calderby Rovers",
-    );
+    wait_text(app, "recent-strip-focused-channel", "Pinnacle Network");
+    wait_text(app, "recent-strip-game-matchup", "THU · CAL");
 
     let before = iptv_app::player_opens(0);
     step(app.press("id:recent-strip >> label:/^Eastmere Athletic versus Wrenfield Wanderers,/"));
@@ -211,7 +208,7 @@ fn open_panel(app: &mut Headless, game: &str) {
     let selector = format!("id:sports-agenda-events >> role:button[More options for {game}]");
     step(app.wait_for(&selector));
     step(app.press(&selector));
-    wait_text(app, "menu-title", game);
+    wait_panel_title(app, game);
 }
 
 #[test]
@@ -370,7 +367,7 @@ fn premier_league_candidates_explain_the_guess_and_exhaust_into_the_guide() {
     ));
     let before = iptv_app::player_opens(0);
     choose_game(app, CANDIDATE);
-    wait_text(app, "menu-title", CANDIDATE);
+    wait_panel_title(app, CANDIDATE);
     step(app.wait_for("id:menu-panel >> text:Not sure which channel. These might be showing it"));
     assert_eq!(iptv_app::player_opens(0), before);
     step(app.press("id:menu-panel >> role:menuitem[/^Harbor Sports/]"));
@@ -416,7 +413,7 @@ fn premier_league_candidates_explain_the_guess_and_exhaust_into_the_guide() {
     step(app.press("id:guide-corner-back >> role:button"));
     step(app.wait_for_gone("id:guide-game-title", WAIT));
     step(app.wait_for("id:sports-agenda-events"));
-    wait_text(app, "menu-title", CANDIDATE);
+    wait_panel_title(app, CANDIDATE);
     step(app.wait_outside("the rejected feed closes", WAIT, || {
         !iptv_app::player_has_source(0)
     }));
@@ -464,7 +461,7 @@ fn premier_league_kept_guide_opens_at_a_later_kickoff_and_returns_with_back() {
     step(app.back());
     step(app.wait_for_gone("id:guide-game-title", WAIT));
     step(app.wait_for("id:sports-agenda-events"));
-    wait_text(app, "menu-title", game);
+    wait_panel_title(app, game);
 }
 
 #[test]
@@ -582,7 +579,7 @@ fn premier_league_yes_confirms_the_channel_until_its_panel_answer_is_forgotten()
     step(app.press_key("i"));
     step(app.wait_for("id:player-card"));
     step(app.press_key("i"));
-    wait_text(app, "menu-title", CANDIDATE);
+    wait_panel_title(app, CANDIDATE);
     let confirmed = "id:menu-panel >> role:menuitem[/^Harbor Sports.*Confirmed by you$/]";
     step(app.wait_for(confirmed));
     step(app.long_press(confirmed));
