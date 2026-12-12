@@ -719,6 +719,7 @@ mod tests {
                 key: TeamKey("generated-team".into()),
                 name: "Generated Team".into(),
                 initials: "GT".into(),
+                short_name: None,
             };
             let league = LeagueKey("nfl".into());
             let mut snapshot = Snapshot {

@@ -1179,6 +1179,7 @@ fn bye_panels_use_the_directory_when_no_listing_names_the_team() {
             key: TeamKey("nfl/generated-harbor".into()),
             name: "Harbor City".into(),
             initials: "HC".into(),
+            short_name: None,
         };
         store.publish(Some(Snapshot {
             complete_fixture_windows: [(league.clone(), store.window())].into(),
