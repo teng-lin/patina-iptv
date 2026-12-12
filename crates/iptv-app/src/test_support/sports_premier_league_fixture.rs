@@ -765,7 +765,10 @@ pub fn generated_premier_league_lineup(
                 (station.id.into(), name.into(), "Regional Sports")
             },
         );
-        let archive = if station.is_some_and(|station| station.archive) {
+        let archive = if scenario == PremierLeagueScenario::ClubRows && id == "meridian-1" {
+            // The replay expires before the finished fixture's row does.
+            " catchup=\"shift\" catchup-days=\"1\""
+        } else if station.is_some_and(|station| station.archive) {
             " catchup=\"shift\" catchup-days=\"2\""
         } else {
             ""

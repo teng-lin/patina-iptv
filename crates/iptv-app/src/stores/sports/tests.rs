@@ -106,20 +106,20 @@ fn sports_entry_focuses_followed_byes_and_games_as_the_schedule_arrives() {
         assert_eq!(store.focus().row.as_ref(), Some(&followed_row));
         assert!(store.focus().event.is_none());
 
-        // When the same team has a game tomorrow, enter its row in Following.
+        // A recent final takes entry focus on the same row as tomorrow's game.
         finished.league = live.league.clone();
         finished.participants = vec![team.clone()];
         let mut next = event("generated-next", 8_000, EventStatus::Scheduled);
         next.league = live.league.clone();
         next.participants = vec![team.clone()];
-        snapshot.events.extend([finished, next.clone()]);
+        snapshot.events.extend([finished.clone(), next.clone()]);
         store.close();
         store.publish(Some(snapshot.clone()));
         store.show(true);
-        assert_eq!(store.focus().group, GroupKey::Following);
+        assert_eq!(store.focus().group, GroupKey::Today);
         assert_eq!(store.focus().row.as_ref(), Some(&followed_row));
-        assert_eq!(store.focus().event.as_ref(), Some(&next.key));
-        assert_eq!(store.pan_reset().1, Some(NOW + 8_000));
+        assert_eq!(store.focus().event.as_ref(), Some(&finished.key));
+        assert_eq!(store.pan_reset().1, Some(NOW - 3_800));
 
         // A live game on that row takes precedence over the next kickoff.
         let mut followed_live = event("generated-followed-live", -450, EventStatus::Live);
@@ -2082,54 +2082,90 @@ fn matchday_club(league: &LeagueKey) -> Team {
 }
 
 #[test]
-fn premier_league_entry_keeps_the_followed_final_until_tomorrows_start() {
-    with_store(Hooks::default(), |store| {
-        let league = LeagueKey("premier-league".into());
-        let club = matchday_club(&league);
-        let row = super::RowKey::Team(club.key.clone());
-        let mut finished = event("generated-club-final", -3_800, EventStatus::Final);
-        finished.league = league.clone();
-        finished.participants = vec![club.clone()];
-        let mut next = event("generated-club-next", 8_000, EventStatus::Scheduled);
-        next.league = league;
-        next.participants = vec![club.clone()];
-        let mut snapshot = Snapshot {
-            events: vec![finished.clone(), next.clone()],
-            follows: SportsFollows {
-                teams: [club.key].into(),
+fn followed_final_expires_at_the_next_start() {
+    check_followed_final_cutoff(8_000, 8_000);
+}
+
+#[test]
+fn followed_final_expires_24_hours_after_the_end() {
+    check_followed_final_cutoff(94_000, -200 + 86_400);
+}
+
+fn check_followed_final_cutoff(next_start: i64, cutoff: i64) {
+    for league in ["premier-league", "nfl"] {
+        with_store(Hooks::default(), |store| {
+            let team = Team {
+                key: TeamKey(format!("{league}:generated-cedar")),
+                name: "Cedar".into(),
+                initials: "CE".into(),
+            };
+            let row = super::RowKey::Team(team.key.clone());
+            let mut finished = event("generated-final", -3_800, EventStatus::Final);
+            finished.league = LeagueKey(league.into());
+            finished.participants = vec![team.clone()];
+            let mut next = event("generated-next", next_start, EventStatus::Scheduled);
+            next.league = finished.league.clone();
+            next.participants = vec![team.clone()];
+            let mut snapshot = Snapshot {
+                events: vec![finished.clone(), next.clone()],
+                follows: SportsFollows {
+                    teams: [team.key].into(),
+                    ..Default::default()
+                },
                 ..Default::default()
-            },
-            ..Default::default()
-        };
-        store.close();
-        store.publish(Some(snapshot.clone()));
-        store.show(true);
-        assert_eq!(store.focus().group, GroupKey::Today);
-        assert_eq!(store.focus().row.as_ref(), Some(&row));
-        assert_eq!(store.focus().event.as_ref(), Some(&finished.key));
+            };
+            store.close();
+            store.publish(Some(snapshot.clone()));
+            store.show(true);
+            assert_eq!(store.focus().group, GroupKey::Today, "{league}");
+            assert_eq!(store.focus().row.as_ref(), Some(&row), "{league}");
+            assert_eq!(
+                store.focus().event.as_ref(),
+                Some(&finished.key),
+                "{league}"
+            );
 
-        let tomorrow = interval(7_200, 7_200 + 86_400);
-        let window = interval(7_200, 7_200 + 2 * 86_400);
-        store.set_time(NOW + 7_500, tomorrow, window);
-        snapshot.events.remove(0);
-        store.publish(Some(snapshot));
-        assert_eq!(store.focus().group, GroupKey::Today);
-        assert_eq!(store.focus().event.as_ref(), Some(&finished.key));
-        let events = store.group_events(&GroupKey::Today);
-        let rows = store.rows(&events, &[]);
-        assert!(rows.iter().any(|entry| {
-            entry.key == row && entry.events.iter().any(|event| event.key == finished.key)
-        }));
+            let tomorrow = interval(7_200, 7_200 + 86_400);
+            let window = interval(7_200, 7_200 + 2 * 86_400);
+            store.set_time(NOW + cutoff - 1, tomorrow, window);
+            snapshot.events.remove(0);
+            store.publish(Some(snapshot));
+            assert_eq!(
+                store.focus().event.as_ref(),
+                Some(&finished.key),
+                "{league}"
+            );
+            let events = store.group_events(&GroupKey::Today);
+            assert!(
+                store.rows(&events, &[]).iter().any(|entry| {
+                    entry.key == row && entry.events.iter().any(|event| event.key == finished.key)
+                }),
+                "{league}, one second before expiry"
+            );
 
-        store.set_time(NOW + 8_000, tomorrow, window);
-        assert_eq!(store.focus().event.as_ref(), Some(&next.key));
-        assert!(
-            !store
-                .group_events(&GroupKey::Today)
-                .iter()
-                .any(|event| event.key == finished.key)
-        );
-    });
+            store.close();
+            store.show(true);
+            assert_eq!(
+                store.focus().event.as_ref(),
+                Some(&finished.key),
+                "{league}"
+            );
+
+            store.set_time(NOW + cutoff, tomorrow, window);
+            assert_eq!(store.focus().event.as_ref(), Some(&next.key), "{league}");
+            assert!(
+                !store
+                    .group_events(&GroupKey::Today)
+                    .iter()
+                    .any(|event| event.key == finished.key),
+                "{league}, at expiry"
+            );
+
+            store.close();
+            store.show(true);
+            assert_eq!(store.focus().event.as_ref(), Some(&next.key), "{league}");
+        });
+    }
 }
 
 #[test]

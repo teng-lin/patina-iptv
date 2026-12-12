@@ -455,9 +455,10 @@ use the guide's context menu.
   reminder and updates the club row. The running app rebuilds the reminder
   from saved preferences and shows its message at the bottom without
   interrupting playback or moving focus.
-- **Premier League finals:** a saved club’s latest known final takes entry
-  focus and keeps its row until the next kickoff. The row shows the replay
-  expiry or **No replay kept**, with scores hidden until revealed.
+- A saved team’s latest final takes entry focus and keeps its row until that
+  team’s next start or 24 hours after the fixture ends, whichever comes first.
+  The row shows the replay expiry or **No replay kept**, with scores hidden
+  until revealed.
 - **Now:** a game outside the visible hours, or clipped narrower than about
   150 points, becomes an edge chip with **‹** or **›**. Choosing it jumps to
   the game. The accessible name includes the matchup and time. The focused

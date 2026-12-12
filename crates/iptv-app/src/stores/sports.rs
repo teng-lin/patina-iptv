@@ -27,6 +27,9 @@ use nsh_core::prelude::*;
 
 use crate::stores::ports::BoxFuture;
 
+// Maximum time a followed team's final stays in Today after the fixture ends.
+const FINAL_RETENTION_SECONDS: i64 = 24 * 60 * 60;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Choice {
     pub option: WatchOption,
@@ -764,11 +767,14 @@ impl SportsStore {
     pub(crate) fn set_time(self, now: i64, today: Interval, window: Interval) {
         let day_changed = self.today.get_untracked() != today;
         let before = self.focus.get_untracked();
-        let kept_final = self.open.get_untracked()
-            && before
-                .event
-                .as_ref()
-                .is_some_and(|key| self.retained_final(key));
+        let retains_focus = || {
+            let (Some(RowKey::Team(team)), Some(key)) = (&before.row, &before.event) else {
+                return false;
+            };
+            self.snapshot
+                .with(|snapshot| self.retained_finals(snapshot).get(team) == Some(&key))
+        };
+        let kept_final = self.open.get_untracked() && retains_focus();
         batch(|| {
             self.now.set(now);
             self.today.set(today);
@@ -776,8 +782,11 @@ impl SportsStore {
             if !kept_final {
                 return;
             }
-            self.focus_after_next_kickoff(&before);
-            if day_changed {
+            let expired = !retains_focus();
+            if expired && !self.focus_after_next_kickoff(&before) && self.focus_on_entry() {
+                return;
+            }
+            if expired || day_changed {
                 self.reconcile();
                 let focus = self.focus.get_untracked();
                 if focus.event.is_some() {
@@ -787,20 +796,20 @@ impl SportsStore {
         });
     }
 
-    fn focus_after_next_kickoff(self, before: &Focus) {
+    fn focus_after_next_kickoff(self, before: &Focus) -> bool {
         let Some(previous) = before.event.as_ref().and_then(|key| self.event(key)) else {
-            return;
+            return false;
         };
         let Some(previous) = previous.interval else {
-            return;
+            return false;
         };
         let Some(row) = before.row.as_ref() else {
-            return;
+            return false;
         };
         let events = self.group_events(&before.group);
         let rows = self.rows(&events, &[]);
         let Some(row) = rows.iter().find(|candidate| &candidate.key == row) else {
-            return;
+            return false;
         };
         if let Some(event) = row
             .events
@@ -815,8 +824,9 @@ impl SportsStore {
             .max_by_key(|event| event.interval)
         {
             self.focus.update(|focus| focus.select(row, event));
-            self.request_pan(event.interval.map(Interval::start));
+            return true;
         }
+        false
     }
 
     pub(crate) fn refresh_id(self) -> u64 {
@@ -1011,8 +1021,7 @@ impl SportsStore {
             .collect()
     }
 
-    // There is at most one kept final per followed club. A more recent
-    // kickoff supersedes it even when the schedule has not marked it live.
+    // A more recent kickoff supersedes the final even before it is marked live.
     fn retained_finals(self, snapshot: &Snapshot) -> BTreeMap<&TeamKey, &EventKey> {
         let now = self.now();
         let mut latest = BTreeMap::new();
@@ -1026,19 +1035,20 @@ impl SportsStore {
             for participant in &event.participants {
                 let key = schedule_team_key(&event.league, participant);
                 if let Some(team) = snapshot.follows.teams.get(&key) {
-                    let entry = latest.entry(team).or_insert((game.start(), event));
-                    if (game.start(), &event.key) > (entry.0, &entry.1.key) {
-                        *entry = (game.start(), event);
+                    let entry = latest.entry(team).or_insert((game, event));
+                    if (game.start(), &event.key) > (entry.0.start(), &entry.1.key) {
+                        *entry = (game, event);
                     }
                 }
             }
         }
         latest
             .into_iter()
-            .filter_map(|(team, (_, event))| {
+            .filter_map(|(team, (game, event))| {
+                // Fixtures carry a schedule interval. Its end stands in for the final whistle.
                 (event.status == EventStatus::Final
-                    && Schedule::for_league(&event.league.0).keep_final_until_next_start)
-                    .then_some((team, &event.key))
+                    && now < game.end().saturating_add(FINAL_RETENTION_SECONDS))
+                .then_some((team, &event.key))
             })
             .collect()
     }
@@ -1288,48 +1298,25 @@ impl SportsStore {
         let mut focus = Focus::new(group, now);
         let rows = self.rows(&events, &absences);
         let retained = self.retained_finals(&snapshot);
-        let selected_final = rows
-            .iter()
-            .find_map(|row| {
-                let RowKey::Team(team) = &row.key else {
-                    return None;
-                };
-                let key = retained.get(team)?;
-                let event = row
-                    .events
-                    .iter()
-                    .copied()
-                    .find(|event| &event.key == *key)?;
-                Some((row, event))
-            })
-            .filter(|(row, _)| {
-                rows.iter().find(|row| {
-            matches!(&row.key, RowKey::Team(team) if snapshot.follows.teams.contains(team))
-        }).is_some_and(|first| first.key == row.key)
-            });
+        let first_followed_row = rows.iter().find(
+            |row| matches!(&row.key, RowKey::Team(team) if snapshot.follows.teams.contains(team)),
+        );
+        let selected_final = first_followed_row.and_then(|row| {
+            let RowKey::Team(team) = &row.key else {
+                return None;
+            };
+            let key = retained.get(team)?;
+            let event = row
+                .events
+                .iter()
+                .copied()
+                .find(|event| &event.key == *key)?;
+            Some((row, event))
+        });
         if let Some((row, event)) = selected_final {
             focus.select(row, event);
         } else if !focus.select_followed(&rows, &snapshot.follows.teams, now) {
-            let Some((row, event)) = rows.iter().find_map(|row| {
-                let RowKey::Team(team) = &row.key else {
-                    return None;
-                };
-                let schedule = Schedule::for_league(team.league()?);
-                if !snapshot.follows.teams.contains(team)
-                    || !schedule.followed_matchday
-                    || schedule.keep_final_until_next_start
-                {
-                    return None;
-                }
-                row.events
-                    .iter()
-                    .copied()
-                    .find(|event| event.status == EventStatus::Final)
-                    .map(|event| (row, event))
-            }) else {
-                return false;
-            };
-            focus.select(row, event);
+            return false;
         }
         let loading = focus.event.is_none()
             && absences.iter().any(|row| {
