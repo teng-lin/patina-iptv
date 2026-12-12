@@ -1,6 +1,6 @@
 use super::{
     Choice, ChoiceOrder, DetailsAction, FixtureCoverage, FollowState, GroupKey, GuideCoverage,
-    Hooks, OpenEventFrom, Pane, Panel, PlaybackIntent, ReminderEdit, Scores, Snapshot,
+    Hooks, HubHint, OpenEventFrom, Pane, Panel, PlaybackIntent, ReminderEdit, Scores, Snapshot,
     SportsControl, SportsFollow, SportsFollows, SportsStore,
 };
 use crate::stores::ports::BoxFuture;
