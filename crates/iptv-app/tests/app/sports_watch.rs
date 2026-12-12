@@ -11,7 +11,7 @@ use crate::{
     personalization::{Fixture, step},
     resume_favorites::{set_pin, unlock},
     sports_playback::{CURRENT_GAME, DELAY, WAIT, launch_prepared, select, streams, wait_open},
-    sports_ui::{has_text, wait_text},
+    sports_ui::{has_text, wait_panel_title, wait_text},
     support::Server,
 };
 
@@ -69,7 +69,7 @@ fn open_candidate_panel(app: &mut Headless) {
     open_rail_item(app, "Sports hub");
     let game = "id:sports-game >> text:Red Valley – Summit >> nth=0";
     step(app.long_press(game));
-    wait_text(app, "menu-title", OTHER_GAME);
+    wait_panel_title(app, OTHER_GAME);
     step(app.wait_for("id:menu-panel >> role:menuitem[/^Local A/]"));
     step(app.wait_for("id:menu-panel >> role:menuitem[/^Local C/]"));
 }

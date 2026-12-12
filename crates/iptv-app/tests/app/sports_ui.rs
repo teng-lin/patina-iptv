@@ -26,6 +26,14 @@ pub(super) fn wait_text(app: &mut Headless, id: &str, value: &str) {
     }));
 }
 
+pub(super) fn wait_panel_title(app: &mut Headless, title: &str) {
+    step(app.wait_until(title, Duration::from_secs(10), |screen| {
+        screen
+            .accessibility(Some("id:menu-title"))
+            .is_ok_and(|heading| heading.is_some_and(|heading| heading.name == title))
+    }));
+}
+
 fn open(idiom: Idiom) -> Headless {
     open_state(idiom, "sports-guide")
 }
@@ -343,7 +351,7 @@ fn overlapping_listings_keep_team_and_game_focus_in_a_single_row() {
         EventKind::AccessibilityAction,
         EventPayload::Map(vec![("actionName", PayloadValue::Str("longpress".into()))]),
     );
-    wait_text(&mut app, "menu-title", "Lake City – Northport");
+    wait_panel_title(&mut app, "Lake City – Northport");
 }
 
 #[test]
