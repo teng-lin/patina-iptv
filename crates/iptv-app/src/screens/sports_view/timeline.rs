@@ -1,8 +1,9 @@
 //! All rows use the same timeline coordinates and common guide chrome.
 
-use iptv_core::sports::{Event, EventKey, Interval, Team};
+use iptv_core::sports::{Event, EventKey, EventStatus, Interval, Team};
 use iptv_presentation::sports::{
-    Absence, AbsenceReason, Coverage, RowKey, Timeline, fit_matchup, team_code,
+    Absence, AbsenceReason, Coverage, RowKey, Timeline, fit_timeline_matchup, team_code,
+    team_short_name,
 };
 use nsh_core::prelude::*;
 
@@ -630,6 +631,7 @@ fn team_row(
     let selected = computed(move || store.focus().row.as_ref() == Some(&key));
     let (chips, chip_row) = (row.chips.clone(), row.key.clone());
     let name = row.team.as_ref().map(|team| team.name.clone());
+    let short_name = row.team.as_ref().map(team_short_name).map(str::to_owned);
     let team = stored(match &row.key {
         RowKey::Team(team) => Some(team.clone()),
         _ => None,
@@ -656,6 +658,19 @@ fn team_row(
         || tr("Other sports")
     };
     let label = stored(name.unwrap_or_else(|| fallback().to_owned()));
+    let short_label = stored(short_name.unwrap_or_else(|| fallback().to_owned()));
+    let label_width = signal(0.0_f32);
+    let fitted_label = computed(move || {
+        label.with(|full| {
+            let width = label_width.get();
+            if selected.get() || width <= 0.0 {
+                return full.clone();
+            }
+            short_label.with(|short| {
+                fit_team_header(full, short, width, text_width(size, CHANNEL, SANS, 400))
+            })
+        })
+    });
     let touch_targets = crate::kit::ui_kit::touch_surface();
     let has_chips = chips.iter().any(Option::is_some);
     let chips_lane = if touch_targets && has_chips && !row.cells.is_empty() {
@@ -664,7 +679,12 @@ fn team_row(
         0
     };
     let lanes = row.lanes + usize::from(chips_lane > 0);
-    let height = move || px(lane_height(size) * lanes as f32);
+    let has_postponed = row
+        .cells
+        .iter()
+        .any(|cell| cell.event.status == EventStatus::Postponed);
+    let row_lane_height = computed(move || lane_height(size).max(game_height(size, has_postponed)));
+    let height = move || px(row_lane_height.get() * lanes as f32);
     let team_column = view()
         .test_id("sports-team-channel")
         .w(move || viewport.team_width.get())
@@ -689,14 +709,23 @@ fn team_row(
         }))
         .child(logo)
         .child(
-            text(move || label.with(|label| label.clone()))
+            text(move || fitted_label.get())
                 .test_id("sports-team-name")
                 .flex_1()
                 .min_w(px(0.0))
+                .on_layout(move |bounds: &Bounds<Points>| label_width.set(bounds.size.width.0))
                 .font_family(SANS)
-                .number_of_lines(move || if selected.get() { 0_u32 } else { 1 })
-                .text_overflow(nsh_core::EllipsizeMode::Head)
-                .text_size(move || size.text_px(CHANNEL))
+                .number_of_lines(move || if selected.get() { 0_u32 } else { 2 })
+                .text_overflow(nsh_core::EllipsizeMode::Clip)
+                .text_size(move || {
+                    if selected.get() {
+                        size.text_px(CHANNEL)
+                    } else {
+                        fitted_label.with(|text| {
+                            text_size_to_fit(size, CHANNEL, SANS, 400, text, label_width.get())
+                        })
+                    }
+                })
                 .text_color(rgb(BRIGHT_TEXT)),
         );
     let team_column = if team.with(|team| team.is_some()) {
@@ -727,6 +756,7 @@ fn team_row(
                         touch,
                         size,
                         viewport,
+                        row_lane_height,
                         selected,
                         row.key.clone(),
                         index,
@@ -759,7 +789,7 @@ fn team_row(
                     };
                     view()
                         .absolute()
-                        .top(move || px(lane_height(size) * chips_lane as f32))
+                        .top(move || px(row_lane_height.get() * chips_lane as f32))
                         .left(px(0.0))
                         .w(move || px(viewport.width.get()))
                         .h(move || px(lane_height(size)))
@@ -774,6 +804,25 @@ fn team_row(
         )
 }
 
+fn fit_team_header(full: &str, short: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
+    for name in [full, short] {
+        if measure(name) <= width {
+            return name.to_owned();
+        }
+        for (at, _) in name.rmatch_indices(char::is_whitespace) {
+            let (first, second) = (name[..at].trim_end(), name[at..].trim_start());
+            if !first.is_empty()
+                && !second.is_empty()
+                && measure(first) <= width
+                && measure(second) <= width
+            {
+                return format!("{first}\n{second}");
+            }
+        }
+    }
+    short.to_owned()
+}
+
 fn cell_height(size: Scale) -> f32 {
     let height = size
         .whole(look::CELL_H)
@@ -783,6 +832,15 @@ fn cell_height(size: Scale) -> f32 {
     } else {
         height
     }
+}
+
+fn game_height(size: Scale, postponed: bool) -> f32 {
+    cell_height(size)
+        + if postponed {
+            RULER * size.text_factor_unit() * 1.3
+        } else {
+            0.0
+        }
 }
 
 fn lane_height(size: Scale) -> f32 {
@@ -1009,12 +1067,15 @@ fn game(
     touch: TouchHook,
     size: Scale,
     viewport: Viewport,
+    row_lane_height: Memo<f32>,
     row_selected: Memo<bool>,
     row: RowKey,
     index: usize,
     cell: Cell,
 ) -> View {
     let interval = cell.event.interval;
+    let postponed = cell.event.status == EventStatus::Postponed;
+    let height = move || game_height(size, postponed);
     let geometry = computed(move || cell_geometry(viewport, interval, index, size));
     let key = cell.event.key.clone();
     let event_selected =
@@ -1028,7 +1089,13 @@ fn game(
             Look::Rest
         };
         let (g, window) = kit.with_theme(|t| (t.guide(), t.background.window));
-        look::colors(look, false, &g, window, None)
+        let (background, foreground, _) = look::colors(look, false, &g, window, None);
+        let background = if postponed && look != Look::Focused {
+            look::colors(look, true, &g, window, None).0
+        } else {
+            background
+        };
+        (background, foreground)
     });
     let name = super::display_title(store, &cell.event);
     let title = name.clone();
@@ -1036,7 +1103,11 @@ fn game(
     let lane = cell.lane;
     let game = stored(cell.event);
     let label = move || {
-        let time = game.with(|event| event_time(event, store.scores()));
+        let time = if postponed {
+            tr("Postponed").to_owned()
+        } else {
+            game.with(|event| event_time(event, store.scores()))
+        };
         format!("{name} · {time}")
     };
     let event_for_menu = key.clone();
@@ -1065,23 +1136,22 @@ fn game(
             if matchup.display_pair().is_none() {
                 return title.clone();
             }
-            let two_lines = event_selected.get();
             if store.scores() == iptv_presentation::sports::Scores::Visible
+                && !postponed
                 && let Some([first, second]) = matchup.display_pair()
                 && let Some((first, second)) = first.score.zip(second.score)
             {
                 let prefix = format!("{first}–{second} · ");
-                let label =
-                    fit_matchup(matchup, two_lines, |text| fits(&format!("{prefix}{text}")));
+                let label = fit_timeline_matchup(matchup, |text| fits(&format!("{prefix}{text}")));
                 return format!("{prefix}{label}");
             }
-            fit_matchup(matchup, two_lines, fits)
+            fit_timeline_matchup(matchup, fits)
         })
     });
     let paired = game.with(|event| event.participants.len() == 2);
     look::program_cell(size)
         .px(move || px(padding()))
-        .h(move || px(cell_height(size)))
+        .h(move || px(height()))
         .test_id("sports-game")
         .role(AccessibilityRole::Cell)
         .label(label)
@@ -1092,7 +1162,10 @@ fn game(
         })
         .absolute()
         .left(move || px(geometry.get().0))
-        .top(move || px(lane_height(size) * lane as f32 + cell_inset(size)))
+        .top(move || {
+            let lane_height = row_lane_height.get();
+            px(lane_height * lane as f32 + ((lane_height - height()) / 2.0).floor())
+        })
         .w(move || px(geometry.get().1))
         .style_when(move || geometry.get().1 <= 0.0, |style| style.invisible())
         .accessibility_elements_hidden(move || geometry.get().1 <= 0.0)
@@ -1122,7 +1195,7 @@ fn game(
         .child(
             look::program_title(size, move || fitted.get())
                 .test_id("sports-game-title")
-                .number_of_lines(move || if event_selected.get() { 2_u32 } else { 1 })
+                .number_of_lines(2)
                 .text_size(move || {
                     if paired {
                         fitted.with(|text| {
@@ -1134,6 +1207,16 @@ fn game(
                 })
                 .text_color(move || rgba(color.get().1)),
         )
+        .child(postponed.then(|| {
+            text(|| tr("Postponed"))
+                .test_id("sports-game-status")
+                .font_family(SANS)
+                .number_of_lines(1)
+                .text_size(move || {
+                    text_size_to_fit(size, RULER, SANS, 400, tr("Postponed"), available())
+                })
+                .text_color(move || rgba(color.get().1))
+        }))
 }
 
 fn click(store: SportsStore, touch: TouchHook, row: &RowKey, key: &EventKey) {

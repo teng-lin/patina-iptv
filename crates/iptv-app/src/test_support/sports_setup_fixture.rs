@@ -78,8 +78,30 @@ pub(crate) fn install(runtime: &Runtime) {
         now + 25 * 3600,
         EventStatus::Scheduled,
     );
+    let mut records = vec![basketball, football, college];
+    if fixtures == "matchup-fit" {
+        let mut postponed = fixture(
+            "soccer",
+            "premier-league",
+            [
+                ("West Halden Metropolitan Borough", "WHAL", "halden"),
+                ("Waterside Victoria Association", "WAT", "waterside"),
+            ],
+            now + 28 * 60,
+            EventStatus::Postponed,
+        );
+        for (team, short) in postponed
+            .event
+            .participants
+            .iter_mut()
+            .zip(["West Halden", "Waterside"])
+        {
+            team.short_name = Some(short.to_owned());
+        }
+        records.push(postponed);
+    }
     runtime.set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-        vec![basketball, football, college],
+        records,
         FixtureCoverage::Complete,
     ))));
 }

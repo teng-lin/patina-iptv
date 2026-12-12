@@ -206,20 +206,23 @@ pub fn matchup_title(matchup: Matchup<'_>) -> String {
 /// Fits a complete pair in league display order, using the caller's text metrics.
 /// If even the smallest pair needs more room, the caller receives both sides intact.
 pub fn fit_matchup(matchup: Matchup<'_>, two_lines: bool, fits: impl Fn(&str) -> bool) -> String {
+    fit_matchup_names(matchup, [two_lines; 3], fits)
+}
+
+/// Fits a timeline cell, where only short names and codes can use two lines.
+pub fn fit_timeline_matchup(matchup: Matchup<'_>, fits: impl Fn(&str) -> bool) -> String {
+    fit_matchup_names(matchup, [false, true, true], fits)
+}
+
+fn fit_matchup_names(matchup: Matchup<'_>, wrap: [bool; 3], fits: impl Fn(&str) -> bool) -> String {
     if let Some(pair) = matchup.display_pair() {
         let teams = pair.map(|side| side.team);
         let full = teams.map(|team| team.name.trim());
-        let short = teams.map(|team| {
-            team.short_name
-                .as_deref()
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| team.name.trim())
-        });
+        let short = teams.map(team_short_name);
         let codes = teams.map(team_code);
         let codes = [0, 1].map(|i| codes[i].as_deref().unwrap_or(short[i]));
         let mut smallest = String::new();
-        for names in [full, short, codes] {
+        for (names, two_lines) in [full, short, codes].into_iter().zip(wrap) {
             let [first, second] = names;
             if first.is_empty() || second.is_empty() || (names != full && first == second) {
                 continue;
@@ -246,6 +249,15 @@ pub fn fit_matchup(matchup: Matchup<'_>, two_lines: bool, fits: impl Fn(&str) ->
         .filter(|name| !name.is_empty())
         .collect::<Vec<_>>()
         .join(" – ")
+}
+
+/// The supplied short name, or the full name when the team has no short name.
+pub fn team_short_name(team: &Team) -> &str {
+    team.short_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| team.name.trim())
 }
 
 /// A badge uses a complete, normalized code from the roster or fixture provider.
@@ -305,6 +317,15 @@ mod matchup_tests {
         );
         assert_eq!(fit_matchup(matchup, false, fit(12)), "SCVM – NCMT");
         assert_eq!(fit_matchup(matchup, true, fit(4)), "SCVM\nNCMT");
+        assert_eq!(
+            fit_timeline_matchup(matchup, fit(45)),
+            "Mountaineers – Thunderbirds"
+        );
+        assert_eq!(
+            fit_timeline_matchup(matchup, fit(14)),
+            "Mountaineers\nThunderbirds"
+        );
+        assert_eq!(fit_timeline_matchup(matchup, fit(4)), "SCVM\nNCMT");
         assert_eq!(team_code(&event.participants[0]).as_deref(), Some("NCMT"));
     }
 }
