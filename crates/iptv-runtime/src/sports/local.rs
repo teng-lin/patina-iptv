@@ -299,15 +299,12 @@ pub(super) fn fixture_airing_kind(
     {
         excluded
     } else if matches!(kind, AiringKind::Unknown | AiringKind::FirstRun) {
-        let multiple_games = |text: &str| text.contains(['•', '∙', '·']);
         let first_run = match names {
             NameEvidence::Title | NameEvidence::Subtitle => true,
             NameEvidence::Description => airing.broadcast == iptv_epg::Broadcast::Live,
             NameEvidence::ScopedDescription => kind == AiringKind::FirstRun,
         };
-        if !first_run
-            || multiple_games(&airing.title)
-            || airing.sub_title.as_deref().is_some_and(multiple_games)
+        if !first_run || directory::lists_multiple_games(&airing.title, airing.sub_title.as_deref())
         {
             AiringKind::Unknown
         } else {

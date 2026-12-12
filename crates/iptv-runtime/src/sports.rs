@@ -405,20 +405,31 @@ fn recheck_fixture(cache: &fixtures::Cache, proof: &LocalProof, now: i64) -> boo
     let mut nearby = Vec::new();
     for window in cache.windows(proof.window) {
         cache.visit_fresh(&window, now, |record| {
-            if record.event.interval.is_some_and(|interval| {
-                retrieval::near_start(
-                    timing_for(&record.event.league.0),
-                    interval.start(),
-                    proof.airing.start(),
-                ) || proof.fixture.is_none()
-                    && record.event.league == proof.event.league
-                    && fixture_links::automatic::same_pair(&proof.event, record)
-            }) {
+            if fixture_recheck_candidate(record, proof) {
                 nearby.push(record.clone());
             }
         });
     }
     fixture_current(proof, &retrieval::Retrieval::new(&nearby))
+}
+
+fn fixture_recheck_candidate(record: &fixtures::FixtureRecord, proof: &LocalProof) -> bool {
+    record.event.interval.is_some_and(|interval| {
+        // Descriptions can name several matches across the available slate.
+        // Keep those competitors on refresh even when kickoff is too far to tune.
+        record.event.league == proof.event.league
+            && (proof
+                .fixture
+                .as_ref()
+                .is_some_and(|fixture| fixture.names == retrieval::NameEvidence::ScopedDescription)
+                || proof.fixture.is_none()
+                    && fixture_links::automatic::same_pair(&proof.event, record))
+            || retrieval::near_start(
+                timing_for(&record.event.league.0),
+                interval.start(),
+                proof.airing.start(),
+            )
+    })
 }
 
 fn source_query() -> Query {

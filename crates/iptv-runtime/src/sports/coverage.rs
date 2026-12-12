@@ -422,7 +422,8 @@ fn claim_for(
             .filter(|_| airing.explicit_end && !shifted),
         claim,
         league: league_key,
-        participants,
+        participants: participants
+            .filter(|_| names != NameEvidence::ScopedDescription || kind == AiringKind::FirstRun),
     })
 }
 

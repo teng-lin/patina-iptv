@@ -839,8 +839,12 @@ fn premier_league_rival_competition_blocks_live_confirmation() {
         "Conference League",
     ] {
         let title = format!("Live: {cue}: Thornwick United v Calderby Rovers");
+        let wrapped = format!("Soccer: {cue}: Thornwick United v Calderby Rovers");
+        let football = format!("Football: {cue}: Thornwick United v Calderby Rovers");
         for (title, category) in [
             (title.as_str(), None),
+            (wrapped.as_str(), None),
+            (football.as_str(), None),
             (case.title, Some(cue)),
             ("Thornwick United v Calderby Rovers", Some(cue)),
         ] {
@@ -926,6 +930,14 @@ fn premier_league_scoped_description_is_lazy_and_requires_first_run() {
             ..input
         },
         SportsDescriptionInput {
+            sub_title: Some("HD • Main feed"),
+            ..input
+        },
+        SportsDescriptionInput {
+            sub_title: Some("Eastmere Athletic v Wrenfield Wanderers"),
+            ..input
+        },
+        SportsDescriptionInput {
             verified_station: Some("Crown Sports Football +1"),
             ..input
         },
@@ -993,16 +1005,30 @@ fn premier_league_scoped_description_abstains_on_ambiguous_pairs() {
         window,
     );
     let title = "Live Premier League Football";
-    let pair = "Thornwick United v Calderby Rovers. Kick-off 3:00pm.";
+    let pair = "Thornwick United at Calderby Rovers. Kick-off at 3:00pm.";
     let search = Retrieval::new([existing]);
-    assert!(matches!(
-        search.find(title, None, "", case.channel, Some(pair), KICKOFF),
-        Match::Unique(_, NameEvidence::ScopedDescription)
-    ));
+    for description in [
+        pair,
+        "Thornwick United v Calderby Rovers — kick-off at 3:00pm.",
+        "Kick-off at 3:00pm — Thornwick United v Calderby Rovers.",
+        "Thornwick United — Calderby Rovers.",
+        "Thornwick United v Calderby Rovers at Crown Meadow. Kick-off at 3:00pm.",
+    ] {
+        assert!(
+            matches!(
+                search.find(title, None, "", case.channel, Some(description), KICKOFF),
+                Match::Unique(_, NameEvidence::ScopedDescription)
+            ),
+            "{description}"
+        );
+    }
     for description in [
         "Thornwick United. Kick-off 3:00pm.",
         "Matches include Thornwick United v Calderby Rovers.",
         "Thornwick United v Calderby Rovers, plus Eastmere v Wrens.",
+        "Thornwick United v Calderby Rovers. Later Eastmere Athletic at Wrenfield Wanderers.",
+        "Thornwick United v Calderby Rovers. Later Eastmere Athletic — Wrenfield Wanderers.",
+        "Thornwick United at Calderby Rovers, followed by Eastmere Athletic @ Wrenfield Wanderers.",
     ] {
         assert!(
             !matches!(
@@ -1026,6 +1052,21 @@ fn premier_league_scoped_description_abstains_on_ambiguous_pairs() {
         window,
     );
     let search = Retrieval::new([existing, &later]);
+    let contradictory_title = "Live Premier League Football: Eastmere Athletic";
+    let mut evidence = case.evidence(KICKOFF + MINUTE);
+    evidence.airings[0].title = contradictory_title.into();
+    assert!(!search.wants_description(&description_input(&evidence.airings[0])));
+    assert!(!matches!(
+        search.find(
+            contradictory_title,
+            None,
+            "",
+            case.channel,
+            Some(pair),
+            KICKOFF
+        ),
+        Match::Unique(..)
+    ));
     let roundup = "Thornwick United at Calderby Rovers, followed by Wrens at Eastmere";
     assert!(!matches!(
         search.find(title, None, "", case.channel, Some(roundup), KICKOFF),
@@ -1276,4 +1317,113 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
         assert!(!eligible_event(&fixture.event, window, clipped));
     });
     assert!(super::timing_for(root.league).early_allowance.is_none());
+}
+
+#[test]
+fn premier_league_scoped_description_is_rechecked_against_the_refreshed_slate() {
+    use super::retrieval::Retrieval;
+
+    let case = Case {
+        title: "Live Premier League Football",
+        description: "Thornwick United meet Calderby Rovers. Later Eastmere Athletic meet Wrenfield Wanderers.",
+        ..premier_league_case("description-refresh")
+    };
+    let now = KICKOFF + MINUTE;
+    let window = Interval::new(now - DAY, now + DAY).unwrap();
+    let (_, observed) = case.fixtures(window);
+    let first = &observed.records[0];
+    let later = fixture_record(
+        case.league,
+        "later",
+        KICKOFF + 180 * MINUTE,
+        "Wrenfield Wanderers",
+        "Eastmere Athletic",
+        window,
+    );
+    let initial = Retrieval::new([first]);
+    let snapshot = local::project_with_fixtures(
+        case.evidence(now),
+        window,
+        now,
+        &initial,
+        |_| true,
+        |_| Ok::<_, Infallible>(false),
+    )
+    .unwrap()
+    .0;
+    let [choice] = snapshot.options.as_slice() else {
+        panic!("expected one choice from the original slate");
+    };
+    assert_eq!(choice.option.status, WatchStatus::Confirmed);
+    let proof = choice.proof().unwrap();
+    assert!(super::fixture_current(proof, &initial));
+
+    let refreshed = Retrieval::new(
+        [first, &later]
+            .into_iter()
+            .filter(|record| super::fixture_recheck_candidate(record, proof)),
+    );
+    assert!(!super::fixture_current(proof, &refreshed));
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn premier_league_scoped_description_does_not_explain_a_multi_listing() {
+    use super::backtest::BacktestSchedule;
+    use super::coverage::backtest_airing;
+    use super::retrieval::Retrieval;
+    use iptv_core::sports::profile::ValidatedProfile;
+    use std::collections::BTreeMap;
+
+    let case = Case {
+        title: "Live Premier League Football",
+        description: "Thornwick United v Calderby Rovers.",
+        ..premier_league_case("description-multi-listing")
+    };
+    let now = KICKOFF + MINUTE;
+    let window = Interval::new(now - DAY, now + DAY).unwrap();
+    let (_, observed) = case.fixtures(window);
+    let fixture = &observed.records[0];
+    let retrieval = Retrieval::new([fixture]);
+    let profile = ValidatedProfile::from_json(br#"{"schema":0,"rules":[]}"#)
+        .unwrap()
+        .bind(1, INCARNATION)
+        .unwrap();
+    let schedule = BacktestSchedule {
+        window,
+        covered: &BTreeMap::from([(fixture.event.league.clone(), window)]),
+        fixtures: std::slice::from_ref(&fixture.event),
+    };
+    let mut evidence = case.evidence(now);
+    let airing = &mut evidence.airings[0];
+    assert_eq!(
+        backtest_airing(&profile, schedule, airing, &retrieval)
+            .coverage
+            .explained,
+        1
+    );
+    // Check backtest independently of the input's lazy description filter.
+    airing.sub_title = Some("HD • Main feed".into());
+    assert_eq!(
+        backtest_airing(&profile, schedule, airing, &retrieval)
+            .coverage
+            .explained,
+        0
+    );
+    let snapshot = local::project_with_fixtures(
+        evidence,
+        window,
+        now,
+        &retrieval,
+        |_| true,
+        |_| Ok::<_, Infallible>(false),
+    )
+    .unwrap()
+    .0;
+    assert!(
+        snapshot
+            .options
+            .iter()
+            .all(|choice| choice.option.status != WatchStatus::Confirmed)
+    );
 }
