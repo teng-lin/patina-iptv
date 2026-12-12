@@ -323,15 +323,26 @@ fn full(ui: nsh_core::prelude::Owner) {
 }
 fn arm(ui: nsh_core::prelude::Owner) {
     if let Some(at) = crate::root::guide::browse_deadline_untracked(ui) {
+        let on_cancel = crate::root::live_tune::LiveTuneEpoch::of(ui)
+            .and_then(|epoch| epoch.on_switch_cancel())
+            .filter(|_| crate::root::guide::browse_playback_untracked(ui).tune_pending());
         ui.run(|| {
             drop(set_timeout(
                 Duration::from_millis(at.saturating_sub(crate::root::shared::now_ms(ui))),
                 move || {
-                    // Input may have extended this deadline; old timers do nothing.
+                    // Input may have extended or canceled this deadline.
                     if crate::root::guide::browse_deadline_untracked(ui)
                         .is_some_and(|at| crate::root::shared::now_ms(ui) >= at)
                     {
                         run(ui, false);
+                    }
+                    // Opening a menu can clear the delay without a Tune effect.
+                    // Check after revalidation so a replacement or an admitted
+                    // tune keeps control of the parked session.
+                    if let Some(resume) = on_cancel
+                        && !crate::root::guide::browse_playback_untracked(ui).tune_pending()
+                    {
+                        resume();
                     }
                 },
             ));

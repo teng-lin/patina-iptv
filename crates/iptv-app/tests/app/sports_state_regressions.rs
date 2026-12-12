@@ -1347,6 +1347,67 @@ fn a_parked_resume_cannot_earn_history_for_a_superseded_game() {
 }
 
 #[test]
+fn opening_the_program_menu_during_the_switch_delay_resumes_the_parked_game() {
+    let Some(home) = sports_home!() else { return };
+    interrupt_guide_switch(home, true);
+}
+
+#[test]
+fn a_newer_guide_choice_keeps_the_game_parked_through_the_switch_delay() {
+    let Some(home) = sports_home!() else { return };
+    interrupt_guide_switch(home, false);
+}
+
+fn interrupt_guide_switch(home: crate::isolated::Home, menu: bool) {
+    let server = streams();
+    let mut fixture = launch(&server, home, true, &["Local C"]);
+    let app: &mut Headless = &mut fixture.app;
+    let source = record_live_source(app);
+    let opens = watch_from_the_hub(app);
+    let channel = server.url("/b.m3u8");
+    let game = source.wait(app, "Local B playing", WAIT, |s| {
+        s["url"] == channel && s["token"].is_u64()
+    });
+    let token = game["token"].as_u64().unwrap();
+    let first = iptv_runtime::boundary_delay::hold_next("store_results", "parental_check");
+    step(app.press_key("up"));
+    step(app.run_for(DELAY));
+    step(app.wait_outside("Local C pending", WAIT, || first.is_entered()));
+    send(app, "reauthorize", json!({"token": token, "allowed": true}));
+
+    open_recent_strip(app);
+    step(app.press("id:recent-strip-guide"));
+    step(app.press("id:guide-row >> label:Local A"));
+    if menu {
+        step(app.press_key("m"));
+        step(app.wait_for("id:menu-panel >> role:menuitem"));
+    } else {
+        // Give C a later deadline. A's timer must leave C's PIN in control.
+        step(app.run_for(DELAY / 2));
+        step(app.press("id:guide-row >> label:Local C"));
+    }
+    first.release();
+    step(app.run_for(DELAY));
+    if menu {
+        ready_live_source(app, &source, Some(token), &channel);
+        assert!(!app.screen().matches(PIN_PROMPT).unwrap());
+    } else {
+        step(app.wait_for(PIN_PROMPT));
+        assert_eq!(iptv_app::player_opens(0), opens);
+        unlock(app);
+        step(app.wait_for_gone(PIN_PROMPT, WAIT));
+        ready_live_source(app, &source, Some(token), &server.url("/c.m3u8"));
+    }
+    assert_eq!(iptv_app::player_opens(0), opens + 1);
+    let history: &[&str] = if menu {
+        &["Local B"]
+    } else {
+        &["Local C", "Local B"]
+    };
+    assert_live_plays(fixture, history);
+}
+
+#[test]
 fn zapping_back_to_the_parked_game_resumes_it_without_another_pin() {
     let Some(home) = sports_home!() else { return };
     let server = streams();

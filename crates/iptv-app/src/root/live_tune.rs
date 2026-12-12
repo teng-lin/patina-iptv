@@ -156,8 +156,22 @@ impl LiveTuneEpoch {
             })
     }
 
-    /// Consumed only on refusal or a committed choice to stay on the
-    /// current channel. Restoration checks the session again before opening.
+    /// A switch delay can release a parked resume until another choice
+    /// takes over. A PIN or an admission in progress owns its own outcome.
+    pub(crate) fn on_switch_cancel(self) -> Option<impl FnOnce()> {
+        if !self.has_deferred_reauthorization() || self.waiting_for_admission() {
+            return None;
+        }
+        let ticket = self.epoch.try_with(|ticket| *ticket)?;
+        Some(move || {
+            if self.is_current(ticket) {
+                self.resume_deferred();
+            }
+        })
+    }
+
+    /// A refusal, a canceled switch delay or choosing the current channel
+    /// releases the resume. Restoration checks the session again before opening.
     pub(crate) fn resume_deferred(self) {
         if let Some(session) = self.deferred_reauthorization.replace(None) {
             crate::playback::player::restore_after_sports_stage(self.owner, session);

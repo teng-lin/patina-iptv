@@ -149,6 +149,7 @@ root/live_tune.rs	LiveTuneEpoch::is_current	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::is_original	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::new	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::of	builder-or-workflow	-
+root/live_tune.rs	LiveTuneEpoch::on_switch_cancel	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::provide	forwarder	-
 root/live_tune.rs	LiveTuneEpoch::reopen	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::resume_deferred	forwarder	-
