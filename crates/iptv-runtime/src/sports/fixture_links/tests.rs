@@ -227,6 +227,51 @@ fn artwork_fixture(
 }
 
 #[test]
+fn fixture_projection_keeps_known_matchup_order_and_declines_to_guess_roles() {
+    use VenueRole::{Away, Home, Neutral, Unspecified};
+
+    let guide = game("generated-guide", ["local-a", "local-b"]);
+    for (roles, order) in [
+        ([Away, Home], Some(MatchupOrder::AwayFirst)),
+        ([Home, Away], Some(MatchupOrder::HomeFirst)),
+        ([Home, Unspecified], None),
+        ([Home, Home], None),
+        ([Neutral; 2], None),
+    ] {
+        let mut fixture = artwork_fixture("generated-fixture", Vec::new(), Vec::new());
+        fixture.roles = roles.into();
+        let key = fixture.event.key.clone();
+        let mut snapshot = SportsSnapshot {
+            events: vec![guide.clone()],
+            ..SportsSnapshot::default()
+        };
+        project(
+            &mut snapshot,
+            fixtures::Observations {
+                records: vec![fixture],
+                ..fixtures::Observations::default()
+            },
+            10_001,
+        );
+        let projected = snapshot
+            .events
+            .iter()
+            .find(|event| event.key == key)
+            .unwrap();
+        assert_eq!(
+            projected.matchup(snapshot.venue_roles(&key)).venue_order(),
+            order
+        );
+        assert_eq!(
+            guide
+                .matchup(snapshot.venue_roles(&guide.key))
+                .venue_order(),
+            None
+        );
+    }
+}
+
+#[test]
 fn team_artwork_prefers_the_scoreboard_and_usable_variants_across_records() {
     let earlier = artwork_fixture(
         "generated-earlier",
