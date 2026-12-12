@@ -3,6 +3,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use iptv_core::sports::leagues::{ReminderNotice, ReminderPolicy};
 use iptv_core::sports::profile::MatchupOrder;
 use iptv_presentation::menu::{Heading, Row, SportsItem};
 use iptv_presentation::sports::{Absence, AbsenceReason};
@@ -770,7 +771,8 @@ impl SportsStore {
             well: initials,
             ..PanelLine::default()
         });
-        let club_schedule = matchday_absence(absence);
+        let club_schedule = Schedule::for_league(&absence.league.0).next_fixture_for_idle_club;
+        let advance_notice = ReminderPolicy::for_league(&absence.league.0).advance_notice;
         let next = self.next_game(absence);
         let title = if club_schedule {
             self.next_fixture_text(absence)
@@ -791,7 +793,9 @@ impl SportsStore {
         if let Some(event) = &next {
             for action in self.details_actions(&event.key, Some(team)) {
                 match &action {
-                    DetailsAction::Reminder(ReminderEdit::Add(..)) if club_schedule => {
+                    DetailsAction::Reminder(ReminderEdit::Add(..))
+                        if advance_notice == ReminderNotice::PassiveToast =>
+                    {
                         rows.action(
                             SportsItem::Remind,
                             PanelLine {
@@ -868,7 +872,9 @@ impl SportsStore {
                         })
                     {
                         self.details_action(action);
-                        return if matchday_absence(absence) {
+                        return if ReminderPolicy::for_league(&absence.league.0)
+                            .close_club_panel_on_edit
+                        {
                             PanelOutcome::Close
                         } else {
                             PanelOutcome::Stay
@@ -1011,7 +1017,7 @@ impl SportsStore {
         if self.fixture_row_loading(absence) {
             return tr("Loading sports fixtures…").to_owned();
         }
-        if matchday_absence(absence) {
+        if Schedule::for_league(&absence.league.0).next_fixture_for_idle_club {
             let next = self
                 .next_game(absence)
                 .map(|event| self.club_next_game_text(absence, &event));
@@ -1139,7 +1145,7 @@ impl SportsStore {
                 .guide_events()
                 .filter(|event| {
                     event.league == absence.league
-                        && (!schedule.followed_matchday
+                        && (!schedule.next_fixture_for_idle_club
                             || snapshot.fresh_fixture_events.contains(&event.key))
                         && is_upcoming(event, now)
                         && event.interval.is_some_and(|game| game.start() < end)
@@ -1218,10 +1224,6 @@ impl SportsStore {
             ),
         }
     }
-}
-
-fn matchday_absence(absence: &Absence) -> bool {
-    Schedule::for_league(&absence.league.0).followed_matchday
 }
 
 fn club_datetime(start: i64) -> String {

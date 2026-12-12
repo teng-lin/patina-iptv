@@ -6,7 +6,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use iptv_core::sports::{
     Event, Interval,
-    leagues::Schedule,
+    leagues::{ReminderNotice, ReminderPolicy, Schedule},
     reminders::{Alarm, Delivery, ReminderKey},
 };
 use iptv_import::CancelToken;
@@ -169,7 +169,10 @@ fn game_title(event: &Event) -> String {
 pub(crate) fn saved_in_app(ui: Owner, key: &iptv_core::sports::EventKey, time: i64) -> bool {
     if !crate::root::sports::store(ui)
         .and_then(|store| store.event(key))
-        .is_some_and(|event| Schedule::for_league(&event.league.0).followed_matchday)
+        .is_some_and(|event| {
+            ReminderPolicy::for_league(&event.league.0).advance_notice
+                == ReminderNotice::PassiveToast
+        })
     {
         return false;
     }
@@ -254,7 +257,9 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
         let title = game_title(&event);
         let start = crate::kit::sports_words::StartWording::for_league(&event.league);
         let kickoff = start.reminder_time(crate::kit::clock::label(game.start(), now));
-        if Schedule::for_league(&event.league.0).followed_matchday {
+        if ReminderPolicy::for_league(&event.league.0).advance_notice
+            == ReminderNotice::PassiveToast
+        {
             ui.run(|| crate::kit::toast::notify_on(0, &format!("{title} · {kickoff}")));
             return;
         }

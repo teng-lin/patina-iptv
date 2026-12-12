@@ -2,6 +2,7 @@
 use super::{SportsOption, SportsSnapshot};
 use crate::inspection::{InspectionControl, InspectionError, InspectionResult};
 use crate::{Error, Runtime, RuntimeEvent};
+use iptv_core::sports::leagues::ReminderPolicy;
 use iptv_core::sports::{
     Event, EventKey, Interval, VenueRole, WatchStatus,
     identity::EventLinks,
@@ -283,7 +284,7 @@ impl Runtime {
             .events
             .iter()
             .filter(|event| {
-                iptv_core::sports::leagues::Schedule::for_league(&event.league.0).followed_matchday
+                ReminderPolicy::for_league(&event.league.0).cancel_when_time_unknown
                     && snapshot.fresh_fixture_event_keys().contains(&event.key)
                     && (event.interval.is_none()
                         || event.status == iptv_core::sports::EventStatus::Canceled)
@@ -484,8 +485,8 @@ impl SportsSnapshot {
             .collect();
         keys.extend(self.events.iter().filter_map(|event| {
             let game = event.interval?;
-            let schedule = iptv_core::sports::leagues::Schedule::for_league(&event.league.0);
-            let eligible = if schedule.followed_matchday {
+            let policy = ReminderPolicy::for_league(&event.league.0);
+            let eligible = if policy.allow_fresh_fixture {
                 self.fresh_fixture_event_keys().contains(&event.key)
             } else {
                 self.fixture_event_keys().contains(&event.key)
@@ -640,8 +641,7 @@ async fn run_alarms(
             return;
         };
         let choice = (now >= alarm.kickoff
-            && !iptv_core::sports::leagues::Schedule::for_league(&current.league.0)
-                .followed_matchday)
+            && ReminderPolicy::for_league(&current.league.0).offer_watch_at_kickoff)
             .then(|| {
                 snapshot.options.iter().find(|choice| {
                     choice.option.confirms_live(&current.key, now)

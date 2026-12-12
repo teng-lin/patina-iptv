@@ -1014,7 +1014,9 @@ impl SportsStore {
         latest
             .into_iter()
             .filter_map(|(team, (_, event))| {
-                (event.status == EventStatus::Final).then_some((team, &event.key))
+                (event.status == EventStatus::Final
+                    && Schedule::for_league(&event.league.0).keep_final_until_next_start)
+                    .then_some((team, &event.key))
             })
             .collect()
     }
@@ -1056,7 +1058,7 @@ impl SportsStore {
         };
         let schedule = Schedule::for_league(&league.0);
         let week = self.league_week(schedule)?;
-        if !schedule.followed_matchday
+        if !schedule.jump_to_next_fixture_day
             || !covers(snapshot.complete_fixture_windows.get(&league), week)
             || snapshot
                 .absence_evidence()
@@ -1493,7 +1495,7 @@ impl SportsStore {
         }) {
             Some(HubHint::Reminder)
         } else if let Some(absence) = absence
-            && Schedule::for_league(&absence.league.0).followed_matchday
+            && Schedule::for_league(&absence.league.0).next_fixture_for_idle_club
         {
             Some(
                 if self
@@ -1714,14 +1716,15 @@ impl SportsStore {
         let positive = snapshot.events.iter().any(|event| {
             event.league == *league && snapshot.fresh_fixture_events.contains(&event.key)
         });
-        let pending = self
-            .fixture_requests
-            .with(|requests| requests.pending.contains(league));
+        let keep_loading = schedule.followed_matchday
+            && self
+                .fixture_requests
+                .with(|requests| requests.pending.contains(league));
         if (!certified
-            && (!schedule.followed_matchday
+            && ((!schedule.next_fixture_for_idle_club && !keep_loading)
                 || (!self.fixture_enabled()
                     && !positive
-                    && !pending
+                    && !keep_loading
                     && snapshot.cup_airings.is_empty())
                 || (self
                     .fixture_requests
@@ -1740,7 +1743,7 @@ impl SportsStore {
             .absence_evidence()
             .filter(|event| in_schedule(event, league, interval))
             .filter(|event| {
-                !schedule.followed_matchday
+                !schedule.next_fixture_for_idle_club
                     || (event.interval.is_some()
                         && !matches!(event.status, EventStatus::Canceled | EventStatus::Postponed))
             })
@@ -1785,7 +1788,7 @@ impl SportsStore {
     fn absence_is_current(self, absence: &Absence) -> bool {
         let schedule = Schedule::for_league(&absence.league.0);
         let group = self.focus.get().group;
-        if schedule.followed_matchday {
+        if schedule.next_fixture_for_idle_club {
             return !self.fixture_row_loading(absence) && self.absences(&group).contains(absence);
         }
         self.absence_window(&group, &absence.league, schedule) == absence.interval

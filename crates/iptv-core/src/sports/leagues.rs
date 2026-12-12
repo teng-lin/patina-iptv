@@ -222,6 +222,13 @@ pub struct Schedule {
     pub empty_rows: EmptyRows,
     /// Retain saved club rows while loading and rank the slate by match state.
     pub followed_matchday: bool,
+    /// Keep idle followed clubs visible without complete coverage and show their fresh
+    /// next fixture in the row and club panel. Absence claims still require coverage.
+    pub next_fixture_for_idle_club: bool,
+    /// Offer a jump to the next known fixture day after a certified empty league week.
+    pub jump_to_next_fixture_day: bool,
+    /// Keep a followed team's latest final visible until that team next starts a game.
+    pub keep_final_until_next_start: bool,
 }
 
 impl Schedule {
@@ -231,6 +238,9 @@ impl Schedule {
         look_ahead_days_from_today: 13,
         empty_rows: EmptyRows::ScheduledTeams,
         followed_matchday: false,
+        next_fixture_for_idle_club: false,
+        jump_to_next_fixture_day: false,
+        keep_final_until_next_start: true,
     };
 
     /// The league's browsing policy, with shared horizons for unknown leagues.
@@ -276,6 +286,45 @@ impl ReplayProfile {
     }
 }
 
+/// How a game's advance reminder is shown while Patina is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReminderNotice {
+    /// Use the host's notification when available, with an in-app fallback.
+    NativeNotification,
+    /// Show a passive in-app toast.
+    PassiveToast,
+}
+
+/// Fixture authority, editing and delivery for a league's reminders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReminderPolicy {
+    /// Accept a fresh timed fixture as evidence without certified schedule coverage.
+    pub allow_fresh_fixture: bool,
+    /// Cancel a reminder when a fresh fixture loses its start time or is canceled.
+    pub cancel_when_time_unknown: bool,
+    /// How the advance reminder is delivered.
+    pub advance_notice: ReminderNotice,
+    /// Offer Watch at kickoff when a verified live channel is available.
+    pub offer_watch_at_kickoff: bool,
+    /// Close the idle club's panel when the viewer saves or cancels a reminder.
+    pub close_club_panel_on_edit: bool,
+}
+
+impl ReminderPolicy {
+    const DEFAULT: Self = Self {
+        allow_fresh_fixture: false,
+        cancel_when_time_unknown: false,
+        advance_notice: ReminderNotice::NativeNotification,
+        offer_watch_at_kickoff: true,
+        close_club_panel_on_edit: false,
+    };
+
+    /// The league's reminder policy, including the compatibility policy for unknown leagues.
+    pub fn for_league(key: &str) -> Self {
+        league(key).map_or(Self::DEFAULT, |entry| entry.reminders)
+    }
+}
+
 /// Stable league metadata. Display surfaces translate league names separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct League {
@@ -299,6 +348,8 @@ pub struct League {
     pub typical_minutes: i64,
     /// Archive playback and panel policy.
     pub replay: ReplayProfile,
+    /// Fixture authority, editing and delivery for reminders.
+    pub reminders: ReminderPolicy,
     /// Expected schedule structure.
     pub shape: EventShape,
     /// Matchup display, grammar and timing policy.
@@ -418,6 +469,7 @@ pub const LEAGUES: &[League] = &[
         },
         typical_minutes: 135,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&[
             "nba basketball",
@@ -449,6 +501,7 @@ pub const LEAGUES: &[League] = &[
         },
         typical_minutes: 180,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&[
             "nfl football",
@@ -477,6 +530,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 180,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&["mlb", "major league baseball"]),
     },
@@ -508,6 +562,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 180,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::COLLEGE,
@@ -542,6 +597,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 150,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&["nhl", "national hockey league"]),
     },
@@ -583,11 +639,20 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule {
             empty_rows: EmptyRows::FollowedTeams,
             followed_matchday: true,
+            next_fixture_for_idle_club: true,
+            jump_to_next_fixture_day: true,
             ..Schedule::DEFAULT
         },
         typical_minutes: 120,
         replay: ReplayProfile {
             from_fixture_start: true,
+        },
+        reminders: ReminderPolicy {
+            allow_fresh_fixture: true,
+            cancel_when_time_unknown: true,
+            advance_notice: ReminderNotice::PassiveToast,
+            offer_watch_at_kickoff: false,
+            close_club_panel_on_edit: true,
         },
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -647,6 +712,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -664,6 +730,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -686,6 +753,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             guide_scope: GuideLeagueScope::CollegeBasketball { women: false },
@@ -715,6 +783,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             guide_scope: GuideLeagueScope::CollegeBasketball { women: true },
@@ -739,6 +808,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -756,6 +826,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -777,6 +848,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 150,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::COLLEGE_HOCKEY,
@@ -800,6 +872,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -821,6 +894,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -838,6 +912,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -855,6 +930,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -872,6 +948,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -889,6 +966,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             guide_scope: GuideLeagueScope::Sport("soccer"),
@@ -906,6 +984,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 240,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::Tournament,
         matchup: MatchupProfile::compatibility(&["pga tour", "pga golf", "pga"]),
     },
@@ -920,6 +999,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::Race,
         matchup: MatchupProfile::compatibility(&["formula 1", "formula one", "f1"]),
     },
@@ -934,6 +1014,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::Draw,
         matchup: MatchupProfile::compatibility(&["atp tour", "atp tennis", "atp"]),
     },
@@ -948,6 +1029,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::Draw,
         matchup: MatchupProfile::compatibility(&["wta tour", "wta tennis", "wta"]),
     },
@@ -962,6 +1044,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        reminders: ReminderPolicy::DEFAULT,
         shape: EventShape::Tournament,
         matchup: MatchupProfile::compatibility(&["olympic games", "olympics"]),
     },
@@ -1015,6 +1098,37 @@ mod tests {
             overrides,
             [("premier-league", (FinishedLabel::FullTime, GameNoun::Match))]
         );
+    }
+
+    #[test]
+    fn each_league_preserves_its_club_rows_and_reminder_policies() {
+        for key in LEAGUES
+            .iter()
+            .map(|entry| entry.key)
+            .chain(["generated-league"])
+        {
+            let premier_league = key == "premier-league";
+            let schedule = Schedule::for_league(key);
+            assert_eq!(schedule.followed_matchday, premier_league, "{key}");
+            assert_eq!(schedule.next_fixture_for_idle_club, premier_league, "{key}");
+            assert_eq!(schedule.jump_to_next_fixture_day, premier_league, "{key}");
+            assert!(schedule.keep_final_until_next_start, "{key}");
+            assert_eq!(
+                ReminderPolicy::for_league(key),
+                ReminderPolicy {
+                    allow_fresh_fixture: premier_league,
+                    cancel_when_time_unknown: premier_league,
+                    advance_notice: if premier_league {
+                        ReminderNotice::PassiveToast
+                    } else {
+                        ReminderNotice::NativeNotification
+                    },
+                    offer_watch_at_kickoff: !premier_league,
+                    close_club_panel_on_edit: premier_league,
+                },
+                "{key}",
+            );
+        }
     }
 
     #[test]
