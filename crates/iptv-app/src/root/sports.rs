@@ -632,7 +632,6 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         }),
         organization: None,
         watch_cup: Rc::new(move |cup| crate::root::sports_watch::watch_club_listing(ui, cup)),
-        cup_locked: Rc::new(move |cup| crate::root::sports_watch::club_listing_locked(ui, cup)),
         watch: Rc::new(move |option, action| {
             watch_now(ui, owner, index, watch_enabled, option, action);
         }),

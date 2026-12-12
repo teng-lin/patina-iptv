@@ -247,7 +247,28 @@ fn without_a_fixture_the_club_panel_explains_the_horizon() {
 }
 
 #[test]
-fn the_cup_line_uses_the_ordinary_channel_pin() {
+fn the_cup_line_plays_through_live_tv() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server, _) = launch(home, scenario, "WHU", false);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    let result = app.wait_for("role:button[/From the guide: County Shield.*West Halden United v Pennyford Town.*Meridian Sport 2.*Not verified/]");
+    assert!(result.is_ok(), "cup row: {:?}", sports_text(app));
+    step(app.wait_for("text:/Next game.*away at Fenwick & Holme Albion/"));
+    assert!(!app.shows("No game in the next two weeks"));
+    let opens = iptv_app::player_opens(0);
+    step(app.press_key("right"));
+    selected(app, CUP);
+    step(app.press_key("enter"));
+    wait_open(app, opens);
+}
+
+#[test]
+fn a_locked_cup_channel_stays_out_of_sports() {
     fn here() {}
     let scenario = PremierLeagueScenario::ClubRows;
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
@@ -256,19 +277,12 @@ fn the_cup_line_uses_the_ordinary_channel_pin() {
     let (mut fixture, _server, _) = launch(home, scenario, "WHU", true);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
-    let result = app.wait_for("role:button[/From the guide: County Shield.*West Halden United v Pennyford Town.*🔒 Meridian Sport 2.*Not verified/]");
-    assert!(result.is_ok(), "cup row: {:?}", sports_text(app));
-    step(app.wait_for("text:/Next game.*away at Fenwick & Holme Albion/"));
-    assert!(!app.shows("No game in the next two weeks"));
-    let opens = iptv_app::player_opens(0);
-    step(app.press_key("right"));
-    selected(app, CUP);
-    step(app.press_key("enter"));
-    step(app.wait_for("id:parental-layer >> text:Enter parental PIN"));
-    assert_eq!(iptv_app::player_opens(0), opens);
-    crate::resume_favorites::unlock(app);
-    step(app.wait_for_gone("id:parental-layer >> text:Enter parental PIN", WAIT));
-    wait_open(app, opens);
+    selected(
+        app,
+        "role:button[/Next game.*away at Fenwick & Holme Albion/]",
+    );
+    assert!(!app.screen().matches(CUP).unwrap());
+    assert!(!app.shows("Pennyford Town"));
 }
 
 #[test]

@@ -473,7 +473,6 @@ root/sports_watch.rs	answer_label	builder-or-workflow	-
 root/sports_watch.rs	asking	forwarder	-
 root/sports_watch.rs	cancel_pending	builder-or-workflow	-
 root/sports_watch.rs	channel_name	feature-operation	-
-root/sports_watch.rs	club_listing_locked	forwarder	-
 root/sports_watch.rs	confirm	forwarder	-
 root/sports_watch.rs	details_event	forwarder	-
 root/sports_watch.rs	hide	forwarder	-

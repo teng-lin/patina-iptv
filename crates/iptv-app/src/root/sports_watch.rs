@@ -1045,11 +1045,6 @@ pub(crate) fn watch_club_listing(ui: Owner, cup: iptv_runtime::sports::GuideCupA
     }
 }
 
-/// Whether the guide-only channel currently needs a PIN for playback.
-pub(crate) fn club_listing_locked(_: Owner, cup: &iptv_runtime::sports::GuideCupAiring) -> bool {
-    !channel_allowed(&crate::wiring::runtime_owner::runtime(), &cup.channel)
-}
-
 /// The previous channel (Right): a game it played comes back as a game,
 /// through the game's own path; anything else, or a game whose verified
 /// airing is gone, plays as a channel. Returns whether it took the key.

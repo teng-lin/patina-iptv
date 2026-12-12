@@ -644,7 +644,6 @@ impl Runtime {
         control: InspectionControl,
     ) -> impl Future<Output = InspectionResult<SportsSnapshot>> + use<> {
         let authorization = self.parental_snapshot();
-        let include_locked_cups = authorization.access.policy.live;
         let ledger_authorization = authorization.clone();
         let include_fixtures = self.sports_fixtures_enabled();
         let ledger_control = control.clone();
@@ -703,9 +702,6 @@ impl Runtime {
                         store.sports_dismissed(dismissal)
                     })?;
                 snapshot.sports_listings = sports_listings;
-                if include_locked_cups {
-                    local::guide_cups::include_locked(store, window, now, &mut snapshot)?;
-                }
                 let matching_channels = snapshot
                     .options
                     .iter()
@@ -751,6 +747,13 @@ impl Runtime {
                             .map(|option| &option.choice),
                     )
                     .map(|choice| &choice.option.channel)
+                    .chain(
+                        snapshot
+                            .guide_cups
+                            .values()
+                            .flatten()
+                            .map(|cup| &cup.channel),
+                    )
                     .map(|channel| ChannelRef {
                         source: SourceId(channel.source),
                         content: iptv_providers::ContentId::from_stored(&channel.channel),

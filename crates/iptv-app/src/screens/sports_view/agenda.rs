@@ -38,7 +38,7 @@ fn agenda_entries(store: SportsStore) -> Vec<Entry> {
     let remaining_absences: Vec<_> = rows.filter_map(absence_card).collect();
     let (kept, slate): (Vec<_>, Vec<_>) = events
         .into_iter()
-        .partition(|event| store.finished_row_text(event).is_some());
+        .partition(|event| store.event_row(&event.key).finished.is_some());
     entries.extend(kept.into_iter().chain(slate).map(Entry::Game));
     entries.extend(remaining_absences);
     entries
@@ -302,7 +302,8 @@ fn absence_card(
         focus.event.is_none() && focus.row.as_ref() == Some(&row)
     });
     let absence = stored(absence);
-    let words = move || absence.with(|absence| store.absence_text(absence));
+    let content = computed(move || absence.with(|absence| store.absence_text(absence)));
+    let words = move || content.with(|content| content.title.clone());
     let name = move || absence.with(|absence| absence.team.name.clone());
     view()
         .px(px(PREVIEW_MARGIN))
@@ -344,15 +345,15 @@ fn absence_card(
                 .child(secondary(size, words)),
         )
         .child(when(
-            move || absence.with(|absence| store.club_reminder_text(absence).is_some()),
+            move || content.with(|content| content.reminder.is_some()),
             move || {
                 secondary(size, move || {
-                    absence.with(|absence| store.club_reminder_text(absence).unwrap_or_default())
+                    content.with(|content| content.reminder.clone().unwrap_or_default())
                 })
             },
         ))
         .child(when(
-            move || absence.with(|absence| store.club_cup_line(absence).is_some()),
+            move || content.with(|content| content.cup.is_some()),
             move || {
                 super::timeline::cup_line(store, touch, size, absence, move || {
                     matches!(store.pane(), Pane::ClubGuide)
@@ -402,7 +403,8 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                     let event = event.clone();
                     move || {
                         let time = store
-                            .finished_row_text(&event)
+                            .event_row(&event.key)
+                            .finished
                             .unwrap_or_else(|| event_time(&event, store.scores()));
                         if let Some(label) = watch_state.get() {
                             format!("{time} · {label}")
@@ -459,7 +461,8 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                         )
                         .child(secondary(size, move || {
                             store
-                                .finished_row_text(&event)
+                                .event_row(&event.key)
+                                .finished
                                 .unwrap_or_else(|| event_time(&event, store.scores()))
                         }))
                         .child(when(
@@ -493,7 +496,7 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
 }
 
 fn watch_state(store: SportsStore, event: &EventKey) -> Option<&'static str> {
-    if !store.schedule_only(event) {
+    if !store.event_row(event).schedule_only {
         return None;
     }
     let now = store.now();

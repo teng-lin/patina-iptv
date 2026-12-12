@@ -390,8 +390,8 @@ use the guide's context menu.
 - **Now:** removing a team or league from Favorites asks first, and says
   "The hub order and reminders change for everyone who uses this TV."
 - **Now:** a channel locked by parental controls never appears in the hub,
-  so game panels omit it. A saved club’s guide-only cup line can show the
-  locked channel. Choosing that line asks for the same PIN as Live TV.
+  so game panels and guide-only cup lines omit it. Playing a channel
+  elsewhere asks for the PIN as Live TV does.
 - **Now:** a score shown for one game, and **Show scores** in the header,
   stay on only until the fan leaves Sports.
 - **Now:** rows run the fan's teams first, then live games, then by kickoff,

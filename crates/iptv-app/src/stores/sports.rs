@@ -136,6 +136,18 @@ pub(crate) struct HubHeader {
     pub next_schedule: Option<(LeagueKey, Event)>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ClubRowText {
+    pub title: String,
+    pub reminder: Option<String>,
+    pub cup: Option<(String, bool)>,
+}
+
+pub(crate) struct EventRowText {
+    pub finished: Option<String>,
+    pub schedule_only: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HubLoad {
     pub reading_guide: bool,
@@ -269,7 +281,6 @@ pub(crate) struct Hooks {
     /// Watches a channel full screen at once, from a panel's row.
     pub watch: Rc<dyn Fn(WatchOption, PlaybackIntent)>,
     pub watch_cup: Rc<dyn Fn(GuideCupAiring)>,
-    pub cup_locked: Rc<dyn Fn(&GuideCupAiring) -> bool>,
     /// Opens a Sports panel as the context menu.
     pub open_panel: Rc<dyn Fn(Panel)>,
     /// Closes a Sports panel the context menu shows.
@@ -316,7 +327,6 @@ impl Default for Hooks {
             fullscreen: Rc::new(|| {}),
             watch: Rc::new(|_, _| {}),
             watch_cup: Rc::new(|_| {}),
-            cup_locked: Rc::new(|_| false),
             open_panel: Rc::new(|_| {}),
             close_panel: Rc::new(|| {}),
             agenda: || false,
@@ -1071,7 +1081,7 @@ impl SportsStore {
         })
     }
 
-    pub(crate) fn schedule_only(self, key: &EventKey) -> bool {
+    fn schedule_only(self, key: &EventKey) -> bool {
         self.snapshot.with(|snapshot| {
             let key = snapshot.canonical(key);
             snapshot.fixture_events.contains(key)
@@ -1485,13 +1495,34 @@ impl SportsStore {
         };
         HubHeader {
             event,
-            absence_line: absence.map(|absence| self.absence_text(absence)),
+            absence_line: absence.map(|absence| self.absence_text(absence).title),
             club: club.map(|absence| absence.team),
             load: self.load_state(),
             channel,
             hint,
             next_schedule: self.next_schedule_day(),
         }
+    }
+
+    /// The channel a game's preview names first (verified first), with its
+    /// status: what the panel's Where to watch lists first.
+    fn first_channel(self, key: &EventKey) -> Option<(String, WatchStatus)> {
+        let choice = self.choices(key, ChoiceOrder::PANEL).into_iter().next()?;
+        Some((self.channel_label(&choice.option), choice.option.status))
+    }
+
+    /// The channel's own name. A lineup's free-form name can carry a score:
+    /// while this game's score is hidden, such a name shows its number.
+    fn channel_label(self, option: &WatchOption) -> String {
+        if self.scores_for(&option.event) == Scores::Visible {
+            return option.name.clone();
+        }
+        crate::kit::sports_words::score_safe_channel(&option.name, || {
+            self.choices(&option.event, ChoiceOrder::SNAPSHOT)
+                .into_iter()
+                .find(|choice| &choice.option == option)
+                .and_then(|choice| choice.number)
+        })
     }
 
     fn hub_hint(self, event: &Event) -> HubHint {
@@ -1535,7 +1566,7 @@ impl SportsStore {
             .find(|row| row.team.key == team)
     }
 
-    pub(crate) fn activate_focused(self) {
+    fn activate_focused(self) {
         let Some(event) = self.focus.get_untracked().event else {
             if self.focus.get_untracked().row.is_none()
                 && let Some((_, next)) = self.next_schedule_day()
@@ -1867,6 +1898,19 @@ impl SportsStore {
             WatchStatus::Possible => choice.option.airing.contains(now),
             WatchStatus::Stale | WatchStatus::Restricted => false,
         }
+    }
+
+    fn reminder_for(self, key: &EventKey) -> Option<Reminder> {
+        let snapshot = self.snapshot();
+        self.hooks
+            .with(|hooks| (hooks.reminders)())
+            .into_iter()
+            .find(|reminder| {
+                snapshot.canonical(&reminder.event) == key
+                    && !self
+                        .unscheduled_reminders
+                        .with(|removed| removed.contains_key(&reminder.key))
+            })
     }
 
     fn details_actions(self, key: &EventKey, team: Option<&TeamKey>) -> Vec<DetailsAction> {

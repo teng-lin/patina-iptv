@@ -1412,7 +1412,7 @@ fn a_covered_nba_empty_row_only_keeps_the_followed_team() {
         let absence = rows[0].absence.unwrap();
         assert_eq!(absence.team, followed);
         assert_eq!(absence.reason, AbsenceReason::NoGame);
-        assert_eq!(store.absence_text(absence), "No game tonight");
+        assert_eq!(store.absence_text(absence).title, "No game tonight");
         let panel = Panel::Absence(absence.clone());
         assert_eq!(
             store.panel_rows(&panel).unwrap().kicker,
@@ -1525,11 +1525,11 @@ fn next_game_look_ahead_excludes_its_end_and_other_leagues() {
         };
         store.publish(Some(snapshot.clone()));
         let absence = store.absences(&group).remove(0);
-        assert!(store.absence_text(&absence).ends_with("vs Cedar"));
+        assert!(store.absence_text(&absence).title.ends_with("vs Cedar"));
         snapshot.events.remove(0);
         store.publish(Some(snapshot));
         assert_eq!(
-            store.absence_text(&absence),
+            store.absence_text(&absence).title,
             "Bye week",
             "the lookup stops at its bound"
         );

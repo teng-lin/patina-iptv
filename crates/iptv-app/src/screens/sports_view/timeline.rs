@@ -771,11 +771,12 @@ fn absence_cell(
     let focused = computed(move || {
         row_selected.get() && store.focus().event.is_none() && matches!(store.pane(), Pane::Grid)
     });
-    let words = move || absence.with(|absence| store.absence_text(absence));
-    let status = move || absence.with(|absence| store.club_reminder_text(absence));
+    let content = computed(move || absence.with(|absence| store.absence_text(absence)));
+    let words = move || content.with(|content| content.title.clone());
+    let status = move || content.with(|content| content.reminder.clone());
     let status_text = move || status().unwrap_or_default();
     let status_shown = move || status().is_some();
-    let cup = move || absence.with(|absence| store.club_cup_line(absence));
+    let cup = move || content.with(|content| content.cup.clone());
     let cup_selected = move || row_selected.get() && matches!(store.pane(), Pane::ClubGuide);
 
     let label = move || {
@@ -881,7 +882,7 @@ pub(super) fn cup_line(
     absence: Stored<Absence>,
     selected: impl Fn() -> bool + Copy + 'static,
 ) -> View {
-    let line = computed(move || absence.with(|absence| store.club_cup_line(absence)));
+    let line = computed(move || absence.with(|absence| store.absence_text(absence).cup));
     let cup = move || {
         line.with(|line| {
             line.as_ref()
@@ -1122,7 +1123,8 @@ fn game(
         let scores = store.scores();
         (
             store
-                .finished_row_text(&cell.event)
+                .event_row(&cell.event.key)
+                .finished
                 .unwrap_or_else(|| event_time(&cell.event, scores)),
             scores.for_event(&cell.event),
         )
@@ -1192,7 +1194,7 @@ fn game(
 fn click(store: SportsStore, touch: TouchHook, row: &RowKey, key: &EventKey) {
     touch.notify();
     if store.focus_event(Some(row), key) {
-        store.activate_focused();
+        store.key(iptv_nav::Action::Select);
     }
 }
 

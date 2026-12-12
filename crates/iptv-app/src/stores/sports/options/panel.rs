@@ -354,20 +354,6 @@ impl SportsStore {
         })
     }
 
-    /// The channel's own name. A lineup's free-form name can carry a score:
-    /// while this game's score is hidden, such a name shows its number.
-    fn channel_label(self, option: &WatchOption) -> String {
-        if self.scores_for(&option.event) == Scores::Visible {
-            return option.name.clone();
-        }
-        score_safe_channel(&option.name, || {
-            self.choices(&option.event, ChoiceOrder::SNAPSHOT)
-                .into_iter()
-                .find(|choice| &choice.option == option)
-                .and_then(|choice| choice.number)
-        })
-    }
-
     fn channel_line(self, choice: &Choice, upcoming: bool) -> PanelLine {
         let tag = if self.hooks.with(|hooks| (hooks.confirmed)(&choice.option)) {
             PanelTag::Confirmed
@@ -586,7 +572,7 @@ impl SportsStore {
         let club_schedule = matchday_absence(absence);
         let next = self.next_game(absence);
         let title = if club_schedule {
-            self.absence_text(absence)
+            self.next_fixture_text(absence)
         } else {
             next.as_ref().map_or_else(
                 || tr("No games scheduled in this window").to_owned(),
@@ -776,34 +762,23 @@ impl SportsStore {
         })
     }
 
-    /// The channel a game's preview names first (verified first), with its
-    /// status: what the panel's Where to watch lists first.
-    pub(crate) fn first_channel(self, key: &EventKey) -> Option<(String, WatchStatus)> {
-        let choice = self.choices(key, ChoiceOrder::PANEL).into_iter().next()?;
-        Some((self.channel_label(&choice.option), choice.option.status))
-    }
-
     pub(crate) fn reminder_unscheduled(self, reminder: Reminder) {
         self.unscheduled_reminders.update(|removed| {
             removed.insert(reminder.key, reminder.event);
         });
     }
 
-    pub(in crate::stores::sports) fn reminder_for(self, key: &EventKey) -> Option<Reminder> {
-        let snapshot = self.snapshot();
-        self.hooks
-            .with(|hooks| (hooks.reminders)())
-            .into_iter()
-            .find(|reminder| {
-                snapshot.canonical(&reminder.event) == key
-                    && !self
-                        .unscheduled_reminders
-                        .with(|removed| removed.contains_key(&reminder.key))
-            })
+    /// What to draw on a saved club's empty schedule row.
+    pub(crate) fn absence_text(self, absence: &Absence) -> ClubRowText {
+        ClubRowText {
+            title: self.next_fixture_text(absence),
+            reminder: self.club_reminder_text(absence),
+            cup: self.club_cup_line(absence),
+        }
     }
 
     /// The covered empty-window label and the next game, when known.
-    pub(crate) fn absence_text(self, absence: &Absence) -> String {
+    fn next_fixture_text(self, absence: &Absence) -> String {
         if self.fixture_row_loading(absence) {
             return tr("Loading sports fixtures…").to_owned();
         }
@@ -835,7 +810,7 @@ impl SportsStore {
         )
     }
 
-    pub(crate) fn club_reminder_text(self, absence: &Absence) -> Option<String> {
+    fn club_reminder_text(self, absence: &Absence) -> Option<String> {
         let snapshot = self.snapshot();
         if let Some(event) = self.next_game(absence)
             && let Some(reminder) = self.reminder_for(&event.key)
@@ -869,11 +844,19 @@ impl SportsStore {
         })
     }
 
-    pub(crate) fn finished_row_text(self, event: &Event) -> Option<String> {
-        if event.status != EventStatus::Final || !self.retained_final(&event.key) {
+    /// Replay status and guide evidence used in the timeline and agenda.
+    pub(crate) fn event_row(self, key: &EventKey) -> EventRowText {
+        EventRowText {
+            finished: self.finished_row_text(key),
+            schedule_only: self.schedule_only(key),
+        }
+    }
+
+    fn finished_row_text(self, key: &EventKey) -> Option<String> {
+        if !self.retained_final(key) {
             return None;
         }
-        let replay = self.replay_until(&event.key).map_or_else(
+        let replay = self.replay_until(key).map_or_else(
             || tr("No replay kept").to_owned(),
             |end| {
                 let when = club_datetime(end);
@@ -904,7 +887,7 @@ impl SportsStore {
         }
     }
 
-    pub(crate) fn club_cup_line(self, absence: &Absence) -> Option<(String, bool)> {
+    fn club_cup_line(self, absence: &Absence) -> Option<(String, bool)> {
         let cup = self.cup_airing(absence)?;
         let title = cup
             .title
@@ -913,12 +896,6 @@ impl SportsStore {
             .map_or(cup.title.as_str(), |(_, title)| title.trim());
         let time = crate::kit::clock::time_only(cup.airing.start());
         let channel = score_safe_channel(&cup.channel_name, || None);
-        let lock = self.hooks.with(|hooks| (hooks.cup_locked)(&cup));
-        let channel = if lock {
-            format!("🔒 {channel}")
-        } else {
-            channel
-        };
         let label = trf(
             "From the guide: {competition} · {title} · {channel}, {time} · Not verified",
             &[

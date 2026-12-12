@@ -1014,7 +1014,6 @@ root/sports.rs	root::sports_tune::playing_action
 root/sports.rs	root::sports_tune::select_multiview
 root/sports.rs	root::sports_watch::From
 root/sports.rs	root::sports_watch::cancel_pending
-root/sports.rs	root::sports_watch::club_listing_locked
 root/sports.rs	root::sports_watch::details_event
 root/sports.rs	root::sports_watch::is_confirmed
 root/sports.rs	root::sports_watch::playing
