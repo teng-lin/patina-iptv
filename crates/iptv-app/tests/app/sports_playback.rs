@@ -683,7 +683,7 @@ fn first_ok_on_a_live_game_with_catchup_requires_an_explicit_viewing_choice() {
         .find(|node| node.test_id.as_deref() == Some("sports-details-title"))
         .unwrap();
     assert_eq!(heading.text.unwrap().text.max_lines, 4);
-    step(app.wait_for("id:sports-start-over >> role:button[Start from beginning]"));
+    step(app.wait_for("id:sports-start-over >> role:button[Watch from tip-off]"));
     assert_eq!(iptv_app::main_tune_requests(), requests);
     assert_eq!(iptv_app::player_opens(0), opens);
     step(app.back());
