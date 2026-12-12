@@ -1290,9 +1290,13 @@ fn play_from_the_sports_guide(test: &str, archive: bool, listings: GuideListings
             "</tv>",
             &format!(
                 "<programme channel=\"a\" start=\"{}\" stop=\"{}\">\
-             <title>Basketball rewind</title><category>Basketball</category></programme></tv>",
+                 <title>Basketball rewind</title><category>Basketball</category></programme>\
+                 <programme channel=\"c\" start=\"{}\" stop=\"{}\">\
+                 <title>Generated live</title><category>News</category></programme></tv>",
                 clock(now - 1_800),
                 clock(now - 60),
+                clock(now - 1_800),
+                clock(now + 1_800),
             ),
         );
     let mut fixture = launch_prepared(
