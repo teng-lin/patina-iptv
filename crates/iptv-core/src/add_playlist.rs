@@ -67,7 +67,16 @@ pub fn url_origin(url: &str) -> String {
 pub struct PlaylistDraft {
     pub source: DraftSource,
     pub name: Option<String>,
-    pub epg_url: Option<UrlText>,
+    pub epg_url: Option<DraftGuide>,
+}
+
+/// How the guide URL was supplied during playlist setup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DraftGuide {
+    /// The user entered a guide address.
+    Required(UrlText),
+    /// The wizard inferred a guide that can load after the playlist is added.
+    Suggested(UrlText),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

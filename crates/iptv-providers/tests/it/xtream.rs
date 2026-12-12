@@ -71,6 +71,37 @@ fn credentials_from_full_urls() {
 }
 
 #[test]
+fn xmltv_from_m3u_keeps_the_panel_and_encoded_credentials() {
+    let input = concat!(
+        "https://[::1]:8443/panel/get.php?output=ts&password=%20a%2Bb%26%3D",
+        "&user%6Eame=demo+user&type=m3u_plus#sample"
+    );
+    let guide = xmltv_url_from_m3u(input).unwrap();
+    assert_eq!(
+        guide.expose(),
+        "https://[::1]:8443/panel/xmltv.php?username=demo+user&password=%20a%2Bb%26%3D"
+    );
+    assert!(!format!("{guide:?}").contains("demo+user"));
+    assert!(!format!("{guide}").contains("%2Bb"));
+}
+
+#[test]
+fn xmltv_suggestion_requires_an_xtream_m3u_export() {
+    for input in [
+        "https://panel.example.test/get.php?username=demo",
+        "https://panel.example.test/get.php?username=demo&password=",
+        "https://panel.example.test/get.php?username=demo&user%6Eame=other&password=p",
+        "https://panel.example.test/get.php?username=demo&password=p&type=json",
+        "https://panel.example.test/list.m3u?username=demo&password=p",
+        "https://panel.example.test/get.php/list.m3u?username=demo&password=p",
+        "https://panel.example.test/list.m3u#?username=demo&password=p",
+        "ftp://panel.example.test/get.php?username=demo&password=p",
+    ] {
+        assert!(xmltv_url_from_m3u(input).is_none(), "{input}");
+    }
+}
+
+#[test]
 fn api_requests_encode_credentials_and_send_user_agent() {
     let c = XtreamClient::new(
         "http://tv.example.com/sub/player_api.php",

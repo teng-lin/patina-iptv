@@ -4,7 +4,7 @@
 //! Pure functions, unit-tested below.
 
 use iptv_core::add_playlist::{
-    DraftSource, FailureKind, ImportFailure, ImportInput, ImportProgress, ImportStage,
+    DraftGuide, DraftSource, FailureKind, ImportFailure, ImportInput, ImportProgress, ImportStage,
     PlaylistDraft, SecretText,
 };
 use iptv_import::{FailureKind as Kind, ImportError, ParseProblem, Phase, Progress, Step};
@@ -14,12 +14,14 @@ use iptv_providers::model::{
 };
 use iptv_providers::{Secret, SecretUrl};
 
+use crate::imports::ImportGuide;
+
 /// Builds the source and optional guide URL. The caller supplies the
 /// localized fallback name used when the draft has no name, host or file stem.
 pub fn source_from_draft(
     draft: &PlaylistDraft,
     fallback_name: &str,
-) -> (Source, Option<SecretUrl>) {
+) -> (Source, Option<ImportGuide>) {
     let m3u = |location: &str, origin: Option<&SecretText>| {
         SourceConfig::M3u(M3uSourceConfig {
             location: SecretUrl::new(location),
@@ -75,7 +77,10 @@ pub fn source_from_draft(
         .name
         .clone()
         .unwrap_or_else(|| default_name(&draft.source, fallback_name));
-    let epg = draft.epg_url.as_ref().map(|u| SecretUrl::new(u.expose()));
+    let epg = draft.epg_url.as_ref().map(|guide| match guide {
+        DraftGuide::Required(url) => ImportGuide::Required(SecretUrl::new(url.expose())),
+        DraftGuide::Suggested(url) => ImportGuide::Suggested(SecretUrl::new(url.expose())),
+    });
     (Source { name, config }, epg)
 }
 
@@ -189,10 +194,7 @@ mod tests {
 
     fn source_from_draft(
         draft: &PlaylistDraft,
-    ) -> (
-        iptv_providers::model::Source,
-        Option<iptv_providers::SecretUrl>,
-    ) {
+    ) -> (iptv_providers::model::Source, Option<ImportGuide>) {
         source_with_fallback(draft, "Playlist")
     }
 
@@ -226,7 +228,9 @@ mod tests {
                 url: UrlText::new("http://user:pw@iptv.example.test:8080/get.m3u?token=x"),
             },
             name: Some("Synthetic TV".into()),
-            epg_url: Some(UrlText::new("http://epg.example.test/guide.xml.gz")),
+            epg_url: Some(DraftGuide::Required(UrlText::new(
+                "http://epg.example.test/guide.xml.gz",
+            ))),
         });
         assert_eq!(s.name, "Synthetic TV");
         let SourceConfig::M3u(c) = &s.config else {
@@ -237,8 +241,10 @@ mod tests {
             "http://user:pw@iptv.example.test:8080/get.m3u?token=x"
         );
         assert_eq!(
-            epg.as_ref().map(SecretUrl::expose),
-            Some("http://epg.example.test/guide.xml.gz")
+            epg,
+            Some(ImportGuide::Required(SecretUrl::new(
+                "http://epg.example.test/guide.xml.gz"
+            )))
         );
 
         let (s, epg) = source_from_draft(&draft(DraftSource::M3uFile {

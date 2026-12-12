@@ -11,7 +11,8 @@ use iptv_import::{
     decide, store_options,
 };
 use iptv_providers::SecretUrl;
-use iptv_providers::model::{Channel, Group};
+use iptv_providers::model::{Channel, Group, SourceConfig};
+use iptv_providers::xtream::{XtreamClient, xmltv_url_from_m3u};
 use iptv_settings::{Settings, Target};
 use iptv_store_sqlite::{
     EpgCounts, EpgFeedMeta, EpgWindow, GuideSource, ImportErrorKind, SourceId, Store, StoreError,
@@ -131,16 +132,6 @@ pub(crate) fn read_guide(
     }
 }
 
-/// `source`'s guide sources in the user's order (empty when unreadable).
-pub(crate) fn guide_sources(services: &Services, source: SourceId) -> Vec<GuideSource> {
-    services
-        .blocking_read(move |store| store.guide_sources(source))
-        .unwrap_or_else(|e| {
-            log::warn!("iptv data: guide sources: {e}");
-            Vec::new()
-        })
-}
-
 /// The download configs of `sources` (those switched on), with the storage
 /// settings of now (a stored config has those it was fetched with).
 pub fn configs(sources: &[GuideSource]) -> Vec<EpgSourceConfig> {
@@ -149,19 +140,20 @@ pub fn configs(sources: &[GuideSource]) -> Vec<EpgSourceConfig> {
     guides::configs_of(sources, &template)
 }
 
-/// An Xtream XMLTV endpoint is derived from the user-entered account, rather
-/// than read from response content. Its explicit origin remains trusted.
-pub fn configs_for(
-    sources: &[GuideSource],
-    source: &iptv_providers::model::SourceConfig,
-) -> Vec<EpgSourceConfig> {
+/// The XMLTV endpoint derived from a configured Xtream account may use that
+/// account's explicit origin, including when the M3U header repeats the URL.
+pub fn configs_for(sources: &[GuideSource], source: &SourceConfig) -> Vec<EpgSourceConfig> {
     let mut configs = configs(sources);
-    if let iptv_providers::model::SourceConfig::Xtream(credentials) = source
-        && let Ok(client) = iptv_providers::xtream::XtreamClient::from_credentials(credentials)
-    {
-        let explicit = client.xmltv_url();
+    let explicit = match source {
+        SourceConfig::Xtream(credentials) => XtreamClient::from_credentials(credentials)
+            .ok()
+            .map(|client| SecretUrl::new(client.xmltv_url())),
+        SourceConfig::M3u(config) => xmltv_url_from_m3u(config.location.expose()),
+        _ => None,
+    };
+    if let Some(explicit) = explicit {
         for cfg in &mut configs {
-            if cfg.url.expose() == explicit {
+            if cfg.url == explicit {
                 cfg.content_supplied = false;
             }
         }
@@ -929,6 +921,26 @@ mod tests {
             "http://guide.example.test/xmltv.php".to_owned(),
         )];
         guides::sync_provider(&user.into_iter().collect::<Vec<_>>(), &provider).unwrap()
+    }
+
+    #[test]
+    fn an_xtream_m3u_header_only_trusts_the_exact_derived_guide() {
+        let source = SourceConfig::M3u(iptv_providers::model::M3uSourceConfig {
+            location: SecretUrl::new(
+                "http://panel.example.test/get.php?username=demo&password=sample&type=m3u",
+            ),
+            user_agent: None,
+            referrer: None,
+            origin: None,
+        });
+        let urls = [
+            SecretUrl::new("http://panel.example.test/xmltv.php?username=demo&password=sample"),
+            SecretUrl::new("http://panel.example.test/other.xml"),
+        ];
+        let sources = guides::sync_provider(&[], &urls).unwrap();
+        let configs = configs_for(&sources, &source);
+        assert!(!configs[0].content_supplied);
+        assert!(configs[1].content_supplied);
     }
 
     fn none() -> Overrides {
