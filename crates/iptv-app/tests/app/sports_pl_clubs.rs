@@ -58,6 +58,10 @@ fn launch(
         ("sports.enabled", Value::Bool(true)),
         ("guide.espn_fixtures", Value::Bool(true)),
         ("guide.autoplay", Value::Bool(false)),
+        (
+            "guide.switch_delay",
+            Value::ms(crate::sports_playback::DELAY.as_millis() as i64),
+        ),
         ("general.resume_last_channel", Value::Bool(false)),
         ("general.clock", Value::choice("h12")),
         ("parental.live_enabled", Value::Bool(blocked)),
@@ -594,6 +598,168 @@ fn check_postponed_reminder(home: Home, postpone: impl FnOnce()) {
                 .is_ok_and(|store| store.sports_reminders().is_ok_and(|prefs| prefs.is_empty()))
         }),
     );
+}
+
+#[test]
+fn a_near_term_reminder_fires_once_in_the_guide() {
+    fn here() {}
+    check_near_term_reminder(std::any::type_name_of_val(&here), ReminderSurface::Guide);
+}
+
+#[test]
+fn a_near_term_reminder_fires_once_over_full_screen_live_tv() {
+    fn here() {}
+    check_near_term_reminder(
+        std::any::type_name_of_val(&here),
+        ReminderSurface::FullScreen,
+    );
+}
+
+#[test]
+fn a_near_term_reminder_fires_once_over_the_play_bar() {
+    fn here() {}
+    check_near_term_reminder(std::any::type_name_of_val(&here), ReminderSurface::PlayBar);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReminderSurface {
+    Guide,
+    FullScreen,
+    PlayBar,
+}
+
+fn check_near_term_reminder(test: &str, surface: ReminderSurface) {
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = home(test, scenario) else {
+        return;
+    };
+    // Move the fixture to 13 minutes from now. With other games live, the
+    // fixture cache will be stale by the time this alarm is due in 3 minutes.
+    iptv_app::move_generated_club_fixture(Some(63 * 60 - 9 * DAY));
+    let (mut fixture, _server, _) = launch(home, scenario, "FHA", false);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    crate::sports_ui::wait_text(
+        app,
+        "sports-focused-event",
+        "Fenwick & Holme Albion – West Halden United",
+    );
+    step(app.press_key("enter"));
+    step(app.press(REMIND));
+    step(app.wait_for("id:app-notice >> text:/Reminder set/"));
+    if app.screen().matches("id:menu-title").unwrap() {
+        step(app.back());
+        step(app.wait_for_gone("id:menu-title", WAIT));
+    }
+    step(app.press("id:sports-corner-back"));
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    let guide = "id:guide-ui >> id:guide-row >> text:/^(★ )?Local A$/";
+    step(app.wait_for(guide));
+    if surface != ReminderSurface::Guide {
+        let opens = iptv_app::player_opens(0);
+        step(app.press(guide));
+        step(app.run_for(crate::sports_playback::DELAY));
+        wait_open(app, opens);
+        step(app.press("id:guide-preview"));
+        step(app.wait_for("id:player-banner >> text:/Local A/"));
+        step(
+            app.wait_until("guide leaves the accessibility tree", WAIT, |screen| {
+                screen
+                    .accessibility(Some(guide))
+                    .is_ok_and(|node| node.is_none())
+            }),
+        );
+    }
+
+    let speech = crate::sports_watch::record_announcements(app);
+    let notice = "id:app-notice >> text:/Fenwick & Holme Albion.*West Halden United.*Kick-off/";
+    let deliveries = |texts: &Vec<String>| {
+        texts
+            .iter()
+            .filter(|text| {
+                text.starts_with("Fenwick & Holme Albion – West Halden United · Kick-off")
+            })
+            .count()
+    };
+    step(app.fast_forward(
+        Duration::from_secs(179)
+            - crate::sports_playback::DELAY * u32::from(surface != ReminderSurface::Guide),
+    ));
+    assert!(
+        !app.screen().matches(notice).unwrap(),
+        "reminder arrived early"
+    );
+    let focus = match surface {
+        ReminderSurface::Guide => "id:guide-row >> label:/Local A/",
+        ReminderSurface::PlayBar => {
+            step(app.press_key("enter"));
+            step(app.wait_for("id:play-bar-layer"));
+            "id:play-bar-play-pause"
+        }
+        ReminderSurface::FullScreen => {
+            assert!(app.screen().accessibility(Some(guide)).unwrap().is_none());
+            assert!(!app.screen().matches("id:play-bar-layer").unwrap());
+            ""
+        }
+    };
+    let selected_before =
+        (!focus.is_empty()).then(|| app.screen().accessibility_state(focus).unwrap().selected);
+    let opens = iptv_app::player_opens(0);
+    step(app.run_for(Duration::from_secs(1)));
+    step(app.wait_for_within(notice, WAIT));
+    let heard = speech.wait(app, "the passive reminder was announced", WAIT, |texts| {
+        deliveries(texts) > 0
+    });
+    assert_eq!(deliveries(&heard), 1);
+    assert_eq!(app.screen().count(notice).unwrap(), 1);
+    let toast = app
+        .screen()
+        .layout("id:app-notice")
+        .unwrap()
+        .unwrap()
+        .bounds;
+    if surface == ReminderSurface::PlayBar {
+        let bar = app
+            .screen()
+            .layout("id:play-bar-panel")
+            .unwrap()
+            .unwrap()
+            .bounds;
+        assert!(
+            toast.origin.y + toast.size.height <= bar.origin.y,
+            "{toast:?} overlaps {bar:?}"
+        );
+    }
+    assert!(
+        app.screen()
+            .matches("id:app-notice >> id:toast-bubble")
+            .unwrap(),
+        "the reminder is passive"
+    );
+    if let Some(expected) = selected_before {
+        assert_eq!(
+            app.screen().accessibility_state(focus).unwrap().selected,
+            expected
+        );
+    }
+    assert_eq!(iptv_app::player_opens(0), opens);
+    step(app.run_for(Duration::from_secs(8)));
+    step(app.wait_for_gone(notice, WAIT));
+    // A guide refresh and returning to Sports must not present the same alarm again.
+    if surface != ReminderSurface::Guide {
+        step(app.back());
+        if app.screen().accessibility(Some(guide)).unwrap().is_none() {
+            step(app.back());
+        }
+        step(app.wait_for(guide));
+    }
+    open_rail_item(app, "Sports hub");
+    step(app.press("role:button[Update guide]"));
+    step(app.fast_forward(Duration::from_secs(30)));
+    assert!(!app.screen().matches(notice).unwrap());
+    speech.never("reminder was delivered twice", |texts| {
+        deliveries(texts) > 1
+    });
 }
 
 #[test]

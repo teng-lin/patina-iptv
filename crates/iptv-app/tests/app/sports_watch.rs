@@ -577,7 +577,7 @@ fn live_games_switch_games_and_right_and_back_return_with_the_game() {
     assert!(iptv_app::player_has_source(0));
 }
 
-fn record_announcements(app: &mut Headless) -> crate::recorded::Recorded<Vec<String>> {
+pub(super) fn record_announcements(app: &mut Headless) -> crate::recorded::Recorded<Vec<String>> {
     let speech = crate::recorded::Recorded::<Vec<String>>::default();
     let heard = speech.clone();
     app.observe(move |_, batch| {

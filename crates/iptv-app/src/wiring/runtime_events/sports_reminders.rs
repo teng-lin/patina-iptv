@@ -262,7 +262,7 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
         if ReminderPolicy::for_league(&notice.event.league.0).advance_notice
             == ReminderNotice::PassiveToast
         {
-            ui.run(|| crate::kit::toast::notify_on(0, &format!("{title} · {kickoff}")));
+            ui.run(|| crate::kit::toast::notify(&format!("{title} · {kickoff}")));
             return;
         }
         let id = notification_id(&alarm.key);
