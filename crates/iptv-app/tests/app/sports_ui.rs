@@ -821,3 +821,56 @@ fn sports_master_setting_defaults_off_and_updates_the_live_rail() {
     open_rail(app);
     step(app.wait_for_gone(TAB, WAIT));
 }
+
+#[test]
+fn today_and_league_agenda_explain_a_postponed_kickoff() {
+    fn here() {}
+    let Some(_home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "postponed"),
+            ("IPTV_TEST_DEVICE_SIGNALS", "1"),
+            ("IPTV_TEST_PLATFORM", "android"),
+        ],
+    ) else {
+        return;
+    };
+    let config = EngineConfig {
+        viewport: Size::new(px(760.0), px(980.0)),
+        ..EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
+    };
+    let mut app = Headless::start_controlled(config).unwrap();
+    step(app.wait_for("id:wizard-welcome-add"));
+    crate::device_signals::report(&mut app, "tablet", true, false);
+    step(app.press("id:wizard-welcome-sports"));
+
+    let agenda = "id:sports-agenda-events";
+    let postponed =
+        format!(r"{agenda} >> text:/^Postponed · New date pending\s+Originally .+ · .+/");
+    let row = format!("{agenda} >> role:button[Northport – Lake City]");
+    step(app.wait_for(&row));
+    for league in [false, true] {
+        if league {
+            let nba = "id:sports-agenda-groups >> role:tab[NBA]";
+            step(app.press(nba));
+            step(
+                app.wait_until("NBA tab selected", Duration::from_secs(3), |screen| {
+                    screen
+                        .accessibility_state(nba)
+                        .is_ok_and(|tab| tab.selected)
+                }),
+            );
+        }
+        assert!(
+            app.screen().matches(&postponed).unwrap(),
+            "postponed row needs its original date and time, league tab: {league}"
+        );
+        assert!(
+            !app.screen()
+                .matches(&format!("{row} >> text:Not on your channels"))
+                .unwrap(),
+            "postponed row must omit availability, league tab: {league}",
+        );
+    }
+}

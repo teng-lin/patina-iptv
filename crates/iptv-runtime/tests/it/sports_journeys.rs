@@ -2637,22 +2637,24 @@ fn coverage_report_counts_games_without_changing_the_sports_snapshot() {
     print!("{output}");
 }
 
-fn publish_status_fixture(app: &App, status: iptv_core::sports::EventStatus, now: i64) {
+fn status_fixture(
+    id: &str,
+    status: iptv_core::sports::EventStatus,
+    interval: Interval,
+) -> iptv_runtime::sports::fixtures::FixtureRecord {
     use iptv_core::sports::{Event, EventKey, FixtureRef, Team, VenueRole};
-    use iptv_runtime::sports::fixtures::{
-        FixtureConsent, FixtureCoverage, FixtureRecord, FixtureWindow, SyntheticProvider,
-    };
+    use iptv_runtime::sports::fixtures::FixtureRecord;
 
     let league = LeagueKey("nba".into());
-    let fixture = FixtureRecord {
+    FixtureRecord {
         identity: FixtureRef {
             provider: "espn".into(),
             sport: "basketball".into(),
             league: league.0.clone(),
-            event: "generated-status-fixture".into(),
+            event: id.into(),
         },
         event: Event {
-            key: EventKey("generated-status-fixture".into()),
+            key: EventKey(id.into()),
             league: league.clone(),
             participants: [
                 ("generated-lake-city", "Lake City"),
@@ -2665,7 +2667,7 @@ fn publish_status_fixture(app: &App, status: iptv_core::sports::EventStatus, now
                 initials: String::new(),
             })
             .collect(),
-            interval: Interval::new(NOW, NOW + 2 * HOUR),
+            interval: Some(interval),
             status,
             scores: None,
         },
@@ -2678,10 +2680,22 @@ fn publish_status_fixture(app: &App, status: iptv_core::sports::EventStatus, now
         broadcasts: Vec::new(),
         logos: Vec::new(),
         directory_logos: Vec::new(),
+    }
+}
+
+fn publish_status_fixtures(
+    app: &App,
+    fixtures: Vec<iptv_runtime::sports::fixtures::FixtureRecord>,
+    now: i64,
+) {
+    use iptv_runtime::sports::fixtures::{
+        FixtureConsent, FixtureCoverage, FixtureWindow, SyntheticProvider,
     };
+
+    let league = LeagueKey("nba".into());
     app.owner
         .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-            vec![fixture],
+            fixtures,
             FixtureCoverage::Partial,
         ))));
     app.owner
@@ -2703,7 +2717,12 @@ fn a_live_fixture_outlasts_its_guide_listing() {
         NOW,
     );
     let now = end + 60;
-    publish_status_fixture(&app, EventStatus::Live, now);
+    let fixture = status_fixture(
+        "generated-status-fixture",
+        EventStatus::Live,
+        Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
+    );
+    publish_status_fixtures(&app, vec![fixture], now);
     let snapshot = app.query(now);
     let statuses: Vec<_> = snapshot.events.iter().map(|event| event.status).collect();
     assert_eq!(statuses, [EventStatus::Live], "publish one live game");
@@ -2714,4 +2733,71 @@ fn a_live_fixture_outlasts_its_guide_listing() {
             .all(|choice| !choice.option.airing.contains(now)),
         "the expired listing must not be offered as a current channel",
     );
+}
+
+#[test]
+fn a_postponed_fixture_suppresses_its_reversed_guide_listing() {
+    use iptv_core::sports::EventStatus;
+
+    let mut app = App::new();
+    let now = NOW - 60;
+    app.publish(
+        &[(ARENA[0], NOW, Some(NOW + 2 * HOUR), FIRST)],
+        [MatchKind::TvgId; 2],
+        now,
+    );
+    let fixture = status_fixture(
+        "generated-status-fixture",
+        EventStatus::Postponed,
+        Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
+    );
+    publish_status_fixtures(&app, vec![fixture], now);
+    for (query_time, freshness) in [(now, "fresh"), (now + 16 * 60, "retained")] {
+        let snapshot = app.query(query_time);
+        let statuses: Vec<_> = snapshot.events.iter().map(|event| event.status).collect();
+        assert_eq!(
+            (statuses.as_slice(), snapshot.options.len()),
+            ([EventStatus::Postponed].as_slice(), 0),
+            "the stale guide slot must not supply a row or channel for a {freshness} postponement",
+        );
+    }
+}
+
+#[test]
+fn a_rescheduled_fixture_only_gets_the_new_guide_listing() {
+    use iptv_core::sports::EventStatus;
+
+    let mut app = App::new();
+    let now = NOW - 60;
+    let new_kickoff = NOW + 110 * 60;
+    let end = new_kickoff + HOUR;
+    app.publish(
+        &[
+            (ARENA[0], NOW, Some(NOW + HOUR), FIRST),
+            (ARENA[1], new_kickoff, Some(end), FIRST),
+        ],
+        [MatchKind::TvgId; 2],
+        now,
+    );
+    let original = status_fixture(
+        "generated-original-fixture",
+        EventStatus::Postponed,
+        Interval::new(NOW, NOW + HOUR).unwrap(),
+    );
+    let replacement = status_fixture(
+        "generated-replacement-fixture",
+        EventStatus::Scheduled,
+        Interval::new(new_kickoff, end).unwrap(),
+    );
+    publish_status_fixtures(&app, vec![original, replacement], now);
+    let snapshot = app.query(now);
+
+    assert_eq!(snapshot.events.len(), 2);
+    let [choice] = snapshot.options.as_slice() else {
+        panic!("only the new kickoff can carry the guide listing");
+    };
+    assert_eq!(choice.option.airing.start(), new_kickoff);
+    assert!(snapshot.events.iter().any(|event| {
+        event.key == choice.option.event && event.status == EventStatus::Scheduled
+    }));
 }

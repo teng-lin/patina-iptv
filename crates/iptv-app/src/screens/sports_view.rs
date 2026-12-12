@@ -3,7 +3,7 @@
 mod agenda;
 mod timeline;
 
-use iptv_core::sports::Event;
+use iptv_core::sports::{Event, EventStatus};
 use iptv_presentation::browse::RailItem;
 use iptv_presentation::sports::{GroupKey, Scores};
 use nsh_core::element::ImageSrc;
@@ -11,11 +11,11 @@ use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{HEADER_TIMES, HEADER_TITLE, LIST_ITEM, MEDIUM, SANS};
-use crate::kit::i18n::tr;
+use crate::kit::i18n::{tr, trf};
 use crate::kit::layout::{COLUMN_GAP, GuideHeader, PREVIEW_MARGIN};
 use crate::kit::list_rows::{self, Mark};
 use crate::kit::scale::Scale;
-use crate::kit::sports_words::{event_time, league_name, watch_label};
+use crate::kit::sports_words::{event_time, kickoff_time, league_name, watch_label};
 use crate::kit::ui_kit::{self, TOUCH, round_back};
 use crate::stores::sports::{
     FixtureCoverage, GuideCoverage, Pane, PlaybackIntent, SportsControl, SportsStore,
@@ -303,10 +303,21 @@ fn preview_card(
     )
 }
 
-fn ended_listing(store: SportsStore, event: &iptv_core::sports::Event) -> Option<&'static str> {
-    (event.status == iptv_core::sports::EventStatus::Live
-        && store.live_listing_has_ended(&event.key))
-    .then(|| tr("The guide listing has ended"))
+fn ended_listing(store: SportsStore, event: &Event) -> Option<&'static str> {
+    (event.status == EventStatus::Live && store.live_listing_has_ended(&event.key))
+        .then(|| tr("The guide listing has ended"))
+}
+
+fn hub_event_time(event: &Event, scores: Scores) -> String {
+    if event.status != EventStatus::Postponed {
+        return event_time(event, scores);
+    }
+    let status = tr("Postponed · New date pending");
+    let Some(kickoff) = event.interval.map(|range| kickoff_time(range.start())) else {
+        return status.to_owned();
+    };
+    let original = trf("Originally {time}", &[("time", kickoff.as_str().into())]);
+    format!("{status}\n{original}")
 }
 
 fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
@@ -344,27 +355,36 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
                 focused.with(|event| {
                     event
                         .as_ref()
-                        .map_or_else(String::new, |event| event_time(event, store.scores()))
+                        .map_or_else(String::new, |event| hub_event_time(event, store.scores()))
                 })
             })
             .test_id("sports-event-time"),
         )
-        .child(
-            secondary(size, move || {
+        .child(when(
+            move || {
                 focused.with(|event| {
-                    event.as_ref().map_or_else(String::new, |event| {
-                        if let Some(label) = ended_listing(store, event) {
-                            return label.to_owned();
-                        }
-                        store.first_channel(&event.key).map_or_else(
-                            || tr("Not on your channels").to_owned(),
-                            |(channel, status)| format!("{channel} · {}", watch_label(status)),
-                        )
+                    event
+                        .as_ref()
+                        .is_none_or(|event| event.status != EventStatus::Postponed)
+                })
+            },
+            move || {
+                secondary(size, move || {
+                    focused.with(|event| {
+                        event.as_ref().map_or_else(String::new, |event| {
+                            if let Some(label) = ended_listing(store, event) {
+                                return label.to_owned();
+                            }
+                            store.first_channel(&event.key).map_or_else(
+                                || tr("Not on your channels").to_owned(),
+                                |(channel, status)| format!("{channel} · {}", watch_label(status)),
+                            )
+                        })
                     })
                 })
-            })
-            .test_id("sports-watch-state"),
-        )
+                .test_id("sports-watch-state")
+            },
+        ))
         .child(when(
             move || {
                 store.fixtures().enabled

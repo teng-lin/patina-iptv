@@ -342,6 +342,10 @@ use the guide's context menu.
   provider may not carry it."
 - **Now:** a game that is still live after its guide listing ends shows **Live**
   and **The guide listing has ended** when there is no other current listing.
+- **Now:** a postponed game keeps one occurrence in Sports. Its status reads
+  **Postponed · New date pending**, with the old kickoff labeled **Originally**
+  and no channel availability. A replacement airing belongs to the fixture
+  at its new kickoff.
 - **Now:** removing a team or league from Favorites asks first, and says
   "The hub order and reminders change for everyone who uses this TV."
 - **Now:** a channel locked by parental controls never appears in the hub,

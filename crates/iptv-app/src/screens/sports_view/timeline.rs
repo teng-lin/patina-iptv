@@ -4,13 +4,13 @@ use iptv_core::sports::{Event, EventKey, Interval, TeamKey};
 use iptv_presentation::sports::{Absence, AbsenceReason, Coverage, RowKey, Timeline};
 use nsh_core::prelude::*;
 
+use super::hub_event_time;
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{CHANNEL, MEDIUM, RULER, SANS};
 use crate::kit::guide_appearance::{self as look, Look};
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::ROW;
 use crate::kit::scale::{Scale, tv_hint_size};
-use crate::kit::sports_words::event_time;
 use crate::stores::sports::{Pane, SportsControl, SportsStore};
 use crate::theme::{BRIGHT_TEXT, with_alpha};
 
@@ -952,7 +952,7 @@ fn game(
     let details = computed(move || {
         let scores = store.scores();
         (
-            event_time(&cell.event, scores),
+            hub_event_time(&cell.event, scores),
             scores.for_event(&cell.event),
         )
     });

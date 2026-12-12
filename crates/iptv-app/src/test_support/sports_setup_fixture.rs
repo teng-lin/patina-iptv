@@ -18,7 +18,7 @@ pub(crate) fn install(runtime: &Runtime) {
             )));
             return;
         }
-        "1" => {}
+        "1" | "postponed" => {}
         _ => return,
     }
     let now = crate::kit::clock::wall_unix();
@@ -26,7 +26,12 @@ pub(crate) fn install(runtime: &Runtime) {
         ("Northport", "NP", "northport"),
         ("Lake City", "LC", "lake-city"),
     ];
-    let basketball = fixture("basketball", "nba", teams, now - 120, EventStatus::Live);
+    let status = if fixtures == "postponed" {
+        EventStatus::Postponed
+    } else {
+        EventStatus::Live
+    };
+    let basketball = fixture("basketball", "nba", teams, now - 120, status);
     let football = fixture(
         "football",
         "nfl",

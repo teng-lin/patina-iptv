@@ -1,12 +1,13 @@
 //! A single scrollable schedule for narrow windows and handheld devices.
 
-use iptv_core::sports::Event;
+use iptv_core::sports::{Event, EventStatus};
 use iptv_presentation::{
     browse::RailItem,
     sports::{Absence, Row, RowKey},
 };
 use nsh_core::prelude::*;
 
+use super::hub_event_time;
 use super::{
     Preview, control, control_label, display_title, empty, group_label, preview_card, secondary,
     timeline::team_logo,
@@ -16,7 +17,6 @@ use crate::kit::fonts::{LIST_ITEM, MEDIUM, SANS};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::layout::{GuideHeader, PREVIEW_MARGIN};
 use crate::kit::scale::Scale;
-use crate::kit::sports_words::event_time;
 use crate::kit::ui_kit;
 use crate::stores::sports::{AgendaAction, OpenEventFrom, Pane, SportsStore};
 use crate::theme::{BRIGHT_TEXT, RADIUS};
@@ -333,6 +333,9 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
     let availability = computed({
         let event = event.clone();
         move || {
+            if event.status == EventStatus::Postponed {
+                return None;
+            }
             super::ended_listing(store, &event).or_else(|| {
                 store
                     .schedule_only(&event.key)
@@ -373,7 +376,7 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                 .hint({
                     let event = event.clone();
                     move || {
-                        let time = event_time(&event, store.scores());
+                        let time = hub_event_time(&event, store.scores());
                         if let Some(availability) = availability.get() {
                             format!("{time} · {availability}")
                         } else {
@@ -427,7 +430,9 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                             })
                             .number_of_lines(2),
                         )
-                        .child(secondary(size, move || event_time(&event, store.scores())))
+                        .child(secondary(size, move || {
+                            hub_event_time(&event, store.scores())
+                        }))
                         .child(when(
                             move || availability.get().is_some(),
                             move || {

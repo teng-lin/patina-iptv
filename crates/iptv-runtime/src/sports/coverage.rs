@@ -361,6 +361,7 @@ fn claim_for(
             };
             (Some(record.event.league.clone()), participants, names)
         }
+        Match::Postponed => return None,
         Match::Unknown | Match::Abstain => {
             let league_key = directory::parse(&airing.title, &airing.category, airing.broadcast)
                 .map(|listing| listing.league)
