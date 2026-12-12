@@ -49,8 +49,7 @@ enum Start<I> {
     Waiting(I),
     Played,
     Failed,
-    // Retrying the channel after a terminal failure can earn history but
-    // cannot complete the original choice a second time.
+    // A manual retry can earn history without reviving the original choice.
     RetryingChannel,
     Superseded,
 }
@@ -191,7 +190,12 @@ impl<I: Copy + Eq, H> Selection<I, H> {
             && previous != next
         {
             bound.session = next;
-            if kind == Reopen::Retry && bound.start == Start::Failed {
+            // A refused switch can leave a superseded channel on screen.
+            // Only Try again can recover it, once no replacement is pending.
+            if kind == Reopen::Retry
+                && self.waiting.is_none()
+                && matches!(bound.start, Start::Failed | Start::Superseded)
+            {
                 bound.start = Start::RetryingChannel;
             }
         }

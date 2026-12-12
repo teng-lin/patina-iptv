@@ -261,6 +261,10 @@ fn run(ui: nsh_core::prelude::Owner, selected: bool) {
                         ui,
                         crate::root::guide::GuideCommand::SetBrowsePlayback(state),
                     );
+                } else if let Some(epoch) = tune_epoch {
+                    // Zapping back to the current channel skips admission.
+                    // Only the committed target can consume its parked resume.
+                    epoch.resume_deferred();
                 }
                 if target.surface == Surface::Player {
                     cancel_pending_zap();

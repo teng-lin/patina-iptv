@@ -865,6 +865,17 @@ For **Watch live** and **Start from beginning**, publishing the admitted
 feed fills the window. Ready shows the playing panel. Reusing an already
 playing feed after authorization needs no new Ready.
 
+The host sends a foreground resume once. `LiveTuneEpoch` keeps that
+request with the session still on screen across successive PIN checks
+and Sports verification. A reservation takes responsibility for restoring
+the displaced stream until the new source takes over. An existing
+multiview tile reopens against its own session and prepares independently
+of the main window's choice.
+
+An explicit **Try again** can earn the uncommitted channel entry on the
+next Ready after a failed or superseded start. The retired game stays
+retired. A foreground resume alone earns no such entry.
+
 Ordinary live TV enters history at admitted start. A live game waits for
 its first Ready. Replays add no live entry. The player keeps its channel
 history private and provides separate operations for clearing it in

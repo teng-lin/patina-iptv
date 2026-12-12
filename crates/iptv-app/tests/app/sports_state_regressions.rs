@@ -236,6 +236,57 @@ fn clearing_recent_during_a_switch_keeps_the_game_that_starts_later() {
 }
 
 #[test]
+fn settings_clear_history_keeps_the_playing_source_and_the_pending_game() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, true, &[]);
+    let app = &mut fixture.app;
+    let source = record_live_source(app);
+    let opens = watch_from_the_hub(app);
+    wait_text(app, "player-banner-game", CURRENT_GAME);
+    let playing = source.wait(app, "Local B published", WAIT, |s| {
+        s["url"] == server.url("/b.m3u8") && s["token"].is_u64()
+    });
+    let token = playing["token"].as_u64().unwrap();
+    let store = crate::isolated::open_database(&fixture.path).unwrap();
+    let recent = || store.recent(Some(fixture.source), None, 1).unwrap();
+    step(app.wait_outside("Local B saved", WAIT, || !recent().is_empty()));
+
+    // Open Settings over the guide while Local B still owns the player.
+    open_live_games(app);
+    let preparation = iptv_app::hold_source_preparation();
+    step(app.press("id:recent-strip >> label:/^Red Valley versus Summit,/"));
+    step(app.wait_for_gone("id:recent-strip", WAIT));
+    step(app.wait_outside("Local C is preparing", WAIT, || {
+        preparation.wait_entered(Duration::ZERO)
+    }));
+    open_recent_strip(app);
+    step(app.press("id:recent-strip-guide"));
+    crate::personalization::open_program_menu(app);
+    step(app.press("id:menu-panel >> role:menuitem[Settings]"));
+    step(app.press("id:settings-content >> text:Clear history"));
+    step(app.press("id:settings-editor >> role:button[Clear history]"));
+    step(app.wait_outside("Settings cleared Local B", WAIT, || recent().is_empty()));
+    drop(store);
+    step(app.press("id:settings-content >> role:button[Close]"));
+    step(app.wait_for_gone("id:settings-screen", WAIT));
+    assert!(iptv_app::player_has_source(0));
+    assert_eq!(iptv_app::player_opens(0), opens);
+    source.never("Settings replaced Local B", |s| s["token"] != token);
+
+    drop(preparation);
+    let next = ready_live_source(app, &source, Some(token), &server.url("/c.m3u8"));
+    wait_text(app, "player-banner-game", OTHER_GAME);
+    // Without the session reset the banner offers Right back to Local B.
+    assert_eq!(texts(app, "player-banner-hint"), ["Hold OK for Live games"]);
+    let requests = iptv_app::main_tune_requests();
+    step(app.remote_tap(RemoteKey::Right));
+    assert_eq!(iptv_app::main_tune_requests(), requests);
+    source.never("Previous replaced Local C", |s| s["token"] != next);
+    assert_live_plays(fixture, &["Local C"]);
+}
+
+#[test]
 fn a_failed_strip_game_leaves_the_last_played_game_on_previous() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
@@ -410,6 +461,40 @@ fn unverified_game_waits_for_its_native_session_and_retires_on_failure() {
     assert!(!app.screen().matches("id:game-check").unwrap());
     assert!(!app.screen().matches("id:game-unverified-tag").unwrap());
     // Manual retry plays the channel, without reviving its game question.
+    assert_live_plays(fixture, &["Local C", "Local B"]);
+}
+
+#[test]
+fn retry_after_a_canceled_zap_records_the_channel_without_reviving_the_game() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &["Local A"]);
+    let app: &mut Headless = &mut fixture.app;
+    let source = record_live_source(app);
+    start_summit_before_ready(app);
+    let channel = server.url("/c.m3u8");
+    let published = source.wait(app, "Local C is loading", WAIT, |s| {
+        s["url"] == channel && s["token"].is_u64()
+    });
+    let token = published["token"].as_u64().unwrap();
+
+    // Channel Up retires the game, but canceling the PIN leaves C on screen.
+    step(app.press_key("up"));
+    step(app.run_for(DELAY));
+    step(app.wait_for(PIN_PROMPT));
+    step(app.press("id:parental-cancel"));
+    step(app.wait_for_gone(PIN_PROMPT, WAIT));
+    send(
+        app,
+        "error",
+        json!({"code": "ERROR_CODE_PARSING_MANIFEST_MALFORMED", "token": token}),
+    );
+    step(app.press("id:player-retry"));
+    let retry = ready_live_source(app, &source, Some(token), &channel);
+    step(app.wait_for_gone("id:player-retry", WAIT));
+    send(app, "state", json!({"state": "ready", "token": retry}));
+    assert!(!app.screen().matches("id:game-check").unwrap());
+    assert!(!app.screen().matches("id:game-unverified-tag").unwrap());
     assert_live_plays(fixture, &["Local C", "Local B"]);
 }
 
@@ -1231,6 +1316,146 @@ fn reauthorize_during_channel_pin(home: crate::isolated::Home, grant: bool) {
     } else {
         assert_live_plays(fixture, &["Local B"]);
     }
+}
+
+#[test]
+fn a_parked_resume_cannot_earn_history_for_a_superseded_game() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, true, &["Local A"]);
+    let app: &mut Headless = &mut fixture.app;
+    let source = record_live_source(app);
+    watch_from_the_hub(app);
+    open_live_games(app);
+    step(app.press("id:recent-strip >> label:/^Red Valley versus Summit,/"));
+    step(app.wait_for_gone("id:recent-strip", WAIT));
+    let channel = server.url("/c.m3u8");
+    let published = source.wait(app, "Local C is loading", WAIT, |s| {
+        s["url"] == channel && s["token"].is_u64()
+    });
+    let token = published["token"].as_u64().unwrap();
+    step(app.press_key("up"));
+    step(app.run_for(DELAY));
+    step(app.wait_for(PIN_PROMPT));
+    send(app, "reauthorize", json!({"token": token, "allowed": true}));
+    step(app.press("id:parental-cancel"));
+    step(app.wait_for_gone(PIN_PROMPT, WAIT));
+
+    // Reopening C on return from the background is not an explicit Try again.
+    ready_live_source(app, &source, Some(token), &channel);
+    assert_live_plays(fixture, &["Local B"]);
+}
+
+#[test]
+fn zapping_back_to_the_parked_game_resumes_it_without_another_pin() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, true, &["Local A", "Local C"]);
+    let app: &mut Headless = &mut fixture.app;
+    let source = record_live_source(app);
+    let opens = watch_from_the_hub(app);
+    let channel = server.url("/b.m3u8");
+    let game = source.wait(app, "Local B playing", WAIT, |s| {
+        s["url"] == channel && s["token"].is_u64()
+    });
+    let token = game["token"].as_u64().unwrap();
+    let first = iptv_runtime::boundary_delay::hold_next("store_results", "parental_check");
+    step(app.press_key("up"));
+    step(app.run_for(DELAY));
+    step(app.wait_outside("Local C pending", WAIT, || first.is_entered()));
+    send(app, "reauthorize", json!({"token": token, "allowed": true}));
+
+    // Down starts at B. Up goes back from pending A to B within the switch delay.
+    step(app.press_key("down"));
+    step(app.press_key("up"));
+    first.release();
+    step(app.run_for(DELAY));
+    ready_live_source(app, &source, Some(token), &channel);
+    assert_eq!(iptv_app::player_opens(0), opens + 1);
+    assert!(!app.screen().matches(PIN_PROMPT).unwrap());
+    assert_live_plays(fixture, &["Local B"]);
+}
+
+#[test]
+fn replacing_a_pending_pin_keeps_the_games_foreground_resume() {
+    let Some(home) = sports_home!() else { return };
+    replace_while_parked(home, PendingCheck::ChannelPin);
+}
+
+#[test]
+fn replacing_a_pending_game_with_a_pin_keeps_the_foreground_resume() {
+    let Some(home) = sports_home!() else { return };
+    replace_while_parked(home, PendingCheck::OtherGame);
+}
+
+#[test]
+fn canceling_a_pin_that_interrupted_the_games_own_verification_resumes_it() {
+    let Some(home) = sports_home!() else { return };
+    replace_while_parked(home, PendingCheck::Resume);
+}
+
+enum PendingCheck {
+    ChannelPin,
+    OtherGame,
+    Resume,
+}
+
+fn replace_while_parked(home: crate::isolated::Home, check: PendingCheck) {
+    let server = streams();
+    let locked: &[&str] = if matches!(check, PendingCheck::ChannelPin) {
+        &["Local A", "Local C"]
+    } else {
+        &["Local A"]
+    };
+    let mut fixture = launch(&server, home, true, locked);
+    let app: &mut Headless = &mut fixture.app;
+    let source = record_live_source(app);
+    let opens = watch_from_the_hub(app);
+    wait_text(app, "player-banner-game", CURRENT_GAME);
+    let game = source.wait(app, "game playing on Local B", WAIT, |s| {
+        s["url"] == server.url("/b.m3u8") && s["token"].is_u64()
+    });
+    let token = game["token"].as_u64().unwrap();
+
+    // Interrupt C's admission, or the check for B's own foreground resume.
+    let release: Box<dyn FnOnce()> = if matches!(check, PendingCheck::ChannelPin) {
+        let first = iptv_runtime::boundary_delay::hold_next("store_results", "parental_check");
+        step(app.press_key("up"));
+        step(app.run_for(DELAY));
+        step(app.wait_outside("Local C pending", WAIT, || first.is_entered()));
+        Box::new(move || first.release())
+    } else {
+        let game = "id:recent-strip >> label:/^Red Valley versus Summit,/";
+        if matches!(check, PendingCheck::OtherGame) {
+            open_live_games(app);
+            step(app.wait_for(game));
+        }
+        let (entered, release) = iptv_app::hold_analysis();
+        step(app.wait_outside("Sports verification held", WAIT, || {
+            entered.try_recv().is_ok()
+        }));
+        if matches!(check, PendingCheck::OtherGame) {
+            step(app.press(game));
+            step(app.wait_for_gone("id:recent-strip", WAIT));
+        }
+        Box::new(move || release.send(()).unwrap())
+    };
+    send(app, "reauthorize", json!({"token": token, "allowed": true}));
+
+    // B is still playing. Ch− selects A, whose PIN must outlive the stale reply.
+    let second = iptv_runtime::boundary_delay::hold_next("store_results", "parental_check");
+    step(app.press_key("down"));
+    step(app.run_for(DELAY));
+    step(app.wait_outside("Local A pending", WAIT, || second.is_entered()));
+    release();
+    second.release();
+    step(app.wait_for(PIN_PROMPT));
+    assert_eq!(iptv_app::player_opens(0), opens);
+    step(app.press("id:parental-cancel"));
+    step(app.wait_for_gone(PIN_PROMPT, WAIT));
+    ready_live_source(app, &source, Some(token), &server.url("/b.m3u8"));
+    assert_eq!(iptv_app::player_opens(0), opens + 1);
+    assert_live_plays(fixture, &["Local B"]);
 }
 
 #[test]

@@ -37,6 +37,22 @@ enum Destination {
 }
 
 impl Destination {
+    // A new tile is still a viewer choice rooted in the current main
+    // session. An existing tile reopens independently of changes there.
+    fn slot(self) -> usize {
+        match self {
+            Self::Main | Self::NewTile => 0,
+            Self::ExistingTile(surface) => surface,
+        }
+    }
+
+    fn purpose(self) -> StreamPurpose {
+        match self.slot() {
+            0 => StreamPurpose::SportsPreview,
+            surface => StreamPurpose::Surface(surface),
+        }
+    }
+
     fn surface(self, ui: Owner, channel: usize) -> Option<usize> {
         match self {
             Self::Main => Some(0),
@@ -48,16 +64,21 @@ impl Destination {
     }
 }
 
-/// A window-local marker lets Back cancel Sports work without disturbing
-/// a regular guide or player action that has already superseded it.
+/// Viewer choices and the main reopen share slot 0. Each mounted tile
+/// can independently reauthorize its own session on foreground.
 #[derive(Clone, Copy)]
-struct Pending(Stored<Option<PendingWork>>);
+struct Pending([Stored<Option<PendingWork>>; player::SURFACES]);
+
+impl Pending {
+    fn on(ui: Owner, surface: usize) -> Option<Stored<Option<PendingWork>>> {
+        ui.run(use_context::<Self>)?.0.get(surface).copied()
+    }
+}
 
 struct PendingWork {
     tune: TuneRequest,
     control: InspectionControl,
     stage: Option<Stage>,
-    displaced_main: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -89,87 +110,72 @@ impl Drop for PendingWork {
 }
 
 pub(super) fn provide() {
-    provide_context(Pending(stored(None)));
+    provide_context(Pending(std::array::from_fn(|_| stored(None))));
 }
 
 /// Back and hub closure can both run for a single dismissal. After
 /// abandoning the choice, leave recovery of its previous stream alone.
 pub(crate) fn cancel(ui: Owner) {
-    if let Some(retired) = retire(ui, |tune| matches!(tune.kind, TuneKind::Select(_))) {
-        retired.restore(ui);
-    }
+    retire(ui, |tune| matches!(tune.kind, TuneKind::Select(_)), true);
 }
 
 /// An in-flight reopen may belong to the very choice being abandoned.
 /// Once that choice owns the player, the caller restores its predecessor.
 pub(super) fn abandon(ui: Owner, id: TuneId, restore: bool) -> bool {
-    let Some(retired) = retire(ui, |tune| tune.id == id) else {
-        return false;
-    };
-    if restore {
-        retired.restore(ui);
-    }
-    true
+    retire(ui, |tune| tune.id == id, restore).is_some()
 }
 
-/// A new tune can replace either a viewer choice or a transport refresh.
-pub(super) fn supersede(ui: Owner) -> Option<u64> {
-    retire(ui, |_| true)?.displaced_main
+/// A replacement takes over any parked resume. Only the last refusal
+/// should restore it, even when Sports hands off to a normal channel.
+pub(super) fn supersede(ui: Owner) {
+    retire(ui, |_| true, false);
 }
 
-struct Retired {
-    displaced_main: Option<u64>,
-}
-
-impl Retired {
-    fn restore(self, ui: Owner) {
-        if let Some(session) = self.displaced_main {
-            player::restore_after_sports_stage(ui, session);
-        }
-    }
-}
-
-fn retire(ui: Owner, matches: impl FnOnce(TuneRequest) -> bool) -> Option<Retired> {
+fn retire(ui: Owner, matches: impl FnOnce(TuneRequest) -> bool, restore: bool) -> Option<()> {
     if !ui.is_live() {
         return None;
     }
     let epoch = LiveTuneEpoch::of(ui)?;
-    let pending = ui.run(use_context::<Pending>)?;
-    let work = pending
-        .0
+    let work = Pending::on(ui, 0)?
         .try_with(|slot| slot.take_if(|work| matches(work.tune) && epoch.is_original(work.tune.id)))
         .flatten()?;
     let owner = crate::wiring::runtime_owner::runtime();
     owner.cancel_stream_resolution(StreamPurpose::SportsPreview);
-    let displaced_main = if let Some(stage) = work.stage {
-        let released = owner.release_viewing_revision(stage.surface, stage.revision);
-        (released && stage.surface == 0).then_some(stage.prior_session)
-    } else {
-        work.displaced_main
-    };
+    if let Some(stage) = work.stage {
+        if owner.release_viewing_revision(stage.surface, stage.revision) && stage.surface == 0 {
+            epoch.set_deferred_reauthorization(Some(stage.prior_session));
+        }
+    } else if work.tune.id.is_main() && work.tune.kind == TuneKind::Reopen(Reopen::Reauthorize) {
+        // A new choice interrupted the host's only resume before reservation.
+        // A failed authorization goes through Request::reject and stays final.
+        epoch.set_deferred_reauthorization(player::main_session(ui));
+    }
     epoch.retire(work.tune.id);
-    Some(Retired { displaced_main })
+    if restore && work.tune.id.is_main() {
+        epoch.resume_deferred();
+    }
+    Some(())
 }
 
-fn with_main_request(ui: Owner, f: impl FnOnce(&mut PendingWork) -> bool) -> bool {
+fn with_main_request(ui: Owner, f: impl FnOnce(LiveTuneEpoch, &PendingWork) -> bool) -> bool {
     if !ui.is_live() {
         return false;
     }
     let Some(epoch) = LiveTuneEpoch::of(ui) else {
         return false;
     };
-    ui.run(use_context::<Pending>).is_some_and(|pending| {
-        pending.0.try_with(|work| {
-            work.as_mut()
+    Pending::on(ui, 0).is_some_and(|pending| {
+        pending.try_with(|work| {
+            work.as_ref()
                 .filter(|item| item.tune.id.is_main() && epoch.is_original(item.tune.id))
-                .is_some_and(f)
+                .is_some_and(|item| f(epoch, item))
         }) == Some(true)
     })
 }
 
 pub(crate) fn staged_on_main(ui: Owner) -> bool {
-    with_main_request(ui, |work| {
-        work.displaced_main.is_some() || work.stage.is_some()
+    with_main_request(ui, |epoch, work| {
+        epoch.has_deferred_reauthorization() || work.stage.is_some()
     })
 }
 
@@ -177,9 +183,9 @@ pub(crate) fn staged_on_main(ui: Owner) -> bool {
 /// transport to restore if the viewer cancels or admission fails. Once
 /// reserved, the stage already owns that responsibility.
 pub(crate) fn defer_main_reauthorization(ui: Owner, session: u64) -> bool {
-    with_main_request(ui, |work| {
+    with_main_request(ui, |epoch, work| {
         if work.stage.is_none() {
-            work.displaced_main = Some(session);
+            epoch.set_deferred_reauthorization(Some(session));
         }
         true
     })
@@ -234,7 +240,7 @@ struct Request {
     owner: Rc<Runtime>,
     epoch: LiveTuneEpoch,
     tune: TuneRequest,
-    pending: Pending,
+    pending: Stored<Option<PendingWork>>,
     choice: SportsOption,
     action: SportsPlaybackAction,
     destination: Destination,
@@ -250,8 +256,12 @@ impl Request {
     }
 
     fn staged(&self, stage: Stage) {
-        self.pending.0.try_with(|pending| {
+        self.pending.try_with(|pending| {
             if let Some(work) = pending.as_mut().filter(|work| work.tune.id == self.tune.id) {
+                if stage.surface == 0 {
+                    // The reservation now owns restoration of this session.
+                    self.epoch.set_deferred_reauthorization(None);
+                }
                 work.stage = Some(stage);
             }
         });
@@ -259,7 +269,6 @@ impl Request {
 
     fn finish(&self) -> Option<PendingWork> {
         self.pending
-            .0
             .try_with(|pending| {
                 if pending
                     .as_ref()
@@ -289,8 +298,8 @@ impl Request {
         if let Some(work) = pending {
             if let Some(stage) = work.stage {
                 stage.abandon(self.ui, &self.owner);
-            } else if let Some(session) = work.displaced_main {
-                player::restore_after_sports_stage(self.ui, session);
+            } else if work.tune.id.is_main() {
+                self.epoch.resume_deferred();
             }
         }
         // Restoring a verified stream can itself advance the epoch.
@@ -384,10 +393,9 @@ fn choose(
     rejected: impl FnOnce() + 'static,
 ) -> Option<Rc<Request>> {
     let epoch = LiveTuneEpoch::of(ui).filter(|epoch| epoch.surface == 0)?;
-    let pending = ui.run(use_context::<Pending>)?;
-    // Sports has one preparation slot per window. A tile must not cancel
-    // a main switch or prevent the main transport from resuming.
-    let active = pending.0.with(|slot| {
+    let surface = destination.slot();
+    let pending = Pending::on(ui, surface)?;
+    let active = pending.with(|slot| {
         slot.as_ref()
             .map(|work| work.tune.id)
             .filter(|id| epoch.is_original(*id))
@@ -395,7 +403,7 @@ fn choose(
     if destination != Destination::Main && active.is_some_and(TuneId::is_main) {
         return None;
     }
-    let (tune, displaced_main) = match kind {
+    let tune = match kind {
         TuneKind::Reopen(reason) => {
             if let Some(id) = active {
                 if id.is_main() || destination != Destination::Main {
@@ -403,35 +411,32 @@ fn choose(
                 }
                 supersede(ui);
             }
-            let surface = match destination {
-                Destination::Main => 0,
-                Destination::ExistingTile(surface) => surface,
-                Destination::NewTile => return None,
-            };
-            (epoch.reopen(surface, reason)?, None)
+            if destination == Destination::NewTile {
+                return None;
+            }
+            epoch.reopen(surface, reason)?
         }
         TuneKind::Select(history) => {
             // A new choice takes over a displaced stream without racing a
             // reopen of the previous channel against its own admission.
-            let displaced = supersede(ui);
-            let tune = if destination == Destination::Main {
+            supersede(ui);
+            if destination == Destination::Main {
                 epoch.begin(history)?
             } else {
                 epoch.auxiliary(kind)?
-            };
-            (tune, displaced)
+            }
         }
     };
-    let reopen = matches!(kind, TuneKind::Reopen(_)) || displaced_main.is_some();
+    let reopen = matches!(kind, TuneKind::Reopen(_))
+        || (tune.id.is_main() && epoch.has_deferred_reauthorization());
     let owner = crate::wiring::runtime_owner::runtime();
-    owner.cancel_stream_resolution(StreamPurpose::SportsPreview);
+    owner.cancel_stream_resolution(destination.purpose());
     let control = InspectionControl::default();
-    pending.0.try_with(|pending| {
+    pending.try_with(|pending| {
         *pending = Some(PendingWork {
             tune,
             control: control.clone(),
             stage: None,
-            displaced_main,
         });
     });
     Some(Rc::new(Request {
@@ -451,8 +456,10 @@ fn choose(
 
 fn dispatch(request: Rc<Request>, delayed: bool) {
     let ui = request.ui;
-    crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);
-    crate::playback::external_player::cancel_pending(ui);
+    if !matches!(request.destination, Destination::ExistingTile(_)) {
+        crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);
+        crate::playback::external_player::cancel_pending(ui);
+    }
     // The guide's switch delay (`browse_playback`): one setting for both.
     let delay_ms = if delayed {
         crate::playback::browse_playback::switch_delay_ms(ui)
@@ -607,7 +614,7 @@ fn admit(
             Some(Resolution::Play(source)) => source,
             Some(resolution @ Resolution::StalkerLink(_)) => {
                 let lookup = owner.resolve_stream(
-                    StreamPurpose::SportsPreview,
+                    request.destination.purpose(),
                     resolution,
                     Runtime::playback_context(&*schedule, channel),
                 );
@@ -628,7 +635,7 @@ fn admit(
         },
     };
 
-    let Some(prior_session) = player::main_session(ui) else {
+    let Some(prior_session) = player::surface_session(ui, request.destination.slot()) else {
         request.reject();
         return;
     };
@@ -689,6 +696,16 @@ fn prompt(request: Rc<Request>, required: Target, mut waits: Waits, prepared: Op
         request.reject();
         return;
     };
+    // The window has one PIN gate, including while the check that opens
+    // it is in flight. A recovering tile cannot replace a main request.
+    if matches!(request.destination, Destination::ExistingTile(_))
+        && (untracked(|| parental.is_open())
+            || request.epoch.waiting_for_admission()
+            || with_main_request(request.ui, |_, _| true))
+    {
+        request.cancel();
+        return;
+    }
     waits.pin_requested = true;
     let still_current = Rc::clone(&request);
     let cancelled = Rc::clone(&request);
@@ -783,7 +800,8 @@ fn prepare(
             let owner = &request.owner;
             stage.active(owner)
                 && local_allowed(ui, owner, selected.0)
-                && player::main_session(ui) == Some(stage.prior_session)
+                && player::surface_session(ui, request.destination.slot())
+                    == Some(stage.prior_session)
                 && request.selection(&admission) == Some(selected)
                 && request.destination.surface(ui, selected.0) == Some(stage.surface)
                 && Runtime::playback_authority(&*owner.schedule(), selected.0).as_ref()

@@ -126,9 +126,13 @@ pub(crate) fn start_secondary_admitted(owner: Owner, channel: usize) {
 }
 
 pub(crate) fn main_session(ui: Owner) -> Option<u64> {
+    surface_session(ui, 0)
+}
+
+pub(crate) fn surface_session(ui: Owner, surface: usize) -> Option<u64> {
     Some(
         crate::root::player::try_player(ui)?
-            .main()
+            .stream(surface)
             .health
             .try_get()?
             .session(),
@@ -145,11 +149,23 @@ pub(crate) fn restore_after_sports_stage(ui: Owner, previous: u64) {
     if !stream.is_current(previous) {
         return;
     }
-    if airing::attempt(ui, stream, previous).is_some() {
-        recover::retry_surface(ui, 0, Default::default(), None);
+    if let Some(attempt) = airing::attempt(ui, stream, previous) {
+        reauthorize_airing(ui, 0, attempt);
     } else {
         reauthorize(ui, 0, source_allowed(ui, player, 0));
     }
+}
+
+// Restoring a displaced transport must not earn the history entry
+// reserved for an explicit Try again on a superseded channel.
+fn reauthorize_airing(ui: Owner, surface: usize, attempt: SportsAttempt) {
+    crate::root::sports_tune::retry(
+        ui,
+        surface,
+        attempt.choice,
+        attempt.playback,
+        Reopen::Reauthorize,
+    );
 }
 
 /// Starts an already-admitted channel on the main player surface.
@@ -1274,13 +1290,7 @@ pub(crate) fn reauthorize(ui: nsh_core::prelude::Owner, surface: usize, allowed:
         return;
     }
     if let Some(attempt) = airing::attempt(ui, stream, previous) {
-        crate::root::sports_tune::retry(
-            ui,
-            surface,
-            attempt.choice,
-            attempt.playback,
-            Reopen::Reauthorize,
-        );
+        reauthorize_airing(ui, surface, attempt);
         return;
     }
     let mut session = None;

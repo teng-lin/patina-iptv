@@ -34,7 +34,8 @@ pub(crate) use selection::{notify, previous_channel};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TuneId {
     owner: Owner,
-    /// Auxiliary tiles share the window but have their own admission clock.
+    /// A new auxiliary tile uses the window's auxiliary admission clock
+    /// (`None`). An existing tile reopens against its own surface and session.
     surface: Option<usize>,
     origin: NonZeroU64,
 }
@@ -106,6 +107,8 @@ impl LiveTuneEpoch {
             && self.owner.is_live()
             && let Some(player) = crate::root::player::try_player(self.owner)
         {
+            // Ended handlers must only retire the old choice. Starting a tune
+            // inline here would invalidate its PIN ticket when we issue ours.
             notify(self.owner, player.supersede_selection());
         }
         self.issue()
@@ -124,16 +127,41 @@ impl LiveTuneEpoch {
         {
             return;
         }
+        // Retire the stage while its ticket is still valid. Its reservation
+        // may have displaced the stream still on screen.
+        if self.surface == 0 {
+            crate::root::sports_tune::supersede(self.owner);
+        }
         self.advance();
     }
 
     fn issue(self) -> u64 {
-        self.deferred_reauthorization
-            .try_with(|deferred| *deferred = None);
+        // A new ticket replaces the pending choice. The parked resume belongs
+        // to the session still on screen and outlives any number of PIN checks.
         self.next_auxiliary();
         let ticket = self.next();
         self.origin.try_with(|origin| *origin = ticket);
         ticket
+    }
+
+    pub(super) fn set_deferred_reauthorization(self, session: Option<u64>) {
+        self.deferred_reauthorization.replace(session);
+    }
+
+    pub(super) fn has_deferred_reauthorization(self) -> bool {
+        self.deferred_reauthorization
+            .with(|session| *session)
+            .is_some_and(|session| {
+                crate::playback::player::main_session(self.owner) == Some(session)
+            })
+    }
+
+    /// Consumed only on refusal or a committed choice to stay on the
+    /// current channel. Restoration checks the session again before opening.
+    pub(crate) fn resume_deferred(self) {
+        if let Some(session) = self.deferred_reauthorization.replace(None) {
+            crate::playback::player::restore_after_sports_stage(self.owner, session);
+        }
     }
 
     /// [`advance`](Self::advance) within a tune already begun (its
@@ -201,16 +229,20 @@ impl LiveTuneEpoch {
     /// A transport refresh must not displace the viewer's next choice.
     /// Preserve the original ID if the verified feed is still starting.
     pub(super) fn reopen(self, surface: usize, kind: Reopen) -> Option<TuneRequest> {
+        if surface != 0 {
+            return Some(TuneRequest {
+                id: self.tile_id(surface)?,
+                kind: TuneKind::Reopen(kind),
+            });
+        }
         let player = crate::root::player::try_player(self.owner)?;
         if player.waiting_for_admission() {
-            if surface == 0 && kind == Reopen::Reauthorize {
-                self.deferred_reauthorization
-                    .replace(crate::playback::player::main_session(self.owner));
+            if kind == Reopen::Reauthorize {
+                self.set_deferred_reauthorization(crate::playback::player::main_session(
+                    self.owner,
+                ));
             }
             return None;
-        }
-        if surface != 0 {
-            return self.auxiliary(TuneKind::Reopen(kind));
         }
         let id = if let Some(id) = player.starting_selection() {
             self.is_original(id).then_some(id)?
@@ -221,6 +253,22 @@ impl LiveTuneEpoch {
             id,
             kind: TuneKind::Reopen(kind),
         })
+    }
+
+    // A PIN on the main player may be granted, canceled or replaced while
+    // a tile reopens. Only stopping or replacing that tile retires its session.
+    fn tile_id(self, surface: usize) -> Option<TuneId> {
+        let session = crate::playback::player::surface_session(self.owner, surface)?;
+        Some(TuneId {
+            owner: self.owner,
+            surface: Some(surface),
+            origin: NonZeroU64::new(session)?,
+        })
+    }
+
+    pub(super) fn waiting_for_admission(self) -> bool {
+        crate::root::player::try_player(self.owner)
+            .is_some_and(|player| player.waiting_for_admission())
     }
 
     pub(super) fn auxiliary(self, kind: TuneKind) -> Option<TuneRequest> {
@@ -248,6 +296,12 @@ impl LiveTuneEpoch {
     }
 
     pub(super) fn is_original(self, id: TuneId) -> bool {
+        if self.surface == 0
+            && let Some(surface) = id.surface
+            && surface != 0
+        {
+            return self.owner.is_live() && self.tile_id(surface) == Some(id);
+        }
         if id.surface.is_none() {
             return self.owner == id.owner && self.auxiliary_current(id.origin.get());
         }
@@ -309,6 +363,7 @@ pub(crate) fn watch_focused(ui: nsh_core::prelude::Owner) {
         && let Some(epoch) = LiveTuneEpoch::of(ui)
     {
         epoch.choose_live(Some(channel));
+        epoch.resume_deferred();
     }
     match selection {
         crate::guide::ProgramSelection::AlreadyLive
@@ -373,9 +428,7 @@ pub(crate) fn tune_with_grant(
 }
 
 fn begin(ui: Owner, history: LiveHistoryTiming) -> Option<TuneRequest> {
-    if let Some(session) = crate::root::sports_tune::supersede(ui) {
-        crate::playback::player::restore_after_sports_stage(ui, session);
-    }
+    crate::root::sports_tune::supersede(ui);
     LiveTuneEpoch::of(ui)?.begin(history)
 }
 
@@ -464,6 +517,9 @@ impl Tune {
         if surface != 0 {
             crate::playback::player::start_secondary_admitted(ui, channel);
         } else {
+            if let Some(epoch) = LiveTuneEpoch::of(ui) {
+                epoch.set_deferred_reauthorization(None);
+            }
             crate::playback::player::start_main_admitted(
                 ui,
                 channel,
@@ -484,11 +540,8 @@ impl Tune {
 
 fn retire(ui: Owner, id: TuneId) {
     if let Some(epoch) = LiveTuneEpoch::of(ui).filter(|epoch| epoch.continues(id)) {
-        let deferred = epoch.deferred_reauthorization.replace(None);
         epoch.advance();
-        if let Some(session) = deferred {
-            crate::playback::player::restore_after_sports_stage(ui, session);
-        }
+        epoch.resume_deferred();
     }
 }
 

@@ -121,6 +121,24 @@ fn rejecting_a_replacement_cannot_revive_the_superseded_game() {
 }
 
 #[test]
+fn only_a_manual_retry_after_refusal_can_recover_a_superseded_channel() {
+    let mut choices = loading();
+    assert_eq!(choices.request(2), Some(Ended(1)));
+    choices.rebind(10, 11, Reopen::Retry);
+    no_effect(choices.observe(11, &Phase::Playing));
+    assert_eq!(choices.cancel(2), Some(Ended(2)));
+    choices.rebind(11, 12, Reopen::Reauthorize);
+    no_effect(choices.observe(12, &Phase::Playing));
+
+    choices.rebind(12, 13, Reopen::Retry);
+    no_effect(choices.observe(12, &Phase::Playing));
+    let ready = choices.observe(13, &Phase::Playing);
+    assert_eq!(ready.outcome, Some(Outcome::Recovered));
+    assert_eq!(ready.history, Some("A"));
+    no_effect(choices.observe(13, &Phase::Playing));
+}
+
+#[test]
 fn superseding_during_a_switch_delay_blocks_the_late_start() {
     let mut choices = Choices::default();
     assert_eq!(choices.request(1), None);
