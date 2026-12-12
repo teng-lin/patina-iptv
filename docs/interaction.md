@@ -324,13 +324,18 @@ focus. A kickoff outside Today opens in Favorites. Game and empty-row panels
 use the guide's context menu.
 
 - **Now:** OK on a live game you can watch previews it first, and a second OK
-  goes full screen, as in the guide. OK on a game that can't play straight away
-  opens its panel instead: unsure channel, not on your channels, upcoming or
-  finished. OK on a covered empty row opens its panel. Menu, Hold OK,
-  right-click, long press and **⋯** open the panel on any game. Back closes it
-  like any menu. Touch and pointer get a visible **‹ Back**, and a remote gets
-  a one-line hint that says what OK does (`stores::sports::options::panel`,
-  `shell/menu_view.rs`).
+  goes full screen, as in the guide. If OK opens the late-join choice,
+  **Watch live** and **Start from beginning** go full screen when their feed
+  opens. The playing panel appears when the feed is ready. Back closes the
+  playing panel, and a second Back returns to the game in the hub while playback
+  continues. OK on an unsure, unavailable, upcoming or finished game opens
+  its panel. OK on a covered empty row opens its panel too. Menu, Hold OK,
+  right-click, long press and **⋯** open the panel on any game. Back closes
+  the game panel. Touch and pointer get a visible **‹ Back**, and a remote
+  gets a one-line hint that says what OK does
+  (`stores::sports::options::panel`, `shell/menu_view.rs`). When a game
+  panel came from Search, dismissing it or losing its game to a refresh
+  returns to Search.
 - **Now:** the fixed game header shows the league, matchup and a short local
   game state. A score explicitly revealed for this game appears below the
   matchup. **Where to watch** shows up to three channels with their number,
@@ -358,6 +363,7 @@ use the guide's context menu.
   when no sports listings are available. Playing a listing goes through the **Is this…?**
   question before it can count as confirmed. A covered empty row’s panel
   focuses the next game’s reminder when available.
+  The agenda shows **Not sure which channel** for a possible airing.
 - **Now:** removing a team or league from Favorites asks first, and says
   "The hub order and reminders change for everyone who uses this TV."
 - **Now:** a channel locked by parental controls never appears in the hub,
@@ -378,13 +384,15 @@ use the guide's context menu.
   look-ahead. Its panel focuses that game's reminder when available.
   Other leagues use **No games scheduled in this window** where their row
   policy and complete coverage permit an empty row. The compact agenda also
-  shows these rows. OK or a press opens the same panel. It can show the next game
+  shows these rows. A group containing only covered empty rows starts with the
+  first one focused. OK or a press opens the same panel. It can show the next game
   beyond the displayed range, up to the league's look-ahead bound. Partial
   coverage leaves a team's absence unknown.
 - **Now:** a game outside the visible hours, or clipped narrower than about
   150 points, becomes an edge chip with **‹** or **›**. Choosing it jumps to
   the game. The accessible name includes the matchup and time. The focused
-  game always stays a cell.
+  game always stays a cell. When a compressed gap crosses the center, games
+  before it stay on the left.
 - **Now:** a listing on the half hour matches a fixture that kicks off up to 29
   minutes later (a :05 or :25 kickoff), but never one that starts earlier or a
   half hour or more later (`iptv_core::sports::kickoff_aligned`).
@@ -607,14 +615,19 @@ channel is unlocked. Live games also removes cached options when the channel
 locks again.
 
 The banner and the info card show the matchup, then its state (Live, Final,
-Upcoming), the channel and how sure Patina is: **On your channels** (verified),
+Upcoming, Postponed or Canceled), the channel and how sure Patina is: **On your channels** (verified),
 **Confirmed on this TV** (the viewer said so) or **Not verified**. Sports
 playback and announcements keep scores hidden even when the hub shows them.
 A channel name containing a score uses a channel label, and the info card and
 play bar skip a score-bearing Next listing. With the default TV bindings the
 banner says **Hold OK for Live games**. After a switch from another game it
 adds **Right: back to <game>**. Right is the previous channel, unchanged.
+During the switch delay, the banner and info card show the destination's guide
+details. A game started in preview is announced when it first goes full screen.
 While Sports is enabled, a game it played comes back through its own path.
+Opted-in public fixtures refresh while Live games or a game is active over
+video. Live games refreshes its overview leagues even after browsing one
+league in the hub.
 Game history uses the playlist's channel identity. Info pressed again opens
 the program's details, and a third press closes them. A key assigned to
 Program details toggles the panel directly.
@@ -629,9 +642,9 @@ still available. Live games enter channel history once the stream is ready.
 (focused), **Yes, keep watching** and **Try <next channel>** (**No, it
 isn't** with no other channel). The question explains that Yes saves this
 channel for this game on this TV or device and can be undone. It holds the
-arrows and OK while it shows; a
-key held as it opens does nothing until released, so a stray or doubled OK
-lands on Not sure yet and saves nothing.
+arrows and OK while it shows. These keys do nothing until released if they
+were held when the question opened, so a stray or doubled OK lands on
+Not sure yet and saves nothing.
 
 | Key | Tap | Hold |
 |---|---|---|
@@ -639,16 +652,18 @@ lands on Not sure yet and saves nothing.
 | OK | Presses the focused button | – |
 | Back | Hides the card; the corner tag stays | – |
 | Up / Down | Nothing while the card shows | – |
-| Other keys (Ch±, Info, Menu, numbers) | As over any video | – |
+| Other keys (Ch±, Info, Menu, numbers) | As over any video | As assigned |
 
 Anything that opens above the video (a PIN, "Keep this picture mode?", a menu,
 the TV play bar or the strip, a channel number being typed) covers the card: it
 steps aside, keys and screen reader included, and comes back when that closes.
 On desktop the play bar stays hidden while the question's buttons are visible.
-A screen reader hears the question with the switch
-("Now playing … , Not verified. Is this …? Not sure yet") and each answer the
-arrows move to. While the card or the game panel is open, controls beneath
-it are out of the accessibility tree. Toast actions wait out the question.
+The question also steps aside while the Multiview grid is open. Remote keys
+that still act on the video can be held for their assigned actions.
+A screen reader hears the question once, with the switch when it is visible,
+or when the covering overlay closes. It also hears each answer the arrows
+move to. While the card or the game panel is open, controls beneath it are
+out of the accessibility tree. Toast actions wait out the question.
 The game panel's headings are read as text and taking focus skips them.
 
 - **Not sure yet** and Back hide the card. A small **<channel> · Not verified**
@@ -762,7 +777,9 @@ other playlists' history, on-demand history and progress (Continue
 watching), and this session's previous channel, which Right still returns
 to. Settings → History → Clear watch history still clears all of it. When
 **Require PIN for** is **Blocked content and settings**, Clear asks for the
-parental PIN first, as that Settings action does.
+parental PIN first, as that Settings action does. In a browser, the list
+stays available until the clear succeeds, so a failed save can be retried.
+Channels watched while the clear was saving stay in the list.
 
 ### Choosers, menus and dialogs
 

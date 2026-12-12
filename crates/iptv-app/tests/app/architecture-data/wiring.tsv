@@ -43,7 +43,7 @@ effect	root/panels.rs	bind_offered	1
 effect	root/play_bar.rs	bind	4
 effect	root/rate_match.rs	bind	6
 effect	root/settings_screen.rs	build_settings_store	2
-effect	root/sports.rs	install	6
+effect	root/sports.rs	install	5
 effect	root/sports/artwork.rs	Artwork::source	1
 effect	root/sports/reminder_permission.rs	Permission::new	1
 effect	root/sports_watch.rs	provide	2

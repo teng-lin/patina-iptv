@@ -134,6 +134,8 @@ pub(crate) struct PanelsHooks {
     pub(crate) game: Rc<dyn Fn() -> Option<iptv_presentation::sports::watching::GameOnScreen>>,
     /// Score-free fallbacks for a Sports replay.
     pub(crate) replay_labels: Rc<dyn Fn() -> Option<crate::kit::listing_labels::ReplayLabels>>,
+    /// The scheduled start of the current Sports replay.
+    pub(crate) replay_kickoff: Rc<dyn Fn() -> Option<i64>>,
 }
 
 /// Per-window store for OSD panels, swipe preview, and channel-number digits.
@@ -434,6 +436,7 @@ mod tests {
             touch_zap_apply: Rc::new(|_, _| {}),
             game: Rc::new(|| None),
             replay_labels: Rc::new(|| None),
+            replay_kickoff: Rc::new(|| None),
         }
     }
 

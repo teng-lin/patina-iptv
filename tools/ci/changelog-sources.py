@@ -71,8 +71,9 @@ COMPACT_BODY = 600
 
 
 def git(*arguments, cwd=ROOT):
-    command = ["git", "-c", "log.showSignature=false", "-c", "core.quotePath=false", *arguments]
-    return subprocess.run(command, cwd=cwd, check=True, capture_output=True, text=True).stdout
+    command = ["git", "-c", "log.showSignature=false", "-c", "core.quotePath=false",
+               "-c", "i18n.logOutputEncoding=UTF-8", *arguments]
+    return subprocess.run(command, cwd=cwd, check=True, capture_output=True, encoding="utf-8").stdout
 
 
 def workspace_version(root=ROOT):
@@ -199,7 +200,7 @@ def release_note(body):
 def gh_view(number, cwd=ROOT):
     fields = "number,title,labels,body,headRefName,url"
     output = subprocess.run(["gh", "pr", "view", str(number), "--json", fields],
-                            cwd=cwd, check=True, capture_output=True, text=True).stdout
+                            cwd=cwd, check=True, capture_output=True, encoding="utf-8").stdout
     return json.loads(output)
 
 
