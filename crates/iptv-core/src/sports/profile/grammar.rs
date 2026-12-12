@@ -81,8 +81,10 @@ pub struct GuideGrammar {
     pub live: &'static str,
     pub new: &'static str,
     pub replay_words: &'static [&'static str],
-    /// Replay words that label archive programmes when they follow a number pair.
+    /// Archive labels that may follow a known programme number.
     pub archive_words: &'static [&'static str],
+    /// Standalone programme headings that use paired numbers before an archive label.
+    pub numbered_archive_programmes: &'static [&'static str],
     pub studio_words: &'static [&'static str],
     pub studio_phrases: &'static [&'static str],
     pub placeholder_phrases: &'static [&'static str],
@@ -164,6 +166,7 @@ pub const COMPATIBILITY_GRAMMAR: GuideGrammar = GuideGrammar {
         "rerun",
     ],
     archive_words: &["classic", "classics", "archive", "archives"],
+    numbered_archive_programmes: &["darts", "snooker"],
     studio_words: &[
         "highlight",
         "highlights",

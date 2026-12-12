@@ -18,7 +18,21 @@ pub fn looks_scored(text: &str) -> bool {
                 }
                 let (prefix, left) = start.split_at(start.len() - left_len);
                 let (right, suffix) = end.split_at(right_len);
-                if programme_number(separator, prefix, left, right, suffix) {
+                let clock_marker = prefix
+                    .split_whitespace()
+                    .next_back()
+                    .is_some_and(|word| word.eq_ignore_ascii_case("at"));
+                if matches!(separator, '-' | ':') && clock_marker && clock_like(prefix, left, right)
+                {
+                    return false;
+                }
+                if prefix
+                    .split_once(':')
+                    .is_some_and(|(label, _)| result_heading(label))
+                {
+                    return true;
+                }
+                if archive_programme_number(prefix, suffix) {
                     return false;
                 }
                 if start.len() != before.len() || end.len() != after.len() {
@@ -36,10 +50,7 @@ fn named_result(text: &str) -> bool {
     let Some((cue, body)) = text.split_once(':') else {
         return false;
     };
-    if !["ft", "full time", "score", "final", "result"]
-        .iter()
-        .any(|word| cue.trim().eq_ignore_ascii_case(word))
-    {
+    if !result_heading(cue) {
         return false;
     }
     let mut name_seen = false;
@@ -57,18 +68,28 @@ fn named_result(text: &str) -> bool {
     scores >= 2
 }
 
-fn programme_number(separator: char, prefix: &str, left: &str, right: &str, suffix: &str) -> bool {
-    let last_word = prefix.split_whitespace().next_back().unwrap_or_default();
-    (separator == '-' && last_word.eq_ignore_ascii_case("at") && clock_like(prefix, left, right))
-        || suffix
-            .split(|ch: char| !ch.is_alphanumeric())
-            .find(|word| !word.is_empty())
-            .is_some_and(|word| {
-                COMPATIBILITY_GRAMMAR
-                    .archive_words
-                    .iter()
-                    .any(|archive| word.eq_ignore_ascii_case(archive))
-            })
+fn result_heading(label: &str) -> bool {
+    ["ft", "full time", "score", "final", "result"]
+        .iter()
+        .any(|word| label.trim().eq_ignore_ascii_case(word))
+}
+
+fn archive_programme_number(prefix: &str, suffix: &str) -> bool {
+    let heading = prefix.trim_matches(|ch: char| !ch.is_alphanumeric());
+    let numbering = heading.split_whitespace().next_back().unwrap_or_default();
+    let archive = suffix.trim_matches(|ch: char| !ch.is_alphanumeric());
+    let grammar = &COMPATIBILITY_GRAMMAR;
+    grammar
+        .archive_words
+        .iter()
+        .any(|word| archive.eq_ignore_ascii_case(word))
+        && (grammar
+            .numbered_archive_programmes
+            .iter()
+            .any(|programme| heading.eq_ignore_ascii_case(programme))
+            || numbering.eq_ignore_ascii_case("episode")
+            || heading.eq_ignore_ascii_case("season")
+            || heading.eq_ignore_ascii_case("series"))
 }
 
 fn clock_like(prefix: &str, left: &str, right: &str) -> bool {
@@ -116,4 +137,49 @@ fn explicit_score(prefix: &str) -> bool {
 fn trailing_digits(text: &str) -> &str {
     let len = text.bytes().rev().take_while(u8::is_ascii_digit).count();
     &text[text.len() - len..]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::looks_scored;
+
+    #[test]
+    fn archive_labels_do_not_unmask_scores() {
+        let exposed: Vec<_> = [
+            "FT: Alderwick 2-1 Classics",
+            "Alderwick 2-1 Classics",
+            "Alderwick wins series 2-1 Classics",
+            "Final: Alderwick won the series 2–1 Classics",
+            "Darts: 2-1 Classics: Alderwick v Brackenford",
+            "Generated Football 24-17 Archive",
+            "Generated Football 24-17 Replay",
+            "2-1 (Replay)",
+            "3-2 Delayed",
+            "6:4 Rerun",
+            "Generated Curling 6 — 4 RERUN",
+            "Generated Curling 6:4 · (Replay)",
+            "Generated Football 24–17 Repeat",
+            "Generated Football 24 — 17 Encore",
+            "Generated Football 24-17 Tape",
+        ]
+        .into_iter()
+        .filter(|title| !looks_scored(title))
+        .collect();
+        assert!(exposed.is_empty(), "scores exposed in {exposed:?}");
+    }
+
+    #[test]
+    fn keeps_archive_programme_numbers_and_clocks() {
+        for title in [
+            "Darts: 6-4 Classic",
+            "Snooker 6–4 Classics",
+            "Generated Curling Episode 6 — 4 Archive",
+            "Season 2026-27 Archive",
+            "News at 10-30",
+            "Final: kickoff at 18:30",
+            "Final: kickoff at 18-30",
+        ] {
+            assert!(!looks_scored(title), "{title}");
+        }
+    }
 }
