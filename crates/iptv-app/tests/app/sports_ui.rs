@@ -1047,6 +1047,36 @@ fn open_matchup_fixture(idiom: Idiom, width: f32, height: f32) -> Headless {
 }
 
 #[test]
+fn game_panel_fits_both_long_team_names_at_large_text() {
+    fn here() {}
+    let Some(_home) = crate::isolated::run_with_env(std::any::type_name_of_val(&here), MATCHUP_ENV)
+    else {
+        return;
+    };
+    let mut app = open_matchup_fixture(Idiom::Tv, 960.0, 540.0);
+    step(app.long_press(
+        "id:sports-timeline >> role:cell[/^Southwestern Copper Valley Mountaineers/] >> nth=0",
+    ));
+    step(app.wait_until(
+        "both short names in the game panel title",
+        Duration::from_secs(5),
+        |screen| {
+            screen.layout_nodes().iter().any(|node| {
+                !node.hidden
+                    && node.test_id.as_deref() == Some("menu-title")
+                    && node.text.as_ref().is_some_and(|label| {
+                        matches!(
+                            label.text.text.as_str(),
+                            "Mountaineers – Thunderbirds" | "Mountaineers\nThunderbirds"
+                        ) && label.text.max_lines == 2
+                            && label.text.ellipsize == nsh_core::EllipsizeMode::Clip
+                    })
+            })
+        },
+    ));
+}
+
+#[test]
 fn the_postponed_timeline_cell_keeps_its_matchup_and_status() {
     fn here() {}
     let Some(_home) = crate::isolated::run_with_env(std::any::type_name_of_val(&here), MATCHUP_ENV)

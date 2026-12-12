@@ -215,7 +215,16 @@ pub(crate) fn text_width(
     family: &str,
     weight: u16,
 ) -> impl Fn(&str) -> f32 {
-    let font = format!("{weight} {}px {family}", sp * size.text_factor_unit());
+    text_width_at(sp * size.text_factor_unit(), family, weight)
+}
+
+/// Measures text for controls that do not use the guide's window scale.
+pub(crate) fn unscaled_text_width(sp: f32, family: &str, weight: u16) -> impl Fn(&str) -> f32 {
+    text_width_at(sp * crate::wiring::settings::text_factor(), family, weight)
+}
+
+fn text_width_at(sp: f32, family: &str, weight: u16) -> impl Fn(&str) -> f32 {
+    let font = format!("{weight} {sp}px {family}");
     move |line| measure_text(&font, line).0.ceil()
 }
 
@@ -228,14 +237,25 @@ pub(crate) fn text_size_to_fit(
     text: &str,
     width: f32,
 ) -> Points {
-    let base = size.text_px(sp);
+    fit_text_size(
+        size.text_px(sp),
+        text,
+        width,
+        text_width(size, sp, family, weight),
+    )
+}
+
+/// Shrinks a complete label only when its smallest available form exceeds its box.
+pub(crate) fn fit_text_size(
+    base: Points,
+    text: &str,
+    width: f32,
+    measure: impl Fn(&str) -> f32,
+) -> Points {
     if width <= 0.0 {
         return base;
     }
-    let needed = text
-        .lines()
-        .map(text_width(size, sp, family, weight))
-        .fold(1.0, f32::max);
+    let needed = text.lines().map(measure).fold(1.0, f32::max);
     px(base.0 * (width / needed).clamp(0.01, 1.0))
 }
 
