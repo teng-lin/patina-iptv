@@ -35,6 +35,7 @@ pub(super) struct Retrieval<'a> {
     report_links: Option<&'a iptv_core::sports::identity::EventLinks>,
     schedule: Vec<Scheduled<'a>>,
     by_name: BTreeMap<String, Vec<usize>>,
+    weak_names: BTreeMap<String, Vec<&'a str>>,
     title_side_names: BTreeSet<String>,
     by_free_name: BTreeMap<String, Vec<usize>>,
     kickoffs: Vec<i64>,
@@ -67,6 +68,7 @@ impl<'a> Retrieval<'a> {
         let mut by_name = BTreeMap::<String, Vec<usize>>::new();
         let mut title_side_names = BTreeSet::new();
         let mut by_free_name = BTreeMap::<String, Vec<usize>>::new();
+        let mut roster_aliases = BTreeMap::new();
         for record in records {
             let [first, second] = record.event.participants.as_slice() else {
                 continue;
@@ -78,16 +80,29 @@ impl<'a> Retrieval<'a> {
                 continue;
             }
             let scope = record.event.league.0.as_str();
+            let owners = roster_aliases.entry(scope).or_insert_with(|| {
+                let entries = league(scope).into_iter().flat_map(directory::teams);
+                directory::alias_owners(entries, |name| name_variants(name, scope))
+            });
             let mut team_names = |index: usize, team: &iptv_core::sports::Team| {
+                let entry = directory::participant_entry(scope, team);
+                let id = entry
+                    .map(|entry| entry.key)
+                    .or_else(|| directory::provider_roster_id(scope, &team.key));
+                let belongs = |name: &String| match owners.get(name) {
+                    Some(Some(owner)) => id.is_none_or(|id| id == *owner),
+                    Some(None) => false,
+                    None => true,
+                };
                 let abbreviations: BTreeSet<_> = record
                     .matchup_abbreviations
                     .get(index)
                     .into_iter()
                     .flatten()
                     .map(String::as_str)
-                    .chain(directory::known_abbreviation(scope, team))
+                    .chain(entry.map(|entry| entry.initials))
                     .map(iptv_search::fold)
-                    .filter(|name| !name.is_empty())
+                    .filter(|name| !name.is_empty() && belongs(name))
                     .collect();
                 let mut names = record
                     .matchup_names
@@ -99,8 +114,12 @@ impl<'a> Retrieval<'a> {
                     .flat_map(|name| name_variants(name, scope))
                     .collect::<BTreeSet<_>>();
                 names.extend(
-                    directory::known_names(scope, team).flat_map(|name| name_variants(name, scope)),
+                    entry
+                        .into_iter()
+                        .flat_map(directory::exact_names)
+                        .flat_map(|name| name_variants(name, scope)),
                 );
+                names.retain(belongs);
                 title_side_names.extend(names.iter().cloned());
                 let free_names: BTreeSet<_> = names
                     .difference(&abbreviations)
@@ -131,6 +150,14 @@ impl<'a> Retrieval<'a> {
                 free_names: [first_free, second_free],
             });
         }
+        let mut weak_names: BTreeMap<String, Vec<_>> = BTreeMap::new();
+        for (scope, owners) in roster_aliases {
+            for (name, owner) in owners {
+                if owner.is_none() {
+                    weak_names.entry(name).or_default().push(scope);
+                }
+            }
+        }
         let mut kickoffs: Vec<_> = schedule.iter().map(|game| game.kickoff).collect();
         kickoffs.sort_unstable();
         kickoffs.dedup();
@@ -138,6 +165,7 @@ impl<'a> Retrieval<'a> {
             report_links: None,
             schedule,
             by_name,
+            weak_names,
             title_side_names,
             by_free_name,
             kickoffs,
@@ -184,18 +212,24 @@ impl<'a> Retrieval<'a> {
         description: Option<&str>,
         start: i64,
     ) -> bool {
-        !self.by_name.is_empty()
-            && (has_matchup_delimiter(title)
-                && !self
-                    .candidates(&Matchup::new(title, category), description, start)
-                    .0
-                    .is_empty()
-                || self.has_near_kickoff(start)
-                    && sub_title.is_some_and(|subtitle| {
-                        self.paired_games(&Matchup::new(subtitle, ""))
-                            .iter()
-                            .any(|game| game.near(start))
-                    }))
+        let title_has_delimiter = has_matchup_delimiter(title);
+        let subtitle = sub_title.filter(|_| self.has_near_kickoff(start));
+        if self.by_name.is_empty() || !title_has_delimiter && subtitle.is_none() {
+            return false;
+        }
+        let matchup = Matchup::new(title, category);
+        let subtitle = subtitle.map(|text| Matchup::new(text, ""));
+        let allows = |key: &str| matchup.allows_with(subtitle.as_ref(), key, None);
+        title_has_delimiter
+            && !self
+                .candidates(&matchup, description, start, &allows)
+                .0
+                .is_empty()
+            || subtitle.as_ref().is_some_and(|subtitle| {
+                self.paired_games(subtitle, &allows)
+                    .iter()
+                    .any(|game| game.near(start))
+            })
     }
 
     pub(super) fn needs_description(
@@ -205,17 +239,21 @@ impl<'a> Retrieval<'a> {
         category: &str,
         start: i64,
     ) -> bool {
-        if !self.has_near_kickoff(start)
-            || !has_matchup_delimiter(title)
-            || sub_title.is_some_and(|subtitle| {
-                has_matchup_delimiter(subtitle)
-                    && !self.paired_games(&Matchup::new(subtitle, "")).is_empty()
-            })
-        {
+        if !self.has_near_kickoff(start) || !has_matchup_delimiter(title) {
             return false;
         }
         let matchup = Matchup::new(title, category);
-        matches!(self.title_search(&matchup, start), TitleSearch::Missing(hints)
+        let subtitle = sub_title
+            .filter(|text| has_matchup_delimiter(text))
+            .map(|text| Matchup::new(text, ""));
+        let allows = |key: &str| matchup.allows_with(subtitle.as_ref(), key, None);
+        if subtitle
+            .as_ref()
+            .is_some_and(|subtitle| !self.paired_games(subtitle, &allows).is_empty())
+        {
+            return false;
+        }
+        matches!(self.title_search(&matchup, start, &allows), TitleSearch::Missing(hints)
             if matchup.sports_listing || hints.iter().any(|side| !side.is_empty()))
     }
 
@@ -270,32 +308,29 @@ impl<'a> Retrieval<'a> {
         if guide_league.is_some_and(|key| !station_allows(key)) {
             return Match::Abstain;
         }
-        let in_scope = |game: &&Scheduled<'_>| {
-            let key = &game.record.event.league.0;
-            station_allows(key)
-                && matchup.allows(key, channel_gender)
-                && subtitle
-                    .as_ref()
-                    .is_none_or(|field| field.allows(key, channel_gender))
+        let allows = |key: &str| {
+            station_allows(key) && matchup.allows_with(subtitle.as_ref(), key, channel_gender)
         };
+        let in_scope = |game: &&Scheduled<'_>| allows(&game.record.event.league.0);
         let (candidates, evidence) =
             if let Some((text, subtitle)) = sub_title.zip(subtitle.as_ref()) {
-                let mut games = self.paired_games(subtitle);
-                let guide_pair = guide_league.and_then(|key| subtitle.guide_pair(key));
+                let mut games = self.paired_games(subtitle, &allows);
+                let guide_pair = guide_league.and_then(|key| self.guide_pair(subtitle, key));
                 let asserts_match = !games.is_empty()
                     || guide_pair.is_some()
                     || subtitle.pairs().next().is_some() && has_explicit_matchup_separator(text)
                     || subtitle.pairs().any(|(first, second)| {
-                        !self.side_names(first).is_empty() && !self.side_names(second).is_empty()
+                        !self.side_names(first, &allows).is_empty()
+                            && !self.side_names(second, &allows).is_empty()
                     });
                 if asserts_match && matchup.pairs().next().is_some() {
-                    let mut title_games = self.paired_games(&matchup);
+                    let mut title_games = self.paired_games(&matchup, &allows);
                     title_games.retain(in_scope);
                     games.retain(in_scope);
                     if title_games.is_empty()
                         && games.is_empty()
                         && guide_league.is_some_and(|key| {
-                            guide_pair.is_some() && guide_pair == matchup.guide_pair(key)
+                            guide_pair.is_some() && guide_pair == self.guide_pair(&matchup, key)
                         })
                     {
                         // An unrelated or empty schedule cannot discredit an
@@ -314,10 +349,10 @@ impl<'a> Retrieval<'a> {
                 } else if asserts_match {
                     (games, NameEvidence::Subtitle)
                 } else {
-                    self.candidates(&matchup, description, start)
+                    self.candidates(&matchup, description, start, &allows)
                 }
             } else {
-                self.candidates(&matchup, description, start)
+                self.candidates(&matchup, description, start, &allows)
             };
         if candidates.is_empty() {
             return Match::Unknown;
@@ -354,8 +389,9 @@ impl<'a> Retrieval<'a> {
         matchup: &Matchup,
         description: Option<&str>,
         start: i64,
+        allows: &impl Fn(&str) -> bool,
     ) -> (Vec<&Scheduled<'a>>, NameEvidence) {
-        match self.title_search(matchup, start) {
+        match self.title_search(matchup, start, allows) {
             TitleSearch::Resolved(candidates) => (candidates, NameEvidence::Title),
             TitleSearch::Missing(hints) => {
                 let candidates = description
@@ -372,28 +408,72 @@ impl<'a> Retrieval<'a> {
         }
     }
 
-    fn paired_games(&self, matchup: &Matchup) -> Vec<&Scheduled<'a>> {
+    fn weak_in_scope(&self, name: &str, allows: &impl Fn(&str) -> bool) -> bool {
+        self.weak_names
+            .get(name)
+            .is_some_and(|scopes| scopes.iter().any(|scope| allows(scope)))
+    }
+
+    fn weak_aliases<'b>(
+        &'b self,
+        allows: &'b impl Fn(&str) -> bool,
+    ) -> impl Iterator<Item = &'b str> {
+        self.weak_names
+            .iter()
+            .filter(|(_, scopes)| scopes.iter().any(|scope| allows(scope)))
+            .map(|(name, _)| name.as_str())
+    }
+
+    fn paired_games(
+        &self,
+        matchup: &Matchup,
+        allows: &impl Fn(&str) -> bool,
+    ) -> Vec<&Scheduled<'a>> {
         let known_side = |side| {
             if self.by_name.contains_key(side) {
-                side
+                Some(side)
             } else {
-                subtitle_team(side)
+                subtitle_team(side, self.weak_aliases(allows))
             }
         };
         matchup
             .pairs()
-            .flat_map(|(first, second)| {
-                let (first, second) = (known_side(first), known_side(second));
-                if self.by_name.contains_key(first) && self.by_name.contains_key(second) {
-                    self.pair(&[first], &[second])
-                } else {
-                    Vec::new()
-                }
+            .filter_map(|(first, second)| known_side(first).zip(known_side(second)))
+            .filter(|(first, second)| {
+                self.by_name.contains_key(*first) && self.by_name.contains_key(*second)
             })
+            .flat_map(|(first, second)| self.pair(&[first], &[second]))
             .collect()
     }
 
-    fn title_search<'r, 't>(&'r self, matchup: &'t Matchup, start: i64) -> TitleSearch<'r, 'a, 't> {
+    fn guide_pair(
+        &self,
+        matchup: &Matchup,
+        league: &str,
+    ) -> Option<[iptv_core::sports::TeamKey; 2]> {
+        let allows = |scope: &str| scope == league;
+        matchup.pairs().find_map(|(first, second)| {
+            let resolve = |name| {
+                if self.weak_in_scope(name, &allows) {
+                    return None;
+                }
+                directory::team_from_name(league, name).or_else(|| {
+                    let name = subtitle_team(name, self.weak_aliases(&allows))?;
+                    directory::team_from_name(league, name)
+                })
+            };
+            let mut keys = [resolve(first)?.key, resolve(second)?.key];
+            keys.sort_unstable();
+            (keys[0] != keys[1]).then_some(keys)
+        })
+    }
+
+    fn title_search<'r, 't>(
+        &'r self,
+        matchup: &'t Matchup,
+        start: i64,
+        allows: &impl Fn(&str) -> bool,
+    ) -> TitleSearch<'r, 'a, 't> {
         if matchup.has_explicit_conflict(None) {
             return TitleSearch::Resolved(Vec::new());
         }
@@ -401,8 +481,8 @@ impl<'a> Retrieval<'a> {
         let mut contradictory = false;
         let mut candidates = Vec::new();
         for (first, second) in matchup.pairs() {
-            let first = self.side_names(first);
-            let second = self.side_names(second);
+            let first = self.side_names(first, allows);
+            let second = self.side_names(second, allows);
             if first.is_empty() || second.is_empty() {
                 incomplete.push(if first.is_empty() { second } else { first });
             } else {
@@ -463,13 +543,25 @@ impl<'a> Retrieval<'a> {
         starts.extend(text.match_indices(' ').map(|(index, _)| index + 1));
         starts.push(text.len() + 1);
         let mut hits = BTreeMap::<usize, [Option<(usize, usize)>; 2]>::new();
+        let mut weak_until = BTreeMap::<&str, usize>::new();
         for (word, &start) in starts[..starts.len() - 1].iter().enumerate() {
-            for &next in starts[word + 1..].iter().take(MAX_DESCRIPTION_NAME_WORDS) {
+            let limit = starts.len().min(word + 1 + MAX_DESCRIPTION_NAME_WORDS);
+            for &next in starts[word + 1..limit].iter().rev() {
                 let end = next - 1;
                 let name = &text[start..end];
+                // Longer spans come first. A shared phrase cannot provide
+                // evidence through a shorter alias contained within it.
+                for &scope in self.weak_names.get(name).into_iter().flatten() {
+                    let until = weak_until.entry(scope).or_default();
+                    *until = (*until).max(end);
+                }
                 for &index in self.by_free_name.get(name).into_iter().flatten() {
                     let game = &self.schedule[index];
-                    if !game.near(airing_start) {
+                    if !game.near(airing_start)
+                        || weak_until
+                            .get(game.record.event.league.0.as_str())
+                            .is_some_and(|until| end <= *until)
+                    {
                         continue;
                     }
                     let [left, right] = &game.free_names;
@@ -496,9 +588,12 @@ impl<'a> Retrieval<'a> {
             .collect()
     }
 
-    fn side_names<'b>(&self, side: &'b str) -> Vec<&'b str> {
+    fn side_names<'b>(&self, side: &'b str, allows: &impl Fn(&str) -> bool) -> Vec<&'b str> {
         if self.by_name.contains_key(side) {
             return vec![side];
+        }
+        if self.weak_in_scope(side, allows) {
+            return Vec::new();
         }
         let mut starts = vec![0];
         starts.extend(side.match_indices(' ').map(|(at, _)| at + 1));
@@ -510,13 +605,14 @@ impl<'a> Retrieval<'a> {
                 let suffix = omitted - prefix;
                 let name = &side[starts[prefix]..starts[words - suffix] - 1];
                 // A title side can contain a short team name and a ranking.
-                if self.title_side_names.contains(name) {
+                if self.title_side_names.contains(name) || self.weak_in_scope(name, allows) {
                     names.push(name);
                 }
             }
             if !names.is_empty() {
                 // Use the longest distinct name(s) on this side. A shorter
                 // mascot within a school name cannot pick a different team.
+                names.retain(|name| self.title_side_names.contains(*name));
                 return names;
             }
         }
@@ -713,6 +809,15 @@ impl Matchup {
         self.league.accepts(key) && self.gender_cues(station).all(|cue| cue.allows_league(key))
     }
 
+    fn allows_with(
+        &self,
+        subtitle: Option<&Self>,
+        key: &str,
+        station: Option<directory::Gender>,
+    ) -> bool {
+        self.allows(key, station) && subtitle.is_none_or(|subtitle| subtitle.allows(key, station))
+    }
+
     fn gender_cues(
         &self,
         station: Option<directory::Gender>,
@@ -732,18 +837,6 @@ impl Matchup {
             LeagueHint::League(GuideLeague::Competition(league)) => Some(league.key),
             _ => None,
         }
-    }
-
-    fn guide_pair(&self, league: &str) -> Option<[iptv_core::sports::TeamKey; 2]> {
-        self.pairs().find_map(|(first, second)| {
-            let resolve = |name| {
-                directory::team_from_name(league, name)
-                    .or_else(|| directory::team_from_name(league, subtitle_team(name)))
-            };
-            let mut keys = [resolve(first)?.key, resolve(second)?.key];
-            keys.sort_unstable();
-            (keys[0] != keys[1]).then_some(keys)
-        })
     }
 
     fn pairs(&self) -> impl Iterator<Item = (&str, &str)> {
@@ -791,7 +884,10 @@ fn has_explicit_matchup_separator(text: &str) -> bool {
     })
 }
 
-fn subtitle_team(mut side: &str) -> &str {
+fn subtitle_team<'a, 'b>(
+    side: &'a str,
+    mut weak: impl Iterator<Item = &'b str>,
+) -> Option<&'a str> {
     // Preserve the actual team words. A shared city or nickname alone
     // cannot erase the rest of a subtitle's team name.
     let metadata = |word: &str| {
@@ -815,20 +911,39 @@ fn subtitle_team(mut side: &str) -> &str {
                 | "720p"
         )
     };
-    while let Some((word, rest)) = side.split_once(' ')
+    let trim_end = |mut remaining: &'a str| {
+        while let Some((rest, word)) = remaining.rsplit_once(' ')
+            && metadata(word)
+        {
+            remaining = rest;
+        }
+        remaining
+    };
+    let mut unprefixed = side;
+    while let Some((word, rest)) = unprefixed.split_once(' ')
         && (metadata(word)
             || word
                 .parse::<u8>()
                 .is_ok_and(|rank| (1..=25).contains(&rank)))
     {
-        side = rest;
+        unprefixed = rest;
     }
-    while let Some((rest, word)) = side.rsplit_once(' ')
-        && metadata(word)
-    {
-        side = rest;
-    }
-    side
+    // Measure each trimmable boundary on the original side. A weak alias
+    // can include metadata on one edge, so either trim order can miss it.
+    let removable_prefix = &side[..side.len() - unprefixed.len()];
+    let suffix_start = trim_end(side).len();
+    let blocked = weak.any(|alias| {
+        let earliest = suffix_start.saturating_sub(alias.len());
+        std::iter::once(0)
+            .chain(removable_prefix.match_indices(' ').map(|(at, _)| at + 1))
+            .filter(|start| *start >= earliest)
+            .any(|start| {
+                side[start..]
+                    .strip_prefix(alias)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            })
+    });
+    (!blocked).then(|| trim_end(unprefixed))
 }
 
 fn has_matchup_delimiter(title: &str) -> bool {
@@ -929,6 +1044,47 @@ mod tests {
     use iptv_core::sports::{Event, EventKey, FixtureRef, Interval, LeagueKey, Team, TeamKey};
 
     const KICKOFF: i64 = 9_000;
+
+    #[test]
+    fn weak_aliases_only_block_matching_league_scopes() {
+        let nba = fixture("basketball", "nba", ["Briar Harbor Glimmers", "Lake City"]);
+        let nfl = fixture("football", "nfl", ["Harbor", "High Plains"]);
+        let retrieval = Retrieval::new([&nba, &nfl]);
+        let missed: Vec<_> = [
+            (
+                "NFL: Harbor vs High Plains",
+                Some("HD Harbor vs High Plains"),
+            ),
+            ("NFL: #5 HD Harbor vs High Plains", None),
+        ]
+        .into_iter()
+        .filter(|(title, subtitle)| {
+            !matches!(
+                retrieval.find(title, *subtitle, "", "Generated Arena", None, KICKOFF),
+                Match::Unique(record, NameEvidence::Title) if record.event.key == nfl.event.key
+            )
+        })
+        .collect();
+        assert!(missed.is_empty(), "{missed:?}");
+    }
+
+    #[test]
+    fn roster_alias_ownership_includes_fixture_name_variants() {
+        use iptv_core::sports::leagues::{TeamKeyNamespace, TeamRoster};
+
+        let roster = TeamRoster {
+            tsv: "a\tGenerated Brook (FL) Owls\tGBO\towls\n\
+                  b\tGenerated Brook (OH) Kites\tGBK\tkites",
+            namespace: TeamKeyNamespace::LocalSlug,
+            season: None,
+            expected_teams: 2,
+        };
+        let owners =
+            directory::alias_owners(roster.active_entries(), |name| name_variants(name, "ncaaf"));
+        assert_eq!(owners.get("generated brook"), Some(&None));
+        assert_eq!(owners.get("generated brook fl"), Some(&Some("a")));
+        assert_eq!(owners.get("generated brook owls"), Some(&Some("a")));
+    }
 
     fn fixture(key: &str, league: &str, teams: [&str; 2]) -> FixtureRecord {
         FixtureRecord {

@@ -494,23 +494,31 @@ fn frozen_corpus_reports_matching_quality() {
 }
 
 #[test]
-fn generated_cross_league_collisions_never_confirm() {
-    let mut score = Score::default();
+fn generated_collisions_never_confirm() {
+    let mut cross_league = Score::default();
+    let mut within_league = Score::default();
     for case in cases(COLLISIONS) {
         assert!(
             !case.eligible && case.known_failure.is_empty(),
             "{}",
             case.id
         );
-        score_case(&case, &mut score);
+        let score = if case.id.starts_with("within-") {
+            &mut within_league
+        } else {
+            &mut cross_league
+        };
+        score_case(&case, score);
     }
-    println!("Cross-league collisions: {score:#?}");
-    assert!(score.abstentions > 0);
-    assert!(
-        score.wrong_confirmed.is_empty(),
-        "wrong Confirmed options: {:?}",
-        score.wrong_confirmed
-    );
+    for score in [cross_league, within_league] {
+        println!("Generated collisions: {score:#?}");
+        assert!(score.abstentions > 0);
+        assert!(
+            score.wrong_confirmed.is_empty(),
+            "wrong Confirmed options: {:?}",
+            score.wrong_confirmed
+        );
+    }
 }
 
 #[test]

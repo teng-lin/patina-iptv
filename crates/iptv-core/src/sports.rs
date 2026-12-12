@@ -31,6 +31,35 @@ pub struct LeagueKey(pub String);
 )]
 pub struct TeamKey(pub String);
 
+impl TeamKey {
+    /// Build the stable fallback identity for a fixture provider's team.
+    pub fn fixture(provider: &str, sport: &str, league: &str, id: &str) -> Self {
+        Self(format!("fixture:{provider}:{sport}:{league}:{id}"))
+    }
+
+    /// Canonical league segment, including for legacy slash-separated local keys.
+    pub fn league(&self) -> Option<&str> {
+        if self.0.starts_with("fixture:") {
+            self.fixture_scope().map(|[_, _, league, _]| league)
+        } else {
+            let (league, id) = self.0.split_once([':', '/'])?;
+            (!league.is_empty() && !id.is_empty()).then_some(league)
+        }
+    }
+
+    /// Provider ID only when all scope segments agree.
+    pub fn fixture_id(&self, provider: &str, sport: &str, league: &str) -> Option<&str> {
+        let [key_provider, key_sport, key_league, id] = self.fixture_scope()?;
+        ((key_provider, key_sport, key_league) == (provider, sport, league)).then_some(id)
+    }
+
+    fn fixture_scope(&self) -> Option<[&str; 4]> {
+        let mut parts = self.0.strip_prefix("fixture:")?.split(':');
+        let scope = [parts.next()?, parts.next()?, parts.next()?, parts.next()?];
+        (scope.iter().all(|part| !part.is_empty()) && parts.next().is_none()).then_some(scope)
+    }
+}
+
 /// Profile-wide visibility and ordering of the Sports browser's leagues and team rows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]

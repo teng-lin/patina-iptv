@@ -106,16 +106,10 @@ impl FixtureScope<'_> {
                 if *score_league == Some(key) {
                     Some(Requested)
                 } else if follows.leagues.contains(key)
-                    || follows.teams.iter().any(|team| {
-                        let team = team.0.as_str();
-                        let league = if let Some(provider_key) = team.strip_prefix("fixture:espn:")
-                        {
-                            provider_key.split(':').nth(1)
-                        } else {
-                            team.split_once([':', '/']).map(|(league, _)| league)
-                        };
-                        league == Some(key.0.as_str())
-                    })
+                    || follows
+                        .teams
+                        .iter()
+                        .any(|team| team.league() == Some(key.0.as_str()))
                 {
                     Some(Followed)
                 } else {

@@ -1175,6 +1175,32 @@ fn a_directory_team_with_no_game_this_week_keeps_a_bye_row_last_that_opens_its_p
 }
 
 #[test]
+fn bye_rows_use_scoped_roster_keys_for_fixture_participants() {
+    with_store(Hooks::default(), |store| {
+        let league = LeagueKey("nfl".into());
+        let ridgefield = team("nfl:ridgefield", "Ridgefield");
+        let northport = team("nfl:northport", "Northport");
+        let mut football = event("generated-football", 0, EventStatus::Live);
+        football.league = league.clone();
+        football.participants = vec![team("fixture:espn:football:nfl:a", "Ridgefield")];
+        let mut basketball = event("generated-basketball", 0, EventStatus::Live);
+        basketball.league = LeagueKey("nba".into());
+        basketball.participants = vec![team("nba:northport", "Northport")];
+        store.publish(Some(Snapshot {
+            events: vec![football, basketball],
+            complete_fixture_leagues: [league.clone()].into(),
+            directory: [(league, vec![ridgefield.clone(), northport.clone()])].into(),
+            follows: SportsFollows {
+                teams: [ridgefield.key.clone(), northport.key.clone()].into(),
+                leagues: [LeagueKey("nfl".into()), LeagueKey("nba".into())].into(),
+            },
+            ..Snapshot::default()
+        }));
+        assert_eq!(store.byes(&GroupKey::Today), [northport]);
+    });
+}
+
+#[test]
 fn the_next_game_of_a_team_on_a_bye_puts_its_reminder_first() {
     with_store(
         Hooks {

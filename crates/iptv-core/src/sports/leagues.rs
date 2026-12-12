@@ -1,5 +1,6 @@
 //! Portable league metadata shared by guide classification and fixture adapters.
 
+use super::TeamKey;
 use crate::message::key;
 
 /// The expected shape of a fixture in a league's schedule.
@@ -52,6 +53,139 @@ impl EspnLeague {
     pub const STANDARD_BODY_BYTES: usize = 1024 * 1024;
 }
 
+/// The stable key format used by a team's directory and saved preferences.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TeamKeyNamespace {
+    /// Directory rows use Patina slugs.
+    LocalSlug,
+    /// Directory rows use IDs from the named fixture provider and sport.
+    ProviderId {
+        /// Provider segment in saved fixture keys.
+        provider: &'static str,
+        /// Sport segment in saved fixture keys.
+        sport: &'static str,
+    },
+}
+
+impl TeamKeyNamespace {
+    /// Expand a TSV key into its persisted team key.
+    pub fn key(self, league: &str, id: &str) -> TeamKey {
+        match self {
+            Self::LocalSlug => TeamKey(format!("{league}:{id}")),
+            Self::ProviderId { provider, sport } => TeamKey::fixture(provider, sport, league, id),
+        }
+    }
+
+    /// The TSV key represented by a saved key in this namespace.
+    pub fn id<'a>(self, league: &str, key: &'a TeamKey) -> Option<&'a str> {
+        match self {
+            Self::LocalSlug => key
+                .0
+                .split_once(':')
+                .and_then(|(scope, id)| (scope == league && !id.is_empty()).then_some(id)),
+            Self::ProviderId { provider, sport } => key.fixture_id(provider, sport, league),
+        }
+    }
+}
+
+/// One roster row. Season bounds are inclusive and use the directory's season numbering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TeamEntry {
+    /// Unqualified identity in the directory namespace.
+    pub key: &'static str,
+    /// Full display name.
+    pub name: &'static str,
+    /// Short display code.
+    pub initials: &'static str,
+    /// Pipe-separated, folded exact aliases.
+    pub aliases: &'static str,
+    /// Optional group, such as a conference.
+    pub group: Option<&'static str>,
+    /// Optional subdivision within the group.
+    pub subgroup: Option<&'static str>,
+    /// First season of membership, if bounded.
+    pub first_season: Option<u16>,
+    /// Last season of membership, if bounded.
+    pub last_season: Option<u16>,
+}
+
+impl TeamEntry {
+    fn parse(row: &'static str) -> Option<Self> {
+        let mut fields = row.split('\t');
+        let key = fields.next()?;
+        let name = fields.next()?;
+        let initials = fields.next()?;
+        let aliases = fields.next()?;
+        let mut optional = || fields.next().filter(|field| !field.is_empty());
+        let group = optional();
+        let subgroup = optional();
+        let first_season = optional().map(str::parse).transpose().ok()?;
+        let last_season = optional().map(str::parse).transpose().ok()?;
+        (fields.next().is_none()
+            && !key.is_empty()
+            && !name.is_empty()
+            && !initials.is_empty()
+            && (group.is_some() || subgroup.is_none())
+            && first_season
+                .zip(last_season)
+                .is_none_or(|(first, last)| first <= last))
+        .then_some(Self {
+            key,
+            name,
+            initials,
+            aliases,
+            group,
+            subgroup,
+            first_season,
+            last_season,
+        })
+    }
+
+    /// Whether this team is a member in the given season.
+    pub fn in_season(self, season: u16) -> bool {
+        self.first_season.is_none_or(|first| season >= first)
+            && self.last_season.is_none_or(|last| season <= last)
+    }
+}
+
+/// A shipped team directory and the expected size of its active roster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TeamRoster {
+    /// Key, name, initials, aliases, then optional group, subgroup and season bounds.
+    pub tsv: &'static str,
+    /// How TSV keys are represented in persisted data.
+    pub namespace: TeamKeyNamespace,
+    /// Season represented by the active roster. Unversioned directories use every row.
+    pub season: Option<u16>,
+    /// Expected team count for the active roster.
+    pub expected_teams: usize,
+}
+
+impl TeamRoster {
+    fn rows(self) -> impl Iterator<Item = &'static str> {
+        self.tsv
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+    }
+
+    /// All known teams, including retained keys for past season members.
+    pub fn entries(self) -> impl Iterator<Item = TeamEntry> {
+        self.rows().filter_map(TeamEntry::parse)
+    }
+
+    /// Resolve a persisted key even when the team has left the current roster.
+    pub fn entry_for_key(self, league: &str, key: &TeamKey) -> Option<TeamEntry> {
+        let id = self.namespace.id(league, key)?;
+        self.entries().find(|entry| entry.key == id)
+    }
+
+    /// Teams in the shipped season. Aliases are resolved against this whole roster.
+    pub fn active_entries(self) -> impl Iterator<Item = TeamEntry> {
+        self.entries()
+            .filter(move |entry| self.season.is_none_or(|season| entry.in_season(season)))
+    }
+}
+
 /// Stable league metadata. Display surfaces translate league names separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct League {
@@ -61,8 +195,8 @@ pub struct League {
     pub name: &'static str,
     /// Folded guide aliases, with specific prefixes before shorter aliases.
     pub aliases: &'static [&'static str],
-    /// Canonical team keys, names, initials and folded guide aliases in TSV order.
-    pub team_aliases: Option<&'static str>,
+    /// Local directory of stable team identities.
+    pub roster: Option<TeamRoster>,
     /// ESPN endpoint identity, where the league has one.
     pub espn: Option<EspnLeague>,
     /// Whether the hub admits this league and discovers it in an overview.
@@ -76,7 +210,7 @@ pub struct League {
 impl League {
     /// Leagues whose canonical team directories can establish exact game identity.
     pub fn supports_exact_team_identity(&self) -> bool {
-        self.team_aliases.is_some()
+        self.roster.is_some()
     }
 }
 
@@ -106,7 +240,12 @@ pub const LEAGUES: &[League] = &[
         key: "nba",
         name: key("NBA"),
         aliases: &["nba basketball", "nba", "national basketball association"],
-        team_aliases: Some(include_str!("nba-teams-v1.tsv")),
+        roster: Some(TeamRoster {
+            tsv: include_str!("nba-teams-v1.tsv"),
+            namespace: TeamKeyNamespace::LocalSlug,
+            season: None,
+            expected_teams: 30,
+        }),
         espn: Some(EspnLeague {
             cached_scoreboard_days: 20,
             ..espn("basketball", "nba", true)
@@ -119,7 +258,12 @@ pub const LEAGUES: &[League] = &[
         key: "nfl",
         name: key("NFL"),
         aliases: &["nfl football", "nfl", "national football league"],
-        team_aliases: Some(include_str!("nfl-teams-v1.tsv")),
+        roster: Some(TeamRoster {
+            tsv: include_str!("nfl-teams-v1.tsv"),
+            namespace: TeamKeyNamespace::LocalSlug,
+            season: None,
+            expected_teams: 32,
+        }),
         espn: Some(EspnLeague {
             cached_scoreboard_days: 20,
             ..espn("football", "nfl", true)
@@ -132,7 +276,15 @@ pub const LEAGUES: &[League] = &[
         key: "mlb",
         name: key("MLB"),
         aliases: &["mlb", "major league baseball"],
-        team_aliases: Some(include_str!("mlb-teams-v1.tsv")),
+        roster: Some(TeamRoster {
+            tsv: include_str!("mlb-teams-v1.tsv"),
+            namespace: TeamKeyNamespace::ProviderId {
+                provider: "espn",
+                sport: "baseball",
+            },
+            season: None,
+            expected_teams: 30,
+        }),
         espn: Some(espn("baseball", "mlb", true)),
         hub: HubScope::Disabled,
         typical_minutes: 180,
@@ -147,7 +299,7 @@ pub const LEAGUES: &[League] = &[
             "ncaaf",
             "college football",
         ],
-        team_aliases: None,
+        roster: None,
         espn: Some(EspnLeague {
             scoreboard_group: Some(80),
             ..espn("football", "college-football", true)
@@ -160,7 +312,15 @@ pub const LEAGUES: &[League] = &[
         key: "nhl",
         name: key("NHL"),
         aliases: &["nhl", "national hockey league"],
-        team_aliases: Some(include_str!("nhl-teams-v1.tsv")),
+        roster: Some(TeamRoster {
+            tsv: include_str!("nhl-teams-v1.tsv"),
+            namespace: TeamKeyNamespace::ProviderId {
+                provider: "espn",
+                sport: "hockey",
+            },
+            season: None,
+            expected_teams: 32,
+        }),
         espn: Some(espn("hockey", "nhl", true)),
         hub: HubScope::Disabled,
         typical_minutes: 150,
@@ -170,7 +330,7 @@ pub const LEAGUES: &[League] = &[
         key: "premier-league",
         name: key("Premier League"),
         aliases: &["english premier league", "premier league", "epl"],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("soccer", "eng.1", true)),
         hub: HubScope::OnDemand,
         typical_minutes: 120,
@@ -180,7 +340,7 @@ pub const LEAGUES: &[League] = &[
         key: "champions-league",
         name: key("UEFA Champions League"),
         aliases: &["uefa champions league"],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("soccer", "uefa.champions", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
@@ -190,7 +350,7 @@ pub const LEAGUES: &[League] = &[
         key: WORLD_CUP,
         name: key("FIFA World Cup"),
         aliases: &["fifa world cup"],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("soccer", "fifa.world", false)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
@@ -206,7 +366,7 @@ pub const LEAGUES: &[League] = &[
             "ncaam",
             "ncaab",
         ],
-        team_aliases: None,
+        roster: None,
         espn: Some(EspnLeague {
             scoreboard_group: Some(50),
             scoreboard_limit: 128,
@@ -227,7 +387,7 @@ pub const LEAGUES: &[League] = &[
             "ncaaw",
             "ncaawb",
         ],
-        team_aliases: None,
+        roster: None,
         espn: Some(EspnLeague {
             scoreboard_group: Some(50),
             scoreboard_limit: 128,
@@ -242,7 +402,7 @@ pub const LEAGUES: &[League] = &[
         key: "europa-league",
         name: key("UEFA Europa League"),
         aliases: &["uefa europa league", "europa league"],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("soccer", "uefa.europa", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
@@ -256,7 +416,7 @@ pub const LEAGUES: &[League] = &[
             "uefa conference league",
             "conference league",
         ],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("soccer", "uefa.europa.conf", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
@@ -272,7 +432,7 @@ pub const LEAGUES: &[League] = &[
             "college hockey",
             "ncaah",
         ],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("hockey", "mens-college-hockey", true)),
         hub: HubScope::Disabled,
         typical_minutes: 150,
@@ -286,7 +446,7 @@ pub const LEAGUES: &[League] = &[
             "english championship",
             "efl championship",
         ],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("soccer", "eng.2", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
@@ -296,7 +456,7 @@ pub const LEAGUES: &[League] = &[
         key: "la-liga",
         name: key("La Liga"),
         aliases: &["spanish la liga", "la liga", "laliga"],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("soccer", "esp.1", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
@@ -306,7 +466,7 @@ pub const LEAGUES: &[League] = &[
         key: "ligue-1",
         name: key("Ligue 1"),
         aliases: &["french ligue 1", "ligue 1"],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("soccer", "fra.1", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
@@ -316,7 +476,7 @@ pub const LEAGUES: &[League] = &[
         key: "bundesliga",
         name: key("Bundesliga"),
         aliases: &["german bundesliga", "bundesliga"],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("soccer", "ger.1", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
@@ -326,7 +486,7 @@ pub const LEAGUES: &[League] = &[
         key: "serie-a",
         name: key("Serie A"),
         aliases: &["italian serie a", "serie a"],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("soccer", "ita.1", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
@@ -336,7 +496,7 @@ pub const LEAGUES: &[League] = &[
         key: "soccer",
         name: key("Soccer"),
         aliases: &["soccer", "association football"],
-        team_aliases: None,
+        roster: None,
         espn: None,
         hub: HubScope::Disabled,
         typical_minutes: 120,
@@ -346,7 +506,7 @@ pub const LEAGUES: &[League] = &[
         key: "pga",
         name: key("PGA Tour"),
         aliases: &["pga tour", "pga golf", "pga"],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("golf", "pga", false)),
         hub: HubScope::Disabled,
         typical_minutes: 240,
@@ -356,7 +516,7 @@ pub const LEAGUES: &[League] = &[
         key: "f1",
         name: key("Formula 1"),
         aliases: &["formula 1", "formula one", "f1"],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("racing", "f1", false)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
@@ -366,7 +526,7 @@ pub const LEAGUES: &[League] = &[
         key: "atp",
         name: key("ATP Tour"),
         aliases: &["atp tour", "atp tennis", "atp"],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("tennis", "atp", false)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
@@ -376,7 +536,7 @@ pub const LEAGUES: &[League] = &[
         key: "wta",
         name: key("WTA Tour"),
         aliases: &["wta tour", "wta tennis", "wta"],
-        team_aliases: None,
+        roster: None,
         espn: Some(espn("tennis", "wta", false)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
@@ -386,7 +546,7 @@ pub const LEAGUES: &[League] = &[
         key: "olympics",
         name: key("Olympics"),
         aliases: &["olympic games", "olympics"],
-        team_aliases: None,
+        roster: None,
         espn: None,
         hub: HubScope::Disabled,
         typical_minutes: 120,
@@ -528,25 +688,147 @@ mod tests {
     }
 
     #[test]
-    fn only_leagues_with_team_directories_support_exact_team_identity() {
-        let exact: Vec<_> = LEAGUES
-            .iter()
-            .filter(|entry| entry.supports_exact_team_identity())
-            .map(|entry| entry.key)
-            .collect();
-        assert_eq!(exact, ["nba", "nfl", "mlb", "nhl"]);
-        for key in exact {
-            let directory = league(key).and_then(|entry| entry.team_aliases);
-            let teams = directory
-                .expect("team directory")
-                .lines()
-                .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
-                .count();
-            assert!(teams >= 30, "{key} lists every team, got {teams}");
+    fn declared_rosters_validate_their_rows_keys_and_aliases() {
+        use std::collections::BTreeSet;
+
+        for league in LEAGUES {
+            let Some(roster) = league.roster else {
+                continue;
+            };
+            assert_eq!(league.shape, EventShape::TeamMatch);
+            assert_eq!(
+                roster.rows().count(),
+                roster.entries().count(),
+                "{}",
+                league.key
+            );
+            assert_eq!(
+                roster.active_entries().count(),
+                roster.expected_teams,
+                "{}",
+                league.key
+            );
+            let mut keys = BTreeSet::new();
+            for entry in roster.entries() {
+                assert!(
+                    roster.season.is_some()
+                        || (entry.first_season.is_none() && entry.last_season.is_none()),
+                    "{}: bounded membership needs a roster season",
+                    league.key,
+                );
+                assert!(
+                    keys.insert(entry.key),
+                    "{}: duplicate key {}",
+                    league.key,
+                    entry.key
+                );
+                assert!(
+                    entry
+                        .key
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+                );
+                assert_eq!(
+                    roster
+                        .namespace
+                        .id(league.key, &roster.namespace.key(league.key, entry.key)),
+                    Some(entry.key)
+                );
+                let exact: Vec<_> = entry
+                    .aliases
+                    .split('|')
+                    .filter(|alias| !alias.is_empty())
+                    .collect();
+                assert_eq!(
+                    exact.iter().copied().collect::<BTreeSet<_>>().len(),
+                    exact.len(),
+                    "{}",
+                    entry.key
+                );
+            }
         }
-        let premier = league("premier-league").expect("premier league");
-        assert!(!premier.supports_exact_team_identity());
-        assert_eq!(premier.shape, EventShape::TeamMatch);
+    }
+
+    #[test]
+    fn nba_roster_exposes_conference_and_division_for_every_key() {
+        let roster = league("nba").unwrap().roster.unwrap();
+        for (group, subgroup, keys) in [
+            ("Eastern", "Atlantic", "bos bkn nyk phi tor"),
+            ("Eastern", "Central", "chi cle det ind mil"),
+            ("Eastern", "Southeast", "atl cha mia orl was"),
+            ("Western", "Northwest", "den min okc por uta"),
+            ("Western", "Pacific", "gsw lac lal phx sac"),
+            ("Western", "Southwest", "dal hou mem nop sas"),
+        ] {
+            for key in keys.split_whitespace() {
+                let entry = roster.entries().find(|entry| entry.key == key).unwrap();
+                assert_eq!(
+                    (entry.group, entry.subgroup),
+                    (Some(group), Some(subgroup)),
+                    "{key}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn season_membership_preserves_historical_keys() {
+        let roster = TeamRoster {
+            tsv: "111\tGenerated Kites\tGK\t\t\t\t2024\t2025\n\
+                  222\tGenerated Owls\tGO\t\tGroup A\t\t2026\t\n\
+                  333\tGenerated Robins\tGR\t",
+            namespace: TeamKeyNamespace::LocalSlug,
+            season: Some(2026),
+            expected_teams: 2,
+        };
+        assert_eq!(
+            roster
+                .active_entries()
+                .map(|row| row.key)
+                .collect::<Vec<_>>(),
+            ["222", "333"]
+        );
+        let historical = roster.entries().find(|row| row.key == "111").unwrap();
+        assert_eq!(
+            roster.entry_for_key("generated", &TeamKey("generated:111".into())),
+            Some(historical),
+        );
+        assert!(historical.in_season(2024) && historical.in_season(2025));
+        assert!(!historical.in_season(2023) && !historical.in_season(2026));
+        assert!(TeamEntry::parse("444\tGenerated Swifts\tGS\t\t\tSubgroup").is_none());
+        assert!(TeamEntry::parse("444\tGenerated Swifts\tGS\t\t\t\t2026\t2025").is_none());
+    }
+
+    #[test]
+    fn saved_team_keys_share_league_scope_and_require_a_full_provider_namespace() {
+        let key = TeamKey::fixture("generated", "football", "generated-league", "abc");
+        assert_eq!(key.league(), Some("generated-league"));
+        assert_eq!(
+            key.fixture_id("generated", "football", "generated-league"),
+            Some("abc")
+        );
+        assert_eq!(
+            key.fixture_id("other", "football", "generated-league"),
+            None
+        );
+        assert_eq!(
+            key.fixture_id("generated", "soccer", "generated-league"),
+            None
+        );
+        assert_eq!(key.fixture_id("generated", "football", "other"), None);
+        for separator in [':', '/'] {
+            assert_eq!(
+                TeamKey(format!("generated-league{separator}abc")).league(),
+                Some("generated-league")
+            );
+        }
+        for malformed in [
+            "fixture:generated:football:generated-league",
+            "fixture::football:generated-league:abc",
+            "",
+        ] {
+            assert_eq!(TeamKey(malformed.into()).league(), None, "{malformed}");
+        }
     }
 
     #[test]

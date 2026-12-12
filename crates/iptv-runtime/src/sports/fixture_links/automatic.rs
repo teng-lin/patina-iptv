@@ -48,19 +48,7 @@ pub(in crate::sports) fn canonical_teams(record: &fixtures::FixtureRecord) -> Op
     let [first, second] = record.event.participants.as_slice() else {
         return None;
     };
-    let canonical = |team: &iptv_core::sports::Team| {
-        let league = &record.event.league.0;
-        if team
-            .key
-            .0
-            .split_once(':')
-            .is_some_and(|(prefix, key)| prefix == league && !key.is_empty())
-        {
-            Some(team.key.clone())
-        } else {
-            directory::team_from_name(league, &team.name).map(|known| known.key)
-        }
-    };
+    let canonical = |team| directory::roster_team_key(&record.event.league, team);
     let teams = [canonical(first)?, canonical(second)?];
     (teams[0] != teams[1]).then_some(teams)
 }
