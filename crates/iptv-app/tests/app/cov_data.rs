@@ -263,6 +263,69 @@ pub(super) fn refreshed(app: &mut Headless, name: &str) {
 }
 
 #[test]
+fn xtream_m3u_link_prefills_and_imports_its_xmltv_guide() {
+    let Some(home) = isolated!() else { return };
+    let server = crate::support::Server::start(&[
+        (
+            "/panel/get.php",
+            playlist("http://stream.example.test", None, &[("s1", "Panel One")]),
+        ),
+        (
+            "/panel/xmltv.php",
+            crate::support::guide(unix_now(), &[("s1", "Panel One", "Panel Now")]),
+        ),
+    ]);
+    let playlist_url =
+        server.url("/panel/get.php?username=synthetic&password=sample%26key&type=m3u_plus");
+    let guide_url = server.url("/panel/xmltv.php?username=synthetic&password=sample%26key");
+
+    let mut app = start();
+    step(app.press("id:wizard-welcome-add"));
+    step(app.press("id:wizard-field-PlaylistUrl"));
+    enter_text(&mut app, &playlist_url);
+    let masked = server.url("/panel/xmltv.php?username=•••&password=•••");
+    step(app.wait_for(&format!("id:wizard-field-EpgUrl >> text:{masked}")));
+
+    step(app.press("id:wizard-submit"));
+    step(app.wait_for_import("text:Playlist added"));
+    let db = store(&home.data_dir());
+    let sources = db.sources().unwrap();
+    assert_eq!(sources.len(), 1);
+    let guides = db.guide_sources(sources[0].id).unwrap();
+    assert_eq!(guides.len(), 1);
+    assert_eq!(guides[0].url.expose(), guide_url);
+
+    step(app.press("text:Watch"));
+    step(app.wait_for_within("text:Panel Now", IMPORT));
+}
+
+#[test]
+fn missing_suggested_guide_keeps_the_playlist_and_its_header_guide() {
+    let Some(_home) = isolated!() else { return };
+    let server = crate::support::Server::start(&[(
+        "/header.xml",
+        crate::support::guide(unix_now(), &[("s1", "Panel One", "Header Programme")]),
+    )]);
+    let header_url = server.url("/header.xml");
+    let body = playlist("http://stream.example.test", None, &[("s1", "Panel One")]);
+    server.set(
+        "/get.php",
+        body.replacen("#EXTM3U", &format!("#EXTM3U url-tvg=\"{header_url}\""), 1),
+    );
+
+    let mut app = start();
+    step(app.press("id:wizard-welcome-add"));
+    step(app.press("id:wizard-field-PlaylistUrl"));
+    let playlist_url = server.url("/get.php?username=synthetic&password=sample&type=m3u");
+    enter_text(&mut app, &playlist_url);
+    step(app.wait_for("id:wizard-field-EpgUrl >> text:/xmltv\\.php/"));
+    step(app.press("id:wizard-submit"));
+    step(app.wait_for_import("text:Playlist added"));
+    step(app.press("text:Watch"));
+    step(app.wait_for_within("text:Header Programme", IMPORT));
+}
+
+#[test]
 fn stored_playlists_switch_refresh_and_go() {
     let Some(home) = isolated!() else { return };
     // Log lines run as in the app (into the test's captured output).

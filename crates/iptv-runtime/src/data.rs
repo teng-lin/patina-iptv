@@ -47,7 +47,7 @@ const MIN_WAIT: Duration = Duration::from_secs(60);
 /// Let multiple edits to the guide's feeds settle before checking them.
 const GUIDE_EDIT_SETTLE: Duration = Duration::from_secs(2);
 
-pub use crate::imports::{Job, Purpose, Update};
+pub use crate::imports::{ImportGuide, Job, Purpose, Update};
 
 #[cfg(test)]
 use crate::Runtime;

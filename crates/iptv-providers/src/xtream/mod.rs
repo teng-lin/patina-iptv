@@ -36,7 +36,7 @@ pub use parse::{
 use crate::error::ProviderError;
 use crate::http::HttpRequest;
 use crate::model::XtreamCredentials;
-use crate::secret::Secret;
+use crate::secret::{Secret, SecretUrl};
 use crate::time::{catchup_duration_minutes, format_catchup_start};
 use crate::urlenc;
 
@@ -99,6 +99,47 @@ pub fn credentials_from_url(input: &str) -> Option<(String, Secret)> {
     }
     let (user, pass) = (user?, pass?);
     (!user.is_empty() && !pass.is_empty()).then(|| (user, Secret::new(pass)))
+}
+
+/// The XMLTV endpoint for an Xtream M3U export, retaining its encoded credentials.
+pub fn xmltv_url_from_m3u(input: &str) -> Option<SecretUrl> {
+    let mut url = url::Url::parse(input.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url
+            .path_segments()?
+            .next_back()?
+            .eq_ignore_ascii_case("get.php")
+    {
+        return None;
+    }
+
+    let mut username = None;
+    let mut password = None;
+    for pair in url.query()?.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let Ok(key) = percent_encoding::percent_decode_str(key).decode_utf8() else {
+            continue;
+        };
+        match key.as_ref() {
+            "username" if username.is_none() && !value.is_empty() => username = Some(value),
+            "password" if password.is_none() && !value.is_empty() => password = Some(value),
+            "username" | "password" => return None,
+            "type" => {
+                let value = percent_encoding::percent_decode_str(value)
+                    .decode_utf8()
+                    .ok()?;
+                if !matches!(value.as_ref(), "m3u" | "m3u_plus") {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    let query = format!("username={}&password={}", username?, password?);
+    url.path_segments_mut().ok()?.pop().push("xmltv.php");
+    url.set_query(Some(&query));
+    url.set_fragment(None);
+    Some(SecretUrl::new(String::from(url)))
 }
 
 /// The live stream container a user prefers.
