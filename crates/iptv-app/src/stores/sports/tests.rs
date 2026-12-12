@@ -275,10 +275,12 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
                     .contains(&watch_possible)
             );
             assert!(store.details_actions(&next.key, None).contains(&remind));
-            store.querying();
-            assert_eq!(store.load_state(), (true, false));
+            store.querying(super::FixtureRequests::default(), true);
+            assert!(store.load_state().reading_guide);
+            assert!(!store.load_state().guide_failed);
             store.publish(None);
-            assert_eq!(store.load_state(), (false, true));
+            assert!(!store.load_state().reading_guide);
+            assert!(store.load_state().guide_failed);
             assert_eq!(store.event(&live.key), Some(live.clone()));
             assert_eq!(store.event(&next.key), Some(next.clone()));
             assert!(store.schedule_only(&live.key));
@@ -306,7 +308,8 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
             store.details_action(watch_possible.clone());
 
             store.publish(Some(snapshot));
-            assert_eq!(store.load_state(), (false, false));
+            assert!(!store.load_state().reading_guide);
+            assert!(!store.load_state().guide_failed);
             assert!(store.details_actions(&live.key, None).contains(&watch));
             assert!(
                 store
@@ -1206,7 +1209,7 @@ fn score_like_channel_names_stay_hidden_with_the_score() {
             options: vec![feed.clone()],
             ..Snapshot::default()
         }));
-        let first = || store.first_channel(&live.key).map(|(channel, _)| channel);
+        let first = || store.hub_header().channel.map(|(channel, _)| channel);
         assert_eq!(first().as_deref(), Some("Channel 7"));
         let rows = store.panel_rows(&game(&live)).expect("rows");
         assert!(
@@ -1793,5 +1796,93 @@ fn game_favorites_use_the_origin_then_the_followed_or_first_participant() {
                 .count(),
             1
         );
+    });
+}
+
+#[test]
+fn hub_focuses_the_saved_club_while_its_schedule_is_loading() {
+    with_store(Hooks::default(), |store| {
+        let league = LeagueKey("premier-league".into());
+        let club = Team {
+            key: crate::test_support::sports_premier_league_fixture::premier_league_team_key("THU")
+                .unwrap(),
+            name: "Thornwick United".into(),
+            initials: "THU".into(),
+        };
+        store.configure_fixtures(true, true);
+        store.publish(Some(Snapshot {
+            fixture_leagues: [league.clone()].into(),
+            directory: [(league, vec![club.clone()])].into(),
+            follows: SportsFollows {
+                teams: [club.key.clone()].into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }));
+        store.querying(
+            super::FixtureRequests {
+                pending: [LeagueKey("premier-league".into())].into(),
+                ..Default::default()
+            },
+            true,
+        );
+        assert_eq!(store.focus().row, Some(super::RowKey::Team(club.key)));
+    });
+}
+
+#[test]
+fn hub_keeps_the_saved_club_row_when_fixture_evidence_is_replaced() {
+    with_store(Hooks::default(), |store| {
+        let league = LeagueKey("premier-league".into());
+        let club =
+            crate::test_support::sports_premier_league_fixture::premier_league_team_key("THU")
+                .unwrap();
+        let mut live = event("generated-club-live", -300, EventStatus::Live);
+        live.league = league.clone();
+        live.participants[0] = Team {
+            key: club.clone(),
+            name: "Thornwick United".into(),
+            initials: "THU".into(),
+        };
+        let row = super::RowKey::Team(club.clone());
+        let mut snapshot = Snapshot {
+            events: vec![live.clone()],
+            fixture_leagues: [league.clone()].into(),
+            directory: [(league, live.participants.clone())].into(),
+            follows: SportsFollows {
+                teams: [club].into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        store.configure_fixtures(true, true);
+        store.publish(Some(snapshot.clone()));
+        assert_eq!(store.focus().row.as_ref(), Some(&row));
+
+        snapshot.events.clear();
+        store.querying(
+            super::FixtureRequests {
+                pending: [LeagueKey("premier-league".into())].into(),
+                ..Default::default()
+            },
+            true,
+        );
+        store.publish(Some(snapshot.clone()));
+        assert_eq!(store.focus().row.as_ref(), Some(&row));
+
+        live.key = EventKey("replacement-club-live".into());
+        snapshot.events.push(live.clone());
+        store.publish(Some(snapshot.clone()));
+        assert_eq!(store.focus().row.as_ref(), Some(&row));
+        assert_eq!(store.focus().event.as_ref(), Some(&live.key));
+
+        live.status = EventStatus::Scheduled;
+        live.interval = Some(interval(8_000, 11_600));
+        snapshot.events = vec![live.clone()];
+        store.publish(Some(snapshot));
+        store.querying(super::FixtureRequests::default(), false);
+        assert_eq!(store.focus().group, GroupKey::Following);
+        assert_eq!(store.focus().row.as_ref(), Some(&row));
+        assert_eq!(store.focus().event, Some(live.key));
     });
 }

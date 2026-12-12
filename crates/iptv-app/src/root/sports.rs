@@ -17,7 +17,7 @@ use iptv_import::CancelToken;
 use iptv_presentation::search::SportsHit;
 use iptv_presentation::sports::{GroupKey, Panel, Scores};
 use iptv_runtime::inspection::InspectionControl;
-use iptv_runtime::sports::fixtures::{FixtureConsent, FixtureScope};
+use iptv_runtime::sports::fixtures::{FixtureConsent, FixtureError, FixtureScope};
 use iptv_runtime::sports::{SportsOption, SportsSnapshot};
 use iptv_settings::{Value, keys::SPORTS_ESPN_FIXTURES};
 use nsh_core::prelude::*;
@@ -28,8 +28,8 @@ use crate::root::sports_tune::{
     select_multiview,
 };
 use crate::stores::sports::{
-    Choice, Hooks, OpenEventFrom, PlaybackIntent, REMINDER_LEAD_MINUTES, ReminderEdit,
-    SearchOrigin, Snapshot, SportsStore,
+    Choice, FixtureRequests, Hooks, OpenEventFrom, PlaybackIntent, REMINDER_LEAD_MINUTES,
+    ReminderEdit, SearchOrigin, Snapshot, SportsStore,
 };
 use crate::stores::window::WindowSet;
 
@@ -348,6 +348,16 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let reminder_runtime = Rc::clone(&runtime);
     let delivery_runtime = Rc::clone(&runtime);
     let hooks = Hooks {
+        fixture_directory: iptv_core::sports::leagues::LEAGUES
+            .iter()
+            .filter(|league| iptv_runtime::sports::league_enabled(league.key))
+            .map(|league| {
+                let key = iptv_core::sports::LeagueKey(league.key.to_owned());
+                let teams = iptv_runtime::sports::listed_teams(&key, league.schedule.empty_rows);
+                (key, teams)
+            })
+            .filter(|(_, teams)| !teams.is_empty())
+            .collect(),
         agenda: crate::kit::layout::sports_agenda,
         espn_fixtures,
         team_image: artwork.clone().map(|artwork| {
@@ -392,6 +402,10 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             }
         }),
         playing: Rc::new(move |option| {
+            // The admission facts are read synchronously. Watch the player's
+            // publication too so the hub hint changes when the preview plays.
+            let player = crate::root::player::try_player(ui)?;
+            player.main().health.with(|_| ());
             find_choice(index, option)
                 .and_then(|choice| playing_action(ui, &choice))
                 .map(|action| match action {
@@ -769,6 +783,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         }
         _ => None,
     });
+    let follows = computed(move || store.snapshot().follows.clone());
     let search_open = computed(move || crate::root::search::is_open(ui));
     if let Some(artwork) = artwork {
         effect(move || {
@@ -790,6 +805,23 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             && crate::shell::keymap::strip_offered()
             && foreground.get()
             && offered(ui)
+    });
+    // Saved clubs can warm the fixture cache before the hub or guide opens.
+    effect({
+        let runtime = Rc::clone(&runtime);
+        move || {
+            if store.fixtures().enabled {
+                let runtime = Rc::clone(&runtime);
+                let revision = store.follow_revision();
+                crate::wiring::tasks::spawn_in_app(async move {
+                    if let Ok(follows) = runtime.list_sports_follows().await
+                        && ui.is_live()
+                    {
+                        store.restore_follows(revision, follows);
+                    }
+                });
+            }
+        }
     });
     effect({
         let runtime = Rc::clone(&runtime);
@@ -821,37 +853,22 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             }
         }
     });
-    let fixture_browse = RefCell::new(None);
+    let fixture_scope = RefCell::new((false, Vec::new()));
+    let startup_fixtures_done = stored(false);
     effect(move || {
-        let browse = (
-            fixture_visible.get(),
-            fixture_group.get(),
-            video_leagues.get(),
-        );
-        if fixture_browse.replace(Some(browse.clone())).as_ref() != Some(&browse) {
-            // New fixture scopes must not queue behind the old requests.
-            // Retire them before preserving any still-fresh observations for
-            // this cycle. Completed observations remain in the owner cache.
-            runtime.set_sports_fixtures_visible(false);
-            if browse.0 {
-                runtime.set_sports_fixtures_visible(true);
-            }
-        }
-        let (fixture_visible, group, video_leagues) = browse;
         let is_active = active.get();
         let needs_snapshot = live_banner.get() || is_active;
+        let fixture_enabled = store.fixtures().enabled;
         if let Some(token) = cancel.borrow_mut().take() {
             token.cancel();
         }
-        if !needs_snapshot {
-            return;
+        if needs_snapshot {
+            let _ = (
+                query_bucket.get(),
+                crate::root::shared::data_version(ui),
+                store.refresh_id(),
+            );
         }
-        let _ = (
-            query_bucket.get(),
-            crate::root::shared::data_version(ui),
-            store.refresh_id(),
-            store.fixtures().enabled,
-        );
         let now = if store.exploring() {
             crate::kit::clock::wall_unix()
         } else {
@@ -863,35 +880,63 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         else {
             return;
         };
-        let token = CancelToken::new();
-        *cancel.borrow_mut() = Some(token.clone());
-        let follow_revision = store.follow_revision();
-        untracked(|| {
-            store.set_time(now, today, window);
-            store.querying();
-        });
-        let runtime = Rc::clone(&runtime);
-        let fetch_fixtures = fixture_visible && store.fixtures().enabled;
-        let score_league = fetch_fixtures.then(|| score_league.get()).flatten();
-        let follows = untracked(|| store.snapshot().follows.clone());
-        let windows = if fetch_fixtures {
-            let scope = match &group {
-                Some(GroupKey::League(league)) => FixtureScope::League(league),
-                _ => FixtureScope::Overview {
-                    score_league: score_league.as_ref(),
-                    follows: &follows,
-                },
-            };
-            runtime.sports_fixture_windows_for(
-                window,
-                FixtureScope::WithVideo {
-                    browse: &scope,
-                    leagues: &video_leagues,
-                },
-            )
+        let browse_fixtures = fixture_visible.get();
+        let warm_startup = !browse_fixtures && !startup_fixtures_done.with(|done| *done);
+        let windows = if fixture_enabled && foreground.get() && (browse_fixtures || warm_startup) {
+            let saved = follows.get();
+            if browse_fixtures {
+                let group = fixture_group.get();
+                let score = score_league.get();
+                let scope = match &group {
+                    Some(GroupKey::League(league)) => FixtureScope::League(league),
+                    _ => FixtureScope::Overview {
+                        score_league: score.as_ref(),
+                        follows: &saved,
+                    },
+                };
+                runtime.sports_fixture_windows_for(
+                    window,
+                    FixtureScope::WithVideo {
+                        browse: &scope,
+                        leagues: &video_leagues.get(),
+                    },
+                )
+            } else {
+                runtime.sports_fixture_windows_for(window, FixtureScope::Startup(&saved))
+            }
         } else {
             Vec::new()
         };
+        let scope_changed = {
+            let (was_browsing, previous_windows) = &*fixture_scope.borrow();
+            *was_browsing != browse_fixtures || *previous_windows != windows
+        };
+        if scope_changed {
+            // New fixture scopes must not queue behind the old requests,
+            // including when opening a hub while its startup request is pending.
+            runtime.set_sports_fixtures_visible(false);
+            runtime.set_sports_fixtures_visible(!windows.is_empty());
+            fixture_scope.replace((browse_fixtures, windows.clone()));
+        }
+        if !needs_snapshot && windows.is_empty() {
+            untracked(|| store.querying(FixtureRequests::default(), false));
+            return;
+        }
+        let token = CancelToken::new();
+        *cancel.borrow_mut() = Some(token.clone());
+        let follow_revision = store.follow_revision();
+        let mut requests = FixtureRequests {
+            pending: windows
+                .iter()
+                .map(|window| window.league().clone())
+                .collect(),
+            ..Default::default()
+        };
+        untracked(|| {
+            store.set_time(now, today, window);
+            store.querying(requests.clone(), true);
+        });
+        let runtime = Rc::clone(&runtime);
         // Returning to Sports may have ended the previous handoff while its
         // observations were still fresh. Restore grace for this cycle before
         // a tune can race the guide read.
@@ -902,7 +947,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 ..InspectionControl::default()
             };
             let publish = |result: iptv_runtime::inspection::InspectionResult<SportsSnapshot>,
-                           pending_fixtures: bool| {
+                           requests: &FixtureRequests| {
                 if token.is_canceled() || !ui.is_live() {
                     return;
                 }
@@ -933,10 +978,13 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                                 store.publish(None);
                             }
                         }
-                        if pending_fixtures && store.exploring() {
-                            store.querying();
+                        store.querying(
+                            requests.clone(),
+                            !requests.pending.is_empty() && store.exploring(),
+                        );
+                        if is_active {
+                            refresh_search();
                         }
-                        refresh_search();
                     })
                 });
             };
@@ -947,27 +995,40 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             if token.is_canceled() || !ui.is_live() {
                 return;
             }
-            let mut remaining = windows.len();
             publish(
                 runtime.query_sports(window, now, control()).await,
-                remaining > 0,
+                &requests,
             );
             if token.is_canceled() || !ui.is_live() {
                 return;
             }
             let mut refreshes = stream::iter(windows)
-                .map(|fixture_window| runtime.refresh_sports_fixtures(fixture_window, now))
+                .map(|fixture_window| {
+                    let league = fixture_window.league().clone();
+                    let refresh = runtime.refresh_sports_fixtures(fixture_window, now);
+                    async move { (league, refresh.await) }
+                })
                 .buffer_unordered(2)
                 .take_until(token.canceled());
-            while refreshes.next().await.is_some() {
-                remaining -= 1;
+            while let Some((league, result)) = refreshes.next().await {
                 if token.is_canceled() || !ui.is_live() {
                     break;
                 }
+                requests.pending.remove(&league);
+                if result.is_err_and(|error| error != FixtureError::Canceled) {
+                    requests.failed.insert(league);
+                }
                 publish(
                     runtime.query_sports(window, now, control()).await,
-                    remaining > 0,
+                    &requests,
                 );
+                if warm_startup
+                    && requests.pending.is_empty()
+                    && !token.is_canceled()
+                    && ui.is_live()
+                {
+                    startup_fixtures_done.replace(true);
+                }
             }
         });
     });
@@ -1035,16 +1096,7 @@ fn publish_snapshot(
             })
             .collect(),
         follows: snapshot.follows.clone(),
-        directory: iptv_core::sports::leagues::LEAGUES
-            .iter()
-            .filter(|league| iptv_runtime::sports::league_enabled(league.key))
-            .map(|league| {
-                let key = iptv_core::sports::LeagueKey(league.key.to_owned());
-                let teams = iptv_runtime::sports::listed_teams(&key, league.schedule.empty_rows);
-                (key, teams)
-            })
-            .filter(|(_, teams)| !teams.is_empty())
-            .collect(),
+        directory: store.snapshot().directory.clone(),
     }));
     index.set(Some(Rc::new(snapshot)));
 }

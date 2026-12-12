@@ -351,7 +351,7 @@ fn a_followed_live_game_opens_full_screen_before_tomorrows_game() {
     step(app.back());
     step(app.back());
     wait_text(app, "sports-focused-event", CURRENT_GAME);
-    step(app.wait_for("id:sports-preview >> text:Current preview"));
+    step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
     step(app.set_viewport(Size::new(px(580.0), px(2200.0))));
     step(app.press("id:sports-agenda-groups >> role:tab[Favorites]"));
     step(app.wait_for(&format!("{AGENDA} >> role:button[{CURRENT_GAME}]")));

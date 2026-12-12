@@ -16,6 +16,7 @@ use iptv_nav::Action;
 use iptv_presentation::{
     browse::RailItem,
     guide::Move,
+    menu::{MenuItem, Row, SportsItem},
     sports::{self, Absence, AbsenceReason, Focus, GroupKey, Panel, RowKey, Scores},
 };
 use iptv_runtime::sports::SportsFollows;
@@ -103,6 +104,33 @@ impl Snapshot {
     fn absence_evidence(&self) -> impl Iterator<Item = &Event> {
         self.guide_events().chain(&self.suppressed_fixtures)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HubHint {
+    WatchOrReplay,
+    Preview,
+    FullScreen,
+    Channels,
+    Reminder,
+    Replay,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct HubHeader {
+    pub event: Option<Event>,
+    pub club: Option<Team>,
+    pub absence_line: Option<String>,
+    pub load: HubLoad,
+    pub channel: Option<(String, WatchStatus)>,
+    pub hint: Option<HubHint>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HubLoad {
+    pub reading_guide: bool,
+    pub guide_failed: bool,
+    pub fixtures_failed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,6 +262,7 @@ pub(crate) struct Hooks {
     /// Closes a Sports panel the context menu shows.
     pub close_panel: Rc<dyn Fn()>,
     pub agenda: fn() -> bool,
+    pub fixture_directory: BTreeMap<LeagueKey, Vec<Team>>,
     pub organization: Option<BrowsePreferences>,
     pub save_organization: Rc<dyn Fn(BrowsePreferences) -> BoxFuture<bool>>,
     pub follow: Rc<dyn Fn(SportsFollow, FollowState) -> BoxFuture<Option<SportsFollows>>>,
@@ -276,11 +305,18 @@ impl Default for Hooks {
             open_panel: Rc::new(|_| {}),
             close_panel: Rc::new(|| {}),
             agenda: || false,
+            fixture_directory: BTreeMap::new(),
             organization: Some(BrowsePreferences::default()),
             save_organization: Rc::new(|_| Box::pin(async { true })),
             follow: Rc::new(|_, _| Box::pin(async { None })),
         }
     }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct FixtureRequests {
+    pub pending: BTreeSet<LeagueKey>,
+    pub failed: BTreeSet<LeagueKey>,
 }
 
 #[derive(Clone, Copy)]
@@ -311,15 +347,20 @@ pub(crate) struct SportsStore {
     reset_pan: Signal<(u64, Option<i64>)>,
     fixture_only: Signal<bool>,
     fixture_supported: Signal<bool>,
+    fixture_requests: Signal<FixtureRequests>,
     fixture_enabled: Signal<bool>,
     search_origin: Signal<Option<SearchOrigin>>,
 }
 
 impl SportsStore {
-    pub(crate) fn new(hooks: Hooks, now: i64, today: Interval, window: Interval) -> Self {
+    pub(crate) fn new(mut hooks: Hooks, now: i64, today: Interval, window: Interval) -> Self {
         let organization_loaded = stored(hooks.organization.is_some());
         let organization = signal(hooks.organization.clone().map(Rc::new));
         let agenda = computed(hooks.agenda);
+        let snapshot = Snapshot {
+            directory: std::mem::take(&mut hooks.fixture_directory),
+            ..Snapshot::default()
+        };
         let store = Self {
             hooks: stored(hooks),
             open: signal(false),
@@ -333,7 +374,7 @@ impl SportsStore {
             scores: signal(Scores::Hidden),
             revealed: signal(BTreeSet::new()),
             failed_game: signal(None),
-            snapshot: signal(Rc::new(Snapshot::default())),
+            snapshot: signal(Rc::new(snapshot)),
             loading: signal(false),
             failed: signal(false),
             refresh: signal(0),
@@ -345,6 +386,7 @@ impl SportsStore {
             reset_pan: signal((0, None)),
             fixture_only: signal(false),
             fixture_supported: signal(false),
+            fixture_requests: signal(FixtureRequests::default()),
             fixture_enabled: signal(false),
             search_origin: signal(None),
         };
@@ -362,8 +404,8 @@ impl SportsStore {
         if !self.open.get_untracked() {
             batch(|| {
                 self.entry_focus_pending.replace(focus_followed);
-                self.reconcile();
                 self.panel.set(Pane::Grid);
+                self.reconcile();
                 self.open.set(true);
             });
         }
@@ -407,8 +449,13 @@ impl SportsStore {
         }
     }
 
+    fn cancel_playback(self) {
+        let cancel = self.hooks.with(|hooks| Rc::clone(&hooks.cancel_play));
+        cancel();
+    }
+
     fn leave(self) {
-        self.hooks.with(|hooks| (hooks.cancel_play)());
+        self.cancel_playback();
         let close_panel = self.hooks.with(|hooks| Rc::clone(&hooks.close_panel));
         close_panel();
         self.open.set(false);
@@ -471,12 +518,14 @@ impl SportsStore {
                 }
             }
             if !enabled {
+                self.fixture_requests.set(FixtureRequests::default());
                 // Never expose revoked fixture render data while the local query reloads.
-                let follows = self
-                    .snapshot
-                    .with_untracked(|snapshot| snapshot.follows.clone());
+                let (follows, directory) = self.snapshot.with_untracked(|snapshot| {
+                    (snapshot.follows.clone(), snapshot.directory.clone())
+                });
                 self.snapshot.set(Rc::new(Snapshot {
                     follows,
+                    directory,
                     ..Snapshot::default()
                 }));
             }
@@ -510,7 +559,7 @@ impl SportsStore {
             SportsControl::Search,
             SportsControl::Scores,
         ];
-        if focus.event.is_none() {
+        if focus.event.is_none() || self.saved_matchday_row(&focus) {
             controls.insert(0, SportsControl::Refresh);
         }
         let exploring = self.exploring();
@@ -524,7 +573,8 @@ impl SportsStore {
             .min_by_key(|event| event.interval.map(Interval::start))
         {
             if focus.group == GroupKey::Following {
-                controls.insert(0, SportsControl::Next(event.key));
+                let first = usize::from(self.fixture_failure());
+                controls.insert(first, SportsControl::Next(event.key));
             } else {
                 controls.push(SportsControl::Next(event.key));
             }
@@ -635,7 +685,8 @@ impl SportsStore {
     }
 
     fn refresh_guide(self) {
-        self.hooks.with(|hooks| (hooks.refresh_guide)());
+        let refresh = self.hooks.with(|hooks| Rc::clone(&hooks.refresh_guide));
+        refresh();
         self.reload();
     }
 
@@ -643,9 +694,15 @@ impl SportsStore {
         self.refresh.update(|id| *id = id.wrapping_add(1));
     }
 
-    pub(crate) fn querying(self) {
-        self.loading.set(true);
-        self.failed.set(false);
+    pub(crate) fn querying(self, requests: FixtureRequests, reading_guide: bool) {
+        if reading_guide {
+            self.loading.set(true);
+            self.failed.set(false);
+        }
+        if self.fixture_requests.get_untracked() != requests {
+            self.fixture_requests.set(requests);
+            self.reconcile();
+        }
     }
 
     pub(crate) fn publish(self, snapshot: Option<Snapshot>) {
@@ -683,8 +740,29 @@ impl SportsStore {
         self.snapshot.get()
     }
 
-    pub(crate) fn load_state(self) -> (bool, bool) {
-        (self.loading.get(), self.failed.get())
+    fn load_state(self) -> HubLoad {
+        HubLoad {
+            reading_guide: self.loading.get(),
+            guide_failed: self.failed.get()
+                || (self.focus().row.is_none() && self.failed_game.get().is_some()),
+            fixtures_failed: self.fixture_failure(),
+        }
+    }
+
+    /// A failed active matchday request needs a retry if it left no usable row.
+    fn fixture_failure(self) -> bool {
+        let group = self.focus().group;
+        self.focus().row.is_none()
+            && self.fixture_requests.with(|requests| {
+                requests.failed.iter().any(|league| {
+                    Schedule::for_league(&league.0).followed_matchday
+                        && match &group {
+                            GroupKey::League(selected) => selected == league,
+                            GroupKey::Today | GroupKey::Following => true,
+                            GroupKey::Edition(_) => false,
+                        }
+                })
+            })
     }
 
     fn league_keys(self) -> Vec<LeagueKey> {
@@ -898,9 +976,36 @@ impl SportsStore {
         let events = self.group_events(&group);
         let absences = self.absences(&group);
         let mut focus = Focus::new(group, now);
-        if !focus.select_followed(&self.rows(&events, &absences), &snapshot.follows.teams, now) {
-            return false;
+        let rows = self.rows(&events, &absences);
+        if !focus.select_followed(&rows, &snapshot.follows.teams, now) {
+            let Some((row, event)) = rows.iter().find_map(|row| {
+                let RowKey::Team(team) = &row.key else {
+                    return None;
+                };
+                if !snapshot.follows.teams.contains(team)
+                    || !team
+                        .league()
+                        .is_some_and(|league| Schedule::for_league(league).followed_matchday)
+                {
+                    return None;
+                }
+                Some((
+                    row,
+                    row.events
+                        .iter()
+                        .copied()
+                        .find(|event| event.status == EventStatus::Final)?,
+                ))
+            }) else {
+                return false;
+            };
+            focus.select(row, event);
         }
+        let loading = focus.event.is_none()
+            && absences.iter().any(|row| {
+                focus.row.as_ref() == Some(&RowKey::Team(row.team.key.clone()))
+                    && self.fixture_row_loading(row)
+            });
         let today = self.today.get_untracked();
         if focus.event.is_none()
             || events.iter().any(|event| {
@@ -913,9 +1018,12 @@ impl SportsStore {
             focus.group = GroupKey::Today;
         }
         batch(|| {
-            self.entry_focus_pending.replace(false);
+            self.entry_focus_pending.replace(loading);
             self.request_pan(Some(focus.anchor));
             self.focus.set(focus);
+            if matches!(self.pane(), Pane::Controls(SportsControl::Refresh)) {
+                self.panel.set(Pane::Grid);
+            }
         });
         true
     }
@@ -928,20 +1036,56 @@ impl SportsStore {
         if !self.groups().contains(&focus.group) {
             focus = Focus::new(GroupKey::Today, self.now.get_untracked());
         }
-        let events = self.group_events(&focus.group);
+        let mut events = self.group_events(&focus.group);
+        let mut absences = self.absences(&focus.group);
+        let has_focused_row = |events: &[Event], absences: &[Absence]| {
+            self.rows(events, absences)
+                .iter()
+                .any(|row| Some(&row.key) == focus.row.as_ref())
+        };
+        if focus.group == GroupKey::Today
+            && self.saved_matchday_row(&focus)
+            && !has_focused_row(&events, &absences)
+        {
+            let following = GroupKey::Following;
+            let games = self.group_events(&following);
+            let idle = self.absences(&following);
+            if has_focused_row(&games, &idle) {
+                focus.group = following;
+                events = games;
+                absences = idle;
+            }
+        }
         let reveal = focus.event.is_none() && matches!(focus.group, GroupKey::League(_));
         if reveal {
             focus.anchor = group_anchor(&focus.group, &events, self.now.get_untracked());
         }
         let snapshot = self.snapshot();
-        let absences = self.absences(&focus.group);
         focus.reconcile_with_links(&self.rows(&events, &absences), &snapshot.links);
         batch(|| {
             if reveal && focus.event.is_some() {
                 self.request_pan(None);
             }
+            let recovered = focus.row.is_some();
             self.focus.set(focus);
+            match self.pane() {
+                Pane::Grid
+                    if self.fixture_failure() || (!recovered && self.load_state().guide_failed) =>
+                {
+                    self.panel.set(Pane::Controls(SportsControl::Refresh));
+                }
+                _ => {}
+            }
+            if recovered && matches!(self.pane(), Pane::Controls(SportsControl::Refresh)) {
+                self.panel.set(Pane::Grid);
+            }
         });
+    }
+
+    fn saved_matchday_row(self, focus: &Focus) -> bool {
+        matches!(focus.row.as_ref(), Some(RowKey::Team(team))
+            if team.league().is_some_and(|league| Schedule::for_league(league).followed_matchday)
+                && self.snapshot.with(|snapshot| snapshot.follows.teams.contains(team)))
     }
 
     fn move_game(self, direction: Move) {
@@ -982,6 +1126,11 @@ impl SportsStore {
                 let open = self.hooks.with(|hooks| Rc::clone(&hooks.open_destination));
                 open(RailItem::Settings);
             }
+            SportsControl::Refresh if self.fixture_failure() => {
+                self.entry_focus_pending.replace(true);
+                self.panel.set(Pane::Grid);
+                self.reload();
+            }
             SportsControl::Refresh if self.exploring() => self.reload(),
             SportsControl::Refresh => self.refresh_guide(),
             SportsControl::Next(key) => self.jump_to_next(&key),
@@ -1009,8 +1158,97 @@ impl SportsStore {
         }
     }
 
+    /// Header facts for the focused game or saved club.
+    pub(crate) fn hub_header(self) -> HubHeader {
+        let event = self.focus().event.and_then(|key| self.event(&key));
+        let club = self.focused_absence();
+        let absence = club
+            .as_ref()
+            .filter(|absence| !self.fixture_row_loading(absence));
+        let channel = event
+            .as_ref()
+            .and_then(|event| self.first_channel(&event.key));
+        let hint = if let Some(event) = event.as_ref() {
+            Some(self.hub_hint(event))
+        } else if absence.is_some_and(|absence| {
+            self.panel_rows(&Panel::Absence(absence.clone()))
+                .is_some_and(|panel| {
+                    panel.rows.iter().any(|(row, _)| {
+                        matches!(
+                            row,
+                            Row::Action {
+                                item: MenuItem::Sports(
+                                    SportsItem::Remind
+                                        | SportsItem::CancelReminder
+                                        | SportsItem::EnableReminderNotifications
+                                ),
+                                enabled: true,
+                            }
+                        )
+                    })
+                })
+        }) {
+            Some(HubHint::Reminder)
+        } else {
+            None
+        };
+        HubHeader {
+            event,
+            absence_line: absence.map(|absence| self.absence_text(absence)),
+            club: club.map(|absence| absence.team),
+            load: self.load_state(),
+            channel,
+            hint,
+        }
+    }
+
+    fn hub_hint(self, event: &Event) -> HubHint {
+        let snapshot = self.snapshot();
+        let choices = || {
+            snapshot
+                .options
+                .iter()
+                .filter(|choice| choice.option.event == event.key)
+        };
+        let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
+        if choices().any(|choice| playing(&choice.option).is_some()) {
+            return HubHint::FullScreen;
+        }
+        let mut live = choices().filter(|choice| {
+            choice.in_schedule && choice.option.confirms_live(&event.key, self.now())
+        });
+        if let Some(first) = live.next() {
+            return if self.scores() == Scores::Hidden
+                && (first.start_over || live.any(|choice| choice.start_over))
+            {
+                HubHint::WatchOrReplay
+            } else {
+                HubHint::Preview
+            };
+        }
+        match self.details_actions(&event.key, None).first() {
+            Some(DetailsAction::Reminder(_)) => HubHint::Reminder,
+            Some(DetailsAction::FromKickoff(_)) => HubHint::Replay,
+            _ => HubHint::Channels,
+        }
+    }
+
+    fn focused_absence(self) -> Option<Absence> {
+        let focus = self.focus();
+        let RowKey::Team(team) = focus.row.filter(|_| focus.event.is_none())? else {
+            return None;
+        };
+        self.absences(&focus.group)
+            .into_iter()
+            .find(|row| row.team.key == team)
+    }
+
     pub(crate) fn activate_focused(self) {
         let Some(event) = self.focus.get_untracked().event else {
+            if self.fixture_failure() {
+                self.control(SportsControl::Refresh);
+                return;
+            }
             self.open_absence();
             return;
         };
@@ -1020,15 +1258,12 @@ impl SportsStore {
             .options
             .iter()
             .find(|candidate| candidate.in_schedule && candidate.option.confirms_live(&event, now));
+        let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
         if let Some((choice, action)) = snapshot
             .options
             .iter()
             .filter(|choice| choice.option.event == event)
-            .find_map(|choice| {
-                self.hooks
-                    .with(|hooks| (hooks.playing)(&choice.option))
-                    .map(|action| (choice, action))
-            })
+            .find_map(|choice| playing(&choice.option).map(|action| (choice, action)))
         {
             self.play(choice.option.clone(), action, false);
         } else if let Some(choice) = live {
@@ -1058,7 +1293,7 @@ impl SportsStore {
         if !self.open.get_untracked() {
             return;
         }
-        self.hooks.with(|hooks| (hooks.cancel_play)());
+        self.cancel_playback();
         self.failed_game.set(failed.then(|| event.clone()));
         if matches!(self.panel.get_untracked(), Pane::StartOver(..)) {
             self.panel.set(Pane::Grid);
@@ -1079,9 +1314,9 @@ impl SportsStore {
         if let Some(absence) = self
             .absences(&focus.group)
             .into_iter()
-            .find(|absence| absence.team.key == team)
+            .find(|absence| absence.team.key == team && !self.fixture_row_loading(absence))
         {
-            self.hooks.with(|hooks| (hooks.cancel_play)());
+            self.cancel_playback();
             let open = self.hooks.with(|hooks| Rc::clone(&hooks.open_panel));
             open(Panel::Absence(absence));
         }
@@ -1106,7 +1341,64 @@ impl SportsStore {
             .directory
             .keys()
             .flat_map(|league| self.league_absences(group, league, Schedule::for_league(&league.0)))
+            .chain(self.loading_clubs(group))
             .collect()
+    }
+
+    fn fixture_row_loading(self, absence: &Absence) -> bool {
+        Schedule::for_league(&absence.league.0).followed_matchday
+            && self
+                .fixture_requests
+                .with(|requests| requests.pending.contains(&absence.league))
+            && !self.snapshot.with(|snapshot| {
+                covers(
+                    snapshot.complete_fixture_windows.get(&absence.league),
+                    absence.interval,
+                )
+            })
+    }
+
+    fn loading_clubs(self, group: &GroupKey) -> Vec<Absence> {
+        let snapshot = self.snapshot();
+        let preferences = self.organization.get();
+        self.fixture_requests.with(|requests| {
+            requests
+                .pending
+                .iter()
+                .flat_map(|league| {
+                    let schedule = Schedule::for_league(&league.0);
+                    let interval = self.absence_window(group, league, schedule);
+                    if !schedule.followed_matchday
+                        || matches!(group, GroupKey::League(selected) if selected != league)
+                        || matches!(group, GroupKey::Edition(_))
+                        || preferences
+                            .as_ref()
+                            .is_some_and(|prefs| prefs.hidden_leagues.contains(league))
+                        || covers(snapshot.complete_fixture_windows.get(league), interval)
+                    {
+                        return Vec::new();
+                    }
+                    let Some(roster) = snapshot.directory.get(league) else {
+                        return Vec::new();
+                    };
+                    roster
+                        .iter()
+                        .filter(|team| {
+                            snapshot.follows.teams.contains(&team.key)
+                                && preferences
+                                    .as_ref()
+                                    .is_none_or(|prefs| !prefs.hidden_teams.contains_key(&team.key))
+                        })
+                        .map(|team| Absence {
+                            team: team.clone(),
+                            league: league.clone(),
+                            interval,
+                            reason: AbsenceReason::NoGame,
+                        })
+                        .collect()
+                })
+                .collect()
+        })
     }
 
     fn league_absences(
@@ -1394,7 +1686,7 @@ impl SportsStore {
                 }
             }
             DetailsAction::Switch(option) => {
-                self.hooks.with(|hooks| (hooks.cancel_play)());
+                self.cancel_playback();
                 let switch = self.hooks.with(|hooks| Rc::clone(&hooks.switch));
                 switch(option);
             }
@@ -1449,7 +1741,7 @@ impl SportsStore {
 
     fn choose_live(self, choice: &Choice, details: bool) {
         if choice.start_over && self.scores() == Scores::Hidden {
-            self.hooks.with(|hooks| (hooks.cancel_play)());
+            self.cancel_playback();
             self.panel
                 .set(Pane::StartOver(choice.option.clone(), 0, details));
         } else {
@@ -1469,7 +1761,7 @@ impl SportsStore {
     }
 
     pub(crate) fn back(self) {
-        self.hooks.with(|hooks| (hooks.cancel_play)());
+        self.cancel_playback();
         let search_origin = self.search_origin.get_untracked();
         match self.pane() {
             Pane::Grid if search_origin == Some(SearchOrigin::Library) => self.close(),

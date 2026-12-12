@@ -86,6 +86,8 @@ impl FixtureWindow {
 
 /// Discovery scope for the currently visible Sports group.
 pub enum FixtureScope<'a> {
+    /// Warm opted-in, on-demand schedules for saved clubs at startup.
+    Startup(&'a SportsFollows),
     /// Browse a single selected league.
     League(&'a LeagueKey),
     /// Browse Today or Favorites, with an optional focused score request.
@@ -114,7 +116,16 @@ enum FixturePriority {
 impl FixtureScope<'_> {
     fn priority(&self, key: &LeagueKey) -> Option<FixturePriority> {
         use FixturePriority::*;
+        let team_follows = |follows: &SportsFollows| {
+            follows
+                .teams
+                .iter()
+                .any(|team| team.league() == Some(key.0.as_str()))
+        };
         match self {
+            Self::Startup(follows) => (team_follows(follows)
+                && league(&key.0).is_some_and(|entry| entry.hub == HubScope::OnDemand))
+            .then_some(Followed),
             Self::League(selected) => (*selected == key).then_some(Requested),
             Self::WithVideo { browse, leagues } => {
                 if leagues.contains(key) {
@@ -129,12 +140,7 @@ impl FixtureScope<'_> {
             } => {
                 if *score_league == Some(key) {
                     Some(Requested)
-                } else if follows.leagues.contains(key)
-                    || follows
-                        .teams
-                        .iter()
-                        .any(|team| team.league() == Some(key.0.as_str()))
-                {
+                } else if follows.leagues.contains(key) || team_follows(follows) {
                     Some(Followed)
                 } else {
                     league(&key.0)

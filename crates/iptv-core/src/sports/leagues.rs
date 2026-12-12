@@ -220,6 +220,8 @@ pub struct Schedule {
     pub look_ahead_days_from_today: u16,
     /// Teams eligible for a certified empty row.
     pub empty_rows: EmptyRows,
+    /// Retain saved club rows while loading and rank the slate by match state.
+    pub followed_matchday: bool,
 }
 
 impl Schedule {
@@ -228,6 +230,7 @@ impl Schedule {
         displayed_days_after_today: 6,
         look_ahead_days_from_today: 13,
         empty_rows: EmptyRows::ScheduledTeams,
+        followed_matchday: false,
     };
 
     /// The league's browsing policy, with shared horizons for unknown leagues.
@@ -503,7 +506,8 @@ pub const LEAGUES: &[League] = &[
         espn: Some(espn("soccer", "eng.1", true)),
         hub: HubScope::OnDemand,
         schedule: Schedule {
-            empty_rows: EmptyRows::AllTeams,
+            empty_rows: EmptyRows::FollowedTeams,
+            followed_matchday: true,
             ..Schedule::DEFAULT
         },
         typical_minutes: 120,

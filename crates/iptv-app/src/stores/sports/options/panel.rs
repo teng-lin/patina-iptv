@@ -735,6 +735,9 @@ impl SportsStore {
 
     /// The covered empty-window label and the next game, when known.
     pub(crate) fn absence_text(self, absence: &Absence) -> String {
+        if self.fixture_row_loading(absence) {
+            return tr("Loading sports fixtures…").to_owned();
+        }
         let label = absence_label(absence);
         self.next_game(absence).map_or_else(
             || label.to_owned(),

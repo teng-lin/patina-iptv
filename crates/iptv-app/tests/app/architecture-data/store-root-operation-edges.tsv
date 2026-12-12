@@ -988,6 +988,7 @@ root/sports.rs	root::player::can_return
 root/sports.rs	root::player::playback
 root/sports.rs	root::player::playing
 root/sports.rs	root::player::surface
+root/sports.rs	root::player::try_player
 root/sports.rs	root::recordings::record_sports
 root/sports.rs	root::recordings::sports_recordable
 root/sports.rs	root::search::close
@@ -1023,6 +1024,7 @@ root/sports.rs	root::sports_watch::watch
 root/sports.rs	root::sports_watch::watch_guide_listing
 root/sports.rs	root::sports_watch::watch_possible
 root/sports.rs	stores::sports::Choice
+root/sports.rs	stores::sports::FixtureRequests
 root/sports.rs	stores::sports::Hooks
 root/sports.rs	stores::sports::OpenEventFrom
 root/sports.rs	stores::sports::PlaybackIntent
@@ -1124,6 +1126,7 @@ screens/settings_view/view.rs	stores::settings_screen::SettingsRowView
 screens/settings_view/view.rs	stores::settings_screen::SettingsStore
 screens/sports_view.rs	stores::sports::FixtureCoverage
 screens/sports_view.rs	stores::sports::GuideCoverage
+screens/sports_view.rs	stores::sports::HubHint
 screens/sports_view.rs	stores::sports::Pane
 screens/sports_view.rs	stores::sports::PlaybackIntent
 screens/sports_view.rs	stores::sports::SportsControl

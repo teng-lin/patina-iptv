@@ -1729,3 +1729,41 @@ fn fixture_only_reminder_requires_coverage_at_the_kickoff() {
         assert_eq!(snapshot.reminder_event_keys().contains(&key), authorized);
     }
 }
+
+#[test]
+fn startup_fixture_scope_only_warms_opted_in_on_demand_clubs() {
+    let (_directory, owner, _executor) = runtime();
+    let league = |key: &str| LeagueKey(key.into());
+    let competition = league("premier-league");
+    let interval = window().interval();
+    let provider = SyntheticProvider::new(Vec::new(), FixtureCoverage::Complete).with_leagues([
+        competition.clone(),
+        league("nba"),
+        league("ncaaf"),
+        league("nfl"),
+    ]);
+    allow(&owner, provider);
+
+    let mut follows = crate::sports::SportsFollows {
+        leagues: [competition.clone(), league("ncaaf")].into(),
+        teams: [TeamKey("nba/northport".into())].into(),
+    };
+    assert!(
+        owner
+            .sports_fixture_windows_for(interval, FixtureScope::Startup(&follows))
+            .is_empty()
+    );
+    follows
+        .teams
+        .insert(TeamKey("premier-league/991001".into()));
+    assert_eq!(
+        owner.sports_fixture_windows_for(interval, FixtureScope::Startup(&follows)),
+        [FixtureWindow::new(competition, interval).unwrap()],
+    );
+    owner.set_sports_fixture_consent(FixtureConsent::Disabled);
+    assert!(
+        owner
+            .sports_fixture_windows_for(interval, FixtureScope::Startup(&follows))
+            .is_empty()
+    );
+}
