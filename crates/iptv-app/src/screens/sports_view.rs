@@ -17,8 +17,8 @@ use crate::kit::layout::{COLUMN_GAP, GuideHeader, PREVIEW_MARGIN};
 use crate::kit::list_rows::{self, Mark};
 use crate::kit::scale::Scale;
 use crate::kit::sports_words::{
-    StartWording, empty_fixture_window, event_time_for_league, fixture_noun, kickoff_time,
-    league_name, loading_fixtures, watch_label,
+    StartWording, empty_fixture_window, event_time_for_league, fixture_noun, fixtures_failed,
+    kickoff_time, league_name, loading_fixtures, watch_label,
 };
 use crate::kit::ui_kit::{self, TOUCH, round_back};
 use crate::stores::sports::{
@@ -667,13 +667,6 @@ fn empty(store: SportsStore, size: Scale) -> View {
             };
             text.to_owned()
         }))
-}
-
-fn fixtures_failed(noun: GameNoun) -> &'static str {
-    tr(match noun {
-        GameNoun::Game => "Sports fixtures are unavailable",
-        GameNoun::Match => "Matches couldn't be loaded. Your channels still work.",
-    })
 }
 
 fn dialog(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {

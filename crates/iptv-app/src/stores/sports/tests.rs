@@ -2473,3 +2473,52 @@ fn a_viewer_confirmed_live_only_feed_does_not_hide_an_archive() {
         },
     );
 }
+
+#[test]
+fn a_failed_saved_club_stays_focused_with_retry_in_mixed_today() {
+    with_store(Hooks::default(), |store| {
+        let league = LeagueKey("premier-league".into());
+        let club = matchday_club(&league);
+        let mut live = event("generated-nfl-live", -300, EventStatus::Live);
+        live.league = LeagueKey("nfl".into());
+        store.configure_fixtures(true, true);
+        store.querying(
+            super::FixtureRequests {
+                pending: [league.clone()].into(),
+                ..Default::default()
+            },
+            true,
+        );
+        store.publish(Some(Snapshot {
+            events: vec![live.clone()],
+            fixture_leagues: [league.clone()].into(),
+            directory: [(league.clone(), vec![club.clone()])].into(),
+            follows: SportsFollows {
+                teams: [club.key.clone()].into(),
+                ..SportsFollows::default()
+            },
+            ..Snapshot::default()
+        }));
+        let row = RowKey::Team(club.key);
+        assert_eq!(store.focus().row.as_ref(), Some(&row));
+        store.querying(
+            super::FixtureRequests {
+                failed: [league].into(),
+                ..Default::default()
+            },
+            false,
+        );
+        assert!(store.group_events(&GroupKey::Today).contains(&live));
+        assert_eq!(store.focus().row.as_ref(), Some(&row));
+        let header = store.hub_header();
+        assert!(header.load.fixtures_failed);
+        assert_eq!(
+            header.absence_line.as_deref(),
+            Some("Matches couldn't be loaded. Your channels still work.")
+        );
+        assert!(store.controls().contains(&SportsControl::Refresh));
+        let before = store.refresh_id();
+        store.key(Action::Select);
+        assert_ne!(store.refresh_id(), before);
+    });
+}

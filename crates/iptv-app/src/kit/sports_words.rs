@@ -634,6 +634,13 @@ pub(crate) fn game_details(league: Option<&LeagueKey>) -> &'static str {
     })
 }
 
+pub(crate) fn fixtures_failed(noun: GameNoun) -> &'static str {
+    tr(match noun {
+        GameNoun::Game => "Sports fixtures are unavailable",
+        GameNoun::Match => "Matches couldn't be loaded. Your channels still work.",
+    })
+}
+
 pub(crate) fn loading_fixtures(noun: GameNoun) -> &'static str {
     tr(match noun {
         GameNoun::Game => "Loading sports fixtures…",

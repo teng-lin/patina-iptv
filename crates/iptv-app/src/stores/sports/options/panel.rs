@@ -820,7 +820,7 @@ impl SportsStore {
     }
 
     fn absence_rows(self, absence: &Absence) -> Option<PanelRows> {
-        if !self.absence_is_current(absence) {
+        if !self.absence_is_current(absence) || self.fixture_row_failed(absence) {
             return None;
         }
         let team = &absence.team.key;
@@ -880,7 +880,7 @@ impl SportsStore {
     }
 
     fn absence_choose(self, absence: &Absence, item: SportsItem) -> PanelOutcome {
-        if !self.absence_is_current(absence) {
+        if !self.absence_is_current(absence) || self.fixture_row_failed(absence) {
             return PanelOutcome::Close;
         }
         let team = &absence.team.key;
@@ -1063,6 +1063,12 @@ impl SportsStore {
     /// The covered-window status and the next fixture, when known.
     fn absence_words(self, absence: &Absence, next: Option<&Event>) -> (String, Option<String>) {
         let noun = GameNoun::for_league(&absence.league.0);
+        if self.fixture_row_failed(absence) {
+            return (
+                crate::kit::sports_words::fixtures_failed(noun).to_owned(),
+                None,
+            );
+        }
         if self.fixture_row_loading(absence) {
             return (loading_fixtures(noun).to_owned(), None);
         }

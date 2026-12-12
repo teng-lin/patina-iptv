@@ -955,17 +955,19 @@ impl SportsStore {
     /// A failed active matchday request needs a retry if it left no usable row.
     fn fixture_failure(self) -> bool {
         let group = self.focus().group;
-        self.focus().row.is_none()
-            && self.fixture_requests.with(|requests| {
-                requests.failed.iter().any(|league| {
-                    Schedule::for_league(&league.0).followed_matchday
-                        && match &group {
-                            GroupKey::League(selected) => selected == league,
-                            GroupKey::Today | GroupKey::Following => true,
-                            GroupKey::Edition(_) => false,
-                        }
+        self.focused_absence()
+            .is_some_and(|absence| self.fixture_row_failed(&absence))
+            || self.focus().row.is_none()
+                && self.fixture_requests.with(|requests| {
+                    requests.failed.iter().any(|league| {
+                        Schedule::for_league(&league.0).followed_matchday
+                            && match &group {
+                                GroupKey::League(selected) => selected == league,
+                                GroupKey::Today | GroupKey::Following => true,
+                                GroupKey::Edition(_) => false,
+                            }
+                    })
                 })
-            })
     }
 
     fn league_keys(self) -> Vec<LeagueKey> {
@@ -1429,7 +1431,7 @@ impl SportsStore {
                     self.panel.set(Pane::Grid)
                 }
                 Pane::Grid
-                    if self.fixture_failure() || (!recovered && self.load_state().guide_failed) =>
+                    if !recovered && (self.fixture_failure() || self.load_state().guide_failed) =>
                 {
                     self.panel.set(Pane::Controls(SportsControl::Refresh));
                 }
@@ -1558,6 +1560,8 @@ impl SportsStore {
             Some(self.hub_hint(event))
         } else if self.pane() == Pane::ClubGuide {
             Some(HubHint::WatchCup)
+        } else if absence.is_some_and(|absence| self.fixture_row_failed(absence)) {
+            None
         } else if absence.is_some_and(|absence| {
             self.panel_rows(&Panel::Absence(absence.clone()))
                 .is_some_and(|panel| {
@@ -1735,9 +1739,9 @@ impl SportsStore {
     }
 
     fn open_absence(self) {
-        if let Some(absence) = untracked(|| self.focused_absence())
-            .filter(|absence| !self.fixture_row_loading(absence))
-        {
+        if let Some(absence) = untracked(|| self.focused_absence()).filter(|absence| {
+            !self.fixture_row_loading(absence) && !self.fixture_row_failed(absence)
+        }) {
             self.cancel_playback();
             let open = self.hooks.with(|hooks| Rc::clone(&hooks.open_panel));
             open(Panel::Absence(absence));
@@ -1755,7 +1759,7 @@ impl SportsStore {
         {
             self.entry_focus_pending.replace(false);
             self.focus.update(|focus| focus.select_row(&row));
-            self.open_absence();
+            self.activate_focused();
             true
         } else {
             false
@@ -1776,6 +1780,19 @@ impl SportsStore {
             && self
                 .fixture_requests
                 .with(|requests| requests.pending.contains(&absence.league))
+            && !self.snapshot.with(|snapshot| {
+                covers(
+                    snapshot.complete_fixture_windows.get(&absence.league),
+                    absence.interval,
+                )
+            })
+    }
+
+    fn fixture_row_failed(self, absence: &Absence) -> bool {
+        Schedule::for_league(&absence.league.0).followed_matchday
+            && self
+                .fixture_requests
+                .with(|requests| requests.failed.contains(&absence.league))
             && !self.snapshot.with(|snapshot| {
                 covers(
                     snapshot.complete_fixture_windows.get(&absence.league),
@@ -1815,11 +1832,7 @@ impl SportsStore {
                 || (!self.fixture_enabled()
                     && !positive
                     && !keep_loading
-                    && snapshot.cup_airings.is_empty())
-                || (self
-                    .fixture_requests
-                    .with(|requests| requests.failed.contains(league))
-                    && !positive)))
+                    && snapshot.cup_airings.is_empty())))
             || preferences
                 .as_ref()
                 .is_some_and(|preferences| preferences.hidden_leagues.contains(league))
