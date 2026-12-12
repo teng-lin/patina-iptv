@@ -764,12 +764,8 @@ fn entering_full_screen_hides_following_results_after_show_scores() {
     let start = iptv_epg::format_xmltv_time(now + 3_600);
     let stop = iptv_epg::format_xmltv_time(now + 7_200);
     let forms = [
-        (
-            "b",
-            CURRENT_GAME,
-            "Thornwick United 2 Calderby Rovers 1 (FT)",
-        ),
-        ("c", OTHER_GAME, "Thornwick United wins on penalties"),
+        ("b", CURRENT_GAME, "Northport 2 Lake City 1 (FT)"),
+        ("c", OTHER_GAME, "Red Valley wins on penalties"),
     ];
     let mut guide = two_live_games(now, true);
     for (channel, _, result) in forms {

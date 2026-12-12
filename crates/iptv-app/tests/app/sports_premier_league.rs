@@ -231,6 +231,26 @@ fn premier_league_next_masks_scores_in_highlights() {
     );
 }
 
+#[test]
+fn premier_league_next_keeps_ordinary_programmes_about_drawing() {
+    fn here() {}
+    assert_next_title(
+        std::any::type_name_of_val(&here),
+        "How to Draw Animals",
+        true,
+    );
+}
+
+#[test]
+fn premier_league_next_keeps_the_team_preview() {
+    fn here() {}
+    assert_next_title(
+        std::any::type_name_of_val(&here),
+        "Thornwick United Preview",
+        true,
+    );
+}
+
 fn assert_next_title(test: &str, title: &str, visible: bool) {
     let scenario = PremierLeagueScenario::Matchday;
     let Some(home) = isolated(test, scenario) else {
