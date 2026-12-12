@@ -16,11 +16,14 @@ use crate::{
 };
 
 macro_rules! sports_home {
-    () => {{
+    ($($fixtures:literal)?) => {{
         fn here() {}
         crate::isolated::run_with_env(
             std::any::type_name_of_val(&here),
-            &[("PATINA_SPORTS_HUB", "1")],
+            &[
+                ("PATINA_SPORTS_HUB", "1"),
+                $(("PATINA_TEST_SPORTS_FIXTURES", $fixtures),)?
+            ],
         )
     }};
 }
@@ -279,6 +282,224 @@ fn check_matchup_bounds(app: &Headless, id: &str, title: &str) {
             && (node.parent == picture.id || node.parent == card.id)
     }) {
         assert!(!text.content.intersects(&sibling.bounds));
+    }
+}
+
+#[test]
+fn strip_keeps_channel_suffixes_and_names_the_focused_feed_on_tv() {
+    let Some(home) = sports_home!("1") else {
+        return;
+    };
+    check_strip_channels(home, nsh_core::platform::Idiom::Tv);
+}
+
+#[test]
+fn strip_keeps_channel_suffixes_and_names_the_focused_feed_on_tablet() {
+    let Some(home) = sports_home!("1") else {
+        return;
+    };
+    check_strip_channels(home, nsh_core::platform::Idiom::Pad);
+}
+
+fn check_strip_channels(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
+    use std::fmt::Write as _;
+
+    use iptv_providers::{SecretUrl, model::ContentKind};
+    use iptv_settings::{Settings, Value};
+    use iptv_store_sqlite::GuideSource;
+    use nsh_core::{
+        ApproxTextEngine, EllipsizeMode, Size, TextEngine, platform::Idiom, prelude::px,
+    };
+
+    const LONG_CHANNEL: &str = "Pinnacle Network International Football Main Event HD Multi-Audio";
+    const COUNT: &str =
+        "Live games, then recently watched · 1 more live game isn't on your channels";
+    const SHORT_COUNT: &str = "1 more not on your channels";
+
+    let server = streams();
+    let now = crate::support::now();
+    let guide = home.path().join("strip.xml");
+    // The fixture for Northport – Lake City is live with no channel.
+    let guide_xml = two_live_games(now, true).replace(
+        "<title>Northport vs Lake City</title><category>NBA</category>",
+        "<title>Bayview vs Milltown</title><category>NBA</category>",
+    );
+    std::fs::write(&guide, guide_xml).unwrap();
+    let names = (1..=6)
+        .map(|n| format!("Matchday Extra {n} HD"))
+        .collect::<Vec<_>>();
+    let url = server.url("/a.m3u8");
+    let mut playlist = format!("#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",Local A\n{url}\n");
+    let lineup = [('b', names[0].as_str()), ('c', LONG_CHANNEL)]
+        .into_iter()
+        .chain(('d'..='h').zip(names[1..].iter().map(String::as_str)));
+    for (id, name) in lineup {
+        writeln!(
+            playlist,
+            "#EXTINF:-1 tvg-id=\"{id}\",{name}\n{url}?feed={id}"
+        )
+        .unwrap();
+    }
+    let mut settings = Settings::new();
+    for key in ["general.resume_last_channel", "guide.autoplay"] {
+        settings.set(key, Value::Bool(false)).unwrap();
+    }
+    settings
+        .set("guide.espn_fixtures", Value::Bool(true))
+        .unwrap();
+    let mut fixture = crate::personalization::launch_playlist(
+        home,
+        settings,
+        true,
+        &playlist,
+        |path, source| {
+            let mut store = crate::isolated::open_database(path).unwrap();
+            store
+                .set_guide_sources(
+                    source,
+                    &[GuideSource {
+                        feed: iptv_epg::FeedId(408),
+                        provider_index: None,
+                        url: SecretUrl::new(guide.to_string_lossy()),
+                        name: Some("Generated strip guide".into()),
+                        enabled: true,
+                        shift_minutes: 0,
+                    }],
+                )
+                .unwrap();
+            let lineup = iptv_providers::m3u::parse_m3u(&playlist);
+            for channel in &lineup.channels.items[3..] {
+                store
+                    .record_watch(source, &channel.id, ContentKind::Live, now, None)
+                    .unwrap();
+            }
+        },
+        |config| {
+            config.environment.idiom = idiom;
+            config.environment.os = nsh_core::platform::Os::Android;
+            config.viewport = if idiom == Idiom::Pad {
+                Size::new(px(740.0), px(900.0))
+            } else {
+                Size::new(px(960.0), px(540.0))
+            };
+        },
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    step(app.wait_for_within("id:guide-row >> text:/Bayview vs Milltown/", WAIT));
+    open_rail_item(app, "Sports hub");
+    step(app.wait_for("id:sports-screen >> text:Northport – Lake City"));
+    if idiom == Idiom::Pad {
+        step(app.press("role:button[More options for Bayview – Milltown]"));
+    } else {
+        step(app.long_press("id:sports-timeline >> role:cell[/^Bayview – Milltown/] >> nth=0"));
+    }
+    let opens = iptv_app::player_opens(0);
+    step(app.press(&format!("id:menu-panel >> role:menuitem[/^{} /]", names[0])));
+    wait_open(app, opens);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    if idiom == Idiom::Pad {
+        step(app.press("label:Video"));
+    }
+    open_live_games(app);
+    wait_text(app, "recent-strip-game-matchup", OTHER_GAME);
+    step(
+        app.wait_until("the unwatchable games count", WAIT, |screen| {
+            has_text(screen, "recent-strip-games-summary", COUNT)
+                || has_text(screen, "recent-strip-games-summary", SHORT_COUNT)
+        }),
+    );
+
+    let font = ApproxTextEngine;
+    for scale in [1.3, 1.0] {
+        step(app.set_environment("strip font scale", |env| env.font_scale = scale));
+        let nodes = app.screen().layout_nodes();
+        for (index, name) in names.iter().enumerate() {
+            let card_id = if index == 0 {
+                "recent-strip-game"
+            } else {
+                "recent-strip-channel"
+            };
+            let label = nodes
+                .iter()
+                .find_map(|node| {
+                    let text = node.text.as_ref()?;
+                    (text.text.text == name.as_str()
+                        && nodes.iter().any(|parent| {
+                            parent.id == node.parent && parent.test_id.as_deref() == Some(card_id)
+                        }))
+                    .then_some(text)
+                })
+                .unwrap_or_else(|| panic!("missing {card_id} label {name} at {scale}"));
+            let natural = font.measure(&font.prepare(&label.text), None);
+            assert!(
+                natural.width > label.content.size.width,
+                "{name} should need an ellipsis"
+            );
+            assert_eq!(label.text.max_lines, 1);
+            assert_eq!(
+                label.text.ellipsize,
+                EllipsizeMode::Middle,
+                "{name} must retain its suffix"
+            );
+            // The six names share their prefix. Each one has space for its
+            // distinct ending in the retained half of a middle ellipsis.
+            let suffix = format!("{} HD", index + 1);
+            assert!(name.ends_with(&suffix));
+            let glyph = natural.width.0 / name.chars().count() as f32;
+            assert!(glyph * (2 * suffix.len() + 1) as f32 <= label.content.size.width.0);
+        }
+        let strip = nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("recent-strip"))
+            .unwrap();
+        let count = nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("recent-strip-games-summary"))
+            .and_then(|node| node.text.as_ref())
+            .expect("the unwatchable games count");
+        assert!(matches!(count.text.text.as_ref(), COUNT | SHORT_COUNT));
+        let count_size = font.measure(&font.prepare(&count.text), None);
+        assert!(
+            count_size.width <= count.content.size.width + px(1.0),
+            "{idiom:?} at {scale} cuts the count: {count_size:?} in {:?}",
+            count.content
+        );
+        assert!(count_size.height <= count.content.size.height + px(1.0));
+        assert!(count.content.is_contained_within(&strip.bounds));
+
+        let focused = nodes
+            .iter()
+            .find_map(|node| {
+                let text = node.text.as_ref()?;
+                (node.test_id.as_deref() == Some("recent-strip-focused-channel")
+                    && text.text.text == LONG_CHANNEL)
+                    .then_some(text)
+            })
+            .expect("focused game's full channel name in the strip heading");
+        let focused_size = font.measure(&font.prepare(&focused.text), None);
+        assert!(focused.content.size.width.0 > 0.0);
+        assert!(focused_size.width > focused.content.size.width);
+        assert_eq!(focused.text.ellipsize, EllipsizeMode::Middle);
+        assert_eq!(focused.text.max_lines, 1);
+        assert!(focused_size.height <= focused.content.size.height + px(1.0));
+        assert!(focused.content.is_contained_within(&strip.bounds));
+        assert!(!focused.content.intersects(&count.content));
+    }
+
+    if idiom == Idiom::Pad {
+        // At this width the full count fits by itself, but the gap leaves
+        // too little room to draw the focused channel's ellipsis.
+        wait_text(app, "recent-strip-games-summary", COUNT);
+        step(app.set_viewport(Size::new(px(612.0), px(900.0))));
+        assert_eq!(texts(app, "recent-strip-games-summary"), [SHORT_COUNT]);
+        let nodes = app.screen().layout_nodes();
+        let channel = nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("recent-strip-focused-channel"))
+            .and_then(|node| node.text.as_ref())
+            .expect("the focused feed in the narrow header");
+        assert!(channel.content.size.width > px(40.0));
     }
 }
 
