@@ -1,6 +1,6 @@
 # Sports matching corpus
 
-Run the three runtime corpus scores and the XMLTV category check from the repo root.
+Run the runtime corpus scores, the XMLTV category check and the projection/recheck/backtest timing test from the repo root.
 
 ```sh
 cargo test --locked -p iptv-runtime --lib matching_corpus_tests:: -- --nocapture
@@ -47,8 +47,32 @@ does not establish that the source carried zero games. A `partial` Watch
 input means the all-source Sports projection could omit options, for example
 when a playlist exhausts its global read budget. Explanations and unresolved
 listings are relative to the observed schedule sample. An in-window game can
-be explained by a matching listing that starts up to 15 minutes before the
-window. Unresolved listings are counted by their in-window starts.
+be explained by a matching listing that starts up to 29 minutes and 59 seconds
+before the window when it starts on the half-hour boundary for that kickoff.
+Unresolved listings are counted by their in-window starts.
+
+## Matchup profiles
+
+The league catalog selects the built-in guide grammar and kickoff timing.
+Every shipped league uses the compatibility grammar and the same timing policy.
+A listing can start within 15 minutes of kickoff in either direction. A listing
+that starts on the preceding half-hour boundary can also be up to 29 minutes
+and 59 seconds early. The projection, recheck and backtest test covers both
+rules against the same generated fixtures. Backtest uses the profile's bounds
+to check whether the schedule and listing windows cover each case.
+
+The compatibility grammar retains away-first local participant order, the
+existing league prefixes, name decorations, and replay, studio and time-shift
+exclusions. An `at` separator can express venue order. Neutral delimiters such
+as `vs` and `v` leave the venue unspecified. A synthetic opt-in profile narrows
+a reversed matchup only when an explicit competition, corroborating ordered
+subtitle and known fixture roles agree. Conflicting venue order under that
+profile can rule out the sole candidate. The shipped grammar leaves this
+narrowing disabled, including for the recorded reversed-fixture cases. A
+fixture source needs verified venue semantics before using the opt-in,
+including a way to identify neutral sites with designated home and away teams.
+Premier League declares a home-first display preference for a future display
+consumer and still uses the shared guide grammar.
 
 To run the report against generated inputs:
 

@@ -1,14 +1,12 @@
 //! Versioned local guide aliases. Fixture-provider IDs require a separate mapping.
 use iptv_core::sports::{
     AiringKind, Interval, LeagueKey, Team, TeamKey,
-    leagues::{LEAGUES, League, league},
+    leagues::{LEAGUES, League, league, matchup_for},
+    profile::{COMPATIBILITY_GRAMMAR, GuideGrammar},
 };
 use iptv_epg::Broadcast;
 
 pub(super) const OTHER: &str = "other-sports";
-pub(super) const MATCH_SEPARATORS: &[&str] = &[" at ", " versus ", " vs ", " v ", " c "];
-const COLLEGE_BASKETBALL_ALIASES: &[&str] = &["ncaab", "ncaa basketball", "college basketball"];
-
 /// Stable grid extents keep changes to a broadcast's actual finish out of cell geometry.
 pub(super) fn nominal_interval(league_key: &LeagueKey, kickoff: i64) -> Option<Interval> {
     let minutes = league(&league_key.0).map_or(120, |league| league.typical_minutes);
@@ -182,11 +180,12 @@ fn without_slot_number(body: &str) -> &str {
 
 /// Exact team names printed on a named event slot, including leagues without local aliases.
 pub(super) fn slot_team_names(label: &str) -> Option<[String; 2]> {
-    let title = fold_matchup(label);
+    let (title, grammar) = scoped_title(label, "");
     let body = title_league(&title).map_or(title.as_str(), |(_, body)| without_slot_number(body));
-    let (left, right) = MATCH_SEPARATORS
+    let (left, right) = grammar
+        .separators
         .iter()
-        .find_map(|separator| body.split_once(separator))?;
+        .find_map(|separator| body.split_once(separator.text))?;
     let mut names = [left.trim().to_owned(), right.trim().to_owned()];
     if names[0].is_empty() || names[1].is_empty() || names[0] == names[1] {
         return None;
@@ -196,10 +195,11 @@ pub(super) fn slot_team_names(label: &str) -> Option<[String; 2]> {
 }
 
 pub(super) fn channel_listing(name: &str) -> Option<Listing> {
-    let folded = fold_matchup(name);
-    if !MATCH_SEPARATORS
+    let (folded, grammar) = scoped_title(name, "");
+    if !grammar
+        .separators
         .iter()
-        .any(|&separator| folded.contains(separator))
+        .any(|separator| folded.contains(separator.text))
     {
         return None;
     }
@@ -229,7 +229,7 @@ pub(super) fn channel_listing(name: &str) -> Option<Listing> {
 pub(super) fn alias_words(league_key: &LeagueKey, participants: &[Team]) -> Vec<String> {
     let mut words = iptv_search::tokens(&league_key.0);
     if let Some(league) = league(&league_key.0) {
-        for alias in league.aliases {
+        for alias in league.matchup.prefixes {
             words.extend(iptv_search::tokens(alias));
         }
     }
@@ -290,38 +290,39 @@ pub(super) fn title_league(title: &str) -> Option<(GuideLeague, &str)> {
     };
     // NCAAB is the men's schedule key internally. In a guide it may also
     // label women's games, so the title alone cannot pick a competition.
-    COLLEGE_BASKETBALL_ALIASES
+    COMPATIBILITY_GRAMMAR
+        .college_basketball
         .iter()
         .find_map(|alias| body(alias).map(|body| (GuideLeague::CollegeBasketball, body)))
         .or_else(|| {
             LEAGUES.iter().find_map(|league| {
-                league.aliases.iter().find_map(|alias| {
+                league.matchup.prefixes.iter().find_map(|alias| {
                     body(alias).map(|body| (GuideLeague::Competition(league), body))
                 })
             })
         })
 }
 
-pub(super) fn strip_new_league_prefix(title: &str) -> &str {
-    title
-        .strip_prefix("new ")
+pub(super) fn strip_new_league_prefix<'a>(title: &'a str, grammar: &GuideGrammar) -> &'a str {
+    strip_leading_word(title, grammar.new)
         .filter(|candidate| title_league(candidate).is_some())
         .unwrap_or(title)
 }
 
 pub(super) fn college_basketball_station(station: &str) -> bool {
-    COLLEGE_BASKETBALL_ALIASES
+    COMPATIBILITY_GRAMMAR
+        .college_basketball
         .iter()
         .any(|alias| has_phrase(station, alias))
 }
 
 pub(super) fn category_league(category: &str) -> Option<GuideLeague> {
-    if COLLEGE_BASKETBALL_ALIASES.contains(&category) {
+    if COMPATIBILITY_GRAMMAR.college_basketball.contains(&category) {
         return Some(GuideLeague::CollegeBasketball);
     }
     LEAGUES
         .iter()
-        .find(|league| league.aliases.contains(&category))
+        .find(|league| league.matchup.prefixes.contains(&category))
         .map(GuideLeague::Competition)
 }
 
@@ -337,8 +338,8 @@ pub(super) fn has_paused_competition(
         GuideLeague::Competition(league) => league.key != "soccer" && !league_enabled(league.key),
     };
     let paused_title = |text: &str| {
-        let folded = fold_matchup(text);
-        let title = strip_new_league_prefix(strip_title_markers(&folded));
+        let (folded, grammar) = scoped_title(text, "");
+        let title = strip_new_league_prefix(strip_title_markers(&folded, grammar), grammar);
         title_league(title).is_some_and(|(label, _)| paused(label))
     };
     paused_title(title)
@@ -379,16 +380,18 @@ fn league_and_body<'a>(title: &'a str, category: &str) -> Option<(&'static str, 
     category_league
         .map(|league| (league.key(), title))
         .or_else(|| {
-            matches!(category, "sports" | "sport" | "sporting event").then_some((OTHER, title))
+            COMPATIBILITY_GRAMMAR
+                .generic_sports_categories
+                .contains(&category)
+                .then_some((OTHER, title))
         })
 }
 
 pub(super) fn is_sports_listing(title: &str, category: &str) -> bool {
     let title = iptv_search::fold(title);
-    let title = strip_title_markers(&title);
+    let title = strip_title_markers(&title, &COMPATIBILITY_GRAMMAR);
     league_and_body(title, &iptv_search::fold(category)).is_some()
-        || title
-            .strip_prefix("new ")
+        || strip_leading_word(title, COMPATIBILITY_GRAMMAR.new)
             .is_some_and(|candidate| title_league(candidate).is_some())
 }
 
@@ -450,18 +453,36 @@ impl Gender {
 }
 
 pub(super) fn parse(raw_title: &str, raw_category: &str, broadcast: Broadcast) -> Option<Listing> {
-    let title = fold_matchup(raw_title);
     let category = iptv_search::fold(raw_category);
-    let unmarked = strip_title_markers(&title);
+    let (title, grammar) = scoped_title(raw_title, &category);
+    parse_folded(
+        raw_title,
+        raw_category,
+        &title,
+        &category,
+        broadcast,
+        grammar,
+    )
+}
+
+fn parse_folded(
+    raw_title: &str,
+    raw_category: &str,
+    title: &str,
+    category: &str,
+    broadcast: Broadcast,
+    grammar: &GuideGrammar,
+) -> Option<Listing> {
+    let unmarked = strip_title_markers(title, grammar);
     let scoped_title = if broadcast == Broadcast::New {
-        strip_new_league_prefix(unmarked)
+        strip_new_league_prefix(unmarked, grammar)
     } else {
         unmarked
     };
-    let (league, body) = league_and_body(scoped_title, &category)?;
-    let genders = [gender(raw_title, &title), gender(raw_category, &category)];
+    let (league, body) = league_and_body(scoped_title, category)?;
+    let genders = [gender(raw_title, title), gender(raw_category, category)];
     let title_label = title_league(scoped_title).map(|(label, _)| label);
-    let category_label = category_league(&category);
+    let category_label = category_league(category);
     let college = Some(GuideLeague::CollegeBasketball);
     let college_listing = (title_label == college || category_label == college)
         && [title_label, category_label]
@@ -478,14 +499,15 @@ pub(super) fn parse(raw_title: &str, raw_category: &str, broadcast: Broadcast) -
     } else {
         league
     };
-    let kind = listing_kind(&title, &category, broadcast);
-    let body = strip_title_markers(body);
+    let kind = listing_kind(title, category, broadcast, grammar);
+    let body = strip_title_markers(body, grammar);
     let identify_pair = |body: &str| {
-        MATCH_SEPARATORS.iter().find_map(|&separator| {
-            let (left, right) = body.split_once(separator)?;
-            let away = team(league, left)?;
-            let home = team(league, right)?;
-            (away.key != home.key).then_some([away, home])
+        grammar.separators.iter().find_map(|separator| {
+            let (left, right) = body.split_once(separator.text)?;
+            let left = team(league, left)?;
+            let right = team(league, right)?;
+            let order = separator.venue_order.unwrap_or(grammar.listing_order);
+            (left.key != right.key).then(|| order.away_home(left, right))
         })
     };
     let gender_conflict = genders
@@ -499,9 +521,9 @@ pub(super) fn parse(raw_title: &str, raw_category: &str, broadcast: Broadcast) -
             if broadcast != Broadcast::New {
                 return None;
             }
-            body.strip_prefix("new ")
+            strip_leading_word(body, grammar.new)
                 .and_then(identify_pair)
-                .or_else(|| body.strip_suffix(" new").and_then(identify_pair))
+                .or_else(|| strip_trailing_word(body, grammar.new).and_then(identify_pair))
         })
     };
     let teams = pair.map_or_else(Vec::new, Vec::from);
@@ -516,58 +538,93 @@ pub(super) fn parse(raw_title: &str, raw_category: &str, broadcast: Broadcast) -
     })
 }
 
-pub(super) fn fold_matchup(text: &str) -> String {
+/// Bootstrap competition recognition with the common vocabulary, then apply its dialect.
+pub(super) fn scoped_title(raw: &str, category: &str) -> (String, &'static GuideGrammar) {
+    scoped_title_using(raw, category, |key| matchup_for(key).grammar)
+}
+
+pub(super) fn scoped_title_using(
+    raw: &str,
+    category: &str,
+    grammar_for: impl FnOnce(&str) -> &'static GuideGrammar,
+) -> (String, &'static GuideGrammar) {
+    let common = &COMPATIBILITY_GRAMMAR;
+    let folded = fold_matchup(raw, common);
+    let title = strip_new_league_prefix(strip_title_markers(&folded, common), common);
+    let key = league_and_body(title, category).map_or(OTHER, |(key, _)| key);
+    let grammar = grammar_for(key);
+    if grammar == common {
+        (folded, common)
+    } else {
+        (fold_matchup(raw, grammar), grammar)
+    }
+}
+
+pub(super) fn fold_matchup(text: &str, grammar: &GuideGrammar) -> String {
     let fold_body = |body: &str| {
-        iptv_search::fold(
-            &body
-                .replace('@', " at ")
-                .replace(" - ", " vs ")
-                .replace(['–', '—'], " vs "),
-        )
+        let mut body = std::borrow::Cow::Borrowed(body);
+        for &(raw, folded) in grammar.separator_folds {
+            if body.contains(raw) {
+                body = std::borrow::Cow::Owned(body.replace(raw, folded));
+            }
+        }
+        iptv_search::fold(&body)
     };
-    for delimiter in [":", " - ", "–", "—"] {
+    for delimiter in grammar.prefix_delimiters {
         if let Some((prefix, body)) = text.split_once(delimiter) {
             let prefix = iptv_search::fold(prefix);
-            let unmarked = strip_title_markers(&prefix);
-            let candidate = unmarked.strip_prefix("new ").unwrap_or(unmarked);
+            let unmarked = strip_title_markers(&prefix, grammar);
+            let candidate = strip_leading_word(unmarked, grammar.new).unwrap_or(unmarked);
             if title_league(candidate).is_some_and(|(_, rest)| rest.is_empty()) {
-                let marker = if prefix == unmarked { "" } else { "live " };
-                return format!("{marker}{candidate} {}", fold_body(body));
+                let body = fold_body(body);
+                return if prefix == unmarked {
+                    format!("{candidate} {body}")
+                } else {
+                    format!("{} {candidate} {body}", grammar.live)
+                };
             }
         }
     }
     fold_body(text)
 }
 
-pub(super) fn strip_title_markers(mut title: &str) -> &str {
-    while let Some(next) = title
-        .strip_prefix("live ")
-        .or_else(|| title.strip_suffix(" live"))
+fn strip_leading_word<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    text.strip_prefix(word)?.strip_prefix(' ')
+}
+
+fn strip_trailing_word<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    text.strip_suffix(word)?.strip_suffix(' ')
+}
+
+pub(super) fn strip_title_markers<'a>(mut title: &'a str, grammar: &GuideGrammar) -> &'a str {
+    while let Some(next) =
+        strip_leading_word(title, grammar.live).or_else(|| strip_trailing_word(title, grammar.live))
     {
         title = next;
     }
     title
 }
 
-pub(super) fn listing_kind(title: &str, category: &str, broadcast: Broadcast) -> AiringKind {
-    match airing_kind(category, Broadcast::Unknown) {
+pub(super) fn listing_kind(
+    title: &str,
+    category: &str,
+    broadcast: Broadcast,
+    grammar: &GuideGrammar,
+) -> AiringKind {
+    match airing_kind(category, Broadcast::Unknown, grammar) {
         kind @ (AiringKind::Replay | AiringKind::Studio | AiringKind::Placeholder) => kind,
-        _ => airing_kind(title, broadcast),
+        _ => airing_kind(title, broadcast, grammar),
     }
 }
 
-pub(super) fn subtitle_exclusion(raw: &str) -> Option<AiringKind> {
-    let title = fold_matchup(raw);
-    // Subtitle text often names a tournament such as a classic. Treat
-    // only explicit broadcast markers as evidence of non-live coverage.
-    if has_word(&title, &["replay", "encore", "rebroadcast", "rerun"]) {
+pub(super) fn subtitle_exclusion(raw: &str, grammar: &GuideGrammar) -> Option<AiringKind> {
+    let title = fold_matchup(raw, grammar);
+    // A tournament name can contain words such as classic.
+    if has_word(&title, grammar.subtitle_replay_words) {
         Some(AiringKind::Replay)
-    } else if has_word(
-        &title,
-        &["highlight", "highlights", "pregame", "postgame", "recap"],
-    ) {
+    } else if has_word(&title, grammar.subtitle_studio_words) {
         Some(AiringKind::Studio)
-    } else if airing_kind(&title, Broadcast::Unknown) == AiringKind::Placeholder {
+    } else if airing_kind(&title, Broadcast::Unknown, grammar) == AiringKind::Placeholder {
         Some(AiringKind::Placeholder)
     } else {
         None
@@ -582,80 +639,17 @@ fn has_phrase(title: &str, phrase: &str) -> bool {
     })
 }
 
-fn airing_kind(title: &str, broadcast: Broadcast) -> AiringKind {
-    if broadcast == Broadcast::PreviouslyShown
-        || has_word(
-            title,
-            &[
-                "replay",
-                "repeat",
-                "encore",
-                "classic",
-                "tape",
-                "delayed",
-                "rebroadcast",
-                "rerun",
-            ],
-        )
-    {
+fn airing_kind(title: &str, broadcast: Broadcast, grammar: &GuideGrammar) -> AiringKind {
+    let has_one_of = |phrases: &[&str]| phrases.iter().any(|phrase| has_phrase(title, phrase));
+    if broadcast == Broadcast::PreviouslyShown || has_word(title, grammar.replay_words) {
         AiringKind::Replay
-    } else if has_word(
-        title,
-        &[
-            "highlight",
-            "highlights",
-            "pregame",
-            "postgame",
-            "preview",
-            "recap",
-            "studio",
-            "analysis",
-            "countdown",
-            "magazine",
-            "roundtable",
-            "roundup",
-            "discussion",
-            "review",
-            "interview",
-            "gameday",
-            "news",
-            "watchalong",
-            "warmup",
-        ],
-    ) || [
-        "pre game",
-        "post game",
-        "pre match",
-        "post match",
-        "in game",
-        "goals show",
-        "press conference",
-        "watch along",
-        "warm up",
-    ]
-    .iter()
-    .any(|phrase| has_phrase(title, phrase))
-    {
+    } else if has_word(title, grammar.studio_words) || has_one_of(grammar.studio_phrases) {
         AiringKind::Studio
-    } else if [
-        "no game",
-        "no event",
-        "next game",
-        "next event",
-        "todays event has ended",
-        "today s event has ended",
-        "signing off",
-        "off air",
-        "to be announced",
-        "no information",
-        "no program",
-    ]
-    .iter()
-    .any(|phrase| has_phrase(title, phrase))
-        || title == "tba"
-    {
+    } else if has_one_of(grammar.placeholder_phrases) || title == grammar.placeholder_title {
         AiringKind::Placeholder
-    } else if broadcast == Broadcast::Live || title.starts_with("live ") || title.ends_with(" live")
+    } else if broadcast == Broadcast::Live
+        || strip_leading_word(title, grammar.live).is_some()
+        || strip_trailing_word(title, grammar.live).is_some()
     {
         AiringKind::FirstRun
     } else {
@@ -670,6 +664,41 @@ fn has_word(title: &str, words: &[&str]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_first_guide_rows_normalize_through_their_profile() {
+        use iptv_core::sports::profile::{MatchupOrder, MatchupProfile};
+
+        const HOME_FIRST: GuideGrammar = GuideGrammar {
+            listing_order: MatchupOrder::HomeFirst,
+            ..COMPATIBILITY_GRAMMAR
+        };
+        let profile = MatchupProfile {
+            display_order: MatchupOrder::HomeFirst,
+            grammar: &HOME_FIRST,
+            ..*matchup_for("nba")
+        };
+        let title = "Lake City v Northport";
+        let parsed = parse_folded(
+            title,
+            "NBA",
+            &fold_matchup(title, profile.grammar),
+            "nba",
+            Broadcast::Live,
+            profile.grammar,
+        )
+        .unwrap();
+        let [away, home] = parsed.teams.as_slice() else {
+            panic!("expected two exact teams");
+        };
+        assert_eq!(
+            (&*away.key.0, &*home.key.0),
+            ("nba:northport", "nba:lake-city")
+        );
+        let shipped = parse(title, "NBA", Broadcast::Live).unwrap();
+        assert_eq!(shipped.teams[0].key, home.key);
+        assert_eq!(shipped.teams[1].key, away.key);
+    }
 
     #[test]
     fn the_nfl_directory_lists_32_teams_in_eight_divisions_of_four() {

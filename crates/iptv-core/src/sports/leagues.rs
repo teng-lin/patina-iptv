@@ -1,5 +1,6 @@
 //! Portable league metadata shared by guide classification and fixture adapters.
 
+use super::profile::{MatchupOrder, MatchupProfile, NameDecorations};
 use crate::message::key;
 
 /// The expected shape of a fixture in a league's schedule.
@@ -59,8 +60,6 @@ pub struct League {
     pub key: &'static str,
     /// Catalog key for the league display name.
     pub name: &'static str,
-    /// Folded guide aliases, with specific prefixes before shorter aliases.
-    pub aliases: &'static [&'static str],
     /// Canonical team keys, names, initials and folded guide aliases in TSV order.
     pub team_aliases: Option<&'static str>,
     /// ESPN endpoint identity, where the league has one.
@@ -71,6 +70,8 @@ pub struct League {
     pub typical_minutes: i64,
     /// Expected schedule structure.
     pub shape: EventShape,
+    /// Matchup display, grammar and timing policy.
+    pub matchup: MatchupProfile,
 }
 
 impl League {
@@ -105,7 +106,6 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "nba",
         name: key("NBA"),
-        aliases: &["nba basketball", "nba", "national basketball association"],
         team_aliases: Some(include_str!("nba-teams-v1.tsv")),
         espn: Some(EspnLeague {
             cached_scoreboard_days: 20,
@@ -114,11 +114,15 @@ pub const LEAGUES: &[League] = &[
         hub: HubScope::DefaultOverview,
         typical_minutes: 135,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile::compatibility(&[
+            "nba basketball",
+            "nba",
+            "national basketball association",
+        ]),
     },
     League {
         key: "nfl",
         name: key("NFL"),
-        aliases: &["nfl football", "nfl", "national football league"],
         team_aliases: Some(include_str!("nfl-teams-v1.tsv")),
         espn: Some(EspnLeague {
             cached_scoreboard_days: 20,
@@ -127,26 +131,25 @@ pub const LEAGUES: &[League] = &[
         hub: HubScope::DefaultOverview,
         typical_minutes: 180,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile::compatibility(&[
+            "nfl football",
+            "nfl",
+            "national football league",
+        ]),
     },
     League {
         key: "mlb",
         name: key("MLB"),
-        aliases: &["mlb", "major league baseball"],
         team_aliases: Some(include_str!("mlb-teams-v1.tsv")),
         espn: Some(espn("baseball", "mlb", true)),
         hub: HubScope::Disabled,
         typical_minutes: 180,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile::compatibility(&["mlb", "major league baseball"]),
     },
     League {
         key: "ncaaf",
         name: key("College football"),
-        aliases: &[
-            "ncaa college football",
-            "ncaa football",
-            "ncaaf",
-            "college football",
-        ],
         team_aliases: None,
         espn: Some(EspnLeague {
             scoreboard_group: Some(80),
@@ -155,57 +158,69 @@ pub const LEAGUES: &[League] = &[
         hub: HubScope::OnDemand,
         typical_minutes: 180,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile {
+            names: NameDecorations::COLLEGE,
+            ..MatchupProfile::compatibility(&[
+                "ncaa college football",
+                "ncaa football",
+                "ncaaf",
+                "college football",
+            ])
+        },
     },
     League {
         key: "nhl",
         name: key("NHL"),
-        aliases: &["nhl", "national hockey league"],
         team_aliases: Some(include_str!("nhl-teams-v1.tsv")),
         espn: Some(espn("hockey", "nhl", true)),
         hub: HubScope::Disabled,
         typical_minutes: 150,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile::compatibility(&["nhl", "national hockey league"]),
     },
     League {
         key: "premier-league",
         name: key("Premier League"),
-        aliases: &["english premier league", "premier league", "epl"],
         team_aliases: None,
         espn: Some(espn("soccer", "eng.1", true)),
         hub: HubScope::OnDemand,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile {
+            display_order: MatchupOrder::HomeFirst,
+            names: NameDecorations::SOCCER,
+            ..MatchupProfile::compatibility(&["english premier league", "premier league", "epl"])
+        },
     },
     League {
         key: "champions-league",
         name: key("UEFA Champions League"),
-        aliases: &["uefa champions league"],
         team_aliases: None,
         espn: Some(espn("soccer", "uefa.champions", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile {
+            names: NameDecorations::SOCCER,
+            ..MatchupProfile::compatibility(&["uefa champions league"])
+        },
     },
     League {
         key: WORLD_CUP,
         name: key("FIFA World Cup"),
-        aliases: &["fifa world cup"],
         team_aliases: None,
         espn: Some(espn("soccer", "fifa.world", false)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile {
+            names: NameDecorations::SOCCER,
+            ..MatchupProfile::compatibility(&["fifa world cup"])
+        },
     },
     League {
         key: "ncaab",
         name: key("Men's college basketball"),
-        aliases: &[
-            "mens college basketball",
-            "men s college basketball",
-            "ncaa men s basketball",
-            "ncaam",
-            "ncaab",
-        ],
         team_aliases: None,
         espn: Some(EspnLeague {
             scoreboard_group: Some(50),
@@ -216,17 +231,20 @@ pub const LEAGUES: &[League] = &[
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile {
+            names: NameDecorations::COLLEGE,
+            ..MatchupProfile::compatibility(&[
+                "mens college basketball",
+                "men s college basketball",
+                "ncaa men s basketball",
+                "ncaam",
+                "ncaab",
+            ])
+        },
     },
     League {
         key: "ncaawb",
         name: key("Women's college basketball"),
-        aliases: &[
-            "womens college basketball",
-            "women s college basketball",
-            "ncaa women s basketball",
-            "ncaaw",
-            "ncaawb",
-        ],
         team_aliases: None,
         espn: Some(EspnLeague {
             scoreboard_group: Some(50),
@@ -237,166 +255,206 @@ pub const LEAGUES: &[League] = &[
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile {
+            names: NameDecorations::COLLEGE,
+            ..MatchupProfile::compatibility(&[
+                "womens college basketball",
+                "women s college basketball",
+                "ncaa women s basketball",
+                "ncaaw",
+                "ncaawb",
+            ])
+        },
     },
     League {
         key: "europa-league",
         name: key("UEFA Europa League"),
-        aliases: &["uefa europa league", "europa league"],
         team_aliases: None,
         espn: Some(espn("soccer", "uefa.europa", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile {
+            names: NameDecorations::SOCCER,
+            ..MatchupProfile::compatibility(&["uefa europa league", "europa league"])
+        },
     },
     League {
         key: "conference-league",
         name: key("UEFA Conference League"),
-        aliases: &[
-            "uefa europa conference league",
-            "uefa conference league",
-            "conference league",
-        ],
         team_aliases: None,
         espn: Some(espn("soccer", "uefa.europa.conf", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile {
+            names: NameDecorations::SOCCER,
+            ..MatchupProfile::compatibility(&[
+                "uefa europa conference league",
+                "uefa conference league",
+                "conference league",
+            ])
+        },
     },
     League {
         key: "ncaah",
         name: key("Men's college hockey"),
-        aliases: &[
-            "mens college hockey",
-            "men s college hockey",
-            "ncaa hockey",
-            "college hockey",
-            "ncaah",
-        ],
         team_aliases: None,
         espn: Some(espn("hockey", "mens-college-hockey", true)),
         hub: HubScope::Disabled,
         typical_minutes: 150,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile {
+            names: NameDecorations::COLLEGE_HOCKEY,
+            ..MatchupProfile::compatibility(&[
+                "mens college hockey",
+                "men s college hockey",
+                "ncaa hockey",
+                "college hockey",
+                "ncaah",
+            ])
+        },
     },
     League {
         key: "championship",
         name: key("EFL Championship"),
-        aliases: &[
-            "english league championship",
-            "english championship",
-            "efl championship",
-        ],
         team_aliases: None,
         espn: Some(espn("soccer", "eng.2", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile {
+            names: NameDecorations::SOCCER,
+            ..MatchupProfile::compatibility(&[
+                "english league championship",
+                "english championship",
+                "efl championship",
+            ])
+        },
     },
     League {
         key: "la-liga",
         name: key("La Liga"),
-        aliases: &["spanish la liga", "la liga", "laliga"],
         team_aliases: None,
         espn: Some(espn("soccer", "esp.1", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile {
+            names: NameDecorations::SOCCER,
+            ..MatchupProfile::compatibility(&["spanish la liga", "la liga", "laliga"])
+        },
     },
     League {
         key: "ligue-1",
         name: key("Ligue 1"),
-        aliases: &["french ligue 1", "ligue 1"],
         team_aliases: None,
         espn: Some(espn("soccer", "fra.1", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile {
+            names: NameDecorations::SOCCER,
+            ..MatchupProfile::compatibility(&["french ligue 1", "ligue 1"])
+        },
     },
     League {
         key: "bundesliga",
         name: key("Bundesliga"),
-        aliases: &["german bundesliga", "bundesliga"],
         team_aliases: None,
         espn: Some(espn("soccer", "ger.1", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile {
+            names: NameDecorations::SOCCER,
+            ..MatchupProfile::compatibility(&["german bundesliga", "bundesliga"])
+        },
     },
     League {
         key: "serie-a",
         name: key("Serie A"),
-        aliases: &["italian serie a", "serie a"],
         team_aliases: None,
         espn: Some(espn("soccer", "ita.1", true)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile {
+            names: NameDecorations::SOCCER,
+            ..MatchupProfile::compatibility(&["italian serie a", "serie a"])
+        },
     },
     League {
         key: "soccer",
         name: key("Soccer"),
-        aliases: &["soccer", "association football"],
         team_aliases: None,
         espn: None,
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
+        matchup: MatchupProfile::compatibility(&["soccer", "association football"]),
     },
     League {
         key: "pga",
         name: key("PGA Tour"),
-        aliases: &["pga tour", "pga golf", "pga"],
         team_aliases: None,
         espn: Some(espn("golf", "pga", false)),
         hub: HubScope::Disabled,
         typical_minutes: 240,
         shape: EventShape::Tournament,
+        matchup: MatchupProfile::compatibility(&["pga tour", "pga golf", "pga"]),
     },
     League {
         key: "f1",
         name: key("Formula 1"),
-        aliases: &["formula 1", "formula one", "f1"],
         team_aliases: None,
         espn: Some(espn("racing", "f1", false)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::Race,
+        matchup: MatchupProfile::compatibility(&["formula 1", "formula one", "f1"]),
     },
     League {
         key: "atp",
         name: key("ATP Tour"),
-        aliases: &["atp tour", "atp tennis", "atp"],
         team_aliases: None,
         espn: Some(espn("tennis", "atp", false)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::Draw,
+        matchup: MatchupProfile::compatibility(&["atp tour", "atp tennis", "atp"]),
     },
     League {
         key: "wta",
         name: key("WTA Tour"),
-        aliases: &["wta tour", "wta tennis", "wta"],
         team_aliases: None,
         espn: Some(espn("tennis", "wta", false)),
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::Draw,
+        matchup: MatchupProfile::compatibility(&["wta tour", "wta tennis", "wta"]),
     },
     League {
         key: "olympics",
         name: key("Olympics"),
-        aliases: &["olympic games", "olympics"],
         team_aliases: None,
         espn: None,
         hub: HubScope::Disabled,
         typical_minutes: 120,
         shape: EventShape::Tournament,
+        matchup: MatchupProfile::compatibility(&["olympic games", "olympics"]),
     },
 ];
 
 /// Finds metadata by its stable Patina league key.
 pub fn league(key: &str) -> Option<&'static League> {
     LEAGUES.iter().find(|league| league.key == key)
+}
+
+/// Matchup policy, including the compatibility policy for unregistered leagues.
+pub fn matchup_for(key: &str) -> &'static MatchupProfile {
+    const FALLBACK: MatchupProfile = MatchupProfile::compatibility(&[]);
+    league(key).map_or(&FALLBACK, |league| &league.matchup)
 }
 
 #[cfg(test)]
@@ -414,7 +472,7 @@ mod tests {
                 "{} is listed once",
                 entry.key
             );
-            assert!(!entry.aliases.is_empty() && entry.typical_minutes > 0);
+            assert!(!entry.matchup.prefixes.is_empty() && entry.typical_minutes > 0);
         }
         assert_eq!(league("NBA"), None, "keys are case sensitive");
         assert_eq!(league("generated-league"), None);
@@ -524,6 +582,26 @@ mod tests {
             let entry = league(key).unwrap();
             assert_eq!(entry.hub, Disabled, "{key}");
             assert_eq!(entry.espn, None, "{key}");
+        }
+    }
+
+    #[test]
+    fn matchup_defaults_keep_the_shipped_grammar_and_timing() {
+        use crate::sports::profile::{COMPATIBILITY_GRAMMAR, COMPATIBILITY_TIMING};
+
+        for entry in LEAGUES {
+            assert_eq!(
+                *entry.matchup.grammar, COMPATIBILITY_GRAMMAR,
+                "{}",
+                entry.key
+            );
+            assert_eq!(entry.matchup.timing, COMPATIBILITY_TIMING, "{}", entry.key);
+            let display = if entry.key == "premier-league" {
+                MatchupOrder::HomeFirst
+            } else {
+                MatchupOrder::AwayFirst
+            };
+            assert_eq!(entry.matchup.display_order, display, "{}", entry.key);
         }
     }
 

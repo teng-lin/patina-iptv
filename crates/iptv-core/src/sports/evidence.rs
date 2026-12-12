@@ -1,6 +1,10 @@
 //! Fail-closed decisions for a fixture's local broadcast evidence.
 
-use super::{Event, EventKey, EventStatus, LeagueKey, TeamKey, WatchOption, WatchStatus};
+use super::{
+    Event, EventKey, EventStatus, LeagueKey, TeamKey, WatchOption, WatchStatus,
+    leagues::matchup_for,
+    profile::{COMPATIBILITY_TIMING, KickoffTiming},
+};
 
 #[cfg(test)]
 mod authority_tests;
@@ -93,27 +97,15 @@ pub struct Evidence {
 /// The caller supplies station and timing authority from the same coherent publication and
 /// marks participant evidence conflicting if several fixtures can occupy that interval.
 pub fn classify(event: &Event, evidence: &Evidence, now: i64) -> WatchStatus {
-    classify_aligned(event, evidence, now, 0)
+    classify_aligned(event, evidence, now, None)
 }
 
-/// Largest permitted difference between an exact guide start and fixture kickoff.
-pub const FIXTURE_AIRING_TOLERANCE_SECONDS: u64 = 15 * 60;
+/// Symmetric start allowance of the compatibility timing profile.
+pub const FIXTURE_AIRING_TOLERANCE_SECONDS: u64 = COMPATIBILITY_TIMING.tolerance as u64;
 
-const HALF_HOUR_SECONDS: i64 = 30 * 60;
-
-/// Whether a guide listing starting at `listing_start` fits a fixture's
-/// `kickoff`: within [`FIXTURE_AIRING_TOLERANCE_SECONDS`] either way, or a
-/// listing on the half hour before a kickoff that falls inside that half
-/// hour (a 1:25 kickoff listed at 1:00, a 4:05 kickoff at 4:00).
-///
-/// Guides round a broadcast's start down to the half hour; a later
-/// listing, or one more than half an hour early, is another program.
+/// Whether the compatibility profile accepts a guide start for this kickoff.
 pub fn kickoff_aligned(kickoff: i64, listing_start: i64) -> bool {
-    let seconds = kickoff.abs_diff(listing_start);
-    seconds <= FIXTURE_AIRING_TOLERANCE_SECONDS
-        || (listing_start.rem_euclid(HALF_HOUR_SECONDS) == 0
-            && listing_start <= kickoff
-            && seconds < HALF_HOUR_SECONDS as u64)
+    COMPATIBILITY_TIMING.aligns(kickoff, listing_start)
 }
 
 /// Classifies schedule-backed evidence with a small guide-to-kickoff time allowance.
@@ -121,10 +113,20 @@ pub fn kickoff_aligned(kickoff: i64, listing_start: i64) -> bool {
 /// Supply a current fixture with independently established, unique participant identity.
 /// The option retains the original guide interval for playback and archive checks.
 pub fn classify_fixture_airing(event: &Event, evidence: &Evidence, now: i64) -> WatchStatus {
-    classify_aligned(event, evidence, now, FIXTURE_AIRING_TOLERANCE_SECONDS)
+    classify_aligned(
+        event,
+        evidence,
+        now,
+        Some(matchup_for(&event.league.0).timing),
+    )
 }
 
-fn classify_aligned(event: &Event, evidence: &Evidence, now: i64, tolerance: u64) -> WatchStatus {
+fn classify_aligned(
+    event: &Event,
+    evidence: &Evidence,
+    now: i64,
+    timing: Option<KickoffTiming>,
+) -> WatchStatus {
     let option = &evidence.option;
     if evidence.access == Access::Restricted
         || matches!(
@@ -156,11 +158,9 @@ fn classify_aligned(event: &Event, evidence: &Evidence, now: i64, tolerance: u64
         AiringIdentity::Unknown | AiringIdentity::Conflicting => false,
     };
     let aligned = event.interval.is_some_and(|scheduled| {
-        let starts = if tolerance == 0 {
-            scheduled.start() == option.airing.start()
-        } else {
-            kickoff_aligned(scheduled.start(), option.airing.start())
-        };
+        let starts = timing.map_or(scheduled.start() == option.airing.start(), |timing| {
+            timing.aligns(scheduled.start(), option.airing.start())
+        });
         starts && scheduled.overlaps(option.airing)
     });
     if !identity_matches

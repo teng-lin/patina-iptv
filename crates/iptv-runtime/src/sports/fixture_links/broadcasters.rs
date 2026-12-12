@@ -4,6 +4,7 @@ use crate::inspection::SportsChannel;
 use crate::sports::local;
 use iptv_core::sports::{
     BroadcastOffer, EventKey, EventStatus, FixtureRef, Interval, TeamKey, WatchStatus,
+    leagues::matchup_for,
 };
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -578,7 +579,9 @@ fn covers_game(choice: &SportsOption, game: &Game) -> bool {
     if !airing.overlaps(game.interval) {
         return false;
     }
-    let aligned = automatic::kickoff_matches(game.interval.start(), airing.start());
+    let aligned = matchup_for(&game.identity.league)
+        .timing
+        .aligns(game.interval.start(), airing.start());
     let authoritative = matches!(
         choice.option.status,
         WatchStatus::Confirmed | WatchStatus::Restricted

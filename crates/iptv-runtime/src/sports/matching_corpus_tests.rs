@@ -579,3 +579,113 @@ fn xmltv_category_refines_fixture_scope_without_overriding_a_conflict() {
     };
     assert!(watch(&explicit, "NBA").is_empty());
 }
+
+#[test]
+fn fixture_projection_recheck_and_backtest_agree_at_kickoff_boundaries() {
+    use super::backtest::{BacktestClaim, BacktestSchedule, evaluate};
+    use super::retrieval::Retrieval;
+    use iptv_core::live::Identity;
+    use iptv_core::sports::profile::{AiringClaim, ValidatedProfile};
+    use std::collections::BTreeMap;
+
+    let case = Case {
+        id: "generated-alignment",
+        eligible: true,
+        scenario: "ordinary",
+        league: "nfl",
+        away: "Ridgefield",
+        home: "High Plains",
+        channel: "Generated Timing Feed",
+        title: "NFL: Ridgefield @ High Plains",
+        description: "",
+        offset: 0,
+        xmltv_mark: "live",
+        known_failure: "",
+    };
+    let half_hour = KICKOFF - KICKOFF.rem_euclid(1_800);
+    let window = Interval::new(half_hour - 3_600, half_hour + 7_200).unwrap();
+    let league = LeagueKey(case.league.into());
+    let covered = BTreeMap::from([(league.clone(), window)]);
+    let profile = ValidatedProfile::from_json(br#"{"schema":0,"rules":[]}"#)
+        .unwrap()
+        .bind(1, INCARNATION)
+        .unwrap();
+
+    for (kickoff, listing, aligned) in [
+        (half_hour + 901, half_hour + 1, true),
+        (half_hour + 902, half_hour + 1, false),
+        (half_hour, half_hour + 900, true),
+        (half_hour, half_hour + 901, false),
+        (half_hour + 1_799, half_hour, true),
+        (half_hour + 1_800, half_hour, false),
+        (half_hour + 1_799, half_hour + 1, false),
+    ] {
+        let fixture = fixture_record(case.league, case.id, kickoff, case.away, case.home, window);
+        let fixtures = [fixture.event.clone()];
+        let retrieval = Retrieval::new([&fixture]);
+        let now = kickoff.max(listing) + MINUTE;
+        let evidence = || {
+            let mut evidence = case.evidence(now);
+            evidence.airings[0].from = listing;
+            evidence.airings[0].to = listing + PROGRAM_DURATION;
+            evidence
+        };
+        let project = |retrieval| {
+            local::project_with_fixtures(
+                evidence(),
+                window,
+                now,
+                retrieval,
+                |_| true,
+                |_| Ok::<_, Infallible>(false),
+            )
+            .unwrap()
+            .0
+        };
+        let projected = project(&retrieval);
+        let [option] = projected.options.as_slice() else {
+            panic!("expected one option for offset {}", listing - kickoff);
+        };
+        let guide_only = project(&Retrieval::new([]));
+        let recheck = super::fixture_current(guide_only.options[0].proof().unwrap(), &retrieval);
+        let direct_recheck = local::recheck(evidence(), option.proof().unwrap(), now, false);
+
+        let [away, home] = fixture.event.participants.as_slice() else {
+            panic!("expected two fixture participants");
+        };
+        let score = evaluate(
+            &profile,
+            BacktestSchedule {
+                window,
+                covered: &covered,
+                fixtures: &fixtures,
+            },
+            [BacktestClaim {
+                channel: &Identity {
+                    source: 1,
+                    incarnation: INCARNATION.into(),
+                    channel: case.channel.into(),
+                },
+                listed_start: listing,
+                claim: &AiringClaim {
+                    kickoff: Some(listing),
+                    ..AiringClaim::default()
+                },
+                league: Some(&league),
+                participants: Some([&away.key, &home.key]),
+                channel_team: None,
+            }],
+        );
+        assert_eq!(score.coverage.eligible, 1);
+        assert_eq!(
+            (
+                option.option.status == WatchStatus::Confirmed,
+                recheck,
+                direct_recheck.is_ok(),
+                score.coverage.explained == 1,
+            ),
+            (aligned, aligned, aligned, aligned),
+            "kickoff {kickoff}, listing {listing}",
+        );
+    }
+}
