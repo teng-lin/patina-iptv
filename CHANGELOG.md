@@ -5,6 +5,54 @@ All notable changes to Patina IPTV are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version
 is below 1.0, a minor release may change behavior.
 
+## [0.2.4-beta.2] - 2026-12-11
+
+### Added
+
+- Watch NFL games through the Live TV player. Open **Live games** from the
+  play bar or the recently watched strip, browse all teams and their bye
+  weeks in Sports, and confirm the game when a channel is unverified. <!-- #840 -->
+- Rename a channel or restore its provider name directly from the Guide's
+  channel menu. <!-- #834 -->
+- Choose whether the Guide's current-time line is hidden, stays in the time
+  bar, or runs across the grid. <!-- #831 -->
+- Open a trailer from a movie's details when its playlist provides a trailer
+  link. <!-- #835 -->
+- Enter an optional box serial number when adding a Stalker portal that
+  requires one. <!-- #819 -->
+
+### Changed
+
+- Sports Hub temporarily shows NBA, NFL, college football, and Premier
+  League only. <!-- #824 -->
+- Sports keeps the timeline in landscape, opens full screen when you tap
+  the preview, and groups overlapping games under one team label. <!-- #823 -->
+- Tap a favorite's star in the Guide to remove it. Use **Undo** to put it
+  back in its previous place. <!-- #832 -->
+- Patina suggests an editable XMLTV guide link when you add an Xtream-style
+  M3U playlist link. <!-- #852 -->
+
+### Fixed
+
+- The Guide keeps your group order when a playlist refresh changes the
+  provider's ordering. <!-- #822 -->
+- Live HLS can recover from temporary provider errors during an expected
+  pause between segments. <!-- #826 -->
+- Headless TUI snapshots wait for the demo guide to load and use an isolated
+  temporary profile. <!-- #829 -->
+
+<!-- skipped:
+#821 wizard test stability
+#828 CI coverage floor calibration
+#827 macOS release packaging verification
+#825 tablet gesture test stability
+#830 CI flaky-test reporting
+#836 repository review configuration
+#837 Cast picker test stability
+#849 developer Sports coverage diagnostic
+#853 README screenshots
+-->
+
 ## [0.2.4-beta.1] - 2026-12-11
 
 ### Added
@@ -1222,6 +1270,7 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
+[0.2.4-beta.2]: https://github.com/teng-lin/patina-iptv/compare/v0.2.4-beta.1...v0.2.4-beta.2
 [0.2.4-beta.1]: https://github.com/teng-lin/patina-iptv/compare/v0.2.3...v0.2.4-beta.1
 [0.2.3]: https://github.com/teng-lin/patina-iptv/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/teng-lin/patina-iptv/compare/v0.2.1...v0.2.2
