@@ -410,3 +410,77 @@ fn touch_hub_hides_remote_hints_and_keeps_the_preview_label_visible_in_portrait(
     let natural = ApproxTextEngine.measure(&ApproxTextEngine.prepare(&text.text), None);
     assert!(natural.width <= text.content.size.width, "{text:?}");
 }
+
+#[test]
+fn portrait_today_leads_with_the_saved_live_match_and_restores_its_full_row() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::Matchday;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server) = launch(home, scenario, true, true);
+    let app = &mut fixture.app;
+    release_premier_league_fixtures(true);
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", THORNWICK);
+    step(app.set_environment("portrait touch and 130% text", |env| {
+        env.idiom = Idiom::Pad;
+        env.font_scale = 1.3;
+    }));
+    step(app.set_viewport(Size::new(px(540.0), px(880.0))));
+    let live = format!("id:sports-agenda-events >> role:button[{THORNWICK}]");
+    step(app.wait_for(&live));
+    let first = "id:sports-agenda-events >> id:sports-agenda-event >> nth=0";
+    let first_game = app
+        .screen()
+        .accessibility(Some(first))
+        .unwrap()
+        .unwrap()
+        .name;
+
+    // Recenter the agenda at the saved club's match.
+    step(app.press("id:sports-agenda-actions >> role:button[Now]"));
+    let list = app
+        .screen()
+        .layout("id:sports-agenda-events")
+        .unwrap()
+        .unwrap()
+        .bounds;
+    let saved = app.screen().layout(&live).unwrap().unwrap().bounds;
+    assert!(
+        saved.is_contained_within(&list),
+        "{saved:?} outside {list:?}"
+    );
+
+    // Leave the selected match, open its options, and return to the list.
+    let other = "Dunmoor Forest – Northaven City";
+    let other_card = format!("id:sports-agenda-events >> role:button[{other}]");
+    step(app.wait_for(&other_card));
+    step(app.press(&other_card));
+    wait_text(app, "menu-title", other);
+    step(app.back());
+    step(app.wait_for_gone("id:menu-title", WAIT));
+    step(app.wait_until(
+        "complete restored agenda row below the toolbar",
+        WAIT,
+        |screen| {
+            let list = screen
+                .layout("id:sports-agenda-events")
+                .unwrap()
+                .unwrap()
+                .bounds;
+            let Some(selected) = screen.layout(&other_card).unwrap() else {
+                return false;
+            };
+            selected.bounds.is_contained_within(&list)
+                && screen.layout_nodes().iter().all(|row| {
+                    let top = row.bounds.origin.y;
+                    row.hidden
+                        || row.test_id.as_deref() != Some("sports-agenda-event")
+                        || top >= list.origin.y
+                        || top + row.bounds.size.height <= list.origin.y
+                })
+        },
+    ));
+    assert_eq!(first_game, THORNWICK);
+}

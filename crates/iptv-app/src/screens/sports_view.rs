@@ -100,7 +100,7 @@ pub(crate) fn layer(
                 .child({
                     let landscape = preview.clone();
                     when(crate::kit::layout::sports_agenda, move || {
-                        agenda::content(store, kit, touch, size, preview.clone())
+                        agenda::content(store, kit, touch, size, preview.clone(), covered)
                     })
                     .otherwise(move || wide_content(store, kit, touch, size, landscape.clone()))
                 }),

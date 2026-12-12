@@ -1,9 +1,9 @@
 //! A single scrollable schedule for narrow windows and handheld devices.
 
-use iptv_core::sports::Event;
+use iptv_core::sports::{Event, EventStatus, leagues::Schedule};
 use iptv_presentation::{
     browse::RailItem,
-    sports::{Absence, fit_matchup},
+    sports::{Absence, GroupKey, fit_matchup},
 };
 use nsh_core::prelude::*;
 
@@ -37,16 +37,28 @@ fn agenda_entries(store: SportsStore) -> Vec<Entry> {
         .into_iter()
         .filter_map(|row| row.absence.cloned())
         .partition(|absence| followed.contains(&absence.team.key));
-    let mut entries: Vec<_> = first_absences.into_iter().map(Entry::Absence).collect();
-    let (kept, slate): (Vec<_>, Vec<_>) = events.into_iter().partition(|event| {
+    let (saved_live, slate): (Vec<_>, Vec<_>) = events.into_iter().partition(|event| {
+        group == GroupKey::Today
+            && event.status == EventStatus::Live
+            && Schedule::for_league(&event.league.0).followed_matchday
+            && event
+                .participants
+                .iter()
+                .any(|team| followed.contains(&team.key))
+    });
+    let (kept, slate): (Vec<_>, Vec<_>) = slate.into_iter().partition(|event| {
         store
             .channel_facts(&event.key, ChoiceOrder::SNAPSHOT)
             .finished
             .is_some()
     });
-    entries.extend(kept.into_iter().chain(slate).map(Entry::Game));
-    entries.extend(remaining_absences.into_iter().map(Entry::Absence));
-    entries
+    saved_live
+        .into_iter()
+        .map(Entry::Game)
+        .chain(first_absences.into_iter().map(Entry::Absence))
+        .chain(kept.into_iter().chain(slate).map(Entry::Game))
+        .chain(remaining_absences.into_iter().map(Entry::Absence))
+        .collect()
 }
 
 pub(super) fn content(
@@ -59,6 +71,7 @@ pub(super) fn content(
         impl Fn() -> bool + Copy + 'static,
         impl Fn() -> String + Copy + 'static,
     >,
+    covered: impl Fn() -> bool + Copy + 'static,
 ) -> View {
     let layout = preview.layout;
     let entries = computed(move || agenda_entries(store));
@@ -67,7 +80,10 @@ pub(super) fn content(
     let last_pan = stored(pan_generation.get());
     let last_empty_row = stored(None);
     let last_group = stored(None);
+    let last_covered = stored(covered());
     effect(move || {
+        let covered = covered();
+        let uncovered = last_covered.with(|last| std::mem::replace(last, covered)) && !covered;
         let generation = pan_generation.get();
         let focus = store.focus();
         let empty_row = focus
@@ -87,10 +103,17 @@ pub(super) fn content(
             list_ref.scroll_to_index(0, percentage(0.0), px(0.0), false);
             return;
         }
-        if !panned && !changed_row {
-            return;
-        }
         untracked(|| {
+            let restore = uncovered
+                && focus.group == GroupKey::Today
+                && focus
+                    .event
+                    .as_ref()
+                    .and_then(|key| store.event(key))
+                    .is_some_and(|event| Schedule::for_league(&event.league.0).followed_matchday);
+            if !panned && !changed_row && !restore {
+                return;
+            }
             if let Some(index) = entries.with(|entries| {
                 entries.iter().position(|entry| match entry {
                     Entry::Game(event) => focus.event.as_ref() == Some(&event.key),
@@ -368,14 +391,14 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
     let availability = computed({
         let event = event.clone();
         move || {
-            if event.status != iptv_core::sports::EventStatus::Postponed
+            if event.status != EventStatus::Postponed
                 && store.viewer_channel(&event.key, false).is_some()
             {
                 return Some(tr("Confirmed by you").to_owned());
             }
             let facts = store.channel_facts(&event.key, ChoiceOrder::SNAPSHOT);
             if facts.candidates > 0
-                && event.status != iptv_core::sports::EventStatus::Postponed
+                && event.status != EventStatus::Postponed
                 && facts.notice != Some(crate::stores::sports::ChannelNotice::ListingEnded)
             {
                 return Some(crate::kit::sports_words::candidate_status(facts.candidates));
