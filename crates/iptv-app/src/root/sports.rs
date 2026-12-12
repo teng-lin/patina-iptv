@@ -620,17 +620,6 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         store.event(&event).map(|event| event.league)
     });
     let search_open = computed(move || crate::root::search::is_open(ui));
-    effect({
-        let runtime = Rc::clone(&runtime);
-        move || {
-            let _ = fixture_group.get();
-            let visible = fixture_visible.get();
-            // A newly selected league must not queue behind the old group's
-            // requests. Completed observations remain in the owner cache.
-            runtime.set_sports_fixtures_visible(false);
-            runtime.set_sports_fixtures_visible(visible);
-        }
-    });
     if let Some(artwork) = artwork {
         effect(move || {
             let visible = fixture_visible.get() && !search_open.get();
@@ -683,7 +672,18 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             }
         }
     });
+    let fixture_browse = RefCell::new(None);
     effect(move || {
+        let browse = (fixture_visible.get(), fixture_group.get());
+        if fixture_browse.replace(Some(browse.clone())).as_ref() != Some(&browse) {
+            // Retire the previous group's requests before preserving any
+            // still-fresh observations for this cycle.
+            runtime.set_sports_fixtures_visible(false);
+            if browse.0 {
+                runtime.set_sports_fixtures_visible(true);
+            }
+        }
+        let (fixture_visible, group) = browse;
         let is_active = active.get();
         if let Some(token) = cancel.borrow_mut().take() {
             token.cancel();
@@ -713,10 +713,43 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             store.querying();
         });
         let runtime = Rc::clone(&runtime);
-        let fetch_fixtures = fixture_visible.get() && store.fixtures().enabled;
-        let group = fixture_group.get();
+        let fetch_fixtures = fixture_visible && store.fixtures().enabled;
         let score_league = fetch_fixtures.then(|| score_league.get()).flatten();
         let follows = untracked(|| store.snapshot().follows.clone());
+        let windows = if fetch_fixtures {
+            runtime
+                .sports_fixture_windows(window)
+                .into_iter()
+                .filter(|scope| {
+                    let league = scope.league();
+                    match &group {
+                        GroupKey::League(selected) => league == selected,
+                        _ => {
+                            matches!(league.0.as_str(), "nba" | "nfl")
+                                || score_league.as_ref() == Some(league)
+                                || follows.leagues.contains(league)
+                                || follows.teams.iter().any(|team| {
+                                    let key = team.0.as_str();
+                                    let scoped_league = if let Some(provider_key) =
+                                        key.strip_prefix("fixture:espn:")
+                                    {
+                                        provider_key.split(':').nth(1)
+                                    } else {
+                                        key.split_once([':', '/']).map(|(league, _)| league)
+                                    };
+                                    scoped_league == Some(league.0.as_str())
+                                })
+                        }
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // Returning to Sports may have ended the previous handoff while its
+        // observations were still fresh. Restore grace for this cycle before
+        // a tune can race the guide read.
+        runtime.preserve_sports_fixture_handoff(&windows, now);
         crate::wiring::tasks::spawn_in_app(async move {
             let control = || InspectionControl {
                 cancel: token.clone(),
@@ -764,36 +797,6 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
 
             // Publish local and cached discovery first. The request below is
             // optional, and cache policy handles coalescing and freshness.
-            let windows = if fetch_fixtures {
-                runtime
-                    .sports_fixture_windows(window)
-                    .into_iter()
-                    .filter(|scope| {
-                        let league = scope.league();
-                        match &group {
-                            GroupKey::League(selected) => league == selected,
-                            _ => {
-                                matches!(league.0.as_str(), "nba" | "nfl")
-                                    || score_league.as_ref() == Some(league)
-                                    || follows.leagues.contains(league)
-                                    || follows.teams.iter().any(|team| {
-                                        let key = team.0.as_str();
-                                        let scoped_league = if let Some(provider_key) =
-                                            key.strip_prefix("fixture:espn:")
-                                        {
-                                            provider_key.split(':').nth(1)
-                                        } else {
-                                            key.split_once([':', '/']).map(|(league, _)| league)
-                                        };
-                                        scoped_league == Some(league.0.as_str())
-                                    })
-                            }
-                        }
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
             runtime.restore_sports_fixtures(&windows, now).await;
             if token.is_canceled() || !ui.is_live() {
                 return;
