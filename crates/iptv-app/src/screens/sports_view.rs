@@ -518,6 +518,7 @@ fn confirmation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> 
                                     |event| display_title(store, &event),
                                 )
                             })
+                            .number_of_lines(3)
                             .test_id("sports-details-title"),
                         )
                         .child(secondary(size, || {
@@ -534,14 +535,16 @@ fn confirmation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> 
                                     touch,
                                     || tr("Start from beginning").to_owned(),
                                     move || at == 0,
-                                    move || store.play(option.clone(), PlaybackIntent::StartOver),
+                                    move || {
+                                        store.play(option.clone(), PlaybackIntent::StartOver, true)
+                                    },
                                 ))
                                 .child(control(
                                     size,
                                     touch,
                                     || tr("Watch live").to_owned(),
                                     move || at == 1,
-                                    move || store.play(live.clone(), PlaybackIntent::Live),
+                                    move || store.play(live.clone(), PlaybackIntent::Live, true),
                                 )),
                         )
                         .child(control(

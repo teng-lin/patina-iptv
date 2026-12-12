@@ -332,12 +332,15 @@ fn watching_a_verified_airing_previews_then_promotes_and_back_restores_the_game(
     assert_eq!(crate::vod_library::player(app), surface);
 
     assert!(
-        !app.screen()
-            .matches("id:sports-preview-fullscreen")
+        app.screen()
+            .matches("id:sports-preview >> text:Current preview")
             .unwrap()
     );
-    step(app.press("id:sports-preview"));
+    assert!(!app.screen().matches("id:sports-start-over").unwrap());
+
+    select(app);
     step(app.wait_for_gone("id:sports-screen", WAIT));
+    wait_text(app, "player-banner-game", CURRENT_GAME);
     assert_eq!(iptv_app::player_opens(0), sports);
     // Back dismisses the standard playing panel before returning to browse.
     step(app.back());
@@ -590,6 +593,88 @@ fn first_ok_on_a_live_game_with_catchup_requires_an_explicit_viewing_choice() {
 }
 
 #[test]
+fn late_join_watch_live_opens_full_screen_and_back_restores_the_game() {
+    fn here() {}
+    play_late_join_choice(std::any::type_name_of_val(&here), false);
+}
+
+#[test]
+fn late_join_start_from_beginning_opens_full_screen_and_back_restores_the_game() {
+    fn here() {}
+    play_late_join_choice(std::any::type_name_of_val(&here), true);
+}
+
+fn play_late_join_choice(test: &str, replay: bool) {
+    let Some(home) = crate::isolated::run_with_env(test, &[("PATINA_SPORTS_HUB", "1")]) else {
+        return;
+    };
+    let server = streams();
+    let now = crate::support::now().div_euclid(60) * 60;
+    let guide = iptv_app::generated_sports_guide(now);
+    let mut fixture = launch_with_guide(home, &server, true, guide, |_| {});
+    let app = &mut fixture.app;
+    let source = crate::tv_shared_controls::record_players(app);
+    let player = crate::vod_library::player(app);
+    let opens = iptv_app::player_opens(0);
+    let live_url = server.url("/b.m3u8");
+    let archive_prefix = format!("{live_url}?utc={}&", now - 1_800);
+
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    step(app.press_key("enter"));
+    if replay {
+        step(app.press("id:sports-start-over >> role:button[Start from beginning]"));
+    } else {
+        let watch_live = "id:sports-start-over >> role:button[Watch live]";
+        step(app.wait_for(watch_live));
+        step(app.press_key("right"));
+        assert!(
+            app.screen()
+                .accessibility_state(watch_live)
+                .unwrap()
+                .selected
+        );
+        step(app.press_key("enter"));
+    }
+    step(app.run_for(DELAY));
+    let published = source.wait(app, "selected feed reaches the player", WAIT, |lifetime| {
+        !lifetime.sources.is_empty()
+    });
+    assert_eq!(published.sources.len(), 1);
+    if replay {
+        assert!(published.sources[0].starts_with(&archive_prefix));
+    } else {
+        assert_eq!(published.sources[0], live_url);
+    }
+    // The admitted source must fill the screen while the player is loading.
+    // Ready adds the playing panel rather than triggering the layout change.
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    wait_open(app, opens);
+    if replay {
+        step(app.wait_for("id:player-card >> text:Northport vs Lake City"));
+        step(app.wait_for("id:player-card >> text:/^Start time · /"));
+        let title = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.test_id.as_deref() == Some("player-card-title"))
+            .expect("the replay title");
+        assert_eq!(title.text.expect("title text").text.max_lines, 2);
+    } else {
+        wait_text(app, "player-banner-game", CURRENT_GAME);
+    }
+    assert_eq!(crate::vod_library::player(app), player);
+
+    step(app.back());
+    assert!(!app.screen().matches("id:sports-screen").unwrap());
+    step(app.back());
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    step(app.wait_for("id:sports-preview >> text:Current preview"));
+    assert_eq!(iptv_app::player_opens(0), opens + 1);
+    assert_eq!(crate::vod_library::player(app), player);
+}
+
+#[test]
 fn watch_live_promotes_a_verified_preview_after_reopening_sports() {
     use std::time::UNIX_EPOCH;
 
@@ -658,9 +743,15 @@ fn watch_live_promotes_a_verified_preview_after_reopening_sports() {
     step(app.wait_for("id:sports-start-over >> role:button[Start from beginning]"));
     step(app.press_key("right"));
     select(app);
+    // Watch live fills the screen; Back returns to the hub, where the game
+    // keeps playing in the preview.
     wait_open(app, before);
-    step(app.wait_for("id:sports-preview >> text:Current preview"));
+    step(app.wait_for_gone("id:sports-screen", WAIT));
     let opens = iptv_app::player_opens(0);
+    step(app.back());
+    step(app.back());
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    step(app.wait_for("id:sports-preview >> text:Current preview"));
 
     step(app.back());
     step(app.wait_for_gone("id:sports-screen", WAIT));

@@ -324,7 +324,9 @@ kickoff outside Today opens in Favorites. The game panel is the guide's
 context menu with game rows, not a separate surface.
 
 - **Now:** OK on a live game you can watch previews it first, and a second OK
-  goes full screen, as in the guide. OK on a game that can't play straight away
+  goes full screen, as in the guide. If OK opens the late-join choice,
+  **Watch live** and **Start from beginning** both play full screen immediately.
+  Back returns to the game in the hub. OK on a game that can't play straight away
   opens its panel instead: unsure channel, not on your channels, upcoming,
   finished, or a bye week. Menu, Hold OK, right-click, long press and **⋯**
   open the panel on any game. Back closes it like any menu; touch and pointer

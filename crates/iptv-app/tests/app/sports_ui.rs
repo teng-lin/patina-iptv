@@ -160,7 +160,9 @@ fn a_game_outside_the_visible_hours_is_an_edge_chip_that_jumps_to_it() {
 fn overlapping_games_share_one_team_label_and_keep_both_lanes_selectable() {
     let Some(_home) = isolated!() else { return };
     let mut app = open_state(Idiom::Desktop, "sports-guide-overlap");
+    step(app.set_environment("130% text", |env| env.font_scale = 1.3));
     wait_text(&mut app, "sports-team-name", "Northport");
+    step(app.wait_for("role:button[/^Northport – Pine Ridge · /]"));
     let nodes = app.screen().layout_nodes();
     let name = nodes
         .iter()
@@ -194,6 +196,30 @@ fn overlapping_games_share_one_team_label_and_keep_both_lanes_selectable() {
     assert_eq!(column.bounds.size.height, programs.bounds.size.height);
     assert!(first.bounds.origin.y + first.bounds.size.height <= second.bounds.origin.y);
     assert!(second.bounds.origin.x < first.bounds.origin.x + first.bounds.size.width);
+
+    let chip = nodes
+        .iter()
+        .find(|node| {
+            node.test_id.as_deref() == Some("sports-edge-chip")
+                && !node.hidden
+                && nodes.iter().any(|child| {
+                    child.parent == node.id
+                        && child
+                            .text
+                            .as_ref()
+                            .is_some_and(|text| text.text.text.starts_with("‹ "))
+                })
+                && nodes
+                    .iter()
+                    .any(|lane| lane.id == node.parent && lane.parent == programs.id)
+        })
+        .expect("the Northport row also offers its earlier game");
+    assert!(chip.bounds.origin.x < first.bounds.origin.x + first.bounds.size.width);
+    assert!(first.bounds.origin.x < chip.bounds.origin.x + chip.bounds.size.width);
+    assert!(
+        chip.bounds.origin.y >= second.bounds.origin.y + second.bounds.size.height,
+        "the earlier game chip must leave both visible lanes unobstructed"
+    );
 
     step(app.press_key("right"));
     wait_text(&mut app, "sports-focused-event", "Lake City – Northport");
@@ -277,6 +303,13 @@ fn hidden_scores_offer_start_over_before_preview() {
             .selected
     );
     step(app.wait_for("id:sports-start-over >> role:button[Watch live]"));
+    let title = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("sports-details-title"))
+        .expect("the late-join matchup title");
+    assert_eq!(title.text.expect("title text").text.max_lines, 3);
     assert!(!app.screen().matches("label:/68–64/").unwrap());
     step(app.press_key("escape"));
     step(app.wait_for_gone("id:sports-start-over", Duration::from_secs(3)));

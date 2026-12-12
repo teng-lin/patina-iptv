@@ -169,6 +169,16 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
             listing: Some(format!("{} at {}", home.0, away.0)),
         });
     }
+    if matches!(state, State::SportsOverlap) {
+        snapshot.events.push(Event {
+            key: EventKey("northport-pine".to_owned()),
+            league: league.clone(),
+            participants: vec![team(("Northport", "NP")), team(("Pine Ridge", "PR"))],
+            interval: Some(interval(NOW - 90 * 60, NOW - 65 * 60)),
+            scores: None,
+            status: EventStatus::Final,
+        });
+    }
     if matches!(state, State::SportsLogos) {
         snapshot.events.extend((0..2).map(|index| Event {
             key: EventKey(format!("unmatched-{index}")),

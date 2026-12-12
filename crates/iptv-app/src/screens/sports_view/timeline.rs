@@ -5,7 +5,7 @@ use iptv_presentation::sports::{Coverage, RowKey, Timeline};
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::fonts::{CHANNEL, MEDIUM, RULER, SANS};
+use crate::kit::fonts::{CAPTION, CHANNEL, MEDIUM, RULER, SANS, roboto_font};
 use crate::kit::guide_appearance::{self as look, Look};
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::ROW;
@@ -23,6 +23,8 @@ const TICK_LABEL_WIDTH: f32 = 72.0;
 const DRAG_SLOP: f32 = 8.0;
 /// A game narrower than this on screen shows as an edge chip.
 const CHIP_BELOW: f32 = 150.0;
+const CHIP_EDGE_PAD: f32 = 4.0;
+const CHIP_TEXT_PAD: f32 = 10.0;
 const WHEEL_PAD: f32 = 20_000.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +45,7 @@ struct TeamRow {
     /// The nearest game before and after the visible hours (or too narrow
     /// to read), shown as a chip at that edge.
     chips: [Option<Event>; 2],
+    chips_lane: usize,
 }
 
 impl TeamRow {
@@ -105,6 +108,15 @@ impl TeamRow {
                     .max(ends.len())
                     .max(touch_ends.len())
                     .max(1);
+                let chips = [before, after];
+                let chips_lane = if !cells.is_empty()
+                    && chips.iter().any(Option::is_some)
+                    && (touch || chips_overlap_cells(&chips, &cells, store.now(), viewport, size))
+                {
+                    lanes
+                } else {
+                    0
+                };
                 Self {
                     key: row.key,
                     name: row.team.map(|team| team.name.clone()),
@@ -112,7 +124,8 @@ impl TeamRow {
                     cells,
                     lanes,
                     bye,
-                    chips: [before, after],
+                    chips,
+                    chips_lane,
                 }
             })
             .collect()
@@ -598,11 +611,7 @@ fn team_row(
     let label = stored(name.unwrap_or_else(|| fallback().to_owned()));
     let touch_targets = crate::kit::ui_kit::touch_surface();
     let has_chips = chips.iter().any(Option::is_some);
-    let chips_lane = if touch_targets && has_chips && !row.cells.is_empty() {
-        row.lanes
-    } else {
-        0
-    };
+    let chips_lane = row.chips_lane;
     let lanes = row.lanes + usize::from(chips_lane > 0);
     let height = move || px(lane_height(size) * lanes as f32);
     let team_column = view()
@@ -675,7 +684,7 @@ fn team_row(
                 }))
                 .child(bye.then(|| bye_cell(store, kit, touch, size, selected, bye_team.clone())))
                 .child(has_chips.then(|| {
-                    // On touch, chips occupy a separate lane when the row has games.
+                    // Reserve a lane when chips would cover a game or its touch target.
                     let [before, after] = chips;
                     let end = |event: Option<Event>, after: bool| match event {
                         Some(event) => {
@@ -685,8 +694,9 @@ fn team_row(
                                     |style| {
                                         style
                                             .max_w(move || {
-                                                px((viewport.width.get() / 2.0 - size.of(4.0))
-                                                    .max(0.0))
+                                                px((viewport.width.get() / 2.0
+                                                    - size.of(CHIP_EDGE_PAD))
+                                                .max(0.0))
                                             })
                                             .overflow_hidden()
                                     },
@@ -700,7 +710,7 @@ fn team_row(
                         .left(px(0.0))
                         .w(move || px(viewport.width.get()))
                         .h(move || px(lane_height(size)))
-                        .px(move || size.px(4.0))
+                        .px(move || size.px(CHIP_EDGE_PAD))
                         .flex_row()
                         .items_center()
                         .justify_between()
@@ -811,6 +821,55 @@ fn bye_cell(
         )
 }
 
+fn chips_overlap_cells(
+    chips: &[Option<Event>; 2],
+    cells: &[Cell],
+    now: i64,
+    viewport: Viewport,
+    size: Scale,
+) -> bool {
+    let font = roboto_font(tv_hint_size(size.text_px(CAPTION)).0 * font_scale());
+    let chip_span = |event: &Option<Event>, after: bool| {
+        event.as_ref().map_or(0.0, |event| {
+            let label = chip_label(&chip_time(now, event), after);
+            measure_text(&font, &label).0.ceil() + size.of(CHIP_EDGE_PAD + 2.0 * CHIP_TEXT_PAD)
+        })
+    };
+    let before_end = chip_span(&chips[0], false);
+    let after_start = viewport.width.get() - chip_span(&chips[1], true);
+    // The default chip lane shares its vertical bounds with lane zero.
+    cells
+        .iter()
+        .enumerate()
+        .filter(|(_, cell)| cell.lane == 0)
+        .any(|(index, cell)| {
+            let (left, width) = cell_geometry(viewport, cell.event.interval, index, size);
+            width > 0.0 && (left < before_end || left + width > after_start)
+        })
+}
+
+fn chip_time(now: i64, event: &Event) -> String {
+    event.interval.map_or_else(String::new, |interval| {
+        let start = interval.start();
+        let today = crate::kit::clock::date_only(now);
+        let date = crate::kit::clock::date_only(start);
+        let time = crate::kit::clock::time_only(start);
+        if date == today {
+            time
+        } else {
+            format!("{date} {time}")
+        }
+    })
+}
+
+fn chip_label(when: &str, after: bool) -> String {
+    if after {
+        format!("{when} ›")
+    } else {
+        format!("‹ {when}")
+    }
+}
+
 /// A game outside the visible hours, at that edge: "Sun 4:05 PM ›". A
 /// press focuses it and brings it into view.
 fn edge_chip(
@@ -822,22 +881,8 @@ fn edge_chip(
     event: Event,
     after: bool,
 ) -> View {
-    let when = event.interval.map_or_else(String::new, |interval| {
-        let start = interval.start();
-        let today = crate::kit::clock::date_only(store.now());
-        let date = crate::kit::clock::date_only(start);
-        let time = crate::kit::clock::time_only(start);
-        if date == today {
-            time
-        } else {
-            format!("{date} {time}")
-        }
-    });
-    let label = if after {
-        format!("{when} ›")
-    } else {
-        format!("‹ {when}")
-    };
+    let when = chip_time(store.now(), &event);
+    let label = chip_label(&when, after);
     let spoken = format!("{} · {when}", super::display_title(store, &event));
     let key = event.key.clone();
     view()
@@ -848,7 +893,7 @@ fn edge_chip(
         .style_when(crate::kit::ui_kit::touch_surface, |style| {
             style.min_w(px(crate::kit::ui_kit::TOUCH))
         })
-        .px(move || size.px(10.0))
+        .px(move || size.px(CHIP_TEXT_PAD))
         .justify_center()
         .rounded(move || size.px(look::CELL_RADIUS))
         .bg(move || rgb(kit.with_theme(|t| t.background.alt)))
@@ -862,7 +907,7 @@ fn edge_chip(
             text(label)
                 .font_family(SANS)
                 .number_of_lines(1)
-                .text_size(move || tv_hint_size(size.text_px(crate::kit::fonts::CAPTION)))
+                .text_size(move || tv_hint_size(size.text_px(CAPTION)))
                 .text_color(rgb(crate::theme::LIST_TEXT)),
         )
 }
