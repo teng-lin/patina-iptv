@@ -516,6 +516,21 @@ pub const LEAGUES: &[League] = &[
                 early_allowance: NonZeroU32::new(60 * 60),
                 ..COMPATIBILITY_TIMING
             },
+            guide_candidate_suffixes: &["", "football", "soccer"],
+            guide_cup_competitions: &[
+                "FA Cup",
+                "Football Association Cup",
+                "League Cup",
+                "UEFA Champions League",
+                "Champions League",
+                "UEFA Europa League",
+                "Europa League",
+                "UEFA Europa Conference League",
+                "Europa Conference League",
+                "UEFA Conference League",
+                "Conference League",
+                "European Cup",
+            ],
             competition_exclusions: &[
                 "fa cup",
                 "football association cup",

@@ -340,6 +340,15 @@ use the guide's context menu.
   empty-row panel focuses the reminder for the next game when available. A
   game no channel lists says "None of your channels lists this game. Your
   provider may not carry it."
+- **Premier League guide evidence:** when no channel verifies a fixture,
+  Sports can offer a league-only listing that starts at kick-off or a listing
+  naming the match with insufficient evidence for verification. It keeps the
+  guide's title and programme start for the manual choice. Channels verified
+  for an overlapping match are excluded. After full time the guide title is
+  withheld and the programme interval is still available for replay lookup.
+  The runtime also makes first-run cup listings naming followed clubs
+  available to the hub as guide-only entries. These sit outside the league
+  schedule and carry no scores.
 - **Now:** removing a team or league from Favorites asks first, and says
   "The hub order and reminders change for everyone who uses this TV."
 - **Now:** a channel locked by parental controls never appears in the hub,
@@ -592,7 +601,9 @@ Upcoming), the channel and how sure Patina is: **On your channels** (verified),
 **Confirmed on this TV** (the viewer said so) or **Not verified**. Sports
 playback and announcements keep scores hidden even when the hub shows them.
 A channel name containing a score uses a channel label, and the info card and
-play bar skip a score-bearing Next listing. With the default TV bindings the
+play bar skip a score-bearing Next listing. The shared mask keeps programme
+titles such as “News at 10-30” and “Darts: 6-4 Classic” and hides results such
+as “FT: Alderwick 2 Brackenford 1”. With the default TV bindings the
 banner says **Hold OK for Live games**. After a switch from another game it
 adds **Right: back to <game>**. Right is the previous channel, unchanged.
 While Sports is enabled, a game it played comes back through its own path.

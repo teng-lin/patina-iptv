@@ -73,6 +73,23 @@ iptv-core/src/sports/leagues.rs	league 2
 iptv-core/src/sports/leagues.rs	league cup
 iptv-core/src/sports/leagues.rs	league one
 iptv-core/src/sports/leagues.rs	league two
+# Competition proper names carried by guide-only cup entries.
+iptv-core/src/sports/leagues.rs	Champions League
+iptv-core/src/sports/leagues.rs	Conference League
+iptv-core/src/sports/leagues.rs	Europa Conference League
+iptv-core/src/sports/leagues.rs	Europa League
+iptv-core/src/sports/leagues.rs	European Cup
+iptv-core/src/sports/leagues.rs	FA Cup
+iptv-core/src/sports/leagues.rs	Football Association Cup
+iptv-core/src/sports/leagues.rs	League Cup
+iptv-core/src/sports/leagues.rs	UEFA Champions League
+iptv-core/src/sports/leagues.rs	UEFA Conference League
+iptv-core/src/sports/leagues.rs	UEFA Europa Conference League
+iptv-core/src/sports/leagues.rs	UEFA Europa League
+# Guide result cues used to withhold score-bearing copy.
+iptv-core/src/sports/spoilers.rs	full time
+iptv-runtime/src/sports/local/guide_cups.rs	final score
+iptv-runtime/src/sports/local/guide_cups.rs	full time
 # Folded guide phrase used to abstain on round-ups.
 iptv-runtime/src/sports/retrieval.rs	matches include
 # Folded guide prefixes used to abstain on placeholders.

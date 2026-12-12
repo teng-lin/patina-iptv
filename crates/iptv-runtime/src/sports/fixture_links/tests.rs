@@ -592,6 +592,7 @@ fn a_display_order_change_does_not_invalidate_a_fixture_airing() {
         ],
         names: NameEvidence::Title,
         direct: true,
+        candidate: None,
         guide_event: None,
     });
     let refreshed = fixtures::FixtureRecord {

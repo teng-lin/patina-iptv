@@ -853,7 +853,7 @@ pub(super) fn fold_matchup(text: &str, grammar: &GuideGrammar) -> String {
     fold_body(text)
 }
 
-fn strip_leading_word<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+pub(super) fn strip_leading_word<'a>(text: &'a str, word: &str) -> Option<&'a str> {
     text.strip_prefix(word)?.strip_prefix(' ')
 }
 

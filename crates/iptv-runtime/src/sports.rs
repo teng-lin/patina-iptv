@@ -35,6 +35,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub use directory::{listed_teams, roster_team_key};
+pub use local::guide_cups::GuideCupAiring;
 pub use reminders::Kickoff;
 
 /// Whether the league participates in the current Sports Hub rollout.
@@ -152,9 +153,15 @@ pub struct SportsSnapshot {
     fixture_approvals: Vec<iptv_library::inspection::SportsFixtureApproval>,
     reminder_projections: Vec<(EventKey, EventKey)>,
     team_logos: HashMap<TeamKey, Vec<fixtures::TeamLogo>>,
+    guide_cups: BTreeMap<TeamKey, Vec<GuideCupAiring>>,
 }
 
 impl SportsSnapshot {
+    /// First-run cup listings from the guide for a followed club.
+    pub fn guide_cup_airings(&self, team: &TeamKey) -> &[GuideCupAiring] {
+        self.guide_cups.get(team).map_or(&[], Vec::as_slice)
+    }
+
     /// Canonical event keys with an observed fixture record in the accepted window.
     pub fn fixture_event_keys(&self) -> &BTreeSet<EventKey> {
         &self.fixture_events
@@ -245,6 +252,7 @@ struct FixtureProof {
     names: retrieval::NameEvidence,
     direct: bool,
     guide_event: Option<EventKey>,
+    candidate: Option<GuideCandidateReason>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -271,6 +279,17 @@ impl LocalProof {
     }
 }
 
+/// Why this guide listing can be offered for manual inspection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuideCandidateReason {
+    /// The listing names the competition and starts at the fixture's kickoff.
+    LeagueOnly,
+    /// The programme starts before the league's allowed lead-in.
+    StartsTooEarly,
+    /// The listing names the matchup but lacks enough evidence for verification.
+    UnverifiedAiring,
+}
+
 /// A source-specific local option with its original evidence envelope.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SportsOption {
@@ -295,7 +314,15 @@ impl SportsOption {
     /// The guide listing's own title for the airing, when local guide
     /// data proposed it.
     pub fn listing_title(&self) -> Option<&str> {
-        self.proof.as_ref().map(|proof| proof.title.as_str())
+        self.proof
+            .as_ref()
+            .map(|proof| proof.title.as_str())
+            .filter(|title| !title.is_empty())
+    }
+
+    /// The reason for offering an unverified guide listing on a scheduled fixture.
+    pub fn guide_candidate_reason(&self) -> Option<GuideCandidateReason> {
+        self.proof.as_ref()?.fixture.as_ref()?.candidate
     }
 
     fn display_under(&mut self, event: &EventKey) {
@@ -378,14 +405,33 @@ fn observe_fixtures(cache: &fixtures::Cache, window: Interval, now: i64) -> fixt
 }
 
 fn fixture_current(proof: &LocalProof, retrieval: &retrieval::Retrieval<'_>) -> bool {
-    let matching = retrieval.find(
+    let matching = retrieval.find_listing(
         &proof.title,
         proof.sub_title.as_deref(),
         &proof.category,
         &proof.station,
         proof.description.as_deref(),
-        proof.airing.start(),
+        proof.airing,
     );
+    if let Some(fixture) = &proof.fixture
+        && fixture.names == retrieval::NameEvidence::LeagueOnly
+    {
+        return matches!(matching, retrieval::Match::Unknown)
+            && retrieval
+                .league_only_games(
+                    &proof.title,
+                    proof.sub_title.as_deref(),
+                    &proof.category,
+                    proof.description.as_deref(),
+                    proof.airing.start(),
+                )
+                .into_iter()
+                .any(|record| {
+                    record.identity == fixture.identity
+                        && record.event.key == fixture.event
+                        && record.event.interval == Some(fixture.kickoff)
+                });
+    }
     match (&proof.fixture, matching) {
         (None, retrieval::Match::Unknown) => true,
         (None, retrieval::Match::Unique(record, retrieval::NameEvidence::Title)) => {
@@ -490,6 +536,7 @@ fn finish_snapshot(
     });
     let broadcast_hints = broadcasters::current(hints, &observed, now);
     fixture_links::project(snapshot, observed, now);
+    fixture_links::finish_guide_candidates(snapshot, now);
     broadcasters::attach(snapshot, broadcast_hints);
     snapshot.events.sort_by(|a, b| {
         (a.interval.is_none(), a.interval, &a.key).cmp(&(b.interval.is_none(), b.interval, &b.key))
@@ -552,11 +599,17 @@ impl Runtime {
                             .flat_map(|group| &group.options)
                             .map(|option| &option.choice),
                     )
-                    .map(|choice| ChannelRef {
-                        source: SourceId(choice.option.channel.source),
-                        content: iptv_providers::ContentId::from_stored(
-                            &choice.option.channel.channel,
-                        ),
+                    .map(|choice| &choice.option.channel)
+                    .chain(
+                        snapshot
+                            .guide_cups
+                            .values()
+                            .flatten()
+                            .map(|cup| &cup.channel),
+                    )
+                    .map(|channel| ChannelRef {
+                        source: SourceId(channel.source),
+                        content: iptv_providers::ContentId::from_stored(&channel.channel),
                     })
                     .collect();
                 channels.sort();

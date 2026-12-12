@@ -1323,8 +1323,11 @@ fn premier_league_scoped_description_is_lazy_and_requires_first_run() {
         broadcast: iptv_epg::Broadcast::Live,
         ..plain
     }));
+    assert!(
+        retrieval.wants_description(&plain),
+        "a plain listing can supply a candidate"
+    );
     for input in [
-        plain,
         SportsDescriptionInput {
             broadcast: iptv_epg::Broadcast::PreviouslyShown,
             ..input
@@ -1931,4 +1934,197 @@ fn premier_league_scoped_description_does_not_explain_a_multi_listing() {
             .iter()
             .all(|choice| choice.option.status != WatchStatus::Confirmed)
     );
+}
+
+#[test]
+fn guide_candidate_corpus_matches_status_time_and_spoiler_rules() {
+    use super::GuideCandidateReason::{LeagueOnly, StartsTooEarly, UnverifiedAiring};
+
+    let corpus = include_str!("fixture_links/matching-candidates.tsv");
+    for row in corpus.lines().skip(1) {
+        let (case, expected) = row.rsplit_once('\t').unwrap();
+        let case = Case::parse(case);
+        let window = Interval::new(KICKOFF - 2 * DAY, KICKOFF + 2 * DAY).unwrap();
+        let finished = case.scenario == "final-draw";
+        let now = KICKOFF + if finished { 120 } else { 1 } * MINUTE;
+        let (target, observed) = case.fixtures(window);
+        let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
+        let mut evidence = case.evidence(now);
+        evidence.airings.retain_mut(|airing| {
+            if !retrieval.wants_description(&description_input(airing)) {
+                airing.description = None;
+            }
+            retrieval.retains_listing(
+                &airing.title,
+                airing.sub_title.as_deref(),
+                &airing.category,
+                airing.description.as_deref(),
+                airing.from,
+            )
+        });
+        let (mut snapshot, _) =
+            super::project_guide(evidence, window, now, &retrieval, Vec::new(), |_| {
+                Ok::<_, Infallible>(false)
+            })
+            .unwrap();
+        super::finish_snapshot(&mut snapshot, observed, Vec::new(), now);
+        let choices: Vec<_> = snapshot
+            .options
+            .iter()
+            .filter(|choice| choice.option.event == target)
+            .collect();
+
+        let reason = match expected {
+            "none" => {
+                assert!(choices.is_empty(), "{}: {choices:?}", case.id);
+                continue;
+            }
+            "confirmed" => {
+                assert_eq!(choices.len(), 1, "{}", case.id);
+                assert_eq!(
+                    choices[0].option.status,
+                    WatchStatus::Confirmed,
+                    "{}",
+                    case.id
+                );
+                assert_eq!(choices[0].guide_candidate_reason(), None, "{}", case.id);
+                continue;
+            }
+            "league-only" => LeagueOnly,
+            "too-early" => StartsTooEarly,
+            "unverified" => UnverifiedAiring,
+            _ => panic!("unknown candidate expectation for {}", case.id),
+        };
+        assert_eq!(choices.len(), 1, "{}", case.id);
+        let choice = choices[0];
+        assert_eq!(choice.option.status, WatchStatus::Possible, "{}", case.id);
+        assert!(!choice.proof().unwrap().initially_confirmed, "{}", case.id);
+        assert_eq!(choice.guide_candidate_reason(), Some(reason), "{}", case.id);
+        assert_eq!(choice.option.airing.start(), case.start(), "{}", case.id);
+        assert_eq!(
+            choice.listing_title(),
+            (!finished).then_some(case.title),
+            "{}",
+            case.id
+        );
+        if case.scenario == "simultaneous-description" {
+            assert_eq!(
+                snapshot.options.len(),
+                2,
+                "each plausible fixture has a candidate"
+            );
+        }
+    }
+}
+
+#[test]
+fn guide_candidates_are_removed_by_verified_coverage_for_the_event_or_channel() {
+    let case = Case {
+        id: "guide-candidate-overlap",
+        eligible: false,
+        scenario: "simultaneous-description",
+        league: "premier-league",
+        away: "Calderby Rovers",
+        home: "Thornwick United",
+        channel: "Matchday Extra 2",
+        title: "Live Premier League Football",
+        description: "",
+        offset: 0,
+        xmltv_mark: "live",
+        known_failure: "",
+        category: "",
+        kickoff: KICKOFF,
+        stop_offset: None,
+    };
+    let now = KICKOFF + MINUTE;
+    let window = Interval::new(KICKOFF - DAY, KICKOFF + DAY).unwrap();
+    for verified_channel in [case.channel, "Meridian Sport 1"] {
+        let (target, observed) = case.fixtures(window);
+        let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
+        let mut evidence = case.evidence(now);
+        let verified = Case {
+            id: "verified",
+            channel: verified_channel,
+            title: "Premier League: Thornwick United v Calderby Rovers",
+            ..case
+        };
+        evidence.airings.extend(verified.evidence(now).airings);
+        let (mut snapshot, _) =
+            super::project_guide(evidence, window, now, &retrieval, Vec::new(), |_| {
+                Ok::<_, Infallible>(false)
+            })
+            .unwrap();
+        super::finish_snapshot(&mut snapshot, observed, Vec::new(), now);
+        assert!(snapshot.options.iter().any(|choice| {
+            choice.option.event == target && choice.option.status == WatchStatus::Confirmed
+        }));
+        let candidates: Vec<_> = snapshot
+            .options
+            .iter()
+            .filter(|choice| choice.guide_candidate_reason().is_some())
+            .collect();
+        if verified_channel == case.channel {
+            assert!(
+                candidates.is_empty(),
+                "the channel is busy with a verified fixture"
+            );
+        } else {
+            let [choice] = candidates.as_slice() else {
+                panic!("only the uncovered fixture should keep a candidate: {candidates:?}");
+            };
+            assert_ne!(choice.option.event, target);
+        }
+    }
+}
+
+#[test]
+fn guide_cup_fixture_is_never_a_league_watch_option() {
+    let now = KICKOFF + MINUTE;
+    let window = Interval::new(KICKOFF - DAY, KICKOFF + DAY).unwrap();
+    let case = Case {
+        id: "guide-cup",
+        eligible: false,
+        scenario: "ordinary",
+        league: "premier-league",
+        away: "West Halden United",
+        home: "Thornwick United",
+        channel: "Meridian Sport 2",
+        title: "FA Cup: West Halden United v Pennyford Town",
+        description: "",
+        offset: 0,
+        xmltv_mark: "live",
+        known_failure: "",
+        category: "FA Cup",
+        kickoff: KICKOFF,
+        stop_offset: None,
+    };
+    let (_, observed) = case.fixtures(window);
+    let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
+    assert!(retrieval.retains_listing(case.title, None, case.category, None, case.start()));
+    let mut evidence = case.evidence(now);
+    let team = iptv_core::sports::TeamKey::fixture("espn", "soccer", case.league, "991003");
+    evidence
+        .follows
+        .push(iptv_library::inspection::SportsPreference::Team(
+            team.0.clone(),
+        ));
+    let (mut snapshot, _) =
+        super::project_guide(evidence, window, now, &retrieval, Vec::new(), |_| {
+            Ok::<_, Infallible>(false)
+        })
+        .unwrap();
+    super::finish_snapshot(&mut snapshot, observed, Vec::new(), now);
+    assert_eq!(
+        snapshot.events.len(),
+        1,
+        "only the scheduled league fixture"
+    );
+    assert!(snapshot.options.is_empty());
+    let [cup] = snapshot.guide_cup_airings(&team) else {
+        panic!("the followed club should get its guide cup airing");
+    };
+    assert_eq!(cup.competition, "FA Cup");
+    assert_eq!(cup.title, case.title);
+    assert_eq!(cup.channel.channel, case.channel);
+    assert_eq!(cup.airing.start(), case.start());
 }

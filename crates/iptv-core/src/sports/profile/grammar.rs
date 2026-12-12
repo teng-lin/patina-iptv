@@ -269,6 +269,10 @@ pub struct MatchupProfile {
     pub prefixes: &'static [&'static str],
     /// Folded labels for rival competitions. These block title prefixes and category cues.
     pub competition_exclusions: &'static [&'static str],
+    /// Folded suffixes allowed after the league name on an unnamed guide candidate.
+    pub guide_candidate_suffixes: &'static [&'static str],
+    /// Cup competitions eligible for a guide-only listing for a followed club.
+    pub guide_cup_competitions: &'static [&'static str],
     pub names: NameDecorations,
     /// How generic guide labels interact with the competition.
     pub guide_scope: GuideLeagueScope,
@@ -286,6 +290,8 @@ impl MatchupProfile {
             timing: COMPATIBILITY_TIMING,
             prefixes,
             competition_exclusions: &[],
+            guide_candidate_suffixes: &[],
+            guide_cup_competitions: &[],
             names: NameDecorations::PLAIN,
             guide_scope: GuideLeagueScope::Competition,
             scoped_roster_aliases: false,
