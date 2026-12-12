@@ -2,6 +2,9 @@
 
 use iptv_core::favorites::Recent;
 
+mod selection;
+pub use selection::{Decision, LiveHistoryTiming, Outcome, Reopen, Selection};
+
 /// The channels played live, newest first, by content identity (stable
 /// keys): "previous channel" and the player's History list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

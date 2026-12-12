@@ -254,10 +254,7 @@ pub(crate) fn command(owner: Owner, cmd: PanelCommand) {
         cmd,
         PanelCommand::ShowBanner | PanelCommand::HideAndShowBanner
     ) && crate::root::channels_list::is_open_untracked(owner)
-        && untracked(|| {
-            crate::root::sports_watch::playing(owner)
-                || crate::root::sports_watch::pending_live_ticket(owner).is_some()
-        })
+        && untracked(|| crate::root::sports_watch::live_game_playing_or_starting(owner))
     {
         if s.shown_untracked() == Shown::Banner {
             s.command(PanelCommand::Hide);

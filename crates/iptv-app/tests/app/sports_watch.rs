@@ -764,6 +764,122 @@ fn a_pending_channel_change_shows_the_destination_instead_of_the_previous_game()
 }
 
 #[test]
+fn a_verified_tile_reauthorizes_while_the_main_channel_waits_for_a_pin() {
+    let Some(home) = sports_home!() else { return };
+    reauthorize_verified_tile(home, true);
+}
+
+#[test]
+fn a_verified_tile_reauthorizes_across_the_main_games_own_reopen() {
+    let Some(home) = sports_home!() else { return };
+    reauthorize_verified_tile(home, false);
+}
+
+fn reauthorize_verified_tile(home: crate::isolated::Home, pin: bool) {
+    use nsh_core::{EventKind, EventPayload, MountItem, NodeId};
+    use serde_json::json;
+    use std::time::Duration;
+
+    let server = streams();
+    let mut fixture = launch(&server, home, true, &["Local A"]);
+    let app = &mut fixture.app;
+    let main = crate::vod_library::player(app);
+    let players = crate::recorded::Recorded::<[Option<(NodeId, u64)>; 2]>::default();
+    let observed = players.clone();
+    app.observe(move |_, batch| {
+        for item in &batch.items {
+            if let MountItem::ComponentProps { id, props } = item {
+                for (name, value) in props {
+                    if name.as_ref() == "source"
+                        && let Some(token) = value.as_ref().and_then(|v| v["token"].as_u64())
+                    {
+                        observed.record(|players| {
+                            players[usize::from(*id != main)] = Some((*id, token))
+                        });
+                    }
+                }
+            }
+        }
+    });
+    let send = |app: &mut Headless, (id, token), name: &str| {
+        let data = match name {
+            "state" => json!({"token": token, "state": "ready"}),
+            _ => json!({"token": token, "allowed": true}),
+        };
+        app.engine().control().dispatch_event(
+            id,
+            EventKind::NativeEvent,
+            EventPayload::Native {
+                name: name.into(),
+                data,
+            },
+        );
+        app.settle();
+    };
+
+    let before = iptv_app::player_opens(0);
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    select(app);
+    wait_open(app, before);
+    step(app.long_press("id:sports-game >> text:Red Valley – Summit >> nth=0"));
+    step(app.press("id:menu-panel >> role:menuitem[Add Local C live to multiview]"));
+    step(app.run_for(DELAY));
+    let [game, tile] = players
+        .wait(app, "both games published", WAIT, |p| {
+            p.iter().all(Option::is_some)
+        })
+        .map(Option::unwrap);
+    send(app, tile, "state");
+    let opens = [0, 1].map(iptv_app::player_opens);
+    let resumed = |app: &mut Headless, (id, token), what| {
+        let surface = usize::from(id != main);
+        let next = players.wait(app, what, WAIT, |p| {
+            p[surface].is_some_and(|(player, next)| player == id && next != token)
+        });
+        send(app, next[surface].unwrap(), "state");
+    };
+
+    if pin {
+        // A full-screen detour keeps Local C mounted. Ch− on Local B asks for A's PIN.
+        for _ in 0..2 {
+            if app.screen().matches("id:multiview-menu").unwrap() {
+                break;
+            }
+            step(app.press("id:multiview-ui >> role:button[/^Local B/]"));
+        }
+        step(app.press("id:multiview-menu >> text:Full screen"));
+        step(app.wait_for_gone("id:multiview-tile", WAIT));
+        step(app.press_key("down"));
+        step(app.run_for(DELAY));
+        step(app.wait_for(PIN_PROMPT));
+        send(app, tile, "reauthorize");
+        resumed(app, tile, "the tile resumes behind the PIN");
+        step(app.press("id:parental-cancel"));
+        step(app.wait_for_gone(PIN_PROMPT, WAIT));
+        assert_eq!(iptv_app::player_opens(0), opens[0]);
+    } else {
+        // The host asks once per player. Main finishes first, changing only its own session.
+        let first = iptv_app::hold_source_preparation();
+        send(app, game, "reauthorize");
+        step(app.wait_outside("main starts preparing", WAIT, || {
+            first.wait_entered(Duration::ZERO)
+        }));
+        let second = iptv_app::hold_source_preparation();
+        send(app, tile, "reauthorize");
+        step(app.wait_outside("tile starts preparing", WAIT, || {
+            second.wait_entered(Duration::ZERO)
+        }));
+        drop(first);
+        resumed(app, game, "the main game resumes");
+        drop(second);
+        resumed(app, tile, "the tile resumes");
+        assert_eq!(iptv_app::player_opens(0), opens[0] + 1);
+    }
+    assert_eq!(iptv_app::player_opens(1), opens[1] + 1);
+}
+
+#[test]
 fn the_multiview_grid_hides_the_game_question_after_the_picker_closes() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
