@@ -171,6 +171,16 @@ fn answer(query: &[u8]) -> Option<Vec<u8>> {
 const PLAYLIST: &[u8] =
     b"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n/segment.ts\n#EXT-X-ENDLIST\n";
 
+/// Exact HTTP response allowed through the probe's local media listener.
+pub fn media_response(request: &[u8]) -> Option<Vec<u8>> {
+    if !request.starts_with(b"GET /stream.m3u8 HTTP/1.1\r\n")
+        && !request.starts_with(b"GET /segment.ts HTTP/1.1\r\n")
+    {
+        return None;
+    }
+    Some(Response::parse(request)?.prefix)
+}
+
 struct Response {
     prefix: Vec<u8>,
     sent: usize,

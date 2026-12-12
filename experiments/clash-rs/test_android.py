@@ -1,5 +1,6 @@
 """Local checks for the standalone Android measurement commands."""
 
+import fcntl
 from io import StringIO
 from pathlib import Path
 import subprocess
@@ -84,6 +85,43 @@ class AndroidTests(unittest.TestCase):
         self.assertEqual(list(package.call_args.args[-1]), abis)
         output.assert_called_with("combined", 202, 348, 146)
 
+    def test_size_and_device_commands_share_exclusive_output_lock(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("android.OUT", Path(directory)),
+            patch.dict("os.environ", ANDROID_HOME="/sdk"),
+            patch("builtins.print"),
+        ):
+            lock = android.OUT / ".measurement.lock"
+            exclusive = fcntl.LOCK_EX | fcntl.LOCK_NB
+
+            def assert_locked(*args):
+                with lock.open("a") as other, self.assertRaises(BlockingIOError):
+                    fcntl.flock(other, exclusive)
+                return Path("/release")
+
+            sizes = iter([10, 10, 20, 30, 30, 60])
+
+            def package(*args):
+                assert_locked()
+                return next(sizes)
+
+            with (
+                patch("sys.argv", ["android.py", "size", "arm64-v8a", "x86_64"]),
+                patch("android.build", side_effect=assert_locked),
+                patch("android.package", side_effect=package) as pack,
+            ):
+                android.main()
+            self.assertEqual(pack.call_count, 6)
+            with (
+                patch("sys.argv", ["android.py", "run", "--serial", "device"]),
+                patch("android.run", side_effect=assert_locked) as run,
+            ):
+                android.main()
+            run.assert_called_once()
+            with lock.open("a") as other:
+                fcntl.flock(other, exclusive)
+
     def test_invalid_commands_stop_before_build(self):
         for args, home in [
             (["size"], ""), (["run"], "/sdk"), (["size", "x86"], "/sdk"),
@@ -161,3 +199,30 @@ class AndroidTests(unittest.TestCase):
                 if failure:
                     self.assertIn("cleanup failed", errors.getvalue())
                     self.assertIn(str(cleanup_error), errors.getvalue())
+
+    @patch("android.build", return_value=Path("/release"))
+    @patch("android.subprocess.run")
+    def test_mkdir_interruption_cleans_up_but_explicit_failure_preserves_directory(self, run, build):
+        for failure, cleanup in [
+            (KeyboardInterrupt(), True),
+            (subprocess.TimeoutExpired("mkdir", 30), True),
+            (subprocess.CalledProcessError(-2, "mkdir"), True),
+            (subprocess.CalledProcessError(1, "mkdir"), False),
+        ]:
+            with self.subTest(failure=failure), patch("builtins.print"):
+                run.reset_mock()
+                run.side_effect = [
+                    subprocess.CompletedProcess([], 0, stdout="arm64-v8a"),
+                    subprocess.CompletedProcess([], 0, stdout="36"),
+                    failure,
+                    subprocess.CompletedProcess([], 0, stdout=""),
+                ]
+                with self.assertRaises(type(failure)) as caught:
+                    android.run(Path("/sdk"), "emulator-5554")
+                self.assertIs(caught.exception, failure)
+                mkdir = run.call_args_list[2].args[0]
+                self.assertIn("mkdir", mkdir)
+                if cleanup:
+                    self.assertEqual(run.call_args.args[0][-3:], ["rm", "-rf", mkdir[-1]])
+                else:
+                    self.assertEqual(run.call_count, 3)

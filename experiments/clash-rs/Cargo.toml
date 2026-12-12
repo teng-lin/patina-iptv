@@ -34,7 +34,7 @@ getrandom = { version = "0.4", optional = true }
 iptv-import = { path = "../../crates/iptv-import", optional = true }
 iptv-net = { path = "../../crates/iptv-net", optional = true }
 iptv-providers = { path = "../../crates/iptv-providers", optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util"], optional = true }
 tempfile = { version = "3", optional = true }
 
 [patch.crates-io]

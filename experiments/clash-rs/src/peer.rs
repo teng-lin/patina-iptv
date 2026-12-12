@@ -2,6 +2,7 @@
 //! The only OS socket is the encrypted transport. No packet is forwarded.
 
 mod origin;
+pub use origin::media_response;
 
 use std::io::{self, ErrorKind};
 use std::net::{Ipv4Addr, UdpSocket};

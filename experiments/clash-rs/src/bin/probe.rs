@@ -9,10 +9,14 @@ use iptv_providers::HttpRequest;
 use patina_clash::{Engine, peer::Peer};
 use std::{
     io::ErrorKind,
-    net::{Ipv4Addr, TcpListener},
+    net::{Ipv4Addr, SocketAddr, TcpListener},
     time::{Duration, Instant},
 };
-use tokio::time::timeout;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener as AsyncListener, TcpStream},
+    time::timeout,
+};
 
 type Check<T = ()> = Result<T, &'static str>;
 const LIMIT: Duration = Duration::from_secs(30);
@@ -84,6 +88,69 @@ async fn playback(client: &NetClient, source: &str, cast: bool) -> Check {
     verify_ts(&data)
 }
 
+async fn headers(socket: &mut TcpStream) -> Check<Vec<u8>> {
+    let mut buf = [0; 8192];
+    let mut n = 0;
+    while n < buf.len() {
+        let read = socket
+            .read(&mut buf[n..])
+            .await
+            .map_err(|_| "read request")?;
+        if read == 0 {
+            break;
+        }
+        n += read;
+        if buf[..n].ends_with(b"\r\n\r\n") {
+            return Ok(buf[..n].to_vec());
+        }
+    }
+    Err("missing or oversized headers")
+}
+
+// The relay has its own redirect policy. Keep its origin bound for the
+// entire media run and release only exact generated HTTP messages. Even
+// a replacement tunnel listener cannot supply a Location or playlist URL.
+async fn serve_media(listener: &AsyncListener, tunnel: SocketAddr) -> Check {
+    loop {
+        let (mut downstream, _) = listener.accept().await.map_err(|_| "accept media")?;
+        let request = headers(&mut downstream).await?;
+        let expected = patina_clash::peer::media_response(&request).ok_or("unknown media path")?;
+        let mut upstream = TcpStream::connect(tunnel)
+            .await
+            .map_err(|_| "connect media")?;
+        upstream
+            .write_all(&request)
+            .await
+            .map_err(|_| "send media request")?;
+        let mut response = vec![0; expected.len()];
+        upstream
+            .read_exact(&mut response)
+            .await
+            .map_err(|_| "short media response")?;
+        if response != expected {
+            return Err("unexpected media response");
+        }
+        downstream
+            .write_all(&response)
+            .await
+            .map_err(|_| "return media response")?;
+    }
+}
+
+async fn guarded_media(client: &NetClient, tunnel: SocketAddr) -> Check {
+    let listener = AsyncListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .map_err(|_| "bind media")?;
+    let root = format!(
+        "http://{}",
+        listener.local_addr().map_err(|_| "media address")?
+    );
+    tokio::select! {
+        result = serve_media(&listener, tunnel) => result,
+        result = media(client, &root) => result,
+    }
+}
+
 async fn media(client: &NetClient, root: &str) -> Check {
     let source = format!("{root}/stream.m3u8");
     playback(client, &source, false).await?;
@@ -145,14 +212,19 @@ async fn canary_path(engine: &Engine, peer: &Peer, port: u16) -> Check {
     Ok(())
 }
 
-async fn exercise(engine: &Engine, peer: &mut Peer, port: u16) -> Check {
-    let client = NetClient::new(NetConfig {
+fn probe_client() -> Check<NetClient> {
+    NetClient::new(NetConfig {
+        max_redirects: 0,
         read_timeout: Duration::from_secs(6),
         request_timeout: LIMIT,
         allow_files: false,
         ..Default::default()
     })
-    .map_err(|_| "client setup")?;
+    .map_err(|_| "client setup")
+}
+
+async fn exercise(engine: &Engine, peer: &mut Peer, port: u16) -> Check {
+    let client = probe_client()?;
     let root = format!("http://{}", engine.domain_addr());
     let url = format!("{root}/bytes/{SAMPLE}");
     let mut restricted = HttpRequest::get(&url);
@@ -203,7 +275,7 @@ async fn exercise(engine: &Engine, peer: &mut Peer, port: u16) -> Check {
         }
     }
     let before_media = peer.requests();
-    timeout(LIMIT, media(&client, &root))
+    timeout(LIMIT, guarded_media(&client, engine.domain_addr()))
         .await
         .map_err(|_| "media deadline")??;
     if peer.requests() < before_media + 6 {
@@ -239,4 +311,45 @@ async fn main() -> Check {
     result?;
     println!("peer loss interrupted active stream, fresh requests failed, direct connections=0");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reject_redirects_before_following_and_before_relay_delivery() {
+        let mock = AsyncListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = mock.local_addr().unwrap();
+        let client = probe_client().unwrap();
+        let redirect = || async {
+            let (mut stream, _) = mock.accept().await.unwrap();
+            headers(&mut stream).await.unwrap();
+            // Long enough to test exact response comparison, not just early EOF.
+            let mut reply = b"HTTP/1.1 302 Found\r\nLocation: /forbidden\r\n\
+                Content-Length: 256\r\nConnection: close\r\n\r\n"
+                .to_vec();
+            reply.extend([b'x'; 256]);
+            stream.write_all(&reply).await.unwrap();
+        };
+        let check = async {
+            let request = HttpRequest::get(format!("http://{addr}/stream.m3u8"));
+            let (_, result) = tokio::join!(redirect(), client.fetch(request));
+            assert!(matches!(result, Err(error) if error.kind == FetchErrorKind::Redirect));
+
+            let listener = AsyncListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let mut socket = TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+            socket
+                .write_all(b"GET /stream.m3u8 HTTP/1.1\r\nHost: stream.test\r\n\r\n")
+                .await
+                .unwrap();
+            let (_, result) = tokio::join!(redirect(), serve_media(&listener, addr));
+            assert_eq!(result, Err("unexpected media response"));
+            let mut byte = [0];
+            assert_eq!(socket.read(&mut byte).await.unwrap(), 0);
+        };
+        timeout(Duration::from_secs(5), check).await.unwrap();
+    }
 }

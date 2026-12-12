@@ -4,6 +4,7 @@ Run these commands from `experiments/clash-rs` on macOS or x86-64 Linux with
 Python 3.10+, CMake, Ninja and the repository's Rust toolchain. Point
 `ANDROID_HOME` at the SDK with platform 36, build tools 36.0.0, platform tools
 and NDK 30.0.16248370. The script sets the API 26 cross-compilers per target.
+Both commands hold an exclusive lock while using the shared build outputs.
 The host tests need only Python.
 
 ```sh

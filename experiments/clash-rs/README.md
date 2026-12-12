@@ -45,7 +45,12 @@ synthetic data. There is no profile import, key file or external server.
    `DIRECT` handler after parsing. Ordinary routing can otherwise select
    it when a handler is missing. The engine tests exercise a bad outbound.
    The API only accepts port numbers, so there is a bind handoff race.
-   Listener readiness alone never counts as a successful transfer.
+   The probe disables redirects on its HTTP client. A separate loopback
+   listener stays bound throughout the media checks. It forwards requests
+   for the two fixture paths and checks the full status line, headers and
+   body against the generated response before returning any bytes to the
+   relays. This prevents a substitute listener from redirecting a relay
+   or inserting an external playlist URL.
 3. Exercise Patina's unmodified `NetClient` on a numeric loopback origin.
    Verify the public-only policy rejects it. For the explicitly selected
    fixture, require a DNS query and decrypted HTTP requests inside the peer.
@@ -113,19 +118,22 @@ feature passed bans and failed three checks. Do not distribute this build.
 
 ## Measurements on 2026-12-12
 
-Each release run transferred three 4 MiB bodies after warm-up. The Apple M4
-host was also compiling code. Use these samples to check reproducibility.
-Throughput depends on host load.
+Each release run transferred three 4 MiB bodies after warm-up. The first
+runs shared the Apple M4 host with ongoing builds. We repeated both probes
+after disabling redirects and checking the media responses. Host load can
+vary considerably, especially when running both endpoints in an emulator.
 
 | Environment | Sample 1 (Mbps) | Sample 2 (Mbps) | Sample 3 (Mbps) |
 | --- | ---: | ---: | ---: |
 | macOS, ARM64 | 148.80 | 126.95 | 111.59 |
 | Android TV emulator, API 36, ARM64, two virtual CPUs | 45.10 | 41.05 | 34.43 |
+| macOS, ARM64, repeat | 167.88 | 172.12 | 167.10 |
+| Same Android TV emulator, repeat | 155.10 | 158.26 | 152.99 |
 
-Both runs observed ten tunneled DNS queries and ten HTTP requests before
+Each run observed ten tunneled DNS queries and ten HTTP requests before
 the interruption test. The playback and Cast relays returned the expected
 HLS media. Live recording reported early EOF at the finite playlist's
-`ENDLIST` and retained all eight expected transport packets. Both runs
+`ENDLIST` and retained all eight expected transport packets. All four runs
 observed the canary SYN inside the tunnel and zero connections on the
 host canary. The Android runner removed its temporary directory.
 
@@ -134,7 +142,7 @@ the device probe there and measure sustained playback and reconnects with
 an independent test peer before setting a supported bitrate.
 
 The [Android size comparison](ANDROID.md) produced the following unsigned
-APK sizes in bytes on two runs. Each pair differs only in the stripped
+APK sizes in bytes on three runs. Each pair differs only in the stripped
 native library. The baseline exports the same entry point with the engine
 disabled. Both omit the test peer, traffic generator and Patina app.
 

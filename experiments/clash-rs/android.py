@@ -1,6 +1,7 @@
 """Measure isolated clash-rs APK size and run the synthetic probe on Android."""
 
 import argparse
+import fcntl
 import os
 from pathlib import Path
 import platform
@@ -116,8 +117,15 @@ def run(sdk, serial):
     probe = build(sdk, abi, "--features", "probe", "--bin", "probe") / "probe"
     directory = "/data/local/tmp/patina-clash-" + uuid.uuid4().hex
     succeeded = False
-    adb("shell", "mkdir", "-m", "700", directory)
+    cleanup = True
     try:
+        # A timeout or interruption can arrive after the device created the
+        # directory. Only an explicit mkdir failure rules out ownership.
+        try:
+            adb("shell", "mkdir", "-m", "700", directory)
+        except subprocess.CalledProcessError as error:
+            cleanup = error.returncode < 0  # local adb killed by a signal
+            raise
         adb("push", probe, directory + "/probe", timeout=90)
         # Give the probe its own terminal so disconnecting adb can hang up
         # this foreground job. The on-device deadline also covers link loss.
@@ -128,7 +136,8 @@ def run(sdk, serial):
         succeeded = True
     finally:
         try:
-            adb("shell", "rm", "-rf", directory)
+            if cleanup:
+                adb("shell", "rm", "-rf", directory)
         except (OSError, subprocess.SubprocessError) as error:
             if succeeded:
                 raise
@@ -147,13 +156,17 @@ def main():
     if not os.environ.get("ANDROID_HOME"):
         parser.error("set ANDROID_HOME to the Android SDK directory")
     sdk = Path(os.environ["ANDROID_HOME"]).resolve()
-    if args.command == "run":
-        run(sdk, args.serial)
-    else:
+    if args.command == "size":
         abis = args.abis or list(TARGETS)
         if len(set(abis)) != len(abis) or set(abis) - TARGETS.keys():
             parser.error("choose unique ABIs from " + ", ".join(TARGETS))
-        OUT.mkdir(parents=True, exist_ok=True)
+    # Cargo releases its lock before packaging. Both commands reuse the
+    # same target paths, so protect the outputs through their last read.
+    OUT.mkdir(parents=True, exist_ok=True)
+    with (OUT / ".measurement.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if args.command == "run":
+            return run(sdk, args.serial)
         with tempfile.TemporaryDirectory(dir=OUT) as work:
             size(sdk, abis, Path(work))
 
