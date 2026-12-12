@@ -692,8 +692,11 @@ viewer's lists shows, the viewer's teams first. The focused card spells out
 the matchup in the league's display order on one line, with an ellipsis for
 long names. Other cards show the teams' codes. Each shows its channel and
 **Playing**, **Your team**, **Not verified** (the channel
-reads "Local C?") or **Live**. A line above counts the live games no channel
-of the viewer's lists shows, including when all live games are elsewhere.
+reads "Local C?") or **Live**. Native channel labels in live games and
+recent tiles use a middle ellipsis when space is tight so the end of the
+name stays visible. The line above the tiles shows the focused game's full
+channel name beside the live-games summary. The summary counts games no
+channel of the viewer's lists shows and can shorten to fit the name.
 The tile marked **Playing** names the channel actually playing. Scores never
 show. Focus opens on the first game
 not playing (else Sports Hub). OK on a game plays it through the game's path,
@@ -703,8 +706,9 @@ video in its preview. The channels are the runtime's watch history
 first, at most 15. The channel playing and blocked channels are left out. Each
 channel shows its logo over its name. Without a logo it shows its number in
 the logo's place, also while **Channel numbers** is off
-(`guide.show_channel_numbers`); its name for screen readers carries the
-number only while numbers show. Clear is an icon whose
+(`guide.show_channel_numbers`). Browser TV shows the channel number before
+the name when a logo takes the number's place. The accessible name carries
+the number only while **Channel numbers** is on. Clear is an icon whose
 accessible name is "Clear recently watched". There is no History item, because
 Right held is that list.
 
