@@ -128,8 +128,9 @@ fn college_football_keeps_saved_espn_team_ids_when_names_match() {
     };
     let expected = game("990001");
     let mut guide = expected.event.clone();
-    let directory = &super::super::directory::listed_teams(&guide.league);
-    guide.participants = [0, 2].map(|index| directory[index].clone()).into();
+    guide.participants = ["Briarport Coast", "Quillgate State"]
+        .map(|name| super::super::directory::team_from_name("ncaaf", name).unwrap())
+        .into();
     let same_pair = super::super::fixture_links::automatic::same_pair;
     assert!(same_pair(&guide, &expected));
     assert!(!same_pair(&guide, &game("990009")));
