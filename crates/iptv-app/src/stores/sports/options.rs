@@ -251,6 +251,7 @@ impl SportsStore {
                 }
             }
             Panel::Game { .. }
+            | Panel::CandidatesExhausted(_)
             | Panel::ChannelAnswer { .. }
             | Panel::Absence(_)
             | Panel::Unfollow(_) => {}

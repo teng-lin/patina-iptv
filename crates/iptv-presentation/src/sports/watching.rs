@@ -47,6 +47,8 @@ pub struct GameOnScreen {
     /// The matchup Right (the previous channel) returns to, after a switch
     /// from another game.
     pub back_to: Option<String>,
+    /// The viewer can bring back verification over this unverified airing.
+    pub can_verify: bool,
 }
 
 /// A tile of the strip's live games section.

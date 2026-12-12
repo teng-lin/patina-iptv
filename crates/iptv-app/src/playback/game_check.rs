@@ -30,22 +30,18 @@ pub(crate) fn layer(ui: Owner, kit: Kit, touch: TouchHook) -> impl IntoElement {
         .child(when(
             move || tag.with(Option::is_some),
             move || {
-                text(move || {
-                    tag.get()
-                        .map(|channel| format!("{channel} · {}", tr("Not verified")))
-                        .unwrap_or_default()
-                })
-                .test_id("game-unverified-tag")
-                .absolute()
-                .top(move || px(safe_area().top.0 + size.of(24.0)))
-                .right(move || px(safe_area().right.0 + size.of(24.0)))
-                .px(move || size.px(12.0))
-                .py(move || size.px(6.0))
-                .rounded(px(RADIUS))
-                .bg(tint(0x000000, 0xC0))
-                .text_size(move || tv_hint_size(size.text_px(16.0)))
-                .text_color(rgb(LIST_TEXT))
-                .pointer_events(PointerEvents::None)
+                text(move || tag.get().unwrap_or_default())
+                    .test_id("game-unverified-tag")
+                    .absolute()
+                    .top(move || px(safe_area().top.0 + size.of(24.0)))
+                    .right(move || px(safe_area().right.0 + size.of(24.0)))
+                    .px(move || size.px(12.0))
+                    .py(move || size.px(6.0))
+                    .rounded(px(RADIUS))
+                    .bg(tint(0x000000, 0xC0))
+                    .text_size(move || tv_hint_size(size.text_px(16.0)))
+                    .text_color(rgb(LIST_TEXT))
+                    .pointer_events(PointerEvents::None)
             },
         ))
         .child(when(
@@ -70,7 +66,10 @@ fn card(
             touch,
             size,
             move || {
-                question.with(|q| answer_button(which, q.as_ref().and_then(|q| q.next.as_deref())))
+                question.with(|q| {
+                    q.as_ref()
+                        .map_or_else(|| answer_button(which, None), |q| q.button(which))
+                })
             },
             move || question.with(|q| q.as_ref().map(|q| q.focus)) == Some(which),
             move || answer(ui, which),
@@ -107,13 +106,7 @@ fn card(
         }))
         .child(
             ui_kit::body(size, move || {
-                question.with(|q| match q.as_ref().and_then(|q| q.listing.as_ref()) {
-                    Some(listing) => trf(
-                        "This channel's guide says only “{listing}”.",
-                        &[("listing", listing.into())],
-                    ),
-                    None => tr("This channel's guide doesn't name the game.").to_owned(),
-                })
+                question.with(|q| q.as_ref().map(Question::reason).unwrap_or_default())
             })
             .text_size(move || tv_hint_size(size.text_px(18.0)))
             .text_color(rgb(LIST_TEXT)),

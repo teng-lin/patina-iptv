@@ -243,6 +243,7 @@ pub(super) fn project_with_fixtures<E>(
                 fixture,
                 fresh_until: airing.fresh_until,
                 initially_confirmed: false,
+                listing_hidden: false,
             };
             let timing = retrieval.timing(&proof.event.league.0);
             let Some(option) = option(kind, &airing, proof, now, timing, &mut dismissed)? else {
@@ -667,6 +668,7 @@ pub(super) fn recheck(
     now: i64,
     dismissed: bool,
     timing: KickoffTiming,
+    candidate_archive: bool,
 ) -> InspectionResult<i64> {
     let subject = &proof.dismissal.channel;
     let Some(airing) = evidence.airings.into_iter().find(|airing| {
@@ -707,7 +709,8 @@ pub(super) fn recheck(
         };
         decision(&event, kind, &airing, proof.airing, access, now, None)
     };
-    if value.status == WatchStatus::Confirmed
+    if (value.status == WatchStatus::Confirmed
+        || candidate_archive && value.status == WatchStatus::Possible)
         && let Some(until) = airing.fresh_until
     {
         Ok(until)

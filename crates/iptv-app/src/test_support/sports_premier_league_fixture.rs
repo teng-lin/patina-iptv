@@ -28,6 +28,8 @@ const CHANNEL_COUNT: usize = 300;
 pub enum PremierLeagueScenario {
     /// The `pl` matchday, including the moved fixture and the cup listing.
     Matchday,
+    /// The matchday with an early live archive and candidate-only finished archive.
+    Playing,
     /// The `pl-break` schedule, complete with the next fixture in 12 days.
     Break,
     /// The same break with partial coverage, which cannot certify an absence.
@@ -43,6 +45,7 @@ impl PremierLeagueScenario {
     pub fn fixture_name(self) -> &'static str {
         match self {
             Self::Matchday => "pl",
+            Self::Playing => "pl-playing",
             Self::Break => "pl-break",
             Self::BreakPartial => "pl-break-partial",
             Self::BreakLong => "pl-break-long",
@@ -53,6 +56,7 @@ impl PremierLeagueScenario {
     pub(super) fn from_fixture_name(name: &str) -> Option<Self> {
         [
             Self::Matchday,
+            Self::Playing,
             Self::Break,
             Self::BreakPartial,
             Self::BreakLong,
@@ -285,6 +289,18 @@ fn records(scenario: PremierLeagueScenario, now: i64) -> Vec<FixtureRecord> {
         MATCHDAY
     };
     let mut records: Vec<_> = slate.iter().map(|game| game.record(&teams, slot)).collect();
+    if scenario == PremierLeagueScenario::Playing {
+        records.retain(|record| {
+            !matches!(
+                record.event.key.0.as_str(),
+                "generated/pl/unlisted" | "generated/pl/saint-aldwyn"
+            )
+        });
+        records.push(Game::new("early", ["RIV", "BAR"], 45, Live, None).record(&teams, slot));
+        records.push(
+            Game::new("score-unavailable", ["FHA", "SAL"], -150, Final, None).record(&teams, slot),
+        );
+    }
     if scenario == PremierLeagueScenario::Messy {
         records.extend(MIDWEEK.iter().map(|&clubs| {
             Game::new(clubs[1], clubs, 3 * DAY_MINUTES + 240, Scheduled, None).record(&teams, slot)
@@ -547,7 +563,10 @@ fn fixtures_in_guide(xml: &mut String, scenario: PremierLeagueScenario, slot: i6
         LEAGUE_NAME,
         false,
     );
-    if scenario == PremierLeagueScenario::Matchday {
+    if matches!(
+        scenario,
+        PremierLeagueScenario::Matchday | PremierLeagueScenario::Playing
+    ) {
         listing(
             "meridian-1",
             "Premier League: Abbotsleigh v KPR",
@@ -556,14 +575,33 @@ fn fixtures_in_guide(xml: &mut String, scenario: PremierLeagueScenario, slot: i6
             LEAGUE_NAME,
             true,
         );
-        listing(
-            "meridian-2",
-            "Premier League: Saint Aldwyn's International Athletic v Saint Aldwyn's International Rovers",
-            -150,
-            -30,
-            LEAGUE_NAME,
-            true,
-        );
+        if scenario == PremierLeagueScenario::Playing {
+            listing(
+                "meridian-3",
+                "Premier League: Fenwick & Holme Albion v Saltmarsh Town",
+                -225,
+                -30,
+                LEAGUE_NAME,
+                true,
+            );
+            listing(
+                "meridian-3",
+                "Premier League: Riverhall Borough v Barrowfen Mariners",
+                45,
+                165,
+                LEAGUE_NAME,
+                true,
+            );
+        } else {
+            listing(
+                "meridian-2",
+                "Premier League: Saint Aldwyn's International Athletic v Saint Aldwyn's International Rovers",
+                -150,
+                -30,
+                LEAGUE_NAME,
+                true,
+            );
+        }
         listing(
             "meridian-2",
             "Premier League Replay: Abbotsleigh v KPR",
