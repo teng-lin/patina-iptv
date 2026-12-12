@@ -1242,6 +1242,7 @@ pub(crate) fn live_games(ui: Owner) -> Option<LiveGames> {
                     .map(|team| team.initials.as_str())
                     .collect::<Vec<_>>()
                     .join(" · "),
+                focused_title: crate::kit::sports_words::strip_matchup(matchup),
                 channel: channel_name(ui, option),
                 sure,
                 playing: active.is_some(),
