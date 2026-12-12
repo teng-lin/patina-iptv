@@ -156,11 +156,18 @@ pub(super) fn consolidate(snapshot: &mut SportsSnapshot) -> BTreeMap<EventKey, E
         }
     }
 
+    // A postponed fixture can outlast its freshness in the display cache.
+    let postponed: BTreeSet<_> = snapshot
+        .events
+        .iter()
+        .filter(|event| event.status == EventStatus::Postponed)
+        .map(|event| &event.key)
+        .collect();
     snapshot.options.retain_mut(|choice| {
         if let Some(target) = aliases.get(&choice.option.event) {
             choice.display_under(target);
         }
-        !suppressed.contains(&choice.option.event)
+        !suppressed.contains(&choice.option.event) && !postponed.contains(&choice.option.event)
     });
     snapshot.events.retain_mut(|event| {
         if suppressed.contains(&event.key) {

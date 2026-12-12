@@ -31,7 +31,7 @@ pub(crate) fn install(runtime: &Runtime) {
             ))));
             return;
         }
-        "1" | "matchup-fit" => {}
+        "1" | "matchup-fit" | "postponed" => {}
         _ => return,
     }
     let now = crate::kit::clock::wall_unix();
@@ -39,7 +39,12 @@ pub(crate) fn install(runtime: &Runtime) {
         ("Northport", "NP", "northport"),
         ("Lake City", "LC", "lake-city"),
     ];
-    let mut basketball = fixture("basketball", "nba", teams, now - 120, EventStatus::Live);
+    let status = if fixtures == "postponed" {
+        EventStatus::Postponed
+    } else {
+        EventStatus::Live
+    };
+    let mut basketball = fixture("basketball", "nba", teams, now - 120, status);
     if fixtures == "matchup-fit" {
         for (team, (full, code, short)) in basketball.event.participants.iter_mut().zip([
             (

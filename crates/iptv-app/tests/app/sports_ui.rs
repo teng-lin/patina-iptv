@@ -798,6 +798,154 @@ fn fixture_only_setup_recovers_when_the_first_response_is_unavailable() {
     step(app.wait_for("id:sports-screen >> role:button[Add a playlist]"));
 }
 
+fn explore_layout_fixture(
+    here: &str,
+    fixtures: &str,
+    idiom: Idiom,
+) -> Option<(crate::isolated::Home, Headless)> {
+    let home = crate::isolated::run_with_env(
+        here,
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", fixtures),
+            ("IPTV_TEST_DEVICE_SIGNALS", "1"),
+            ("IPTV_TEST_PLATFORM", "android"),
+        ],
+    )?;
+    let (width, height, form) = if idiom == Idiom::Tv {
+        (960.0, 540.0, "tv")
+    } else {
+        (800.0, 1280.0, "tablet")
+    };
+    let mut config = EngineConfig {
+        viewport: Size::new(px(width), px(height)),
+        ..EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
+    };
+    config.environment.idiom = idiom;
+    config.environment.os = Os::Android;
+    config.environment.font_scale = 1.3;
+    let mut app = Headless::start_controlled(config).unwrap();
+    step(app.wait_for("id:wizard-welcome-add"));
+    crate::device_signals::report(&mut app, form, false, idiom == Idiom::Tv);
+    step(app.press("id:wizard-welcome-sports"));
+    Some((home, app))
+}
+
+#[test]
+fn fixture_only_actions_fit_the_portrait_tablet_at_large_text() {
+    fn here() {}
+    let Some((_home, mut app)) =
+        explore_layout_fixture(std::any::type_name_of_val(&here), "unavailable", Idiom::Pad)
+    else {
+        return;
+    };
+    step(app.wait_for("id:sports-empty >> text:Sports fixtures are unavailable"));
+    let action = "id:sports-screen >> role:button[Add a playlist]";
+    let label = "id:sports-screen >> role:button[Add a playlist] >> text:Add a playlist";
+    step(app.wait_for(action));
+
+    let screen = app.screen();
+    let viewport = screen.layout("id:sports-screen").unwrap().unwrap().bounds;
+    for selector in [action, label] {
+        let layout = screen.layout(selector).unwrap().unwrap();
+        assert!(
+            !layout.hidden
+                && !layout.clipped
+                && layout.bounds.intersect(&viewport) == layout.bounds,
+            "{selector} bounds {:?} must fit inside the Sports viewport {viewport:?}",
+            layout.bounds,
+        );
+    }
+    let target = screen.layout(action).unwrap().unwrap().bounds.size;
+    assert!(
+        target.width >= px(48.0) && target.height >= px(48.0),
+        "{target:?}"
+    );
+    let preview = screen.layout("id:sports-preview").unwrap().unwrap().bounds;
+    assert!(
+        preview.size.width < viewport.size.width * 0.5,
+        "{preview:?}"
+    );
+}
+
+#[test]
+fn empty_favorites_has_one_action_that_opens_sports_search() {
+    fn here() {}
+    let Some((_home, mut app)) =
+        explore_layout_fixture(std::any::type_name_of_val(&here), "1", Idiom::Tv)
+    else {
+        return;
+    };
+    wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
+    step(app.press("id:sports-groups >> role:tab[Favorites]"));
+    let find = "id:sports-screen >> role:button[Find a team or league]";
+    let screen = app.screen();
+    assert!(
+        screen.matches(find).unwrap(),
+        "empty Favorites should offer {find}"
+    );
+    for other in [
+        "Update fixtures",
+        "Now",
+        "Search",
+        "Show scores",
+        "Settings",
+        "Add a playlist",
+    ] {
+        assert!(
+            !screen
+                .matches(&format!("id:sports-screen >> role:button[{other}]"))
+                .unwrap(),
+            "empty Favorites still offers {other}",
+        );
+    }
+
+    step(app.press_key("up"));
+    assert!(app.screen().accessibility_state(find).unwrap().selected);
+    step(app.press_key("enter"));
+    step(app.wait_for("id:search-field"));
+    step(app.type_text("id:search-field", "Northport"));
+    step(app.run_for(Duration::from_millis(200)));
+    step(app.press("id:search-screen >> role:button[Northport – Lake City]"));
+    step(app.wait_for("id:menu-panel >> role:menuitem[Add to Favorites]"));
+}
+
+#[test]
+fn empty_favorites_shows_coverage_only_after_a_follow() {
+    fn here() {}
+    let Some((_home, mut app)) =
+        explore_layout_fixture(std::any::type_name_of_val(&here), "unavailable", Idiom::Tv)
+    else {
+        return;
+    };
+    let warning = "id:sports-screen >> text:/^(Sports fixtures are unavailable|Fixture coverage is incomplete or out of date)$/";
+    let favorites = "id:sports-groups >> role:tab[Favorites]";
+    step(app.wait_for(warning));
+    step(app.press(favorites));
+    step(app.wait_for("id:sports-empty >> text:No favorites yet"));
+    assert!(
+        !app.screen().matches(warning).unwrap(),
+        "a profile with no follows should see no coverage warning",
+    );
+
+    step(app.long_press("id:sports-groups >> role:tab[NBA]"));
+    step(app.press("id:menu-panel >> role:menuitem[Add NBA to Favorites]"));
+    step(app.wait_for("id:menu-panel >> role:menuitem[Remove NBA from Favorites]"));
+    step(app.press_key("escape"));
+    step(app.wait_for_gone("id:menu-title", Duration::from_secs(3)));
+    step(app.press(favorites));
+    step(app.wait_until(
+        "coverage warning in Favorites",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .accessibility_state(favorites)
+                .is_ok_and(|tab| tab.selected)
+                && screen.matches(warning).unwrap()
+        },
+    ));
+}
+
 #[test]
 fn long_matchups_fit_the_timeline_and_search_at_large_text() {
     fn here() {}
@@ -1192,4 +1340,57 @@ fn sports_master_setting_defaults_off_and_updates_the_live_rail() {
     toggle(app, SWITCH, SPORTS_ENABLED.as_str(), false);
     open_rail(app);
     step(app.wait_for_gone(TAB, WAIT));
+}
+
+#[test]
+fn today_and_league_agenda_explain_a_postponed_kickoff() {
+    fn here() {}
+    let Some(_home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "postponed"),
+            ("IPTV_TEST_DEVICE_SIGNALS", "1"),
+            ("IPTV_TEST_PLATFORM", "android"),
+        ],
+    ) else {
+        return;
+    };
+    let config = EngineConfig {
+        viewport: Size::new(px(760.0), px(980.0)),
+        ..EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
+    };
+    let mut app = Headless::start_controlled(config).unwrap();
+    step(app.wait_for("id:wizard-welcome-add"));
+    crate::device_signals::report(&mut app, "tablet", true, false);
+    step(app.press("id:wizard-welcome-sports"));
+
+    let agenda = "id:sports-agenda-events";
+    let postponed =
+        format!(r"{agenda} >> text:/^Postponed · New date pending\s+Originally .+ · .+/");
+    let row = format!("{agenda} >> role:button[Northport – Lake City]");
+    step(app.wait_for(&row));
+    for league in [false, true] {
+        if league {
+            let nba = "id:sports-agenda-groups >> role:tab[NBA]";
+            step(app.press(nba));
+            step(
+                app.wait_until("NBA tab selected", Duration::from_secs(3), |screen| {
+                    screen
+                        .accessibility_state(nba)
+                        .is_ok_and(|tab| tab.selected)
+                }),
+            );
+        }
+        assert!(
+            app.screen().matches(&postponed).unwrap(),
+            "postponed row needs its original date and time, league tab: {league}"
+        );
+        assert!(
+            !app.screen()
+                .matches(&format!("{row} >> text:Not on your channels"))
+                .unwrap(),
+            "postponed row must omit availability, league tab: {league}",
+        );
+    }
 }

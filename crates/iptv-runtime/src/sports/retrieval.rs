@@ -103,6 +103,8 @@ pub(super) enum Match<'a> {
     Unknown,
     /// The names occur in the schedule, but cannot establish a unique current game.
     Abstain,
+    /// A unique fixture confirms that this scheduled matchup was postponed.
+    Postponed,
     /// Both names and scope agree with one fixture.
     Unique(&'a FixtureRecord, NameEvidence),
 }
@@ -642,7 +644,7 @@ impl<'a> Retrieval<'a> {
                 || game.conflicting_team_id
                 || matches!(
                     game.record.event.status,
-                    EventStatus::Canceled | EventStatus::Postponed | EventStatus::Unknown
+                    EventStatus::Canceled | EventStatus::Unknown
                 )
                 || matching.is_some_and(|prior: &FixtureRecord| !self.same_game(prior, game.record))
             {
@@ -659,7 +661,11 @@ impl<'a> Retrieval<'a> {
             }
             matching = Some(game.record);
         }
-        matching.map_or(Match::Abstain, |record| Match::Unique(record, evidence))
+        match matching {
+            Some(record) if record.event.status == EventStatus::Postponed => Match::Postponed,
+            Some(record) => Match::Unique(record, evidence),
+            None => Match::Abstain,
+        }
     }
 
     /// Match both names of a later listing for display only. This has a wider

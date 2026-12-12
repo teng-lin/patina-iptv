@@ -183,6 +183,20 @@ pub(crate) enum SearchOrigin {
     Sports,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChannelNotice {
+    ListingEnded,
+    NoChannel,
+    Possible,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LoadState {
+    pub loading: bool,
+    pub failed: bool,
+    pub empty_favorites: bool,
+}
+
 pub(crate) struct FixtureFacts {
     pub espn: bool,
     pub enabled: bool,
@@ -503,7 +517,17 @@ impl SportsStore {
         self.reload();
     }
 
+    fn empty_favorites(self) -> bool {
+        self.focus().group == GroupKey::Following
+            && self.snapshot.with(|snapshot| {
+                snapshot.follows.teams.is_empty() && snapshot.follows.leagues.is_empty()
+            })
+    }
+
     pub(crate) fn controls(self) -> Vec<SportsControl> {
+        if self.empty_favorites() {
+            return vec![SportsControl::Search];
+        }
         let focus = self.focus();
         let mut controls = vec![
             SportsControl::Now,
@@ -683,8 +707,12 @@ impl SportsStore {
         self.snapshot.get()
     }
 
-    pub(crate) fn load_state(self) -> (bool, bool) {
-        (self.loading.get(), self.failed.get())
+    pub(crate) fn load_state(self) -> LoadState {
+        LoadState {
+            loading: self.loading.get(),
+            failed: self.failed.get(),
+            empty_favorites: self.empty_favorites(),
+        }
     }
 
     fn league_keys(self) -> Vec<LeagueKey> {
@@ -765,13 +793,45 @@ impl SportsStore {
         })
     }
 
-    pub(crate) fn schedule_only(self, key: &EventKey) -> bool {
+    pub(crate) fn channel_notice(self, event: &Event) -> Option<ChannelNotice> {
+        if event.status == EventStatus::Postponed {
+            return None;
+        }
+        let now = self.now();
         self.snapshot.with(|snapshot| {
-            let key = snapshot.canonical(key);
-            snapshot.fixture_events.contains(key)
-                && !snapshot.options.iter().any(|choice| {
-                    &choice.option.event == key && choice.option.status == WatchStatus::Confirmed
-                })
+            let key = snapshot.canonical(&event.key);
+            let mut choices = snapshot
+                .options
+                .iter()
+                .filter(|choice| &choice.option.event == key);
+            if event.status == EventStatus::Live {
+                let mut listings = choices.clone().filter_map(|choice| {
+                    (choice.option.status != WatchStatus::Restricted && choice.listing.is_some())
+                        .then_some(choice.option.airing)
+                });
+                if listings.clone().any(|airing| airing.end() <= now)
+                    && !listings.any(|airing| airing.contains(now))
+                {
+                    return Some(ChannelNotice::ListingEnded);
+                }
+            }
+            if !snapshot.fixture_events.contains(key)
+                || choices
+                    .clone()
+                    .any(|choice| choice.option.status == WatchStatus::Confirmed)
+            {
+                return None;
+            }
+            let possible = choices.any(|choice| {
+                choice.in_schedule
+                    && choice.option.status == WatchStatus::Possible
+                    && choice.option.airing.contains(now)
+            });
+            Some(if possible {
+                ChannelNotice::Possible
+            } else {
+                ChannelNotice::NoChannel
+            })
         })
     }
 

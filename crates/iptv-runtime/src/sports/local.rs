@@ -141,6 +141,8 @@ pub(super) fn project_with_fixtures<E>(
                 });
                 (event, kind, Some(proof), roles)
             }
+            // The fresh schedule already represents this slot as postponed.
+            Match::Postponed => continue,
             Match::Abstain => {
                 let Some((event, _, roles)) = local else {
                     continue;

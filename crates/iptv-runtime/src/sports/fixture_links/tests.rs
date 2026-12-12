@@ -305,7 +305,7 @@ fn artwork_fixture(
 fn fixture_projection_keeps_known_matchup_order_and_declines_to_guess_roles() {
     use VenueRole::{Away, Home, Neutral, Unspecified};
 
-    let guide = game("generated-guide", ["local-a", "local-b"]);
+    let guide = game("generated-guide", ["guide-a", "guide-b"]);
     for (roles, order) in [
         ([Away, Home], Some(MatchupOrder::AwayFirst)),
         ([Home, Away], Some(MatchupOrder::HomeFirst)),
@@ -337,8 +337,13 @@ fn fixture_projection_keeps_known_matchup_order_and_declines_to_guess_roles() {
             projected.matchup(snapshot.venue_roles(&key)).venue_order(),
             order
         );
+        let projected_guide = snapshot
+            .events
+            .iter()
+            .find(|event| event.key == guide.key)
+            .expect("the independent guide game is still visible");
         assert_eq!(
-            guide
+            projected_guide
                 .matchup(snapshot.venue_roles(&guide.key))
                 .venue_order(),
             None

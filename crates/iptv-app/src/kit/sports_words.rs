@@ -184,19 +184,7 @@ pub(crate) fn event_time(event: &Event, scores: Scores) -> String {
     };
     let when = event.interval.map_or_else(
         || tr("Time to be announced").to_owned(),
-        |range| {
-            let kickoff = range.start();
-            let offset = crate::kit::clock::offset_minutes(kickoff);
-            let magnitude = offset.unsigned_abs();
-            let sign = if offset < 0 { '−' } else { '+' };
-            let zone = "UTC";
-            let zone = format!("{zone}{sign}{:02}:{:02}", magnitude / 60, magnitude % 60);
-            format!(
-                "{} · {} ({zone})",
-                crate::kit::clock::date_only(kickoff),
-                crate::kit::clock::time_only(kickoff)
-            )
-        },
+        |range| kickoff_time(range.start()),
     );
     let score = scores
         .for_event(event)
@@ -208,6 +196,18 @@ pub(crate) fn event_time(event: &Event, scores: Scores) -> String {
     } else {
         format!("{status} · {when}{score}")
     }
+}
+
+pub(crate) fn kickoff_time(kickoff: i64) -> String {
+    let offset = crate::kit::clock::offset_minutes(kickoff);
+    let magnitude = offset.unsigned_abs();
+    let sign = if offset < 0 { '−' } else { '+' };
+    let zone = format!("UTC{sign}{:02}:{:02}", magnitude / 60, magnitude % 60);
+    format!(
+        "{} · {} ({zone})",
+        crate::kit::clock::date_only(kickoff),
+        crate::kit::clock::time_only(kickoff)
+    )
 }
 
 pub(crate) fn watch_label(status: WatchStatus) -> &'static str {

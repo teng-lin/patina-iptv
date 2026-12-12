@@ -1,14 +1,15 @@
 //! A single scrollable schedule for narrow windows and handheld devices.
 
-use iptv_core::sports::{Event, EventKey, WatchStatus};
+use iptv_core::sports::Event;
 use iptv_presentation::{
     browse::RailItem,
     sports::{Absence, Row, RowKey, fit_matchup},
 };
 use nsh_core::prelude::*;
 
+use super::hub_event_time;
 use super::{
-    Preview, control, control_label, display_title, empty, group_label, preview_card, secondary,
+    Preview, control, display_title, empty, group_label, preview_card, secondary,
     timeline::team_logo,
 };
 use crate::kit::facts::{Kit, TouchHook};
@@ -16,9 +17,8 @@ use crate::kit::fonts::{LIST_ITEM, MEDIUM, SANS, text_size_to_fit, text_width};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::layout::{GuideHeader, PREVIEW_MARGIN};
 use crate::kit::scale::Scale;
-use crate::kit::sports_words::{event_time, watch_label};
 use crate::kit::ui_kit;
-use crate::stores::sports::{AgendaAction, ChoiceOrder, OpenEventFrom, Pane, SportsStore};
+use crate::stores::sports::{AgendaAction, OpenEventFrom, Pane, SportsStore};
 use crate::theme::{BRIGHT_TEXT, RADIUS};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -118,7 +118,13 @@ pub(super) fn content(
                     move || navigation(store, kit, touch, size),
                 ))
                 .child(groups(store, touch, size))
-                .child(actions(store, touch, size))
+                .child(
+                    view()
+                        .test_id("sports-agenda-actions")
+                        .flex_shrink_0()
+                        .px(px(PREVIEW_MARGIN))
+                        .child(super::actions(store, touch, size)),
+                )
                 .child(
                     when(
                         move || entries.with(Vec::is_empty),
@@ -240,24 +246,6 @@ fn groups(store: SportsStore, touch: TouchHook, size: Scale) -> impl IntoElement
         }))
 }
 
-fn actions(store: SportsStore, touch: TouchHook, size: Scale) -> impl IntoElement {
-    strip(size)
-        .test_id("sports-agenda-actions")
-        .child(dynamic(move || {
-            row(size).children(store.controls().into_iter().map(move |action| {
-                let label = action.clone();
-                control(
-                    size,
-                    touch,
-                    move || control_label(&label, store),
-                    || false,
-                    move || store.control(action.clone()),
-                )
-                .flex_shrink_0()
-            }))
-        }))
-}
-
 fn strip(size: Scale) -> Scroll {
     scroll()
         .horizontal()
@@ -330,8 +318,10 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
     let selected_key = event.key.clone();
     let selected = computed(move || store.focus().event.as_ref() == Some(&selected_key));
     let event_key = event.key.clone();
-    let schedule_key = event.key.clone();
-    let watch_state = computed(move || watch_state(store, &schedule_key));
+    let availability = computed({
+        let event = event.clone();
+        move || store.channel_notice(&event).map(super::channel_notice_text)
+    });
     let label = event.clone();
     let context_key = event.key.clone();
     let more_name = event.clone();
@@ -398,9 +388,9 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                 .hint({
                     let event = event.clone();
                     move || {
-                        let time = event_time(&event, store.scores());
-                        if let Some(label) = watch_state.get() {
-                            format!("{time} · {label}")
+                        let time = hub_event_time(&event, store.scores());
+                        if let Some(availability) = availability.get() {
+                            format!("{time} · {availability}")
                         } else {
                             time
                         }
@@ -465,12 +455,14 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                                 })
                                 .number_of_lines(2),
                         )
-                        .child(secondary(size, move || event_time(&event, store.scores())))
+                        .child(secondary(size, move || {
+                            hub_event_time(&event, store.scores())
+                        }))
                         .child(when(
-                            move || watch_state.get().is_some(),
+                            move || availability.get().is_some(),
                             move || {
                                 secondary(size, move || {
-                                    watch_state.get().unwrap_or_default().to_owned()
+                                    availability.get().unwrap_or_default().to_owned()
                                 })
                                 .test_id("sports-agenda-watch-state")
                                 .accessible(false)
@@ -496,30 +488,12 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
         )
 }
 
-fn watch_state(store: SportsStore, event: &EventKey) -> Option<&'static str> {
-    if !store.schedule_only(event) {
-        return None;
-    }
-    let now = store.now();
-    let possible = store
-        .choices(event, ChoiceOrder::SNAPSHOT)
-        .iter()
-        .any(|choice| {
-            choice.in_schedule
-                && choice.option.status == WatchStatus::Possible
-                && choice.option.airing.contains(now)
-        });
-    Some(if possible {
-        watch_label(WatchStatus::Possible)
-    } else {
-        tr("Not on your channels")
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iptv_core::sports::{Interval, LeagueKey, Team, TeamKey};
+    use iptv_core::sports::{
+        EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey, WatchStatus,
+    };
     use iptv_nav::Action;
     use iptv_presentation::sports::GroupKey;
     use nsh_core::element::{Runtime, create_root};
@@ -579,17 +553,30 @@ mod tests {
         let (owner, ()) = create_root(|| {
             let window = Interval::new(0, 7_200).unwrap();
             let store = SportsStore::new(Hooks::default(), 3_600, window, window);
-            let event = EventKey("generated-event".into());
+            let event = Event {
+                key: EventKey("generated-event".into()),
+                league: LeagueKey("nfl".into()),
+                participants: Vec::new(),
+                interval: Some(window),
+                status: EventStatus::Live,
+                scores: None,
+            };
+            let notice = || {
+                store
+                    .channel_notice(&event)
+                    .map(super::super::channel_notice_text)
+            };
             let mut snapshot = Snapshot {
-                fixture_events: [event.clone()].into(),
+                events: vec![event.clone()],
+                fixture_events: [event.key.clone()].into(),
                 ..Snapshot::default()
             };
             store.publish(Some(snapshot.clone()));
-            assert_eq!(watch_state(store, &event), Some("Not on your channels"));
+            assert_eq!(notice(), Some("Not on your channels"));
 
             snapshot.options.push(Choice {
                 option: WatchOption {
-                    event: event.clone(),
+                    event: event.key.clone(),
                     channel: Identity {
                         source: 1,
                         incarnation: "fixture".into(),
@@ -608,7 +595,7 @@ mod tests {
                 listing: None,
             });
             store.publish(Some(snapshot));
-            assert_eq!(watch_state(store, &event), Some("Not sure which channel"));
+            assert_eq!(notice(), Some("Not sure which channel"));
         });
         owner.dispose();
     }

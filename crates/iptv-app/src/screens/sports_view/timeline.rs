@@ -7,6 +7,7 @@ use iptv_presentation::sports::{
 };
 use nsh_core::prelude::*;
 
+use super::hub_event_time;
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{
     CELL_TITLE, CHANNEL, CONDENSED, MEDIUM, RULER, SANS, text_size_to_fit, text_width,
@@ -15,7 +16,6 @@ use crate::kit::guide_appearance::{self as look, Look};
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::ROW;
 use crate::kit::scale::{Scale, tv_hint_size};
-use crate::kit::sports_words::event_time;
 use crate::stores::sports::{Pane, SportsControl, SportsStore};
 use crate::theme::{BRIGHT_TEXT, with_alpha};
 
@@ -1136,12 +1136,8 @@ fn game(
     let lane = cell.lane;
     let game = stored(cell.event);
     let label = move || {
-        let time = if postponed {
-            tr("Postponed").to_owned()
-        } else {
-            game.with(|event| event_time(event, store.scores()))
-        };
-        format!("{name} · {time}")
+        let time = game.with(|event| hub_event_time(event, store.scores()));
+        format!("{name} · {}", time.replace('\n', ", "))
     };
     let event_for_menu = key.clone();
     let hover_row = row.clone();
