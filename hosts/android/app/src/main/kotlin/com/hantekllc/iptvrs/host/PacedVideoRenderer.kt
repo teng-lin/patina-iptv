@@ -4,8 +4,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.media3.common.Format
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_WORKAROUND
+import androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_NO
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 
 /**
@@ -16,8 +21,8 @@ import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
  * where Media3's own release state does: a position reset, the renderer
  * enabled, a new stream period, a new surface.
  *
- * In [FramePacing.stock] mode it is Media3's renderer unchanged (its own
- * skip on, the gate only in the shadow), with the counters still running.
+ * In [FramePacing.stock] mode Media3 controls frame release (its own skip
+ * on, the gate only in the shadow), with the counters still running.
  *
  * Patina sets no video effects: with a Media3 VideoSink (effects), the
  * releases would feed the effects graph, not the display, and the gate
@@ -29,6 +34,20 @@ internal class PacedVideoRenderer(
     private val pacing: FramePacing,
 ) : MediaCodecVideoRenderer(builder) {
     override fun shouldSkipBuffersWithIdenticalReleaseTime(): Boolean = pacing.stock
+
+    override fun canReuseCodec(
+        codecInfo: MediaCodecInfo,
+        oldFormat: Format,
+        newFormat: Format,
+        isAdaptiveFormatChange: Boolean,
+    ): DecoderReuseEvaluation {
+        val reuse = super.canReuseCodec(codecInfo, oldFormat, newFormat, isAdaptiveFormatChange)
+        return if (reuse.result != REUSE_RESULT_NO && needsDecoderResetForResize(codecInfo.name, oldFormat, newFormat)) {
+            DecoderReuseEvaluation(codecInfo.name, oldFormat, newFormat, REUSE_RESULT_NO, DISCARD_REASON_WORKAROUND)
+        } else {
+            reuse
+        }
+    }
 
     override fun shouldForceRenderOutputBuffer(
         earlyUs: Long,
@@ -113,3 +132,15 @@ internal class PacedVideoRenderer(
         }
     }
 }
+
+// When reused for smaller video, this decoder writes into the top left of
+// its old output buffer. Create a fresh codec on the same surface.
+internal fun needsDecoderResetForResize(
+    decoderName: String,
+    oldFormat: Format,
+    newFormat: Format,
+): Boolean =
+    decoderName == "c2.goldfish.h264.decoder" &&
+        oldFormat.width > 0 && oldFormat.height > 0 &&
+        newFormat.width > 0 && newFormat.height > 0 &&
+        (newFormat.width < oldFormat.width || newFormat.height < oldFormat.height)
