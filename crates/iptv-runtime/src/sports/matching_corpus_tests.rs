@@ -2092,6 +2092,65 @@ fn guide_candidates_are_removed_by_verified_coverage_for_the_event_or_channel() 
 }
 
 #[test]
+fn guide_candidate_survives_the_end_of_a_verified_listing() {
+    let candidate = Case {
+        id: "ongoing-guide-candidate",
+        eligible: false,
+        scenario: "ordinary",
+        league: "premier-league",
+        away: "Calderby Rovers",
+        home: "Thornwick United",
+        channel: "Matchday Extra 2",
+        title: "Live Premier League Football",
+        description: "",
+        offset: 0,
+        xmltv_mark: "live",
+        known_failure: "",
+        category: "",
+        kickoff: KICKOFF,
+        stop_offset: None,
+    };
+    let short = Case {
+        id: "short-verified-listing",
+        channel: "Meridian Sport 1",
+        title: "Premier League: Thornwick United v Calderby Rovers",
+        stop_offset: Some(20),
+        ..candidate
+    };
+    let window = Interval::new(KICKOFF - DAY, KICKOFF + DAY).unwrap();
+    for (elapsed, can_watch_live) in [(19, true), (20, false), (30, false)] {
+        let now = KICKOFF + elapsed * MINUTE;
+        let (target, observed) = candidate.fixtures(window);
+        let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
+        let mut evidence = candidate.evidence(now);
+        evidence.airings.extend(short.evidence(now).airings);
+        let (mut snapshot, _) =
+            super::project_guide(evidence, window, now, &retrieval, Vec::new(), |_| {
+                Ok::<_, Infallible>(false)
+            })
+            .unwrap();
+        super::finish_snapshot(&mut snapshot, observed, Vec::new(), now);
+        let verified = snapshot
+            .options
+            .iter()
+            .find(|choice| {
+                choice.option.event == target && choice.option.status == WatchStatus::Confirmed
+            })
+            .expect("the ended listing still has fresh verified evidence");
+        assert_eq!(verified.option.confirms_live(&target, now), can_watch_live);
+        let ongoing_candidate = snapshot.options.iter().any(|choice| {
+            choice.option.event == target
+                && choice.option.airing.contains(now)
+                && choice.guide_candidate_reason() == Some(super::GuideCandidateReason::LeagueOnly)
+        });
+        assert_eq!(
+            ongoing_candidate, !can_watch_live,
+            "elapsed minutes: {elapsed}"
+        );
+    }
+}
+
+#[test]
 fn guide_cup_fixture_is_never_a_league_watch_option() {
     let now = KICKOFF + MINUTE;
     let window = Interval::new(KICKOFF - DAY, KICKOFF + DAY).unwrap();
