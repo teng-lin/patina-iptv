@@ -658,8 +658,10 @@ pub(super) fn listing_sports(title: &str, category: &str) -> [Option<&'static st
     fn sport(league: GuideLeague) -> Option<&'static str> {
         match league {
             GuideLeague::CollegeBasketball => Some("basketball"),
-            GuideLeague::Competition(league) if league.key == "soccer" => Some("soccer"),
-            GuideLeague::Competition(league) => league.espn.map(|espn| espn.sport),
+            GuideLeague::Competition(league) => match league.matchup.guide_scope {
+                GuideLeagueScope::Sport(sport) => Some(sport),
+                _ => league.espn.map(|espn| espn.sport),
+            },
         }
     }
 
