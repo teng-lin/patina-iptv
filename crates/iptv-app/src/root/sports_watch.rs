@@ -211,7 +211,7 @@ pub(crate) fn provide(ui: Owner) {
         if fullscreen.get()
             && let Some(store) = untracked(|| crate::root::sports::store(ui))
         {
-            store.clear_score_reveals(untracked(|| store.scores()));
+            store.clear_score_reveals();
         }
     });
     let started = computed(move || main_start(ui));

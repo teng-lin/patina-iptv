@@ -102,8 +102,8 @@ impl Rows {
 }
 
 impl SportsStore {
-    pub(crate) fn clear_score_reveals(self, scores: Scores) {
-        self.scores.set(scores);
+    pub(crate) fn clear_score_reveals(self) {
+        self.scores.set(Scores::Hidden);
         self.revealed.set(BTreeSet::new());
     }
 
