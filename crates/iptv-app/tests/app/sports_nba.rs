@@ -166,29 +166,34 @@ fn dense_nba_slate_preserves_five_feeds_and_a_twenty_minute_listing_offset() {
         }),
     );
     game(app, CURRENT_GAME);
-    for feed in [
+    let verified_feed = |name| format!("{MENU} >> role:menuitem[{name} · Verified]");
+    let first_page = [
         "Northport Regional HD",
         "Northport Multifeed 268 HD",
         "Northport Multifeed 269 HD",
-        "Northport Multifeed 270 HD",
-        "Northport Multifeed 271 HD",
-    ] {
-        step(app.wait_for(&format!(
-            "{MENU} >> role:menuitem[/^{feed} · .* · Verified$/]"
-        )));
+    ];
+    let next_page = ["Northport Multifeed 270 HD", "Northport Multifeed 271 HD"];
+    for feed in first_page {
+        step(app.wait_for(&verified_feed(feed)));
     }
-    assert!(
-        !app.screen()
-            .matches(&format!("{MENU} >> role:menuitem[/^Northport Encore HD/]"))
-            .unwrap()
-    );
+    for feed in next_page {
+        assert!(!app.screen().matches(&verified_feed(feed)).unwrap());
+    }
+    let encore = format!("{MENU} >> role:menuitem[/^Northport Encore HD/]");
+    assert!(!app.screen().matches(&encore).unwrap());
+    step(app.press(&format!("{MENU} >> role:menuitem[Show 2 more channels]")));
+    for feed in next_page {
+        step(app.wait_for(&verified_feed(feed)));
+    }
+    for feed in first_page {
+        assert!(!app.screen().matches(&verified_feed(feed)).unwrap());
+    }
+    assert!(!app.screen().matches(&encore).unwrap());
     close_game_panel(app);
 
     game(app, "East Bay – Red Valley");
     for feed in ["East Bay Metro HD", "Red Valley Regional HD"] {
-        step(app.wait_for(&format!(
-            "{MENU} >> role:menuitem[/^{feed} · .* · Verified$/]"
-        )));
+        step(app.wait_for(&verified_feed(feed)));
     }
 }
 
@@ -303,19 +308,18 @@ fn revealing_one_nba_final_leaves_the_other_final_hidden() {
 
     game(app, "Harvest Bay Meteors – Marble Vale Herons");
     let show = format!("{MENU} >> role:menuitem[/^Show the score/]");
-    let first = format!("{MENU} >> text:/Final.*108–99/");
-    let second = format!("{MENU} >> text:/Final.*91–87/");
     step(app.wait_for(&show));
-    step(app.wait_for(&format!("{MENU} >> text:/^Final · /")));
-    assert!(!app.screen().matches(&first).unwrap());
+    wait_text(app, "menu-game-state", "Final");
+    assert!(!app.screen().matches("id:menu-game-score").unwrap());
     step(app.press(&show));
-    step(app.wait_for(&first));
+    wait_text(app, "menu-game-score", "108–99");
     close_game_panel(app);
     assert!(app.screen().matches("role:button[Show scores]").unwrap());
 
     game(app, "Juniper Ridge Egrets – Lilac Shore Ravens");
     step(app.wait_for(&show));
-    assert!(!app.screen().matches(&second).unwrap());
+    wait_text(app, "menu-game-state", "Final");
+    assert!(!app.screen().matches("id:menu-game-score").unwrap());
 }
 
 #[test]
@@ -355,5 +359,15 @@ fn a_followed_live_game_previews_then_fills_the_screen_before_tomorrows_game() {
     step(app.press("id:sports-agenda-groups >> role:tab[Favorites]"));
     step(app.wait_for(&format!("{AGENDA} >> role:button[{CURRENT_GAME}]")));
     game(app, NORTHPORT_NEXT);
-    step(app.wait_for(&format!("{MENU} >> text:/^Upcoming · /")));
+    step(
+        app.wait_until("tomorrow's tip-off appears in the panel", WAIT, |screen| {
+            screen.layout_nodes().into_iter().any(|node| {
+                !node.hidden
+                    && node.test_id.as_deref() == Some("menu-game-state")
+                    && node
+                        .text
+                        .is_some_and(|text| text.text.text.ends_with("6:05 PM"))
+            })
+        }),
+    );
 }
