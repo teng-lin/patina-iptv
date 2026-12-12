@@ -280,6 +280,16 @@ impl<'a> Matchup<'a> {
         venue_order(self.pair()?.map(|side| side.role))
     }
 
+    /// Both sides in league display order, retaining published order when roles are unknown.
+    pub fn display_pair(self) -> Option<[MatchupSide<'a>; 2]> {
+        let mut pair = self.pair()?;
+        let preferred = leagues::matchup_for(&self.event.league.0).display_order;
+        if venue_order(pair.map(|side| side.role)).is_some_and(|order| order != preferred) {
+            pair.swap(0, 1);
+        }
+        Some(pair)
+    }
+
     /// Whether a provider pair needs to switch slots for the league's display order.
     /// The canonical keys break ties when the source supplies no usable venue order.
     pub fn reverse_for_display(

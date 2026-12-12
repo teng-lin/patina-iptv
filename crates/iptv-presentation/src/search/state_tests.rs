@@ -477,8 +477,9 @@ fn sports_search_retains_the_exact_fixture_across_reordering() {
             scores: None,
         },
         event_label: None,
+        roles: Default::default(),
         aliases: Vec::new(),
-        watch: Some(WatchStatus::Possible),
+        watch: SportsWatch::Unverified(WatchStatus::Possible),
     };
     let first = fixture("fixture-one");
     let other = fixture("fixture-two");

@@ -65,6 +65,22 @@ impl GuideHeader {
     /// The header of a window `width` × `height` whose guide is drawn at
     /// `scale` with the viewer's text size `font` (1 by default).
     pub fn of(width: f32, height: f32, scale: f32, font: f32) -> Self {
+        Self::layout(width, height, scale, font, true)
+    }
+
+    /// Keeps the preview beside the details in a compact portrait window.
+    pub(crate) fn side_by_side(size: crate::kit::scale::Scale) -> Self {
+        let viewport = crate::kit::viewport::size();
+        Self::layout(
+            viewport.width.0,
+            viewport.height.0,
+            size.get(),
+            crate::wiring::settings::text_factor(),
+            false,
+        )
+    }
+
+    fn layout(width: f32, height: f32, scale: f32, font: f32, allow_stacking: bool) -> Self {
         let scale = if scale > 0.0 { scale } else { 1.0 };
         let font = if font > 0.0 { font } else { 1.0 };
         let text = scale * font;
@@ -73,7 +89,8 @@ impl GuideHeader {
         } else {
             HEADER_MAX_SHARE
         };
-        if Class::of(width, text) == Class::Compact
+        if allow_stacking
+            && Class::of(width, text) == Class::Compact
             && height >= STACK_RATIO * width
             && let Some(stacked) = stack(width, height, scale, text, most)
         {

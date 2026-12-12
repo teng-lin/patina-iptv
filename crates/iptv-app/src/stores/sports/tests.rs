@@ -1,7 +1,7 @@
 use super::{
-    Choice, ChoiceOrder, DetailsAction, FixtureCoverage, FollowState, GroupKey, GuideCoverage,
-    Hooks, OpenEventFrom, Pane, Panel, PlaybackIntent, ReminderEdit, Scores, Snapshot,
-    SportsControl, SportsFollow, SportsFollows, SportsStore,
+    ChannelNotice, Choice, ChoiceOrder, DetailsAction, FixtureCoverage, FollowState, GroupKey,
+    GuideCoverage, Hooks, LoadState, OpenEventFrom, Pane, Panel, PlaybackIntent, ReminderEdit,
+    Scores, Snapshot, SportsControl, SportsFollow, SportsFollows, SportsStore,
 };
 use crate::stores::ports::BoxFuture;
 use iptv_core::{
@@ -281,12 +281,26 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
             );
             assert!(store.details_actions(&next.key, None).contains(&remind));
             store.querying();
-            assert_eq!(store.load_state(), (true, false));
+            assert_eq!(
+                store.load_state(),
+                LoadState {
+                    loading: true,
+                    failed: false,
+                    empty_favorites: false,
+                },
+            );
             store.publish(None);
-            assert_eq!(store.load_state(), (false, true));
+            assert_eq!(
+                store.load_state(),
+                LoadState {
+                    loading: false,
+                    failed: true,
+                    empty_favorites: false,
+                },
+            );
             assert_eq!(store.event(&live.key), Some(live.clone()));
             assert_eq!(store.event(&next.key), Some(next.clone()));
-            assert!(store.schedule_only(&live.key));
+            assert_eq!(store.channel_notice(&live), Some(ChannelNotice::NoChannel));
             assert_eq!(store.snapshot().guide, GuideCoverage::Stale);
             assert_eq!(store.snapshot().fixture_status, FixtureCoverage::Stale);
             assert!(store.snapshot().complete_fixture_windows.is_empty());
@@ -311,7 +325,14 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
             store.details_action(watch_possible.clone());
 
             store.publish(Some(snapshot));
-            assert_eq!(store.load_state(), (false, false));
+            assert_eq!(
+                store.load_state(),
+                LoadState {
+                    loading: false,
+                    failed: false,
+                    empty_favorites: false,
+                },
+            );
             assert!(store.details_actions(&live.key, None).contains(&watch));
             assert!(
                 store
@@ -493,9 +514,20 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
             store.key(Action::Select);
             assert_eq!(
                 store.pane(),
-                Pane::StartOver(airing.option.clone(), 0, false)
+                Pane::StartOver(airing.option.clone(), 0, false, store.display_title(&live))
             );
+            let title = store.display_title(&live);
+            store.publish(Some(Snapshot::default()));
             store.key(Action::MoveRight);
+            assert_eq!(
+                store.pane(),
+                Pane::StartOver(airing.option.clone(), 1, false, title)
+            );
+            store.publish(Some(Snapshot {
+                events: vec![live.clone()],
+                options: vec![airing.clone()],
+                ..Snapshot::default()
+            }));
             store.key(Action::Select);
             assert_eq!(store.pane(), Pane::Grid);
 
@@ -550,7 +582,7 @@ fn fixture_consent_uses_the_saved_result_and_disabling_hides_fixture_data() {
                 },
                 ..Snapshot::default()
             }));
-            assert!(store.schedule_only(&next.key));
+            assert_eq!(store.channel_notice(&next), Some(ChannelNotice::NoChannel));
             store.configure_fixtures(true, false);
             assert!(!store.fixture_enabled());
             assert_eq!(store.event(&next.key), None);
@@ -1572,6 +1604,35 @@ fn a_failed_refresh_retires_focused_absence_and_restores_game_focus() {
         assert_eq!(store.focus().event, None);
         store.publish(None);
         assert_eq!(store.focus().event, Some(game.key));
+    });
+}
+
+#[test]
+fn hub_preview_skips_ended_listings_for_live_games() {
+    with_store(Hooks::default(), |store| {
+        let game = event("overrunning-match", -1_800, EventStatus::Live);
+        let mut expired = choice(&game, "Crown Sports Football");
+        expired.option.airing = interval(-1_800, 0);
+        let mut snapshot = Snapshot {
+            events: vec![game.clone()],
+            options: vec![expired],
+            ..Snapshot::default()
+        };
+
+        store.publish(Some(snapshot.clone()));
+        assert_eq!(store.first_channel(&game.key), None);
+        assert_eq!(
+            store.channel_notice(&game),
+            Some(ChannelNotice::ListingEnded)
+        );
+
+        snapshot.options.push(choice(&game, "Meridian Sport 1"));
+        store.publish(Some(snapshot));
+        assert_eq!(store.channel_notice(&game), None);
+        assert_eq!(
+            store.first_channel(&game.key),
+            Some(("Meridian Sport 1".into(), WatchStatus::Confirmed)),
+        );
     });
 }
 

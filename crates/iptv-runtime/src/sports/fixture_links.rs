@@ -309,6 +309,11 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
                     if roles != [VenueRole::Unspecified; 2] {
                         snapshot.venue_roles.insert(canonical.clone(), roles);
                     }
+                    for (team, side) in local.participants.iter_mut().zip([left, right]) {
+                        if team.short_name.is_none() {
+                            team.short_name.clone_from(&side.team.short_name);
+                        }
+                    }
                 }
                 if let Some(observation) = artwork_observation {
                     publish_team_logos(

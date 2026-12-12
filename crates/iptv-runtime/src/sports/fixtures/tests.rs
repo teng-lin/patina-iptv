@@ -768,6 +768,7 @@ fn live_airing_proof_survives_refresh_handoff_until_the_schedule_changes() {
         category: String::new(),
         description: None,
         explicit_end: true,
+        overlap_trimmed: false,
         broadcast: iptv_epg::Broadcast::Live,
         fresh_until: Some(NOW + 3_600),
         revision: "generated-listing".into(),

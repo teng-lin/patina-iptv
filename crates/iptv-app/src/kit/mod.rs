@@ -26,6 +26,7 @@ pub(crate) mod reorder_drag;
 pub(crate) mod scale;
 pub(crate) mod settings_words;
 pub(crate) mod setup_view;
+pub(crate) mod sports_fit;
 pub(crate) mod sports_words;
 pub mod startup;
 pub(crate) mod toast;

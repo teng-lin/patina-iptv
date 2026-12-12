@@ -150,7 +150,7 @@ pub(crate) enum Pane {
     Controls(SportsControl),
     /// The question before watching a live game with hidden scores; `true`
     /// when Back returns to the game's panel.
-    StartOver(WatchOption, usize, bool),
+    StartOver(WatchOption, usize, bool, String),
     FixtureConsent(usize),
 }
 
@@ -199,6 +199,20 @@ pub(crate) enum AgendaAction {
 pub(crate) enum SearchOrigin {
     Library,
     Sports,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChannelNotice {
+    ListingEnded,
+    NoChannel,
+    Possible,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LoadState {
+    pub loading: bool,
+    pub failed: bool,
+    pub empty_favorites: bool,
 }
 
 pub(crate) struct FixtureFacts {
@@ -521,7 +535,17 @@ impl SportsStore {
         self.reload();
     }
 
+    fn empty_favorites(self) -> bool {
+        self.focus().group == GroupKey::Following
+            && self.snapshot.with(|snapshot| {
+                snapshot.follows.teams.is_empty() && snapshot.follows.leagues.is_empty()
+            })
+    }
+
     pub(crate) fn controls(self) -> Vec<SportsControl> {
+        if self.empty_favorites() {
+            return vec![SportsControl::Search];
+        }
         let focus = self.focus();
         let mut controls = vec![
             SportsControl::Now,
@@ -702,8 +726,12 @@ impl SportsStore {
         self.snapshot.get()
     }
 
-    pub(crate) fn load_state(self) -> (bool, bool) {
-        (self.loading.get(), self.failed.get())
+    pub(crate) fn load_state(self) -> LoadState {
+        LoadState {
+            loading: self.loading.get(),
+            failed: self.failed.get(),
+            empty_favorites: self.empty_favorites(),
+        }
     }
 
     fn league_keys(self) -> Vec<LeagueKey> {
@@ -784,13 +812,45 @@ impl SportsStore {
         })
     }
 
-    pub(crate) fn schedule_only(self, key: &EventKey) -> bool {
+    pub(crate) fn channel_notice(self, event: &Event) -> Option<ChannelNotice> {
+        if event.status == EventStatus::Postponed {
+            return None;
+        }
+        let now = self.now();
         self.snapshot.with(|snapshot| {
-            let key = snapshot.canonical(key);
-            snapshot.fixture_events.contains(key)
-                && !snapshot.options.iter().any(|choice| {
-                    &choice.option.event == key && choice.option.status == WatchStatus::Confirmed
-                })
+            let key = snapshot.canonical(&event.key);
+            let mut choices = snapshot
+                .options
+                .iter()
+                .filter(|choice| &choice.option.event == key);
+            if event.status == EventStatus::Live {
+                let mut listings = choices.clone().filter_map(|choice| {
+                    (choice.option.status != WatchStatus::Restricted && choice.listing.is_some())
+                        .then_some(choice.option.airing)
+                });
+                if listings.clone().any(|airing| airing.end() <= now)
+                    && !listings.any(|airing| airing.contains(now))
+                {
+                    return Some(ChannelNotice::ListingEnded);
+                }
+            }
+            if !snapshot.fixture_events.contains(key)
+                || choices
+                    .clone()
+                    .any(|choice| choice.option.status == WatchStatus::Confirmed)
+            {
+                return None;
+            }
+            let possible = choices.any(|choice| {
+                choice.in_schedule
+                    && choice.option.status == WatchStatus::Possible
+                    && choice.option.airing.contains(now)
+            });
+            Some(if possible {
+                ChannelNotice::Possible
+            } else {
+                ChannelNotice::NoChannel
+            })
         })
     }
 
@@ -1227,11 +1287,14 @@ impl SportsStore {
         })
     }
 
-    /// A game's title: the fixture's own label, else its teams.
     fn display_title(self, event: &Event) -> String {
         self.snapshot.with(|snapshot| {
+            let roles = snapshot
+                .venue_roles
+                .get(&event.key)
+                .map_or(&[][..], |r| &r[..]);
             let label = snapshot.fixture_labels.get(&event.key).map(String::as_str);
-            crate::kit::sports_words::fixture_title(event, label)
+            crate::kit::sports_fit::full_title(event, roles, label)
         })
     }
 
@@ -1475,8 +1538,19 @@ impl SportsStore {
     fn choose_live(self, choice: &Choice, details: bool) {
         if choice.start_over && self.scores() == Scores::Hidden {
             self.hooks.with(|hooks| (hooks.cancel_play)());
+            let title = self.event(&choice.option.event).map_or_else(
+                || {
+                    choice
+                        .listing
+                        .as_deref()
+                        .filter(|title| !title.trim().is_empty() && !sports::looks_scored(title))
+                        .unwrap_or_else(|| crate::kit::i18n::tr("Sports airing"))
+                        .to_owned()
+                },
+                |event| self.display_title(&event),
+            );
             self.panel
-                .set(Pane::StartOver(choice.option.clone(), 0, details));
+                .set(Pane::StartOver(choice.option.clone(), 0, details, title));
         } else {
             self.play(choice.option.clone(), PlaybackIntent::Live, false);
         }
@@ -1503,8 +1577,8 @@ impl SportsStore {
                 self.hooks.with(|hooks| (hooks.return_search)());
             }
             Pane::Grid | Pane::Controls(_) | Pane::Groups | Pane::Rail(_) => self.exit_browse(),
-            Pane::StartOver(_, _, false) => self.panel.set(Pane::Grid),
-            Pane::StartOver(option, _, true) => self.show_details(option.event, false),
+            Pane::StartOver(_, _, false, _) => self.panel.set(Pane::Grid),
+            Pane::StartOver(option, _, true, _) => self.show_details(option.event, false),
             Pane::FixtureConsent(_) => self.close(),
         }
     }
@@ -1601,11 +1675,12 @@ impl SportsStore {
                     _ => {}
                 }
             }
-            Pane::StartOver(option, at, details) => match action {
+            Pane::StartOver(option, at, details, title) => match action {
                 Action::MoveLeft | Action::MoveRight => self.panel.set(Pane::StartOver(
                     option,
                     neighbor(at, 2, action == Action::MoveRight),
                     details,
+                    title,
                 )),
                 Action::Select => self.play(
                     option,
