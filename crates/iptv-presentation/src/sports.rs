@@ -223,44 +223,126 @@ pub fn matchup_title(matchup: Matchup<'_>) -> String {
 /// Fits a complete pair in league display order, using the caller's text metrics.
 /// If even the smallest pair needs more room, the caller receives both sides intact.
 pub fn fit_matchup(matchup: Matchup<'_>, two_lines: bool, fits: impl Fn(&str) -> bool) -> String {
-    fit_matchup_names(matchup, [two_lines; 3], fits)
+    fit_matchup_names(matchup, MatchupLayout::Names(two_lines), fits)
 }
 
 /// Fits a timeline cell, where only short names and codes can use two lines.
 pub fn fit_timeline_matchup(matchup: Matchup<'_>, fits: impl Fn(&str) -> bool) -> String {
-    fit_matchup_names(matchup, [false, true, true], fits)
+    fit_matchup_names(matchup, MatchupLayout::Timeline, fits)
 }
 
-fn fit_matchup_names(matchup: Matchup<'_>, wrap: [bool; 3], fits: impl Fn(&str) -> bool) -> String {
-    if let Some(pair) = matchup.display_pair() {
-        let teams = pair.map(|side| side.team);
-        let full = teams.map(|team| team.name.trim());
-        let short = teams.map(team_short_name);
-        let codes = teams.map(team_code);
-        let codes = [0, 1].map(|i| codes[i].as_deref().unwrap_or(short[i]));
-        let mut smallest = String::new();
-        for (names, two_lines) in [full, short, codes].into_iter().zip(wrap) {
-            let [first, second] = names;
-            if first.is_empty() || second.is_empty() || (names != full && first == second) {
-                continue;
-            }
-            smallest = format!("{first} – {second}");
-            if fits(&smallest) {
-                return smallest;
-            }
-            if two_lines {
-                smallest = format!("{first}\n{second}");
-                if fits(&smallest) {
-                    return smallest;
-                }
-            }
+/// Team labels in league display order for surfaces that fit them after layout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchupLabels([Team; 2]);
+
+impl MatchupLabels {
+    /// Capture the two participants and their display order without their scores.
+    pub fn new(matchup: Matchup<'_>) -> Option<Self> {
+        Some(Self(matchup.display_pair()?.map(|side| side.team.clone())))
+    }
+
+    /// A panel title can use up to two lines.
+    pub fn panel_title(&self, fits: impl Fn(&str) -> bool) -> String {
+        self.fit(MatchupLayout::Names(true), fits)
+    }
+
+    /// A play-bar title has one line, with dots between codes.
+    pub fn compact_title(&self, fits: impl Fn(&str) -> bool) -> String {
+        self.fit(MatchupLayout::Compact, fits)
+    }
+
+    /// A live tile stacks the short names or shows both codes on one line.
+    pub fn tile_title(&self, fits: impl Fn(&str) -> bool) -> String {
+        self.fit(MatchupLayout::Tile, fits)
+    }
+
+    fn fit(&self, layout: MatchupLayout, fits: impl Fn(&str) -> bool) -> String {
+        fit_team_pair(self.0.each_ref(), layout, fits).unwrap_or_else(|| join_team_names(&self.0))
+    }
+}
+
+enum MatchupLayout {
+    Names(bool),
+    Timeline,
+    Compact,
+    Tile,
+}
+
+#[derive(Clone, Copy)]
+enum Lines {
+    Inline(&'static str),
+    InlineOrStacked(&'static str),
+    Stacked,
+}
+
+fn fit_matchup_names(
+    matchup: Matchup<'_>,
+    layout: MatchupLayout,
+    fits: impl Fn(&str) -> bool,
+) -> String {
+    matchup
+        .display_pair()
+        .and_then(|pair| fit_team_pair(pair.map(|side| side.team), layout, fits))
+        .unwrap_or_else(|| join_team_names(matchup.teams()))
+}
+
+fn fit_team_pair(
+    teams: [&Team; 2],
+    layout: MatchupLayout,
+    fits: impl Fn(&str) -> bool,
+) -> Option<String> {
+    const DASH: &str = " – ";
+    const DOT: &str = " · ";
+    use Lines::{Inline, InlineOrStacked, Stacked};
+
+    let full = teams.map(|team| team.name.trim());
+    let short = teams.map(team_short_name);
+    let abbreviated = teams.map(team_code);
+    let complete_codes = abbreviated.iter().all(Option::is_some);
+    let codes = [0, 1].map(|i| abbreviated[i].as_deref().unwrap_or(short[i]));
+    let lines = match layout {
+        MatchupLayout::Names(false) => [Some(Inline(DASH)); 3],
+        MatchupLayout::Names(true) => [Some(InlineOrStacked(DASH)); 3],
+        MatchupLayout::Timeline => [
+            Some(Inline(DASH)),
+            Some(InlineOrStacked(DASH)),
+            Some(InlineOrStacked(DASH)),
+        ],
+        MatchupLayout::Compact => [
+            Some(Inline(DASH)),
+            Some(Inline(DASH)),
+            complete_codes.then_some(Inline(DOT)),
+        ],
+        MatchupLayout::Tile => [None, Some(Stacked), complete_codes.then_some(Inline(DOT))],
+    };
+    let mut smallest = None;
+    for (names, lines) in [full, short, codes].into_iter().zip(lines) {
+        let (Some(lines), [first, second]) = (lines, names) else {
+            continue;
+        };
+        if first.is_empty() || second.is_empty() || (names != full && first == second) {
+            continue;
         }
-        if !smallest.is_empty() {
-            return smallest;
+        if let Inline(separator) | InlineOrStacked(separator) = lines {
+            let joined = format!("{first}{separator}{second}");
+            if fits(&joined) {
+                return Some(joined);
+            }
+            smallest = Some(joined);
+        }
+        if matches!(lines, Stacked | InlineOrStacked(_)) {
+            let stacked = format!("{first}\n{second}");
+            if fits(&stacked) {
+                return Some(stacked);
+            }
+            smallest = Some(stacked);
         }
     }
-    matchup
-        .teams()
+    smallest
+}
+
+fn join_team_names(teams: &[Team]) -> String {
+    teams
         .iter()
         .map(|team| team.name.trim())
         .filter(|name| !name.is_empty())
@@ -343,6 +425,12 @@ mod matchup_tests {
             "Mountaineers\nThunderbirds"
         );
         assert_eq!(fit_timeline_matchup(matchup, fit(4)), "SCVM\nNCMT");
+        let labels = MatchupLabels::new(matchup).unwrap();
+        assert_eq!(labels.panel_title(fit(30)), "Mountaineers – Thunderbirds");
+        assert_eq!(labels.tile_title(fit(14)), "Mountaineers\nThunderbirds");
+        assert_eq!(labels.tile_title(fit(11)), "SCVM · NCMT");
+        assert_eq!(labels.compact_title(fit(30)), "Mountaineers – Thunderbirds");
+        assert_eq!(labels.compact_title(fit(11)), "SCVM · NCMT");
         assert_eq!(team_code(&event.participants[0]).as_deref(), Some("NCMT"));
     }
 }

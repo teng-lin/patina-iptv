@@ -16,9 +16,11 @@ use nsh_core::prelude::*;
 use super::{BAR_BOTTOM_MARGIN, PANEL_ALPHA, PANEL_PAD_Y, PANEL_PADDING, WHITE, bar_margin};
 use crate::kit::content_image::no_logo;
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::fonts::{OSD_COMPACT_DETAIL, roboto_font};
+use crate::kit::fonts::{
+    OSD_COMPACT_DETAIL, SANS, fit_text_size, roboto_font, unscaled_text_width,
+};
 use crate::kit::i18n::{tr, trf};
-use crate::kit::scale::tv_hint_size;
+use crate::kit::scale::{font_px, tv_hint_size};
 use crate::kit::ui_kit::icons::{self, Icon};
 use crate::stores::play_bar::{PlayBarCommand, PlayBarStore};
 use crate::theme::{
@@ -57,6 +59,13 @@ pub(super) fn strip(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl Int
     });
     let entries = computed(move || store.strip_entries());
     let games = computed(move || store.strip_games());
+    let height = move || {
+        if games.with(|games| games.as_ref().is_some_and(|games| !games.games.is_empty())) {
+            tile_height() + name_height()
+        } else {
+            tile_height()
+        }
+    };
     let row = computed(move || store.strip_row());
     let focus = computed(move || row.with(|row| store.strip_index(row)));
     let focused_channel = computed(move || {
@@ -157,11 +166,12 @@ pub(super) fn strip(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl Int
                                     .map(|games| SharedString::from(summary(Some(games))))
                             })
                         })
-                        .h(move || px(tile_height()))
+                        .h(move || px(height()))
                         .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
                         .on_scroll(move |e: &ScrollEvent| offset.set(e.offset.x.0))
                         .child(
                             view()
+                                .h_full()
                                 .flex_row()
                                 .gap(px(TILE_GAP))
                                 .child(when(
@@ -222,7 +232,7 @@ fn tile(
         })
         .flex_shrink_0()
         .w(px(width))
-        .h(move || px(tile_height()))
+        .h_full()
         .p(px(TILE_PADDING))
         .gap(px(NAME_GAP))
         .rounded(px(RADIUS))
@@ -432,6 +442,23 @@ fn game_tile(
     game: ReadSignal<LiveGame>,
     focused: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
+    const TITLE_SIZE: f32 = OSD_COMPACT_DETAIL + 2.0;
+    let width = signal(0.0_f32);
+    let measure = move || unscaled_text_width(TITLE_SIZE, SANS, 700);
+    let matchup = computed(move || {
+        let width = width.get();
+        let measure = measure();
+        game.with(|game| {
+            game.matchup.as_ref().map_or_else(
+                || game.title.clone(),
+                |matchup| {
+                    matchup.tile_title(|text| {
+                        width <= 0.0 || text.lines().all(|line| measure(line) <= width)
+                    })
+                },
+            )
+        })
+    });
     tile(
         store,
         kit,
@@ -446,29 +473,21 @@ fn game_tile(
         picture()
             .gap(px(2.0))
             .child(
-                text(move || {
-                    game.with(|game| {
-                        if focused() {
-                            game.focused_title.clone()
-                        } else {
-                            game.codes.clone()
-                        }
+                text(move || matchup.get())
+                    .test_id("recent-strip-game-matchup")
+                    .w_full()
+                    .on_layout(move |bounds: &Bounds<Points>| width.set(bounds.size.width.0))
+                    .number_of_lines(2)
+                    .text_overflow(EllipsizeMode::Clip)
+                    .text_center()
+                    .font_family(SANS)
+                    .text_size(move || {
+                        matchup.with(|text| {
+                            fit_text_size(font_px(TITLE_SIZE), text, width.get(), measure())
+                        })
                     })
-                })
-                .test_id("recent-strip-game-matchup")
-                .w_full()
-                .number_of_lines(1)
-                .text_overflow(move || {
-                    if focused() {
-                        EllipsizeMode::Middle
-                    } else {
-                        EllipsizeMode::Tail
-                    }
-                })
-                .text_center()
-                .text_size(px(OSD_COMPACT_DETAIL + 2.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(WHITE)),
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(WHITE)),
             )
             .child(
                 text(move || game.with(game_status).to_owned())

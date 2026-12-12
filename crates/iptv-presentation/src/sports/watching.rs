@@ -38,8 +38,8 @@ pub struct GameOnScreen {
     pub event: EventKey,
     /// The matchup, "Northport – Lake City".
     pub title: String,
-    /// Both team identifiers when the matchup has them, in display order.
-    pub codes: Option<[String; 2]>,
+    /// Both team labels for the compact play bar.
+    pub matchup: Option<super::MatchupLabels>,
     /// The channel's name or its score-free channel label.
     pub channel: String,
     /// How sure Patina is that the channel shows it.
@@ -58,10 +58,10 @@ pub struct LiveGame {
     pub event: EventKey,
     /// The score-free, localized spoken matchup.
     pub spoken_title: String,
-    /// The teams' short marks, "NPT · LKC".
-    pub codes: String,
-    /// The one-line matchup shown when this tile has focus.
-    pub focused_title: String,
+    /// Both team labels for the visible tile.
+    pub matchup: Option<super::MatchupLabels>,
+    /// Title for events without a complete pair.
+    pub title: String,
     /// The channel it plays on (the first verified one, else a candidate).
     pub channel: String,
     /// How sure Patina is that the channel shows it.

@@ -11,7 +11,7 @@ use crate::{
     personalization::{Fixture, step},
     resume_favorites::{set_pin, unlock},
     sports_playback::{CURRENT_GAME, DELAY, WAIT, launch_prepared, select, streams, wait_open},
-    sports_ui::{has_text, wait_text},
+    sports_ui::{has_text, wait_panel_title, wait_text},
     support::Server,
 };
 
@@ -69,7 +69,7 @@ fn open_candidate_panel(app: &mut Headless) {
     open_rail_item(app, "Sports hub");
     let game = "id:sports-game >> text:Red Valley – Summit >> nth=0";
     step(app.long_press(game));
-    wait_text(app, "menu-title", OTHER_GAME);
+    wait_panel_title(app, OTHER_GAME);
     step(app.wait_for("id:menu-panel >> role:menuitem[/^Local A/]"));
     step(app.wait_for("id:menu-panel >> role:menuitem[/^Local C/]"));
 }
@@ -172,13 +172,13 @@ fn texts(app: &Headless, id: &str) -> Vec<String> {
 }
 
 #[test]
-fn nfl_strip_spells_out_only_the_focused_game_in_the_same_card_space() {
+fn nfl_strip_keeps_both_teams_and_the_same_card_space_on_tv() {
     let Some(home) = sports_home!() else { return };
     check_nfl_strip(home, nsh_core::platform::Idiom::Tv);
 }
 
 #[test]
-fn nfl_strip_ellipsizes_the_matchup_on_a_tablet() {
+fn nfl_strip_keeps_both_teams_on_a_tablet() {
     let Some(home) = sports_home!() else { return };
     check_nfl_strip(home, nsh_core::platform::Idiom::Pad);
 }
@@ -220,12 +220,10 @@ fn check_nfl_strip(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom
     open_live_games(app);
 
     const TITLE: &str = "recent-strip-game-matchup";
-    const OTHER: &str = "New Harbor at High Plains";
+    const OTHER: &str = "New Harbor\nHigh Plains";
+    const CURRENT: &str = "Northport\nLake City";
     wait_text(app, TITLE, OTHER);
-    let names = texts(app, TITLE);
-    assert_eq!(names.len(), 2);
-    let direction = if names[0] == OTHER { "right" } else { "left" };
-    assert!(names.iter().any(|name| name == "NP · LC"));
+    wait_text(app, TITLE, CURRENT);
     assert!(
         app.screen()
             .matches("id:recent-strip >> label:/New Harbor versus High Plains, Live, Local C/")
@@ -233,6 +231,7 @@ fn check_nfl_strip(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom
     );
 
     check_matchup_bounds(app, TITLE, OTHER);
+    check_matchup_bounds(app, TITLE, CURRENT);
     if idiom == Idiom::Pad {
         return;
     }
@@ -246,15 +245,17 @@ fn check_nfl_strip(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom
             .collect::<Vec<_>>()
     };
     let initial_cards = cards(app);
+    let names = texts(app, TITLE);
+    let direction = if names[0] == OTHER { "right" } else { "left" };
     step(app.press_key(direction));
-    wait_text(app, TITLE, "Northport – Lake City");
-    check_matchup_bounds(app, TITLE, "Northport – Lake City");
-    assert!(texts(app, TITLE).iter().any(|name| name == "NH · HP"));
+    wait_text(app, "recent-strip-focused-channel", "Local B");
+    check_matchup_bounds(app, TITLE, CURRENT);
+    assert_eq!(texts(app, TITLE), names);
     assert_eq!(cards(app), initial_cards);
 }
 
 fn check_matchup_bounds(app: &Headless, id: &str, title: &str) {
-    use nsh_core::{ApproxTextEngine, EllipsizeMode, TextEngine};
+    use nsh_core::EllipsizeMode;
 
     let nodes = app.screen().layout_nodes();
     let label = nodes
@@ -266,16 +267,14 @@ fn check_matchup_bounds(app: &Headless, id: &str, title: &str) {
                     .as_ref()
                     .is_some_and(|text| text.text.text == title)
         })
-        .expect("focused matchup text");
+        .expect("matchup text");
     let picture = nodes.iter().find(|node| node.id == label.parent).unwrap();
     let card = nodes.iter().find(|node| node.id == picture.parent).unwrap();
     let text = label.text.as_ref().unwrap();
-    let font = ApproxTextEngine;
-    let natural = font.measure(&font.prepare(&text.text), None);
-    assert!(text.content.size.width.0 > 0.0 && natural.width > text.content.size.width);
+    assert!(text.content.size.width.0 > 0.0);
     assert!(text.content.is_contained_within(&card.bounds));
-    assert_eq!(text.text.max_lines, 1);
-    assert_eq!(text.text.ellipsize, EllipsizeMode::Middle);
+    assert_eq!(text.text.max_lines, 2);
+    assert_eq!(text.text.ellipsize, EllipsizeMode::Clip);
     for sibling in nodes.iter().filter(|node| {
         node.text.is_some()
             && node.id != label.id
@@ -402,7 +401,7 @@ fn check_strip_channels(home: crate::isolated::Home, idiom: nsh_core::platform::
         step(app.press("label:Video"));
     }
     open_live_games(app);
-    wait_text(app, "recent-strip-game-matchup", OTHER_GAME);
+    wait_text(app, "recent-strip-game-matchup", "Red Valley\nSummit");
     step(
         app.wait_until("the unwatchable games count", WAIT, |screen| {
             has_text(screen, "recent-strip-games-summary", COUNT)
@@ -1760,7 +1759,7 @@ fn sports_info_wraps_the_title_and_lists_the_channel_once() {
 }
 
 #[test]
-fn portrait_sports_play_bar_keeps_live_games_both_team_codes_and_the_channel_number() {
+fn portrait_sports_play_bar_fits_both_team_names_and_keeps_the_channel_number() {
     use nsh_core::{
         Size,
         platform::{Idiom, Os},
@@ -1790,14 +1789,14 @@ fn portrait_sports_play_bar_keeps_live_games_both_team_codes_and_the_channel_num
     wait_text(app, "play-bar-live-games-label", "Live games");
     assert_eq!(texts(app, "bar-channel-number"), ["2"]);
     assert_eq!(texts(app, "bar-channel-name"), ["Local B"]);
-    assert_eq!(texts(app, "bar-title"), ["NP · LC"]);
+    wait_text(app, "bar-title", CURRENT_GAME);
     assert!(!app.screen().matches("id:bar-next").unwrap());
 
     step(app.set_viewport(Size::new(px(800.0), px(1280.0))));
     step(app.wait_for("id:bar-next"));
     assert!(texts(app, "bar-next")[0].ends_with("Generated postgame"));
     assert_eq!(texts(app, "bar-channel-number"), ["2"]);
-    assert_eq!(texts(app, "bar-title"), ["NP · LC"]);
+    wait_text(app, "bar-title", CURRENT_GAME);
 }
 
 /// Stopped, then the same game again on the channel that played last: it

@@ -103,6 +103,8 @@ pub struct PanelRows {
     pub kicker: String,
     /// The panel's title.
     pub title: String,
+    /// Both team labels when the panel describes a matchup.
+    pub matchup: Option<super::MatchupLabels>,
     /// The short state line and any explicitly revealed score.
     pub state: Option<String>,
     pub score: Option<String>,

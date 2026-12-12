@@ -13,7 +13,9 @@ use crate::kit::reminder_words;
 use crate::kit::sports_words::{
     StartWording, league_name, look_for_game, panel_state, score_safe_channel, sport_title,
 };
-use iptv_presentation::sports::{PanelLine, PanelOutcome, PanelRows, PanelTag, looks_scored};
+use iptv_presentation::sports::{
+    MatchupLabels, PanelLine, PanelOutcome, PanelRows, PanelTag, looks_scored,
+};
 
 const CHANNEL_LIMIT: usize = 3;
 
@@ -280,6 +282,13 @@ impl SportsStore {
         Some(PanelRows {
             kicker: league_name(&event.league).to_owned(),
             title: self.display_title(&event),
+            matchup: self.snapshot.with(|snapshot| {
+                let roles = snapshot
+                    .venue_roles
+                    .get(&event.key)
+                    .map_or(&[][..], |roles| roles.as_slice());
+                MatchupLabels::new(event.matchup(roles))
+            }),
             state: Some(panel_state(&event, now)),
             score: scores
                 .for_event(&event)
