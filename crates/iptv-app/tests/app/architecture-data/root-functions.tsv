@@ -135,6 +135,7 @@ root/guide.rs	rail_width	entry-point	Organization is mounted for both windows an
 root/guide.rs	settle_opening	feature-operation	-
 root/guide.rs	show_channel_logos	builder-or-workflow	-
 root/guide.rs	step_focus	feature-operation	-
+root/guide.rs	store	feature-operation	-
 root/guide.rs	visible_rows	entry-point	The input scope and dispatch handles are used by both windows, and pre-ready and retired scopes may be absent.
 root/guide.rs	visible_rows_untracked	feature-operation	-
 root/live_tune.rs	LiveTuneEpoch::advance	builder-or-workflow	-
@@ -177,6 +178,7 @@ root/menu.rs	close_description	entry-point	Both windows build panels; an absent 
 root/menu.rs	close_silent	feature-operation	-
 root/menu.rs	close_sports	builder-or-workflow	-
 root/menu.rs	empty_group_settings_available	entry-point	Both windows install guide hooks; guide and layout evaluation use the originating Owner.
+root/menu.rs	has_focused_channel_answer	builder-or-workflow	-
 root/menu.rs	has_group_options	entry-point	Main and secondary both build the channel-list hooks.
 root/menu.rs	has_horizontal_stepper	entry-point	-
 root/menu.rs	invalidate_shifted_context	feature-operation	-
@@ -443,6 +445,7 @@ root/sports.rs	restore_preview	builder-or-workflow	-
 root/sports.rs	search_matches	forwarder	-
 root/sports.rs	search_offered	builder-or-workflow	-
 root/sports.rs	store	builder-or-workflow	-
+root/sports.rs	verified_live_listing	builder-or-workflow	-
 root/sports.rs	visible	builder-or-workflow	-
 root/sports/artwork.rs	Artwork::configured	builder-or-workflow	-
 root/sports/artwork.rs	Artwork::retire	builder-or-workflow	-
@@ -463,6 +466,7 @@ root/sports_tune.rs	select	forwarder	-
 root/sports_tune.rs	select_multiview	forwarder	-
 root/sports_tune.rs	select_now	forwarder	-
 root/sports_tune.rs	staged_on_main	feature-operation	-
+root/sports_watch.rs	admitted	builder-or-workflow	-
 root/sports_watch.rs	answer	builder-or-workflow	-
 root/sports_watch.rs	answer_button	feature-operation	-
 root/sports_watch.rs	answer_label	builder-or-workflow	-
@@ -470,7 +474,7 @@ root/sports_watch.rs	asking	forwarder	-
 root/sports_watch.rs	cancel_pending	builder-or-workflow	-
 root/sports_watch.rs	channel_name	feature-operation	-
 root/sports_watch.rs	confirm	forwarder	-
-root/sports_watch.rs	forget	builder-or-workflow	-
+root/sports_watch.rs	details_event	forwarder	-
 root/sports_watch.rs	hide	forwarder	-
 root/sports_watch.rs	is_confirmed	builder-or-workflow	-
 root/sports_watch.rs	key	builder-or-workflow	-
@@ -490,6 +494,7 @@ root/sports_watch.rs	reused	builder-or-workflow	-
 root/sports_watch.rs	unconfirm	builder-or-workflow	-
 root/sports_watch.rs	unverified_tag	builder-or-workflow	-
 root/sports_watch.rs	watch	builder-or-workflow	-
+root/sports_watch.rs	watch_guide_listing	builder-or-workflow	-
 root/sports_watch.rs	watch_possible	builder-or-workflow	-
 root/sports_watch.rs	watch_unsure	builder-or-workflow	-
 root/updates.rs	back	entry-point	-

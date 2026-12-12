@@ -277,6 +277,39 @@ impl Drop for App {
 }
 
 #[test]
+fn live_listing_verification_follows_the_program_displayed_at_a_subminute_boundary() {
+    let mut app = App::new();
+    let handoff = NOW + HOUR + 30;
+    app.publish(
+        &[
+            (ARENA[0], NOW, Some(handoff), FIRST),
+            (ARENA[0], handoff, Some(NOW + 2 * HOUR), NON_SPORT),
+        ],
+        [MatchKind::TvgId; 2],
+        NOW,
+    );
+    let now = handoff - 15;
+    let snapshot = app.query(now);
+    let choice = &snapshot.options[0];
+    assert!(choice.option.confirms_live(&choice.option.event, now));
+    let row = app.owner.sports_option_current_row(choice).unwrap();
+    let schedule = app.owner.schedule();
+    let minute = iptv_core::guide::now_minute(&*schedule, now, 0);
+    assert_eq!(
+        schedule.listing(row, schedule.program_at(row, minute)),
+        Some(iptv_core::guide::Listing::Title(NON_SPORT.into())),
+    );
+    assert!(
+        app.owner
+            .sports_has_verified_live_listing(&snapshot, row, minute - 1, now - 60)
+    );
+    assert!(
+        !app.owner
+            .sports_has_verified_live_listing(&snapshot, row, minute, now)
+    );
+}
+
+#[test]
 fn ordinary_programs_do_not_crowd_out_games_on_later_guide_channels() {
     const CHANNELS: usize = 64;
     const HALF_HOUR: i64 = HOUR / 2;

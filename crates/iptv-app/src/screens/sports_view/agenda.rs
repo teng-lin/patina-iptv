@@ -445,12 +445,15 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iptv_core::sports::{Interval, LeagueKey, Team, TeamKey};
+    use iptv_core::sports::{
+        EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey, WatchStatus,
+    };
     use iptv_nav::Action;
     use iptv_presentation::sports::GroupKey;
     use nsh_core::element::{Runtime, create_root};
 
-    use crate::stores::sports::{Hooks, Snapshot};
+    use crate::stores::sports::{Choice, Hooks, Snapshot};
+    use iptv_core::{live::Identity, sports::WatchOption};
 
     #[test]
     fn empty_agenda_cards_follow_remote_row_order() {
@@ -492,6 +495,60 @@ mod tests {
                 store.focus().row,
                 Some(RowKey::Team(TeamKey("nfl:oak".into())))
             );
+        });
+        owner.dispose();
+    }
+
+    #[test]
+    fn agenda_distinguishes_a_possible_airing_from_no_channel() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let window = Interval::new(0, 7_200).unwrap();
+            let store = SportsStore::new(Hooks::default(), 3_600, window, window);
+            let event = Event {
+                key: EventKey("generated-event".into()),
+                league: LeagueKey("nfl".into()),
+                participants: Vec::new(),
+                interval: Some(window),
+                status: EventStatus::Live,
+                scores: None,
+            };
+            let notice = || {
+                store
+                    .channel_notice(&event)
+                    .map(super::super::channel_notice_text)
+            };
+            let mut snapshot = Snapshot {
+                events: vec![event.clone()],
+                fixture_events: [event.key.clone()].into(),
+                ..Snapshot::default()
+            };
+            store.publish(Some(snapshot.clone()));
+            assert_eq!(notice(), Some("Not on your channels"));
+
+            snapshot.options.push(Choice {
+                option: WatchOption {
+                    event: event.key.clone(),
+                    channel: Identity {
+                        source: 1,
+                        incarnation: "fixture".into(),
+                        channel: "generated-channel".into(),
+                    },
+                    airing: window,
+                    revision: "fixture".into(),
+                    name: "Generated Channel".into(),
+                    status: WatchStatus::Possible,
+                },
+                source: "Fixture".into(),
+                in_schedule: true,
+                start_over: false,
+                plays: 0,
+                number: None,
+                listing: None,
+            });
+            store.publish(Some(snapshot));
+            assert_eq!(notice(), Some("Not sure which channel"));
         });
         owner.dispose();
     }

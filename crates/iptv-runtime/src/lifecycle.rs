@@ -1,7 +1,7 @@
-use crate::{BrowserObserver, Cell, EventSink, RefCell, TaskBinding};
+use crate::{BrowserObserver, Cell, EventSink, Rc, RefCell, TaskBinding};
 
 pub(crate) struct State {
-    events: RefCell<Option<EventSink>>,
+    events: Rc<RefCell<Option<EventSink>>>,
     tasks: TaskBinding,
     browser: RefCell<Option<BrowserObserver>>,
     foreground: Cell<bool>,
@@ -22,7 +22,7 @@ pub(crate) struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            events: RefCell::new(None),
+            events: Rc::default(),
             tasks: TaskBinding::default(),
             browser: RefCell::default(),
             foreground: Cell::new(true),
@@ -43,7 +43,7 @@ impl Default for State {
 }
 
 impl State {
-    pub(super) fn events(&self) -> &RefCell<Option<EventSink>> {
+    pub(super) fn events(&self) -> &Rc<RefCell<Option<EventSink>>> {
         &self.events
     }
     pub(super) fn tasks(&self) -> &TaskBinding {

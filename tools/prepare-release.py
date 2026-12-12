@@ -51,14 +51,15 @@ def prepare(root, requested=None, since=None, view=None):
             raise ValueError(f"v{version} is already tagged: pass patch, minor, major, beta or a version")
     default = sources.default_since(version, "HEAD", root)
     # Without --since, a rerun keeps the range the section's since record names.
-    since = sources.release_range(version, "HEAD", root, (root / sources.CHANGELOG).read_text(), since)
-    record = sources.sources(version, since, "HEAD", root, view,
-                             changelog_text=(root / sources.CHANGELOG).read_text())
+    changelog = (root / sources.CHANGELOG).read_text(encoding="utf-8")
+    since = sources.release_range(version, "HEAD", root, changelog, since)
+    record = sources.sources(version, since, "HEAD", root, view, changelog_text=changelog)
     directory = root / "target/release-notes"
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / f"{version}.full.json").write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+    (directory / f"{version}.full.json").write_text(
+        json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     path = directory / f"{version}.json"
-    path.write_text(json.dumps(sources.compact(record), indent=2, ensure_ascii=False) + "\n")
+    path.write_text(json.dumps(sources.compact(record), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if requested:
         _, written = bump(root, requested)
         if written != version:

@@ -29,6 +29,12 @@ if [ -z "$nsh" ] || [ ! -f "$nsh" ] || [ ! -x "$nsh" ]; then
   echo "error: nsh-cli not found at $nsh_spec (run tools/bootstrap.sh or set NSH=...)" >&2
   exit 1
 fi
+# Packaging runs from the app directory. Anchor both explicit relative paths
+# and results returned from relative PATH entries in the caller's directory.
+case "$nsh" in
+  /*) ;;
+  *) nsh="$PWD/$nsh" ;;
+esac
 
 has_cargo_tool() {
   # Cargo resolves `cargo <subcommand>` from either PATH or $CARGO_HOME/bin.
