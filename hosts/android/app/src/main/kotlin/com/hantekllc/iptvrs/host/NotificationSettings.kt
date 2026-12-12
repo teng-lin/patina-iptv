@@ -18,9 +18,10 @@ object NotificationSettings {
 
     @JvmStatic fun open(): Boolean {
         if (!::app.isInitialized) return false
-        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-            .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent =
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             app.startActivity(intent)
             true
