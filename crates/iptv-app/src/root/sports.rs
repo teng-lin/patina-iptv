@@ -149,6 +149,16 @@ pub(crate) fn restore_preview(ui: Owner) -> bool {
     true
 }
 
+/// Reopens the game and its panel after browsing its guide listings.
+pub(crate) fn return_from_game_guide(ui: Owner, event: EventKey) {
+    open_hub(ui, false);
+    if let Some(store) = store(ui)
+        && store.focus_event(None, &event)
+    {
+        store.show_details(event, false);
+    }
+}
+
 pub(crate) fn open(ui: Owner) {
     open_hub(ui, true);
 }

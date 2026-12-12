@@ -1621,6 +1621,15 @@ pub(crate) fn verification_shortcut(ui: Owner) -> bool {
     true
 }
 
+/// The kept guide should open without the feed the viewer just rejected.
+pub(crate) fn stop_rejected_candidate(ui: Owner, event: &EventKey) {
+    if untracked(|| checking_game(ui)).is_some_and(|(_, game)| {
+        &game.event == event && game.guide_reason.is_some() && sure(ui, &game) == Sure::Unsure
+    }) {
+        crate::playback::player::stop_surface(ui, 0);
+    }
+}
+
 /// Hides the card; the badge stays and the card does not come back
 /// on its own.
 pub(crate) fn hide(ui: Owner) {

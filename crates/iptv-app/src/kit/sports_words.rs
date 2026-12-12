@@ -350,8 +350,8 @@ pub(crate) fn game_guide_title(event: &Event, at: i64) -> String {
     let time = crate::kit::clock::time_only(at);
     trf(
         match GameNoun::for_league(&event.league.0) {
-            GameNoun::Game => "Looking for {game} · kickoff {time} · Back: return to the game",
-            GameNoun::Match => "Looking for {game} · kickoff {time} · Back: return to the match",
+            GameNoun::Game => "Looking for {game} · {time} · Back: return to the game",
+            GameNoun::Match => "Looking for {game} · {time} · Back: return to the match",
         },
         &[
             ("game", game.as_str().into()),
@@ -380,11 +380,7 @@ pub(crate) fn game_guide_empty(at: i64) -> String {
 }
 
 pub(crate) fn look_for_game_at(event: &Event, now: i64) -> Option<i64> {
-    if event.status == EventStatus::Live
-        && leagues::matchup_for(&event.league.0)
-            .guide_candidate_suffixes
-            .is_empty()
-    {
+    if event.status == EventStatus::Live {
         Some(now)
     } else {
         event.interval.map(|interval| interval.start())

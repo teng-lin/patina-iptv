@@ -47,12 +47,15 @@ pub(crate) fn build_menu_store(
             }
         }),
         sports_choose: Rc::new(move |panel, item| {
-            if matches!(
-                panel,
-                iptv_presentation::sports::Panel::CandidatesExhausted(_)
-            ) && item == iptv_presentation::menu::SportsItem::LiveGames
-            {
-                crate::root::play_bar::open_live_games(ui);
+            if let iptv_presentation::sports::Panel::CandidatesExhausted(event) = panel {
+                use iptv_presentation::menu::SportsItem;
+                match item {
+                    SportsItem::Guide => {
+                        crate::root::sports_watch::stop_rejected_candidate(ui, event)
+                    }
+                    SportsItem::LiveGames => crate::root::play_bar::open_live_games(ui),
+                    _ => {}
+                }
             }
             crate::root::sports::store(ui)
                 .map_or(iptv_presentation::sports::PanelOutcome::Close, |store| {

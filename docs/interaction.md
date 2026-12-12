@@ -375,7 +375,8 @@ use the guide's context menu.
 - When no channel lists the game, the panel explains why and focuses
   **Look for it: <sport> on your channels at <time>**. It opens the guide
   at kickoff, or at the current time for a live game. The header names
-  the game, and the guide shows still-available listings for its sport.
+  the game and shows the guide's time. The guide shows still-available
+  listings for its sport, and Back reopens the game's Sports panel.
   If none match, the header explains when the guide shows all sports or
   when no sports listings are available. Playing a listing goes through the **Is this…?**
   question before it can count as confirmed. A covered empty row’s panel
@@ -776,15 +777,16 @@ original feed.
 
 Premier League candidate rows show the possible-channel count, the guide
 title and its start time before the game ends. **Look for it** is focused
-when there is no verified channel and opens the guide at the fixture start.
+when there is no verified channel.
 The verification card explains an early listing or a league-only title.
 **No, try <channel>** tries the remaining candidate channels, ranking channels
 that currently require a PIN last. Choosing one uses the guide's PIN path.
 The last **No** opens the shared menu with **Look for it** focused and
-**Live games** alongside it. **Not sure yet** keeps the game name in the
-verification tag. On the remote, OK shows the banner's verification shortcut
-for live games and replays. The next OK brings the card back. After **Yes**, the toast names the
-channel and how to forget the answer.
+**Live games** alongside it. Opening the guide closes the rejected feed.
+**Not sure yet** keeps the game name in the verification tag. On the remote,
+OK shows the banner's verification shortcut for live games and replays. The
+next OK brings the card back. After **Yes**, the toast names the channel and
+how to forget the answer.
 
 The answers live in the runtime (`Runtime::confirm_sports_channel`,
 `unconfirm_sports_channel`, `sports_channel_confirmed`), for this session; the

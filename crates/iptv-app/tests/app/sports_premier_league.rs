@@ -383,13 +383,71 @@ fn premier_league_candidates_explain_the_guess_and_exhaust_into_the_guide() {
     step(app.press("id:game-check-no"));
     step(app.wait_for("id:menu-panel >> text:/Your provider may not carry it/"));
     step(app.wait_for("id:menu-panel >> role:menuitem[Live games]"));
-    step(app.press_key("enter"));
+    step(app.set_environment("a portrait tablet", |environment| {
+        environment.idiom = Idiom::Pad;
+        environment.os = nsh_core::platform::Os::Android;
+    }));
+    step(app.set_viewport(Size::new(px(600.0), px(1000.0))));
+    step(app.press("id:menu-panel >> role:menuitem[/^Look for it/]"));
     step(app.wait_for("id:guide-game-title"));
+    let header = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("guide-game-title"))
+        .expect("the kept-match guide header");
+    step(app.press("id:guide-corner-back >> role:button"));
+    step(app.wait_for_gone("id:guide-game-title", WAIT));
+    step(app.wait_for("id:sports-agenda-events"));
+    wait_text(app, "menu-title", CANDIDATE);
+    step(app.wait_outside("the rejected feed closes", WAIT, || {
+        !iptv_app::player_has_source(0)
+    }));
+    let words = header.text.expect("header text").text;
+    assert!(
+        words.text.contains("3:50 PM"),
+        "the live guide looks for the match now, got {:?}",
+        words.text
+    );
+    assert!(words.text.contains("Back: return to the match"));
+    assert!(words.max_lines > 1, "the Back hint needs room to wrap");
+}
+
+#[test]
+fn premier_league_kept_guide_opens_at_a_later_kickoff_and_returns_with_back() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::Matchday;
+    let Some(home) = isolated(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let game = "Saltmarsh Town – Thornwick City";
+    let (mut fixture, _, _server) = launch_matchday_with_guide(home, scenario, "THU", |_, now| {
+        // The schedule ends before kickoff. Even the empty guide opens
+        // on the later match's time, past the end of its guide data.
+        let start = iptv_epg::format_xmltv_time(now - 60 * 60);
+        let stop = iptv_epg::format_xmltv_time(now + 10 * 60);
+        format!(
+            "<tv><channel id=\"pl-0\"><display-name>Local A</display-name></channel>\
+                 <programme channel=\"pl-0\" start=\"{start}\" stop=\"{stop}\">\
+                 <title>Generated Evening News</title><category>News</category></programme></tv>"
+        )
+    });
+    let app = &mut fixture.app;
+    open_hub(app, MAIN);
+    league_agenda(app);
+    open_panel(app, game);
+    step(app.press("id:menu-panel >> role:menuitem[/^Look for it.*5:30 PM/]"));
     wait_text(
         app,
         "guide-game-title",
-        "Looking for Dunmoor Forest – Northaven City · kickoff 3:00 PM · Back: return to the match",
+        "Looking for Saltmarsh Town – Thornwick City · 5:30 PM · Back: return to the match",
     );
+    wait_text(app, "guide-game-notice", "No sports listings at 5:30 PM.");
+    step(app.wait_for("id:guide-ui >> text:6:30 PM"));
+    step(app.back());
+    step(app.wait_for_gone("id:guide-game-title", WAIT));
+    step(app.wait_for("id:sports-agenda-events"));
+    wait_text(app, "menu-title", game);
 }
 
 #[test]

@@ -59,6 +59,7 @@ guide/lists.rs	root::shared::has_vod_untracked
 guide/lists.rs	root::shared::library_version
 guide/lists.rs	root::sports::offered
 guide/lists.rs	root::sports::open
+guide/lists.rs	root::sports::return_from_game_guide
 guide/lists.rs	root::vod::open
 guide/lists.rs	root::vod::open_shelf
 guide/lists.rs	stores::guide::GameGuide
@@ -495,6 +496,7 @@ playback/seek.rs	root::player::seek_target
 playback/seek.rs	root::player::seek_target_untracked
 playback/seek.rs	root::player::try_player
 playback/seek.rs	root::shared::now_ms
+playback/seek.rs	root::sports_watch::seek_replay
 playback/touch_zap.rs	stores::panels::PanelsStore
 playback/video.rs	stores::player::PlayerStore
 root/backup.rs	stores::backup::BackupStore
@@ -699,6 +701,7 @@ root/menu.rs	root::shared::library_version
 root/menu.rs	root::shared::settings_version
 root/menu.rs	root::shared::with_favorites
 root/menu.rs	root::sports::store
+root/menu.rs	root::sports_watch::stop_rejected_candidate
 root/menu.rs	root::sports_watch::watch_guide_listing
 root/menu.rs	stores::menu::MenuActivation
 root/menu.rs	stores::menu::MenuHooks

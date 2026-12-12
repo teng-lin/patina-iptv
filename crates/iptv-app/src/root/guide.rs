@@ -74,7 +74,11 @@ fn hooks(owner: Owner) -> GuideHooks {
         guide_order_open: Rc::new(move || crate::root::organization::guide_order_open(owner)),
         open_menu: Rc::new(move || crate::wiring::navigation::open_menu(owner)),
         key_stats: Rc::new(move || crate::root::chrome::stats(owner)),
-        open_groups: Rc::new(move || crate::guide::lists::open_groups(owner)),
+        open_groups: Rc::new(move || {
+            if !crate::guide::lists::back_from_game_guide(owner) {
+                crate::guide::lists::open_groups(owner);
+            }
+        }),
         open_rail: Rc::new(move || crate::guide::lists::open_rail(owner, None)),
         show_channel_logos: Rc::new(move || show_channel_logos(owner)),
         show_channel_numbers: Rc::new(move || crate::guide::lists::numbers_shown(owner)),

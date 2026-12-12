@@ -359,6 +359,17 @@ pub(crate) fn leave_game_guide(ui: Owner) {
     }
 }
 
+pub(crate) fn back_from_game_guide(ui: Owner) -> bool {
+    let Some(guide) = game_guide(ui) else {
+        return false;
+    };
+    batch(|| {
+        leave_game_guide(ui);
+        crate::root::sports::return_from_game_guide(ui, guide.event.key.clone());
+    });
+    true
+}
+
 /// Builds the list of the selected entry. With `keep`, the focus stays on
 /// its channel (the content changed under it); a newly selected list
 /// starts where the core put the focus (its top).
@@ -921,8 +932,7 @@ pub fn ok(ui: nsh_core::prelude::Owner) {
 
 /// Back on the guide screen; `false` where Back leaves the app.
 pub fn back(ui: nsh_core::prelude::Owner) -> bool {
-    if game_guide(ui).is_some() {
-        leave_game_guide(ui);
+    if back_from_game_guide(ui) {
         return true;
     }
     let o = step(ui, FocusStep::Back);
