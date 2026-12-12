@@ -866,7 +866,17 @@ mod tests {
         let nba = LeagueKey("nba".into());
         let listed = listed_teams(&nfl, Schedule::for_league(&nfl.0).empty_rows);
         assert!(listed.iter().all(|team| team.key.0.starts_with("nfl:")));
-        assert!(listed_teams(&nba, Schedule::for_league(&nba.0).empty_rows).is_empty());
+        assert_eq!(
+            Schedule::for_league(&nba.0).empty_rows,
+            EmptyRows::FollowedTeams
+        );
+        let nba_candidates = listed_teams(&nba, EmptyRows::FollowedTeams);
+        assert!(!nba_candidates.is_empty());
+        assert!(
+            nba_candidates
+                .iter()
+                .all(|team| team.key.0.starts_with("nba:"))
+        );
     }
 
     #[test]

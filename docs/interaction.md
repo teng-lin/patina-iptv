@@ -354,6 +354,10 @@ use the guide's context menu.
   without a game this week shows **Bye week** in an outlined cell, with
   **Next game …** when known. The fan's own team on a bye keeps its row in
   Today and Favorites.
+  In Today, a followed NBA team gets **No game tonight** when the complete
+  local day's schedule shows no game for it. The row appends
+  **Next: Sat 7:05 PM vs Lake City** when a next game is known within the
+  look-ahead. Its panel focuses that game's reminder when available.
   Other leagues use **No games scheduled in this window** where their row
   policy and complete coverage permit an empty row. The compact agenda also
   shows these rows. OK or a press opens the same panel. It can show the next game
