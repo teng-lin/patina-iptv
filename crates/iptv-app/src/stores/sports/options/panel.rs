@@ -366,8 +366,14 @@ impl SportsStore {
         let mut rows = Rows::default();
         rows.note(&trf(
             match GameNoun::for_league(&event.league.0) {
-                GameNoun::Game => "None of the channels showing {league} is showing this game. Your provider may not carry it.",
-                GameNoun::Match => "None of the channels showing {league} is showing this match. Your provider may not carry it.",
+                GameNoun::Game => {
+                    "None of the channels showing {league} is showing this game. \
+                    Your provider may not carry it."
+                }
+                GameNoun::Match => {
+                    "None of the channels showing {league} is showing this match. \
+                    Your provider may not carry it."
+                }
             },
             &[("league", league_name(&event.league).into())],
         ));
