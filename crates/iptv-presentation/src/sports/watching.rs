@@ -93,11 +93,30 @@ mod tests {
         for title in [
             "Generated Curling: 6-4 Classic",
             "Generated Curling 6–4 Classics",
-            "Generated Curling 6 — 4 RERUN",
-            "Generated Curling 6:4 · (Replay)",
+            "Generated Curling 6 — 4 Archive",
+            "Generated Curling 6:4 · (Archives)",
         ] {
             assert!(!looks_scored(title), "{title}");
         }
+    }
+
+    #[test]
+    fn masks_scores_followed_by_replay_words() {
+        let unmasked: Vec<_> = [
+            "Generated Football 24-17 Replay",
+            "2-1 (Replay)",
+            "3-2 Delayed",
+            "6:4 Rerun",
+            "Generated Curling 6 — 4 RERUN",
+            "Generated Curling 6:4 · (Replay)",
+            "Generated Football 24–17 Repeat",
+            "Generated Football 24 — 17 Encore",
+            "Generated Football 24-17 Tape",
+        ]
+        .into_iter()
+        .filter(|title| !looks_scored(title))
+        .collect();
+        assert!(unmasked.is_empty(), "scores exposed in {unmasked:?}");
     }
 
     #[test]

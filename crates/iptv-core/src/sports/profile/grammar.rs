@@ -81,6 +81,8 @@ pub struct GuideGrammar {
     pub live: &'static str,
     pub new: &'static str,
     pub replay_words: &'static [&'static str],
+    /// Replay words that label archive programmes when they follow a number pair.
+    pub archive_words: &'static [&'static str],
     pub studio_words: &'static [&'static str],
     pub studio_phrases: &'static [&'static str],
     pub placeholder_phrases: &'static [&'static str],
@@ -161,6 +163,7 @@ pub const COMPATIBILITY_GRAMMAR: GuideGrammar = GuideGrammar {
         "rebroadcast",
         "rerun",
     ],
+    archive_words: &["classic", "classics", "archive", "archives"],
     studio_words: &[
         "highlight",
         "highlights",
@@ -296,6 +299,19 @@ impl MatchupProfile {
             guide_scope: GuideLeagueScope::Competition,
             scoped_roster_aliases: false,
             retain_provider_event: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::COMPATIBILITY_GRAMMAR;
+
+    #[test]
+    fn archive_words_are_also_replay_words() {
+        let grammar = &COMPATIBILITY_GRAMMAR;
+        for word in grammar.archive_words {
+            assert!(grammar.replay_words.contains(word), "{word}");
         }
     }
 }

@@ -65,9 +65,9 @@ fn programme_number(separator: char, prefix: &str, left: &str, right: &str, suff
             .find(|word| !word.is_empty())
             .is_some_and(|word| {
                 COMPATIBILITY_GRAMMAR
-                    .replay_words
+                    .archive_words
                     .iter()
-                    .any(|replay| word.eq_ignore_ascii_case(replay))
+                    .any(|archive| word.eq_ignore_ascii_case(archive))
             })
 }
 
