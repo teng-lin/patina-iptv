@@ -164,12 +164,18 @@ impl Viewport {
         self.width.get() / VIEW_SECONDS
     }
 
-    /// The instant `x` points into the visible hours.
+    /// The instant at `x`, or where the schedule resumes after a gap.
     fn instant_at(self, x: f32) -> i64 {
         self.projection.with(|projection| {
             let scale = self.scale().max(f32::EPSILON);
+            let offset = ((self.offset.get() + x) / scale) as i64;
             projection
-                .instant(((self.offset.get() + x) / scale) as i64)
+                .instant(offset)
+                .or_else(|| {
+                    projection.breaks().find_map(|gap| {
+                        (projection.offset(gap.end())? >= offset).then_some(gap.end())
+                    })
+                })
                 .unwrap_or_else(|| projection.window().start())
         })
     }
@@ -196,21 +202,6 @@ impl Viewport {
         let limit = self.projection.with(|timeline| timeline.duration()) as f32 * self.scale()
             - self.width.get();
         self.offset.set(offset.clamp(0.0, limit.max(0.0)));
-    }
-
-    fn left_instant(self) -> i64 {
-        self.projection.with(|projection| {
-            let scale = self.scale().max(f32::EPSILON);
-            let offset = self.offset.get() / scale;
-            projection
-                .instant(offset as i64)
-                .or_else(|| {
-                    projection.breaks().find_map(|gap| {
-                        (projection.offset(gap.end())? >= offset as i64).then_some(gap.end())
-                    })
-                })
-                .unwrap_or_else(|| projection.window().start())
-        })
     }
 }
 
@@ -379,7 +370,7 @@ fn ruler(
                 .border_color(separator)
                 .child(
                     text(move || {
-                        let shown = viewport.left_instant();
+                        let shown = viewport.instant_at(0.0);
                         let date = crate::kit::clock::date_only(shown);
                         let time = crate::kit::clock::time_only(store.now());
                         if size.text_factor_unit() > size.get() {
@@ -411,7 +402,7 @@ fn ruler(
                     };
                     let inset = size.of(look::TICK_INSET);
                     let width = viewport.width.get();
-                    let start = viewport.left_instant();
+                    let start = viewport.instant_at(0.0);
                     let (segments, ticks, breaks) = viewport.projection.with(|projection| {
                         ruler_parts(projection, start, viewport.offset.get(), width, scale, step)
                     });
@@ -1134,6 +1125,48 @@ fn trackball(viewport: Viewport, touch: TouchHook, body: View) -> impl IntoEleme
 #[cfg(test)]
 mod tests {
     use super::{clip_cell, lane_for, touch_cell};
+
+    #[test]
+    fn viewport_midpoint_inside_a_gap_resumes_at_the_next_game() {
+        use super::*;
+        use iptv_core::sports::{EventStatus, LeagueKey};
+        use nsh_core::element::{Runtime, create_root};
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let hour = 3_600;
+            let window = Interval::new(0, 8 * hour).unwrap();
+            let fixture = |key: &str, start| Event {
+                key: EventKey(key.into()),
+                league: LeagueKey("generated-league".into()),
+                participants: Vec::new(),
+                interval: Interval::new(start, start + hour),
+                status: EventStatus::Scheduled,
+                scores: None,
+            };
+            let events = [
+                fixture("generated-early", hour),
+                fixture("generated-late", 5 * hour),
+            ];
+            let projection =
+                computed(move || Timeline::new(window, 0, Coverage::ListedGames, &events));
+            let viewport = Viewport {
+                projection,
+                width: signal(VIEW_SECONDS),
+                offset: signal(60.0),
+                grid_width: signal(0.0),
+                team_width: computed(|| px(0.0)),
+            };
+            let midpoint = viewport.width.get() / 2.0;
+            assert_eq!(
+                projection.with(|p| p.instant((midpoint + 60.0) as i64)),
+                None
+            );
+            assert_eq!(viewport.instant_at(midpoint), 5 * hour);
+        });
+        owner.dispose();
+    }
 
     #[test]
     fn sports_cells_fit_the_viewport_across_both_edges() {

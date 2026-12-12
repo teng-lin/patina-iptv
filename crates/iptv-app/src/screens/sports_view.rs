@@ -110,13 +110,18 @@ fn wide_content(
                 .child(
                     view().flex_1().min_w(px(0.0)).child(
                         when(
-                            move || !store.group_events(&store.focus().group).is_empty(),
+                            move || has_timeline_content(store),
                             move || timeline::grid(store, kit, touch, size),
                         )
                         .otherwise(move || empty(store, size)),
                     ),
                 ),
         )
+}
+
+fn has_timeline_content(store: SportsStore) -> bool {
+    let group = store.focus().group;
+    !store.group_events(&group).is_empty() || !store.byes(&group).is_empty()
 }
 
 fn navigation(
@@ -688,4 +693,39 @@ fn control_label(control: &SportsControl, store: SportsStore) -> String {
         SportsControl::Next(_) => tr("Next game"),
     }
     .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stores::sports::{Hooks, Snapshot};
+    use iptv_core::sports::{Interval, LeagueKey, Team, TeamKey};
+    use nsh_core::element::{Runtime, create_root};
+
+    #[test]
+    fn wide_timeline_stays_visible_when_the_only_row_is_a_bye() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let window = Interval::new(0, 7_200).unwrap();
+            let store = SportsStore::new(Hooks::default(), 3_600, window, window);
+            assert!(!has_timeline_content(store));
+
+            let team = Team {
+                key: TeamKey("generated-team".into()),
+                name: "Generated Team".into(),
+                initials: "GT".into(),
+            };
+            let league = LeagueKey("generated-league".into());
+            let mut snapshot = Snapshot {
+                complete_fixture_leagues: [league.clone()].into(),
+                directory: [(league, vec![team.clone()])].into(),
+                ..Snapshot::default()
+            };
+            snapshot.follows.teams.insert(team.key);
+            store.publish(Some(snapshot));
+            assert!(has_timeline_content(store));
+        });
+        owner.dispose();
+    }
 }

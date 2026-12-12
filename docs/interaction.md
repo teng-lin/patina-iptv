@@ -329,7 +329,9 @@ context menu with game rows, not a separate surface.
   finished, or a bye week. Menu, Hold OK, right-click, long press and **⋯**
   open the panel on any game. Back closes it like any menu; touch and pointer
   get a visible **‹ Back**, and a remote gets a one-line hint that says what OK
-  does (`stores::sports::options::panel`, `shell/menu_view.rs`).
+  does (`stores::sports::options::panel`, `shell/menu_view.rs`). When a game
+  panel came from Search, dismissing it or losing its game to a refresh
+  returns to Search.
 - **Now:** the panel's rows: a heading band, the teams, the state, then
   **Where to watch** with each channel's number in a well, the channel's own
   name, **Guide says “…”** and a **Verified** or **Not verified** tag. Unsure
@@ -338,6 +340,7 @@ context menu with game rows, not a separate surface.
   upcoming game puts its reminder first, a finished game its replay, and a bye
   week's panel focuses the reminder for the next game. A game no channel lists
   says "None of your channels lists this game. Your provider may not carry it."
+  The agenda also shows **Not sure which channel** for a possible airing.
 - **Now:** removing a team or league from Favorites asks first, and says
   "The hub order and reminders change for everyone who uses this TV."
 - **Now:** a channel locked by parental controls never appears in the hub,
@@ -352,10 +355,12 @@ context menu with game rows, not a separate surface.
   Next game …** in a transparent cell with an outline. OK on it opens the bye
   week's panel. If the loaded schedule has no upcoming game for that team,
   the panel says **No games scheduled in this window**. The fan's own team on
-  a bye keeps its row in Today and Favorites.
+  a bye keeps its row in Today and Favorites. A group containing only bye
+  weeks shows those rows and starts with the first one focused.
 - **Now:** a game outside the visible hours, or clipped narrower than about
   150 points, becomes an edge chip such as **Sun 13 Dec 4:05 PM ›**; choosing
-  it jumps to the game. The focused game always stays a cell.
+  it jumps to the game. The focused game always stays a cell. When a compressed
+  gap crosses the center, games before it stay on the left.
 - **Now:** a listing on the half hour matches a fixture that kicks off up to 29
   minutes later (a :05 or :25 kickoff), but never one that starts earlier or a
   half hour or more later (`iptv_core::sports::kickoff_aligned`).
@@ -578,14 +583,19 @@ channel is unlocked. Live games also removes cached options when the channel
 locks again.
 
 The banner and the info card show the matchup, then its state (Live, Final,
-Upcoming), the channel and how sure Patina is: **On your channels** (verified),
+Upcoming, Postponed or Canceled), the channel and how sure Patina is: **On your channels** (verified),
 **Confirmed on this TV** (the viewer said so) or **Not verified**. Sports
 playback and announcements keep scores hidden even when the hub shows them.
 A channel name containing a score uses a channel label, and the info card and
 play bar skip a score-bearing Next listing. With the default TV bindings the
 banner says **Hold OK for Live games**. After a switch from another game it
 adds **Right: back to <game>**. Right is the previous channel, unchanged.
+During the switch delay, the banner and info card show the destination's guide
+details. A game started in preview is announced when it first goes full screen.
 While Sports is enabled, a game it played comes back through its own path.
+Opted-in public fixtures refresh while Live games or a game is active over
+video. Live games refreshes its overview leagues even after browsing one
+league in the hub.
 Game history uses the playlist's channel identity. Info pressed again opens
 the program's details, and a third press closes them. A key assigned to
 Program details toggles the panel directly.
@@ -600,9 +610,9 @@ still available. Live games enter channel history once the stream is ready.
 (focused), **Yes, keep watching** and **Try <next channel>** (**No, it
 isn't** with no other channel). The question explains that Yes saves this
 channel for this game on this TV or device and can be undone. It holds the
-arrows and OK while it shows; a
-key held as it opens does nothing until released, so a stray or doubled OK
-lands on Not sure yet and saves nothing.
+arrows and OK while it shows. These keys do nothing until released if they
+were held when the question opened, so a stray or doubled OK lands on
+Not sure yet and saves nothing.
 
 | Key | Tap | Hold |
 |---|---|---|
@@ -610,16 +620,18 @@ lands on Not sure yet and saves nothing.
 | OK | Presses the focused button | – |
 | Back | Hides the card; the corner tag stays | – |
 | Up / Down | Nothing while the card shows | – |
-| Other keys (Ch±, Info, Menu, numbers) | As over any video | – |
+| Other keys (Ch±, Info, Menu, numbers) | As over any video | As assigned |
 
 Anything that opens above the video (a PIN, "Keep this picture mode?", a menu,
 the TV play bar or the strip, a channel number being typed) covers the card: it
 steps aside, keys and screen reader included, and comes back when that closes.
 On desktop the play bar stays hidden while the question's buttons are visible.
-A screen reader hears the question with the switch
-("Now playing … , Not verified. Is this …? Not sure yet") and each answer the
-arrows move to. While the card or the game panel is open, controls beneath
-it are out of the accessibility tree. Toast actions wait out the question.
+The question also steps aside while the Multiview grid is open. Remote keys
+that still act on the video can be held for their assigned actions.
+A screen reader hears the question once, with the switch when it is visible,
+or when the covering overlay closes. It also hears each answer the arrows
+move to. While the card or the game panel is open, controls beneath it are
+out of the accessibility tree. Toast actions wait out the question.
 The game panel's headings are read as text and taking focus skips them.
 
 - **Not sure yet** and Back hide the card. A small **<channel> · Not verified**
