@@ -140,6 +140,8 @@ pub(crate) struct PlayBarHooks {
     pub(crate) live_games: Rc<dyn Fn() -> Option<LiveGames>>,
     /// The game on screen, for the bar's top line.
     pub(crate) game: Rc<dyn Fn() -> Option<GameOnScreen>>,
+    /// Score-free fallbacks for a Sports replay.
+    pub(crate) replay_labels: Rc<dyn Fn() -> Option<crate::kit::listing_labels::ReplayLabels>>,
     /// Does what OK on the strip picked; the strip has closed for a
     /// channel, a game, the hub or the guide.
     pub(crate) strip_picked: Rc<dyn Fn(StripPick)>,
@@ -584,6 +586,7 @@ mod tests {
             recent_channels: Rc::new(Vec::new),
             live_games: Rc::new(|| None),
             game: Rc::new(|| None),
+            replay_labels: Rc::new(|| None),
             strip_picked: Rc::new(|_| {}),
         }
     }

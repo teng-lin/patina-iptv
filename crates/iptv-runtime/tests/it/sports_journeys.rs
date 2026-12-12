@@ -898,7 +898,7 @@ fn consolidated_matchups_pool_staggered_channels_and_keep_airing_dismissals() {
 
 #[test]
 fn consolidated_matchups_keep_a_fixture_and_leave_the_conflict_in_the_guide() {
-    use iptv_core::sports::{EventKey, EventStatus, FixtureRef};
+    use iptv_core::sports::{EventKey, EventStatus, FixtureRef, VenueRole};
     use iptv_runtime::sports::fixtures::{
         FixtureConsent, FixtureCoverage, FixtureRecord, FixtureWindow, SyntheticProvider,
     };
@@ -918,6 +918,12 @@ fn consolidated_matchups_keep_a_fixture_and_leave_the_conflict_in_the_guide() {
         event.key = EventKey(format!("generated-{league}-fixture"));
         event.interval = Interval::new(NOW + 5 * 60, NOW + 2 * HOUR);
         event.status = EventStatus::Live;
+        event.scores = Some([2, 0]);
+        let roles = if league == "nfl" {
+            [VenueRole::Away, VenueRole::Home]
+        } else {
+            [VenueRole::Home, VenueRole::Away]
+        };
         let record = FixtureRecord {
             identity: FixtureRef {
                 provider: "generated-schedule".into(),
@@ -929,7 +935,7 @@ fn consolidated_matchups_keep_a_fixture_and_leave_the_conflict_in_the_guide() {
             matchup_names: Vec::new(),
             matchup_abbreviations: Vec::new(),
             event_label: None,
-            roles: Vec::new(),
+            roles: roles.to_vec(),
             season: None,
             edition: None,
             broadcasts: Vec::new(),
@@ -963,6 +969,8 @@ fn consolidated_matchups_keep_a_fixture_and_leave_the_conflict_in_the_guide() {
 
         let joined = app.query(now);
         assert_eq!(joined.events, vec![event.clone()]);
+        assert_eq!(joined.venue_roles(&event.key), roles);
+        assert_eq!(joined.venue_roles(&prior_key), roles);
         assert_eq!(joined.links.projected(&prior_key), Some(&event.key));
         assert_eq!(joined.links.canonical(&prior_key), None);
         assert_eq!(joined.options.len(), 1);

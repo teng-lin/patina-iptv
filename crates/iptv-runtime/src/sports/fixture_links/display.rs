@@ -121,7 +121,13 @@ pub(super) fn consolidate(snapshot: &mut SportsSnapshot) -> BTreeMap<EventKey, E
         {
             groups[index] = winner;
             if enrich {
-                participants.insert(selected.event.key.clone(), game.event.participants.clone());
+                participants.insert(
+                    selected.event.key.clone(),
+                    (
+                        game.event.participants.clone(),
+                        snapshot.venue_roles.get(&game.event.key).copied(),
+                    ),
+                );
                 let teams = game.teams.clone();
                 games[winner].teams = teams;
             }
@@ -163,8 +169,13 @@ pub(super) fn consolidate(snapshot: &mut SportsSnapshot) -> BTreeMap<EventKey, E
             }
             return false;
         }
-        if let Some(teams) = participants.remove(&event.key) {
+        if let Some((teams, roles)) = participants.remove(&event.key) {
             event.participants = teams;
+            if let Some(roles) = roles {
+                snapshot.venue_roles.insert(event.key.clone(), roles);
+            } else {
+                snapshot.venue_roles.remove(&event.key);
+            }
         }
         if live.contains(&event.key) {
             event.status = EventStatus::Live;
@@ -178,8 +189,10 @@ pub(super) fn consolidate(snapshot: &mut SportsSnapshot) -> BTreeMap<EventKey, E
         snapshot.search.remove(&key);
         snapshot.fixture_events.remove(&key);
         snapshot.fixture_event_labels.remove(&key);
+        snapshot.venue_roles.remove(&key);
     }
     for (original, target) in &aliases {
+        snapshot.venue_roles.remove(original);
         if let Some(words) = snapshot.search.remove(original) {
             snapshot
                 .search

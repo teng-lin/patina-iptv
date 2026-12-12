@@ -770,6 +770,7 @@ root/panels.rs	root::shared::guide_data
 root/panels.rs	root::shared::now_ms
 root/panels.rs	root::shared::settings_version
 root/panels.rs	root::sports_watch::on_screen
+root/panels.rs	root::sports_watch::replay_labels
 root/panels.rs	stores::panels::MainHealthFact
 root/panels.rs	stores::panels::PanelCommand
 root/panels.rs	stores::panels::PanelsHooks
@@ -850,6 +851,7 @@ root/play_bar.rs	root::sports_watch::on_screen
 root/play_bar.rs	root::sports_watch::open_hub
 root/play_bar.rs	root::sports_watch::pick
 root/play_bar.rs	root::sports_watch::playing
+root/play_bar.rs	root::sports_watch::replay_labels
 root/play_bar.rs	root::vod::returns_to
 root/play_bar.rs	stores::play_bar::BackDestination
 root/play_bar.rs	stores::play_bar::PlayBarCommand

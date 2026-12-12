@@ -339,12 +339,13 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
         touch.notify();
         store.open_event(&context_key, OpenEventFrom::Agenda(AgendaAction::Details));
     };
-    let teams = matches!(event.participants.len(), 1 | 2).then(|| {
+    let displayed = event.matchup(&[]).teams();
+    let teams = matches!(displayed.len(), 1 | 2).then(|| {
         view()
             .flex_row()
             .flex_shrink_0()
             .gap(move || size.px(4.0))
-            .children(event.participants.iter().map(|team| {
+            .children(displayed.iter().map(|team| {
                 team_logo(store, kit, size, &team.key, team.initials.clone())
                     .w(move || px(size.text_scaled(44.0)))
                     .h(move || px(size.text_scaled(38.0)))

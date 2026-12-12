@@ -109,6 +109,26 @@ fn display_groups_nonoverlapping_listings_only_within_league_timing() {
 }
 
 #[test]
+fn display_enriches_a_partial_matchup_with_ordered_venue_roles() {
+    let mut partial = game("generated-partial", ["team-a", "team-b"]);
+    partial.participants.truncate(1);
+    let mut complete = game("generated-complete", ["team-b", "team-a"]);
+    complete.interval = Interval::new(11_000, 20_000);
+    let roles = [VenueRole::Home, VenueRole::Away];
+    let mut snapshot = SportsSnapshot {
+        events: vec![partial.clone(), complete.clone()],
+        venue_roles: [(complete.key.clone(), roles)].into(),
+        ..Default::default()
+    };
+
+    let aliases = display::consolidate(&mut snapshot);
+    assert_eq!(aliases.get(&complete.key), Some(&partial.key));
+    assert_eq!(snapshot.events[0].participants, complete.participants);
+    assert_eq!(snapshot.venue_roles(&partial.key), roles);
+    assert!(snapshot.venue_roles(&complete.key).is_empty());
+}
+
+#[test]
 fn reversed_local_feeds_keep_scores_bound_to_team_identity() {
     let shown = game("generated-local", ["local-a", "local-b"]);
     let reversed = game("generated-local", ["local-b", "local-a"]);
@@ -418,4 +438,128 @@ fn reobserving_a_retained_logo_at_capacity_preserves_other_fallbacks() {
             .collect::<Vec<_>>(),
         ["generated-0.png"]
     );
+}
+
+#[test]
+fn reviewed_home_first_matchups_reorder_roles_scores_and_logos_together() {
+    let league = LeagueKey("premier-league".into());
+    let mut listed = game("generated-listing", ["calderby", "thornwick"]);
+    listed.league = league.clone();
+    let channel = option("generated-channel", listed.clone());
+    let identity = FixtureRef {
+        provider: "generated-scoreboard".into(),
+        sport: "soccer".into(),
+        league: league.0.clone(),
+        event: "generated-result".into(),
+    };
+    let approval = FixtureLinkApproval::new(
+        identity.clone(),
+        &channel,
+        [
+            TeamKey("generated-away".into()),
+            TeamKey("generated-home".into()),
+        ],
+        "generated-review".into(),
+    )
+    .unwrap();
+    let mut result = game("generated-result", ["generated-home", "generated-away"]);
+    result.league = league.clone();
+    result.scores = Some([3, 0]);
+    let fixture = fixtures::FixtureRecord {
+        identity,
+        event: result,
+        roles: vec![VenueRole::Home, VenueRole::Away],
+        matchup_names: Vec::new(),
+        matchup_abbreviations: Vec::new(),
+        event_label: None,
+        season: None,
+        edition: None,
+        broadcasts: Vec::new(),
+        logos: vec![logo("generated-home", "home.png", None)],
+        directory_logos: Vec::new(),
+    };
+    let mut snapshot = SportsSnapshot {
+        events: vec![listed.clone()],
+        options: vec![channel],
+        fixture_approvals: vec![approval.row],
+        ..SportsSnapshot::default()
+    };
+    project(
+        &mut snapshot,
+        fixtures::Observations::collect([(
+            league,
+            fixtures::FixtureSnapshot {
+                records: vec![fixture],
+                coverage: fixtures::FixtureCoverage::Complete,
+                covered_interval: listed.interval,
+                observed_at: Some(11_000),
+            },
+        )]),
+        11_000,
+    );
+    let [event] = snapshot.events.as_slice() else {
+        panic!("expected one reviewed event");
+    };
+    let [home, away] = event
+        .matchup(snapshot.venue_roles(&event.key))
+        .pair()
+        .unwrap();
+    assert_eq!(event.key, listed.key);
+    assert_eq!(
+        (home.team.name.as_str(), home.role, home.score),
+        ("thornwick", VenueRole::Home, Some(3))
+    );
+    assert_eq!(
+        (away.team.name.as_str(), away.role, away.score),
+        ("calderby", VenueRole::Away, Some(0))
+    );
+    assert_eq!(snapshot.team_logos(&home.team.key, true).count(), 1);
+    assert_eq!(snapshot.team_logos(&away.team.key, true).count(), 0);
+}
+
+#[test]
+fn a_display_order_change_does_not_invalidate_a_fixture_airing() {
+    use crate::sports::{
+        FixtureProof, fixture_current,
+        retrieval::{NameEvidence, Retrieval},
+    };
+
+    let league = LeagueKey("premier-league".into());
+    let mut event = game("generated-fixture", ["calderby rovers", "thornwick united"]);
+    event.league = league;
+    let kickoff = event.interval.unwrap();
+    let mut channel = option("generated-channel", event.clone());
+    let proof = channel.proof.as_mut().unwrap();
+    proof.title = "Premier League: Thornwick United v Calderby Rovers".into();
+    let reference = FixtureRef {
+        provider: "generated-scoreboard".into(),
+        sport: "soccer".into(),
+        league: event.league.0.clone(),
+        event: "generated-result".into(),
+    };
+    proof.fixture = Some(FixtureProof {
+        identity: reference.clone(),
+        event: event.key.clone(),
+        kickoff,
+        teams: [
+            event.participants[1].key.clone(),
+            event.participants[0].key.clone(),
+        ],
+        names: NameEvidence::Title,
+        direct: true,
+    });
+    let refreshed = fixtures::FixtureRecord {
+        identity: reference,
+        event,
+        roles: vec![VenueRole::Unspecified; 2],
+        matchup_names: Vec::new(),
+        matchup_abbreviations: Vec::new(),
+        event_label: None,
+        season: None,
+        edition: None,
+        broadcasts: Vec::new(),
+        logos: Vec::new(),
+        directory_logos: Vec::new(),
+    };
+    assert!(fixture_current(proof, &Retrieval::new([&refreshed])));
 }
