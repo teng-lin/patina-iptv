@@ -490,7 +490,8 @@ fn the_strip_shows_the_count_when_the_live_game_has_no_channel() {
     };
     let server = streams();
     let guide = iptv_app::generated_sports_guide(crate::support::now())
-        .replace("Northport vs Lake City", "Generated bulletin");
+        .replace("Northport vs Lake City", "Generated bulletin")
+        .replace("Northport vs Summit", "Generated upcoming");
     let mut fixture = launch_prepared(
         home,
         &server,
