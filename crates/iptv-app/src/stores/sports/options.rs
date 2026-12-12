@@ -287,7 +287,7 @@ impl SportsStore {
                 return Some(Panel::Game {
                     event,
                     team,
-                    expanded: false,
+                    channel_page: 0,
                 });
             }
             ManageHidden => return Some(Panel::Hidden),

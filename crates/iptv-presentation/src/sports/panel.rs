@@ -13,7 +13,7 @@ pub enum Panel {
     Game {
         event: EventKey,
         team: Option<TeamKey>,
-        expanded: bool,
+        channel_page: usize,
     },
     /// A viewer-confirmed airing in a game panel.
     ChannelAnswer { event: EventKey, channel: u64 },
@@ -121,8 +121,8 @@ pub enum PanelOutcome {
     Stay,
     /// Another panel opens; Back returns to this one.
     Open(Panel),
-    /// Expands the existing panel and focuses the first newly shown action.
-    Expand(Panel, Option<crate::menu::SportsItem>),
+    /// Changes the channel page in place and focuses its first action.
+    ChangeChannelPage(Panel, Option<crate::menu::SportsItem>),
     /// Returns to the panel this one was opened from.
     Back,
 }

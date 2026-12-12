@@ -103,6 +103,7 @@ pub enum SportsItem {
     Record(u64),
     ChannelInfo(u64),
     ShowMoreChannels,
+    PreviousChannels,
     ForgetAnswer,
     /// Adds a team or a league to Favorites, or asks before removing it.
     Favorite(u64),

@@ -141,7 +141,7 @@ pub struct SportsSnapshot {
     /// Profile follows at the time of this snapshot.
     pub follows: SportsFollows,
     plays: std::collections::BTreeMap<ChannelRef, u32>,
-    sports_listings: Vec<(iptv_core::live::Identity, String, Interval, String)>,
+    sports_listings: Vec<SportsGuideListing>,
     search: HashMap<iptv_core::sports::EventKey, Vec<String>>,
     window: Option<Interval>,
     guide_read_error: Option<InspectionError>,
@@ -151,6 +151,45 @@ pub struct SportsSnapshot {
     venue_roles: HashMap<EventKey, [VenueRole; 2]>,
     fixture_approvals: Vec<iptv_library::inspection::SportsFixtureApproval>,
     team_logos: HashMap<TeamKey, Vec<fixtures::TeamLogo>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SportsGuideListing {
+    channel: iptv_core::live::Identity,
+    name: String,
+    airing: Interval,
+    revision: String,
+    sports: [Option<&'static str>; 2],
+}
+
+impl SportsGuideListing {
+    fn from_airing(airing: &iptv_library::inspection::SportsAiring) -> Option<Self> {
+        let sports = directory::listing_sports(&airing.title, &airing.category);
+        if sports == [None, None] && !directory::is_sports_listing(&airing.title, &airing.category)
+        {
+            return None;
+        }
+        Some(Self {
+            channel: iptv_core::live::Identity {
+                source: airing.channel.source.0,
+                incarnation: airing.source_incarnation.clone(),
+                channel: airing.channel.content.to_string(),
+            },
+            name: airing.channel_name.clone(),
+            airing: Interval::new(airing.from, airing.to)?,
+            revision: airing.revision.clone(),
+            sports,
+        })
+    }
+}
+
+/// A sports listing and whether the guide names the game's sport.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SportsGuideOption {
+    /// The unverified listing offered through the ordinary guide.
+    pub option: WatchOption,
+    /// Whether its title or category identifies the game's sport.
+    pub same_sport: bool,
 }
 
 impl SportsSnapshot {
@@ -165,22 +204,24 @@ impl SportsSnapshot {
             .unwrap_or_default()
     }
 
-    /// Listings at the kickoff in the accepted Sports guide read. Their
-    /// category identifies a sport without proving this particular matchup.
-    pub fn sports_guide_options(&self, event: &Event) -> Vec<WatchOption> {
-        let Some(kickoff) = event.interval.map(Interval::start) else {
-            return Vec::new();
-        };
+    /// Sports listings in the requested interval of the accepted guide read.
+    pub fn sports_guide_options(&self, event: &Event, window: Interval) -> Vec<SportsGuideOption> {
+        let sport = league(&event.league.0)
+            .and_then(|league| league.espn.map(|espn| espn.sport))
+            .or_else(|| (event.league.0 == "soccer").then_some("soccer"));
         self.sports_listings
             .iter()
-            .filter(|(_, _, airing, _)| airing.contains(kickoff))
-            .map(|(channel, name, airing, revision)| WatchOption {
-                revision: revision.clone(),
-                event: event.key.clone(),
-                channel: channel.clone(),
-                name: name.clone(),
-                airing: *airing,
-                status: WatchStatus::Possible,
+            .filter(|listing| listing.airing.overlaps(window))
+            .map(|listing| SportsGuideOption {
+                option: WatchOption {
+                    revision: listing.revision.clone(),
+                    event: event.key.clone(),
+                    channel: listing.channel.clone(),
+                    name: listing.name.clone(),
+                    airing: listing.airing,
+                    status: WatchStatus::Possible,
+                },
+                same_sport: sport.is_some() && listing.sports.contains(&sport),
             })
             .collect()
     }
@@ -521,38 +562,35 @@ impl Runtime {
             authorization,
             move |store| {
                 let retrieval = retrieval::Retrieval::new(initial.fresh_records());
-                let evidence = match crate::inspection::sports_guide_evidence(
-                    store,
+                let (evidence, supplemental) = match store.sports_evidence_and_listings(
                     &source_query(),
-                    window,
+                    iptv_library::inspection::TimeWindow {
+                        from: window.start(),
+                        to: window.end(),
+                    },
                     now,
-                    |title, subtitle, category, start| {
-                        retrieval.needs_description(title, subtitle, category, start)
-                    },
-                    |title, subtitle, category, description, start| {
-                        retrieval.retains_listing(title, subtitle, category, description, start)
-                    },
+                    None,
+                    (
+                        |title, subtitle, category, start| {
+                            retrieval.needs_description(title, subtitle, category, start)
+                        },
+                        |title, subtitle, category, description, start| {
+                            retrieval.retains_listing(title, subtitle, category, description, start)
+                        },
+                        |title, category| {
+                            directory::listing_sports(title, category) != [None, None]
+                        },
+                    ),
                 )? {
-                    Ok(evidence) => evidence,
+                    Ok(read) => read,
                     Err(error) => return Ok(Err(error)),
                 };
                 let sports_listings = evidence
                     .airings
                     .iter()
-                    .filter(|airing| directory::is_sports_listing(&airing.title, &airing.category))
-                    .filter_map(|airing| {
-                        Some((
-                            iptv_core::live::Identity {
-                                source: airing.channel.source.0,
-                                incarnation: airing.source_incarnation.clone(),
-                                channel: airing.channel.content.to_string(),
-                            },
-                            airing.channel_name.clone(),
-                            Interval::new(airing.from, airing.to)?,
-                            airing.revision.clone(),
-                        ))
-                    })
-                    .collect();
+                    .chain(&supplemental)
+                    .filter_map(SportsGuideListing::from_airing)
+                    .collect::<Vec<_>>();
                 let (mut snapshot, hints) =
                     project_guide(evidence, window, now, &retrieval, broadcasts, |dismissal| {
                         store.sports_dismissed(dismissal)
@@ -568,9 +606,12 @@ impl Runtime {
                             .map(|option| &option.choice),
                     )
                     .map(|choice| &choice.option.channel);
-                for channel in matching_channels
-                    .chain(snapshot.sports_listings.iter().map(|(channel, ..)| channel))
-                {
+                for channel in matching_channels.chain(
+                    snapshot
+                        .sports_listings
+                        .iter()
+                        .map(|listing| &listing.channel),
+                ) {
                     let key = ChannelRef {
                         source: SourceId(channel.source),
                         content: iptv_providers::ContentId::from_stored(&channel.channel),
@@ -605,15 +646,10 @@ impl Runtime {
                         ),
                     })
                     .collect();
-                channels.extend(
-                    snapshot
-                        .sports_listings
-                        .iter()
-                        .map(|(channel, ..)| ChannelRef {
-                            source: SourceId(channel.source),
-                            content: iptv_providers::ContentId::from_stored(&channel.channel),
-                        }),
-                );
+                channels.extend(snapshot.sports_listings.iter().map(|listing| ChannelRef {
+                    source: SourceId(listing.channel.source),
+                    content: iptv_providers::ContentId::from_stored(&listing.channel.channel),
+                }));
                 channels.sort();
                 channels.dedup();
                 channels

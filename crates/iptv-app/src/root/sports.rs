@@ -449,13 +449,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     iptv_presentation::panels::QuickAction::Guide,
                 );
             }
-            let options = index.with(|snapshot| {
-                snapshot
-                    .as_ref()
-                    .map(|snapshot| snapshot.sports_guide_options(&event))
-                    .unwrap_or_default()
-            });
-            crate::guide::lists::look_for_game(ui, event, options);
+            let snapshot = index.get_untracked();
+            crate::guide::lists::look_for_game(ui, event, snapshot.as_deref(), now_unix());
         }),
         forget_answer: Rc::new(move |option| {
             crate::root::sports_watch::unconfirm(ui, &option.event, &option.channel);
@@ -471,9 +466,17 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 let Some(snapshot) = snapshot.as_ref() else {
                     return Vec::new();
                 };
-                snapshot
-                    .sports_guide_options(event)
+                let now = now_unix();
+                let Some(window) = event.interval.and_then(|interval| {
+                    Interval::new(interval.start(), interval.end().max(now.saturating_add(1)))
+                }) else {
+                    return Vec::new();
+                };
+                let mut candidates = snapshot.sports_guide_options(event, window);
+                candidates.sort_by_key(|candidate| !candidate.option.airing.contains(now));
+                candidates
                     .into_iter()
+                    .map(|candidate| candidate.option)
                     .filter_map(|option| {
                         if !crate::root::sports_watch::is_confirmed(
                             ui,
@@ -608,9 +611,12 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         }
     });
 
+    let guide_minute = computed(move || crate::root::guide::focus_now(ui));
     effect(move || {
+        guide_minute.get();
+        crate::root::shared::guide_data(ui);
         if let Some(snapshot) = index.get() {
-            untracked(|| crate::guide::lists::refresh_game_guide(ui, &snapshot));
+            untracked(|| crate::guide::lists::refresh_game_guide(ui, &snapshot, now_unix()));
         }
     });
 
@@ -642,8 +648,13 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         (interval, now_unix().div_euclid(interval))
     });
     let foreground = computed(|| lifecycle() != nsh_core::platform::Lifecycle::Background);
+    let game_guide_open = computed(move || {
+        crate::root::guide::facts(ui).is_some_and(|guide| guide.game_guide.is_some())
+    });
     let fixture_visible = computed(move || {
-        visible(ui) && foreground.get() && !crate::root::settings_screen::is_open(ui)
+        (visible(ui) || game_guide_open.get())
+            && foreground.get()
+            && !crate::root::settings_screen::is_open(ui)
     });
     let fixture_group = computed(move || store.focus().group);
     // Overview groups only fetch their normal fixture scope while scores are hidden.
@@ -685,6 +696,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     });
     let active = computed(move || {
         let browsing = visible(ui)
+            || game_guide_open.get()
             || search_open.get() && !crate::root::search::picking(ui)
             || over_video.get();
         browsing && foreground.get() && search_offered(ui)
@@ -1062,7 +1074,7 @@ pub(crate) fn open_game_panel(ui: Owner, event: &EventKey) -> bool {
         iptv_presentation::sports::Panel::Game {
             event: event.clone(),
             team: None,
-            expanded: false,
+            channel_page: 0,
         },
         true,
     )

@@ -1203,16 +1203,51 @@ fn a_verified_game_stays_with_its_channel_reached_another_way() {
 #[test]
 fn the_missing_channel_opens_a_sports_guide_and_asks_before_confirming() {
     fn here() {}
-    play_from_the_sports_guide(std::any::type_name_of_val(&here), false);
+    play_from_the_sports_guide(
+        std::any::type_name_of_val(&here),
+        false,
+        GuideListings::Basketball,
+    );
 }
 
 #[test]
 fn replay_from_the_sports_guide_program_menu_asks_before_confirming() {
     fn here() {}
-    play_from_the_sports_guide(std::any::type_name_of_val(&here), true);
+    play_from_the_sports_guide(
+        std::any::type_name_of_val(&here),
+        true,
+        GuideListings::Basketball,
+    );
 }
 
-fn play_from_the_sports_guide(test: &str, archive: bool) {
+#[test]
+fn the_game_guide_explains_when_it_falls_back_to_other_sports() {
+    fn here() {}
+    play_from_the_sports_guide(
+        std::any::type_name_of_val(&here),
+        false,
+        GuideListings::OtherSport,
+    );
+}
+
+#[test]
+fn the_game_guide_explains_when_no_sport_is_airing() {
+    fn here() {}
+    play_from_the_sports_guide(
+        std::any::type_name_of_val(&here),
+        false,
+        GuideListings::Empty,
+    );
+}
+
+#[derive(Clone, Copy)]
+enum GuideListings {
+    Basketball,
+    OtherSport,
+    Empty,
+}
+
+fn play_from_the_sports_guide(test: &str, archive: bool, listings: GuideListings) {
     let Some(home) = crate::isolated::run_with_env(
         test,
         &[
@@ -1223,8 +1258,43 @@ fn play_from_the_sports_guide(test: &str, archive: bool) {
         return;
     };
     let server = streams();
-    let guide = iptv_app::generated_sports_guide(crate::support::now())
-        .replace("Northport vs Lake City", "NBA Basketball");
+    let now = crate::support::now().div_euclid(60) * 60;
+    let clock = iptv_epg::format_xmltv_time;
+    let basketball = matches!(listings, GuideListings::Basketball);
+    let guide = iptv_app::generated_sports_guide(now)
+        .replace(
+            "Northport vs Lake City</title><category>NBA",
+            if basketball {
+                "NBA Basketball</title><category>Sports"
+            } else {
+                "Generated local news</title><category>News"
+            },
+        )
+        .replace(
+            "Generated live</title><category>News",
+            if matches!(listings, GuideListings::Empty) {
+                "Generated live</title><category>News"
+            } else {
+                "Tennis Classics</title><category>Tennis"
+            },
+        )
+        .replace(
+            &format!("channel=\"a\" start=\"{}\"", clock(now - 1_800)),
+            &format!("channel=\"a\" start=\"{}\"", clock(now - 60)),
+        )
+        .replace(
+            &format!("channel=\"c\" start=\"{}\"", clock(now + 3_600)),
+            &format!("channel=\"c\" start=\"{}\"", clock(now + 1_800)),
+        )
+        .replace(
+            "</tv>",
+            &format!(
+                "<programme channel=\"a\" start=\"{}\" stop=\"{}\">\
+             <title>Basketball rewind</title><category>Basketball</category></programme></tv>",
+                clock(now - 1_800),
+                clock(now - 60),
+            ),
+        );
     let mut fixture = launch_prepared(
         home,
         &server,
@@ -1240,7 +1310,13 @@ fn play_from_the_sports_guide(test: &str, archive: bool) {
                 .unwrap();
             std::fs::write(file, settings.to_json_string()).unwrap();
         },
-        |_| {},
+        |config| {
+            if matches!(listings, GuideListings::Empty) {
+                config.viewport =
+                    nsh_core::Size::new(nsh_core::prelude::px(960.0), nsh_core::prelude::px(540.0));
+                config.environment.font_scale = 1.3;
+            }
+        },
     );
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
@@ -1253,15 +1329,65 @@ fn play_from_the_sports_guide(test: &str, archive: bool) {
     step(app.press_key("m"));
     step(app.wait_for(look));
     assert!(app.screen().accessibility_state(look).unwrap().selected);
+    if matches!(listings, GuideListings::Empty) {
+        use nsh_core::{ApproxTextEngine, TextEngine, prelude::px};
+        let screen = app.screen();
+        let row = screen.layout(look).unwrap().unwrap().bounds;
+        let id = screen
+            .id(&format!("{look} >> text:/^Look for it:/"))
+            .unwrap();
+        let text = screen
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.id == id)
+            .unwrap()
+            .text
+            .unwrap();
+        let measured = ApproxTextEngine.measure(
+            &ApproxTextEngine.prepare(&text.text),
+            Some(text.content.size.width),
+        );
+        assert!(
+            text.content.origin.y + measured.height <= row.origin.y + row.size.height + px(1.0)
+        );
+    }
     step(app.press_key("enter"));
     wait_text(app, "guide-game-title", CURRENT_GAME);
     let listing = "id:guide-ui >> role:cell[/NBA Basketball/]";
-    step(app.wait_for(listing));
+    match listings {
+        GuideListings::Basketball => {
+            step(app.wait_for(listing));
+            assert!(app.screen().accessibility_state(listing).unwrap().selected);
+            assert!(!app.screen().matches("id:guide-game-notice").unwrap());
+            assert!(
+                !app.screen()
+                    .matches("id:guide-ui >> role:cell[/Tennis Classics/]")
+                    .unwrap()
+            );
+        }
+        GuideListings::OtherSport => {
+            step(app.wait_for("text:/^No listings for Basketball.*Showing all sports/"));
+            let tennis = "id:guide-ui >> role:cell[/Tennis Classics/]";
+            step(app.wait_for(tennis));
+            assert!(app.screen().accessibility_state(tennis).unwrap().selected);
+        }
+        GuideListings::Empty => {
+            step(app.wait_for("text:/^No sports listings at /"));
+            assert!(
+                !app.screen()
+                    .matches("id:guide-ui >> role:cell[/Generated live/]")
+                    .unwrap()
+            );
+        }
+    }
     assert!(
         !app.screen()
-            .matches("id:guide-ui >> role:cell[Generated live]")
+            .matches("id:guide-ui >> role:cell[/Basketball rewind/]")
             .unwrap()
     );
+    if !basketball {
+        return;
+    }
     let opens = iptv_app::player_opens(0);
     if archive {
         step(app.press_key("m"));

@@ -182,27 +182,21 @@ pub(crate) fn visible_entries(owner: Owner) -> VisibleEntries {
     entries_in(owner, &*crate::wiring::runtime_owner::schedule())
 }
 
-/// Opens the existing guide on the sports listings at the game's kickoff.
+/// Opens the existing guide on the game's sport, or on available sports at that time.
 pub(crate) fn look_for_game(
     ui: Owner,
     event: iptv_core::sports::Event,
-    options: Vec<iptv_core::sports::WatchOption>,
+    snapshot: Option<&iptv_runtime::sports::SportsSnapshot>,
+    now: i64,
 ) {
     let Some(store) = crate::root::guide::store(ui) else {
         return;
     };
-    let Some(kickoff) = event.interval.map(iptv_core::sports::Interval::start) else {
+    let Some(guide) = project_game_guide(event, snapshot, now) else {
         return;
     };
     let runtime = crate::wiring::runtime_owner::runtime();
     let schedule = runtime.schedule();
-    let minute = crate::kit::clock::minute_of(&*schedule, kickoff);
-    let guide = Rc::new(crate::stores::guide::GameGuide {
-        title: crate::kit::sports_words::sport_title(&event),
-        event: event.key,
-        kickoff,
-        options,
-    });
     let list = Rc::new(game_list(&runtime, &*schedule, &guide));
     let view = ListView::new(schedule, list.clone());
     batch(|| {
@@ -215,14 +209,79 @@ pub(crate) fn look_for_game(
             row: Some(0),
             view,
         });
-        store.command(GuideCommand::RestorePlace {
-            channel: 0,
-            cursor: minute,
-            window: iptv_presentation::guide::home_window(minute),
-        });
         store.command(GuideCommand::CloseColumns { clear_hint: true });
         forgo_preview(ui);
     });
+}
+
+fn project_game_guide(
+    event: iptv_core::sports::Event,
+    snapshot: Option<&iptv_runtime::sports::SportsSnapshot>,
+    now: i64,
+) -> Option<Rc<crate::stores::guide::GameGuide>> {
+    use iptv_core::sports::{EventStatus, Interval};
+    let at = if event.status == EventStatus::Live {
+        now
+    } else {
+        event.interval?.start()
+    };
+    let runtime = crate::wiring::runtime_owner::runtime();
+    let schedule = runtime.schedule();
+    let window = Interval::new(at, at.saturating_add(1))?;
+    let at_minute = crate::kit::clock::minute_of(&*schedule, at);
+    let available = snapshot
+        .map(|snapshot| snapshot.sports_guide_options(&event, window))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|candidate| {
+            candidate.option.airing.end() > now
+                && runtime
+                    .sports_guide_channel(&candidate.option, &*schedule)
+                    .is_some_and(|row| {
+                        !schedule.channel_hidden(row)
+                            && same_airing(
+                                &*schedule,
+                                schedule.program_at(row, at_minute),
+                                at,
+                                &candidate.option,
+                            )
+                    })
+        })
+        .collect::<Vec<_>>();
+    let sport_matches = available.iter().any(|candidate| candidate.same_sport);
+    let notice = if available.is_empty() {
+        Some(crate::kit::sports_words::game_guide_empty(at))
+    } else if !sport_matches {
+        Some(crate::kit::sports_words::game_guide_fallback(&event, at))
+    } else {
+        None
+    };
+    let options = available
+        .into_iter()
+        .filter(|candidate| !sport_matches || candidate.same_sport)
+        .map(|candidate| candidate.option)
+        .collect();
+    Some(Rc::new(crate::stores::guide::GameGuide {
+        title: crate::kit::sports_words::sport_title(&event),
+        event,
+        at,
+        notice,
+        options,
+    }))
+}
+
+fn same_airing(
+    schedule: &dyn Schedule,
+    program: iptv_core::guide::Program,
+    at: i64,
+    option: &iptv_core::sports::WatchOption,
+) -> bool {
+    let start = iptv_core::guide::unix_of(schedule, program.start);
+    let end = iptv_core::guide::unix_of(schedule, program.end);
+    start <= at
+        && at < end
+        && start.abs_diff(option.airing.start()) < 60
+        && end.abs_diff(option.airing.end()) < 60
 }
 
 fn game_list(
@@ -255,17 +314,15 @@ pub(crate) fn game_guide_option(
     let guide = untracked(|| store.facts().game_guide)?;
     let runtime = crate::wiring::runtime_owner::runtime();
     let schedule = runtime.schedule();
-    let start = iptv_core::guide::unix_of(&*schedule, program.start);
-    let end = iptv_core::guide::unix_of(&*schedule, program.end);
+    if program.end <= store.focus_now_untracked() {
+        return None;
+    }
     guide
         .options
         .iter()
         .find(|option| {
             runtime.sports_guide_channel(option, &*schedule) == Some(channel)
-                && start <= guide.kickoff
-                && guide.kickoff < end
-                && start.abs_diff(option.airing.start()) < 60
-                && end.abs_diff(option.airing.end()) < 60
+                && same_airing(&*schedule, program, guide.at, option)
         })
         .cloned()
 }
@@ -275,28 +332,27 @@ fn game_guide(ui: Owner) -> Option<Rc<crate::stores::guide::GameGuide>> {
     untracked(|| store.facts().game_guide)
 }
 
-pub(crate) fn refresh_game_guide(ui: Owner, snapshot: &iptv_runtime::sports::SportsSnapshot) {
+pub(crate) fn refresh_game_guide(
+    ui: Owner,
+    snapshot: &iptv_runtime::sports::SportsSnapshot,
+    now: i64,
+) {
     let Some(guide) = game_guide(ui) else {
         return;
     };
     let key = snapshot
         .links
-        .canonical(&guide.event)
+        .canonical(&guide.event.key)
+        .unwrap_or(&guide.event.key);
+    let event = snapshot
+        .events
+        .iter()
+        .find(|event| &event.key == key)
         .unwrap_or(&guide.event);
-    let Some(event) = snapshot.events.iter().find(|event| &event.key == key) else {
-        return;
-    };
-    let options = snapshot.sports_guide_options(event);
-    if event.interval.map(iptv_core::sports::Interval::start) == Some(guide.kickoff) {
-        if options != guide.options {
-            let updated = Rc::new(crate::stores::guide::GameGuide {
-                options,
-                ..(*guide).clone()
-            });
-            rebuild_in(ui, true, None, false, Some(updated));
-        }
-    } else {
-        look_for_game(ui, event.clone(), options);
+    if let Some(updated) = project_game_guide(event.clone(), Some(snapshot), now)
+        && updated != guide
+    {
+        rebuild_in(ui, true, None, false, Some(updated));
     }
 }
 
@@ -481,7 +537,7 @@ pub(crate) fn restore(ui: nsh_core::prelude::Owner, mut kept: Kept, catalog: Rc<
         let runtime = crate::wiring::runtime_owner::runtime();
         let list = Rc::new(game_list(&runtime, &*catalog, &game));
         let view = ListView::new(catalog.clone(), list.clone());
-        let cursor = crate::kit::clock::minute_of(&*catalog, game.kickoff);
+        let cursor = crate::kit::clock::minute_of(&*catalog, game.at);
         let row = kept.key.and_then(|key| view.find_channel(&key));
         let mut focus = Focus::at(now);
         focus.visible = kept.focus.visible;

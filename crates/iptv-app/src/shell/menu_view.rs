@@ -91,21 +91,21 @@ fn menu_layer(
     let list = element_ref();
     let size = Scale::new();
     let focus = computed(move || panel.with(|p| p.focus));
-    let expanded = computed(move || panel.with(|p| p.expanded_channels));
-    let was_expanded = std::cell::Cell::new(false);
-    let expansion_focus = signal(None::<MenuItem>);
+    let channel_page = computed(move || panel.with(|p| p.channel_page));
+    let last_channel_page = std::cell::Cell::new(0);
+    let page_focus = signal(None::<MenuItem>);
     effect(move || {
-        let expanded = expanded.get();
-        let transfer = expanded && !was_expanded.replace(expanded) && screen_reader();
-        if !expanded {
-            was_expanded.set(false);
-            expansion_focus.set(None);
+        let page = channel_page.get();
+        let page_changed = last_channel_page.replace(page) != page;
+        let transfer = page_changed && open() && screen_reader();
+        if !open() {
+            page_focus.set(None);
         }
         if let Some(i) = focus.get()
-            && (kit.keys_shown() || transfer)
+            && (kit.keys_shown() || page_changed)
         {
             if transfer {
-                expansion_focus.set(panel.with(|p| p.rows.get(i).and_then(|row| row.item)));
+                page_focus.set(panel.with(|p| p.rows.get(i).and_then(|row| row.item)));
             }
             list.scroll_to_index(i as u32, percentage(0.5), px(0.0), false);
         }
@@ -160,46 +160,56 @@ fn menu_layer(
                     move || heading_band(store, kit, touch, size, panel),
                 ))
                 .child(
-                    nsh_core::element::list(count, move |at| {
-                        // A recycled cell's position can change before the
-                        // host delivers a press for the row it displayed.
-                        let action = computed(move || {
-                            panel.with(|p| {
-                                p.rows
-                                    .get(at.index())
-                                    .map(|row| (row.item, row.tag == Some(PanelTag::Confirmed)))
-                            })
-                        });
-                        let row_ref = element_ref();
-                        effect(move || {
-                            if let Some(item) = action.get().and_then(|action| action.0)
-                                && expansion_focus.get() == Some(item)
-                            {
-                                drop(request_animation_frame(move |_| {
-                                    if expansion_focus.get_untracked() == Some(item) {
-                                        row_ref.set_accessibility_focus();
-                                        expansion_focus.set(None);
+                    view()
+                        .test_id("menu-scroll-viewport")
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .overflow_hidden()
+                        .child(
+                            nsh_core::element::list(count, move |at| {
+                                // A recycled cell's position can change before the
+                                // host delivers a press for the row it displayed.
+                                let action = computed(move || {
+                                    panel.with(|p| {
+                                        p.rows.get(at.index()).map(|row| {
+                                            (row.item, row.tag == Some(PanelTag::Confirmed))
+                                        })
+                                    })
+                                });
+                                let row_ref = element_ref();
+                                effect(move || {
+                                    if let Some(item) = action.get().and_then(|action| action.0)
+                                        && page_focus.get() == Some(item)
+                                    {
+                                        drop(request_animation_frame(move |_| {
+                                            if page_focus.get_untracked() == Some(item) {
+                                                row_ref.set_accessibility_focus();
+                                                page_focus.set(None);
+                                            }
+                                        }));
                                     }
-                                }));
-                            }
-                        });
-                        dynamic(move || {
-                            menu_row(
-                                store,
-                                kit,
-                                touch,
-                                size,
-                                panel,
-                                at,
-                                action.get().unwrap_or_default(),
-                            )
-                            .element_ref(&row_ref)
-                        })
-                    })
-                    .keys(move || panel.with(|p| p.rows.iter().map(|r| r.key).collect::<Vec<_>>()))
-                    .estimated_item_size(list_rows::pitch(size, ROW))
-                    .element_ref(&list)
-                    .flex_1(),
+                                });
+                                dynamic(move || {
+                                    menu_row(
+                                        store,
+                                        kit,
+                                        touch,
+                                        size,
+                                        panel,
+                                        at,
+                                        action.get().unwrap_or_default(),
+                                    )
+                                    .element_ref(&row_ref)
+                                })
+                            })
+                            .keys(move || {
+                                panel.with(|p| p.rows.iter().map(|r| r.key).collect::<Vec<_>>())
+                            })
+                            .estimated_item_size(list_rows::pitch(size, ROW))
+                            .element_ref(&list)
+                            .absolute()
+                            .inset_0(),
+                        ),
                 )
                 .child(when(
                     move || kit.keys_shown() && panel.with(|p| p.hint.is_some()),

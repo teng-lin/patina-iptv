@@ -105,9 +105,12 @@ pub fn row_with(
     pitch: impl Fn() -> f32 + 'static,
     mark: impl Fn() -> Mark + 'static,
 ) -> View {
+    row_frame(size, mark).h(move || px(size.whole(text_pitch(pitch())) - 2.0 * size.whole(GAP)))
+}
+
+fn row_frame(size: Scale, mark: impl Fn() -> Mark + 'static) -> View {
     view()
         .role(AccessibilityRole::Row)
-        .h(move || px(size.whole(text_pitch(pitch())) - 2.0 * size.whole(GAP)))
         .my(move || px(size.whole(GAP)))
         .px(move || size.px(INSET))
         .justify_center()
@@ -118,12 +121,10 @@ pub fn row_with(
 /// A row that grows with its content when a label wraps.
 pub(crate) fn row_minimum(
     size: Scale,
-    pitch: impl Fn() -> f32 + Copy + 'static,
+    pitch: impl Fn() -> f32 + 'static,
     mark: impl Fn() -> Mark + 'static,
 ) -> View {
-    row_with(size, pitch, mark)
-        .h(nsh_core::geometry::auto())
-        .min_h(move || px(size.whole(text_pitch(pitch())) - 2.0 * size.whole(GAP)))
+    row_frame(size, mark).min_h(move || px(size.whole(text_pitch(pitch())) - 2.0 * size.whole(GAP)))
 }
 
 /// A name in a list: one line of Roboto at the guide's channel name size.

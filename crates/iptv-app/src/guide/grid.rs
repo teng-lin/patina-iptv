@@ -336,7 +336,7 @@ pub(crate) fn guide(
 
 /// Over an empty list: what it would hold and how to fill it.
 fn empty_state(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
-    let empty = move || store.list_len() == 0;
+    let empty = move || store.list_len() == 0 && store.facts().game_guide.is_none();
     let settings = computed(move || (store.hooks().empty_group_settings_available)());
     let remove_missing = computed(move || (store.hooks().missing_favorites_empty)());
     let message = move || {

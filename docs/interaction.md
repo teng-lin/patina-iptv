@@ -338,11 +338,13 @@ use the guide's context menu.
   **Not verified** row shows the guide title, on one line. Verified and
   viewer-confirmed channels come first, sorted by channel Favorites, number
   of plays in watch history, and channel number. **Show N more channels**
-  expands the list and focuses the first newly shown channel. Closing the
-  panel resets the list.
-- **Watch from kickoff** offers the highest-ranked channel with catch-up
-  and names it when a different channel ranks first. An upcoming game's
-  reminder and a finished game's replay keep their usual initial focus.
+  shows the next page and focuses its first channel. Each page shows at
+  most three channels. **Previous channels** goes back one page. Closing
+  the panel resets the list.
+- **Watch from kickoff** (**Watch from tip-off** for NBA) offers the
+  highest-ranked channel with catch-up and names it when a different
+  channel ranks first. An upcoming game's reminder and a finished game's
+  replay keep their usual initial focus.
   **More** offers **Record now** when the top channel can record, one
   **Add to Favorites** or **Remove from Favorites** action, and **Team
   options** for the same team. These use the originating team row, the first
@@ -350,8 +352,10 @@ use the guide's context menu.
   participant in matchup order. **Show the score** stays last.
 - When no channel lists the game, the panel explains why and focuses
   **Look for it: <sport> on your channels at <time>**. It opens the guide
-  at kickoff with the game in the header and rows carrying sports
-  listings at that time. Playing a listing goes through the **Is this…?**
+  at kickoff, or at the current time for a live game. The header names
+  the game, and the guide shows still-available listings for its sport.
+  If none match, the header explains when the guide shows all sports or
+  when no sports listings are available. Playing a listing goes through the **Is this…?**
   question before it can count as confirmed. A covered empty row’s panel
   focuses the next game’s reminder when available.
 - **Now:** removing a team or league from Favorites asks first, and says

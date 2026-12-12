@@ -62,7 +62,7 @@ pub(crate) struct MenuPanelView {
     pub(crate) state: Option<String>,
     pub(crate) score: Option<String>,
     pub(crate) focus: Option<usize>,
-    pub(crate) expanded_channels: bool,
+    pub(crate) channel_page: usize,
     pub(crate) rows: Vec<MenuRowView>,
     /// What OK does on the focused row, shown with a remote.
     pub(crate) hint: Option<String>,
@@ -1495,7 +1495,7 @@ impl MenuStore {
                     state: None,
                     score: None,
                     focus: None,
-                    expanded_channels: false,
+                    channel_page: 0,
                     rows: Vec::new(),
                     hint: None,
                     back: false,
@@ -1624,7 +1624,7 @@ impl MenuStore {
                 state: None,
                 score: None,
                 focus: Some(menu.focus),
-                expanded_channels: false,
+                channel_page: 0,
                 rows,
                 hint: None,
                 back: false,
@@ -1686,7 +1686,10 @@ impl MenuStore {
             state: source.state,
             score: source.score,
             focus: Some(menu.focus),
-            expanded_channels: matches!(panel, Panel::Game { expanded: true, .. }),
+            channel_page: match panel {
+                Panel::Game { channel_page, .. } => *channel_page,
+                _ => 0,
+            },
             rows,
             hint: Some(hint),
             back: true,
@@ -1882,7 +1885,7 @@ impl MenuStore {
                     self.back();
                 }
             }
-            PanelOutcome::Expand(next, first) => {
+            PanelOutcome::ChangeChannelPage(next, first) => {
                 if let Some(rows) = (self.hooks().sports_rows)(&next)
                     && let Some(mut menu) = parent
                 {

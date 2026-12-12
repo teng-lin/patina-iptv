@@ -305,12 +305,13 @@ impl Default for GuideHooks {
     }
 }
 
-/// A game's time and the sports listings available there in the guide.
+/// A game and the sports listings available at its guide time.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct GameGuide {
-    pub event: iptv_core::sports::EventKey,
+    pub event: iptv_core::sports::Event,
     pub title: String,
-    pub kickoff: i64,
+    pub at: i64,
+    pub notice: Option<String>,
     pub options: Vec<iptv_core::sports::WatchOption>,
 }
 
@@ -523,10 +524,7 @@ impl GuideStore {
 
     fn game_minute(&self, view: &ListView) -> Option<i32> {
         let guide = self.game_guide.get_untracked()?;
-        Some(crate::kit::clock::minute_of(
-            &**view.catalog(),
-            guide.kickoff,
-        ))
+        Some(crate::kit::clock::minute_of(&**view.catalog(), guide.at))
     }
 
     pub(crate) fn step_focus(&self, cols: &Columns, view: &ListView, step: FocusStep) -> Outcome {
@@ -709,6 +707,11 @@ impl GuideStore {
                         f.go_to_top();
                     }
                     f.restore(row, &view);
+                    if let Some(minute) = self.game_minute(&view) {
+                        f.cursor = minute;
+                        f.window = home_window(minute);
+                        f.close_columns();
+                    }
                 });
                 if changed && !keep_scroll {
                     self.scroll_list_revision.update(|n| *n = n.wrapping_add(1));

@@ -459,7 +459,7 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
                 [Panel::Game {
                     event: live.key.clone(),
                     team: Some(live.participants[0].key.clone()),
-                    expanded: false,
+                    channel_page: 0,
                 }],
                 "Menu opens the game's panel on the shared context menu"
             );
@@ -572,7 +572,7 @@ fn team_activation_uses_the_first_verified_feed_on_the_current_lineup() {
                 PanelOutcome::Open(Panel::Game {
                     event: game.key.clone(),
                     team: Some(game.participants[0].key.clone()),
-                    expanded: false,
+                    channel_page: 0,
                 }),
                 "team menu opens the chosen game's details"
             );
@@ -679,7 +679,7 @@ fn game(event: &Event) -> Panel {
     Panel::Game {
         event: event.key.clone(),
         team: None,
-        expanded: false,
+        channel_page: 0,
     }
 }
 
@@ -870,8 +870,10 @@ fn sports_details_mask_colon_scores_and_keep_clock_and_date_labels() {
     with_store(Hooks::default(), |store| {
         let live = event("generated-live", -120, EventStatus::Live);
         let mut scored = choice(&live, "Generated Arena 2:1");
+        scored.option.status = WatchStatus::Possible;
         scored.listing = Some("Generated match 2:1".into());
         let mut timed = choice(&live, "Generated Sport 19:30");
+        timed.option.status = WatchStatus::Possible;
         timed.listing = Some("Generated schedule 12-12".into());
         let mut elsewhere = choice(&live, "Generated feed 3:2");
         elsewhere.option.channel.source = 2;
@@ -1489,8 +1491,9 @@ fn the_game_panel_expands_ranked_channels_and_keeps_shared_actions_single() {
         },
         |store| {
             let mut live = event("five-feeds", -120, EventStatus::Live);
+            live.league = LeagueKey("nba".into());
             live.scores = Some([81, 76]);
-            let options = [5, 4, 3, 2, 1, 1]
+            let options = [7, 6, 5, 4, 3, 2, 1, 1]
                 .into_iter()
                 .map(|number| {
                     let mut choice = choice(&live, &format!("Regional {number}"));
@@ -1536,12 +1539,12 @@ fn the_game_panel_expands_ranked_channels_and_keeps_shared_actions_single() {
             assert!(
                 rows.rows
                     .iter()
-                    .any(|(_, line)| line.title == "Show 2 more channels")
+                    .any(|(_, line)| line.title == "Show 4 more channels")
             );
             let actions = panel_lines(store, &panel);
             for expected in [
                 "Record now",
-                "Watch from kickoff on Regional 1",
+                "Watch from tip-off on Regional 1",
                 "Add to Favorites",
                 "Team options",
             ] {
@@ -1553,18 +1556,18 @@ fn the_game_panel_expands_ranked_channels_and_keeps_shared_actions_single() {
                     1
                 );
             }
-            let PanelOutcome::Expand(expanded, focus) =
+            let PanelOutcome::ChangeChannelPage(page_two, focus) =
                 store.panel_choose(&panel, SportsItem::ShowMoreChannels)
             else {
-                panic!("the list should expand in place");
+                panic!("the list should page in place");
             };
-            let expanded = store.panel_rows(&expanded).unwrap();
-            let channels = channels(&expanded);
-            assert_eq!(channels.len(), 5);
-            assert_eq!(channels[3].0, "Regional 4");
-            assert_eq!(channels[3].1, PanelTag::NotVerified);
-            assert!(channels[3].2.starts_with("Guide says"));
-            let first_added = expanded
+            let second = store.panel_rows(&page_two).unwrap();
+            let channels = channels(&second);
+            assert_eq!(channels.len(), 3);
+            assert_eq!(channels[0].0, "Regional 4");
+            assert_eq!(channels[0].1, PanelTag::NotVerified);
+            assert!(channels[0].2.starts_with("Guide says"));
+            let first_added = second
                 .rows
                 .iter()
                 .find(|(_, line)| line.title == "Regional 4");
@@ -1573,12 +1576,67 @@ fn the_game_panel_expands_ranked_channels_and_keeps_shared_actions_single() {
                     item: iptv_presentation::menu::MenuItem::Sports(item), enabled: true,
                 } if Some(*item) == focus)
             }));
-            assert_eq!(store.panel_rows(&panel).unwrap().rows, rows.rows);
+            assert!(
+                second
+                    .rows
+                    .iter()
+                    .any(|(_, line)| line.title == "Show 1 more channel")
+            );
+            let PanelOutcome::ChangeChannelPage(third, _) =
+                store.panel_choose(&page_two, SportsItem::ShowMoreChannels)
+            else {
+                panic!("the last feed should be reachable");
+            };
+            let last = store.panel_rows(&third).unwrap();
+            assert_eq!(
+                last.rows
+                    .iter()
+                    .filter(|(_, line)| line.tag.is_some())
+                    .count(),
+                1
+            );
+            assert!(last.rows.iter().any(|(_, line)| line.title == "Regional 7"));
+            let PanelOutcome::ChangeChannelPage(back, _) =
+                store.panel_choose(&page_two, SportsItem::PreviousChannels)
+            else {
+                panic!("back one channel page should stay in the panel");
+            };
+            assert_eq!(store.panel_rows(&back).unwrap().rows, rows.rows);
             store.panel_choose(&panel, SportsItem::Score);
             assert_eq!(
                 store.panel_rows(&panel).unwrap().score.as_deref(),
                 Some("81–76")
             );
+        },
+    );
+}
+
+#[test]
+fn a_confirmed_guide_listing_stays_playable_beside_an_ended_match() {
+    use iptv_presentation::menu::SportsItem;
+
+    let live = event("confirmed-guide", -120, EventStatus::Live);
+    let mut earlier = choice(&live, "Regional 6");
+    earlier.option.airing = interval(-600, -60);
+    earlier.option.status = WatchStatus::Stale;
+    let mut current = choice(&live, "Regional 6");
+    current.option.status = WatchStatus::Possible;
+    with_store(
+        Hooks {
+            confirmed: Rc::new(|_| true),
+            confirmed_guide_channels: Rc::new(move |_| vec![current.clone()]),
+            ..Hooks::default()
+        },
+        |store| {
+            store.publish(Some(Snapshot {
+                events: vec![live.clone()],
+                options: vec![earlier],
+                ..Snapshot::default()
+            }));
+            let lines = panel_lines(store, &game(&live));
+            assert!(lines.iter().any(|(item, title)| {
+                matches!(item, Some(SportsItem::Watch(_))) && title == "Regional 6"
+            }));
         },
     );
 }

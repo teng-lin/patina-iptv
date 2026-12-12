@@ -17,6 +17,10 @@ use iptv_presentation::sports::{PanelLine, PanelOutcome, PanelRows, PanelTag, lo
 
 const CHANNEL_LIMIT: usize = 3;
 
+fn channel_offset(page: usize, count: usize) -> usize {
+    page.min(count.saturating_sub(1) / CHANNEL_LIMIT) * CHANNEL_LIMIT
+}
+
 /// A stable number for a row's channel, team or league.
 fn id(value: &impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -102,8 +106,8 @@ impl SportsStore {
             Panel::Game {
                 event,
                 team,
-                expanded,
-            } => self.game_rows(event, team.as_ref(), *expanded),
+                channel_page,
+            } => self.game_rows(event, team.as_ref(), *channel_page),
             Panel::ChannelAnswer { event, channel } => self.answer_rows(event, *channel),
             Panel::Absence(absence) => self.absence_rows(absence),
             Panel::Unfollow(follow) => Some(self.unfollow_rows(follow)),
@@ -117,8 +121,8 @@ impl SportsStore {
             Panel::Game {
                 event,
                 team,
-                expanded,
-            } => self.game_choose(event, team.as_ref(), *expanded, item),
+                channel_page,
+            } => self.game_choose(event, team.as_ref(), *channel_page, item),
             Panel::ChannelAnswer { event, channel } => {
                 if item == SportsItem::ForgetAnswer
                     && let Some(choice) = self.answered_choice(event, *channel)
@@ -157,7 +161,7 @@ impl SportsStore {
         self,
         key: &EventKey,
         team: Option<&TeamKey>,
-        expanded: bool,
+        channel_page: usize,
     ) -> Option<PanelRows> {
         let event = self.event(key)?;
         let key = &event.key;
@@ -188,7 +192,7 @@ impl SportsStore {
             rows.action(
                 SportsItem::Guide,
                 PanelLine {
-                    title: look_for_game(&event),
+                    title: look_for_game(&event, now),
                     wraps: true,
                     ..PanelLine::default()
                 },
@@ -202,12 +206,8 @@ impl SportsStore {
         } else {
             None
         };
-        let visible = if expanded {
-            channels.len()
-        } else {
-            CHANNEL_LIMIT
-        };
-        for choice in channels.iter().take(visible) {
+        let first = channel_offset(channel_page, channels.len());
+        for choice in channels.iter().skip(first).take(CHANNEL_LIMIT) {
             let mut line = self.channel_line(choice, upcoming);
             match self.channel_item(choice, finished) {
                 item @ SportsItem::Switch(_) => {
@@ -234,28 +234,33 @@ impl SportsStore {
                 item => rows.action(item, line),
             }
         }
-        if channels.len() > visible {
+        let remaining = channels.len().saturating_sub(first + CHANNEL_LIMIT);
+        if remaining > 0 {
             rows.titled(
                 SportsItem::ShowMoreChannels,
                 trf(
                     "{count, plural, one {Show # more channel} other {Show # more channels}}",
-                    &[("count", (channels.len() - visible).into())],
+                    &[("count", remaining.into())],
                 ),
+            );
+        }
+        if first > 0 {
+            rows.titled(
+                SportsItem::PreviousChannels,
+                tr("Previous channels").to_owned(),
             );
         }
         actions.retain(|action| match action {
             DetailsAction::Watch(_) | DetailsAction::Switch(_) | DetailsAction::Guide(_) => false,
             DetailsAction::FromKickoff(option) => {
+                let wording = StartWording::for_league(&event.league);
                 let title = if channels
                     .first()
                     .is_some_and(|choice| choice.option.channel == option.channel)
                 {
-                    tr("Watch from kickoff").to_owned()
+                    wording.replay().to_owned()
                 } else {
-                    trf(
-                        "Watch from kickoff on {channel}",
-                        &[("channel", self.channel_label(option).as_str().into())],
-                    )
+                    wording.replay_on(&self.channel_label(option))
                 };
                 rows.action(
                     details_item(action).unwrap(),
@@ -306,7 +311,8 @@ impl SportsStore {
                     let previous = &mut channels[*entry.get()];
                     if self.watchable(&choice)
                         && !self.watchable(previous)
-                        && choice.option.status == previous.option.status
+                        && (choice.option.status == previous.option.status
+                            || self.hooks.with(|hooks| (hooks.confirmed)(&choice.option)))
                     {
                         *previous = choice;
                     }
@@ -506,23 +512,31 @@ impl SportsStore {
         self,
         key: &EventKey,
         team: Option<&TeamKey>,
-        expanded: bool,
+        channel_page: usize,
         item: SportsItem,
     ) -> PanelOutcome {
-        if item == SportsItem::ShowMoreChannels && !expanded {
+        if matches!(
+            item,
+            SportsItem::ShowMoreChannels | SportsItem::PreviousChannels
+        ) {
+            let channels = self.channel_rows(key);
+            let page = channel_offset(channel_page, channels.len()) / CHANNEL_LIMIT;
+            let new_page = if item == SportsItem::ShowMoreChannels {
+                page + 1
+            } else {
+                page.saturating_sub(1)
+            };
             let finished = self
                 .event(key)
                 .is_some_and(|event| event.status == EventStatus::Final);
-            let first = self
-                .channel_rows(key)
-                .into_iter()
-                .nth(CHANNEL_LIMIT)
-                .map(|choice| self.channel_item(&choice, finished));
-            return PanelOutcome::Expand(
+            let first = channels
+                .get(new_page * CHANNEL_LIMIT)
+                .map(|choice| self.channel_item(choice, finished));
+            return PanelOutcome::ChangeChannelPage(
                 Panel::Game {
                     event: key.clone(),
                     team: team.cloned(),
-                    expanded: true,
+                    channel_page: new_page,
                 },
                 first,
             );
@@ -633,7 +647,7 @@ impl SportsStore {
             | SportsItem::CancelReminder
             | SportsItem::EnableReminderNotifications => {
                 if let Some(event) = self.next_game(absence) {
-                    return self.game_choose(&event.key, Some(team), false, item);
+                    return self.game_choose(&event.key, Some(team), 0, item);
                 }
                 PanelOutcome::Stay
             }

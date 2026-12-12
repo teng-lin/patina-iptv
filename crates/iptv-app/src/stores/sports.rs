@@ -1057,7 +1057,7 @@ impl SportsStore {
         open(Panel::Game {
             event,
             team,
-            expanded: false,
+            channel_page: 0,
         });
     }
 
@@ -1206,10 +1206,10 @@ impl SportsStore {
         self.hooks.with(|hooks| {
             if let Some(event) = self.event(key) {
                 for choice in (hooks.confirmed_guide_channels)(&event) {
-                    if !choices
-                        .iter()
-                        .any(|entry| entry.option.channel == choice.option.channel)
-                    {
+                    if !choices.iter().any(|entry| {
+                        entry.option.channel == choice.option.channel
+                            && (self.watchable(entry) || !self.watchable(&choice))
+                    }) {
                         choices.push(choice);
                     }
                 }

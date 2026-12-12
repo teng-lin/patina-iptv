@@ -71,6 +71,17 @@ impl StartWording {
         })
     }
 
+    pub(crate) fn replay_on(self, channel: &str) -> String {
+        trf(
+            if self == Self::TipOff {
+                "Watch from tip-off on {channel}"
+            } else {
+                "Watch from kickoff on {channel}"
+            },
+            &[("channel", channel.into())],
+        )
+    }
+
     pub(crate) fn watch_notice(self, game: &str, channel: &str) -> String {
         trf(
             match self {
@@ -252,33 +263,51 @@ pub(crate) fn panel_state(event: &Event, now: i64) -> String {
     }
 }
 
-pub(crate) fn look_for_game(event: &Event) -> String {
-    let sport = leagues::league(&event.league.0)
-        .and_then(|league| league.espn)
-        .map_or_else(
-            || league_name(&event.league),
-            |espn| match espn.sport {
-                "basketball" => tr("Basketball"),
-                "football" => tr("American football"),
-                "soccer" => tr("Soccer"),
-                "baseball" => tr("Baseball"),
-                "hockey" => tr("Hockey"),
-                _ => league_name(&event.league),
-            },
-        );
+fn sport_name(event: &Event) -> &str {
+    match leagues::league(&event.league.0).and_then(|league| league.espn.map(|espn| espn.sport)) {
+        Some("basketball") => tr("Basketball"),
+        Some("football") => tr("American football"),
+        Some("soccer") => tr("Soccer"),
+        Some("baseball") => tr("Baseball"),
+        Some("hockey") => tr("Hockey"),
+        _ => league_name(&event.league),
+    }
+}
+
+pub(crate) fn game_guide_fallback(event: &Event, at: i64) -> String {
+    let time = crate::kit::clock::time_only(at);
+    trf(
+        "No listings for {sport}. Showing all sports at {time}.",
+        &[
+            ("sport", sport_name(event).into()),
+            ("time", time.as_str().into()),
+        ],
+    )
+}
+
+pub(crate) fn game_guide_empty(at: i64) -> String {
+    let time = crate::kit::clock::time_only(at);
+    trf(
+        "No sports listings at {time}.",
+        &[("time", time.as_str().into())],
+    )
+}
+
+pub(crate) fn look_for_game(event: &Event, now: i64) -> String {
     event.interval.map_or_else(
         || tr("Open Live TV guide").to_owned(),
         |interval| {
+            let at = if event.status == EventStatus::Live {
+                now
+            } else {
+                interval.start()
+            };
+            let time = crate::kit::clock::time_only(at);
             trf(
                 "Look for it: {sport} on your channels at {time}",
                 &[
-                    ("sport", sport.into()),
-                    (
-                        "time",
-                        crate::kit::clock::time_only(interval.start())
-                            .as_str()
-                            .into(),
-                    ),
+                    ("sport", sport_name(event).into()),
+                    ("time", time.as_str().into()),
                 ],
             )
         },

@@ -262,6 +262,26 @@ fn details(
                 .role(AccessibilityRole::Header)
             },
         ))
+        .child(when(
+            move || {
+                store
+                    .facts()
+                    .game_guide
+                    .is_some_and(|guide| guide.notice.is_some())
+            },
+            move || {
+                crate::kit::ui_kit::body(size, move || {
+                    store
+                        .facts()
+                        .game_guide
+                        .and_then(|guide| guide.notice.clone())
+                        .unwrap_or_default()
+                })
+                .test_id("guide-game-notice")
+                .number_of_lines(2)
+                .flex_shrink_0()
+            },
+        ))
         .child(
             view()
                 .flex_row()
