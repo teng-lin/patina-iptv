@@ -26,6 +26,31 @@ pub(crate) fn playback_channel(
     }
 }
 
+pub(crate) fn channel_with_score_privacy(name: &str, number: Option<u32>, protect: bool) -> String {
+    if protect && iptv_presentation::sports::looks_scored(name) {
+        crate::kit::sports_words::score_safe_channel(name, || number)
+    } else {
+        numbered(number, name)
+    }
+}
+
+pub(crate) fn listing_with_score_privacy(value: Option<Listing>, protect: bool) -> String {
+    listing(if protect {
+        score_safe_listing(value)
+    } else {
+        value
+    })
+}
+
+pub(crate) fn score_safe_listing(listing: Option<Listing>) -> Option<Listing> {
+    listing.filter(|item| match item {
+        Listing::Title(title) | Listing::Live(title) => {
+            !iptv_presentation::sports::looks_scored(title)
+        }
+        Listing::Gap | Listing::Loading => true,
+    })
+}
+
 /// Safe fallbacks for a replay entered from Sports.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ReplayLabels {

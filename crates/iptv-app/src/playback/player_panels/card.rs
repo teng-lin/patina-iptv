@@ -183,10 +183,15 @@ fn number_and_name(store: PanelsStore, channel: usize, game_channel: Option<&str
         return ch_name;
     }
     // As in the guide: its place in the list on screen.
-    crate::kit::listing_labels::playback_channel(
-        (hooks.channel_number)(channel),
-        &(hooks.channel_name)(channel),
-        game_channel,
+    let name = (hooks.channel_name)(channel);
+    let number = (hooks.channel_number)(channel);
+    if let Some(label) = game_channel {
+        return crate::kit::listing_labels::playback_channel(number, &name, Some(label));
+    }
+    crate::kit::listing_labels::channel_with_score_privacy(
+        &name,
+        number,
+        (store.hooks().score_privacy)(),
     )
 }
 
@@ -234,7 +239,10 @@ pub(super) fn info_card(
         }
         let p = catalog_next().program_at(channel(), now().end);
         let listing = catalog_next().listing(channel(), p);
-        let title = if game_line.with(Option::is_some) || replay.with(Option::is_some) {
+        let title = if game_line.with(Option::is_some)
+            || replay.with(Option::is_some)
+            || (store.hooks().score_privacy)()
+        {
             match listing {
                 Some(Listing::Title(title) | Listing::Live(title))
                     if p.start >= now().end
@@ -338,12 +346,15 @@ pub(super) fn info_card(
                             return game.fixture.title;
                         }
                         recorded_title().map(|(title, _)| title).unwrap_or_else(|| {
-                            let title = crate::kit::listing_labels::listing(
-                                catalog_title().listing(channel(), now()),
-                            );
+                            let listing = catalog_title().listing(channel(), now());
                             replay.with(|replay| match replay {
-                                Some(replay) => replay.listing(title),
-                                None => title,
+                                Some(replay) => {
+                                    replay.listing(crate::kit::listing_labels::listing(listing))
+                                }
+                                None => crate::kit::listing_labels::listing_with_score_privacy(
+                                    listing,
+                                    (store.hooks().score_privacy)(),
+                                ),
                             })
                         })
                     })
@@ -492,21 +503,27 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
                 )
                 .child(
                     text(move || {
-                        let title = crate::kit::listing_labels::listing(
-                            catalog().listing(channel(), program(store).1),
-                        );
+                        let listing = catalog().listing(channel(), program(store).1);
                         use crate::kit::listing_labels::FixtureReplayStart;
                         use crate::kit::sports_words::StartWording;
 
                         replay.with(|replay| {
-                            let Some(replay) = replay else { return title };
+                            let Some(replay) = replay else {
+                                return crate::kit::listing_labels::listing_with_score_privacy(
+                                    listing,
+                                    (store.hooks().score_privacy)(),
+                                );
+                            };
                             let wording = match replay.fixture_replay {
                                 Some(FixtureReplayStart::Kickoff) => replay
                                     .league
                                     .as_ref()
                                     .map_or(StartWording::Generic, StartWording::for_league),
                                 Some(FixtureReplayStart::Programme) => StartWording::Programme,
-                                None => return replay.listing(title),
+                                None => {
+                                    return replay
+                                        .listing(crate::kit::listing_labels::listing(listing));
+                                }
                             };
                             wording.watching_replay(&replay.title)
                         })

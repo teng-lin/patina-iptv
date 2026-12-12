@@ -615,14 +615,15 @@ fn sports_playback_keeps_provider_scores_out_of_labels_and_announcements() {
         |path, source| {
             let channels =
                 iptv_providers::m3u::parse_m3u(&std::fs::read_to_string(playlist).unwrap());
-            crate::isolated::open_database(path)
-                .unwrap()
-                .rename_channel(
-                    source,
-                    &channels.channels.items[2].id,
-                    Some("Local Sports 24-17"),
-                )
-                .unwrap();
+            let mut store = crate::isolated::open_database(path).unwrap();
+            for (index, name) in [
+                (1, "Meridian Sport · Thornwick United 2-1 Calderby Rovers"),
+                (2, "Local Sports 24-17"),
+            ] {
+                store
+                    .rename_channel(source, &channels.channels.items[index].id, Some(name))
+                    .unwrap();
+            }
         },
         |_| {},
     );
@@ -632,8 +633,7 @@ fn sports_playback_keeps_provider_scores_out_of_labels_and_announcements() {
     let before = iptv_app::player_opens(0);
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
-    step(app.press("role:button[Show scores]"));
-    step(app.wait_for("role:button[Hide scores]"));
+    step(app.wait_for("role:button[Show scores]"));
     select(app);
     wait_open(app, before);
     step(app.press("id:sports-preview"));
@@ -679,6 +679,80 @@ fn sports_playback_keeps_provider_scores_out_of_labels_and_announcements() {
         (tile_safe, banner_safe, speech_safe, card_safe, bar_safe),
         (true, true, true, true, true),
         "score-safe labels in the tile, banner, speech, Info card and play bar",
+    );
+
+    open_live_games(app);
+    let history = "id:recent-strip-channel";
+    step(app.wait_for(history));
+    let history = app.screen().accessibility(Some(history)).unwrap().unwrap();
+    let history_label = history.label.as_deref().unwrap_or(&history.name);
+    let history_text_safe = !app
+        .screen()
+        .matches("id:recent-strip-channel >> text:/Thornwick United 2-1/")
+        .unwrap();
+    assert_eq!(
+        (history_text_safe, !history_label.contains("2-1")),
+        (true, true),
+        "score-safe visible text and accessibility label for history: {history_label}",
+    );
+    step(app.wait_for("id:recent-strip-channel >> text:Channel 2"));
+    assert_eq!(history_label, "Channel 2");
+
+    step(app.back());
+    step(app.wait_for_gone("id:recent-strip", WAIT));
+    if app.screen().matches("id:play-bar-layer").unwrap() {
+        step(app.back());
+    }
+    step(app.press_key("left"));
+    step(app.wait_for("id:channel-list >> role:row >> text:/Channel 3.*▶/"));
+    step(app.wait_for("id:channel-list >> role:row >> text:Channel 2"));
+    assert!(
+        !app.screen()
+            .matches("id:channel-list >> label:/2-1|24-17/")
+            .unwrap()
+    );
+}
+
+#[test]
+fn desktop_history_keeps_sports_channel_scores_out_of_the_chooser() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let playlist = home.path().join("synthetic.m3u");
+    let guide = two_live_games(crate::support::now(), true);
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        guide,
+        |path, source| {
+            let channels =
+                iptv_providers::m3u::parse_m3u(&std::fs::read_to_string(playlist).unwrap());
+            crate::isolated::open_database(path)
+                .unwrap()
+                .rename_channel(
+                    source,
+                    &channels.channels.items[1].id,
+                    Some("Meridian Sport · Thornwick United 2-1 Calderby Rovers"),
+                )
+                .unwrap();
+        },
+        |config| config.environment.idiom = nsh_core::platform::Idiom::Desktop,
+    );
+    let app = &mut fixture.app;
+    watch_from_the_hub(app);
+    step(app.press_key("shift+right"));
+    let chooser = "id:chooser-items";
+    step(app.wait_for("text:Recently watched"));
+    step(app.wait_for(&format!("{chooser} >> text:/Northport vs Lake City/")));
+    assert!(
+        !app.screen()
+            .matches(&format!("{chooser} >> text:/Thornwick United 2-1/"))
+            .unwrap()
+    );
+    assert!(
+        !app.screen()
+            .matches(&format!("{chooser} >> label:/Thornwick United 2-1/"))
+            .unwrap()
     );
 }
 

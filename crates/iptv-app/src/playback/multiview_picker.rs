@@ -16,7 +16,7 @@ use crate::kit::fonts::CONDENSED;
 use crate::kit::i18n::{tr, trf};
 use crate::kit::list_rows::{self, Mark, ROW, ROW_TWO};
 use crate::kit::listing_labels::{
-    browser_entry_name, entry_name, listing, playlist_arrow, playlist_expanded,
+    browser_entry_name, entry_name, playlist_arrow, playlist_expanded,
 };
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
@@ -337,7 +337,11 @@ fn channel_row(
                     // Its place in the picker's list, shown where the guide
                     // shows numbers (the hook has none while they are hidden).
                     let shown = channel_number(c.index).is_some();
-                    crate::kit::listing_labels::numbered(shown.then_some(c.number), &c.name)
+                    crate::kit::listing_labels::channel_with_score_privacy(
+                        &c.name,
+                        shown.then_some(c.number),
+                        (store.hooks().score_privacy)(),
+                    )
                 })
             })
             .text_color(move || mark_name().text()),
@@ -355,7 +359,10 @@ fn channel_row(
                     format!(
                         "{}  {}",
                         clock(program.start),
-                        listing(catalog.listing(channel.index, program))
+                        crate::kit::listing_labels::listing_with_score_privacy(
+                            catalog.listing(channel.index, program),
+                            (store.hooks().score_privacy)()
+                        )
                     )
                 },
                 CONDENSED,

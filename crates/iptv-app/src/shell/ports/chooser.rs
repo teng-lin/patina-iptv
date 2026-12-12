@@ -13,11 +13,18 @@ use crate::stores::ports::BoxFuture;
 /// Live implementation of [`ChooserPort`] backed by an explicit [`Runtime`].
 pub(crate) struct LiveChooserPort {
     runtime: Rc<Runtime>,
+    history_score_privacy: Rc<dyn Fn(&str) -> bool>,
 }
 
 impl LiveChooserPort {
-    pub(crate) fn new(runtime: Rc<Runtime>) -> Self {
-        Self { runtime }
+    pub(crate) fn new(
+        runtime: Rc<Runtime>,
+        history_score_privacy: Rc<dyn Fn(&str) -> bool>,
+    ) -> Self {
+        Self {
+            runtime,
+            history_score_privacy,
+        }
     }
 }
 
@@ -42,11 +49,16 @@ impl ChooserPort for LiveChooserPort {
             .iter()
             .map(|&ch| {
                 let p = schedule.program_at(ch, now_minute);
-                HistoryItem {
+                let mut item = HistoryItem {
                     name: schedule.channel_name(ch),
                     listing: schedule.listing(ch, p),
                     key: schedule.channel_key(ch).unwrap_or_default(),
+                };
+                if (self.history_score_privacy)(&item.key) {
+                    item.name = crate::kit::sports_words::score_safe_channel(&item.name, || None);
+                    item.listing = crate::kit::listing_labels::score_safe_listing(item.listing);
                 }
+                item
             })
             .collect();
         (items, history.playing)

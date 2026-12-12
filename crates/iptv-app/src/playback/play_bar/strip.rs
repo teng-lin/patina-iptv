@@ -302,7 +302,13 @@ fn channel(
     let number = computed(move || number(channel()));
     let channel_name = hooks.channel_name.clone();
     let label_number = hooks.channel_number.clone();
-    let label_name = hooks.channel_name.clone();
+    let protect = hooks.history_score_privacy.clone();
+    let safe_title = computed(move || {
+        let title = channel_name(channel());
+        (iptv_presentation::sports::looks_scored(&title) && entry.with(|(_, key)| protect(key)))
+            .then(|| crate::kit::sports_words::score_safe_channel(&title, || Some(number.get())))
+            .map_or((title, false), |label| (label, true))
+    });
     let catalog = hooks.catalog.clone();
     let logo = computed(move || crate::kit::content_image::channel_logo(&*catalog(), channel()));
     tile(
@@ -315,7 +321,12 @@ fn channel(
     )
     .test_id("recent-strip-channel")
     .label(move || {
-        crate::kit::listing_labels::numbered(label_number(channel()), &label_name(channel()))
+        safe_title.with(|(title, masked)| {
+            crate::kit::listing_labels::numbered(
+                (!*masked).then(|| label_number(channel())).flatten(),
+                title,
+            )
+        })
     })
     .child(
         // A channel without a logo shows its number in the logo's place,
@@ -346,14 +357,15 @@ fn channel(
     )
     .child(
         name(move || {
-            let title = channel_name(channel());
             // The browser renderer only supports tail ellipsis. A logo
             // occupies the number's usual place, so lead with the number.
-            if crate::host::REMOTE_ONLY && logo.with(Option::is_some) {
-                crate::kit::listing_labels::numbered(Some(number.get()), &title)
-            } else {
-                title
-            }
+            let lead_number = crate::host::REMOTE_ONLY && logo.with(Option::is_some);
+            safe_title.with(|(title, masked)| {
+                crate::kit::listing_labels::numbered(
+                    (lead_number && !*masked).then(|| number.get()),
+                    title,
+                )
+            })
         })
         .text_overflow(EllipsizeMode::Middle),
     )

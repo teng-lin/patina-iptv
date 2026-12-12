@@ -843,6 +843,38 @@ pub(crate) fn playing(ui: Owner) -> bool {
     on_screen_game(ui).is_some()
 }
 
+/// Playback labels stay score-free while a Sports tune loads or plays.
+pub(crate) fn protects_playback_labels(ui: Owner) -> bool {
+    let Some(watch) = state(ui) else { return false };
+    (0..crate::playback::player::SURFACES)
+        .any(|surface| crate::playback::player::has_sports_publication(ui, surface))
+        || watch
+            .pending
+            .with(|pending| pending.as_ref().is_some_and(|pending| current(ui, pending)))
+        || replay_game(ui).is_some()
+        || main_start(ui).is_some_and(|start| {
+            start.live
+                && watch.games.with(|games| {
+                    games.iter().any(|game| {
+                        game.option.channel == start.channel
+                            && now() < game.option.airing.end().saturating_add(OVERTIME_SECONDS)
+                    })
+                })
+        })
+}
+
+/// History can outlive the Sports playback that added a channel to it.
+pub(crate) fn protects_history_label(ui: Owner, key: &str) -> bool {
+    protects_playback_labels(ui)
+        || state(ui).is_some_and(|watch| {
+            channel_identity(ui, key).is_some_and(|channel| {
+                watch
+                    .games
+                    .with(|games| games.iter().any(|game| game.option.channel == channel))
+            })
+        })
+}
+
 /// The game playing when Back should return to the hub: one started from
 /// it, or from over the video after one that was.
 pub(crate) fn returns_to_hub(ui: Owner) -> Option<EventKey> {

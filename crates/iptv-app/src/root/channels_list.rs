@@ -26,9 +26,10 @@ impl LiveChannelsListPort {
     /// `name` after `channel`'s number (its row's) while channels show
     /// their numbers.
     fn numbered(&self, channel: usize, name: &str) -> String {
-        crate::kit::listing_labels::numbered(
-            crate::guide::lists::shown_number(self.ui, channel),
+        crate::kit::listing_labels::channel_with_score_privacy(
             name,
+            crate::guide::lists::shown_number(self.ui, channel),
+            crate::root::sports_watch::protects_playback_labels(self.ui),
         )
     }
 }
@@ -100,14 +101,19 @@ impl ChannelsListPort for LiveChannelsListPort {
         };
         let p = s.program_at(ch, now);
         let channel_name = s.channel_name(ch).to_owned();
+        let protect = crate::root::sports_watch::protects_playback_labels(self.ui);
         Some(ChannelRowFact {
             heading: format!("{}{playing}", self.numbered(ch, &channel_name)),
             detail: format!(
                 "{}  {}",
                 clock(p.start),
-                crate::guide::listing_labels::listing(s.listing(ch, p))
+                crate::guide::listing_labels::listing_with_score_privacy(s.listing(ch, p), protect)
             ),
-            channel_name,
+            channel_name: crate::kit::listing_labels::channel_with_score_privacy(
+                &channel_name,
+                None,
+                protect,
+            ),
         })
     }
 
@@ -123,7 +129,10 @@ impl ChannelsListPort for LiveChannelsListPort {
         let p = s.program_at(ch, now);
         Some(PreviewInfoFact {
             channel_line: self.numbered(ch, &s.channel_name(ch)),
-            title: crate::guide::listing_labels::listing(s.listing(ch, p)),
+            title: crate::guide::listing_labels::listing_with_score_privacy(
+                s.listing(ch, p),
+                crate::root::sports_watch::protects_playback_labels(self.ui),
+            ),
             times: format!("{}–{}", clock(p.start), clock(p.end)),
         })
     }

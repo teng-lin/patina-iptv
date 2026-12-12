@@ -34,6 +34,7 @@ enum Status {
 
 fn status_of(store: PanelsStore) -> Status {
     let hooks = store.hooks();
+    let protect = hooks.score_privacy.clone();
     let channel = (hooks.playing_channel)();
     let demand = (hooks.on_demand_active)();
     if (hooks.mode)() == ViewMode::Overlay {
@@ -74,7 +75,14 @@ fn status_of(store: PanelsStore) -> Status {
         } => {
             let waiting = waiting_text(&reason);
             Status::Waiting(match startup_channel {
-                Some(name) => format!("{name} · {waiting}"),
+                Some(name) => {
+                    let name = crate::kit::listing_labels::channel_with_score_privacy(
+                        &name,
+                        None,
+                        protect(),
+                    );
+                    format!("{name} · {waiting}")
+                }
                 None => waiting,
             })
         }
@@ -103,7 +111,14 @@ fn status_of(store: PanelsStore) -> Status {
                         "name",
                         (hooks.on_demand_title)()
                             .or(startup_channel)
-                            .unwrap_or_else(|| (hooks.channel_name)(channel.unwrap_or(0)))
+                            .unwrap_or_else(|| {
+                                let ch = channel.unwrap_or(0);
+                                crate::kit::listing_labels::channel_with_score_privacy(
+                                    &(hooks.channel_name)(ch),
+                                    None,
+                                    protect(),
+                                )
+                            })
                             .as_str()
                             .into(),
                     )],

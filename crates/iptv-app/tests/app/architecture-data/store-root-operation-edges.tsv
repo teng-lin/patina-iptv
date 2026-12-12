@@ -479,6 +479,7 @@ playback/player_windows.rs	root::player_windows::sessions_untracked
 playback/player_windows.rs	root::shared::data_version
 playback/player_windows.rs	root::shared::guide_data
 playback/player_windows.rs	root::shared::list_version
+playback/player_windows.rs	root::sports_watch::protects_playback_labels
 playback/player_windows.rs	stores::window::SecondaryStores
 playback/rate_match.rs	stores::rate_match::RateMatchStore
 playback/seek.rs	root::chrome::keys_shown
@@ -544,6 +545,7 @@ root/channels_list.rs	root::player::command
 root/channels_list.rs	root::player::playing
 root/channels_list.rs	root::player::playing_untracked
 root/channels_list.rs	root::shared::data_version
+root/channels_list.rs	root::sports_watch::protects_playback_labels
 root/channels_list.rs	stores::channels_list::ChannelRowFact
 root/channels_list.rs	stores::channels_list::ChannelsListHooks
 root/channels_list.rs	stores::channels_list::ChannelsListPort
@@ -560,6 +562,7 @@ root/chooser.rs	root::live_tune::play_recent
 root/chooser.rs	root::panels::touch_zap_touched
 root/chooser.rs	root::player::playing_untracked
 root/chooser.rs	root::shared::data_version
+root/chooser.rs	root::sports_watch::protects_history_label
 root/chooser.rs	stores::cast::LocalAction
 root/chooser.rs	stores::chooser::CastAction
 root/chooser.rs	stores::chooser::CastQuery
@@ -725,6 +728,7 @@ root/multiview.rs	root::shared::data_version
 root/multiview.rs	root::shared::guide_data
 root/multiview.rs	root::shared::list_version
 root/multiview.rs	root::shared::now_ms
+root/multiview.rs	root::sports_watch::protects_playback_labels
 root/multiview.rs	stores::multiview::MultiviewCommand
 root/multiview.rs	stores::multiview::MultiviewHooks
 root/multiview.rs	stores::multiview::MultiviewStep
@@ -797,6 +801,7 @@ root/panels.rs	root::sports::verified_live_listing
 root/panels.rs	root::sports_watch::on_screen
 root/panels.rs	root::sports_watch::pending_live_ticket
 root/panels.rs	root::sports_watch::playing
+root/panels.rs	root::sports_watch::protects_playback_labels
 root/panels.rs	root::sports_watch::replay_labels
 root/panels.rs	root::sports_watch::unverified_badge
 root/panels.rs	stores::panels::MainHealthFact
@@ -881,6 +886,8 @@ root/play_bar.rs	root::sports_watch::on_screen
 root/play_bar.rs	root::sports_watch::open_hub
 root/play_bar.rs	root::sports_watch::pick
 root/play_bar.rs	root::sports_watch::playing
+root/play_bar.rs	root::sports_watch::protects_history_label
+root/play_bar.rs	root::sports_watch::protects_playback_labels
 root/play_bar.rs	root::sports_watch::replay_labels
 root/play_bar.rs	root::vod::returns_to
 root/play_bar.rs	stores::play_bar::BackDestination

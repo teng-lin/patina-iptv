@@ -489,6 +489,8 @@ root/sports_watch.rs	pending_live_ticket	builder-or-workflow	-
 root/sports_watch.rs	pick	builder-or-workflow	-
 root/sports_watch.rs	playing	forwarder	-
 root/sports_watch.rs	previous	builder-or-workflow	-
+root/sports_watch.rs	protects_history_label	builder-or-workflow	-
+root/sports_watch.rs	protects_playback_labels	builder-or-workflow	-
 root/sports_watch.rs	provide	builder-or-workflow	-
 root/sports_watch.rs	question	builder-or-workflow	-
 root/sports_watch.rs	replay_labels	builder-or-workflow	-

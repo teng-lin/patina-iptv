@@ -134,6 +134,8 @@ pub(crate) struct PlayBarHooks {
     /// without a logo shows in its place.
     pub(crate) tile_number: Rc<dyn Fn(usize) -> u32>,
     pub(crate) channel_name: Rc<dyn Fn(usize) -> String>,
+    pub(crate) score_privacy: Rc<dyn Fn() -> bool>,
+    pub(crate) history_score_privacy: Rc<dyn Fn(&str) -> bool>,
     /// The recently watched live channels, newest first (the runtime's).
     pub(crate) recent_channels: Rc<dyn Fn() -> Vec<usize>>,
     /// The strip's live games section, while a game is live (Sports).
@@ -583,6 +585,8 @@ mod tests {
             channel_number: Rc::new(|_| None),
             tile_number: Rc::new(|_| 0),
             channel_name: Rc::new(|_| String::new()),
+            score_privacy: Rc::new(|| false),
+            history_score_privacy: Rc::new(|_| false),
             recent_channels: Rc::new(Vec::new),
             live_games: Rc::new(|| None),
             game: Rc::new(|| None),

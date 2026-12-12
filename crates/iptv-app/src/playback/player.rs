@@ -51,6 +51,7 @@ mod recover;
 pub(crate) mod resume;
 pub(crate) mod watch_time;
 
+pub(crate) use airing::has_sports_publication;
 use airing::{AiringPlayback, OpenIdentity, SportsAttempt};
 pub(crate) use airing::{
     can_reuse_sports, mark_sports_event, sports_event_playing, sports_replay_kickoff,
