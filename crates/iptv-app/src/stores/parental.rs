@@ -52,9 +52,19 @@ pub(crate) struct ParentalHooks {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct GateTicket(u64);
 
+#[derive(Default)]
+struct Gate {
+    epoch: u64,
+    // Only while the check is pending. If locked, the prompt takes ownership.
+    cancel: Option<Box<dyn FnOnce()>>,
+}
+
 enum Completion {
     Granted(Box<dyn FnOnce()>),
-    Handoff(Box<dyn FnOnce(Option<VerifiedGrant>)>),
+    Handoff {
+        grant: Box<dyn FnOnce(Option<VerifiedGrant>)>,
+        cancel: Option<Box<dyn FnOnce()>>,
+    },
 }
 
 type UnlockSlot = RefCell<Option<Completion>>;
@@ -110,6 +120,34 @@ impl PartialEq for Open {
     }
 }
 
+impl Open {
+    fn has_cancellable_handoff(&self) -> bool {
+        if self.state.dialog.has_held_notice() {
+            return false;
+        }
+        match &*self.done.borrow() {
+            Some(Completion::Handoff { cancel, .. }) => cancel.is_some(),
+            _ => false,
+        }
+    }
+}
+
+/// Take the displaced prompt's continuation before invoking any caller code.
+/// A settings prompt has no grant handoff to cancel.
+fn replace_prompt(slot: Signal<Option<Open>>, next: Option<Open>) {
+    let mut displaced = None;
+    slot.update(|open| {
+        displaced = std::mem::replace(open, next).and_then(|o| o.done.borrow_mut().take());
+    });
+    if let Some(Completion::Handoff {
+        cancel: Some(cancel),
+        ..
+    }) = displaced
+    {
+        cancel();
+    }
+}
+
 struct Deps {
     port: Rc<dyn ParentalPort>,
     tasks: Rc<dyn TaskPort>,
@@ -128,7 +166,7 @@ pub(crate) struct ParentalStore {
     owner: Owner,
     open: Signal<Option<Open>>,
     recovery_focus_req: Signal<u64>,
-    gate_epoch: Stored<u64>,
+    gate: Stored<Gate>,
     deps: Stored<Rc<Deps>>,
     fallback: Option<(Owner, Signal<Option<Open>>)>,
 }
@@ -145,7 +183,7 @@ impl ParentalStore {
             owner: Owner::current(),
             open: signal(None),
             recovery_focus_req: signal(0),
-            gate_epoch: stored(0),
+            gate: stored(Gate::default()),
             deps: stored(Rc::new(Deps {
                 port: Rc::new(port),
                 tasks: Rc::new(tasks),
@@ -170,32 +208,29 @@ impl ParentalStore {
         self.deps.try_with(|d| Rc::clone(d))
     }
 
-    fn begin_gate(self) -> GateTicket {
+    fn begin_gate(self, cancel: Option<Box<dyn FnOnce()>>) -> GateTicket {
         if !self.is_live() {
             return GateTicket(0);
         }
-        let next = self
-            .gate_epoch
-            .try_with(|epoch| {
-                *epoch = epoch.wrapping_add(1).max(1);
-                *epoch
+        let (next, previous) = self
+            .gate
+            .try_with(|gate| {
+                gate.epoch = gate.epoch.wrapping_add(1).max(1);
+                (gate.epoch, std::mem::replace(&mut gate.cancel, cancel))
             })
-            .unwrap_or(0);
+            .unwrap_or_default();
+        if let Some(previous) = previous {
+            previous();
+        }
         GateTicket(next)
     }
 
     pub(crate) fn retire_gate(self) {
-        if self.is_live() {
-            let _ = self.gate_epoch.try_with(|epoch| {
-                *epoch = epoch.wrapping_add(1).max(1);
-            });
-        }
+        self.begin_gate(None);
     }
 
     fn is_gate_current(self, ticket: GateTicket) -> bool {
-        ticket.0 != 0
-            && self.is_live()
-            && self.gate_epoch.try_with(|epoch| *epoch) == Some(ticket.0)
+        ticket.0 != 0 && self.is_live() && self.gate.try_with(|gate| gate.epoch) == Some(ticket.0)
     }
 
     fn deliver_held_notice_to_fallback(self, code: zeroize::Zeroizing<String>) {
@@ -208,11 +243,14 @@ impl ParentalStore {
         let mut state = PromptState::new(Phase::Unlock, Target::settings(), None);
         state.locked_on_hide = true;
         state.dialog.hold_notice(code);
-        open.set(Some(Open {
-            state,
-            done: Rc::new(RefCell::new(None)),
-            current: Rc::new(|| true),
-        }));
+        replace_prompt(
+            open,
+            Some(Open {
+                state,
+                done: Rc::new(RefCell::new(None)),
+                current: Rc::new(|| true),
+            }),
+        );
     }
 
     // --- Tracked view projections ---
@@ -348,15 +386,21 @@ impl ParentalStore {
     // --- Lifecycle & modal commands ---
 
     pub(crate) fn close(self) {
-        if !self.is_live() || self.committing() {
-            return;
+        // A visible prompt's check has already completed. Even a repeated
+        // dismissal must leave a newer request's access check alone.
+        if self.is_live() && self.open.with_untracked(Option::is_some) && !self.committing() {
+            self.dismiss();
         }
-        self.abort();
     }
 
     /// Lifecycle teardown must invalidate an in-flight authorization even when
     /// user dismissal is temporarily disabled during a credential write.
     pub(crate) fn abort(self) {
+        self.retire_gate();
+        self.dismiss();
+    }
+
+    fn dismiss(self) {
         let Some(deps) = self.deps() else {
             return;
         };
@@ -372,9 +416,8 @@ impl ParentalStore {
                 open.state.blocks.is_some() || open.state.dialog.phase == Phase::RecoveryNotice
             })
         });
-        self.retire_gate();
         self.recovery_focus_req.set(0);
-        self.open.set(None);
+        replace_prompt(self.open, None);
         if revoke_settings {
             deps.port.lock_settings();
         }
@@ -428,7 +471,7 @@ impl ParentalStore {
         }
         match done {
             Some(Completion::Granted(done)) => done(),
-            Some(Completion::Handoff(done)) => done(grant),
+            Some(Completion::Handoff { grant: done, .. }) => done(grant),
             None => {}
         }
     }
@@ -444,18 +487,21 @@ impl ParentalStore {
             return;
         }
         self.recovery_focus_req.set(0);
-        self.open.set(Some(Open {
-            state: PromptState::new(phase, target, None),
-            done: Rc::new(RefCell::new(Some(done))),
-            current,
-        }));
+        replace_prompt(
+            self.open,
+            Some(Open {
+                state: PromptState::new(phase, target, None),
+                done: Rc::new(RefCell::new(Some(done))),
+                current,
+            }),
+        );
     }
 
     pub(crate) fn show(self, target: Target, phase: Phase, done: impl FnOnce() + 'static) {
         self.show_if(target, phase, Rc::new(|| true), done);
     }
 
-    pub(crate) fn show_if(
+    fn show_if(
         self,
         target: Target,
         phase: Phase,
@@ -480,7 +526,7 @@ impl ParentalStore {
         let Some(deps) = self.deps() else {
             return;
         };
-        let ticket = self.begin_gate();
+        let ticket = self.begin_gate(None);
         let current: Rc<dyn Fn() -> bool> = Rc::new(current);
         let tasks = Rc::clone(&deps.tasks);
         tasks.spawn(Box::pin(async move {
@@ -520,25 +566,57 @@ impl ParentalStore {
         current: impl Fn() -> bool + 'static,
         on_grant: impl FnOnce(Option<VerifiedGrant>) + 'static,
     ) {
+        self.request_grant(target, Rc::new(current), on_grant, None);
+    }
+
+    /// An allowed check can complete without a PIN or grant. Only dismissal,
+    /// replacement or a terminal error cancels a still-current request.
+    pub(crate) fn request_grant_if_with_cancel(
+        self,
+        target: Target,
+        current: impl Fn() -> bool + 'static,
+        on_grant: impl FnOnce(Option<VerifiedGrant>) + 'static,
+        on_cancel: impl FnOnce() + 'static,
+    ) {
+        let current: Rc<dyn Fn() -> bool> = Rc::new(current);
+        let check = Rc::clone(&current);
+        let cancel = move || {
+            if self.is_live() && check() {
+                on_cancel();
+            }
+        };
+        self.request_grant(target, current, on_grant, Some(Box::new(cancel)));
+    }
+
+    fn request_grant(
+        self,
+        target: Target,
+        current: Rc<dyn Fn() -> bool>,
+        on_grant: impl FnOnce(Option<VerifiedGrant>) + 'static,
+        cancel: Option<Box<dyn FnOnce()>>,
+    ) {
         let Some(deps) = self.deps() else {
             return;
         };
-        let ticket = self.begin_gate();
-        let current: Rc<dyn Fn() -> bool> = Rc::new(current);
+        let ticket = self.begin_gate(cancel);
         let tasks = Rc::clone(&deps.tasks);
         tasks.spawn(Box::pin(async move {
             let result = deps.port.check(target.clone()).await;
-            if !self.is_gate_current(ticket) || !current() {
+            if !self.is_gate_current(ticket) {
+                return;
+            }
+            let cancel = self.gate.try_with(|gate| gate.cancel.take()).flatten();
+            if !current() {
                 return;
             }
             let check = Rc::clone(&current);
-            let on_grant = move |grant: Option<VerifiedGrant>| {
+            let done = move |grant| {
                 if self.is_live() && check() {
                     on_grant(grant);
                 }
             };
             match result {
-                Ok(()) => on_grant(None),
+                Ok(()) => done(None),
                 Err(Error::Locked) => {
                     let phase = if deps.port.has_pin() {
                         Phase::Unlock
@@ -549,10 +627,18 @@ impl ParentalStore {
                         target,
                         phase,
                         current,
-                        Completion::Handoff(Box::new(on_grant)),
+                        Completion::Handoff {
+                            grant: Box::new(done),
+                            cancel,
+                        },
                     );
                 }
-                Err(_) => deps.notices.notify(StoreNotice::ParentalUnavailable),
+                Err(_) => {
+                    if let Some(cancel) = cancel {
+                        cancel();
+                    }
+                    deps.notices.notify(StoreNotice::ParentalUnavailable);
+                }
             }
         }));
     }
@@ -595,7 +681,7 @@ impl ParentalStore {
         let Some(deps) = self.deps() else {
             return;
         };
-        let ticket = self.begin_gate();
+        let ticket = self.begin_gate(None);
         let is_open: Rc<dyn Fn() -> bool> = Rc::new(is_settings_open);
         let tasks = Rc::clone(&deps.tasks);
         tasks.spawn(Box::pin(async move {
@@ -666,11 +752,14 @@ impl ParentalStore {
                 return;
             };
             let blocks = deps.port.blocked_targets();
-            self.open.set(Some(Open {
-                state: PromptState::new(Phase::Unlock, Target::settings(), Some(blocks)),
-                done: Rc::new(RefCell::new(None)),
-                current: Rc::new(|| true),
-            }));
+            replace_prompt(
+                self.open,
+                Some(Open {
+                    state: PromptState::new(Phase::Unlock, Target::settings(), Some(blocks)),
+                    done: Rc::new(RefCell::new(None)),
+                    current: Rc::new(|| true),
+                }),
+            );
         });
     }
 
@@ -948,6 +1037,7 @@ impl ParentalStore {
                         Verified(VerifiedGrant),
                         Committed(CommittedCredential),
                     }
+                    let verifying = matches!(submission, Submission::Verify(_));
                     let result = match submission {
                         Submission::Verify(pin) => {
                             deps.port.verify_pin(target, pin).await.map(Reply::Verified)
@@ -1001,7 +1091,10 @@ impl ParentalStore {
                             let is_handoff = self.open.with_untracked(|o| {
                                 o.as_ref().is_some_and(|o| {
                                     !o.state.dialog.has_held_notice()
-                                        && matches!(&*o.done.borrow(), Some(Completion::Handoff(_)))
+                                        && matches!(
+                                            &*o.done.borrow(),
+                                            Some(Completion::Handoff { .. })
+                                        )
                                 })
                             });
                             if is_handoff {
@@ -1041,6 +1134,22 @@ impl ParentalStore {
                                     }
                                 }
                             });
+                        }
+                        // A wrong PIN or rate limit leaves the prompt available for retry.
+                        Err(Error::Locked | Error::NoPin | Error::Storage | Error::OwnerClosed)
+                            if verifying
+                                && self.open.with_untracked(|o| {
+                                    o.as_ref().is_some_and(Open::has_cancellable_handoff)
+                                }) =>
+                        {
+                            let current = self
+                                .open
+                                .with_untracked(|o| o.as_ref().is_some_and(|o| (o.current)()));
+                            replace_prompt(self.open, None);
+                            deps.keyboard.dismiss_keyboard();
+                            if current {
+                                deps.notices.notify(StoreNotice::ParentalUnavailable);
+                            }
                         }
                         Err(error) => self.open.update(|o| {
                             if let Some(o) = o {
@@ -1121,7 +1230,8 @@ mod tests {
     #[derive(Default)]
     struct FakeState {
         has_pin: bool,
-        check_locked: bool,
+        check_error: Option<Error>,
+        verify_error: Option<Error>,
         locks: usize,
         settings_locks: usize,
         grants: usize,
@@ -1157,15 +1267,16 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
         fn check(&self, _target: Target) -> BoxFuture<Result<(), Error>> {
-            let locked = self.0.borrow().check_locked;
-            Box::pin(async move { if locked { Err(Error::Locked) } else { Ok(()) } })
+            let error = self.0.borrow().check_error;
+            Box::pin(async move { error.map_or(Ok(()), Err) })
         }
         fn verify_pin(
             &self,
             _target: Target,
             _pin: Pin,
         ) -> BoxFuture<Result<VerifiedGrant, Error>> {
-            Box::pin(async { Err(Error::Locked) })
+            let error = self.0.borrow().verify_error.unwrap_or(Error::Locked);
+            Box::pin(async move { Err(error) })
         }
         fn commit_change_pin(
             &self,
@@ -1186,6 +1297,155 @@ mod tests {
         }
     }
 
+    fn with_grant_store(
+        test: impl FnOnce(ParentalStore, &TestQueue, &RefCell<FakeState>, &FakeNotices),
+    ) {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let queue = Rc::new(TestQueue::default());
+        let notices = FakeNotices::default();
+        let state = Rc::new(RefCell::new(FakeState {
+            has_pin: true,
+            check_error: Some(Error::Locked),
+            ..Default::default()
+        }));
+        let (owner, store) = create_root(|| {
+            ParentalStore::new(
+                FakeParental(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                notices.clone(),
+                FakeKeyboard::default(),
+                ParentalHooks::default(),
+            )
+        });
+        test(store, &queue, &state, &notices);
+        owner.dispose();
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Reply {
+        Pending,
+        Allowed,
+        Cancelled,
+    }
+
+    fn request_grant(
+        store: ParentalStore,
+        current: impl Fn() -> bool + 'static,
+    ) -> Rc<Cell<Reply>> {
+        let reply = Rc::new(Cell::new(Reply::Pending));
+        let granted = Rc::clone(&reply);
+        let cancelled = Rc::clone(&reply);
+        store.request_grant_if_with_cancel(
+            Target::live(1, "ch-1"),
+            current,
+            move |grant| {
+                assert!(grant.is_none());
+                assert_eq!(granted.replace(Reply::Allowed), Reply::Pending);
+            },
+            move || assert_eq!(cancelled.replace(Reply::Cancelled), Reply::Pending),
+        );
+        reply
+    }
+
+    fn submit_pin(store: ParentalStore) {
+        for digit in 1..=4 {
+            store.remote(iptv_nav::RemoteKey::Digit(digit));
+        }
+        store.submit();
+        assert!(store.busy());
+    }
+
+    #[test]
+    fn dismissing_a_superseded_prompt_keeps_the_new_grant_check() {
+        with_grant_store(|store, queue, state, notices| {
+            let current = Rc::new(Cell::new(true));
+            let old = request_grant(store, {
+                let current = Rc::clone(&current);
+                move || current.get()
+            });
+            queue.pump();
+            submit_pin(store);
+            current.set(false);
+            state.borrow_mut().check_error = None;
+            let new = request_grant(store, || true);
+            store.close();
+            store.close(); // A second dismissal arrives before the new check completes.
+            queue.pump();
+            assert_eq!(old.get(), Reply::Pending, "stale callback must not run");
+            assert_eq!(new.get(), Reply::Allowed, "no PIN needed");
+            assert!(!store.is_open());
+            assert!(notices.0.borrow().is_empty());
+        });
+    }
+
+    #[test]
+    fn settings_dismissal_cannot_cancel_a_pending_grant_check() {
+        with_grant_store(|store, queue, _, _| {
+            store.protected_settings(|| panic!("settings were dismissed"));
+            queue.pump();
+            assert!(store.is_open());
+            let grant = request_grant(store, || true);
+            store.close();
+            queue.pump();
+            assert_eq!(grant.get(), Reply::Pending);
+            assert_eq!(store.phase(), Some(Phase::Unlock));
+            store.close();
+            assert_eq!(grant.get(), Reply::Cancelled);
+        });
+    }
+
+    #[test]
+    fn replacing_or_aborting_a_grant_cancels_it_once() {
+        with_grant_store(|store, queue, _, _| {
+            let first = request_grant(store, || true);
+            queue.pump();
+            submit_pin(store);
+            store.show(Target::settings(), Phase::Unlock, || panic!("not granted"));
+            assert_eq!(first.get(), Reply::Cancelled);
+            queue.pump();
+            assert!(store.is_open(), "late verification must spare settings");
+            store.close();
+            let second = request_grant(store, || true);
+            store.abort();
+            assert_eq!(second.get(), Reply::Cancelled);
+            queue.pump();
+            assert!(!store.is_open());
+        });
+    }
+
+    #[test]
+    fn grant_errors_cancel_only_when_terminal() {
+        with_grant_store(|store, queue, state, notices| {
+            state.borrow_mut().check_error = Some(Error::Storage);
+            let refused = request_grant(store, || true);
+            queue.pump();
+            assert_eq!(refused.get(), Reply::Cancelled);
+            state.borrow_mut().check_error = Some(Error::Locked);
+            let grant = request_grant(store, || true);
+            queue.pump();
+            for error in [Error::Incorrect, Error::InvalidPin, Error::RetryAfter(1)] {
+                state.borrow_mut().verify_error = Some(error);
+                submit_pin(store);
+                queue.pump();
+                assert_eq!(
+                    store.status_fact(),
+                    Some(StatusFact::Message(error.to_string()))
+                );
+                assert_eq!(grant.get(), Reply::Pending);
+            }
+            state.borrow_mut().verify_error = Some(Error::Storage);
+            submit_pin(store);
+            queue.pump();
+            assert_eq!(grant.get(), Reply::Cancelled);
+            assert!(!store.is_open());
+            assert_eq!(
+                *notices.0.borrow(),
+                vec![StoreNotice::ParentalUnavailable; 2]
+            );
+        });
+    }
+
     #[test]
     fn request_opens_unlock_prompt_and_abort_revokes_only_settings_when_applicable() {
         let rt = nsh_core::element::Runtime::default();
@@ -1195,7 +1455,7 @@ mod tests {
         let keyboard = FakeKeyboard::default();
         let state = Rc::new(RefCell::new(FakeState {
             has_pin: true,
-            check_locked: true,
+            check_error: Some(Error::Locked),
             ..Default::default()
         }));
         let aborts = Rc::new(Cell::new(0usize));
@@ -1235,7 +1495,7 @@ mod tests {
         assert_eq!(keyboard.0.get(), 1);
 
         // Cancelling a blocked-content manager MUST revoke settings access.
-        state.borrow_mut().check_locked = false;
+        state.borrow_mut().check_error = None;
         store.manage();
         queue.pump();
         assert!(store.managing());
@@ -1257,7 +1517,7 @@ mod tests {
         let queue = Rc::new(TestQueue::default());
         let state = Rc::new(RefCell::new(FakeState {
             has_pin: true,
-            check_locked: true,
+            check_error: Some(Error::Locked),
             ..Default::default()
         }));
 
@@ -1296,7 +1556,7 @@ mod tests {
         let notices = FakeNotices::default();
         let state = Rc::new(RefCell::new(FakeState {
             has_pin: true,
-            check_locked: false,
+            check_error: None,
             blocks: vec![Target::live(1, "ch-blocked")],
             ..Default::default()
         }));

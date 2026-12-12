@@ -139,13 +139,14 @@ root/guide.rs	store	feature-operation	-
 root/guide.rs	visible_rows	entry-point	The input scope and dispatch handles are used by both windows, and pre-ready and retired scopes may be absent.
 root/guide.rs	visible_rows_untracked	feature-operation	-
 root/live_tune.rs	LiveTuneEpoch::advance	builder-or-workflow	-
+root/live_tune.rs	LiveTuneEpoch::begin	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::continues	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::is_current	builder-or-workflow	-
+root/live_tune.rs	LiveTuneEpoch::is_original	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::new	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::of	builder-or-workflow	-
-root/live_tune.rs	LiveTuneEpoch::origin	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::provide	forwarder	-
-root/live_tune.rs	admit_and_reserve_for_play	builder-or-workflow	-
+root/live_tune.rs	admit_tile	feature-operation	-
 root/live_tune.rs	admitted	builder-or-workflow	-
 root/live_tune.rs	bind	feature-operation	-
 root/live_tune.rs	cast_return	builder-or-workflow	-
@@ -156,6 +157,7 @@ root/live_tune.rs	live_target	builder-or-workflow	-
 root/live_tune.rs	play_recent	builder-or-workflow	-
 root/live_tune.rs	try_reserve_viewing	feature-operation	-
 root/live_tune.rs	tune	feature-operation	-
+root/live_tune.rs	tune_with_deferred_history	builder-or-workflow	-
 root/live_tune.rs	tune_with_grant	feature-operation	-
 root/live_tune.rs	watch_focused	builder-or-workflow	-
 root/media.rs	audible_volume	builder-or-workflow	-
@@ -463,9 +465,8 @@ root/sports_tune.rs	now	feature-operation	-
 root/sports_tune.rs	playing_action	builder-or-workflow	-
 root/sports_tune.rs	provide	builder-or-workflow	-
 root/sports_tune.rs	retry	builder-or-workflow	-
-root/sports_tune.rs	select	forwarder	-
-root/sports_tune.rs	select_multiview	forwarder	-
-root/sports_tune.rs	select_now	forwarder	-
+root/sports_tune.rs	select	builder-or-workflow	-
+root/sports_tune.rs	select_multiview	builder-or-workflow	-
 root/sports_tune.rs	staged_on_main	feature-operation	-
 root/sports_watch.rs	admitted	builder-or-workflow	-
 root/sports_watch.rs	answer	builder-or-workflow	-
@@ -480,15 +481,16 @@ root/sports_watch.rs	hide	forwarder	-
 root/sports_watch.rs	is_confirmed	builder-or-workflow	-
 root/sports_watch.rs	key	builder-or-workflow	-
 root/sports_watch.rs	kickoff	builder-or-workflow	-
+root/sports_watch.rs	live_game_playing_or_starting	builder-or-workflow	-
 root/sports_watch.rs	live_games	builder-or-workflow	-
 root/sports_watch.rs	on_screen	builder-or-workflow	-
 root/sports_watch.rs	open_hub	builder-or-workflow	-
-root/sports_watch.rs	pending_live_ticket	builder-or-workflow	-
 root/sports_watch.rs	pick	builder-or-workflow	-
 root/sports_watch.rs	playing	forwarder	-
 root/sports_watch.rs	previous	builder-or-workflow	-
 root/sports_watch.rs	provide	builder-or-workflow	-
 root/sports_watch.rs	question	builder-or-workflow	-
+root/sports_watch.rs	refused	forwarder	-
 root/sports_watch.rs	replay_labels	builder-or-workflow	-
 root/sports_watch.rs	returns_to_hub	builder-or-workflow	-
 root/sports_watch.rs	reused	builder-or-workflow	-

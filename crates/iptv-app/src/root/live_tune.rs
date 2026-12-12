@@ -6,7 +6,8 @@
 //! the previous channel's parental unlock or starts playback on another
 //! surface.
 
-use crate::playback::player::TuneGroup;
+use std::num::NonZeroU64;
+
 use iptv_core::guide::Schedule;
 use iptv_core::parental::Target;
 use iptv_runtime::Runtime;
@@ -17,7 +18,31 @@ use nsh_core::prelude::{
 };
 
 use crate::Playback;
+use crate::playback::player::TuneGroup;
 use crate::stores::window::WindowSet;
+
+/// Stable across admission, PIN and capacity waits. Tickets from a different
+/// window (including a replacement on the same surface) never match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TuneId {
+    owner: Owner,
+    surface: usize,
+    origin: NonZeroU64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LiveHistoryTiming {
+    OnStart,
+    OnFirstReady,
+}
+
+/// Live history policy belongs to the viewer's choice, independent of how
+/// the channel is admitted. Archive playback never writes live history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TuneRequest {
+    pub(crate) id: TuneId,
+    pub(crate) history: LiveHistoryTiming,
+}
 
 /// Per-window generation counter for live-tune requests.
 ///
@@ -78,20 +103,24 @@ impl LiveTuneEpoch {
             .unwrap_or(0)
     }
 
-    /// Whether the newest tune is `ticket`'s, or resumes it.
-    pub(crate) fn continues(self, ticket: u64) -> bool {
-        ticket != 0
-            && self.owner.is_live()
-            && self.origin.try_with(|origin| *origin) == Some(ticket)
+    pub(super) fn begin(self, history: LiveHistoryTiming) -> Option<TuneRequest> {
+        let id = TuneId {
+            owner: self.owner,
+            surface: self.surface,
+            origin: NonZeroU64::new(self.advance())?,
+        };
+        Some(TuneRequest { id, history })
     }
 
-    /// The ticket of the tune under way on this surface, which its
-    /// admission and resumptions continue (0 before any).
-    pub(crate) fn origin(self) -> u64 {
-        if !self.owner.is_live() {
-            return 0;
-        }
-        self.origin.try_with(|origin| *origin).unwrap_or(0)
+    pub(crate) fn continues(self, id: TuneId) -> bool {
+        self.owner == id.owner
+            && self.surface == id.surface
+            && self.owner.is_live()
+            && self.origin.try_with(|origin| *origin) == Some(id.origin.get())
+    }
+
+    pub(super) fn is_original(self, id: TuneId) -> bool {
+        self.continues(id) && self.is_current(id.origin.get())
     }
 
     pub(crate) fn is_current(self, ticket: u64) -> bool {
@@ -200,62 +229,137 @@ pub(crate) fn tune_with_grant(
     group: TuneGroup,
     can_wait: bool,
 ) {
-    tune_from(ui, channel, playback, grant, group, can_wait, false);
-}
-
-/// [`tune_with_grant`]; `resumed`: the same tune going on after its PIN or
-/// a capacity wait, not a new one.
-fn tune_from(
-    ui: nsh_core::prelude::Owner,
-    channel: usize,
-    playback: Playback,
-    grant: Option<VerifiedGrant>,
-    group: TuneGroup,
-    can_wait: bool,
-    resumed: bool,
-) {
-    crate::root::sports_tune::cancel(ui);
-    if let Some(epoch) = LiveTuneEpoch::of(ui) {
-        if resumed {
-            epoch.resume();
-        } else {
-            epoch.advance();
-        }
-    }
-    let Some(surface) = crate::root::player::surface(ui) else {
+    let Some(request) = begin(ui, LiveHistoryTiming::OnStart) else {
         return;
     };
-    #[cfg(feature = "test-support")]
-    crate::test_support::playback::record_tune_request(surface);
-    if nsh_core::prelude::untracked(|| crate::root::cast::is_busy(ui)) {
-        crate::kit::toast::notify(crate::kit::i18n::tr(
-            "Wait for the current cast request to finish.",
-        ));
-        return;
+    Tune {
+        request,
+        group,
+        refused: None,
     }
-    if playback != Playback::Live && crate::root::cast::local_blocked(ui) {
+    .dispatch(ui, channel, playback, grant, can_wait);
+}
+
+fn begin(ui: Owner, history: LiveHistoryTiming) -> Option<TuneRequest> {
+    crate::root::sports_tune::cancel(ui);
+    LiveTuneEpoch::of(ui)?.begin(history)
+}
+
+/// Use ordinary admission for a registered selection. Live history waits for
+/// Ready and a replay never writes live history.
+/// Only the caller that registered a selection needs to clean it up on refusal.
+pub(super) fn tune_with_deferred_history(
+    ui: Owner,
+    channel: usize,
+    playback: Playback,
+    register: impl FnOnce(TuneId),
+    refused: fn(Owner, TuneId),
+) {
+    let Some(request) = begin(ui, LiveHistoryTiming::OnFirstReady) else {
         return;
+    };
+    register(request.id);
+    Tune {
+        request,
+        group: TuneGroup::Current,
+        refused: Some(refused),
     }
-    crate::playback::external_player::cancel_pending(ui);
-    if !crate::playback::player::allow_guide_channel(channel) {
-        return;
-    }
-    if !matches!(
-        admit_and_reserve_for_play(ui, surface, channel, playback, grant, &group, can_wait),
-        PlayAdmission::Admitted
+    .dispatch(ui, channel, playback, None, true);
+}
+
+#[derive(Clone)]
+struct Tune {
+    request: TuneRequest,
+    group: TuneGroup,
+    refused: Option<fn(Owner, TuneId)>,
+}
+
+impl Tune {
+    fn dispatch(
+        self,
+        ui: Owner,
+        channel: usize,
+        playback: Playback,
+        grant: Option<VerifiedGrant>,
+        can_wait: bool,
     ) {
-        return;
+        let id = self.request.id;
+        let refused = self.refused;
+        if let PlayAdmission::Rejected = self.start(ui, channel, playback, grant, can_wait) {
+            retire(ui, id, refused);
+        }
     }
-    if surface == 0 && playback == Playback::Live && crate::root::cast::change(ui, channel) {
-        return;
+
+    fn start(
+        self,
+        ui: Owner,
+        channel: usize,
+        playback: Playback,
+        grant: Option<VerifiedGrant>,
+        can_wait: bool,
+    ) -> PlayAdmission {
+        let Some(surface) = crate::root::player::surface(ui) else {
+            return PlayAdmission::Rejected;
+        };
+        #[cfg(feature = "test-support")]
+        crate::test_support::playback::record_tune_request(surface);
+        if nsh_core::prelude::untracked(|| crate::root::cast::is_busy(ui)) {
+            crate::kit::toast::notify(crate::kit::i18n::tr(
+                "Wait for the current cast request to finish.",
+            ));
+            return PlayAdmission::Rejected;
+        }
+        if playback != Playback::Live && crate::root::cast::local_blocked(ui) {
+            return PlayAdmission::Rejected;
+        }
+        crate::playback::external_player::cancel_pending(ui);
+        if !crate::playback::player::allow_guide_channel(channel) {
+            return PlayAdmission::Rejected;
+        }
+        match admit_and_reserve_for_play(
+            ui,
+            surface,
+            channel,
+            playback,
+            grant,
+            Some(&self),
+            can_wait,
+        ) {
+            PlayAdmission::Admitted => {}
+            other => return other,
+        }
+        if surface == 0 && playback == Playback::Live && crate::root::cast::change(ui, channel) {
+            // A cast handoff never starts the local player.
+            return PlayAdmission::Rejected;
+        }
+        if surface != 0 {
+            crate::playback::player::start_secondary_admitted(ui, channel);
+        } else {
+            crate::playback::player::start_main_admitted(
+                ui,
+                channel,
+                playback,
+                self.group,
+                self.request,
+                || {
+                    crate::root::guide::command(
+                        ui,
+                        crate::root::guide::GuideCommand::ResetBrowsePlayback,
+                    );
+                },
+            );
+        }
+        PlayAdmission::Admitted
     }
-    if surface != 0 {
-        crate::playback::player::start_secondary_admitted(ui, channel);
-        return;
+}
+
+fn retire(ui: Owner, id: TuneId, refused: Option<fn(Owner, TuneId)>) {
+    if let Some(epoch) = LiveTuneEpoch::of(ui).filter(|epoch| epoch.continues(id)) {
+        epoch.advance();
+        if let Some(refused) = refused {
+            refused(ui, id);
+        }
     }
-    crate::playback::player::start_main_admitted(ui, channel, playback, group, || {
-        crate::root::guide::command(ui, crate::root::guide::GuideCommand::ResetBrowsePlayback);
-    });
 }
 
 /// Closes multiview and stops the local player for cast handoff.
@@ -393,6 +497,17 @@ fn no_window_capacity(surface: usize) {
     );
 }
 
+/// An auxiliary tile rolls back while its PIN is open. It has no main
+/// selection or live history to commit.
+pub(crate) fn admit_tile(
+    ui: Owner,
+    surface: usize,
+    channel: usize,
+    grant: Option<VerifiedGrant>,
+) -> PlayAdmission {
+    admit_and_reserve_for_play(ui, surface, channel, Playback::Live, grant, None, false)
+}
+
 /// Single synchronous admission-and-reservation gate for `Ui::play` and
 /// `player::start_surface`.
 ///
@@ -402,13 +517,13 @@ fn no_window_capacity(surface: usize) {
 /// [`ViewingAdmission::ParentalRequired`], opens the window's parental prompt
 /// in grant-handoff mode and retries with the resulting [`VerifiedGrant`] if
 /// the tune is still current.
-pub(crate) fn admit_and_reserve_for_play(
+fn admit_and_reserve_for_play(
     ui: nsh_core::prelude::Owner,
     surface: usize,
     channel: usize,
     playback: Playback,
     grant: Option<VerifiedGrant>,
-    group: &TuneGroup,
+    tune: Option<&Tune>,
     can_wait: bool,
 ) -> PlayAdmission {
     let tune_epoch = LiveTuneEpoch::of(ui);
@@ -417,7 +532,7 @@ pub(crate) fn admit_and_reserve_for_play(
     let owner = crate::wiring::runtime_owner::runtime();
     let target = live_target(ui, channel);
 
-    let secondary = surface != 0 && crate::root::player::surface(ui) == Some(surface);
+    let secondary = surface != 0 && tune.is_some();
     // Do not grant parental access to a secondary window unless it has capacity.
     if secondary {
         let schedule = owner.schedule();
@@ -427,16 +542,18 @@ pub(crate) fn admit_and_reserve_for_play(
             match owner.live_viewing_capacity(Some(surface), source, &key) {
                 LiveViewingCapacity::Available => {}
                 LiveViewingCapacity::Closing
-                    if can_wait && playback == Playback::Live && tune_epoch.is_some() =>
+                    if can_wait
+                        && playback == Playback::Live
+                        && let Some(tune) = tune =>
                 {
-                    let group = group.clone();
+                    let tune = tune.clone();
                     let wait = owner.wait_for_live_viewing_capacity(Some(surface), source, key);
                     crate::wiring::tasks::spawn_in_app(async move {
                         wait.await;
                         if tune_epoch.is_some_and(|epoch| epoch.is_current(ticket))
                             && let Some(channel) = owner.schedule().find_channel(&channel_key)
                         {
-                            ui.run(|| tune_from(ui, channel, playback, grant, group, false, true));
+                            ui.run(|| tune.dispatch(ui, channel, playback, grant, false));
                         }
                     });
                     return PlayAdmission::Pending;
@@ -490,69 +607,76 @@ pub(crate) fn admit_and_reserve_for_play(
                 required,
                 channel,
                 playback,
-                group,
+                tune,
                 still_current,
-            );
-            PlayAdmission::Rejected
+            )
         }
     }
 }
 
 fn prompt_for_tune(
-    ui: nsh_core::prelude::Owner,
+    ui: Owner,
     surface: usize,
     target: Target,
     channel: usize,
     playback: Playback,
-    group: &TuneGroup,
+    tune: Option<&Tune>,
     still_current: impl Fn() -> bool + 'static,
-) {
+) -> PlayAdmission {
     let Some(parental) = ui.run(WindowSet::lookup).parental() else {
-        return;
+        return PlayAdmission::Rejected;
     };
-    match playback {
-        Playback::CatchUp { start, offset } => {
-            let schedule = crate::wiring::runtime_owner::schedule();
-            if let Some(pending) =
-                crate::playback::player::PendingArchive::capture(&*schedule, channel, start, offset)
-            {
-                parental.request_grant_if(target, still_current, move |grant| {
-                    if let Some((channel, playback)) =
-                        pending.remap(&*crate::wiring::runtime_owner::schedule())
-                    {
-                        tune_from(ui, channel, playback, grant, TuneGroup::Current, true, true);
-                    } else {
-                        crate::kit::toast::notify(crate::kit::i18n::tr(
-                            "Guide time changed. Choose the program again.",
-                        ));
-                    }
-                });
+    let schedule = crate::wiring::runtime_owner::schedule();
+    // Resolve by identity again after a PIN, even when a guide refresh
+    // moved another channel into the old row.
+    let key = schedule.channel_key(channel);
+    let live_channel = move || match &key {
+        Some(key) => crate::wiring::runtime_owner::schedule().find_channel(key),
+        None => Some(channel),
+    };
+    let Some(tune) = tune.cloned() else {
+        parental.request_grant_if(target, still_current, move |grant| {
+            if let Some(channel) = live_channel() {
+                crate::playback::player::start_surface_with_grant(ui, surface, channel, grant);
             }
+        });
+        return PlayAdmission::Rejected;
+    };
+    let archive = match playback {
+        Playback::Live => None,
+        Playback::CatchUp { start, offset } => {
+            let Some(pending) = crate::playback::player::PendingArchive::capture(
+                &*schedule, channel, start, offset,
+            ) else {
+                return PlayAdmission::Rejected;
+            };
+            Some(pending)
         }
-        Playback::Live => {
-            // Capture channel identity so a guide refresh during PIN entry
-            // never tunes a different channel that moved into the old row index.
-            let channel_key = crate::wiring::runtime_owner::schedule().channel_key(channel);
-            let group = group.clone();
-            parental.request_grant_if(target, still_current, move |grant| {
-                let resolved = match &channel_key {
-                    Some(key) => crate::wiring::runtime_owner::schedule().find_channel(key),
-                    None => Some(channel),
-                };
-                let Some(channel) = resolved else {
-                    return;
-                };
-                let Some(window_surface) = crate::root::player::surface(ui) else {
-                    return;
-                };
-                if surface == window_surface {
-                    tune_from(ui, channel, playback, grant, group, true, true);
-                } else {
-                    crate::playback::player::start_surface_with_grant(ui, surface, channel, grant);
+    };
+    let id = tune.request.id;
+    let refused = tune.refused;
+    parental.request_grant_if_with_cancel(
+        target,
+        still_current,
+        move |grant| {
+            let selection = match archive {
+                Some(pending) => pending.remap(&*crate::wiring::runtime_owner::schedule()),
+                None => live_channel().map(|row| (row, Playback::Live)),
+            };
+            if let Some((row, playback)) = selection {
+                tune.dispatch(ui, row, playback, grant, true);
+            } else {
+                retire(ui, id, refused);
+                if playback != Playback::Live {
+                    crate::kit::toast::notify(crate::kit::i18n::tr(
+                        "Guide time changed. Choose the program again.",
+                    ));
                 }
-            });
-        }
-    }
+            }
+        },
+        move || retire(ui, id, refused),
+    );
+    PlayAdmission::Pending
 }
 
 /// Enforces parental blocks across external playback, VOD, recordings, and all
@@ -737,19 +861,22 @@ mod tests {
         let rt = nsh_core::element::Runtime::default();
         let _entered = rt.enter();
         let (_owner, epoch) = create_root(|| LiveTuneEpoch::new(0));
-        let tune = epoch.advance();
+        let tune = epoch.begin(LiveHistoryTiming::OnFirstReady).unwrap();
+        assert!(epoch.is_original(tune.id));
         let admission = epoch.resume();
-        assert_eq!(epoch.origin(), tune);
-        assert!(epoch.continues(tune));
-        assert!(!epoch.is_current(tune));
+        assert!(epoch.continues(tune.id));
+        assert!(!epoch.is_original(tune.id));
         let after_pin = epoch.resume();
         epoch.resume();
-        assert!(epoch.continues(tune));
+        assert!(epoch.continues(tune.id));
         assert!(!epoch.is_current(admission) && !epoch.is_current(after_pin));
-        let newer = epoch.advance();
-        assert!(!epoch.continues(tune));
-        assert!(epoch.continues(newer));
-        assert!(!epoch.continues(0));
+        let newer = epoch.begin(LiveHistoryTiming::OnStart).unwrap();
+        assert!(!epoch.continues(tune.id));
+        assert!(epoch.continues(newer.id));
+        let (_other, other) = create_root(|| LiveTuneEpoch::new(0));
+        let replacement = other.begin(LiveHistoryTiming::OnFirstReady).unwrap();
+        assert_eq!(replacement.id.origin, tune.id.origin);
+        assert!(!other.continues(tune.id), "same number in another window");
     }
 
     #[test]
@@ -772,22 +899,30 @@ mod tests {
         });
 
         // Surface 0 starts tune A (blocked -> opens prompt).
-        let ticket_a = main_epoch.advance();
+        let request_a = main_epoch.begin(LiveHistoryTiming::OnFirstReady).unwrap();
         let started_a = Rc::new(Cell::new(false));
-        main_store.request_grant_if(
+        main_store.request_grant_if_with_cancel(
             Target::live(1, "chan-a"),
-            move || main_epoch.is_current(ticket_a),
+            move || main_epoch.is_original(request_a.id),
             {
                 let started_a = Rc::clone(&started_a);
                 move |_| started_a.set(true)
+            },
+            move || {
+                retire(
+                    main_owner,
+                    request_a.id,
+                    Some(|_, _| panic!("stale refusal")),
+                )
             },
         );
         queue.pump();
         assert!(main_store.is_open());
 
-        // Surface 0 replaces tune A with tune B: ticket_a is immediately stale.
-        let ticket_b = main_epoch.advance();
-        assert!(!main_epoch.is_current(ticket_a));
+        // Surface 0 replaces tune A with B before dismissing A's PIN.
+        let request_b = main_epoch.begin(LiveHistoryTiming::OnFirstReady).unwrap();
+        let ticket_b = main_epoch.resume();
+        assert!(!main_epoch.continues(request_a.id));
         assert!(main_epoch.is_current(ticket_b));
 
         // Surface 1 (secondary window) uses `locked: false` so the callback WOULD
@@ -833,6 +968,8 @@ mod tests {
         // Denied / cancelled tune on surface 0 never fires started_a.
         main_store.close();
         assert!(!started_a.get());
+        assert!(main_epoch.is_current(ticket_b));
+        assert!(main_epoch.continues(request_b.id));
 
         // An unlocked request whose ticket is superseded before pump must not fire.
         let (sub_owner, (sub_epoch, sub_store)) = create_root(|| {

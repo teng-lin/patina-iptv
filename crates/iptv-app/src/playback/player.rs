@@ -37,7 +37,9 @@ use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 
 use crate::playback::seek;
-use crate::root::live_tune::{admit_and_reserve_for_play, admitted as live_admitted, live_target};
+use crate::root::live_tune::{
+    LiveHistoryTiming, TuneId, TuneRequest, admit_tile, admitted as live_admitted, live_target,
+};
 use crate::wiring::runtime_owner::runtime;
 use crate::{Playback, ViewMode};
 use iptv_core::guide::Schedule;
@@ -156,9 +158,10 @@ pub(crate) fn start_main_admitted(
     channel: usize,
     playback: Playback,
     group: TuneGroup,
+    request: TuneRequest,
     reset_browse: impl FnOnce(),
 ) {
-    start_main(owner, channel, playback, group, reset_browse, None);
+    start_main(owner, channel, playback, group, request, reset_browse, None);
 }
 
 /// The verified airing and the transport already prepared for its commit.
@@ -175,12 +178,14 @@ pub(crate) fn start_sports_admitted(
     channel: usize,
     playback: Playback,
     prepared: PreparedSports,
+    request: TuneRequest,
 ) {
     start_main(
         owner,
         channel,
         playback,
         TuneGroup::Current,
+        request,
         || {
             crate::root::guide::command(
                 owner,
@@ -218,6 +223,7 @@ fn start_main(
     channel: usize,
     playback: Playback,
     group: TuneGroup,
+    request: TuneRequest,
     reset_browse: impl FnOnce(),
     prepared: Option<PreparedSports>,
 ) {
@@ -254,7 +260,7 @@ fn start_main(
     command(owner, PlayerCommand::SetPaused(false));
     #[cfg(test)]
     observe(owner, StartPhase::ChannelPublished);
-    start(&owner, channel, group, prepared);
+    start(&owner, channel, group, request, prepared);
     #[cfg(test)]
     observe(owner, StartPhase::PlayerStarted);
 }
@@ -378,7 +384,7 @@ pub struct Player {
     /// By surface; 0 is the full-screen player.
     pub streams: [Stream; SURFACES],
     pub history: Signal<ChannelHistory>,
-    pending_live_history: Stored<Option<(u64, LiveHistory)>>,
+    pending_live_history: Stored<Option<(TuneId, LiveHistory)>>,
     watching: Stored<Option<watch_time::Session>>,
     /// The last channel still starts on its own until something plays.
     resume: Signal<Resume>,
@@ -663,7 +669,13 @@ fn real_schedule(s: &Rc<dyn Schedule>) -> Option<&EpgSchedule> {
 
 /// Called by [`Ui::play`] after it set `channel` playing and the playback:
 /// opens the stream with a fresh health session.
-fn start(ui: &Owner, channel: usize, group: TuneGroup, prepared: Option<PreparedSports>) {
+fn start(
+    ui: &Owner,
+    channel: usize,
+    group: TuneGroup,
+    request: TuneRequest,
+    prepared: Option<PreparedSports>,
+) {
     let ui = *ui;
     let live = crate::root::player::playback_untracked(ui) == Playback::Live;
     let now = crate::root::shared::now_ms(ui);
@@ -677,12 +689,11 @@ fn start(ui: &Owner, channel: usize, group: TuneGroup, prepared: Option<Prepared
     main.key.set(key.clone());
     if live && let Some(key) = key {
         let history = live_history(ui, channel, group, key);
-        if let Some(ticket) = crate::root::sports_watch::pending_live_ticket(ui) {
-            player
+        match request.history {
+            LiveHistoryTiming::OnStart => player.record_live_history(ui, history),
+            LiveHistoryTiming::OnFirstReady => player
                 .pending_live_history
-                .with(|pending| *pending = Some((ticket, history)));
-        } else {
-            player.record_live_history(ui, history);
+                .with(|pending| *pending = Some((request.id, history))),
         }
     }
     if let Some(prepared) = prepared {
@@ -884,15 +895,7 @@ pub(crate) fn start_surface_with_grant(
         return crate::root::player::playing_untracked(ui) == Some(channel);
     }
     let admission = if allow_guide_channel(channel) {
-        admit_and_reserve_for_play(
-            ui,
-            surface,
-            channel,
-            Playback::Live,
-            grant,
-            &TuneGroup::Current,
-            false,
-        )
+        admit_tile(ui, surface, channel, grant)
     } else {
         crate::root::live_tune::PlayAdmission::Rejected
     };
@@ -2585,6 +2588,7 @@ mod admitted_start_tests {
                 .with(guide)
                 .with(player)
                 .provide();
+            crate::root::live_tune::LiveTuneEpoch::new(0).provide();
             provide_context(observed.clone());
             player.command(PlayerCommand::SetPlaying(Some(0)));
             player.command(PlayerCommand::SetPaused(true));

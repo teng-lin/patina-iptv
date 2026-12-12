@@ -46,8 +46,12 @@ fake-store	stores/organization.rs	tests::disposing_window_owner_during_in_flight
 fake-store	stores/organization.rs	tests::playlist_reorder_drag_and_save_persists_new_order
 fake-store	stores/organization.rs	tests::retry_after_a_sort_setting_failure_does_not_repeat_the_order_write
 fake-store	stores/panels.rs	tests::panels_show_auto_hide_and_channel_number_entry
+fake-store	stores/parental.rs	tests::dismissing_a_superseded_prompt_keeps_the_new_grant_check
+fake-store	stores/parental.rs	tests::grant_errors_cancel_only_when_terminal
 fake-store	stores/parental.rs	tests::manage_projects_facts_and_lock_now_triggers_policy_hook
+fake-store	stores/parental.rs	tests::replacing_or_aborting_a_grant_cancels_it_once
 fake-store	stores/parental.rs	tests::request_opens_unlock_prompt_and_abort_revokes_only_settings_when_applicable
+fake-store	stores/parental.rs	tests::settings_dismissal_cannot_cancel_a_pending_grant_check
 fake-store	stores/parental.rs	tests::superseded_request_does_not_open_late_prompt
 fake-store	stores/play_bar.rs	tests::remote_show_auto_hides_unless_held_and_tracks_size
 fake-store	stores/playlists.rs	tests::open_show_refresh_and_parental_gated_add_work

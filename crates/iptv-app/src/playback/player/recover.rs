@@ -207,9 +207,8 @@ pub fn on_state(ui: nsh_core::prelude::Owner, surface: usize, state: PlayerState
     if surface == 0
         && state == PlayerState::Ready
         && health.with_untracked(|h| matches!(h.phase(), Phase::Playing))
-        && let Some((ticket, history)) = player.pending_live_history.with(Option::take)
-        && crate::root::live_tune::LiveTuneEpoch::of(ui)
-            .is_some_and(|epoch| epoch.continues(ticket))
+        && let Some((id, history)) = player.pending_live_history.with(Option::take)
+        && crate::root::live_tune::LiveTuneEpoch::of(ui).is_some_and(|epoch| epoch.continues(id))
         && stream
             .key
             .with_untracked(|key| key.as_ref() == Some(&history.key))
