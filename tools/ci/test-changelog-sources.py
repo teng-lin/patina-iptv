@@ -710,6 +710,26 @@ class Prepare(Fixture):
         self.assertEqual(result.returncode, 1)
         self.assertIn("not a release tag", result.stderr)
 
+    def test_release_notes_use_utf8_in_an_ascii_locale(self):
+        fake = Path(self.temporary.name) / "bin"
+        fake.mkdir()
+        install_fake_gh(fake)
+        (fake / "fake_gh.py").write_text(FAKE_GH.replace("Synthetic PR", r"Synthetic \u00e9quipe"))
+        environment = {
+            **os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}",
+            "LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0",
+        }
+        script = self.repo.root / "tools/prepare-release.py"
+        for changelog in (BASE_CHANGELOG, BASE_CHANGELOG.replace("First release.", "Première version.")):
+            with self.subTest(changelog=changelog):
+                (self.repo.root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
+                result = subprocess.run([sys.executable, str(script)], env=environment,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                compact = Path(result.stdout.strip())
+                for artifact in (compact, compact.with_suffix(".full.json")):
+                    self.assertIn("Synthetic équipe", artifact.read_text(encoding="utf-8"))
+
     def test_release_ratchets_using_recent_master_artifact_after_the_floor_policy(self):
         policy = Path("tools/ci/coverage-floors.toml")
         before_policy = self.repo.run("rev-parse", "HEAD")
