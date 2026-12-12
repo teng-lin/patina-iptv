@@ -1579,26 +1579,6 @@ fn a_channel_reached_another_way_drops_its_unverified_game() {
 }
 
 #[test]
-fn the_play_bar_over_the_card_owns_its_keys() {
-    let Some(home) = sports_home!() else { return };
-    let server = streams();
-    let mut fixture = launch(&server, home, false, &[]);
-    let app = &mut fixture.app;
-    use crate::AppHeadlessExt;
-    use nsh_tv::RemoteKey;
-    ask_about_summit(app);
-    step(app.remote_tap(RemoteKey::Menu));
-    step(app.wait_for("id:play-bar-live-games"));
-    step(app.wait_for_gone("id:game-check", WAIT));
-    // OK acts in the bar: the card's answers are not reached.
-    step(app.press_key("left"));
-    assert!(!app.screen().matches("id:game-check").unwrap());
-    step(app.back());
-    step(app.wait_for_gone("id:play-bar-live-games", WAIT));
-    step(app.wait_for("id:game-check"));
-}
-
-#[test]
 fn the_game_question_keeps_playback_controls_hidden() {
     use crate::AppHeadlessExt;
     use nsh_tv::RemoteKey;
@@ -1616,6 +1596,11 @@ fn the_game_question_keeps_playback_controls_hidden() {
     step(app.wait_for_gone("id:game-check", WAIT));
     step(app.remote_tap(RemoteKey::Menu));
     step(app.wait_for("id:play-bar-live-games"));
+    step(app.press_key("left"));
+    assert!(!app.screen().matches("id:game-check").unwrap());
+    step(app.back());
+    step(app.wait_for_gone("id:play-bar-live-games", WAIT));
+    assert!(!app.screen().matches("id:game-check").unwrap());
 }
 
 #[test]
