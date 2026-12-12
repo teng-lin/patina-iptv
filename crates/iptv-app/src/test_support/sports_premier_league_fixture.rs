@@ -597,6 +597,9 @@ fn fixtures_in_guide(xml: &mut String, scenario: PremierLeagueScenario, slot: i6
         ("FA Cup: West Halden United v Pennyford Town", "FA Cup")
     };
     listing("meridian-2", title, 0, 120, cup, true);
+    if scenario == PremierLeagueScenario::ClubRows {
+        listing("meridian-3", title, 5, 125, cup, true);
+    }
     listing(
         "crown-football",
         "Live: Saltmarsh Town v Thornwick City",
