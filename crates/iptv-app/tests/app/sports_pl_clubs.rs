@@ -442,6 +442,54 @@ fn a_locked_cup_channel_stays_out_of_sports() {
 }
 
 #[test]
+fn abandoned_club_fixture_does_not_keep_a_finished_row_or_replay() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", scenario.fixture_name()),
+            ("PATINA_TEST_PL_ABANDONED", "1"),
+            ("IPTV_TEST_USE_ENGINE_WALL_CLOCK", "1"),
+            ("IPTV_TEST_UTC_OFFSET_MINUTES", "0"),
+            ("TZ", "UTC0"),
+        ],
+    ) else {
+        return;
+    };
+    let (mut fixture, _server, _) = launch(home, scenario, "ABB", false);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    let result = "id:sports-team-row >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time/]";
+    let next = "Abbotsleigh – Riverhall Borough";
+    let loaded = app.wait_until("the followed club row has loaded", WAIT, |screen| {
+        screen.matches(result).unwrap()
+            || crate::sports_ui::has_text(screen, "sports-focused-event", next)
+    });
+    assert!(loaded.is_ok(), "Sports: {:?}", sports_text(app));
+    assert!(
+        !app.screen().matches(result).unwrap(),
+        "the abandoned fixture was retained as a final: {:?}",
+        sports_text(app)
+    );
+    crate::sports_ui::wait_text(app, "sports-focused-event", next);
+    step(app.press("role:button[Show scores]"));
+    step(app.wait_for("role:button[Hide scores]"));
+    let screen = app.screen();
+    assert!(
+        !screen
+            .matches("id:sports-team-row >> text:/Replay until/")
+            .unwrap()
+    );
+    assert!(
+        !screen
+            .matches("id:sports-team-row >> text:/2[–:-]1/")
+            .unwrap()
+    );
+}
+
+#[test]
 fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     fn here() {}
     let scenario = PremierLeagueScenario::ClubRows;

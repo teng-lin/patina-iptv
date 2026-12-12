@@ -21,10 +21,7 @@ use crate::kit::fonts::{OSD_BADGE, OSD_DETAIL, OSD_TEXT, OSD_TITLE};
 use crate::stores::panels::{PanelGame, PanelsStore};
 use crate::theme::{RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::{Playback, tint};
-use iptv_presentation::sports::{
-    looks_scored,
-    watching::{GameState, Sure},
-};
+use iptv_presentation::sports::watching::{GameState, Sure};
 
 const LOGO_W: f32 = 112.0;
 const LOGO_H: f32 = 63.0;
@@ -239,7 +236,7 @@ pub(super) fn info_card(
                 Some(Listing::Title(title) | Listing::Live(title))
                     if p.start >= now().end
                         && !title.trim().is_empty()
-                        && !looks_scored(&title) =>
+                        && crate::kit::listing_labels::sports_next_visible(&title) =>
                 {
                     title
                 }
@@ -400,6 +397,7 @@ pub(super) fn info_card(
                     move || {
                         text(move || next.get().unwrap_or_default())
                             .test_id("player-card-next")
+                            .role(AccessibilityRole::Text)
                             .number_of_lines(1)
                             .text_size(px(OSD_DETAIL))
                             .text_color(secondary())

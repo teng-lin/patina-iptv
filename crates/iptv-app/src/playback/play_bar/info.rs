@@ -60,7 +60,8 @@ fn program_info(
             Some(Listing::Title(title) | Listing::Live(title))
                 if next.start >= program.end
                     && !title.trim().is_empty()
-                    && (game.is_none() || !looks_scored(&title)) =>
+                    && (game.is_none()
+                        || crate::kit::listing_labels::sports_next_visible(&title)) =>
             {
                 Some((clock(next.start), title))
             }
@@ -204,6 +205,7 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
             })
         })
         .test_id("bar-next")
+        .role(AccessibilityRole::Text)
         .number_of_lines(1)
         .text_right()
         .text_size(px(detail_size))

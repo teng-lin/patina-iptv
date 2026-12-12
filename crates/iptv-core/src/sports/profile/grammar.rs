@@ -85,10 +85,18 @@ pub struct GuideGrammar {
     pub archive_words: &'static [&'static str],
     /// Standalone programme headings that use paired numbers before an archive label.
     pub numbered_archive_programmes: &'static [&'static str],
+    /// Labels that precede a programme number.
+    pub programme_number_words: &'static [&'static str],
+    pub programme_number_headings: &'static [&'static str],
     /// Guide phrases that introduce or state a result.
     pub result_markers: &'static [&'static str],
-    /// Outcome phrases that rule out a first-run cup listing.
+    pub result_headings: &'static [&'static str],
+    pub result_end_markers: &'static [&'static str],
+    /// Verbs that state a result after a competitor's name.
     pub result_verbs: &'static [&'static str],
+    pub result_outcome_phrases: &'static [&'static str],
+    /// Additional wording that rules out a first-run cup listing.
+    pub cup_result_terms: &'static [&'static str],
     /// Number words and an optional joining word in a spelled-out score.
     pub score_number_words: &'static [&'static str],
     pub score_joiner: &'static str,
@@ -182,27 +190,25 @@ pub const COMPATIBILITY_GRAMMAR: GuideGrammar = GuideGrammar {
     ],
     archive_words: &["classic", "classics", "archive", "archives"],
     numbered_archive_programmes: &["darts", "snooker"],
+    programme_number_words: &["episode"],
+    programme_number_headings: &["season", "series"],
     result_markers: &["ft", "full time", "result", "results", "final score"],
+    result_headings: &["ft", "full time", "score", "final", "result"],
+    result_end_markers: &["ft", "full time", "final", "aet", "pens"],
     result_verbs: &[
-        "beat",
-        "beats",
+        "wins", "won", "beat", "beats", "defeats", "defeated", "loses", "lost", "draw", "draws",
+        "drew",
+    ],
+    result_outcome_phrases: &["on penalties", "after extra time", "on aggregate"],
+    cup_result_terms: &[
         "beaten",
         "beating",
         "defeat",
-        "defeats",
-        "defeated",
         "defeating",
         "win",
-        "wins",
-        "won",
         "winning",
         "lose",
-        "loses",
-        "lost",
         "losing",
-        "draw",
-        "draws",
-        "drew",
         "drawn",
         "drawing",
         "knock out",
@@ -215,8 +221,6 @@ pub const COMPATIBILITY_GRAMMAR: GuideGrammar = GuideGrammar {
         "advanced",
         "advancing",
         "nil",
-        "on penalties",
-        "on aggregate",
     ],
     score_number_words: &[
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",

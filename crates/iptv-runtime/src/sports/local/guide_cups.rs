@@ -249,7 +249,13 @@ fn has_result_words(text: &str, grammar: &GuideGrammar, include_verbs: bool) -> 
     let contains = |phrase: &&str| directory::has_phrase(&text, phrase);
     grammar.result_markers.iter().any(contains)
         || (include_verbs
-            && (grammar.result_verbs.iter().any(contains) || worded_score(&text, grammar)))
+            && (grammar
+                .result_verbs
+                .iter()
+                .chain(grammar.result_outcome_phrases)
+                .chain(grammar.cup_result_terms)
+                .any(contains)
+                || worded_score(&text, grammar)))
 }
 
 fn worded_score(text: &str, grammar: &GuideGrammar) -> bool {

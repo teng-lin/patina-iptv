@@ -4,7 +4,11 @@ use super::profile::COMPATIBILITY_GRAMMAR;
 
 /// Whether free-form text carries a score. Ambiguous clock and date forms are kept.
 pub fn looks_scored(text: &str) -> bool {
-    named_result(text)
+    let grammar = &COMPATIBILITY_GRAMMAR;
+    let end_marker = strip_result_suffix(text, grammar.result_end_markers);
+    let result_body = end_marker.unwrap_or(text);
+    named_result(result_body)
+        || explicit_outcome(result_body)
         || text
             .char_indices()
             .filter(|&(_, separator)| matches!(separator, '-' | '–' | '—' | ':'))
@@ -32,10 +36,10 @@ pub fn looks_scored(text: &str) -> bool {
                 {
                     return true;
                 }
-                if archive_programme_number(prefix, suffix) {
+                if programme_number(prefix, suffix) {
                     return false;
                 }
-                if start.len() != before.len() || end.len() != after.len() {
+                if end_marker.is_some() || start.len() != before.len() || end.len() != after.len() {
                     return true;
                 }
                 match separator {
@@ -47,49 +51,84 @@ pub fn looks_scored(text: &str) -> bool {
 }
 
 fn named_result(text: &str) -> bool {
-    let Some((cue, body)) = text.split_once(':') else {
-        return false;
-    };
-    if !result_heading(cue) {
-        return false;
-    }
+    let grammar = &COMPATIBILITY_GRAMMAR;
+    let headed = text.split_once(':').filter(|(cue, _)| result_heading(cue));
+    let body = headed.map_or(text, |(_, body)| body);
+    let body = strip_result_suffix(body, grammar.replay_words).unwrap_or(body);
     let mut name_seen = false;
+    let mut previous = "";
     let mut scores = 0;
     for word in body.split_whitespace() {
+        if headed.is_none() && matches_word(word, grammar.delimiter_words) {
+            return false;
+        }
         let word = word.trim_matches(|ch: char| !ch.is_alphanumeric());
         if name_seen && (1..=3).contains(&word.len()) && word.bytes().all(|ch| ch.is_ascii_digit())
         {
-            scores += 1;
+            if headed.is_some()
+                || (!matches_word(previous, grammar.programme_number_words)
+                    && !matches_word(previous, grammar.programme_number_headings))
+            {
+                scores += 1;
+            }
             name_seen = false;
         } else {
             name_seen |= word.chars().any(char::is_alphabetic);
         }
+        previous = word;
     }
-    scores >= 2
+    scores >= 2 && (headed.is_some() || !name_seen)
+}
+
+fn explicit_outcome(text: &str) -> bool {
+    let grammar = &COMPATIBILITY_GRAMMAR;
+    if strip_result_suffix(text, grammar.result_outcome_phrases)
+        .is_some_and(|name| name.chars().any(char::is_alphabetic))
+    {
+        return true;
+    }
+    let mut subject_seen = false;
+    for word in text.split_whitespace() {
+        let word = word.trim_matches(|ch: char| !ch.is_alphanumeric());
+        if subject_seen && matches_word(word, grammar.result_verbs) {
+            return true;
+        }
+        subject_seen |= word.chars().any(char::is_alphabetic);
+    }
+    false
+}
+
+fn strip_result_suffix<'a>(text: &'a str, suffixes: &[&str]) -> Option<&'a str> {
+    let text = text.trim_end_matches(|ch: char| !ch.is_alphanumeric());
+    suffixes.iter().find_map(|suffix| {
+        let (body, ending) = text.split_at_checked(text.len().checked_sub(suffix.len())?)?;
+        (ending.eq_ignore_ascii_case(suffix) && body.ends_with(|ch: char| !ch.is_alphanumeric()))
+            .then_some(body)
+    })
+}
+
+fn matches_word(word: &str, choices: &[&str]) -> bool {
+    choices
+        .iter()
+        .any(|choice| word.eq_ignore_ascii_case(choice))
 }
 
 fn result_heading(label: &str) -> bool {
-    ["ft", "full time", "score", "final", "result"]
-        .iter()
-        .any(|word| label.trim().eq_ignore_ascii_case(word))
+    matches_word(label.trim(), COMPATIBILITY_GRAMMAR.result_headings)
 }
 
-fn archive_programme_number(prefix: &str, suffix: &str) -> bool {
+fn programme_number(prefix: &str, suffix: &str) -> bool {
     let heading = prefix.trim_matches(|ch: char| !ch.is_alphanumeric());
     let numbering = heading.split_whitespace().next_back().unwrap_or_default();
-    let archive = suffix.trim_matches(|ch: char| !ch.is_alphanumeric());
+    let suffix = suffix.trim_matches(|ch: char| !ch.is_alphanumeric());
     let grammar = &COMPATIBILITY_GRAMMAR;
-    grammar
-        .archive_words
-        .iter()
-        .any(|word| archive.eq_ignore_ascii_case(word))
-        && (grammar
-            .numbered_archive_programmes
-            .iter()
-            .any(|programme| heading.eq_ignore_ascii_case(programme))
-            || numbering.eq_ignore_ascii_case("episode")
-            || heading.eq_ignore_ascii_case("season")
-            || heading.eq_ignore_ascii_case("series"))
+    let numbered = matches_word(numbering, grammar.programme_number_words)
+        || matches_word(heading, grammar.programme_number_headings);
+    if suffix.is_empty() {
+        return numbered;
+    }
+    matches_word(suffix, grammar.archive_words)
+        && (numbered || matches_word(heading, grammar.numbered_archive_programmes))
 }
 
 fn clock_like(prefix: &str, left: &str, right: &str) -> bool {
@@ -129,9 +168,7 @@ fn explicit_score(prefix: &str) -> bool {
         .rsplit(|ch: char| !ch.is_ascii_alphabetic())
         .next()
         .unwrap_or_default();
-    ["score", "final", "result", "ft"]
-        .iter()
-        .any(|cue| word.eq_ignore_ascii_case(cue))
+    result_heading(word)
 }
 
 fn trailing_digits(text: &str) -> &str {
@@ -169,13 +206,52 @@ mod tests {
     }
 
     #[test]
+    fn masks_named_scores_and_explicit_outcomes() {
+        let exposed: Vec<_> = [
+            "Thornwick United 2 Calderby Rovers 1 (FT)",
+            "Thornwick United 2 Calderby Rovers 1 FT",
+            "Thornwick United 2 Calderby Rovers 1 full time",
+            "Thornwick United 2 Calderby Rovers 1 final",
+            "Thornwick United 2 Calderby Rovers 1 AET",
+            "Thornwick United 2 Calderby Rovers 1 pens",
+            "Thornwick United 2 Calderby Rovers 1",
+            "Thornwick United 02:01 Calderby Rovers (FT)",
+            "Thornwick United 04-03 Calderby Rovers AET",
+            "Thornwick United wins on penalties",
+            "Thornwick United won",
+            "Thornwick United beat Calderby Rovers",
+            "Thornwick United beats Calderby Rovers",
+            "Thornwick United defeats Calderby Rovers",
+            "Thornwick United and Calderby Rovers draw",
+            "Thornwick United drew with Calderby Rovers",
+            "Thornwick United on penalties",
+            "Thornwick United after extra time",
+            "FT: Thornwick United 2 Calderby Rovers 1",
+        ]
+        .into_iter()
+        .filter(|title| !looks_scored(title))
+        .collect();
+        assert!(exposed.is_empty(), "scores exposed in {exposed:?}");
+    }
+
+    #[test]
     fn keeps_archive_programme_numbers_and_clocks() {
         for title in [
             "Darts: 6-4 Classic",
             "Snooker 6–4 Classics",
             "Generated Curling Episode 6 — 4 Archive",
             "Season 2026-27 Archive",
+            "Episode 6 — 4",
+            "Season 6 Episode 4",
             "News at 10-30",
+            "kickoff at 18:30",
+            "Thornwick United v Calderby Rovers",
+            "Thornwick United – Calderby Rovers",
+            "Meridian Sport 2",
+            "Generated One United",
+            "Generated Two City",
+            "United",
+            "City",
             "Final: kickoff at 18:30",
             "Final: kickoff at 18-30",
         ] {
