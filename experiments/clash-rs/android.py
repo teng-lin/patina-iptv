@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import platform
 import subprocess
+import sys
 import tempfile
 import uuid
 import zipfile
@@ -81,7 +82,7 @@ def package(sdk, work, libraries):
 
 def size(sdk, abis, work):
     sizes = {}
-    for variant, flags in [("baseline", []), ("engine", ["--features", "engine"])]:
+    for flags in [[], ["--features", "engine"]]:
         libs = {}
         for abi in abis:
             release = build(sdk, abi, "--lib", *flags)
@@ -114,6 +115,7 @@ def run(sdk, serial):
     print(f"Running on {kind} {abi} API {api}", flush=True)
     probe = build(sdk, abi, "--features", "probe", "--bin", "probe") / "probe"
     directory = "/data/local/tmp/patina-clash-" + uuid.uuid4().hex
+    succeeded = False
     adb("shell", "mkdir", "-m", "700", directory)
     try:
         adb("push", probe, directory + "/probe", timeout=90)
@@ -121,8 +123,14 @@ def run(sdk, serial):
             "shell", f"cd {directory} && chmod 700 probe && "
             "TMPDIR=$PWD timeout -s KILL 180 ./probe", timeout=200, stream=True,
         )
+        succeeded = True
     finally:
-        adb("shell", "rm", "-rf", directory)
+        try:
+            adb("shell", "rm", "-rf", directory)
+        except (OSError, subprocess.SubprocessError) as error:
+            if succeeded:
+                raise
+            print(f"cleanup failed for {directory}: {error}", file=sys.stderr)
 
 
 def main():
