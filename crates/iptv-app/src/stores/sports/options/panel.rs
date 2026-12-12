@@ -3,7 +3,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use iptv_core::sports::leagues::{ReminderNotice, ReminderPolicy};
+use iptv_core::sports::leagues::{GameNoun, ReminderNotice, ReminderPolicy};
 use iptv_core::sports::profile::MatchupOrder;
 use iptv_presentation::menu::{Heading, Row, SportsItem};
 use iptv_presentation::sports::{Absence, AbsenceReason};
@@ -12,8 +12,9 @@ use nsh_core::notifications::NotificationPermission;
 use super::*;
 use crate::kit::i18n::{tr, trf};
 use crate::kit::sports_words::{
-    StartWording, label_with_lock, league_name, look_for_game, panel_state, score_safe_channel,
-    sport_title, watch_label,
+    StartWording, empty_fixture_window, finished_label, game_details, label_with_lock, league_name,
+    loading_fixtures, look_for_game, panel_state_for_league, score_safe_channel, sport_title,
+    watch_label,
 };
 use iptv_presentation::sports::{PanelLine, PanelOutcome, PanelRows, PanelTag, looks_scored};
 
@@ -203,9 +204,14 @@ impl SportsStore {
         }
         let initial = if channels.is_empty() || only_guesses {
             if channels.is_empty() {
-                rows.note(tr(
-                    "None of your channels lists this game. Your provider may not carry it.",
-                ));
+                rows.note(tr(match GameNoun::for_league(&event.league.0) {
+                    GameNoun::Game => {
+                        "None of your channels lists this game. Your provider may not carry it."
+                    }
+                    GameNoun::Match => {
+                        "None of your channels lists this match. Your provider may not carry it."
+                    }
+                }));
             }
             self.push_guide(&mut rows, &event);
             Some(SportsItem::Guide)
@@ -307,7 +313,7 @@ impl SportsStore {
                 .for_event(&event)
                 .map(|[first, second]| format!("{first}–{second}"))
         };
-        let state = panel_state(&event, now);
+        let state = panel_state_for_league(&event, now);
         let state = if guesses > 0 && !finished {
             format!(
                 "{state} · {}",
@@ -341,7 +347,10 @@ impl SportsStore {
         let event = self.event(key)?;
         let mut rows = Rows::default();
         rows.note(&trf(
-            "None of the channels showing {league} is showing this game. Your provider may not carry it.",
+            match GameNoun::for_league(&event.league.0) {
+                GameNoun::Game => "None of the channels showing {league} is showing this game. Your provider may not carry it.",
+                GameNoun::Match => "None of the channels showing {league} is showing this match. Your provider may not carry it.",
+            },
             &[("league", league_name(&event.league).into())],
         ));
         self.push_guide(&mut rows, &event);
@@ -642,7 +651,11 @@ impl SportsStore {
                     tr("Show the score")
                 }
                 .to_owned(),
-                subtitle: tr("Only this game").to_owned(),
+                subtitle: tr(match GameNoun::for_league(&event.league.0) {
+                    GameNoun::Game => "Only this game",
+                    GameNoun::Match => "Only this match",
+                })
+                .to_owned(),
                 ..PanelLine::default()
             },
             DetailsAction::AddPlaylist => PanelLine {
@@ -778,7 +791,7 @@ impl SportsStore {
             self.next_fixture_text(absence)
         } else {
             next.as_ref().map_or_else(
-                || tr("No games scheduled in this window").to_owned(),
+                || empty_fixture_window(GameNoun::for_league(&absence.league.0)).to_owned(),
                 |event| self.next_game_text(team, event),
             )
         };
@@ -957,7 +970,10 @@ impl SportsStore {
                     "Show {name}",
                     &[("name", self.team_name(team).as_str().into())],
                 ),
-                OptionAction::GameDetails(_) => tr("Game details").to_owned(),
+                OptionAction::GameDetails(key) => {
+                    let event = self.event(key);
+                    game_details(event.as_ref().map(|event| &event.league)).to_owned()
+                }
             };
             rows.titled(option_item(action), title);
         }
@@ -1016,14 +1032,17 @@ impl SportsStore {
             candidates,
             notice: event.as_ref().and_then(|event| self.channel_notice(event)),
             first,
-            finished: self.finished_row_text(key),
+            finished: event
+                .as_ref()
+                .and_then(|event| self.finished_row_text(event)),
         }
     }
 
     /// The covered empty-window label and the next game, when known.
     fn next_fixture_text(self, absence: &Absence) -> String {
+        let noun = GameNoun::for_league(&absence.league.0);
         if self.fixture_row_loading(absence) {
-            return tr("Loading sports fixtures…").to_owned();
+            return loading_fixtures(noun).to_owned();
         }
         if Schedule::for_league(&absence.league.0).next_fixture_for_idle_club {
             let next = self
@@ -1034,12 +1053,20 @@ impl SportsStore {
             }
             let has_cup = self.cup_airing(absence).is_some();
             let certified = self.certified_club_week(absence);
+            let no_league_fixture = tr(match noun {
+                GameNoun::Game => "No league game this week",
+                GameNoun::Match => "No league match this week",
+            });
             return match (next, has_cup, certified) {
-                (Some(next), _, true) => format!("{} · {next}", tr("No league game this week")),
+                (Some(next), _, true) => format!("{no_league_fixture} · {next}"),
                 (Some(next), _, false) => next,
-                (None, true, true) => tr("No league game this week").to_owned(),
+                (None, true, true) => no_league_fixture.to_owned(),
                 (None, true, false) => String::new(),
-                (None, false, _) => tr("No game in the next two weeks").to_owned(),
+                (None, false, _) => tr(match noun {
+                    GameNoun::Game => "No game in the next two weeks",
+                    GameNoun::Match => "No match in the next two weeks",
+                })
+                .to_owned(),
             };
         }
         let label = absence_label(absence);
@@ -1090,18 +1117,21 @@ impl SportsStore {
         })
     }
 
-    fn finished_row_text(self, key: &EventKey) -> Option<String> {
-        if !self.retained_final(key) {
+    fn finished_row_text(self, event: &Event) -> Option<String> {
+        if !self.retained_final(&event.key) {
             return None;
         }
-        let replay = self.replay_until(key).map_or_else(
+        let replay = self.replay_until(&event.key).map_or_else(
             || tr("No replay kept").to_owned(),
             |end| {
                 let when = club_datetime(end);
                 trf("Replay until {when}", &[("when", when.as_str().into())])
             },
         );
-        Some(format!("{} · {replay}", tr("Final")))
+        Some(format!(
+            "{} · {replay}",
+            finished_label(Some(&event.league))
+        ))
     }
 
     pub(crate) fn play_cup(self, absence: &Absence) {
@@ -1207,11 +1237,17 @@ impl SportsStore {
             ("when", when.as_str().into()),
             ("team", opponent.as_str().into()),
         ];
-        match venue {
-            VenueRole::Home => trf("Next game {when} · at home to {team}", args),
-            VenueRole::Away => trf("Next game {when} · away at {team}", args),
-            _ => trf("Next game {when} vs {team}", args),
-        }
+        trf(
+            match (GameNoun::for_league(&event.league.0), venue) {
+                (GameNoun::Game, VenueRole::Home) => "Next game {when} · at home to {team}",
+                (GameNoun::Game, VenueRole::Away) => "Next game {when} · away at {team}",
+                (GameNoun::Game, _) => "Next game {when} vs {team}",
+                (GameNoun::Match, VenueRole::Home) => "Next match {when} · at home to {team}",
+                (GameNoun::Match, VenueRole::Away) => "Next match {when} · away at {team}",
+                (GameNoun::Match, _) => "Next match {when} vs {team}",
+            },
+            args,
+        )
     }
 
     /// "Next game Sun 20 Dec, 1:00 PM vs Harbor City", with the channel
@@ -1233,9 +1269,13 @@ impl SportsStore {
             .into_iter()
             .find(|choice| choice.option.status == WatchStatus::Confirmed)
             .map(|choice| self.channel_label(&choice.option));
+        let noun = GameNoun::for_league(&event.league.0);
         match channel {
             Some(channel) => trf(
-                "Next game {when} vs {team} on {channel}",
+                match noun {
+                    GameNoun::Game => "Next game {when} vs {team} on {channel}",
+                    GameNoun::Match => "Next match {when} vs {team} on {channel}",
+                },
                 &[
                     ("when", when.as_str().into()),
                     ("team", opponent.as_str().into()),
@@ -1243,7 +1283,10 @@ impl SportsStore {
                 ],
             ),
             None => trf(
-                "Next game {when} vs {team}",
+                match noun {
+                    GameNoun::Game => "Next game {when} vs {team}",
+                    GameNoun::Match => "Next match {when} vs {team}",
+                },
                 &[
                     ("when", when.as_str().into()),
                     ("team", opponent.as_str().into()),
@@ -1299,7 +1342,7 @@ fn absence_label(absence: &Absence) -> &'static str {
     match absence.reason {
         AbsenceReason::CertifiedBye => tr("Bye week"),
         AbsenceReason::NoGame if absence.league.0 == "nba" => tr("No game tonight"),
-        AbsenceReason::NoGame => tr("No games scheduled in this window"),
+        AbsenceReason::NoGame => empty_fixture_window(GameNoun::for_league(&absence.league.0)),
     }
 }
 

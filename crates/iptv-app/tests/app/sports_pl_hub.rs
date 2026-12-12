@@ -166,10 +166,10 @@ fn loading_club_keeps_visible_focus_when_fixtures_arrive() {
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     // The guide has no league fixtures it could project on its own.
-    wait_selected(app, "role:button[Loading sports fixtures…]");
+    wait_selected(app, "role:button[Loading matches…]");
     assert!(!app.shows("Sports guide coverage is unavailable"));
     release_premier_league_fixtures(true);
-    wait_selected(app, "role:button[/Next game.*Calderby Rovers/]");
+    wait_selected(app, "role:button[/Next match.*Calderby Rovers/]");
 }
 
 #[test]
@@ -192,7 +192,7 @@ fn opening_league_requests_its_fixtures_and_failure_focuses_retry() {
     );
     release_premier_league_fixtures(false);
     wait_selected(app, "id:sports-screen >> role:button[Try again]");
-    step(app.wait_for("text:Sports fixtures are unavailable"));
+    step(app.wait_for("text:Matches couldn't be loaded. Your channels still work."));
     let prior = premier_league_fixture_requests();
     release_premier_league_fixtures(true);
     step(app.run_for(Duration::from_secs(2)));
@@ -259,7 +259,7 @@ fn matchday_order_and_hints_follow_the_focused_cell() {
 
     focus_down_to(app, "Abbotsleigh – Kestrel Park Rangers");
     wait_hub_hint(app, "OK: see the replay");
-    wait_text(app, "sports-event-time", "Final · 5:00 AM");
+    wait_text(app, "sports-event-time", "Full time · 5:00 AM");
 }
 
 fn focus_down_to(app: &mut Headless, title: &str) {

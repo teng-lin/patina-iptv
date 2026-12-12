@@ -1,5 +1,6 @@
 //! All rows use the same timeline coordinates and common guide chrome.
 
+use iptv_core::sports::leagues::GameNoun;
 use iptv_core::sports::{Event, EventKey, EventStatus, Interval, Team};
 use iptv_presentation::sports::{
     Absence, AbsenceReason, Coverage, RowKey, Timeline, fit_timeline_matchup, team_code,
@@ -16,6 +17,7 @@ use crate::kit::guide_appearance::{self as look, Look};
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::ROW;
 use crate::kit::scale::{Scale, tv_hint_size};
+use crate::kit::sports_words;
 use crate::stores::sports::{Pane, SportsControl, SportsStore};
 use crate::theme::{BRIGHT_TEXT, with_alpha};
 
@@ -1071,7 +1073,10 @@ pub(super) fn next_schedule_line(
             .and_then(|(league, event)| {
                 let date = crate::kit::clock::date_only(event.interval?.start());
                 let label = crate::kit::i18n::trf(
-                    "Next {league} games {date}.",
+                    match GameNoun::for_league(&league.0) {
+                        GameNoun::Game => "Next {league} games {date}.",
+                        GameNoun::Match => "Next {league} matches {date}.",
+                    },
                     &[
                         (
                             "league",
@@ -1352,10 +1357,13 @@ fn game(
         })
         .on_press(press)
         .on_long_press(options.clone())
-        .accessibility_actions(|| {
+        .accessibility_actions(move || {
             vec![nsh_core::AccessibilityActionDef {
                 name: "longpress".into(),
-                label: Some(tr("Game details").into()),
+                label: Some(
+                    game.with(|event| sports_words::game_details(Some(&event.league)))
+                        .into(),
+                ),
             }]
         })
         .on_accessibility_action({

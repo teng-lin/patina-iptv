@@ -9,6 +9,7 @@
 //! games come first, under a line that counts the live games no channel
 //! of the viewer's lists.
 
+use iptv_core::sports::leagues::GameNoun;
 use iptv_presentation::play_bar::strip::{Item, Row, clear_enabled};
 use nsh_core::EllipsizeMode;
 use nsh_core::prelude::*;
@@ -383,9 +384,23 @@ fn heading_summary(games: Option<&LiveGames>, available: f32, channel_focused: b
     if measure_text(&roboto_font(size), &full).0.ceil() + channel_room <= available {
         return full;
     }
+    short_unavailable_count(
+        games.map(|games| games.elsewhere_noun).unwrap_or_default(),
+        elsewhere,
+    )
+}
+
+fn short_unavailable_count(noun: GameNoun, count: usize) -> String {
     trf(
-        "{count, plural, one {# more not on your channels} other {# more not on your channels}}",
-        &[("count", elsewhere.into())],
+        match noun {
+            GameNoun::Game => {
+                "{count, plural, one {# more not on your channels} other {# more not on your channels}}"
+            }
+            GameNoun::Match => {
+                "{count, plural, one {# more match not on your channels} other {# more matches not on your channels}}"
+            }
+        },
+        &[("count", count.into())],
     )
 }
 
@@ -535,4 +550,50 @@ fn clear(
                     tint(WHITE, if enabled() { 0xFF } else { TEXT_DISABLED_ALPHA })
                 }),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kit::i18n::in_language;
+
+    #[test]
+    fn strip_counts_use_the_shared_noun_in_both_widths_and_locales() {
+        for (language, noun, full, short) in [
+            (
+                "en",
+                GameNoun::Game,
+                "Live games, then recently watched · 2 more live games aren't on your channels",
+                "2 more not on your channels",
+            ),
+            (
+                "en",
+                GameNoun::Match,
+                "Live games, then recently watched · 2 more live matches aren't on your channels",
+                "2 more matches not on your channels",
+            ),
+            (
+                "fr",
+                GameNoun::Game,
+                "Matchs en direct, puis Regardés récemment · 2 autres matchs en direct ne sont pas disponibles sur vos chaînes",
+                "2 autres matchs absents de vos chaînes",
+            ),
+            (
+                "fr",
+                GameNoun::Match,
+                "Matchs en direct, puis Regardés récemment · 2 autres matchs en direct ne sont pas disponibles sur vos chaînes",
+                "2 autres matchs absents de vos chaînes",
+            ),
+        ] {
+            in_language(language, || {
+                let games = LiveGames {
+                    elsewhere: 2,
+                    elsewhere_noun: noun,
+                    ..LiveGames::default()
+                };
+                assert_eq!(summary(Some(&games)), full);
+                assert_eq!(short_unavailable_count(noun, games.elsewhere), short);
+            });
+        }
+    }
 }

@@ -44,14 +44,26 @@ fn launch_matchday(
     scenario: PremierLeagueScenario,
     follow: &str,
 ) -> (Fixture, i64, Server) {
+    launch_with_guide(home, scenario, follow, |guide| guide)
+}
+
+fn launch_with_guide(
+    home: Home,
+    scenario: PremierLeagueScenario,
+    follow: &str,
+    prepare_guide: impl FnOnce(String) -> String,
+) -> (Fixture, i64, Server) {
     let day = 86_400;
-    let now = crate::support::now().div_euclid(day) * day + 15 * 3600 + 50 * 60;
+    // The guide import uses real time. Keep it earlier than the Sports query.
+    let earliest = crate::support::now() + 300;
+    let slot = earliest.div_euclid(day) * day + 15 * 3600 + 50 * 60;
+    let now = slot + if slot < earliest { day } else { 0 };
     let server = streams();
     let (playlist, guide) = generated_premier_league_lineup(scenario, now, |channel| {
         server.url(&format!("/a.m3u8?channel={channel}"))
     });
     let guide_path = home.path().join("pl.xml");
-    std::fs::write(&guide_path, guide).unwrap();
+    std::fs::write(&guide_path, prepare_guide(guide)).unwrap();
     let mut settings = Settings::new();
     for (key, value) in [
         (keys::SPORTS_ENABLED.as_str(), Value::Bool(true)),
@@ -105,7 +117,13 @@ fn focused_premier_league_strip_card_shows_home_first_with_an_en_dash() {
     let Some(home) = isolated(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _, _server) = launch_matchday(home, scenario, "THU");
+    let (mut fixture, _, _server) = launch_with_guide(home, scenario, "THU", |guide| {
+        // A league-only candidate could otherwise be offered for the unlisted match.
+        guide.replace(
+            "<title>Live Premier League Football</title><category>Premier League</category>",
+            "<title>Generated Afternoon Bulletin</title><category>News</category>",
+        )
+    });
     let app = &mut fixture.app;
     step(app.wait_for_within("text:Generated Evening News", WAIT));
 
@@ -141,6 +159,15 @@ fn focused_premier_league_strip_card_shows_home_first_with_an_en_dash() {
     step(app.press("id:play-bar-live-games"));
     let tile = "id:recent-strip >> label:/^Thornwick United versus Calderby Rovers,.*Playing$/";
     step(app.wait_for(tile));
+    let full = "Live games, then recently watched · 1 more live match isn't on your channels";
+    wait_text(app, "recent-strip-games-summary", full);
+    step(app.set_viewport(Size::new(px(500.0), px(900.0))));
+    wait_text(
+        app,
+        "recent-strip-games-summary",
+        "1 more match not on your channels",
+    );
+    step(app.set_viewport(Size::new(px(1920.0), px(1080.0))));
     step(app.press_key("left"));
     wait_text(
         app,
@@ -325,7 +352,9 @@ fn premier_league_candidates_explain_the_guess_and_exhaust_into_the_guide() {
     wait_open(app, before);
     step(app.wait_for("id:game-check >> text:/guide says only.*Live Premier League Football/"));
     step(app.press("id:game-check-no"));
-    step(app.wait_for("id:menu-panel >> text:/Your provider may not carry it/"));
+    step(app.wait_for(
+        "id:menu-panel >> text:None of the channels showing Premier League is showing this match. Your provider may not carry it.",
+    ));
     step(app.wait_for("id:menu-panel >> role:menuitem[Live games]"));
     step(app.press_key("enter"));
     step(app.wait_for("id:guide-game-title"));

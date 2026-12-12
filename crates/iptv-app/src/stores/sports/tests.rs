@@ -2,6 +2,7 @@ use super::{
     ChannelNotice, Choice, ChoiceOrder, DetailsAction, FixtureCoverage, FollowState, GroupKey,
     GuideCoverage, Hooks, HubHint, HubLoad, OpenEventFrom, Pane, Panel, PlaybackIntent,
     ReminderEdit, Scores, Snapshot, SportsControl, SportsFollow, SportsFollows, SportsStore,
+    schedule_team_key,
 };
 use crate::stores::ports::BoxFuture;
 use iptv_core::{
@@ -1251,6 +1252,73 @@ fn a_finished_games_panel_offers_only_replays_and_focuses_the_first_one() {
 }
 
 #[test]
+fn retained_finals_and_panel_rows_use_localized_league_words() {
+    use crate::kit::i18n::in_language;
+
+    for (language, league, status, row, only) in [
+        (
+            "en",
+            "nfl",
+            "Final",
+            "Final · No replay kept",
+            "Only this game",
+        ),
+        (
+            "en",
+            "premier-league",
+            "Full time",
+            "Full time · No replay kept",
+            "Only this match",
+        ),
+        (
+            "fr",
+            "nfl",
+            "Terminé",
+            "Terminé · Aucun replay disponible",
+            "Ce match uniquement",
+        ),
+        (
+            "fr",
+            "premier-league",
+            "Fin du match",
+            "Fin du match · Aucun replay disponible",
+            "Ce match uniquement",
+        ),
+    ] {
+        in_language(language, || {
+            with_store(Hooks::default(), |store| {
+                let mut done = event("generated-final", -3_800, EventStatus::Final);
+                done.league = LeagueKey(league.into());
+                done.scores = Some([1, 1]);
+                let team = schedule_team_key(&done.league, &done.participants[0]);
+                store.publish(Some(Snapshot {
+                    events: vec![done.clone()],
+                    follows: SportsFollows {
+                        teams: [team].into(),
+                        ..SportsFollows::default()
+                    },
+                    ..Snapshot::default()
+                }));
+
+                assert_eq!(
+                    store
+                        .channel_facts(&done.key, ChoiceOrder::SNAPSHOT)
+                        .finished
+                        .as_deref(),
+                    Some(row),
+                    "{language}/{league}"
+                );
+                let panel = store
+                    .panel_rows(&game(&done))
+                    .expect("finished fixture panel");
+                assert_eq!(panel.state.as_deref(), Some(status));
+                assert!(panel.rows.iter().any(|(_, line)| line.subtitle == only));
+            });
+        });
+    }
+}
+
+#[test]
 fn a_game_on_none_of_the_channels_says_so() {
     with_store(Hooks::default(), |store| {
         let next = event("next", 4_000, EventStatus::Scheduled);
@@ -2098,6 +2166,7 @@ fn check_followed_final_cutoff(next_start: i64, cutoff: i64) {
                 key: TeamKey(format!("{league}:generated-cedar")),
                 name: "Cedar".into(),
                 initials: "CE".into(),
+                short_name: None,
             };
             let row = super::RowKey::Team(team.key.clone());
             let mut finished = event("generated-final", -3_800, EventStatus::Final);

@@ -185,20 +185,11 @@ impl SpokenMatchup {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn event_time(event: &Event, scores: Scores) -> String {
-    event_time_with_finish(event, scores, FinishedLabel::default())
-}
-
 pub(crate) fn event_time_for_league(event: &Event, scores: Scores) -> String {
-    event_time_with_finish(event, scores, FinishedLabel::for_league(&event.league.0))
-}
-
-fn event_time_with_finish(event: &Event, scores: Scores, finish: FinishedLabel) -> String {
     let status = match event.status {
         EventStatus::Scheduled => tr("Upcoming"),
         EventStatus::Live => tr("Live"),
-        EventStatus::Final => finished_word(finish),
+        EventStatus::Final => finished_label(Some(&event.league)),
         EventStatus::Postponed => tr("Postponed"),
         EventStatus::Canceled => tr("Canceled"),
         EventStatus::Unknown => tr("Time to be announced"),
@@ -293,15 +284,7 @@ pub(crate) fn group_label(group: &iptv_presentation::sports::GroupKey) -> String
 }
 
 /// A short, local state line for the fixed game heading.
-pub(crate) fn panel_state(event: &Event, now: i64) -> String {
-    panel_state_with_finish(event, now, FinishedLabel::default())
-}
-
 pub(crate) fn panel_state_for_league(event: &Event, now: i64) -> String {
-    panel_state_with_finish(event, now, FinishedLabel::for_league(&event.league.0))
-}
-
-fn panel_state_with_finish(event: &Event, now: i64, finish: FinishedLabel) -> String {
     use crate::kit::clock::{date_only, time_only};
     let start = event.interval.map(|interval| interval.start());
     match (event.status, start) {
@@ -310,7 +293,7 @@ fn panel_state_with_finish(event: &Event, now: i64, finish: FinishedLabel) -> St
             &[("time", time_only(start).as_str().into())],
         ),
         (EventStatus::Live, None) => tr("Live").to_owned(),
-        (EventStatus::Final, _) => finished_word(finish).to_owned(),
+        (EventStatus::Final, _) => finished_label(Some(&event.league)).to_owned(),
         (EventStatus::Postponed, _) => tr("Postponed").to_owned(),
         (EventStatus::Canceled, _) => tr("Canceled").to_owned(),
         (_, Some(start)) if date_only(start) == date_only(now) => trf(
@@ -438,6 +421,20 @@ mod tests {
                 "Me rappeler 10 minutes avant le début",
                 "Regarder depuis le coup d’envoi",
                 "Coup d’envoi – Bayview – Red Valley a commencé sur Local B",
+            ),
+            (
+                "en",
+                "premier-league",
+                "Remind me 10 minutes before kickoff",
+                "Watch from kickoff",
+                "Bayview – Red Valley has started on Local B",
+            ),
+            (
+                "fr",
+                "premier-league",
+                "Me rappeler 10 minutes avant le début",
+                "Regarder depuis le coup d’envoi",
+                "Bayview – Red Valley a commencé sur Local B",
             ),
             (
                 "en",
@@ -591,6 +588,32 @@ fn finished_word(label: FinishedLabel) -> &'static str {
     })
 }
 
+/// Fixture noun for league-scoped copy, or the default for a mixed surface.
+pub(crate) fn fixture_noun(league: Option<&LeagueKey>) -> GameNoun {
+    league.map_or_else(GameNoun::default, |league| GameNoun::for_league(&league.0))
+}
+
+pub(crate) fn game_details(league: Option<&LeagueKey>) -> &'static str {
+    tr(match fixture_noun(league) {
+        GameNoun::Game => "Game details",
+        GameNoun::Match => "Match details",
+    })
+}
+
+pub(crate) fn loading_fixtures(noun: GameNoun) -> &'static str {
+    tr(match noun {
+        GameNoun::Game => "Loading sports fixtures…",
+        GameNoun::Match => "Loading matches…",
+    })
+}
+
+pub(crate) fn empty_fixture_window(noun: GameNoun) -> &'static str {
+    tr(match noun {
+        GameNoun::Game => "No games scheduled in this window",
+        GameNoun::Match => "No matches scheduled in this window",
+    })
+}
+
 /// Localized standalone singular noun. Sentences use whole catalog messages.
 #[cfg_attr(
     not(test),
@@ -668,23 +691,16 @@ mod league_wording_tests {
             status: EventStatus::Final,
             scores: Some([3, 1]),
         };
-        for (locale, league, label, generic, when) in [
-            (
-                "en",
-                "premier-league",
-                "Full time",
-                "Final",
-                "Time to be announced",
-            ),
-            ("en", "nba", "Final", "Final", "Time to be announced"),
+        for (locale, league, label, when) in [
+            ("en", "premier-league", "Full time", "Time to be announced"),
+            ("en", "nba", "Final", "Time to be announced"),
             (
                 "fr",
                 "premier-league",
                 "Fin du match",
-                "Terminé",
                 "Horaire à confirmer",
             ),
-            ("fr", "nba", "Terminé", "Terminé", "Horaire à confirmer"),
+            ("fr", "nba", "Terminé", "Horaire à confirmer"),
         ] {
             event.league = LeagueKey(league.into());
             in_language(locale, || {
@@ -698,12 +714,6 @@ mod league_wording_tests {
                     label,
                     "{locale}/{league}"
                 );
-                assert_eq!(
-                    event_time(&event, Scores::Hidden),
-                    format!("{generic} · {when}"),
-                    "{locale}/{league}"
-                );
-                assert_eq!(panel_state(&event, 0), generic, "{locale}/{league}");
             });
         }
     }

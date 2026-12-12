@@ -145,11 +145,11 @@ fn sports_text(app: &Headless) -> Vec<String> {
                 "Pennyford",
                 "played",
                 "Abbotsleigh",
-                "Next game",
-                "No game",
+                "Next match",
+                "No match",
                 "Play from",
                 "Notify",
-                "Final",
+                "Full time",
             ]
             .iter()
             .any(|word| text.contains(word))
@@ -170,9 +170,11 @@ fn moved_home_fixture_keeps_the_club_first() {
     open_rail_item(app, "Sports hub");
     selected(
         app,
-        "id:sports-team-row >> nth=0 >> role:button[/Next game.*at home to West Halden United/]",
+        "id:sports-team-row >> nth=0 >> role:button[/Next match.*at home to West Halden United/]",
     );
-    step(app.wait_for("text:/No league game this week.*Next game.*at home to West Halden United/"));
+    step(
+        app.wait_for("text:/No league match this week.*Next match.*at home to West Halden United/"),
+    );
     step(app.wait_for("text:OK: see the reminder"));
 }
 
@@ -186,8 +188,8 @@ fn a_partial_window_allows_a_reminder_and_reopens_on_safe_status() {
     let (mut fixture, _server, _) = launch(home, scenario, "THU", false);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
-    selected(app, "role:button[/^Next game.*Calderby Rovers/]");
-    assert!(!app.shows("No league game this week"));
+    selected(app, "role:button[/^Next match.*Calderby Rovers/]");
+    assert!(!app.shows("No league match this week"));
     step(app.press_key("enter"));
     step(app.wait_for(REMIND));
     step(app.wait_for("id:menu-panel >> text:Shows while Patina is open"));
@@ -221,8 +223,8 @@ fn a_certified_empty_week_jumps_to_the_next_fixture_day() {
     let (mut fixture, _server, _) = launch(home, scenario, "THU", false);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
-    selected(app, "role:button[/No league game this week.*Next game/]");
-    step(app.wait_for(NEXT));
+    selected(app, "role:button[/No league match this week.*Next match/]");
+    step(app.wait_for("id:sports-next-schedule >> text:/^Next Premier League matches /"));
     step(app.press_key("up"));
     selected(app, NEXT);
     step(app.press_key("enter"));
@@ -240,7 +242,7 @@ fn without_a_fixture_the_club_panel_explains_the_horizon() {
     let (mut fixture, _server, _) = launch(home, scenario, "THU", false);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
-    selected(app, "role:button[No game in the next two weeks]");
+    selected(app, "role:button[No match in the next two weeks]");
     step(app.press(CLUB));
     step(app.wait_for("id:menu-panel >> text:Patina looks two weeks ahead."));
     assert!(!app.screen().matches(REMIND).unwrap());
@@ -258,8 +260,8 @@ fn the_cup_line_plays_through_live_tv() {
     open_rail_item(app, "Sports hub");
     let result = app.wait_for("role:button[/From the guide: County Shield.*West Halden United v Pennyford Town.*Meridian Sport 2.*Not verified/]");
     assert!(result.is_ok(), "cup row: {:?}", sports_text(app));
-    step(app.wait_for("text:/Next game.*away at Fenwick & Holme Albion/"));
-    assert!(!app.shows("No game in the next two weeks"));
+    step(app.wait_for("text:/Next match.*away at Fenwick & Holme Albion/"));
+    assert!(!app.shows("No match in the next two weeks"));
     let opens = iptv_app::player_opens(0);
     step(app.press_key("right"));
     selected(app, CUP);
@@ -279,7 +281,7 @@ fn a_locked_cup_channel_stays_out_of_sports() {
     open_rail_item(app, "Sports hub");
     selected(
         app,
-        "role:button[/Next game.*away at Fenwick & Holme Albion/]",
+        "role:button[/Next match.*away at Fenwick & Holme Albion/]",
     );
     // The unlocked feed proves the cup listings have been published.
     step(app.wait_for("role:button[/From the guide: County Shield.*Pennyford Town.*Meridian Sport 3.*Not verified/]"));
@@ -300,7 +302,7 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     let (mut fixture, _server, _) = launch(home, scenario, "ABB", false);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
-    let final_row = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Final.*Replay until/]";
+    let final_row = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time.*Replay until/]";
     selected(app, final_row);
     assert!(!app.shows("1–1"));
     step(app.press_key("enter"));
@@ -316,7 +318,7 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     step(app.wait_for_gone(replay, WAIT));
     // The replay expires a day after kickoff. The row lasts a day after the end.
     step(app.fast_forward(Duration::from_secs((DAY - 3 * 3_600) as u64)));
-    let expired = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*No replay kept/]";
+    let expired = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time.*No replay kept/]";
     selected(app, expired);
     assert!(!app.shows("1–1"));
     step(app.back());
@@ -358,7 +360,7 @@ fn check_postponed_reminder(home: Home, postpone: impl FnOnce()) {
     open_rail_item(app, "Sports hub");
     selected(
         app,
-        "role:button[/Next game.*at home to West Halden United/]",
+        "role:button[/Next match.*at home to West Halden United/]",
     );
     step(app.press_key("enter"));
     step(app.wait_for(REMIND));
@@ -400,7 +402,7 @@ fn relaunch_rebuilds_the_foreground_reminder_without_tuning() {
     open_rail_item(&mut app, "Sports hub");
     selected(
         &mut app,
-        "role:button[/Next game.*at home to West Halden United/]",
+        "role:button[/Next match.*at home to West Halden United/]",
     );
     step(app.press_key("enter"));
     step(app.wait_for(REMIND));

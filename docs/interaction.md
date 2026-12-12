@@ -815,6 +815,14 @@ label. The Premier League uses **Full time**. Its verification copy and guide
 return hint call the fixture a **match**. Other leagues use **Final** and
 **game**. The strip is called **Live games**.
 
+### Sports wording
+
+League-scoped Sports text follows the fixture’s league. The Premier League
+uses **match**, **matches** and **Full time**. The NFL, NBA and college
+leagues use **game**, **games** and **Final**. **Live games** is the shared
+strip name. Its count uses **match** or **matches** when every unavailable
+fixture counted uses that noun. Mixed counts use the shared wording.
+
 ### Recently watched strip
 
 On a TV, Hold OK over full-screen live video opens a strip where the play bar

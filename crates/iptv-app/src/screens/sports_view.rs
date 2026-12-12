@@ -3,6 +3,7 @@
 mod agenda;
 mod timeline;
 
+use iptv_core::sports::leagues::GameNoun;
 use iptv_core::sports::{Event, EventStatus, LeagueKey, WatchStatus, leagues};
 use iptv_presentation::browse::RailItem;
 use iptv_presentation::sports::{GroupKey, Scores};
@@ -16,7 +17,8 @@ use crate::kit::layout::{COLUMN_GAP, GuideHeader, PREVIEW_MARGIN};
 use crate::kit::list_rows::{self, Mark};
 use crate::kit::scale::Scale;
 use crate::kit::sports_words::{
-    StartWording, event_time_for_league, kickoff_time, league_name, watch_label,
+    StartWording, empty_fixture_window, event_time_for_league, fixture_noun, kickoff_time,
+    league_name, loading_fixtures, watch_label,
 };
 use crate::kit::ui_kit::{self, TOUCH, round_back};
 use crate::stores::sports::{
@@ -621,14 +623,19 @@ fn empty(store: SportsStore, size: Scale) -> View {
             if load.empty_favorites {
                 return tr("No favorites yet").to_owned();
             }
+            let group = store.focus().group;
+            let noun = fixture_noun(match &group {
+                GroupKey::League(league) => Some(league),
+                _ => None,
+            });
             let snapshot = store.snapshot();
             let text = if load.fixtures_failed {
-                tr("Sports fixtures are unavailable")
+                fixtures_failed(noun)
             } else if store.exploring()
                 && store.fixtures().enabled
                 && snapshot.fixture_status == FixtureCoverage::Complete
             {
-                tr("No games scheduled in this window")
+                empty_fixture_window(noun)
             } else if store.exploring()
                 && store.fixtures().enabled
                 && matches!(
@@ -639,9 +646,9 @@ fn empty(store: SportsStore, size: Scale) -> View {
                 tr("Fixture coverage is incomplete or out of date")
             } else if store.exploring() && store.fixtures().enabled {
                 if load.reading_guide {
-                    tr("Loading sports fixtures…")
+                    loading_fixtures(noun)
                 } else {
-                    tr("Sports fixtures are unavailable")
+                    fixtures_failed(noun)
                 }
             } else if load.reading_guide {
                 tr("Reading sports airings…")
@@ -649,18 +656,25 @@ fn empty(store: SportsStore, size: Scale) -> View {
                 tr("Sports guide coverage is unavailable")
             } else if snapshot.guide == GuideCoverage::Stale {
                 tr("Sports guide data may be out of date")
-            } else if store.focus().group == GroupKey::Following {
+            } else if group == GroupKey::Following {
                 tr("Add teams or leagues to Favorites from their options")
-            } else if matches!(store.focus().group, GroupKey::League(league)
+            } else if matches!(group, GroupKey::League(league)
                 if leagues::Schedule::for_league(&league.0).followed_matchday)
                 && snapshot.fixture_status == FixtureCoverage::Complete
             {
-                tr("No games scheduled in this window")
+                empty_fixture_window(noun)
             } else {
                 tr("No sports airings listed on your channels")
             };
             text.to_owned()
         }))
+}
+
+fn fixtures_failed(noun: GameNoun) -> &'static str {
+    tr(match noun {
+        GameNoun::Game => "Sports fixtures are unavailable",
+        GameNoun::Match => "Matches couldn't be loaded. Your channels still work.",
+    })
 }
 
 fn dialog(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
@@ -881,7 +895,12 @@ fn control_label(control: &SportsControl, store: SportsStore) -> String {
                 tr("Update guide")
             }
         }
-        SportsControl::Next(_) => tr("Next game"),
+        SportsControl::Next(key) => tr(
+            match fixture_noun(store.event(key).as_ref().map(|event| &event.league)) {
+                GameNoun::Game => "Next game",
+                GameNoun::Match => "Next match",
+            },
+        ),
     }
     .to_owned()
 }
@@ -892,6 +911,85 @@ mod tests {
     use crate::stores::sports::{Hooks, Snapshot};
     use iptv_core::sports::{Interval, LeagueKey, Team, TeamKey};
     use nsh_core::element::{Runtime, create_root};
+
+    #[test]
+    fn hub_header_and_event_time_use_localized_finished_status() {
+        use crate::kit::i18n::in_language;
+        use iptv_core::sports::EventKey;
+
+        let mut event = Event {
+            key: EventKey("generated-final".into()),
+            league: LeagueKey("nba".into()),
+            participants: Vec::new(),
+            interval: None,
+            status: EventStatus::Final,
+            scores: Some([3, 1]),
+        };
+        for (language, league, finish, unknown) in [
+            ("en", "nba", "Final", "Time to be announced"),
+            ("en", "premier-league", "Full time", "Time to be announced"),
+            ("fr", "nba", "Terminé", "Horaire à confirmer"),
+            (
+                "fr",
+                "premier-league",
+                "Fin du match",
+                "Horaire à confirmer",
+            ),
+        ] {
+            event.league = LeagueKey(league.into());
+            in_language(language, || {
+                assert_eq!(header_time(&event, Scores::Hidden, 0), finish);
+                // Agenda and timeline use the same status and score masking.
+                assert_eq!(
+                    hub_event_time(&event, Scores::Hidden),
+                    format!("{finish} · {unknown}")
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn fixture_loading_and_empty_copy_uses_the_league_noun() {
+        use crate::kit::i18n::in_language;
+
+        for (language, league, loading, failed, empty) in [
+            (
+                "en",
+                "nfl",
+                "Loading sports fixtures…",
+                "Sports fixtures are unavailable",
+                "No games scheduled in this window",
+            ),
+            (
+                "en",
+                "premier-league",
+                "Loading matches…",
+                "Matches couldn't be loaded. Your channels still work.",
+                "No matches scheduled in this window",
+            ),
+            (
+                "fr",
+                "nfl",
+                "Chargement du calendrier sportif…",
+                "Le calendrier sportif est indisponible",
+                "Aucun match prévu sur cette période",
+            ),
+            (
+                "fr",
+                "premier-league",
+                "Chargement des matchs…",
+                "Impossible de charger les matchs. Vos chaînes restent disponibles.",
+                "Aucun match prévu sur cette période",
+            ),
+        ] {
+            let noun = fixture_noun(Some(&LeagueKey(league.into())));
+            in_language(language, || {
+                assert_eq!(loading_fixtures(noun), loading);
+                assert_eq!(fixtures_failed(noun), failed);
+                assert_eq!(empty_fixture_window(noun), empty);
+            });
+        }
+    }
 
     #[test]
     fn wide_timeline_stays_visible_when_the_only_row_is_a_bye() {
