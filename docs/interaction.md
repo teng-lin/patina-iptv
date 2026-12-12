@@ -455,11 +455,12 @@ use the guide's context menu.
   appears. A saved club whose fixture request fails keeps its row and offers
   **Try again**.
 - **Club reminders:** the club panel explains that delivery happens while
-  Patina is open. A fresh next fixture can be saved with partial coverage.
-  Saving closes the panel. On reopening, OK on the saved status leaves the
-  reminder set and Down reaches Cancel. The lead follows the fixture when
-  its time changes. A fresh observation that removes the time cancels the
-  reminder and updates the club row. The running app rebuilds the reminder
+  Patina is open. A fresh fixture with partial coverage can support a
+  reminder when one of its teams is saved. Other fixtures need certified
+  coverage or a verified guide listing. Saving closes the panel. On reopening,
+  OK on the saved status leaves the reminder set and Down reaches Cancel.
+  The lead follows the fixture when its time changes. A fresh observation
+  that removes the time cancels the reminder and updates the club row. The running app rebuilds the reminder
   from saved preferences and shows its message at the bottom without
   interrupting playback or moving focus.
 - A saved team’s latest final takes entry focus and keeps its row until that
