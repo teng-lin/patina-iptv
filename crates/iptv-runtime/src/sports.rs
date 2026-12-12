@@ -150,6 +150,7 @@ pub struct SportsSnapshot {
     guide_read_error: Option<InspectionError>,
     fixture_events: BTreeSet<EventKey>,
     fresh_fixture_events: BTreeSet<EventKey>,
+    fixture_completions: BTreeMap<EventKey, i64>,
     suppressed_fixtures: Vec<Event>,
     reminder_fixtures: BTreeMap<EventKey, (Interval, iptv_core::sports::EventStatus)>,
     complete_fixture_windows: BTreeMap<LeagueKey, Interval>,
@@ -201,6 +202,11 @@ pub struct SportsGuideOption {
 }
 
 impl SportsSnapshot {
+    /// Returns the best known completion time of a displayed fixture.
+    pub fn fixture_completion(&self, event: &EventKey) -> Option<i64> {
+        self.fixture_completions.get(event).copied()
+    }
+
     /// First-run cup listings from the guide for a followed club.
     pub fn guide_cup_airings(&self, team: &TeamKey) -> &[GuideCupAiring] {
         self.guide_cups.get(team).map_or(&[], Vec::as_slice)

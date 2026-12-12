@@ -27,11 +27,16 @@ thread_local! {
 
 /// Unix seconds now.
 pub fn wall_unix() -> i64 {
+    wall_time().as_secs() as i64
+}
+
+/// Wall time with subsecond precision for exact app deadlines.
+pub(crate) fn wall_time() -> Duration {
     #[cfg(feature = "test-support")]
     if std::env::var_os("IPTV_TEST_USE_ENGINE_WALL_CLOCK").is_some() {
-        return (nsh_core::time::unix_ms() / 1_000.0).floor() as i64;
+        return Duration::from_secs_f64((nsh_core::time::unix_ms() / 1_000.0).max(0.0));
     }
-    crate::host::since_epoch().map_or(0, |d| d.as_secs() as i64)
+    crate::host::since_epoch().unwrap_or_default()
 }
 
 /// The current schedule was just shown.

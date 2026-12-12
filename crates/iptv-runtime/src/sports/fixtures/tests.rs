@@ -598,6 +598,49 @@ fn partial_and_failed_refresh_keep_last_good_fixtures_then_complete_absence_repl
 }
 
 #[test]
+fn completion_survives_refreshes_and_new_windows_without_changing_kickoff() {
+    let (_directory, owner, executor) = runtime();
+    let scope = window();
+    let shifted = FixtureWindow::new(
+        scope.league().clone(),
+        Interval::new(NOW - 60, NOW + ONE_DAY - 60).unwrap(),
+    )
+    .unwrap();
+    let start = NOW + 1;
+    let mut game = fixture("generated-overtime", start, Some(1));
+    let live = parse_scoreboard(&json_board(vec![game.clone()], true), &scope).unwrap();
+    let interval = live.records[0].event.interval.unwrap();
+    let observed = interval.end() + 14 * 60;
+    game["competitions"][0]["status"]["type"] = json!({"state": "post", "completed": true});
+    let final_batch = parse_scoreboard(&json_board(vec![game.clone()], true), &scope).unwrap();
+    let provider_end = observed - 30;
+    game["competitions"][0]["endDate"] = iso(provider_end).into();
+    let provider_batch = parse_scoreboard(&json_board(vec![game], true), &scope).unwrap();
+    let responses = Arc::new(Mutex::new(VecDeque::from([
+        Ok(live),
+        Ok(final_batch.clone()),
+        Ok(final_batch.clone()),
+        Ok(provider_batch),
+        Ok(final_batch),
+    ])));
+    allow(&owner, Script(responses));
+
+    for (window, at, completed_at) in [
+        (scope.clone(), observed - 60, None),
+        (scope.clone(), observed, Some(observed)),
+        (shifted.clone(), observed + 60, Some(observed)),
+        (scope.clone(), observed + 900, Some(provider_end)),
+        (shifted, observed + 960, Some(provider_end)),
+    ] {
+        let snapshot = executor
+            .block_on(owner.refresh_sports_fixtures(window, at))
+            .unwrap();
+        assert_eq!(snapshot.records[0].event.interval, Some(interval));
+        assert_eq!(snapshot.records[0].completed_at, completed_at, "at {at}");
+    }
+}
+
+#[test]
 fn a_full_partial_slate_replaces_retained_history_without_losing_fresh_games() {
     let (_directory, owner, executor) = runtime();
     let previous = parse_scoreboard(

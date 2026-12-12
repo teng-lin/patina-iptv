@@ -215,6 +215,9 @@ pub struct FixtureRecord {
     pub logos: Vec<LogoCandidate>,
     /// Candidates from the team directory, after scoreboard candidates.
     pub directory_logos: Vec<LogoCandidate>,
+    /// Known finish time of a final, independently of its scheduled interval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<i64>,
 }
 
 impl FixtureRecord {

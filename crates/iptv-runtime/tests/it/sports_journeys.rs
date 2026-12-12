@@ -984,6 +984,7 @@ fn premier_league_guide_sources_are_manual_only() {
         broadcasts: Vec::new(),
         logos: Vec::new(),
         directory_logos: Vec::new(),
+        completed_at: None,
     };
     app.owner
         .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
@@ -1090,6 +1091,7 @@ fn consolidated_matchups_keep_a_fixture_and_leave_the_conflict_in_the_guide() {
             broadcasts: Vec::new(),
             logos: Vec::new(),
             directory_logos: Vec::new(),
+            completed_at: None,
         };
         app.publish_matchups(&listings);
         let guide_only = app.query(now);
@@ -1578,6 +1580,7 @@ fn espn_broadcasters_suggest_eligible_lineup_feeds_without_watch_authority() {
         .into(),
         logos: Vec::new(),
         directory_logos: Vec::new(),
+        completed_at: None,
     };
     app.owner
         .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
@@ -1776,6 +1779,7 @@ fn verify_partial_espn_fixture(
         broadcasts: Vec::new(),
         logos: Vec::new(),
         directory_logos: Vec::new(),
+        completed_at: None,
     };
     let first = fixture("generated-first", 120);
     let remote_key = first.event.key.clone();
@@ -2103,6 +2107,7 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
         broadcasts: Vec::new(),
         logos: Vec::new(),
         directory_logos: Vec::new(),
+        completed_at: None,
     };
     app.owner
         .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
@@ -2924,6 +2929,7 @@ fn status_fixture(
         broadcasts: Vec::new(),
         logos: Vec::new(),
         directory_logos: Vec::new(),
+        completed_at: None,
     }
 }
 

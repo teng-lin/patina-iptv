@@ -302,6 +302,9 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
             {
                 local.interval = fixture_event.interval.or(local.interval);
                 local.status = fixture_event.status;
+                if let Some(end) = record.completed_at {
+                    snapshot.fixture_completions.insert(canonical.clone(), end);
+                }
                 let sides = mapped_sides(&record, mapping, local.matchup(&[]));
                 local.scores = sides.and_then(|[left, right]| {
                     left.score
@@ -341,6 +344,11 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
                     ));
             }
         } else {
+            if let Some(end) = record.completed_at {
+                snapshot
+                    .fixture_completions
+                    .insert(fixture_event.key.clone(), end);
+            }
             if let Some(observation) = artwork_observation {
                 publish_team_logos(&mut snapshot.team_logos, &record, None, observation);
             }

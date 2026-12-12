@@ -7,6 +7,7 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
+    time::Duration,
 };
 
 use futures_util::{StreamExt, stream};
@@ -404,7 +405,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let reminder_runtime = Rc::clone(&runtime);
     let delivery_runtime = Rc::clone(&runtime);
     let cup_runtime = Rc::clone(&runtime);
+    let retained_final_cutoff = signal(None);
     let hooks = Hooks {
+        final_cutoff_changed: Some(Rc::new(move |cutoff| retained_final_cutoff.set(cutoff))),
         fixture_directory: iptv_core::sports::leagues::LEAGUES
             .iter()
             .filter(|league| iptv_runtime::sports::league_enabled(league.key))
@@ -811,6 +814,47 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         (interval, now_unix().div_euclid(interval))
     });
     let foreground = computed(|| lifecycle() != nsh_core::platform::Lifecycle::Background);
+    let sports_now = move || {
+        if store.exploring() {
+            crate::kit::clock::wall_unix()
+        } else {
+            now_unix()
+        }
+    };
+    let final_cutoff = computed(move || {
+        if visible(ui) && foreground.get() {
+            retained_final_cutoff.get()
+        } else {
+            None
+        }
+    });
+    let wake = stored(None::<Spawned<()>>);
+    effect(move || {
+        if let Some(task) = wake.replace(None) {
+            task.cancel();
+        }
+        let Some(cutoff) = final_cutoff.get() else {
+            return;
+        };
+        let delay = untracked(|| {
+            if store.exploring() || crate::wiring::runtime_owner::schedule().follows_wall_clock() {
+                Duration::from_secs(cutoff.max(0) as u64)
+                    .saturating_sub(crate::kit::clock::wall_time())
+            } else {
+                Duration::from_secs(cutoff.saturating_sub(sports_now()).max(0) as u64)
+            }
+        });
+        // The retained row changes on the clock boundary without a provider refresh.
+        wake.replace(Some(set_timeout(delay, move || {
+            wake.replace(None);
+            let now = sports_now();
+            if let Some((today, window)) =
+                crate::kit::clock::sports_windows(now, Schedule::overview())
+            {
+                store.set_time(now, today, window);
+            }
+        })));
+    });
     let game_guide_league = computed(move || {
         crate::root::guide::facts(ui)?
             .game_guide
@@ -948,11 +992,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 store.refresh_id(),
             );
         }
-        let now = if store.exploring() {
-            crate::kit::clock::wall_unix()
-        } else {
-            now_unix()
-        };
+        let now = sports_now();
         // Keep the request envelope shared with reminder revalidation. The store
         // applies each league's display and next-game horizons within it.
         let Some((today, window)) = crate::kit::clock::sports_windows(now, Schedule::overview())
@@ -1179,6 +1219,11 @@ fn publish_snapshot(
             .collect(),
         fixture_events: snapshot.fixture_event_keys().clone(),
         fresh_fixture_events: snapshot.fresh_fixture_event_keys().clone(),
+        fixture_completions: snapshot
+            .events
+            .iter()
+            .filter_map(|event| Some((event.key.clone(), snapshot.fixture_completion(&event.key)?)))
+            .collect(),
         replay_until,
         cup_airings: snapshot
             .follows

@@ -71,6 +71,7 @@ pub(crate) struct Snapshot {
     pub official_reminder_times: BTreeMap<EventKey, Interval>,
     pub fixture_events: BTreeSet<EventKey>,
     pub fresh_fixture_events: BTreeSet<EventKey>,
+    pub fixture_completions: BTreeMap<EventKey, i64>,
     pub replay_until: BTreeMap<EventKey, i64>,
     pub cup_airings: BTreeMap<TeamKey, Vec<GuideCupAiring>>,
     pub suppressed_fixtures: Vec<Event>,
@@ -95,6 +96,7 @@ impl Default for Snapshot {
             official_reminder_times: BTreeMap::new(),
             fixture_events: BTreeSet::new(),
             fresh_fixture_events: BTreeSet::new(),
+            fixture_completions: BTreeMap::new(),
             replay_until: BTreeMap::new(),
             cup_airings: BTreeMap::new(),
             suppressed_fixtures: Vec::new(),
@@ -107,6 +109,14 @@ impl Default for Snapshot {
 }
 
 impl Snapshot {
+    fn final_expiry(&self, event: &Event, game: Interval) -> i64 {
+        self.fixture_completions
+            .get(&event.key)
+            .copied()
+            .unwrap_or_else(|| game.end())
+            .saturating_add(FINAL_RETENTION_SECONDS)
+    }
+
     fn canonical<'a>(&'a self, original: &'a EventKey) -> &'a EventKey {
         self.links.projected(original).unwrap_or(original)
     }
@@ -285,10 +295,12 @@ pub(crate) struct FixtureFacts {
 type ConfirmedGuideChannels = dyn Fn(&Event) -> Vec<Choice>;
 type PlayingGame = dyn Fn(&WatchOption) -> Option<PlaybackIntent>;
 type TeamImage = dyn Fn(TeamKey, Memo<bool>) -> Signal<Option<ImageSrc>>;
+type FinalCutoffChanged = dyn Fn(Option<i64>);
 
 pub(crate) struct Hooks {
     pub espn_fixtures: bool,
     pub team_image: Option<Rc<TeamImage>>,
+    pub final_cutoff_changed: Option<Rc<FinalCutoffChanged>>,
     pub spawn: Rc<dyn Fn(BoxFuture<()>)>,
     /// Plays from the hub. The late-join chooser requests full screen.
     pub play: Rc<dyn Fn(WatchOption, PlaybackIntent, bool)>,
@@ -341,6 +353,7 @@ impl Default for Hooks {
         Self {
             espn_fixtures: false,
             team_image: None,
+            final_cutoff_changed: None,
             spawn: Rc::new(|task| drop(spawn(task))),
             play: Rc::new(|_, _, _| {}),
             switch: Rc::new(|_| {}),
@@ -426,6 +439,7 @@ pub(crate) struct SportsStore {
 
 impl SportsStore {
     pub(crate) fn new(mut hooks: Hooks, now: i64, today: Interval, window: Interval) -> Self {
+        let final_cutoff_changed = hooks.final_cutoff_changed.take();
         let organization_loaded = stored(hooks.organization.is_some());
         let organization = signal(hooks.organization.clone().map(Rc::new));
         let agenda = computed(hooks.agenda);
@@ -470,6 +484,16 @@ impl SportsStore {
                 untracked(|| store.reconcile());
             }
         });
+        if let Some(changed) = final_cutoff_changed {
+            let cutoff = computed(move || {
+                if store.is_open() {
+                    store.next_final_cutoff()
+                } else {
+                    None
+                }
+            });
+            effect(move || changed(cutoff.get()));
+        }
         store
     }
 
@@ -838,7 +862,7 @@ impl SportsStore {
             .events
             .iter()
             .copied()
-            .filter(|event| !matches!(event.status, EventStatus::Canceled | EventStatus::Postponed))
+            .filter(|event| counts_as_kickoff(event))
             .filter(|event| {
                 event.interval.is_some_and(|game| {
                     game.start() > previous.start() && game.start() <= self.now()
@@ -884,30 +908,35 @@ impl SportsStore {
             if let Some(mut snapshot) = snapshot {
                 let old = self.snapshot();
                 let finals = self.retained_finals(&old);
-                snapshot.events.extend(
-                    old.events
-                        .iter()
-                        .filter(|event| {
-                            finals.values().any(|key| *key == &event.key)
-                                && event
-                                    .interval
-                                    .is_some_and(|game| game.end() <= self.window.get().start())
-                                && event.participants.iter().any(|team| {
-                                    snapshot
-                                        .follows
-                                        .teams
-                                        .contains(&schedule_team_key(&event.league, team))
-                                })
-                        })
-                        .filter(|event| {
-                            !snapshot
-                                .events
-                                .iter()
-                                .any(|current| current.key == event.key)
-                        })
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                );
+                let carry = old
+                    .events
+                    .iter()
+                    .filter(|event| {
+                        finals.values().any(|key| *key == &event.key)
+                            && event
+                                .interval
+                                .is_some_and(|game| game.end() <= self.window.get().start())
+                            && event.participants.iter().any(|team| {
+                                snapshot
+                                    .follows
+                                    .teams
+                                    .contains(&schedule_team_key(&event.league, team))
+                            })
+                    })
+                    .filter(|event| {
+                        !snapshot
+                            .events
+                            .iter()
+                            .any(|current| current.key == event.key)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                for event in &carry {
+                    if let Some(end) = old.fixture_completions.get(&event.key) {
+                        snapshot.fixture_completions.insert(event.key.clone(), *end);
+                    }
+                }
+                snapshot.events.extend(carry);
                 self.snapshot.set(Rc::new(snapshot));
             } else {
                 // Keep the last schedule visible while its choices lose authority.
@@ -1055,7 +1084,7 @@ impl SportsStore {
             let Some(game) = event.interval.filter(|game| game.start() <= now) else {
                 continue;
             };
-            if matches!(event.status, EventStatus::Canceled | EventStatus::Postponed) {
+            if !counts_as_kickoff(event) {
                 continue;
             }
             for participant in &event.participants {
@@ -1071,12 +1100,40 @@ impl SportsStore {
         latest
             .into_iter()
             .filter_map(|(team, (game, event))| {
-                // Fixtures carry a schedule interval. Its end stands in for the final whistle.
-                (event.status == EventStatus::Final
-                    && now < game.end().saturating_add(FINAL_RETENTION_SECONDS))
-                .then_some((team, &event.key))
+                (event.status == EventStatus::Final && now < snapshot.final_expiry(event, game))
+                    .then_some((team, &event.key))
             })
             .collect()
+    }
+
+    /// Earliest instant when a kept final can expire or a newer game can supersede it.
+    fn next_final_cutoff(self) -> Option<i64> {
+        self.snapshot.with(|snapshot| {
+            let retained = self.retained_finals(snapshot);
+            if retained.is_empty() {
+                return None;
+            }
+            let kept: BTreeSet<_> = retained.values().copied().collect();
+            let now = self.now();
+            snapshot
+                .guide_events()
+                .filter_map(|event| {
+                    let game = event.interval?;
+                    if kept.contains(&event.key) {
+                        Some(snapshot.final_expiry(event, game))
+                    } else if game.start() > now
+                        && counts_as_kickoff(event)
+                        && event.participants.iter().any(|team| {
+                            retained.contains_key(&schedule_team_key(&event.league, team))
+                        })
+                    {
+                        Some(game.start())
+                    } else {
+                        None
+                    }
+                })
+                .min()
+        })
     }
 
     fn retained_final(self, event: &EventKey) -> bool {
@@ -2484,6 +2541,10 @@ fn reminder_status_allows(status: EventStatus) -> bool {
         status,
         EventStatus::Canceled | EventStatus::Final | EventStatus::Postponed
     )
+}
+
+fn counts_as_kickoff(event: &Event) -> bool {
+    !matches!(event.status, EventStatus::Canceled | EventStatus::Postponed)
 }
 
 fn is_upcoming(event: &Event, now: i64) -> bool {

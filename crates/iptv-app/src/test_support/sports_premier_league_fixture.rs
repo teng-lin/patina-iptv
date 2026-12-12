@@ -281,6 +281,7 @@ impl Game {
             broadcasts: Vec::new(),
             logos: Vec::new(),
             directory_logos: Vec::new(),
+            completed_at: None,
         }
     }
 }

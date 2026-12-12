@@ -313,6 +313,14 @@ fn normalize(
         let end = start.checked_add(namespace.league.typical_minutes * 60)?;
         Some(Interval::new(start, end)?)
     };
+    let completed_at = interval
+        .filter(|_| status == EventStatus::Final)
+        .and_then(|game| {
+            kickoff(&competition["completedAt"])
+                .or_else(|| kickoff(&competition["endDate"]))
+                .or_else(|| kickoff(&row["endDate"]))
+                .filter(|end| *end > game.start())
+        });
     let (mut participants, event_label) = if team_match {
         let [first, second] = competition["competitors"].as_array()?.as_slice() else {
             return None;
@@ -415,6 +423,7 @@ fn normalize(
         broadcasts: broadcasts(competition),
         logos,
         directory_logos: Vec::new(),
+        completed_at,
     })
 }
 

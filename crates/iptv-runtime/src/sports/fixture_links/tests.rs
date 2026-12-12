@@ -206,6 +206,7 @@ fn reversed_local_feeds_keep_scores_bound_to_team_identity() {
         broadcasts: Vec::new(),
         logos: vec![logo("fixture-a", "first.png", None)],
         directory_logos: Vec::new(),
+        completed_at: None,
     };
     let reviewed = |local, remote: [&str; 2]| {
         FixtureLinkApproval::new(
@@ -326,6 +327,7 @@ fn artwork_fixture(
         broadcasts: Vec::new(),
         logos,
         directory_logos,
+        completed_at: None,
     }
 }
 
@@ -579,6 +581,7 @@ fn reviewed_home_first_matchups_reorder_roles_scores_and_logos_together() {
         broadcasts: Vec::new(),
         logos: vec![logo("generated-home", "home.png", None)],
         directory_logos: Vec::new(),
+        completed_at: None,
     };
     let mut snapshot = SportsSnapshot {
         events: vec![listed.clone()],
@@ -668,6 +671,7 @@ fn check_reviewed_order(league: &str, sport: &str, names: [&str; 2], home_index:
         broadcasts: Vec::new(),
         logos: vec![logo("generated-home", "home.png", None)],
         directory_logos: Vec::new(),
+        completed_at: None,
     };
     let mut snapshot = SportsSnapshot {
         events: vec![listed.clone()],
@@ -754,6 +758,7 @@ fn a_display_order_change_does_not_invalidate_a_fixture_airing() {
         broadcasts: Vec::new(),
         logos: Vec::new(),
         directory_logos: Vec::new(),
+        completed_at: None,
     };
     assert!(fixture_current(proof, &Retrieval::new([&refreshed])));
 }

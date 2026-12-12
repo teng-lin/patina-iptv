@@ -95,6 +95,7 @@ mod recordings_transport;
 mod resume_favorites;
 mod screens_look;
 mod search_history;
+mod sports_final_cutoffs;
 mod sports_nba;
 mod sports_pl_clubs;
 mod sports_pl_hub;
