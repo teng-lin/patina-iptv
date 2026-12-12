@@ -571,6 +571,35 @@ fn league_and_body<'a>(title: &'a str, category: &str) -> Option<(&'static str, 
         })
 }
 
+pub(super) fn excludes_competition(
+    key: &str,
+    title: &str,
+    category: &str,
+    grammar: &GuideGrammar,
+) -> bool {
+    let exclusions = matchup_for(key).competition_exclusions;
+    if exclusions.is_empty() {
+        return false;
+    }
+    let title = strip_title_markers(title, grammar);
+    let title = strip_leading_word(title, grammar.new).unwrap_or(title);
+    let body = title_league(title)
+        .map(|(_, body)| body)
+        .or_else(|| {
+            std::iter::once("football")
+                .chain(grammar.generic_sports_categories.iter().copied())
+                .chain(grammar.sport_categories.iter().map(|&(label, _)| label))
+                .find_map(|prefix| title.strip_prefix(prefix)?.strip_prefix(' '))
+        })
+        .map(|body| strip_title_markers(body, grammar));
+    exclusions.iter().any(|label| {
+        std::iter::once(title).chain(body).any(|text| {
+            text.strip_prefix(label)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        }) || has_phrase(category, label)
+    })
+}
+
 pub(super) fn is_sports_listing(title: &str, category: &str) -> bool {
     let title = iptv_search::fold(title);
     let title = strip_title_markers(&title, &COMPATIBILITY_GRAMMAR);
@@ -683,6 +712,9 @@ fn parse_folded(
     } else {
         league
     };
+    if excludes_competition(league, title, category, grammar) {
+        return None;
+    }
     let kind = listing_kind(title, category, broadcast, grammar);
     let body = strip_title_markers(body, grammar);
     let identify_teams = |body: &str| {
@@ -814,6 +846,11 @@ pub(super) fn listing_kind(
     }
 }
 
+pub(super) fn lists_multiple_games(title: &str, subtitle: Option<&str>) -> bool {
+    let multiple = |text: &str| text.contains(['•', '∙', '·']);
+    multiple(title) || subtitle.is_some_and(multiple)
+}
+
 pub(super) fn subtitle_exclusion(raw: &str, grammar: &GuideGrammar) -> Option<AiringKind> {
     let title = fold_matchup(raw, grammar);
     // A tournament name can contain words such as classic.
@@ -828,7 +865,7 @@ pub(super) fn subtitle_exclusion(raw: &str, grammar: &GuideGrammar) -> Option<Ai
     }
 }
 
-fn has_phrase(title: &str, phrase: &str) -> bool {
+pub(super) fn has_phrase(title: &str, phrase: &str) -> bool {
     title.match_indices(phrase).any(|(start, _)| {
         let end = start + phrase.len();
         (start == 0 || title.as_bytes()[start - 1] == b' ')

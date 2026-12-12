@@ -60,6 +60,21 @@ iptv-core/src/sports/leagues.rs	ligue 1
 iptv-core/src/sports/leagues.rs	german bundesliga
 iptv-core/src/sports/leagues.rs	italian serie a
 iptv-core/src/sports/leagues.rs	serie a
+# Folded guide labels for competitions excluded from live verification.
+iptv-core/src/sports/leagues.rs	champions league
+iptv-core/src/sports/leagues.rs	english football league
+iptv-core/src/sports/leagues.rs	europa conference league
+iptv-core/src/sports/leagues.rs	european cup
+iptv-core/src/sports/leagues.rs	fa cup
+iptv-core/src/sports/leagues.rs	football association cup
+iptv-core/src/sports/leagues.rs	football league
+iptv-core/src/sports/leagues.rs	league 1
+iptv-core/src/sports/leagues.rs	league 2
+iptv-core/src/sports/leagues.rs	league cup
+iptv-core/src/sports/leagues.rs	league one
+iptv-core/src/sports/leagues.rs	league two
+# Folded guide phrase used to abstain on round-ups.
+iptv-runtime/src/sports/retrieval.rs	matches include
 # Folded guide prefixes used to abstain on placeholders.
 # Fixture JSON field used to learn team aliases.
 iptv-runtime/src/sports/fixtures/scoreboard.rs	location

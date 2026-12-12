@@ -399,6 +399,7 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
         if let Ok(proof) = choice.proof()
             && proof.initially_confirmed
             && let Some(key) = &proof.prior_matchup
+            && key != &choice.option.event
             && links.canonical(key).is_none()
         {
             let target = &choice.option.event;

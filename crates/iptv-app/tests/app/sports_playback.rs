@@ -35,6 +35,9 @@ fn launch(home: Home, server: &Server, archive: bool) -> Fixture {
     )
 }
 
+const CURRENT_GUIDE_PROGRAMME: &str =
+    "id:guide-row >> text:/Generated live|Northport vs Lake City/";
+
 fn launch_with_guide(
     home: Home,
     server: &Server,
@@ -42,7 +45,10 @@ fn launch_with_guide(
     xml: String,
     configure: impl FnOnce(&mut nsh_engine::EngineConfig),
 ) -> Fixture {
-    launch_inner(home, server, archive, xml, false, |_, _| {}, configure)
+    wait_for_guide(
+        launch_inner(home, server, archive, xml, false, |_, _| {}, configure),
+        CURRENT_GUIDE_PROGRAMME,
+    )
 }
 
 /// [`launch_with_guide`], with `prepare` given the database and the
@@ -55,7 +61,30 @@ pub(super) fn launch_prepared(
     prepare: impl FnOnce(&std::path::Path, iptv_store_sqlite::SourceId),
     configure: impl FnOnce(&mut nsh_engine::EngineConfig),
 ) -> Fixture {
-    launch_inner(home, server, archive, xml, false, prepare, configure)
+    launch_prepared_waiting_for(
+        home,
+        server,
+        archive,
+        xml,
+        prepare,
+        configure,
+        CURRENT_GUIDE_PROGRAMME,
+    )
+}
+
+pub(super) fn launch_prepared_waiting_for(
+    home: Home,
+    server: &Server,
+    archive: bool,
+    xml: String,
+    prepare: impl FnOnce(&std::path::Path, iptv_store_sqlite::SourceId),
+    configure: impl FnOnce(&mut nsh_engine::EngineConfig),
+    guide_programme: &str,
+) -> Fixture {
+    wait_for_guide(
+        launch_inner(home, server, archive, xml, false, prepare, configure),
+        guide_programme,
+    )
 }
 
 /// [`launch_with_guide`], with Local B (the live game's channel) behind
@@ -68,7 +97,10 @@ fn launch_locked(
     locked: bool,
     configure: impl FnOnce(&mut nsh_engine::EngineConfig),
 ) -> Fixture {
-    launch_inner(home, server, archive, xml, locked, |_, _| {}, configure)
+    wait_for_guide(
+        launch_inner(home, server, archive, xml, locked, |_, _| {}, configure),
+        CURRENT_GUIDE_PROGRAMME,
+    )
 }
 
 fn launch_inner(
@@ -106,7 +138,7 @@ fn launch_inner(
     ] {
         settings.set(key, value).unwrap();
     }
-    let mut fixture = launch_playlist(
+    launch_playlist(
         home,
         settings,
         true,
@@ -147,13 +179,11 @@ fn launch_inner(
             configure(config);
         },
         |_| {},
-    );
-    // Each scenario leaves at least one of these current programs in the
-    // guide. A later game's cell can be outside the visible time range.
-    step(fixture.app.wait_for_within(
-        "id:guide-row >> text:/Generated live|Northport vs Lake City/",
-        WAIT,
-    ));
+    )
+}
+
+fn wait_for_guide(mut fixture: Fixture, guide_programme: &str) -> Fixture {
+    step(fixture.app.wait_for_within(guide_programme, WAIT));
     fixture
 }
 
