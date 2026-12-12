@@ -95,6 +95,7 @@ mod recordings_transport;
 mod resume_favorites;
 mod screens_look;
 mod search_history;
+mod sports_nba;
 mod sports_playback;
 mod sports_ui;
 mod sports_watch;

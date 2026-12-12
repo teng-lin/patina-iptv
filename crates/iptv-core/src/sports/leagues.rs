@@ -308,7 +308,10 @@ pub const LEAGUES: &[League] = &[
             ..espn("basketball", "nba", true)
         }),
         hub: HubScope::DefaultOverview,
-        schedule: Schedule::DEFAULT,
+        schedule: Schedule {
+            empty_rows: EmptyRows::FollowedTeams,
+            ..Schedule::DEFAULT
+        },
         typical_minutes: 135,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&[
