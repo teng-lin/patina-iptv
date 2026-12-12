@@ -376,10 +376,10 @@ impl SportsStore {
     fn playing_channels(self, event: &Event) -> Vec<Choice> {
         let mut channels = self.channel_rows(&event.key);
         if event.status == EventStatus::Final {
-            let verified = channels.iter().any(|choice| self.trusted(choice));
-            channels.retain(|choice| {
-                choice.in_schedule && choice.start_over && self.trusted(choice) == verified
-            });
+            channels.retain(|choice| choice.in_schedule && choice.start_over);
+            if channels.iter().any(|choice| self.trusted(choice)) {
+                channels.retain(|choice| self.trusted(choice));
+            }
         }
         channels
     }

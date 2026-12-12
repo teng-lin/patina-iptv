@@ -2440,3 +2440,36 @@ fn a_cached_cup_listing_is_rechecked_after_its_channel_is_locked() {
         },
     );
 }
+
+#[test]
+fn a_viewer_confirmed_live_only_feed_does_not_hide_an_archive() {
+    use iptv_presentation::menu::SportsItem;
+
+    with_store(
+        Hooks {
+            confirmed: Rc::new(|option| option.name == "Generated live only"),
+            ..Hooks::default()
+        },
+        |store| {
+            let mut done = event("generated-finished", -4_000, EventStatus::Final);
+            done.league = LeagueKey("premier-league".into());
+            let mut live = choice(&done, "Generated live only");
+            live.option.status = WatchStatus::Possible;
+            let mut archive = choice(&done, "Generated archive");
+            archive.option.status = WatchStatus::Possible;
+            archive.start_over = true;
+            store.publish(Some(Snapshot {
+                events: vec![done.clone()],
+                options: vec![live, archive],
+                ..Snapshot::default()
+            }));
+            let panel = game(&done);
+            let rows = store.panel_rows(&panel).unwrap();
+            assert!(
+                matches!(rows.initial, Some(SportsItem::FromKickoff(_))),
+                "{rows:?}"
+            );
+            assert!(format!("{rows:?}").contains("Generated archive"));
+        },
+    );
+}
