@@ -198,6 +198,7 @@ fn heading_band(
 ) -> View {
     let heading = move || panel.with(|p| p.fixed_heading.clone().unwrap_or_default());
     let kicker = move || panel.with(|p| p.kicker.clone());
+    let score = move || panel.with(|p| p.score.clone());
     view()
         .flex_shrink(0.0)
         .flex_row()
@@ -234,12 +235,30 @@ fn heading_band(
                 .flex_1()
                 .min_w(px(0.0))
                 .child(when(
-                    move || kicker().is_some(),
+                    move || kicker().is_some() || score().is_some(),
                     move || {
-                        ui_kit::caption(size, move || kicker().unwrap_or_default())
-                            .test_id("menu-kicker")
-                            .text_color(Mark::Plain.secondary())
-                            .number_of_lines(1)
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(move || size.px(8.0))
+                            .child(
+                                ui_kit::caption(size, move || kicker().unwrap_or_default())
+                                    .test_id("menu-kicker")
+                                    .text_color(Mark::Plain.secondary())
+                                    .number_of_lines(1)
+                                    .flex_1()
+                                    .min_w(px(0.0)),
+                            )
+                            .child(when(
+                                move || score().is_some(),
+                                move || {
+                                    ui_kit::caption(size, move || score().unwrap_or_default())
+                                        .font_weight(MEDIUM)
+                                        .text_color(rgb(LIST_TEXT))
+                                        .number_of_lines(1)
+                                        .flex_shrink(0.0)
+                                },
+                            ))
                     },
                 ))
                 .child(
@@ -275,9 +294,12 @@ fn menu_row(
             format!("{} · {}", title(), subtitle)
         }
     };
-    let wraps = move || row().is_some_and(|r| r.wraps);
     let well = move || row().and_then(|r| r.well);
     let tag = move || row().and_then(|r| r.tag);
+    // Keep Sports channel names and captions inside the measured row on
+    // TV and desktop. Touch layouts keep wrapping their larger labels.
+    let single_line_channel = move || tag().is_some() && !ui_kit::touch_surface();
+    let wraps = move || row().is_some_and(|r| r.wraps) && !single_line_channel();
     let accessible_label = move || {
         let label = accessible_label();
         match tag() {
@@ -378,7 +400,11 @@ fn menu_row(
     )
     .child(when(
         move || !subtitle().is_empty(),
-        move || ui_kit::caption(size, subtitle).text_color(move || mark().secondary()),
+        move || {
+            ui_kit::caption(size, subtitle)
+                .number_of_lines(move || if single_line_channel() { 1_u32 } else { 0 })
+                .text_color(move || mark().secondary())
+        },
     ));
     if let Some(item) = item {
         content.on_press(move || {

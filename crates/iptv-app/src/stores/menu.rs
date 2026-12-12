@@ -59,6 +59,8 @@ pub(crate) struct MenuPanelView {
     pub(crate) fixed_heading: Option<String>,
     /// A smaller line above the heading (a game's league).
     pub(crate) kicker: Option<String>,
+    /// The revealed score in a game's fixed heading.
+    pub(crate) score: Option<String>,
     pub(crate) focus: Option<usize>,
     pub(crate) rows: Vec<MenuRowView>,
     /// What OK does on the focused row, shown with a remote.
@@ -1427,6 +1429,7 @@ impl MenuStore {
                     open: false,
                     fixed_heading: None,
                     kicker: None,
+                    score: None,
                     focus: None,
                     rows: Vec::new(),
                     hint: None,
@@ -1553,6 +1556,7 @@ impl MenuStore {
                 open: true,
                 fixed_heading,
                 kicker: None,
+                score: None,
                 focus: Some(menu.focus),
                 rows,
                 hint: None,
@@ -1612,6 +1616,7 @@ impl MenuStore {
             open: true,
             fixed_heading: Some(source.title),
             kicker: (!source.kicker.is_empty()).then_some(source.kicker),
+            score: source.score,
             focus: Some(menu.focus),
             rows,
             hint: Some(hint),

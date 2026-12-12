@@ -144,7 +144,7 @@ impl SportsStore {
             });
         }
         rows.info(PanelLine {
-            title: event_time(&event, scores),
+            title: event_time(&event, Scores::Hidden),
             ..PanelLine::default()
         });
         if self.failed_game.get().as_ref() == Some(&key) {
@@ -235,6 +235,9 @@ impl SportsStore {
         Some(PanelRows {
             kicker: league_name(&event.league).to_owned(),
             title: self.display_title(&event),
+            score: scores
+                .for_event(&event)
+                .map(|[first, second]| format!("{first}–{second}")),
             rows: rows.rows,
         })
     }
@@ -506,6 +509,7 @@ impl SportsStore {
             ),
             title: name,
             rows: rows.rows,
+            score: None,
         })
     }
 
@@ -556,6 +560,7 @@ impl SportsStore {
                 &[("name", name.as_str().into())],
             ),
             rows: rows.rows,
+            score: None,
         }
     }
 
@@ -596,6 +601,7 @@ impl SportsStore {
             kicker: String::new(),
             title,
             rows: rows.rows,
+            score: None,
         })
     }
 

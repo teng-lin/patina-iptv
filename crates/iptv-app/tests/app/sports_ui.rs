@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use iptv_settings::{Settings, Target, Value, keys::SPORTS_ENABLED};
 use nsh_core::{
-    Checked, EventKind, EventPayload, PayloadValue, Size,
+    ApproxTextEngine, Checked, EventKind, EventPayload, PayloadValue, Size, TextEngine,
     platform::{Idiom, Os},
     prelude::px,
 };
@@ -43,6 +43,159 @@ fn open_state(idiom: Idiom, state: &str) -> Headless {
     let mut app = Headless::start_controlled(config).unwrap();
     wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
     app
+}
+
+fn open_tv_panel(state: &str) -> Headless {
+    let mut config = EngineConfig {
+        viewport: Size::new(px(960.0), px(540.0)),
+        ..EngineConfig::new(iptv_app::mount_page_state(state).unwrap())
+    };
+    config.environment.idiom = Idiom::Tv;
+    config.environment.os = Os::Android;
+    Headless::start_controlled(config).unwrap()
+}
+
+#[test]
+fn sports_panel_channel_text_stays_inside_its_row() {
+    let Some(_home) = isolated!() else { return };
+    for (state, names) in [
+        ("sports-panel-one", &["Crown Sports Main Event"][..]),
+        (
+            "sports-panel-three",
+            &[
+                "Pinnacle Network",
+                "Crown Sports Main Event",
+                "Harbor Sports",
+            ],
+        ),
+    ] {
+        let mut app = open_tv_panel(state);
+        for name in names {
+            step(app.wait_for(&format!(
+                "id:menu-panel >> role:menuitem[/^{name} · Guide says/]"
+            )));
+        }
+        let nodes = app.screen().layout_nodes();
+        let mut previous_bottom = px(0.0);
+        for name in names {
+            let selector = format!("id:menu-panel >> role:menuitem[/^{name} · Guide says/]");
+            let row = app.screen().layout(&selector).unwrap().unwrap().bounds;
+            assert!(
+                row.origin.y >= previous_bottom,
+                "{name} overlaps the previous row"
+            );
+            previous_bottom = row.origin.y + row.size.height;
+
+            let labels: Vec<_> = nodes
+                .iter()
+                .filter_map(|node| {
+                    let text = node.text.as_ref()?;
+                    let value = &text.text.text;
+                    (node.bounds.origin.y >= row.origin.y
+                        && node.bounds.origin.y < previous_bottom
+                        && (value == name || value.starts_with("Guide says “")))
+                    .then_some(text)
+                })
+                .collect();
+            assert_eq!(
+                labels.len(),
+                2,
+                "{name} must contain its title and guide text"
+            );
+            for label in labels {
+                assert!(
+                    label.content.origin.y + label.content.size.height <= previous_bottom,
+                    "{name} draws {:?} beyond its row",
+                    label.text.text
+                );
+                assert_eq!(
+                    label.text.max_lines, 1,
+                    "{name} leaves {:?} unbounded",
+                    label.text.text
+                );
+            }
+        }
+        let first = format!(
+            "id:menu-panel >> role:menuitem[/^{} · Guide says/]",
+            names[0]
+        );
+        assert!(app.screen().accessibility_state(&first).unwrap().selected);
+    }
+}
+
+#[test]
+fn sports_panel_reveals_the_whole_score_without_scrolling() {
+    fn here() {}
+    let Some(_home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("TZ", "EST5"), ("IPTV_TEST_UTC_OFFSET_MINUTES", "-300")],
+    ) else {
+        return;
+    };
+    for state in ["sports-panel-final", "sports-panel-final-three"] {
+        assert_tv_panel_score_reveal(state);
+    }
+}
+
+fn assert_tv_panel_score_reveal(state: &str) {
+    let mut app = open_tv_panel(state);
+    let show = "id:menu-panel >> role:menuitem[/^Show the score · Only this game/]";
+    let hide = "id:menu-panel >> role:menuitem[/^Hide the score · Only this game/]";
+    step(app.wait_for("id:menu-panel >> text:/UTC/"));
+    if state == "sports-panel-final-three" {
+        step(app.wait_for(
+            "id:menu-panel >> role:menuitem[Watch from kickoff · Replay on Meridian Sport 1]",
+        ));
+        for _ in 0..16 {
+            if app
+                .screen()
+                .accessibility_state(show)
+                .is_ok_and(|state| state.selected)
+            {
+                break;
+            }
+            step(app.press_key("down"));
+        }
+        assert!(app.screen().accessibility_state(show).unwrap().selected);
+    }
+    step(app.wait_for(show));
+    assert!(!app.screen().matches("id:menu-panel >> text:/1–1/").unwrap());
+
+    step(app.press(show));
+    step(app.wait_for(hide));
+    let score = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .filter_map(|node| (!node.hidden).then_some(node.text).flatten())
+        .find(|text| text.text.text.contains("1–1"))
+        .unwrap_or_else(|| panic!("{state}: the panel draws the revealed score"));
+    let full = ApproxTextEngine.measure(&ApproxTextEngine.prepare(&score.text), None);
+    assert!(
+        full.width <= score.content.size.width,
+        "the score is cut off: {:?} needs {} points in a {}-point line",
+        score.text.text,
+        full.width.0,
+        score.content.size.width.0
+    );
+    let visible_score = app
+        .screen()
+        .layout("id:menu-panel >> text:1–1")
+        .unwrap()
+        .unwrap();
+    assert!(!visible_score.clipped && !visible_score.hidden);
+    assert!(app.screen().accessibility_state(hide).unwrap().selected);
+    assert!(!app.screen().layout_nodes().iter().any(|node| {
+        node.test_id.as_deref() == Some("sports-event-time")
+            && node
+                .text
+                .as_ref()
+                .is_some_and(|text| text.text.text.contains("1–1"))
+    }));
+
+    step(app.press(hide));
+    step(app.wait_for(show));
+    assert!(!app.screen().matches("id:menu-panel >> text:/1–1/").unwrap());
 }
 
 #[test]

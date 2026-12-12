@@ -71,6 +71,8 @@ pub struct PanelRows {
     pub kicker: String,
     /// The panel's title.
     pub title: String,
+    /// A revealed score that stays visible while the rows scroll.
+    pub score: Option<String>,
     /// The rows in order, each with its text.
     pub rows: Vec<(Row, PanelLine)>,
 }
