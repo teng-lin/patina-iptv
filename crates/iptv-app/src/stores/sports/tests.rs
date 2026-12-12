@@ -2098,6 +2098,7 @@ fn check_followed_final_cutoff(next_start: i64, cutoff: i64) {
                 key: TeamKey(format!("{league}:generated-cedar")),
                 name: "Cedar".into(),
                 initials: "CE".into(),
+                short_name: None,
             };
             let row = super::RowKey::Team(team.key.clone());
             let mut finished = event("generated-final", -3_800, EventStatus::Final);
