@@ -9,7 +9,7 @@ use iptv_library::inspection::SportsPreference;
 use iptv_providers::SecretUrl;
 use iptv_settings::{Settings, Value, keys};
 use iptv_store_sqlite::GuideSource;
-use nsh_core::platform::Idiom;
+use nsh_core::{ApproxTextEngine, Size, TextEngine, platform::Idiom, prelude::px};
 
 use crate::{
     Headless,
@@ -370,4 +370,43 @@ fn saving_a_club_starts_discovery_in_today() {
     step(app.press_key("escape"));
     step(app.wait_for_gone("id:menu-title", WAIT));
     wait_text(app, "sports-team-name", "Riverhall Borough");
+}
+
+#[test]
+fn touch_hub_hides_remote_hints_and_keeps_the_preview_label_visible_in_portrait() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::Matchday;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server) = launch(home, scenario, true, true);
+    let app = &mut fixture.app;
+    release_premier_league_fixtures(true);
+    open_rail_item(app, "Sports hub");
+    wait_hub_hint(app, "OK: watch live or from kick-off");
+    step(app.set_environment("touch and 130% text", |env| {
+        env.idiom = Idiom::Pad;
+        env.font_scale = 1.3;
+    }));
+    step(app.wait_for_gone("id:sports-ok-hint", WAIT));
+    step(app.press(LEAGUE_TAB));
+    focus_down_to(app, "Eastmere Athletic – Wrenfield Wanderers");
+    let before = iptv_app::player_opens(0);
+    step(app.press_key("enter"));
+    step(app.run_for(DELAY));
+    wait_open(app, before);
+    step(app.set_viewport(Size::new(px(390.0), px(740.0))));
+    step(app.wait_for("id:sports-agenda >> id:sports-preview >> text:Current preview"));
+    let screen = app.screen();
+    let label = screen
+        .id("id:sports-preview >> text:Current preview")
+        .unwrap();
+    let node = screen
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.id == label)
+        .unwrap();
+    let text = node.text.unwrap();
+    let natural = ApproxTextEngine.measure(&ApproxTextEngine.prepare(&text.text), None);
+    assert!(natural.width <= text.content.size.width, "{text:?}");
 }

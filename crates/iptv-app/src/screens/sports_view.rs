@@ -321,7 +321,12 @@ fn preview_card(
                 .child(
                     text(move || {
                         if !fixture_art && store.hub_header().hint == Some(HubHint::FullScreen) {
-                            tr("Preview · OK for full screen").to_owned()
+                            tr(if ui_kit::touch_surface() {
+                                "Current preview"
+                            } else {
+                                "Preview · OK for full screen"
+                            })
+                            .to_owned()
                         } else if store.scores() == Scores::Hidden && !fixture_art {
                             tr("Current preview").to_owned()
                         } else {
@@ -460,21 +465,24 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
             })
             .test_id("sports-watch-state"),
         )
-        .child(
-            text(move || {
-                header.with(|header| {
-                    header.hint.map_or_else(String::new, |hint| {
-                        let league = header.event.as_ref().map(|event| &event.league);
-                        hub_hint_word(hint, league).to_owned()
+        .child(when(
+            || !ui_kit::touch_surface(),
+            move || {
+                text(move || {
+                    header.with(|header| {
+                        header.hint.map_or_else(String::new, |hint| {
+                            let league = header.event.as_ref().map(|event| &event.league);
+                            hub_hint_word(hint, league).to_owned()
+                        })
                     })
                 })
-            })
-            .font_family(SANS)
-            .text_size(move || size.text_px(HEADER_TIMES))
-            .text_color(rgb(BRIGHT_TEXT))
-            .number_of_lines(1)
-            .test_id("sports-ok-hint"),
-        )
+                .font_family(SANS)
+                .text_size(move || size.text_px(HEADER_TIMES))
+                .text_color(rgb(BRIGHT_TEXT))
+                .number_of_lines(1)
+                .test_id("sports-ok-hint")
+            },
+        ))
         .child(when(
             move || {
                 !store.hub_header().load.empty_favorites
