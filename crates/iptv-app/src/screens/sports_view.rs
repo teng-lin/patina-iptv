@@ -433,7 +433,9 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
                             }
                             if let Some(replay) = &header.replay_retention {
                                 return match &header.channel {
-                                    Some((channel, _)) => format!("{channel} · {replay}"),
+                                    Some((channel, status)) => {
+                                        format!("{channel} · {replay} · {status}")
+                                    }
                                     None => replay.clone(),
                                 };
                             }

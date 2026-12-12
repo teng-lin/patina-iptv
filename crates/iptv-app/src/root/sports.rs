@@ -1186,7 +1186,7 @@ fn publish_snapshot(
                 replay_until
                     .entry(choice.option.event.clone())
                     .or_insert_with(Vec::new)
-                    .push((choice.option.channel.clone(), until));
+                    .push((choice.option.channel.clone(), choice.option.airing, until));
             }
             Choice {
                 option: choice.option.clone(),

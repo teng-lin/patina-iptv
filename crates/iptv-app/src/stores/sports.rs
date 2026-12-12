@@ -74,7 +74,7 @@ pub(crate) struct Snapshot {
     pub fixture_events: BTreeSet<EventKey>,
     pub fresh_fixture_events: BTreeSet<EventKey>,
     pub fixture_completions: BTreeMap<EventKey, i64>,
-    pub replay_until: BTreeMap<EventKey, Vec<(Identity, i64)>>,
+    pub replay_until: BTreeMap<EventKey, Vec<(Identity, Interval, i64)>>,
     pub cup_airings: BTreeMap<TeamKey, Vec<GuideCupAiring>>,
     pub suppressed_fixtures: Vec<Event>,
     pub fixture_labels: BTreeMap<EventKey, String>,
@@ -1159,18 +1159,15 @@ impl SportsStore {
         })
     }
 
-    fn replay_until(self, event: &EventKey) -> Option<i64> {
+    fn replay_until(self, option: &WatchOption) -> Option<i64> {
         self.snapshot.with(|snapshot| {
             snapshot
                 .replay_until
-                .get(snapshot.canonical(event))
-                .into_iter()
-                .flatten()
-                .filter(|(channel, until)| {
-                    *until >= self.now() && self.channel_availability(channel) == Some(true)
+                .get(snapshot.canonical(&option.event))?
+                .iter()
+                .find_map(|(channel, airing, until)| {
+                    (channel == &option.channel && *airing == option.airing).then_some(*until)
                 })
-                .map(|(_, until)| *until)
-                .max()
         })
     }
 
@@ -1657,7 +1654,18 @@ impl SportsStore {
             .as_ref()
             .map(|event| self.channel_facts(&event.key, ChoiceOrder::PANEL));
         let hint = if let Some(event) = event.as_ref() {
-            Some(self.hub_hint(event))
+            Some(if event.status == EventStatus::Final {
+                if channels
+                    .as_ref()
+                    .is_some_and(|channels| channels.first.is_some())
+                {
+                    HubHint::Replay
+                } else {
+                    HubHint::Channels
+                }
+            } else {
+                self.hub_hint(event)
+            })
         } else if self.pane() == Pane::ClubGuide {
             Some(HubHint::WatchCup)
         } else if absence.is_some_and(|absence| self.fixture_row_failed(absence)) {
@@ -1737,32 +1745,24 @@ impl SportsStore {
     }
 
     fn hub_hint(self, event: &Event) -> HubHint {
-        if event.status != EventStatus::Final {
-            let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
-            if self
-                .choices(&event.key, ChoiceOrder::SNAPSHOT)
-                .iter()
-                .any(|choice| playing(&choice.option).is_some())
-            {
-                return HubHint::FullScreen;
-            }
-            if let Some(choice) = self.preferred_live_choice(&event.key) {
-                return if self.offers_watch_question(&choice) {
-                    HubHint::WatchOrReplay
-                } else {
-                    HubHint::Preview
-                };
-            }
+        let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
+        if self
+            .choices(&event.key, ChoiceOrder::SNAPSHOT)
+            .iter()
+            .any(|choice| playing(&choice.option).is_some())
+        {
+            return HubHint::FullScreen;
+        }
+        if let Some(choice) = self.preferred_live_choice(&event.key) {
+            return if self.offers_watch_question(&choice) {
+                HubHint::WatchOrReplay
+            } else {
+                HubHint::Preview
+            };
         }
         match self.details_actions(&event.key, None).first() {
             Some(DetailsAction::Reminder(_)) => HubHint::Reminder,
-            Some(DetailsAction::FromKickoff(_))
-                if event.status != EventStatus::Final
-                    || !self.retained_final(&event.key)
-                    || self.replay_until(&event.key).is_some() =>
-            {
-                HubHint::Replay
-            }
+            Some(DetailsAction::FromKickoff(_)) => HubHint::Replay,
             _ => HubHint::Channels,
         }
     }

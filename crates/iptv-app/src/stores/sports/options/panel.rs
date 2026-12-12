@@ -405,7 +405,14 @@ impl SportsStore {
     fn playing_channels(self, event: &Event) -> Vec<Choice> {
         let mut channels = self.channel_rows(&event.key);
         if event.status == EventStatus::Final {
-            channels.retain(|choice| choice.in_schedule && choice.start_over);
+            let now = self.now();
+            channels.retain(|choice| {
+                choice.in_schedule
+                    && choice.start_over
+                    && self
+                        .replay_until(&choice.option)
+                        .is_none_or(|until| until >= now)
+            });
             if channels.iter().any(|choice| self.trusted(choice)) {
                 channels.retain(|choice| self.trusted(choice));
             }
@@ -1051,6 +1058,13 @@ impl SportsStore {
     /// Channel evidence for a row, or the channel to show in the hub header.
     pub(crate) fn channel_facts(self, key: &EventKey, order: ChoiceOrder) -> ChannelFacts {
         let event = self.event(key);
+        if let Some(event) = event
+            .as_ref()
+            .filter(|event| event.status == EventStatus::Final)
+            && (order == ChoiceOrder::PANEL || self.retained_final(&event.key))
+        {
+            return self.finished_channel_facts(event, order);
+        }
         let playing = (order == ChoiceOrder::PANEL)
             .then(|| {
                 let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
@@ -1097,13 +1111,6 @@ impl SportsStore {
             && event
                 .as_ref()
                 .is_some_and(|event| matchup_for(&event.league.0).show_guide_candidate_count);
-        let replay_retention = event
-            .as_ref()
-            .and_then(|event| self.finished_replay_text(event));
-        let finished = event
-            .as_ref()
-            .zip(replay_retention.as_ref())
-            .map(|(event, replay)| format!("{} · {replay}", finished_label(Some(&event.league))));
         ChannelFacts {
             candidates: if show_candidates {
                 self.candidate_count(key)
@@ -1114,6 +1121,35 @@ impl SportsStore {
                 .as_ref()
                 .filter(|_| !use_viewer_channel)
                 .and_then(|event| self.channel_notice(event)),
+            first,
+            finished: None,
+            replay_retention: None,
+        }
+    }
+
+    fn finished_channel_facts(self, event: &Event, order: ChoiceOrder) -> ChannelFacts {
+        // Keep the summary on the same replay the panel focuses.
+        let replay = self.playing_channels(event).into_iter().next();
+        let first = replay.as_ref().and_then(|choice| {
+            let status = match (order, self.channel_tag(choice)) {
+                (_, PanelTag::Confirmed) => tr("Confirmed by you"),
+                (ChoiceOrder::PANEL, PanelTag::Verified) => tr("Verified"),
+                (ChoiceOrder::PANEL, PanelTag::NotVerified) => tr("Not verified"),
+                _ => return None,
+            };
+            Some((self.channel_label(&choice.option), status))
+        });
+        let replay_retention = replay.as_ref().map_or_else(
+            || Some(tr("No replay kept").to_owned()),
+            |choice| self.finished_replay_text(choice),
+        );
+        let finished = replay_retention
+            .as_ref()
+            .filter(|_| order == ChoiceOrder::SNAPSHOT)
+            .map(|replay| format!("{} · {replay}", finished_label(Some(&event.league))));
+        ChannelFacts {
+            candidates: 0,
+            notice: None,
             first,
             finished,
             replay_retention,
@@ -1211,16 +1247,12 @@ impl SportsStore {
         })
     }
 
-    fn finished_replay_text(self, event: &Event) -> Option<String> {
-        self.retained_final(&event.key).then(|| {
-            self.replay_until(&event.key).map_or_else(
-                || tr("No replay kept").to_owned(),
-                |end| {
-                    let when = club_datetime(end);
-                    trf("Replay until {when}", &[("when", when.as_str().into())])
-                },
-            )
-        })
+    fn finished_replay_text(self, choice: &Choice) -> Option<String> {
+        let when = club_datetime(self.replay_until(&choice.option)?);
+        Some(trf(
+            "Replay until {when}",
+            &[("when", when.as_str().into())],
+        ))
     }
 
     pub(crate) fn play_cup(self, absence: &Absence) {

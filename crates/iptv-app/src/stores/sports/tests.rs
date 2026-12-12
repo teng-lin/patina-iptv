@@ -1336,6 +1336,111 @@ fn a_finished_games_panel_offers_only_replays_and_focuses_the_first_one() {
 }
 
 #[test]
+fn retained_final_uses_the_panels_first_replay_for_its_channel_and_deadline() {
+    use iptv_presentation::{
+        menu::{MenuItem, Row},
+        sports::PanelTag,
+    };
+
+    for (league, status) in [("premier-league", "Full time"), ("nfl", "Final")] {
+        with_store(Hooks::default(), |store| {
+            let mut done = event("generated-final", -7_500, EventStatus::Final);
+            done.league = LeagueKey(league.into());
+            done.interval = Some(interval(-7_500, -300));
+            let team = schedule_team_key(&done.league, &done.participants[0]);
+
+            let mut linear = choice(&done, "Generated linear feed");
+            linear.option.airing = interval(-7_500, 1_500);
+            let mut archive = choice(&done, "Generated archive feed");
+            archive.option.status = WatchStatus::Possible;
+            archive.start_over = true;
+            let expiry = archive.option.airing.start() + 86_400;
+            let mut snapshot = Snapshot {
+                events: vec![done.clone()],
+                options: vec![linear, archive.clone()],
+                replay_until: [(
+                    done.key.clone(),
+                    vec![(
+                        archive.option.channel.clone(),
+                        archive.option.airing,
+                        expiry,
+                    )],
+                )]
+                .into(),
+                follows: SportsFollows {
+                    teams: [team].into(),
+                    ..SportsFollows::default()
+                },
+                ..Snapshot::default()
+            };
+
+            let check_replay = || {
+                let panel = store.panel_rows(&game(&done)).unwrap();
+                let replay = panel
+                    .rows
+                    .iter()
+                    .find(|(row, _)| matches!(row, Row::Action { item: MenuItem::Sports(item), .. } if Some(*item) == panel.initial))
+                    .expect("the panel has a focused replay");
+                assert!(
+                    replay.1.title.contains("Generated archive feed"),
+                    "{league}"
+                );
+                assert_eq!(replay.1.tag, Some(PanelTag::NotVerified), "{league}");
+
+                let deadline = format!(
+                    "Replay until {}, {}",
+                    crate::kit::clock::date_only(expiry),
+                    crate::kit::clock::time_only(expiry)
+                );
+                let header = store.hub_header();
+                assert_eq!(
+                    header.channel,
+                    Some(("Generated archive feed".into(), "Not verified")),
+                    "{league}"
+                );
+                assert_eq!(
+                    header.replay_retention.as_deref(),
+                    Some(deadline.as_str()),
+                    "{league}"
+                );
+                assert_eq!(header.hint, Some(HubHint::Replay), "{league}");
+                let label = store
+                    .channel_facts(&done.key, ChoiceOrder::SNAPSHOT)
+                    .finished;
+                assert_eq!(label, Some(format!("{status} · {deadline}")), "{league}");
+            };
+            store.publish(Some(snapshot.clone()));
+            check_replay();
+
+            let mut later = choice(&done, "Generated second archive feed");
+            later.option.status = WatchStatus::Possible;
+            later.number = Some(8);
+            later.start_over = true;
+            snapshot.replay_until.get_mut(&done.key).unwrap().push((
+                later.option.channel.clone(),
+                later.option.airing,
+                later.option.airing.start() + 2 * 86_400,
+            ));
+            snapshot.options.push(later);
+            store.publish(Some(snapshot.clone()));
+            check_replay();
+
+            snapshot.options.truncate(1);
+            snapshot.replay_until.clear();
+            store.publish(Some(snapshot));
+            let header = store.hub_header();
+            assert_eq!(header.channel, None, "{league}");
+            assert_eq!(
+                header.replay_retention.as_deref(),
+                Some("No replay kept"),
+                "{league}"
+            );
+            assert_eq!(header.hint, Some(HubHint::Channels), "{league}");
+        });
+    }
+}
+
+#[test]
 fn retained_finals_and_panel_rows_use_localized_league_words() {
     use crate::kit::i18n::in_language;
 
