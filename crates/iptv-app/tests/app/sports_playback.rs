@@ -35,7 +35,8 @@ fn launch(home: Home, server: &Server, archive: bool) -> Fixture {
     )
 }
 
-const MATCHUP_VISIBLE: &str = "text:/Northport vs (Lake City|Summit)/";
+const CURRENT_GUIDE_PROGRAMME: &str =
+    "id:guide-row >> text:/Generated live|Northport vs Lake City/";
 
 fn launch_with_guide(
     home: Home,
@@ -46,7 +47,7 @@ fn launch_with_guide(
 ) -> Fixture {
     wait_for_guide(
         launch_inner(home, server, archive, xml, false, |_, _| {}, configure),
-        MATCHUP_VISIBLE,
+        CURRENT_GUIDE_PROGRAMME,
     )
 }
 
@@ -67,7 +68,7 @@ pub(super) fn launch_prepared(
         xml,
         prepare,
         configure,
-        MATCHUP_VISIBLE,
+        CURRENT_GUIDE_PROGRAMME,
     )
 }
 
@@ -98,7 +99,7 @@ fn launch_locked(
 ) -> Fixture {
     wait_for_guide(
         launch_inner(home, server, archive, xml, locked, |_, _| {}, configure),
-        MATCHUP_VISIBLE,
+        CURRENT_GUIDE_PROGRAMME,
     )
 }
 

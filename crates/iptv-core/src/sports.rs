@@ -35,13 +35,33 @@ pub struct TeamKey(pub String);
 impl TeamKey {
     /// Build the stable fallback identity for a fixture provider's team.
     pub fn fixture(provider: &str, sport: &str, league: &str, id: &str) -> Self {
+        let league = match (provider, sport, league) {
+            ("espn", "football", "ncaaf") => "college-football",
+            _ => league,
+        };
         Self(format!("fixture:{provider}:{sport}:{league}:{id}"))
+    }
+
+    /// Use the current provider namespace for a saved college football team.
+    pub fn into_canonical(self) -> Self {
+        if let Some(["espn", "football", "ncaaf", id]) = self.fixture_scope() {
+            Self::fixture("espn", "football", "ncaaf", id)
+        } else {
+            self
+        }
+    }
+
+    /// Previous persisted team key used for college football ranks and event hashes.
+    pub fn legacy_college_football(&self) -> Option<String> {
+        let id = self.fixture_id("espn", "football", "ncaaf")?;
+        Some(format!("fixture:espn:football:ncaaf:{id}"))
     }
 
     /// Canonical league segment, including for legacy slash-separated local keys.
     pub fn league(&self) -> Option<&str> {
         if self.0.starts_with("fixture:") {
-            self.fixture_scope().map(|[_, _, league, _]| league)
+            self.fixture_scope()
+                .map(|[provider, sport, league, _]| Self::fixture_league(provider, sport, league))
         } else {
             let (league, id) = self.0.split_once([':', '/'])?;
             (!league.is_empty() && !id.is_empty()).then_some(league)
@@ -51,7 +71,16 @@ impl TeamKey {
     /// Provider ID only when all scope segments agree.
     pub fn fixture_id(&self, provider: &str, sport: &str, league: &str) -> Option<&str> {
         let [key_provider, key_sport, key_league, id] = self.fixture_scope()?;
+        let key_league = Self::fixture_league(key_provider, key_sport, key_league);
+        let league = Self::fixture_league(provider, sport, league);
         ((key_provider, key_sport, key_league) == (provider, sport, league)).then_some(id)
+    }
+
+    fn fixture_league<'a>(provider: &str, sport: &str, league: &'a str) -> &'a str {
+        match (provider, sport, league) {
+            ("espn", "football", "college-football") => "ncaaf",
+            _ => league,
+        }
     }
 
     fn fixture_scope(&self) -> Option<[&str; 4]> {

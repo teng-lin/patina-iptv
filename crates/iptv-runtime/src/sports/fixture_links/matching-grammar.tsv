@@ -24,6 +24,11 @@ ambiguous-football-hint	abstain	other-league:premier-league	ncaaf	Bracken State	
 explicit-american-football	confirmed	other-league:premier-league	nfl	Bracken State	Cinder Bay	Generated Grammar Feed	American Football: Bracken State vs Cinder Bay		0	live	missed
 # Match separators, title metadata and safe team boundaries
 away-at	confirmed	ordinary	ncaaf	Bracken State	Cinder Bay	Generated Grammar Feed	Bracken State at Cinder Bay		0	live	-
+ncaaf-qualified-local-aliases	confirmed	ordinary	ncaaf	Briarport (Coast) Glimmers|||||990001	Quillgate State Rimebirds|||||990003	Generated Grammar Feed	College Football: Briarport Coast at Quillgate State		0	live	-
+ncaaf-two-qualified-campuses	confirmed	ordinary	ncaaf	Briarport (Coast) Glimmers|||||990001	Briarport (Vale) Thrumwings|||||990002	Generated Grammar Feed	NCAAF: Briarport Vale vs Briarport Coast		0	live	-
+ncaaf-two-am-schools	confirmed	ordinary	ncaaf	Driftmere A&M Gales|||||990005	Fablewick A&M Lanterns|||||990006	Generated Grammar Feed	NCAAF: Driftmere AM at Fablewick A&M		0	live	-
+ncaaf-aliases-without-scope	abstain	ordinary	ncaaf	Briarport (Coast) Glimmers|||||990001	Quillgate State Rimebirds|||||990003	Generated Grammar Feed	Briarport Coast at Quillgate State		0	live	-
+ncaaf-reused-provider-name	abstain	ordinary	ncaaf	Briarport (Coast) Glimmers|Briarport Coast||||990009	Quillgate State Rimebirds|Quillgate State||||990003	Generated Grammar Feed	NCAAF: Briarport Coast at Quillgate State		0	live	-
 away-at-sign	confirmed	ordinary	ncaaf	Bracken State	Cinder Bay	Generated Grammar Feed	Bracken State @ Cinder Bay		0	live	-
 separator-x	confirmed	ordinary	ncaaf	Bracken State	Cinder Bay	Generated Grammar Feed	Bracken State x Cinder Bay		0	live	missed
 separator-v-reversed	confirmed	ordinary	ncaaf	Bracken State	Cinder Bay	Generated Grammar Feed	Cinder Bay v Bracken State		0	live	-
