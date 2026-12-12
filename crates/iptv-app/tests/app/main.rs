@@ -97,6 +97,7 @@ mod screens_look;
 mod search_history;
 mod sports_nba;
 mod sports_playback;
+mod sports_premier_league;
 mod sports_ui;
 mod sports_watch;
 mod stalker_cancel;

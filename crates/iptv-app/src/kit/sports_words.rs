@@ -103,19 +103,19 @@ impl StartWording {
 }
 
 pub(crate) fn strip_matchup(matchup: Matchup<'_>) -> String {
-    let (Some(order), [first, second]) = (matchup.venue_order(), matchup.teams()) else {
+    let (Some(MatchupOrder::AwayFirst), [away, home]) = (matchup.venue_order(), matchup.teams())
+    else {
         return matchup_title(matchup);
     };
-    let [away, home] = order.away_home(first.name.as_str(), second.name.as_str());
-    if away.is_empty() || home.is_empty() {
+    if away.name.is_empty() || home.name.is_empty() {
         return matchup_title(matchup);
     }
     trf(
-        match order {
-            MatchupOrder::AwayFirst => "{away} at {home}",
-            MatchupOrder::HomeFirst => "{home} versus {away}",
-        },
-        &[("away", away.into()), ("home", home.into())],
+        "{away} at {home}",
+        &[
+            ("away", away.name.as_str().into()),
+            ("home", home.name.as_str().into()),
+        ],
     )
 }
 
@@ -425,7 +425,7 @@ mod tests {
             event.participants.reverse();
             assert_eq!(
                 strip_matchup(event.matchup(&[VenueRole::Home, VenueRole::Away])),
-                "Red Valley versus Bayview Bulls"
+                "Red Valley – Bayview Bulls"
             );
         });
     }

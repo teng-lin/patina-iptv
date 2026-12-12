@@ -1486,7 +1486,7 @@ fn a_failed_refresh_keeps_the_display_order_of_the_retained_game() {
         let roles = snapshot.venue_roles.get(&key).unwrap();
         assert_eq!(
             in_language("en", || strip_matchup(retained.matchup(roles))),
-            "Red Valley versus Juniper"
+            "Red Valley – Juniper"
         );
     });
 }
