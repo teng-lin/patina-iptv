@@ -19,13 +19,16 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+#[cfg(all(test, feature = "native"))]
+mod roster_tests;
+
 #[cfg(any(test, feature = "test-support"))]
 const GENERATED_PROVIDER: &str = "generated-scoreboard";
 const MAX_LABEL_BYTES: usize = 120;
 
 #[derive(Clone, Copy)]
 struct Namespace<'a> {
-    league: &'static League,
+    league: &'a League,
     provider: &'a str,
 }
 
@@ -485,7 +488,7 @@ pub fn parse_teams(bytes: &[u8]) -> Result<Vec<ProviderTeam>, FixtureError> {
 pub(super) fn parse_teams_for(
     bytes: &[u8],
     provider: &str,
-    league: &'static League,
+    league: &League,
 ) -> Result<Vec<ProviderTeam>, FixtureError> {
     let namespace = Namespace { league, provider };
     let json = document(bytes, MAX_BODY)?;
@@ -542,29 +545,21 @@ fn provider_team(value: &Value, namespace: Namespace<'_>) -> Option<ProviderTeam
     let short = label(&value["shortDisplayName"]);
     let name = label(&value["displayName"]).or(short)?;
     #[cfg(feature = "native")]
-    let canonical = if namespace.provider == super::espn::PROVIDER
-        && !matches!(namespace.league.key, "nhl" | "mlb")
-    {
-        let identify = |name| super::super::directory::team_from_name(namespace.league.key, name);
-        match (identify(name), short.and_then(identify)) {
-            (Some(full), Some(alias)) if full.key != alias.key => None,
-            (full, alias) => full.or(alias),
-        }
-    } else {
-        None
-    };
+    let canonical = (namespace.provider == super::espn::PROVIDER)
+        .then(|| super::super::directory::provider_team_from_names(namespace.league, name, short))
+        .flatten();
     #[cfg(not(feature = "native"))]
     let canonical: Option<Team> = None;
     let key = canonical
         .as_ref()
         .map(|team| team.key.clone())
         .unwrap_or_else(|| {
-            TeamKey(format!(
-                "fixture:{}:{}:{}:{id}",
+            TeamKey::fixture(
                 namespace.provider,
                 namespace.sport(),
-                namespace.league.key
-            ))
+                namespace.league.key,
+                id,
+            )
         });
     let marks = value["logos"]
         .as_array()

@@ -495,10 +495,7 @@ impl SportsStore {
                 ..PanelLine::default()
             },
         );
-        let league = team
-            .0
-            .split_once([':', '/'])
-            .map(|(league, _)| LeagueKey(league.to_owned()));
+        let league = team.league().map(|league| LeagueKey(league.to_owned()));
         Some(PanelRows {
             kicker: league.map_or_else(
                 || tr("Bye week").to_owned(),

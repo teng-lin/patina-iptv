@@ -32,7 +32,7 @@ use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub use directory::listed_teams;
+pub use directory::{listed_teams, roster_team_key};
 pub use reminders::Kickoff;
 
 /// Whether the league participates in the current Sports Hub rollout.
@@ -42,14 +42,8 @@ pub fn league_enabled(key: &str) -> bool {
 
 /// Whether a saved team can participate in the current Sports Hub rollout.
 pub fn team_enabled(key: &TeamKey) -> bool {
-    let league = if let Some(provider_key) = key.0.strip_prefix("fixture:") {
-        // Provider-scoped team keys are fixture:provider:sport:league:team.
-        provider_key.split(':').nth(2)
-    } else {
-        key.0.split_once([':', '/']).map(|(league, _)| league)
-    };
     // Saved keys without a known league stay available for profile management.
-    league
+    key.league()
         .is_none_or(|key| iptv_core::sports::leagues::league(key).is_none() || league_enabled(key))
 }
 

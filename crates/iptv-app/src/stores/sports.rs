@@ -1090,23 +1090,19 @@ impl SportsStore {
             GroupKey::Today => self.group_events(&GroupKey::Following),
             _ => self.group_events(group),
         };
-        // A fixture may name its teams under the provider's keys: a team
-        // whose name plays here is not on a bye either.
-        let playing: BTreeSet<&TeamKey> = events
+        let playing: BTreeSet<TeamKey> = events
             .iter()
-            .flat_map(|event| &event.participants)
-            .map(|team| &team.key)
-            .collect();
-        let names: BTreeSet<String> = events
-            .iter()
-            .flat_map(|event| &event.participants)
-            .map(|team| team.name.to_lowercase())
+            .flat_map(|event| {
+                event.participants.iter().map(|team| {
+                    iptv_runtime::sports::roster_team_key(&event.league, team)
+                        .unwrap_or_else(|| team.key.clone())
+                })
+            })
             .collect();
         candidates
             .into_iter()
             .filter(|team| {
                 !playing.contains(&team.key)
-                    && !names.contains(&team.name.to_lowercase())
                     && preferences
                         .as_ref()
                         .is_none_or(|preferences| !preferences.hidden_teams.contains_key(&team.key))

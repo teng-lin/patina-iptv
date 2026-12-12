@@ -1,10 +1,11 @@
-//! Versioned local guide aliases. Fixture-provider IDs require a separate mapping.
+//! Guide and fixture identities from versioned league rosters.
 use iptv_core::sports::{
     AiringKind, Interval, LeagueKey, Team, TeamKey,
-    leagues::{LEAGUES, League, league, matchup_for},
+    leagues::{LEAGUES, League, TeamEntry, TeamKeyNamespace, league, matchup_for},
     profile::{COMPATIBILITY_GRAMMAR, GuideGrammar},
 };
 use iptv_epg::Broadcast;
+use std::collections::BTreeMap;
 
 pub(super) const OTHER: &str = "other-sports";
 /// Stable grid extents keep changes to a broadcast's actual finish out of cell geometry.
@@ -13,28 +14,24 @@ pub(super) fn nominal_interval(league_key: &LeagueKey, kickoff: i64) -> Option<I
     Interval::new(kickoff, kickoff.checked_add(minutes * 60)?)
 }
 
-#[derive(Clone, Copy)]
-struct Entry {
-    key: &'static str,
-    name: &'static str,
-    initials: &'static str,
-    aliases: &'static str,
-}
-
 #[cfg(any(test, feature = "test-support"))]
 macro_rules! team {
     ($key:literal, $name:literal, $initials:literal) => {
-        Entry {
+        TeamEntry {
             key: $key,
             name: $name,
             initials: $initials,
             aliases: "",
+            group: None,
+            subgroup: None,
+            first_season: None,
+            last_season: None,
         }
     };
 }
 
 #[cfg(any(test, feature = "test-support"))]
-const SYNTHETIC_NBA_TEAMS: &[Entry] = &[
+const SYNTHETIC_NBA_TEAMS: &[TeamEntry] = &[
     team!("northport", "Northport", "NP"),
     team!("lake-city", "Lake City", "LC"),
     team!("bayview", "Bayview", "BV"),
@@ -42,10 +39,18 @@ const SYNTHETIC_NBA_TEAMS: &[Entry] = &[
     team!("east-bay", "East Bay", "EB"),
     team!("milltown", "Milltown", "MT"),
     team!("summit", "Summit", "SU"),
+    TeamEntry {
+        aliases: "glimmers|briar harbor|hd harbor",
+        ..team!("briar-glimmers", "Briar Harbor Glimmers", "BHG")
+    },
+    TeamEntry {
+        aliases: "sunweavers|briar harbor|hd harbor",
+        ..team!("briar-sunweavers", "Briar Harbor Sunweavers", "BHS")
+    },
 ];
 
 #[cfg(any(test, feature = "test-support"))]
-const SYNTHETIC_NFL_TEAMS: &[Entry] = &[
+const SYNTHETIC_NFL_TEAMS: &[TeamEntry] = &[
     team!("ridgefield", "Ridgefield", "RF"),
     team!("high-plains", "High Plains", "HP"),
     team!("northport", "Northport", "NP"),
@@ -54,32 +59,19 @@ const SYNTHETIC_NFL_TEAMS: &[Entry] = &[
 ];
 
 #[cfg(any(test, feature = "test-support"))]
-const SYNTHETIC_MLB_TEAMS: &[Entry] = &[
+const SYNTHETIC_MLB_TEAMS: &[TeamEntry] = &[
     team!("copper-coast", "Copper Coast", "CC"),
     team!("pine-island", "Pine Island", "PI"),
 ];
 
-fn teams(key: &str) -> impl Iterator<Item = Entry> {
-    let directory = league(key)
-        .and_then(|league| league.team_aliases)
-        .unwrap_or_default();
-    let teams = directory
-        .lines()
-        .filter(|row| !row.starts_with('#'))
-        .filter_map(|row| {
-            // Conference and division follow the aliases; the hub lists teams
-            // from [`listed_teams`], not by those.
-            let mut fields = row.split('\t');
-            Some(Entry {
-                key: fields.next()?,
-                name: fields.next()?,
-                initials: fields.next()?,
-                aliases: fields.next()?,
-            })
-        });
+pub(super) fn teams(league: &League) -> impl Iterator<Item = TeamEntry> {
+    let entries = league
+        .roster
+        .into_iter()
+        .flat_map(|roster| roster.active_entries());
     #[cfg(any(test, feature = "test-support"))]
-    let teams = teams.chain(
-        match key {
+    let entries = entries.chain(
+        match league.key {
             "nba" => SYNTHETIC_NBA_TEAMS,
             "nfl" => SYNTHETIC_NFL_TEAMS,
             "mlb" => SYNTHETIC_MLB_TEAMS,
@@ -88,86 +80,195 @@ fn teams(key: &str) -> impl Iterator<Item = Entry> {
         .iter()
         .copied(),
     );
-    teams
+    entries
 }
 
-// The NHL and MLB fixture keys were already used by saved follows before
-// these leagues gained local directories. Use those same identities offline.
-fn team_prefix(league: &str) -> String {
-    match league {
-        "nhl" => "fixture:espn:hockey:nhl:".to_owned(),
-        "mlb" => "fixture:espn:baseball:mlb:".to_owned(),
-        _ => format!("{league}:"),
+pub(super) fn exact_names(entry: TeamEntry) -> impl Iterator<Item = &'static str> {
+    [entry.name, entry.initials]
+        .into_iter()
+        .chain(entry.aliases.split('|').filter(|alias| !alias.is_empty()))
+}
+
+fn team_value(league: &League, entry: TeamEntry) -> Team {
+    let namespace = league
+        .roster
+        .map_or(TeamKeyNamespace::LocalSlug, |roster| roster.namespace);
+    Team {
+        key: namespace.key(league.key, entry.key),
+        name: entry.name.to_owned(),
+        initials: entry.initials.to_owned(),
     }
 }
 
-fn team(league: &str, text: &str) -> Option<Team> {
-    let mut matches = teams(league).filter(|entry| {
-        text == iptv_search::fold(entry.name)
-            || text.eq_ignore_ascii_case(entry.initials)
-            || entry
-                .aliases
-                .split('|')
-                .any(|alias| !alias.is_empty() && text == alias)
-    });
-    let value = matches.next()?;
-    if matches.next().is_some() {
-        return None;
+struct FoldedNames {
+    full: String,
+    initials: String,
+    aliases: &'static str,
+}
+
+impl FoldedNames {
+    fn new(entry: TeamEntry) -> Self {
+        Self {
+            full: iptv_search::fold(entry.name),
+            initials: iptv_search::fold(entry.initials),
+            aliases: entry.aliases,
+        }
     }
-    Some(Team {
-        key: TeamKey(format!("{}{}", team_prefix(league), value.key)),
-        name: value.name.to_owned(),
-        initials: value.initials.to_owned(),
-    })
+
+    fn aliases(&self) -> impl Iterator<Item = &str> {
+        self.aliases.split('|').filter(|alias| !alias.is_empty())
+    }
+
+    fn exact(&self) -> impl Iterator<Item = &str> {
+        [self.full.as_str(), self.initials.as_str()]
+            .into_iter()
+            .chain(self.aliases())
+    }
+
+    // Providers also send places and mascots separately. Infer them from
+    // qualified names to detect conflicts, without admitting them as exact aliases.
+    fn fragments(&self) -> impl Iterator<Item = &str> {
+        let mascot = self
+            .aliases()
+            .filter(|alias| {
+                self.full
+                    .strip_suffix(alias)
+                    .is_some_and(|part| part.ends_with(' '))
+            })
+            .max_by_key(|alias| alias.len())
+            .or_else(|| self.full.rsplit_once(' ').map(|(_, last)| last));
+        mascot.into_iter().flat_map(|mascot| {
+            std::iter::once(self.full.as_str())
+                .chain(self.aliases())
+                .filter_map(move |name| name.strip_suffix(mascot)?.strip_suffix(' '))
+                .chain(std::iter::once(mascot))
+        })
+    }
+
+    fn all(&self) -> impl Iterator<Item = &str> {
+        self.exact().chain(self.fragments())
+    }
+}
+
+fn exact_entry(scope: &League, name: &str) -> Option<TeamEntry> {
+    let entry =
+        teams(scope).find(|entry| FoldedNames::new(*entry).exact().any(|alias| alias == name))?;
+    let shared = teams(scope)
+        .filter(|other| other.key != entry.key)
+        .any(|other| FoldedNames::new(other).all().any(|alias| alias == name));
+    (!shared).then_some(entry)
+}
+
+fn team(key: &str, folded_name: &str) -> Option<Team> {
+    let scope = league(key)?;
+    Some(team_value(scope, exact_entry(scope, folded_name)?))
 }
 
 /// Every team of a league whose hub rows list each one, bye weeks
 /// included: the NFL's directory. Test builds list the synthetic teams.
-pub fn listed_teams(league: &LeagueKey) -> Vec<Team> {
-    if league.0 != "nfl" {
+pub fn listed_teams(league_key: &LeagueKey) -> Vec<Team> {
+    if league_key.0 != "nfl" {
         return Vec::new();
     }
+    let league = league(&league_key.0).expect("built-in NFL league");
     #[cfg(any(test, feature = "test-support"))]
     let entries = SYNTHETIC_NFL_TEAMS.iter().copied();
     #[cfg(not(any(test, feature = "test-support")))]
-    let entries = teams(&league.0);
-    entries
-        .map(|entry| Team {
-            key: TeamKey(format!("{}{}", team_prefix(&league.0), entry.key)),
-            name: entry.name.to_owned(),
-            initials: entry.initials.to_owned(),
-        })
-        .collect()
+    let entries = teams(league);
+    entries.map(|entry| team_value(league, entry)).collect()
 }
 
 pub(super) fn team_from_name(league: &str, name: &str) -> Option<Team> {
     team(league, &iptv_search::fold(name))
 }
 
-fn participant_entry(league: &str, participant: &Team) -> Option<Entry> {
-    let prefix = team_prefix(league);
-    let known = if participant.key.0.starts_with(&prefix) {
-        None
-    } else {
-        team_from_name(league, &participant.name)
-    };
-    let key = known.as_ref().map_or(&participant.key, |team| &team.key);
-    let suffix = key.0.strip_prefix(&prefix)?;
-    teams(league).find(|entry| entry.key == suffix)
+/// Resolve ESPN labels for a slug roster. Provider-ID rosters already use the
+/// saved fixture key, even if a label has changed or the team is out of season.
+#[cfg(feature = "native")]
+pub(in crate::sports) fn provider_team_from_names(
+    league: &League,
+    full: &str,
+    short: Option<&str>,
+) -> Option<Team> {
+    if league.roster?.namespace != TeamKeyNamespace::LocalSlug {
+        return None;
+    }
+    let identify =
+        |name| exact_entry(league, &iptv_search::fold(name)).map(|entry| team_value(league, entry));
+    let full = identify(full);
+    let short = short.and_then(identify);
+    match (full, short) {
+        (Some(full), Some(short)) if full.key != short.key => None,
+        (full, short) => full.or(short),
+    }
 }
 
-pub(super) fn known_names(league: &str, participant: &Team) -> impl Iterator<Item = &'static str> {
-    participant_entry(league, participant)
-        .into_iter()
-        .flat_map(|entry| {
-            [entry.name, entry.initials]
-                .into_iter()
-                .chain(entry.aliases.split('|').filter(|alias| !alias.is_empty()))
-        })
+pub(super) fn participant_entry(league: &str, participant: &Team) -> Option<TeamEntry> {
+    let scope = self::league(league)?;
+    let roster = scope.roster?;
+    if let Some(id) = roster.namespace.id(league, &participant.key) {
+        return teams(scope)
+            .find(|entry| entry.key == id)
+            .or_else(|| roster.entry_for_key(league, &participant.key));
+    }
+    // Older observations with slug rosters can carry fixture IDs. Compare
+    // their names only within the league carried by the observation.
+    let legacy =
+        participant.key.league() == Some(league) || !participant.key.0.contains([':', '/']);
+    if roster.namespace == TeamKeyNamespace::LocalSlug && legacy {
+        return exact_entry(scope, &iptv_search::fold(&participant.name));
+    }
+    None
 }
 
-pub(super) fn known_abbreviation(league: &str, participant: &Team) -> Option<&'static str> {
-    participant_entry(league, participant).map(|entry| entry.initials)
+/// Resolve a fixture participant for roster comparisons. Saved keys and
+/// provider-ID rosters retain their exact identity through label changes.
+pub fn roster_team_key(league: &LeagueKey, participant: &Team) -> Option<TeamKey> {
+    let scope = self::league(&league.0)?;
+    if TeamKeyNamespace::LocalSlug
+        .id(scope.key, &participant.key)
+        .is_some()
+    {
+        return Some(participant.key.clone());
+    }
+    Some(team_value(scope, participant_entry(scope.key, participant)?).key)
+}
+
+pub(super) fn provider_roster_id<'a>(league: &str, key: &'a TeamKey) -> Option<&'a str> {
+    let namespace = self::league(league)?.roster?.namespace;
+    if matches!(namespace, TeamKeyNamespace::ProviderId { .. }) {
+        return namespace.id(league, key);
+    }
+    None
+}
+
+// An empty owner means the name cannot identify one team in this roster.
+fn record_alias(
+    owners: &mut BTreeMap<String, Option<&'static str>>,
+    alias: String,
+    key: &'static str,
+) {
+    let owner = owners.entry(alias).or_insert(Some(key));
+    if *owner != Some(key) {
+        *owner = None;
+    }
+}
+
+pub(super) fn alias_owners(
+    entries: impl IntoIterator<Item = TeamEntry>,
+    variants: impl Fn(&str) -> Vec<String>,
+) -> BTreeMap<String, Option<&'static str>> {
+    let mut owners = BTreeMap::new();
+    for entry in entries {
+        let names = FoldedNames::new(entry);
+        for alias in exact_names(entry)
+            .flat_map(&variants)
+            .chain(names.fragments().flat_map(&variants))
+        {
+            record_alias(&mut owners, alias, entry.key);
+        }
+    }
+    owners
 }
 
 fn without_slot_number(body: &str) -> &str {
@@ -701,36 +802,62 @@ mod tests {
     }
 
     #[test]
-    fn the_nfl_directory_lists_32_teams_in_eight_divisions_of_four() {
-        let directory = league("nfl")
-            .and_then(|league| league.team_aliases)
-            .unwrap();
-        let mut divisions = std::collections::BTreeMap::<_, Vec<&str>>::new();
-        for row in directory.lines().filter(|row| !row.starts_with('#')) {
-            let fields: Vec<_> = row.split('\t').collect();
-            assert_eq!(fields.len(), 6, "{row}");
-            assert!(matches!(fields[4], "AFC" | "NFC"), "{row}");
-            assert!(
-                matches!(fields[5], "East" | "North" | "South" | "West"),
-                "{row}"
-            );
-            divisions
-                .entry((fields[4], fields[5]))
-                .or_default()
-                .push(fields[0]);
+    fn roster_exact_alias_collisions_use_lookup_folding_and_are_declared() {
+        for league in LEAGUES {
+            let Some(roster) = league.roster else {
+                continue;
+            };
+            let mut owners = BTreeMap::new();
+            for entry in roster.active_entries() {
+                let names = FoldedNames::new(entry);
+                for alias in names.aliases() {
+                    assert_eq!(
+                        iptv_search::fold(alias),
+                        alias,
+                        "{}: {}",
+                        league.key,
+                        entry.key
+                    );
+                }
+                for alias in names.exact() {
+                    record_alias(&mut owners, alias.to_owned(), entry.key);
+                }
+            }
+            let shared: Vec<_> = owners
+                .iter()
+                .filter_map(|(alias, owner)| owner.is_none().then_some(alias.as_str()))
+                .collect();
+            let declared: Vec<_> = roster
+                .tsv
+                .lines()
+                .filter_map(|line| line.strip_prefix("# Shared exact aliases: "))
+                .flat_map(|line| line.split('|'))
+                .collect();
+            assert_eq!(shared, declared, "{}", league.key);
         }
+    }
+
+    #[test]
+    fn the_nfl_directory_lists_32_teams_in_eight_divisions_of_four() {
+        let roster = league("nfl").unwrap().roster.unwrap();
+        let mut divisions = BTreeMap::<_, usize>::new();
+        for entry in roster.active_entries() {
+            assert!(matches!(entry.group, Some("AFC" | "NFC")), "{entry:?}");
+            assert!(
+                matches!(entry.subgroup, Some("East" | "North" | "South" | "West")),
+                "{entry:?}"
+            );
+            assert!(
+                !entry.aliases.contains('\t')
+                    && !entry.aliases.contains("AFC")
+                    && !entry.aliases.contains("NFC"),
+                "grouping stays out of the guide aliases"
+            );
+            *divisions.entry((entry.group, entry.subgroup)).or_default() += 1;
+        }
+        assert_eq!(roster.active_entries().count(), 32);
         assert_eq!(divisions.len(), 8);
-        assert!(divisions.values().all(|teams| teams.len() == 4));
-        let nfl = teams("nfl")
-            .filter(|entry| !entry.aliases.is_empty())
-            .count();
-        assert_eq!(nfl, 32, "every directory team parses");
-        assert!(
-            teams("nfl").all(|entry| !entry.aliases.contains('\t')
-                && !entry.aliases.contains("AFC")
-                && !entry.aliases.contains("NFC")),
-            "conference and division stay out of the guide aliases"
-        );
+        assert!(divisions.values().all(|teams| *teams == 4));
         let listed = listed_teams(&LeagueKey("nfl".into()));
         assert!(listed.iter().all(|team| team.key.0.starts_with("nfl:")));
         assert!(listed_teams(&LeagueKey("nba".into())).is_empty());
