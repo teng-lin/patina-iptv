@@ -27,7 +27,7 @@ use iptv_core::playback::{ErrorKind, PlaySource};
 use iptv_core::tracks::Tracks;
 use iptv_guide::EpgSchedule;
 use iptv_guide::playback::{Clock, Resolution, Unavailable};
-use iptv_presentation::playback::ChannelHistory;
+use iptv_presentation::playback::{ChannelHistory, Decision, Outcome, Reopen, Selection};
 use iptv_presentation::playback_health::Health;
 use iptv_presentation::playback_health::Retry;
 use iptv_presentation::player_info::StreamFormat as Format;
@@ -38,7 +38,7 @@ use nsh_core::prelude::*;
 
 use crate::playback::seek;
 use crate::root::live_tune::{
-    LiveHistoryTiming, TuneId, TuneRequest, admit_tile, admitted as live_admitted, live_target,
+    TuneId, TuneKind, TuneRequest, admit_tile, admitted as live_admitted, live_target,
 };
 use crate::wiring::runtime_owner::runtime;
 use crate::{Playback, ViewMode};
@@ -384,7 +384,7 @@ pub struct Player {
     /// By surface; 0 is the full-screen player.
     pub streams: [Stream; SURFACES],
     pub history: Signal<ChannelHistory>,
-    pending_live_history: Stored<Option<(TuneId, LiveHistory)>>,
+    selection: Stored<Selection<TuneId, LiveHistory>>,
     watching: Stored<Option<watch_time::Session>>,
     /// The last channel still starts on its own until something plays.
     resume: Signal<Resume>,
@@ -412,7 +412,7 @@ impl Player {
             vod: signal(None),
             streams,
             history: signal(ChannelHistory::default()),
-            pending_live_history: stored(None),
+            selection: stored(Selection::default()),
             watching: stored(None),
             resume: signal(Resume::Available),
             startup_channel: signal(None),
@@ -432,7 +432,7 @@ impl Player {
             recorded: signal(None),
             streams,
             history: signal(ChannelHistory::default()),
-            pending_live_history: stored(None),
+            selection: stored(Selection::default()),
             watching: stored(None),
             resume: signal(Resume::Finished),
             startup_channel: signal(None),
@@ -481,8 +481,85 @@ impl Player {
         self.startup_channel.with_untracked(Option::is_some)
     }
 
+    pub(crate) fn request_selection(self, id: TuneId) {
+        self.selection.with(|selection| selection.request(id));
+    }
+
+    pub(crate) fn supersede_selection(self) {
+        self.selection.with(Selection::supersede);
+    }
+
+    pub(crate) fn cancel_selection(self, id: TuneId) {
+        self.selection.with(|selection| selection.cancel(id));
+    }
+
+    pub(crate) fn reuse_selection(self, ui: Owner, id: TuneId) -> bool {
+        let session = self.main().health.with_untracked(Health::session);
+        let decision = self
+            .selection
+            .with(|selection| selection.reuse(id, session));
+        let reused = decision.outcome == Some(Outcome::Reused(id));
+        self.apply_selection(ui, decision);
+        reused
+    }
+
+    pub(crate) fn waiting_for_admission(self) -> bool {
+        self.selection
+            .with(|selection| selection.waiting().is_some())
+    }
+
+    pub(crate) fn starting_selection(self) -> Option<TuneId> {
+        self.selection.with(|selection| selection.starting())
+    }
+
+    fn apply_selection(self, ui: Owner, decision: Decision<TuneId, LiveHistory>) {
+        if let Some(history) = decision.history
+            && self
+                .main()
+                .key
+                .with_untracked(|key| key.as_ref() == Some(&history.key))
+        {
+            self.record_live_history(ui, history);
+        }
+    }
+
+    // Health accepts or rejects the event first, including failures from
+    // source resolution. Release all borrows before applying effects.
+    fn update_health(
+        self,
+        ui: Owner,
+        surface: usize,
+        update: impl FnOnce(&mut Health) -> Option<Retry>,
+    ) -> Option<Retry> {
+        let mut retry = None;
+        let mut decision = None;
+        self.stream(surface).health.update(|health| {
+            retry = update(health);
+            if surface == 0 {
+                decision = Some(
+                    self.selection
+                        .with(|selection| selection.observe(health.session(), health.phase())),
+                );
+            }
+        });
+        if let Some(decision) = decision {
+            self.apply_selection(ui, decision);
+        }
+        retry
+    }
+
+    // Invalidate pre-admission work too. An old PIN or evidence reply
+    // must not start a channel over a recording or a different playlist.
+    fn leave_selection(self, ui: Owner) {
+        if let Some(epoch) = crate::root::live_tune::LiveTuneEpoch::of(ui)
+            && epoch.surface == 0
+        {
+            epoch.advance();
+        }
+        self.selection.with(Selection::stop);
+    }
+
     fn manual_tune(self) {
-        self.pending_live_history.with(|pending| *pending = None);
         self.main().reopen_seek.set(None);
         self.resume.set(Resume::Finished);
         self.early.set(None);
@@ -530,7 +607,6 @@ impl Player {
     }
 
     fn forget_live_channels(&self) {
-        self.pending_live_history.with(|pending| *pending = None);
         self.main().key.set(None);
         self.history.set(ChannelHistory::default());
     }
@@ -682,18 +758,26 @@ fn start(
     let mut session = 0;
     let player = crate::root::player::player(ui);
     let main = player.main();
+    let previous = main.health.with_untracked(Health::session);
     main.health.update(|h| session = h.start(live, now));
     main.airing.with(|airing| airing.start(session));
     player.manual_tune();
     let key = crate::wiring::runtime_owner::schedule().channel_key(channel);
     main.key.set(key.clone());
-    if live && let Some(key) = key {
-        let history = live_history(ui, channel, group, key);
-        match request.history {
-            LiveHistoryTiming::OnStart => player.record_live_history(ui, history),
-            LiveHistoryTiming::OnFirstReady => player
-                .pending_live_history
-                .with(|pending| *pending = Some((request.id, history))),
+    match request.kind {
+        TuneKind::Select(timing) => {
+            let history = key
+                .filter(|_| live)
+                .map(|key| live_history(ui, channel, group, key));
+            let decision = player
+                .selection
+                .with(|selection| selection.bind(request.id, session, timing, history));
+            player.apply_selection(ui, decision);
+        }
+        TuneKind::Reopen(kind) => {
+            player
+                .selection
+                .with(|selection| selection.rebind(previous, session, kind));
         }
     }
     if let Some(prepared) = prepared {
@@ -945,9 +1029,7 @@ fn stop_current(ui: nsh_core::prelude::Owner, handoff: Option<&iptv_core::parent
     let Some(native_player) = crate::root::player::try_player(ui) else {
         return;
     };
-    native_player
-        .pending_live_history
-        .with(|pending| *pending = None);
+    native_player.selection.with(Selection::stop);
     crate::playback::seek::cancel(ui);
     native_player.resume.set(Resume::Finished);
     native_player.early.set(None);
@@ -986,6 +1068,7 @@ pub fn play_recording(
     cancel_resolve(0);
     crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);
     crate::root::guide::command(ui, crate::root::guide::GuideCommand::ResetBrowsePlayback);
+    native_player.leave_selection(ui);
     native_player.manual_tune();
     crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPlaying(None));
     native_player.main().key.set(None);
@@ -1035,6 +1118,7 @@ pub fn play_vod(
     crate::wiring::runtime_owner::runtime().close_recording_playback();
     crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);
     crate::root::guide::command(ui, crate::root::guide::GuideCommand::ResetBrowsePlayback);
+    native_player.leave_selection(ui);
     native_player.manual_tune();
     crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPlaying(None));
     native_player.main().key.set(None);
@@ -1108,6 +1192,7 @@ fn close(owner: Owner, player: Player, surface: usize) {
         return;
     }
     if surface == 0 {
+        player.selection.with(Selection::stop);
         player.finish_startup();
     }
     if let Some(epoch) = crate::root::live_tune::LiveTuneEpoch::of(owner)
@@ -1148,10 +1233,18 @@ pub(crate) fn reauthorize(ui: nsh_core::prelude::Owner, surface: usize, allowed:
         );
         return;
     }
-    if let Some(attempt) = airing::attempt(ui, stream, stream.health.get_untracked().session()) {
-        if surface != 0 || !crate::root::sports_tune::staged_on_main(ui) {
-            crate::root::sports_tune::retry(ui, surface, attempt.choice, attempt.playback);
-        }
+    let previous = stream.health.with_untracked(Health::session);
+    if surface == 0 && crate::root::sports_tune::defer_main_reauthorization(ui, previous) {
+        return;
+    }
+    if let Some(attempt) = airing::attempt(ui, stream, previous) {
+        crate::root::sports_tune::retry(
+            ui,
+            surface,
+            attempt.choice,
+            attempt.playback,
+            Reopen::Reauthorize,
+        );
         return;
     }
     let mut session = None;
@@ -1161,6 +1254,9 @@ pub(crate) fn reauthorize(ui: nsh_core::prelude::Owner, surface: usize, allowed:
     if let Some(session) = session {
         stream.parked.set(None);
         if surface == 0 {
+            player
+                .selection
+                .with(|selection| selection.rebind(previous, session, Reopen::Reauthorize));
             recover::resume_position(ui);
         }
         #[cfg(feature = "test-support")]
@@ -2000,10 +2096,10 @@ pub fn previous_channel(ui: nsh_core::prelude::Owner) {
     let player = crate::root::player::player(ui);
     let key = player.history.with_untracked(|history| {
         let current = history.current();
-        let provisional = player.pending_live_history.with(|pending| {
-            pending
-                .as_ref()
-                .is_some_and(|(_, pending)| Some(pending.key.as_str()) != current)
+        let provisional = player.selection.with(|selection| {
+            selection
+                .provisional()
+                .is_some_and(|pending| Some(pending.key.as_str()) != current)
         });
         if provisional {
             current
@@ -2093,6 +2189,8 @@ pub fn source_changed(ui: nsh_core::prelude::Owner) {
             ui,
             crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse),
         );
+    } else {
+        player.leave_selection(ui);
     }
     player.forget_live_channels();
 }
@@ -2704,6 +2802,37 @@ mod admitted_start_tests {
             ],
             "from VOD: {from_vod}",
         );
+        ui.dispose();
+    }
+
+    #[test]
+    fn on_demand_takeover_invalidates_a_waiting_live_grant() {
+        let ns = Runtime::default();
+        let _entered = ns.enter();
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = Rc::new(runtime_owner::new_runtime(directory.path().to_owned()));
+        let (ui, epoch) = create_root(|| {
+            let (player, _) = crate::root::player::build_player_store();
+            crate::stores::window::FixtureStores::default()
+                .with(player)
+                .provide();
+            let epoch = crate::root::live_tune::LiveTuneEpoch::new(0);
+            epoch.provide();
+            epoch
+        });
+        let ticket = epoch.advance();
+        assert!(epoch.is_current(ticket));
+        runtime_owner::with_runtime(runtime, || {
+            ui.run(|| {
+                play_vod(
+                    ui,
+                    generated_vod(),
+                    PlaySource::new("https://example.test/movie.ts"),
+                    false,
+                )
+            });
+        });
+        assert!(!epoch.is_current(ticket));
         ui.dispose();
     }
 

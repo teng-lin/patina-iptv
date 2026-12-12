@@ -511,6 +511,131 @@ fn back_cancels_preparation(home: crate::isolated::Home, verified: bool) {
     }
 }
 
+fn record_live_source(app: &mut Headless) -> crate::recorded::Recorded<serde_json::Value> {
+    let player = crate::vod_library::player(app);
+    let source = crate::recorded::Recorded::<serde_json::Value>::default();
+    let observed = source.clone();
+    app.observe(move |_, batch| {
+        for item in &batch.items {
+            if let nsh_core::MountItem::ComponentProps { id, props } = item
+                && *id == player
+            {
+                for (name, value) in props {
+                    if name.as_ref() == "source"
+                        && let Some(value) = value
+                    {
+                        observed.record(|source| *source = crate::support::upstream_source(value));
+                    }
+                }
+            }
+        }
+    });
+    source
+}
+
+/// Wait for a new native token, then check which channel actually opened.
+fn ready_live_source(
+    app: &mut Headless,
+    source: &crate::recorded::Recorded<serde_json::Value>,
+    previous: Option<u64>,
+    expected: &str,
+) -> u64 {
+    let next = source.wait(app, "new live feed published", WAIT, |s| {
+        s["token"].is_u64() && s["token"].as_u64() != previous
+    });
+    assert_eq!(next["url"], expected);
+    let token = next["token"].as_u64().unwrap();
+    send(app, "state", json!({"state": "ready", "token": token}));
+    token
+}
+
+#[test]
+fn reauthorizing_the_preview_cannot_replace_a_game_in_the_switch_delay() {
+    let Some(home) = sports_home!() else { return };
+    reauthorize_during_switch(home, false);
+}
+
+#[test]
+fn reauthorizing_the_preview_resumes_it_if_the_switch_is_canceled() {
+    let Some(home) = sports_home!() else { return };
+    reauthorize_during_switch(home, true);
+}
+
+fn reauthorize_during_switch(home: crate::isolated::Home, cancel: bool) {
+    let server = streams();
+    let mut fixture = launch(&server, home, true, &[]);
+    let app: &mut Headless = &mut fixture.app;
+    let source = record_live_source(app);
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    select(app);
+    let preview = ready_live_source(app, &source, None, &server.url("/b.m3u8"));
+    let opens = iptv_app::player_opens(0);
+
+    // Local B still owns the native surface while the hub delays the Local C tune.
+    step(app.press("id:sports-timeline >> role:cell[/^Red Valley – Summit/] >> nth=0"));
+    wait_text(app, "sports-focused-event", OTHER_GAME);
+    assert_eq!(iptv_app::player_opens(0), opens);
+    send(
+        app,
+        "reauthorize",
+        json!({"token": preview, "allowed": true}),
+    );
+    if cancel {
+        step(app.back());
+        step(app.wait_for_gone("id:sports-screen", WAIT));
+    }
+    step(app.run_for(DELAY));
+
+    let expected = if cancel { "/b.m3u8" } else { "/c.m3u8" };
+    ready_live_source(app, &source, Some(preview), &server.url(expected));
+    if !cancel {
+        step(app.press("id:sports-preview"));
+        wait_text(app, "player-banner-game", OTHER_GAME);
+    }
+    assert_eq!(iptv_app::player_opens(0), opens + 1);
+}
+
+#[test]
+fn reauthorizing_an_ordinary_channel_cannot_displace_a_game_in_preparation() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, true, &[]);
+    let app: &mut Headless = &mut fixture.app;
+    let source = record_live_source(app);
+    step(app.press("id:guide-row >> label:Local A"));
+    step(app.run_for(DELAY));
+    let ordinary = ready_live_source(app, &source, None, &server.url("/a.m3u8"));
+    let opens = iptv_app::player_opens(0);
+    let requests = iptv_app::main_tune_requests();
+
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    let preparation = iptv_app::hold_source_preparation();
+    let finished =
+        iptv_app::watch_playback_continuation(0, iptv_app::PlaybackContinuation::LivePreparation);
+    select(app);
+    step(app.wait_outside("Local B is preparing", WAIT, || {
+        preparation.wait_entered(Duration::ZERO)
+    }));
+
+    // Reopening Local A here would change the session under Local B's reservation.
+    send(
+        app,
+        "reauthorize",
+        json!({"token": ordinary, "allowed": true}),
+    );
+    drop(preparation);
+    step(app.wait_outside("Local B preparation returned", WAIT, || {
+        finished.load(Ordering::Acquire)
+    }));
+    assert_eq!(iptv_app::main_tune_requests(), requests + 1);
+    ready_live_source(app, &source, Some(ordinary), &server.url("/b.m3u8"));
+    step(app.press("id:sports-preview"));
+    wait_text(app, "player-banner-game", CURRENT_GAME);
+    assert_eq!(iptv_app::player_opens(0), opens + 1);
+}
+
 #[test]
 fn back_restores_the_original_game_while_a_verified_source_is_loading() {
     let Some(home) = sports_home!() else { return };

@@ -10,6 +10,7 @@ use std::num::NonZeroU64;
 
 use iptv_core::guide::Schedule;
 use iptv_core::parental::Target;
+use iptv_presentation::playback::{LiveHistoryTiming, Reopen};
 use iptv_runtime::Runtime;
 use iptv_runtime::model::{LiveViewingCapacity, SourceId};
 use iptv_runtime::parental::{VerifiedGrant, ViewingAdmission};
@@ -26,14 +27,21 @@ use crate::stores::window::WindowSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TuneId {
     owner: Owner,
-    surface: usize,
+    /// Auxiliary tiles share the window but have their own admission clock.
+    surface: Option<usize>,
     origin: NonZeroU64,
 }
 
+impl TuneId {
+    pub(super) fn is_main(self) -> bool {
+        self.surface == Some(0)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LiveHistoryTiming {
-    OnStart,
-    OnFirstReady,
+pub(crate) enum TuneKind {
+    Select(LiveHistoryTiming),
+    Reopen(Reopen),
 }
 
 /// Live history policy belongs to the viewer's choice, independent of how
@@ -41,7 +49,7 @@ pub(crate) enum LiveHistoryTiming {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TuneRequest {
     pub(crate) id: TuneId,
-    pub(crate) history: LiveHistoryTiming,
+    pub(crate) kind: TuneKind,
 }
 
 /// Per-window generation counter for live-tune requests.
@@ -53,6 +61,7 @@ pub(crate) struct TuneRequest {
 pub(crate) struct LiveTuneEpoch {
     owner: Owner,
     epoch: Stored<u64>,
+    auxiliary: Stored<u64>,
     /// The ticket of the tune the current one continues (itself, unless it
     /// resumed after a PIN or a capacity wait).
     origin: Stored<u64>,
@@ -64,6 +73,7 @@ impl LiveTuneEpoch {
         Self {
             owner: Owner::current(),
             epoch: stored(0),
+            auxiliary: stored(0),
             origin: stored(0),
             surface,
         }
@@ -79,6 +89,19 @@ impl LiveTuneEpoch {
     }
 
     pub(crate) fn advance(self) -> u64 {
+        // Choosing a new channel supersedes a provisional start even before
+        // the guide's switch delay has produced an admission request.
+        if self.surface == 0
+            && self.owner.is_live()
+            && let Some(player) = crate::root::player::try_player(self.owner)
+        {
+            player.supersede_selection();
+        }
+        self.issue()
+    }
+
+    fn issue(self) -> u64 {
+        self.next_auxiliary();
         let ticket = self.next();
         self.origin.try_with(|origin| *origin = ticket);
         ticket
@@ -92,10 +115,18 @@ impl LiveTuneEpoch {
     }
 
     fn next(self) -> u64 {
+        self.bump(self.epoch)
+    }
+
+    fn next_auxiliary(self) -> u64 {
+        self.bump(self.auxiliary)
+    }
+
+    fn bump(self, counter: Stored<u64>) -> u64 {
         if !self.owner.is_live() {
             return 0;
         }
-        self.epoch
+        counter
             .try_with(|epoch| {
                 *epoch = epoch.wrapping_add(1).max(1);
                 *epoch
@@ -103,24 +134,97 @@ impl LiveTuneEpoch {
             .unwrap_or(0)
     }
 
+    fn id(self, ticket: u64) -> Option<TuneId> {
+        Some(TuneId {
+            owner: self.owner,
+            surface: Some(self.surface),
+            origin: NonZeroU64::new(ticket)?,
+        })
+    }
+
     pub(super) fn begin(self, history: LiveHistoryTiming) -> Option<TuneRequest> {
+        let id = self.id(self.issue())?;
+        if self.surface == 0
+            && let Some(player) = crate::root::player::try_player(self.owner)
+        {
+            player.request_selection(id);
+        }
+        Some(TuneRequest {
+            id,
+            kind: TuneKind::Select(history),
+        })
+    }
+
+    pub(super) fn cancel_selection(self, id: TuneId) {
+        if id.is_main()
+            && let Some(player) = crate::root::player::try_player(self.owner)
+        {
+            player.cancel_selection(id);
+        }
+    }
+
+    pub(super) fn reuse_selection(self, id: TuneId) -> bool {
+        id.is_main()
+            && crate::root::player::try_player(self.owner)
+                .is_some_and(|player| player.reuse_selection(self.owner, id))
+    }
+
+    /// A transport refresh must not displace the viewer's next choice.
+    /// Preserve the original ID if the verified feed is still starting.
+    pub(super) fn reopen(self, surface: usize, kind: Reopen) -> Option<TuneRequest> {
+        let player = crate::root::player::try_player(self.owner)?;
+        if player.waiting_for_admission() {
+            return None;
+        }
+        if surface != 0 {
+            return self.auxiliary(TuneKind::Reopen(kind));
+        }
+        let id = if let Some(id) = player.starting_selection() {
+            self.is_original(id).then_some(id)?
+        } else {
+            self.id(self.issue())?
+        };
+        Some(TuneRequest {
+            id,
+            kind: TuneKind::Reopen(kind),
+        })
+    }
+
+    pub(super) fn auxiliary(self, kind: TuneKind) -> Option<TuneRequest> {
         let id = TuneId {
             owner: self.owner,
-            surface: self.surface,
-            origin: NonZeroU64::new(self.advance())?,
+            surface: None,
+            origin: NonZeroU64::new(self.next_auxiliary())?,
         };
-        Some(TuneRequest { id, history })
+        Some(TuneRequest { id, kind })
+    }
+
+    pub(super) fn retire(self, id: TuneId) {
+        if id.surface.is_none() {
+            self.next_auxiliary();
+        } else {
+            self.advance();
+        }
     }
 
     pub(crate) fn continues(self, id: TuneId) -> bool {
         self.owner == id.owner
-            && self.surface == id.surface
+            && Some(self.surface) == id.surface
             && self.owner.is_live()
             && self.origin.try_with(|origin| *origin) == Some(id.origin.get())
     }
 
     pub(super) fn is_original(self, id: TuneId) -> bool {
+        if id.surface.is_none() {
+            return self.owner == id.owner && self.auxiliary_current(id.origin.get());
+        }
         self.continues(id) && self.is_current(id.origin.get())
+    }
+
+    fn auxiliary_current(self, ticket: u64) -> bool {
+        ticket != 0
+            && self.owner.is_live()
+            && self.auxiliary.try_with(|epoch| *epoch) == Some(ticket)
     }
 
     pub(crate) fn is_current(self, ticket: u64) -> bool {
@@ -241,7 +345,9 @@ pub(crate) fn tune_with_grant(
 }
 
 fn begin(ui: Owner, history: LiveHistoryTiming) -> Option<TuneRequest> {
-    crate::root::sports_tune::cancel(ui);
+    if let Some(session) = crate::root::sports_tune::supersede(ui) {
+        crate::playback::player::restore_after_sports_stage(ui, session);
+    }
     LiveTuneEpoch::of(ui)?.begin(history)
 }
 
@@ -527,8 +633,15 @@ fn admit_and_reserve_for_play(
     can_wait: bool,
 ) -> PlayAdmission {
     let tune_epoch = LiveTuneEpoch::of(ui);
-    // Part of the tune that called it: a new ticket, the same origin.
-    let ticket = tune_epoch.map(LiveTuneEpoch::resume).unwrap_or(0);
+    // A tile's authorization cannot consume the main tune's continuation.
+    let auxiliary = tune.is_none();
+    let ticket = tune_epoch.map_or(0, |epoch| {
+        if auxiliary {
+            epoch.next_auxiliary()
+        } else {
+            epoch.resume()
+        }
+    });
     let owner = crate::wiring::runtime_owner::runtime();
     let target = live_target(ui, channel);
 
@@ -600,7 +713,15 @@ fn admit_and_reserve_for_play(
             PlayAdmission::Rejected
         }
         ViewingAdmission::ParentalRequired(required) => {
-            let still_current = move || tune_epoch.is_none_or(|epoch| epoch.is_current(ticket));
+            let still_current = move || {
+                tune_epoch.is_none_or(|epoch| {
+                    if auxiliary {
+                        epoch.auxiliary_current(ticket)
+                    } else {
+                        epoch.is_current(ticket)
+                    }
+                })
+            };
             prompt_for_tune(
                 ui,
                 surface,
@@ -877,6 +998,24 @@ mod tests {
         let replacement = other.begin(LiveHistoryTiming::OnFirstReady).unwrap();
         assert_eq!(replacement.id.origin, tune.id.origin);
         assert!(!other.continues(tune.id), "same number in another window");
+    }
+
+    #[test]
+    fn tile_admission_and_recovery_leave_main_selection_current() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (_owner, epoch) = create_root(|| LiveTuneEpoch::new(0));
+        let main = epoch.begin(LiveHistoryTiming::OnFirstReady).unwrap();
+        let tile = epoch.auxiliary(TuneKind::Reopen(Reopen::Retry)).unwrap();
+        assert_ne!(main.id, tile.id);
+        assert!(epoch.is_original(main.id) && epoch.is_original(tile.id));
+        epoch.retire(tile.id);
+        assert!(epoch.is_original(main.id) && !epoch.is_original(tile.id));
+        let pin = epoch.resume();
+        let auxiliary = epoch.next_auxiliary();
+        assert!(epoch.auxiliary_current(auxiliary) && epoch.is_current(pin));
+        epoch.advance();
+        assert!(!epoch.auxiliary_current(auxiliary) && !epoch.is_current(pin));
     }
 
     #[test]

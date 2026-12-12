@@ -4,6 +4,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use iptv_core::{parental::Target, playback::PlaySource};
 use iptv_guide::playback::{Resolution, ResolutionAuthority};
+use iptv_presentation::playback::{LiveHistoryTiming, Reopen};
 use iptv_runtime::{
     Runtime,
     inspection::InspectionControl,
@@ -18,7 +19,7 @@ use nsh_core::prelude::{
 use crate::{
     Playback,
     playback::player::{self, PreparedSports},
-    root::live_tune::{LiveHistoryTiming, LiveTuneEpoch, TuneId, TuneRequest, live_target},
+    root::live_tune::{LiveTuneEpoch, TuneId, TuneKind, TuneRequest, live_target},
     stores::window::WindowSet,
 };
 
@@ -53,7 +54,7 @@ impl Destination {
 struct Pending(Stored<Option<PendingWork>>);
 
 struct PendingWork {
-    id: TuneId,
+    tune: TuneRequest,
     control: InspectionControl,
     stage: Option<Stage>,
     displaced_main: Option<u64>,
@@ -91,53 +92,82 @@ pub(super) fn provide() {
     provide_context(Pending(stored(None)));
 }
 
+/// Back and hub closure can both run for a single dismissal. After
+/// abandoning the choice, leave recovery of its previous stream alone.
 pub(crate) fn cancel(ui: Owner) {
-    retire(ui, true);
+    if let Some(session) = retire(ui, |kind| matches!(kind, TuneKind::Select(_))) {
+        player::restore_after_sports_stage(ui, session);
+    }
 }
 
-fn retire(ui: Owner, restore: bool) -> Option<u64> {
+/// A new tune can replace either a viewer choice or a transport refresh.
+pub(super) fn supersede(ui: Owner) -> Option<u64> {
+    retire(ui, |_| true)
+}
+
+fn retire(ui: Owner, matches: impl FnOnce(TuneKind) -> bool) -> Option<u64> {
     if !ui.is_live() {
         return None;
     }
     let pending = ui.run(use_context::<Pending>)?;
-    let work = pending.0.try_with(Option::take).flatten()?;
-    let epoch = LiveTuneEpoch::of(ui).filter(|epoch| epoch.is_original(work.id))?;
-    epoch.advance();
+    let work = pending
+        .0
+        .try_with(|slot| slot.take_if(|work| matches(work.tune.kind)))
+        .flatten()?;
+    let epoch = LiveTuneEpoch::of(ui).filter(|epoch| epoch.is_original(work.tune.id))?;
+    epoch.retire(work.tune.id);
     let owner = crate::wiring::runtime_owner::runtime();
     owner.cancel_stream_resolution(StreamPurpose::SportsPreview);
-    let displaced = if let Some(stage) = work.stage {
+    if let Some(stage) = work.stage {
         let released = owner.release_viewing_revision(stage.surface, stage.revision);
         (released && stage.surface == 0).then_some(stage.prior_session)
     } else {
         work.displaced_main
-    };
-    if restore {
-        if let Some(session) = displaced {
-            player::restore_after_sports_stage(ui, session);
-        }
-        None
-    } else {
-        displaced
     }
 }
 
+fn with_main_request(ui: Owner, f: impl FnOnce(&mut PendingWork) -> bool) -> bool {
+    if !ui.is_live() {
+        return false;
+    }
+    let Some(epoch) = LiveTuneEpoch::of(ui) else {
+        return false;
+    };
+    ui.run(use_context::<Pending>).is_some_and(|pending| {
+        pending.0.try_with(|work| {
+            work.as_mut()
+                .filter(|item| item.tune.id.is_main() && epoch.is_original(item.tune.id))
+                .is_some_and(f)
+        }) == Some(true)
+    })
+}
+
 pub(crate) fn staged_on_main(ui: Owner) -> bool {
-    ui.is_live()
-        && LiveTuneEpoch::of(ui).is_some_and(|epoch| {
-            ui.run(use_context::<Pending>).is_some_and(|pending| {
-                pending.0.try_with(|work| {
-                    work.as_ref().is_some_and(|item| {
-                        epoch.is_original(item.id)
-                            && (item.displaced_main.is_some()
-                                || item.stage.is_some_and(|stage| stage.surface == 0))
-                    })
-                }) == Some(true)
-            })
-        })
+    with_main_request(ui, |work| {
+        work.displaced_main.is_some() || work.stage.is_some()
+    })
+}
+
+/// A replacement owns the next open. Before reservation, remember which
+/// transport to restore if the viewer cancels or admission fails. Once
+/// reserved, the stage already owns that responsibility.
+pub(crate) fn defer_main_reauthorization(ui: Owner, session: u64) -> bool {
+    with_main_request(ui, |work| {
+        if work.stage.is_none() {
+            work.displaced_main = Some(session);
+        }
+        true
+    })
 }
 
 /// Retry the same selection through fresh airing, access and capacity checks.
-pub(crate) fn retry(ui: Owner, surface: usize, choice: SportsOption, playback: Playback) {
+pub(crate) fn retry(
+    ui: Owner,
+    surface: usize,
+    choice: SportsOption,
+    playback: Playback,
+    kind: Reopen,
+) {
     let action = match playback {
         Playback::Live => SportsPlaybackAction::WatchLive,
         Playback::CatchUp { .. } => SportsPlaybackAction::StartOver,
@@ -153,8 +183,7 @@ pub(crate) fn retry(ui: Owner, surface: usize, choice: SportsOption, playback: P
         choice,
         action,
         destination,
-        true,
-        LiveHistoryTiming::OnStart,
+        TuneKind::Reopen(kind),
         move || {
             if let Some(store) = crate::root::sports::store(ui) {
                 store.show_details(event, true);
@@ -197,7 +226,7 @@ impl Request {
 
     fn staged(&self, stage: Stage) {
         self.pending.0.try_with(|pending| {
-            if let Some(work) = pending.as_mut().filter(|work| work.id == self.tune.id) {
+            if let Some(work) = pending.as_mut().filter(|work| work.tune.id == self.tune.id) {
                 work.stage = Some(stage);
             }
         });
@@ -207,7 +236,10 @@ impl Request {
         self.pending
             .0
             .try_with(|pending| {
-                if pending.as_ref().is_some_and(|item| item.id == self.tune.id) {
+                if pending
+                    .as_ref()
+                    .is_some_and(|item| item.tune.id == self.tune.id)
+                {
                     pending.take()
                 } else {
                     None
@@ -228,6 +260,7 @@ impl Request {
         if !self.current() {
             return;
         }
+        self.epoch.cancel_selection(self.tune.id);
         crate::root::sports_watch::refused(self.ui, self.tune.id);
         if let Some(work) = pending {
             if let Some(stage) = work.stage {
@@ -285,8 +318,7 @@ pub(super) fn select(
         choice,
         action,
         Destination::Main,
-        false,
-        LiveHistoryTiming::OnFirstReady,
+        TuneKind::Select(LiveHistoryTiming::OnFirstReady),
         rejected,
     ) {
         register(request.tune.id);
@@ -312,8 +344,7 @@ pub(crate) fn select_multiview(ui: Owner, choice: SportsOption, rejected: impl F
         choice,
         SportsPlaybackAction::WatchLive,
         Destination::NewTile,
-        false,
-        LiveHistoryTiming::OnStart,
+        TuneKind::Select(LiveHistoryTiming::OnStart),
         rejected,
     ) {
         dispatch(request, true);
@@ -325,23 +356,55 @@ fn choose(
     choice: SportsOption,
     action: SportsPlaybackAction,
     destination: Destination,
-    force_reopen: bool,
-    history: LiveHistoryTiming,
+    kind: TuneKind,
     rejected: impl FnOnce() + 'static,
 ) -> Option<Rc<Request>> {
     let epoch = LiveTuneEpoch::of(ui).filter(|epoch| epoch.surface == 0)?;
     let pending = ui.run(use_context::<Pending>)?;
-    // A succeeding choice replaces this surface's pending reservation.
-    // Reopening the old station now would race with that new admission.
-    let displaced_main = retire(ui, destination != Destination::Main);
-    let reopen = force_reopen || displaced_main.is_some();
-    let tune = epoch.begin(history)?;
+    // Sports has one preparation slot per window. A tile must not cancel
+    // a main switch or prevent the main transport from resuming.
+    let active = pending.0.with(|slot| {
+        slot.as_ref()
+            .map(|work| work.tune.id)
+            .filter(|id| epoch.is_original(*id))
+    });
+    if destination != Destination::Main && active.is_some_and(TuneId::is_main) {
+        return None;
+    }
+    let (tune, displaced_main) = match kind {
+        TuneKind::Reopen(reason) => {
+            if let Some(id) = active {
+                if id.is_main() || destination != Destination::Main {
+                    return None;
+                }
+                supersede(ui);
+            }
+            let surface = match destination {
+                Destination::Main => 0,
+                Destination::ExistingTile(surface) => surface,
+                Destination::NewTile => return None,
+            };
+            (epoch.reopen(surface, reason)?, None)
+        }
+        TuneKind::Select(history) => {
+            // A new choice takes over a displaced stream without racing a
+            // reopen of the previous channel against its own admission.
+            let displaced = supersede(ui);
+            let tune = if destination == Destination::Main {
+                epoch.begin(history)?
+            } else {
+                epoch.auxiliary(kind)?
+            };
+            (tune, displaced)
+        }
+    };
+    let reopen = matches!(kind, TuneKind::Reopen(_)) || displaced_main.is_some();
     let owner = crate::wiring::runtime_owner::runtime();
     owner.cancel_stream_resolution(StreamPurpose::SportsPreview);
     let control = InspectionControl::default();
     pending.0.try_with(|pending| {
         *pending = Some(PendingWork {
-            id: tune.id,
+            tune,
             control: control.clone(),
             stage: None,
             displaced_main,
@@ -460,9 +523,14 @@ fn admit(
     };
     if surface == 0
         && !request.reopen
+        && !staged_on_main(ui)
         && owner.parental_allowed(&target)
         && player::can_reuse_sports(ui, channel, playback, &authority, option)
     {
+        if !request.epoch.reuse_selection(request.tune.id) {
+            request.reject();
+            return;
+        }
         let already_previewed = player::sports_event_playing(ui, option) == Some(playback);
         player::mark_sports_event(ui, request.choice.clone(), playback, already_previewed);
         request.finish();
