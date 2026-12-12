@@ -3,6 +3,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use iptv_core::sports::profile::MatchupOrder;
 use iptv_presentation::menu::{Heading, Row, SportsItem};
 use iptv_presentation::sports::{Absence, AbsenceReason};
 use nsh_core::notifications::NotificationPermission;
@@ -183,7 +184,6 @@ impl SportsStore {
 
         let mut actions = self.details_actions(key, team);
         let finished = event.status == EventStatus::Final;
-        let archives_only = Self::opens_finished_replay_panel(&event);
         let channels = self.playing_channels(&event);
         let upcoming = is_upcoming(&event, now);
         let guesses = self.candidate_count(key);
@@ -208,27 +208,22 @@ impl SportsStore {
             }
             self.push_guide(&mut rows, &event);
             Some(SportsItem::Guide)
-        } else if archives_only {
+        } else if finished {
             channels
                 .first()
                 .map(|choice| SportsItem::FromKickoff(channel_id(&choice.option)))
-        } else if finished {
-            actions
-                .iter()
-                .find(|action| matches!(action, DetailsAction::FromKickoff(_)))
-                .and_then(details_item)
         } else {
             None
         };
         let first = channel_offset(channel_page, channels.len());
         for (position, choice) in channels.iter().enumerate().skip(first).take(CHANNEL_LIMIT) {
-            if archives_only {
+            if finished {
                 let line = self.archive_line(&event, choice, position == 0);
                 rows.action(SportsItem::FromKickoff(channel_id(&choice.option)), line);
                 continue;
             }
             let mut line = self.channel_line(choice, &event, upcoming);
-            match self.channel_item(choice, finished) {
+            match self.channel_item(choice) {
                 item @ SportsItem::Switch(_) => {
                     // An off-playlist channel can lack a guide number. Keep
                     // its destination identifiable when its title is masked.
@@ -271,8 +266,8 @@ impl SportsStore {
         }
         actions.retain(|action| match action {
             DetailsAction::Watch(_) | DetailsAction::Switch(_) | DetailsAction::Guide(_) => false,
-            DetailsAction::FromKickoff(_) if archives_only => false,
-            DetailsAction::Multiview(_) | DetailsAction::Record(_) if archives_only => false,
+            DetailsAction::FromKickoff(_) if finished => false,
+            DetailsAction::Multiview(_) | DetailsAction::Record(_) if finished => false,
             DetailsAction::FromKickoff(option) => {
                 let wording = StartWording::for_league(&event.league);
                 let title = if channels
@@ -301,7 +296,10 @@ impl SportsStore {
         for action in actions {
             self.push_action(&mut rows, &event, &action);
         }
-        let score = if archives_only {
+        let score = if finished
+            && iptv_core::sports::leagues::matchup_for(&event.league.0).display_order
+                == MatchupOrder::HomeFirst
+        {
             self.revealed_final_score(&event, scores)
         } else {
             scores
@@ -363,7 +361,7 @@ impl SportsStore {
 
     fn playing_channels(self, event: &Event) -> Vec<Choice> {
         let mut channels = self.channel_rows(&event.key);
-        if Self::opens_finished_replay_panel(event) {
+        if event.status == EventStatus::Final {
             let verified = channels.iter().any(|choice| self.trusted(choice));
             channels.retain(|choice| {
                 choice.in_schedule && choice.start_over && self.trusted(choice) == verified
@@ -476,12 +474,11 @@ impl SportsStore {
         channels
     }
 
-    fn channel_item(self, choice: &Choice, finished: bool) -> SportsItem {
+    fn channel_item(self, choice: &Choice) -> SportsItem {
         let channel = channel_id(&choice.option);
-        if !finished && self.watchable(choice) {
+        if self.watchable(choice) {
             SportsItem::Watch(channel)
-        } else if !finished
-            && !choice.in_schedule
+        } else if !choice.in_schedule
             && choice
                 .option
                 .confirms_live(&choice.option.event, self.now())
@@ -706,14 +703,11 @@ impl SportsStore {
             } else {
                 page.saturating_sub(1)
             };
-            let finished = self
-                .event(key)
-                .is_some_and(|event| event.status == EventStatus::Final);
             let first = channels.get(new_page * CHANNEL_LIMIT).map(|choice| {
-                if Self::opens_finished_replay_panel(&event) {
+                if event.status == EventStatus::Final {
                     SportsItem::FromKickoff(channel_id(&choice.option))
                 } else {
-                    self.channel_item(choice, finished)
+                    self.channel_item(choice)
                 }
             });
             return PanelOutcome::ChangeChannelPage(
@@ -730,7 +724,7 @@ impl SportsStore {
                 self.details_action(DetailsAction::Guide(event.key));
                 return PanelOutcome::Close;
             }
-            if Self::opens_finished_replay_panel(&event)
+            if event.status == EventStatus::Final
                 && let SportsItem::FromKickoff(channel) = item
             {
                 if let Some(choice) = self
@@ -940,7 +934,7 @@ impl SportsStore {
         let first = (order == ChoiceOrder::PANEL)
             .then(|| {
                 self.preferred_live_choice(key)
-                    .filter(|choice| self.watch_question_focus(choice).is_some())
+                    .filter(|choice| self.offers_watch_question(choice))
                     .or_else(|| self.channel_rows(key).into_iter().next())
             })
             .flatten()

@@ -427,8 +427,6 @@ impl SportsOption {
         self.option.status == WatchStatus::Possible
             && self.proof().is_ok_and(|proof| {
                 proof.event.status == iptv_core::sports::EventStatus::Final
-                    && iptv_core::sports::leagues::ReplayProfile::for_league(&proof.event.league.0)
-                        .only_after_final
                     && self.guide_candidate_reason().is_some()
             })
     }

@@ -6,9 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use iptv_core::sports::identity::EventLinks;
-use iptv_core::sports::leagues::{
-    EmptyRows, LiveFeedOrder, Schedule, WatchQuestion, WatchQuestionFocus,
-};
+use iptv_core::sports::leagues::{EmptyRows, Schedule};
 use iptv_core::sports::reminders::{Delivery, Reminder, ReminderKey};
 use iptv_core::sports::{
     BrowsePreferences, Event, EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey, VenueRole,
@@ -1212,7 +1210,7 @@ impl SportsStore {
     }
 
     fn hub_hint(self, event: &Event) -> HubHint {
-        if !Self::opens_finished_replay_panel(event) {
+        if event.status != EventStatus::Final {
             let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
             if self
                 .choices(&event.key, ChoiceOrder::SNAPSHOT)
@@ -1222,7 +1220,7 @@ impl SportsStore {
                 return HubHint::FullScreen;
             }
             if let Some(choice) = self.preferred_live_choice(&event.key) {
-                return if self.watch_question_focus(&choice).is_some() {
+                return if self.offers_watch_question(&choice) {
                     HubHint::WatchOrReplay
                 } else {
                     HubHint::Preview
@@ -1255,7 +1253,11 @@ impl SportsStore {
             self.open_absence();
             return;
         };
-        if self.open_finished_replay_panel(&event) {
+        if self
+            .event(&event)
+            .is_some_and(|event| event.status == EventStatus::Final)
+        {
+            self.show_details(event, false);
             return;
         }
         let snapshot = self.snapshot();
@@ -1744,70 +1746,33 @@ impl SportsStore {
     /// The verified live choice used by the match's OK action and hint.
     fn preferred_live_choice(self, key: &EventKey) -> Option<Choice> {
         let event = self.event(key)?;
-        let feed_order = WatchQuestion::for_league(&event.league.0).feed_order;
-        let order = match feed_order {
-            LiveFeedOrder::Published => ChoiceOrder::SNAPSHOT,
-            LiveFeedOrder::PreferReplay => ChoiceOrder::PANEL,
-        };
         let now = self.now();
-        let mut live = self
-            .choices(key, order)
+        self.choices(key, ChoiceOrder::PANEL)
             .into_iter()
-            .filter(|choice| choice.in_schedule && choice.option.confirms_live(&event.key, now));
-        match feed_order {
-            LiveFeedOrder::Published => live.next(),
-            LiveFeedOrder::PreferReplay => {
-                live.min_by_key(|choice| self.watch_question_focus(choice).is_none())
-            }
-        }
+            .filter(|choice| choice.in_schedule && choice.option.confirms_live(&event.key, now))
+            .min_by_key(|choice| !self.offers_watch_question(choice))
     }
 
     fn choose_live(self, choice: &Choice, details: bool) {
-        if let Some(focus) = self.watch_question_focus(choice) {
+        if self.offers_watch_question(choice) {
             self.cancel_playback();
-            let at = match focus {
-                WatchQuestionFocus::FromBeginning => 0,
-                WatchQuestionFocus::Live => 1,
-            };
             self.panel
-                .set(Pane::StartOver(choice.option.clone(), at, details));
+                .set(Pane::StartOver(choice.option.clone(), 1, details));
         } else {
             self.play(choice.option.clone(), PlaybackIntent::Live, false);
         }
     }
 
-    /// The question offered by both OK and the hub hint.
-    fn watch_question_focus(self, choice: &Choice) -> Option<WatchQuestionFocus> {
+    /// The same decision used by OK and its hint in the hub.
+    fn offers_watch_question(self, choice: &Choice) -> bool {
         if !choice.start_over || self.scores() != Scores::Hidden {
-            return None;
+            return false;
         }
-        let event = self.event(&choice.option.event);
-        let league = event.as_ref().map_or("", |event| event.league.0.as_str());
-        let profile = WatchQuestion::for_league(league);
-        let ready = profile.grace_seconds.is_none_or(|seconds| {
-            let kickoff = event
-                .and_then(|event| event.interval)
-                .map_or(choice.option.airing.start(), Interval::start);
-            self.now().saturating_sub(kickoff) >= i64::from(seconds.get())
-        });
-        ready.then_some(profile.focus)
-    }
-
-    fn open_finished_replay_panel(self, key: &EventKey) -> bool {
-        let replays_only = self
-            .event(key)
-            .as_ref()
-            .is_some_and(Self::opens_finished_replay_panel);
-        if replays_only {
-            self.show_details(key.clone(), false);
-        }
-        replays_only
-    }
-
-    fn opens_finished_replay_panel(event: &Event) -> bool {
-        event.status == EventStatus::Final
-            && iptv_core::sports::leagues::ReplayProfile::for_league(&event.league.0)
-                .only_after_final
+        let kickoff = self
+            .event(&choice.option.event)
+            .and_then(|event| event.interval)
+            .map_or(choice.option.airing.start(), Interval::start);
+        self.now().saturating_sub(kickoff) >= 10 * 60
     }
 
     fn fullscreen(self) {

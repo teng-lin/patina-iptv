@@ -338,16 +338,14 @@ use the guide's context menu.
   cell's preview, full-screen, channels, reminder or replay action.
   The preview label tells the viewer when a second OK fills the screen.
 - OK on a live game previews it, and a second OK goes full screen, as in the
-  guide. When scores are hidden and the chosen feed has catch-up, OK opens
-  **How would you like to watch?**. In the Premier League, the hub offers
-  that question from ten minutes after kick-off, choosing a verified feed
-  with catch-up when available. **Watch live** has focus and Left reaches
-  **Watch from kickoff**. Other leagues offer the question as soon as their
-  live feed has catch-up and focus **Start from beginning**. With scores
-  shown, OK previews live playback. Either named choice opens full screen.
-  Back returns to the game in the hub while playback continues. OK on an
-  unsure, unavailable, upcoming or finished game opens
-  its panel. OK on a covered empty row opens its panel too. Menu, Hold OK,
+  guide. From ten minutes after the fixture starts, when scores are hidden
+  and a verified feed has catch-up, OK opens **How would you like to watch?**
+  and uses that feed for either choice. **Watch live** has focus in every
+  league, including the NFL. Left reaches **Watch from kickoff** (**Watch
+  from tip-off** for NBA). With scores shown, OK previews live playback.
+  Either named choice opens full screen. Back returns to the game in the hub
+  while playback continues. OK on an unsure, unavailable, upcoming or finished
+  game opens its panel. OK on a covered empty row opens its panel too. Menu, Hold OK,
   right-click, long press and **⋯** open the panel on any game. Back closes
   the game panel. Touch and pointer get a visible **‹ Back**, and a remote
   gets a one-line hint that says what OK does
@@ -391,11 +389,11 @@ use the guide's context menu.
   The runtime also makes first-run cup listings naming followed clubs
   available to the hub as guide-only entries. These sit outside the league
   schedule and carry no scores.
-- A finished Premier League game's **Where to watch** contains replays.
-  The first verified replay is focused. A candidate replay shows its channel
-  and time, asks **Is this…?**, and keeps the guide title hidden. **Show the
-  score** stays last and puts the revealed home and away scores on their own
-  line. **Score not available** means the source reported no score. Leaving
+- After a game is final, **Where to watch** contains replays only, and the
+  first verified replay is focused. A candidate replay shows its channel and
+  time, asks **Is this…?**, and keeps the guide title hidden. **Show the
+  score** stays last. In the Premier League, it puts the revealed home and
+  away scores on their own line, or shows **Score not available**. Leaving
   Sports, including opening full-screen playback, clears either score reveal.
 - A Premier League replay requests the fixture start within the archive.
   If that time is outside the programme, it starts at the programme's start.

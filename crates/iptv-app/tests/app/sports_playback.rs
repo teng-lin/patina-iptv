@@ -233,7 +233,7 @@ fn a_sports_replay_keeps_channel_scores_out_of_playback_labels() {
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     let before = iptv_app::player_opens(0);
     step(app.press_key("enter"));
-    let start = "id:sports-start-over >> role:button[Start from beginning]";
+    let start = "id:sports-start-over >> role:button[Watch from tip-off]";
     step(app.wait_for(start));
     step(app.press(start));
     step(app.run_for(DELAY));
@@ -714,11 +714,10 @@ fn play_late_join_choice(test: &str, replay: bool) {
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.press_key("enter"));
     if replay {
-        step(app.press("id:sports-start-over >> role:button[Start from beginning]"));
+        step(app.press("id:sports-start-over >> role:button[Watch from tip-off]"));
     } else {
         let watch_live = "id:sports-start-over >> role:button[Watch live]";
         step(app.wait_for(watch_live));
-        step(app.press_key("right"));
         assert!(
             app.screen()
                 .accessibility_state(watch_live)
@@ -831,13 +830,12 @@ fn watch_live_promotes_a_verified_preview_after_reopening_sports() {
     assert!(!app.screen().matches(warning).unwrap());
     step(app.back());
     step(app.wait_for_gone(local_b, WAIT));
-    step(app.press_key("enter"));
-    step(app.wait_for("id:sports-start-over >> role:button[Start from beginning]"));
-    step(app.press_key("right"));
     select(app);
-    // Watch live fills the screen; Back returns to the hub, where the game
-    // keeps playing in the preview.
     wait_open(app, before);
+    assert!(!app.screen().matches("id:sports-start-over").unwrap());
+    // The first five minutes go through preview. Promote it, then return
+    // to the hub without restarting the verified feed.
+    select(app);
     step(app.wait_for_gone("id:sports-screen", WAIT));
     let opens = iptv_app::player_opens(0);
     step(app.back());

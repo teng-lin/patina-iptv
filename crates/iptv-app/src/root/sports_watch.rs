@@ -981,11 +981,7 @@ pub(crate) fn watch_unsure(ui: Owner, candidates: Vec<WatchOption>, at: usize, f
     let Some(choice) = crate::root::sports::choice_for(ui, &option) else {
         return false;
     };
-    if event(ui, &option.event).is_some_and(|event| {
-        event.status == EventStatus::Final
-            && iptv_core::sports::leagues::ReplayProfile::for_league(&event.league.0)
-                .only_after_final
-    }) {
+    if event(ui, &option.event).is_some_and(|event| event.status == EventStatus::Final) {
         watch_choice(
             ui,
             choice,
