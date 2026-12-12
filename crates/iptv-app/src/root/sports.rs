@@ -923,7 +923,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         }
     });
     let fixture_scope = RefCell::new((false, Vec::new()));
-    let startup_fixtures_done = stored(false);
+    let startup_fixtures_started = stored(false);
     effect(move || {
         let is_active = active.get();
         let needs_snapshot = live_banner.get() || is_active;
@@ -950,7 +950,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             return;
         };
         let browse_fixtures = fixture_visible.get();
-        let warm_startup = !browse_fixtures && !startup_fixtures_done.with(|done| *done);
+        let warm_startup = !browse_fixtures && !startup_fixtures_started.with(|started| *started);
         let windows = if fixture_enabled && foreground.get() && (browse_fixtures || warm_startup) {
             let saved = follows.get();
             if browse_fixtures {
@@ -977,6 +977,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             Vec::new()
         };
         let warm_saved_fixtures = warm_startup && !windows.is_empty();
+        if warm_saved_fixtures {
+            startup_fixtures_started.replace(true);
+        }
         let scope_changed = {
             let (was_browsing, previous_windows) = &*fixture_scope.borrow();
             *was_browsing != browse_fixtures || *previous_windows != windows
@@ -1094,13 +1097,6 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     runtime.query_sports(window, now, control()).await,
                     &requests,
                 );
-                if warm_startup
-                    && requests.pending.is_empty()
-                    && !token.is_canceled()
-                    && ui.is_live()
-                {
-                    startup_fixtures_done.replace(true);
-                }
             }
         });
     });

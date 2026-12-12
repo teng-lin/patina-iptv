@@ -364,3 +364,39 @@ fn saving_a_club_starts_discovery_in_today() {
     step(app.wait_for_gone("id:menu-title", WAIT));
     wait_text(app, "sports-team-name", "Riverhall Borough");
 }
+
+#[test]
+fn a_canceled_startup_fixture_warmup_does_not_restart_on_hub_close() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::Break;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server) = launch(home, scenario, true, true);
+    let app = &mut fixture.app;
+    step(
+        app.wait_outside("the cold-start fixture request", WAIT, || {
+            premier_league_fixture_requests() >= 1
+        }),
+    );
+    assert_eq!(premier_league_fixture_requests(), 1);
+    open_rail_item(app, "Sports hub");
+    step(app.wait_outside(
+        "the browse request replaces the startup request",
+        WAIT,
+        || premier_league_fixture_requests() >= 2,
+    ));
+    assert_eq!(premier_league_fixture_requests(), 2);
+    step(app.back());
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    let unexpected = app.wait_outside(
+        "a duplicate startup request",
+        Duration::from_secs(1),
+        || premier_league_fixture_requests() > 2,
+    );
+    assert!(
+        unexpected.is_err(),
+        "closing Sports restarted the canceled startup request"
+    );
+    assert_eq!(premier_league_fixture_requests(), 2);
+}
