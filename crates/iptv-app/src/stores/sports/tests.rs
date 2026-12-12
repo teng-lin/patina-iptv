@@ -1,6 +1,6 @@
 use super::{
     Choice, ChoiceOrder, DetailsAction, FixtureCoverage, FollowState, GroupKey, GuideCoverage,
-    Hooks, OpenEventFrom, Pane, Panel, PlaybackIntent, ReminderEdit, Scores, Snapshot,
+    Hooks, HubHint, OpenEventFrom, Pane, Panel, PlaybackIntent, ReminderEdit, Scores, Snapshot,
     SportsControl, SportsFollow, SportsFollows, SportsStore,
 };
 use crate::stores::ports::BoxFuture;
@@ -435,6 +435,134 @@ fn reminder_deep_link_reaches_a_game_outside_today_and_uses_the_saved_key() {
 }
 
 #[test]
+fn the_live_hint_and_ok_choose_the_verified_feed_that_keeps_a_replay() {
+    with_store(Hooks::default(), |store| {
+        let mut live = event("mixed-archives", -660, EventStatus::Live);
+        live.league = LeagueKey("premier-league".into());
+        let linear = choice(&live, "Generated live only");
+        let mut archive = choice(&live, "Generated archive");
+        archive.start_over = true;
+        archive.number = Some(8);
+        store.publish(Some(Snapshot {
+            events: vec![live.clone()],
+            options: vec![linear, archive.clone()],
+            ..Snapshot::default()
+        }));
+        store.focus_event(None, &live.key);
+        let header = store.hub_header();
+        assert_eq!(header.hint, Some(HubHint::WatchOrReplay));
+        assert_eq!(
+            header.channel.as_ref().map(|(name, _)| name.as_str()),
+            Some("Generated archive")
+        );
+        store.activate_focused();
+        assert_eq!(store.pane(), Pane::StartOver(archive.option, 1, false));
+    });
+}
+
+#[test]
+fn watch_question_uses_ten_minutes_since_the_fixture_start() {
+    with_store(Hooks::default(), |store| {
+        for (elapsed, has_archive, asks) in
+            [(599, true, false), (600, true, true), (601, false, false)]
+        {
+            let mut live = event("live", -elapsed, EventStatus::Live);
+            live.league = LeagueKey("premier-league".into());
+            let mut airing = choice(&live, "Arena C");
+            airing.option.airing = Interval::new(NOW - 3600, NOW + 3600).unwrap();
+            airing.start_over = has_archive;
+            store.publish(Some(Snapshot {
+                events: vec![live],
+                options: vec![airing.clone()],
+                ..Snapshot::default()
+            }));
+            assert_eq!(
+                store.offers_watch_question(&airing),
+                asks,
+                "elapsed {elapsed}s"
+            );
+        }
+    });
+}
+
+#[test]
+fn nfl_nba_and_college_choose_ranked_live_then_prefer_a_replay_after_ten_minutes() {
+    for league in ["nfl", "nba", "ncaaf", "ncaab"] {
+        with_store(Hooks::default(), |store| {
+            for elapsed in [599, 600] {
+                let mut live = event("live", -elapsed, EventStatus::Live);
+                live.league = LeagueKey(league.into());
+                let linear = choice(&live, "Generated live only");
+                let mut archive = choice(&live, "Generated archive");
+                archive.number = Some(8);
+                archive.start_over = true;
+                store.publish(Some(Snapshot {
+                    events: vec![live.clone()],
+                    options: vec![archive.clone(), linear.clone()],
+                    ..Snapshot::default()
+                }));
+                assert!(store.focus_event(None, &live.key), "{league}");
+                let (hint, chosen, pane) = if elapsed < 600 {
+                    (HubHint::Preview, linear, Pane::Grid)
+                } else {
+                    (
+                        HubHint::WatchOrReplay,
+                        archive.clone(),
+                        Pane::StartOver(archive.option, 1, false),
+                    )
+                };
+                assert_eq!(store.hub_header().hint, Some(hint), "{league} {elapsed}");
+                assert_eq!(
+                    store.preferred_live_choice(&live.key),
+                    Some(chosen),
+                    "{league} {elapsed}"
+                );
+                store.activate_focused();
+                assert_eq!(store.pane(), pane, "{league} {elapsed}");
+            }
+        });
+    }
+}
+
+#[test]
+fn showing_scores_uses_the_live_preview_even_when_a_verified_feed_keeps_a_replay() {
+    let plays = Rc::new(RefCell::new(Vec::new()));
+    let observed = Rc::clone(&plays);
+    with_store(
+        Hooks {
+            play: Rc::new(move |choice, intent, fullscreen| {
+                observed.borrow_mut().push((choice, intent, fullscreen));
+            }),
+            ..Hooks::default()
+        },
+        |store| {
+            let mut live = event("showing-scores", -660, EventStatus::Live);
+            live.league = LeagueKey("premier-league".into());
+            live.scores = Some([1, 0]);
+            let mut archive = choice(&live, "Generated archive");
+            archive.start_over = true;
+            store.publish(Some(Snapshot {
+                events: vec![live.clone()],
+                options: vec![archive.clone()],
+                ..Snapshot::default()
+            }));
+            assert!(store.focus_event(None, &live.key));
+            assert_eq!(store.hub_header().hint, Some(HubHint::WatchOrReplay));
+
+            store.control(SportsControl::Scores);
+            assert_eq!(store.scores(), Scores::Visible);
+            assert_eq!(store.hub_header().hint, Some(HubHint::Preview));
+            store.activate_focused();
+            assert_eq!(store.pane(), Pane::Grid);
+            assert_eq!(
+                *plays.borrow(),
+                [(archive.option, PlaybackIntent::Live, false)]
+            );
+        },
+    );
+}
+
+#[test]
 fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
     let plays = Rc::new(RefCell::new(Vec::new()));
     let played = Rc::clone(&plays);
@@ -452,7 +580,7 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
             ..Hooks::default()
         },
         |store| {
-            let live = event("live", -120, EventStatus::Live);
+            let live = event("live", -600, EventStatus::Live);
             let mut airing = choice(&live, "Arena C");
             airing.start_over = true;
             store.publish(Some(Snapshot {
@@ -490,13 +618,13 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
             store.key(Action::Select);
             assert_eq!(
                 store.pane(),
-                Pane::StartOver(airing.option.clone(), 0, false)
+                Pane::StartOver(airing.option.clone(), 1, false)
             );
-            store.key(Action::MoveRight);
             store.key(Action::Select);
             assert_eq!(store.pane(), Pane::Grid);
 
             store.key(Action::Select);
+            store.key(Action::MoveLeft);
             store.key(Action::Select);
             assert_eq!(
                 *plays.borrow(),
@@ -992,27 +1120,66 @@ fn an_upcoming_games_panel_offers_the_reminder_first_and_the_channel_now() {
 }
 
 #[test]
-fn a_finished_games_panel_offers_the_replay_first() {
-    with_store(Hooks::default(), |store| {
-        let done = event("done", -7_000, EventStatus::Final);
-        let mut replay = choice(&done, "Generated Local 2");
-        replay.start_over = true;
-        store.publish(Some(Snapshot {
-            events: vec![done.clone()],
-            options: vec![replay],
-            ..Snapshot::default()
-        }));
-        let rows = store.panel_rows(&game(&done)).unwrap();
-        let replay = rows.rows.iter().find_map(|(row, line)| match row {
-            iptv_presentation::menu::Row::Action {
-                item: iptv_presentation::menu::MenuItem::Sports(item),
-                enabled: true,
-            } if line.title == "Watch from kickoff" => Some(*item),
-            _ => None,
-        });
-        assert!(replay.is_some());
-        assert_eq!(rows.initial, replay);
-    });
+fn a_finished_games_panel_offers_only_replays_and_focuses_the_first_one() {
+    use iptv_presentation::menu::SportsItem;
+
+    for league in ["nfl", "nba", "ncaaf", "ncaab", "premier-league"] {
+        let panels = Rc::new(RefCell::new(Vec::new()));
+        let shown = Rc::clone(&panels);
+        with_store(
+            Hooks {
+                open_panel: Rc::new(move |panel| shown.borrow_mut().push(panel)),
+                ..Hooks::default()
+            },
+            |store| {
+                let mut done = event("done", -580, EventStatus::Final);
+                done.league = LeagueKey(league.into());
+                done.interval = Some(interval(-580, -80));
+                let mut replay = choice(&done, "Generated replay");
+                replay.number = Some(8);
+                replay.start_over = true;
+                let mut linear = choice(&done, "Generated live only");
+                linear.option.airing = interval(-580, 3_600);
+                store.publish(Some(Snapshot {
+                    events: vec![done.clone()],
+                    options: vec![linear, replay],
+                    ..Snapshot::default()
+                }));
+                let panel = game(&done);
+                let rows = store.panel_rows(&panel).unwrap();
+                let lines = panel_lines(store, &panel);
+                assert!(
+                    !lines
+                        .iter()
+                        .any(|(_, title)| title.contains("Generated live only")),
+                    "{league}"
+                );
+                let first = rows.initial.expect("the replay receives focus");
+                assert!(matches!(first, SportsItem::FromKickoff(_)), "{league}");
+                let replay_actions = lines
+                    .iter()
+                    .filter_map(|(item, _)| *item)
+                    .filter(|item| matches!(item, SportsItem::FromKickoff(_)));
+                assert!(replay_actions.eq([first]), "{league}");
+                assert_eq!(
+                    lines.iter().find_map(|(item, _)| *item),
+                    Some(first),
+                    "{league}"
+                );
+
+                assert!(store.focus_event(None, &done.key), "{league}");
+                assert_eq!(store.hub_header().hint, Some(HubHint::Replay), "{league}");
+                store.activate_focused();
+                assert!(
+                    matches!(
+                        panels.borrow().as_slice(),
+                        [Panel::Game { event, .. }] if event == &done.key
+                    ),
+                    "{league}"
+                );
+            },
+        );
+    }
 }
 
 #[test]

@@ -466,6 +466,8 @@ root/sports_tune.rs	select	forwarder	-
 root/sports_tune.rs	select_multiview	forwarder	-
 root/sports_tune.rs	select_now	forwarder	-
 root/sports_tune.rs	staged_on_main	feature-operation	-
+root/sports_watch.rs	Question::button	forwarder	-
+root/sports_watch.rs	Question::reason	builder-or-workflow	-
 root/sports_watch.rs	admitted	builder-or-workflow	-
 root/sports_watch.rs	answer	builder-or-workflow	-
 root/sports_watch.rs	answer_button	feature-operation	-
@@ -493,6 +495,8 @@ root/sports_watch.rs	returns_to_hub	builder-or-workflow	-
 root/sports_watch.rs	reused	builder-or-workflow	-
 root/sports_watch.rs	unconfirm	builder-or-workflow	-
 root/sports_watch.rs	unverified_tag	builder-or-workflow	-
+root/sports_watch.rs	verification_shortcut	builder-or-workflow	-
+root/sports_watch.rs	verified_alternative	builder-or-workflow	-
 root/sports_watch.rs	watch	builder-or-workflow	-
 root/sports_watch.rs	watch_club_listing	builder-or-workflow	-
 root/sports_watch.rs	watch_guide_listing	builder-or-workflow	-

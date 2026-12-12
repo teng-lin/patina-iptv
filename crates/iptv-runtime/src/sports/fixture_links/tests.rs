@@ -71,10 +71,37 @@ fn option(channel: &str, event: Event) -> SportsOption {
             fixture: None,
             fresh_until: Some(25_000),
             initially_confirmed: true,
+            listing_hidden: false,
         }),
         option,
         source_name: "Generated lineup".into(),
         canonical: None,
+    }
+}
+
+#[test]
+fn fixture_replay_uses_the_known_kickoff_only_inside_the_available_programme() {
+    let kickoff = 10_000;
+    for (league, from, to, now, expected) in [
+        ("premier-league", 6_400, 17_200, 16_000, 3_600),
+        ("premier-league", 10_300, 18_000, 16_000, 0),
+        ("premier-league", 6_400, 10_000, 16_000, 0),
+        ("premier-league", 6_400, 17_200, 9_999, 0),
+        ("nfl", 6_400, 17_200, 16_000, 0),
+    ] {
+        let mut fixture = game("generated-archive", ["team-a", "team-b"]);
+        fixture.league = LeagueKey(league.into());
+        let mut choice = option("Generated archive station", fixture);
+        let airing = Interval::new(from, to).unwrap();
+        let proof = choice.proof.as_mut().unwrap();
+        assert_eq!(proof.event.interval.unwrap().start(), kickoff);
+        proof.airing = airing;
+        choice.option.airing = airing;
+        assert_eq!(
+            choice.replay_offset(now),
+            expected,
+            "{league} {from} {to} {now}"
+        );
     }
 }
 

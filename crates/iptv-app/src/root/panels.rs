@@ -135,6 +135,7 @@ pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
                             attempts: f.attempts,
                             retrying: f.retrying,
                             account_limit: crate::playback::multiview::account_limit(),
+                            try_channel: crate::playback::player::sports_retry_channel(owner),
                             startup_channel,
                         },
                         _ => h.indicator(now).map_or(MainHealthFact::Hidden, |reason| {

@@ -494,9 +494,8 @@ pub(super) fn finish_guide_candidates(snapshot: &mut SportsSnapshot, now: i64) {
         if finished.contains(&option.event)
             && let Some(proof) = &mut choice.proof
         {
-            proof.title.clear();
-            proof.sub_title = None;
-            proof.description = None;
+            // Archive admission still needs the original exact listing evidence.
+            proof.listing_hidden = true;
         }
         true
     });

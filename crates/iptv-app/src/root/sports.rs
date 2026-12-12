@@ -1053,7 +1053,8 @@ fn publish_snapshot(
         .options
         .iter()
         .map(|choice| {
-            let replay = if watch_enabled {
+            let in_schedule = watch_enabled && runtime.sports_option_in_current_schedule(choice);
+            let replay = if in_schedule {
                 runtime.sports_replay_until(choice, now)
             } else {
                 None
@@ -1067,7 +1068,7 @@ fn publish_snapshot(
             Choice {
                 option: choice.option.clone(),
                 source: choice.source_name().to_owned(),
-                in_schedule: watch_enabled && runtime.sports_option_in_current_schedule(choice),
+                in_schedule,
                 start_over: replay.is_some(),
                 plays: snapshot.channel_plays(&choice.option.channel),
                 number: runtime

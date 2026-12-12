@@ -352,6 +352,7 @@ struct LocalProof {
     fixture: Option<FixtureProof>,
     fresh_until: Option<i64>,
     initially_confirmed: bool,
+    listing_hidden: bool,
 }
 
 impl LocalProof {
@@ -372,13 +373,23 @@ pub enum GuideCandidateReason {
 }
 
 /// A source-specific local option with its original evidence envelope.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SportsOption {
     /// Current classification for display. Admission checks the sealed authority independently.
     pub option: WatchOption,
     source_name: String,
     canonical: Option<EventKey>,
     proof: Option<LocalProof>,
+}
+
+impl std::fmt::Debug for SportsOption {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct(stringify!(SportsOption))
+            .field("option", &self.option)
+            .field("candidate", &self.guide_candidate_reason())
+            .finish_non_exhaustive()
+    }
 }
 
 impl SportsOption {
@@ -397,6 +408,7 @@ impl SportsOption {
     pub fn listing_title(&self) -> Option<&str> {
         self.proof
             .as_ref()
+            .filter(|proof| !proof.listing_hidden)
             .map(|proof| proof.title.as_str())
             .filter(|title| !title.is_empty())
     }
@@ -415,6 +427,31 @@ impl SportsOption {
             .map(|fixture| fixture.kickoff)
             .or(proof.event.interval)
             .map(Interval::start)
+    }
+
+    fn is_archive_candidate(&self) -> bool {
+        self.option.status == WatchStatus::Possible
+            && self.proof().is_ok_and(|proof| {
+                proof.event.status == iptv_core::sports::EventStatus::Final
+                    && self.guide_candidate_reason().is_some()
+            })
+    }
+
+    /// Offset within the selected programme, or zero when kickoff is outside it.
+    pub fn replay_offset(&self, now: i64) -> i32 {
+        let Ok(proof) = self.proof() else {
+            return 0;
+        };
+        if !iptv_core::sports::leagues::ReplayProfile::for_league(&proof.event.league.0)
+            .from_fixture_start
+        {
+            return 0;
+        }
+        self.kickoff()
+            .filter(|&kickoff| kickoff <= now && proof.airing.contains(kickoff))
+            .and_then(|kickoff| kickoff.checked_sub(proof.airing.start()))
+            .and_then(|offset| i32::try_from(offset).ok())
+            .unwrap_or_default()
     }
 
     fn display_under(&mut self, event: &EventKey) {
@@ -1050,6 +1087,27 @@ impl Runtime {
         now: i64,
         control: InspectionControl,
     ) -> impl Future<Output = InspectionResult<SportsAdmission>> + use<> {
+        self.revalidate_sports_option(choice, now, control, false)
+    }
+
+    /// Rechecks a verified or explicitly selected unverified archive occurrence.
+    pub fn revalidate_sports_archive(
+        &self,
+        choice: SportsOption,
+        now: i64,
+        control: InspectionControl,
+    ) -> impl Future<Output = InspectionResult<SportsAdmission>> + use<> {
+        self.revalidate_sports_option(choice, now, control, true)
+    }
+
+    fn revalidate_sports_option(
+        &self,
+        choice: SportsOption,
+        now: i64,
+        control: InspectionControl,
+        archive: bool,
+    ) -> impl Future<Output = InspectionResult<SportsAdmission>> + use<> {
+        let candidate_archive = archive && choice.is_archive_candidate();
         let services = self.services();
         let source = SourceId(choice.option.channel.source);
         let active = self.schedule();
@@ -1063,7 +1121,9 @@ impl Runtime {
                 return Err(InspectionError::OwnerClosed);
             }
             row?;
-            if !proof.initially_confirmed || choice.option.status != WatchStatus::Confirmed {
+            if !(candidate_archive
+                || proof.initially_confirmed && choice.option.status == WatchStatus::Confirmed)
+            {
                 return Err(InspectionError::StaleEvidence);
             }
             let dismissals = &self.sports_state().dismissals;
@@ -1094,7 +1154,7 @@ impl Runtime {
                 description_at,
                 move |evidence, dismissed| {
                     let timing = league_timing(&proof.event.league.0);
-                    local::recheck(evidence, &proof, now, dismissed, timing)
+                    local::recheck(evidence, &proof, now, dismissed, timing, candidate_archive)
                 },
             );
             (read, fences)
@@ -1132,13 +1192,16 @@ impl Runtime {
 
     /// Resolves a verified live airing to its current guide row at the final handoff.
     pub fn sports_live_row(&self, approval: &SportsAdmission, now: i64) -> InspectionResult<usize> {
-        if !approval.option().airing.contains(now) {
+        if !approval
+            .option()
+            .confirms_live(&approval.option().event, now)
+        {
             return Err(InspectionError::StaleEvidence);
         }
         self.sports_approved_row(approval, now).map(|(_, row)| row)
     }
 
-    /// Resolves the verified archive occurrence and its current guide start minute.
+    /// Resolves the archive occurrence and its current guide start minute.
     pub fn sports_archive_row(
         &self,
         approval: &SportsAdmission,
@@ -1150,7 +1213,7 @@ impl Runtime {
         Ok((row, start))
     }
 
-    /// Whether the shown lineup advertises a valid archive start for the verified choice.
+    /// Whether the shown lineup advertises a valid archive start for this choice.
     /// This is an affordance only and is checked against current evidence at admission.
     pub fn sports_can_start_over(&self, choice: &SportsOption, now: i64) -> bool {
         self.sports_replay_until(choice, now).is_some()
@@ -1159,8 +1222,8 @@ impl Runtime {
     /// The last instant the lineup advertises for a currently available replay.
     pub fn sports_replay_until(&self, choice: &SportsOption, now: i64) -> Option<i64> {
         let proof = choice.proof().ok()?;
-        if !proof.initially_confirmed
-            || choice.option.status != WatchStatus::Confirmed
+        if !(choice.is_archive_candidate()
+            || proof.initially_confirmed && choice.option.status == WatchStatus::Confirmed)
             || proof.fresh_until.is_none_or(|until| now >= until)
         {
             return None;

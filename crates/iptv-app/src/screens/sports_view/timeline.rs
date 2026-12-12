@@ -1121,11 +1121,17 @@ fn game(
     let lane = cell.lane;
     let details = computed(move || {
         let scores = store.scores();
+        let facts = store.channel_facts(
+            &cell.event.key,
+            crate::stores::sports::ChoiceOrder::SNAPSHOT,
+        );
         (
-            store
-                .event_row(&cell.event.key)
-                .finished
-                .unwrap_or_else(|| event_time(&cell.event, scores)),
+            crate::kit::sports_words::with_candidate_status(
+                facts
+                    .finished
+                    .unwrap_or_else(|| event_time(&cell.event, scores)),
+                facts.candidates,
+            ),
             scores.for_event(&cell.event),
         )
     });

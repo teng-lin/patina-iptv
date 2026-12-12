@@ -40,6 +40,13 @@ pub(crate) struct Choice {
     pub listing: Option<String>,
 }
 
+pub(crate) struct ChannelFacts {
+    pub candidates: usize,
+    pub schedule_only: bool,
+    pub finished: Option<String>,
+    pub first: Option<(String, &'static str)>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ChoiceOrder(bool);
 
@@ -131,7 +138,8 @@ pub(crate) struct HubHeader {
     pub club: Option<Team>,
     pub absence_line: Option<String>,
     pub load: HubLoad,
-    pub channel: Option<(String, WatchStatus)>,
+    pub channel: Option<(String, &'static str)>,
+    pub candidate_count: usize,
     pub hint: Option<HubHint>,
     pub next_schedule: Option<(LeagueKey, Event)>,
 }
@@ -141,11 +149,6 @@ pub(crate) struct ClubRowText {
     pub title: String,
     pub reminder: Option<String>,
     pub cup: Option<(String, bool)>,
-}
-
-pub(crate) struct EventRowText {
-    pub finished: Option<String>,
-    pub schedule_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -494,8 +497,7 @@ impl SportsStore {
         self.schedule_day.set(None);
         self.panel.set(Pane::Grid);
         // Scores stay shown only until the viewer leaves Sports.
-        self.scores.set(Scores::Hidden);
-        self.revealed.set(BTreeSet::new());
+        self.clear_score_reveals();
         self.failed_game.set(None);
     }
 
@@ -1451,9 +1453,9 @@ impl SportsStore {
         let absence = club
             .as_ref()
             .filter(|absence| !self.fixture_row_loading(absence));
-        let channel = event
+        let channels = event
             .as_ref()
-            .and_then(|event| self.first_channel(&event.key));
+            .map(|event| self.channel_facts(&event.key, ChoiceOrder::PANEL));
         let hint = if let Some(event) = event.as_ref() {
             Some(self.hub_hint(event))
         } else if self.pane() == Pane::ClubGuide {
@@ -1498,17 +1500,11 @@ impl SportsStore {
             absence_line: absence.map(|absence| self.absence_text(absence).title),
             club: club.map(|absence| absence.team),
             load: self.load_state(),
-            channel,
+            candidate_count: channels.as_ref().map_or(0, |channels| channels.candidates),
+            channel: channels.and_then(|channels| channels.first),
             hint,
             next_schedule: self.next_schedule_day(),
         }
-    }
-
-    /// The channel a game's preview names first (verified first), with its
-    /// status: what the panel's Where to watch lists first.
-    fn first_channel(self, key: &EventKey) -> Option<(String, WatchStatus)> {
-        let choice = self.choices(key, ChoiceOrder::PANEL).into_iter().next()?;
-        Some((self.channel_label(&choice.option), choice.option.status))
     }
 
     /// The channel's own name. A lineup's free-form name can carry a score:
@@ -1526,28 +1522,22 @@ impl SportsStore {
     }
 
     fn hub_hint(self, event: &Event) -> HubHint {
-        let snapshot = self.snapshot();
-        let choices = || {
-            snapshot
-                .options
+        if event.status != EventStatus::Final {
+            let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
+            if self
+                .choices(&event.key, ChoiceOrder::SNAPSHOT)
                 .iter()
-                .filter(|choice| choice.option.event == event.key)
-        };
-        let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
-        if choices().any(|choice| playing(&choice.option).is_some()) {
-            return HubHint::FullScreen;
-        }
-        let mut live = choices().filter(|choice| {
-            choice.in_schedule && choice.option.confirms_live(&event.key, self.now())
-        });
-        if let Some(first) = live.next() {
-            return if self.scores() == Scores::Hidden
-                && (first.start_over || live.any(|choice| choice.start_over))
+                .any(|choice| playing(&choice.option).is_some())
             {
-                HubHint::WatchOrReplay
-            } else {
-                HubHint::Preview
-            };
+                return HubHint::FullScreen;
+            }
+            if let Some(choice) = self.preferred_live_choice(&event.key) {
+                return if self.offers_watch_question(&choice) {
+                    HubHint::WatchOrReplay
+                } else {
+                    HubHint::Preview
+                };
+            }
         }
         match self.details_actions(&event.key, None).first() {
             Some(DetailsAction::Reminder(_)) => HubHint::Reminder,
@@ -1581,12 +1571,15 @@ impl SportsStore {
             self.open_absence();
             return;
         };
+        if self
+            .event(&event)
+            .is_some_and(|event| event.status == EventStatus::Final)
+        {
+            self.show_details(event, false);
+            return;
+        }
         let snapshot = self.snapshot();
-        let now = self.now.get_untracked();
-        let live = snapshot
-            .options
-            .iter()
-            .find(|candidate| candidate.in_schedule && candidate.option.confirms_live(&event, now));
+        let live = self.preferred_live_choice(&event);
         let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
         if let Some((choice, action)) = snapshot
             .options
@@ -1596,7 +1589,7 @@ impl SportsStore {
         {
             self.play(choice.option.clone(), action, false);
         } else if let Some(choice) = live {
-            self.choose_live(choice, false);
+            self.choose_live(&choice, false);
         } else {
             self.show_details(event, false);
         }
@@ -2087,14 +2080,36 @@ impl SportsStore {
         watch(option, intent);
     }
 
+    /// The verified live choice used by the match's OK action and hint.
+    fn preferred_live_choice(self, key: &EventKey) -> Option<Choice> {
+        let event = self.event(key)?;
+        let now = self.now();
+        self.choices(key, ChoiceOrder::PANEL)
+            .into_iter()
+            .filter(|choice| choice.in_schedule && choice.option.confirms_live(&event.key, now))
+            .min_by_key(|choice| !self.offers_watch_question(choice))
+    }
+
     fn choose_live(self, choice: &Choice, details: bool) {
-        if choice.start_over && self.scores() == Scores::Hidden {
+        if self.offers_watch_question(choice) {
             self.cancel_playback();
             self.panel
-                .set(Pane::StartOver(choice.option.clone(), 0, details));
+                .set(Pane::StartOver(choice.option.clone(), 1, details));
         } else {
             self.play(choice.option.clone(), PlaybackIntent::Live, false);
         }
+    }
+
+    /// The same decision used by OK and its hint in the hub.
+    fn offers_watch_question(self, choice: &Choice) -> bool {
+        if !choice.start_over || self.scores() != Scores::Hidden {
+            return false;
+        }
+        let kickoff = self
+            .event(&choice.option.event)
+            .and_then(|event| event.interval)
+            .map_or(choice.option.airing.start(), Interval::start);
+        self.now().saturating_sub(kickoff) >= 10 * 60
     }
 
     fn fullscreen(self) {

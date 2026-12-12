@@ -36,9 +36,12 @@ fn agenda_entries(store: SportsStore) -> Vec<Entry> {
     // Retain the agenda's game order and use remote focus order for empty rows.
     let mut entries: Vec<_> = rows.by_ref().map_while(absence_card).collect();
     let remaining_absences: Vec<_> = rows.filter_map(absence_card).collect();
-    let (kept, slate): (Vec<_>, Vec<_>) = events
-        .into_iter()
-        .partition(|event| store.event_row(&event.key).finished.is_some());
+    let (kept, slate): (Vec<_>, Vec<_>) = events.into_iter().partition(|event| {
+        store
+            .channel_facts(&event.key, ChoiceOrder::SNAPSHOT)
+            .finished
+            .is_some()
+    });
     entries.extend(kept.into_iter().chain(slate).map(Entry::Game));
     entries.extend(remaining_absences);
     entries
@@ -403,7 +406,7 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                     let event = event.clone();
                     move || {
                         let time = store
-                            .event_row(&event.key)
+                            .channel_facts(&event.key, ChoiceOrder::SNAPSHOT)
                             .finished
                             .unwrap_or_else(|| event_time(&event, store.scores()));
                         if let Some(label) = watch_state.get() {
@@ -461,7 +464,7 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                         )
                         .child(secondary(size, move || {
                             store
-                                .event_row(&event.key)
+                                .channel_facts(&event.key, ChoiceOrder::SNAPSHOT)
                                 .finished
                                 .unwrap_or_else(|| event_time(&event, store.scores()))
                         }))
@@ -495,8 +498,12 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
         )
 }
 
-fn watch_state(store: SportsStore, event: &EventKey) -> Option<&'static str> {
-    if !store.event_row(event).schedule_only {
+fn watch_state(store: SportsStore, event: &EventKey) -> Option<String> {
+    let facts = store.channel_facts(event, ChoiceOrder::SNAPSHOT);
+    if facts.candidates > 0 {
+        return Some(crate::kit::sports_words::candidate_status(facts.candidates));
+    }
+    if !facts.schedule_only {
         return None;
     }
     let now = store.now();
@@ -508,11 +515,14 @@ fn watch_state(store: SportsStore, event: &EventKey) -> Option<&'static str> {
                 && choice.option.status == WatchStatus::Possible
                 && choice.option.airing.contains(now)
         });
-    Some(if possible {
-        watch_label(WatchStatus::Possible)
-    } else {
-        tr("Not on your channels")
-    })
+    Some(
+        if possible {
+            watch_label(WatchStatus::Possible)
+        } else {
+            tr("Not on your channels")
+        }
+        .to_owned(),
+    )
 }
 
 #[cfg(test)]
@@ -583,7 +593,10 @@ mod tests {
                 ..Snapshot::default()
             };
             store.publish(Some(snapshot.clone()));
-            assert_eq!(watch_state(store, &event), Some("Not on your channels"));
+            assert_eq!(
+                watch_state(store, &event).as_deref(),
+                Some("Not on your channels")
+            );
 
             snapshot.options.push(Choice {
                 option: WatchOption {
@@ -606,7 +619,10 @@ mod tests {
                 listing: None,
             });
             store.publish(Some(snapshot));
-            assert_eq!(watch_state(store, &event), Some("Not sure which channel"));
+            assert_eq!(
+                watch_state(store, &event).as_deref(),
+                Some("Not sure which channel")
+            );
         });
         owner.dispose();
     }

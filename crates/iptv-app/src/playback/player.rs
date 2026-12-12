@@ -55,6 +55,7 @@ use airing::{AiringPlayback, OpenIdentity, SportsAttempt};
 pub(crate) use airing::{
     can_reuse_sports, mark_sports_event, sports_event_playing, sports_replay_kickoff,
 };
+pub(crate) use recover::sports_retry_channel;
 use recover::{fail, watch_stall};
 pub use recover::{failed, on_error, on_state, retry, retry_surface, surface_failed};
 

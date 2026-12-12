@@ -303,6 +303,16 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     let final_row = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Final.*Replay until/]";
     selected(app, final_row);
     assert!(!app.shows("1–1"));
+    step(app.press_key("enter"));
+    let replay = "id:menu-panel >> role:menuitem[Watch from kickoff]";
+    selected(app, replay);
+    assert!(
+        !app.screen()
+            .matches("id:menu-panel >> role:menuitem[/^Watch live/]")
+            .unwrap()
+    );
+    step(app.back());
+    step(app.wait_for_gone(replay, WAIT));
     step(app.fast_forward(Duration::from_secs((2 * DAY) as u64)));
     let expired = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*No replay kept/]";
     selected(app, expired);
