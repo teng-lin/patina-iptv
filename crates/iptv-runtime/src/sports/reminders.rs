@@ -4,7 +4,7 @@ use crate::inspection::{InspectionControl, InspectionError, InspectionResult};
 use crate::{Error, Runtime, RuntimeEvent};
 use iptv_core::sports::leagues::ReminderPolicy;
 use iptv_core::sports::{
-    Event, EventKey, Interval, VenueRole, WatchStatus,
+    Event, EventKey, EventStatus, Interval, VenueRole, WatchStatus,
     identity::EventLinks,
     reminders::{Alarm, Delivery, Reminder, ReminderKey},
 };
@@ -28,6 +28,34 @@ pub(crate) struct State {
     shown_kickoffs: RefCell<BTreeSet<(i64, EventKey)>>,
 }
 
+/// The source and time of a reminder. Guide-only games use the airing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReminderTime {
+    /// The official start from a current fixture.
+    Kickoff(Interval),
+    /// The start of a verified guide listing.
+    Airing(Interval),
+}
+
+impl ReminderTime {
+    /// The interval used to schedule and revalidate the alarm.
+    pub fn interval(self) -> Interval {
+        match self {
+            Self::Kickoff(interval) | Self::Airing(interval) => interval,
+        }
+    }
+}
+
+/// Matchup and time source ready for an advance notification.
+pub struct ReminderNotice {
+    /// Spoiler-safe matchup facts.
+    pub event: Event,
+    /// Venue roles aligned with the event participants.
+    pub roles: [VenueRole; 2],
+    /// The verified time used for delivery.
+    pub time: ReminderTime,
+}
+
 /// The verified matchup and airing for a saved kickoff reminder.
 pub struct Kickoff {
     /// The preference that owns the notice.
@@ -36,6 +64,8 @@ pub struct Kickoff {
     pub event: Event,
     /// Venue roles for the fixture's displayed teams.
     pub roles: [VenueRole; 2],
+    /// Whether the notification marks the official kickoff or the guide airing.
+    pub time: ReminderTime,
     /// The current verified channel choice.
     pub choice: SportsOption,
 }
@@ -269,16 +299,16 @@ impl Runtime {
         let current: Vec<_> = snapshot
             .events
             .iter()
+            .filter(|event| available.contains(&event.key))
+            .map(|event| snapshot.reminder_event(event, now).into_owned())
             .filter(|event| {
-                available.contains(&event.key)
-                    && !matches!(
-                        event.status,
-                        iptv_core::sports::EventStatus::Canceled
-                            | iptv_core::sports::EventStatus::Postponed
-                            | iptv_core::sports::EventStatus::Final
-                    )
+                !matches!(
+                    event.status,
+                    iptv_core::sports::EventStatus::Canceled
+                        | iptv_core::sports::EventStatus::Postponed
+                        | iptv_core::sports::EventStatus::Final
+                )
             })
-            .cloned()
             .collect();
         let unscheduled: BTreeSet<_> = snapshot
             .events
@@ -392,92 +422,139 @@ impl Runtime {
         now: i64,
         control: InspectionControl,
     ) -> impl Future<Output = InspectionResult<Option<Event>>> + use<> {
-        self.resolve_sports_reminder(alarm, window, now, control, false)
-    }
-
-    /// Resolves a claimed advance notice to the current kickoff of its game.
-    pub fn resolve_sports_reminder_notice(
-        &self,
-        alarm: Alarm,
-        window: Interval,
-        now: i64,
-        control: InspectionControl,
-    ) -> impl Future<Output = InspectionResult<Option<Event>>> + use<> {
-        self.resolve_sports_reminder(alarm, window, now, control, true)
-    }
-
-    fn resolve_sports_reminder(
-        &self,
-        alarm: Alarm,
-        window: Interval,
-        now: i64,
-        control: InspectionControl,
-        notice: bool,
-    ) -> impl Future<Output = InspectionResult<Option<Event>>> + use<> {
-        let services = self.services();
-        let event = self.query_sports(window, now, control);
+        let resolved = self.reminder_snapshot(alarm.key.clone(), window, now, control);
         async move {
-            let snapshot = event.await?;
-            let key = alarm.key.clone();
-            let saved = services
-                .call(move |store| store.sports_reminder(&key))
-                .await;
-            if !services.is_current() {
-                return Err(InspectionError::OwnerClosed);
-            }
-            let Some(saved) = saved.map_err(|_| InspectionError::Storage)? else {
+            let Some((snapshot, saved)) = resolved.await? else {
                 return Ok(None);
             };
             let key = snapshot
                 .links
                 .projected(&alarm.event)
                 .unwrap_or(&alarm.event);
-            let event = snapshot
-                .events
-                .iter()
-                .find(|event| &event.key == key)
-                .filter(|event| {
-                    alarm
-                        .tap(&saved, &as_original(event, &alarm.event))
-                        .is_some()
-                })
-                .cloned();
-            if notice {
-                let Some(game) = event.as_ref().and_then(|event| event.interval) else {
-                    return Ok(None);
-                };
-                if saved.revision != alarm.revision {
+            let event = snapshot.events.into_iter().find(|event| &event.key == key);
+            Ok(event.filter(|event| {
+                alarm
+                    .tap(&saved, &as_original(event, &alarm.event))
+                    .is_some()
+            }))
+        }
+    }
+
+    /// Rereads a claimed reminder's matchup and verified time source for delivery.
+    pub fn resolve_sports_reminder_notice(
+        &self,
+        alarm: Alarm,
+        window: Interval,
+        now: i64,
+        control: InspectionControl,
+    ) -> impl Future<Output = InspectionResult<Option<ReminderNotice>>> + use<> {
+        let resolved = self.reminder_snapshot(alarm.key.clone(), window, now, control);
+        let services = self.services();
+        let delivery = self.sports_reminder_delivery();
+        async move {
+            let Some((snapshot, saved)) = resolved.await? else {
+                return Ok(None);
+            };
+            let Some(current) = current_event(&snapshot, &alarm.event) else {
+                return Ok(None);
+            };
+            let Some(time) = snapshot.reminder_time(current) else {
+                return Ok(None);
+            };
+            let game = time.interval();
+            let event = snapshot.reminder_event(current, now);
+            let original = as_original(&event, &alarm.event);
+            if game.start() == alarm.kickoff {
+                if !alarm.is_due(&saved, &original, now, delivery) {
                     return Ok(None);
                 }
-                if game.start() != alarm.kickoff {
-                    if key == &alarm.event || snapshot.links.canonical(&alarm.event) == Some(key) {
-                        return Ok(None);
-                    }
-                    let survivor = key.clone();
-                    let allowed = services
-                        .call(move |store| {
-                            store.sports_reminder_notice_matches_projection(
-                                &alarm,
-                                &survivor,
-                                game.start(),
-                            )
-                        })
-                        .await
-                        .map_err(|_| InspectionError::Storage)?;
-                    if !services.is_current() {
-                        return Err(InspectionError::OwnerClosed);
-                    }
-                    if !allowed {
-                        return Ok(None);
-                    }
+            } else {
+                if saved.revision != alarm.revision
+                    || alarm.tap(&saved, &original).is_none()
+                    || now >= game.end()
+                    || current.key == alarm.event
+                    || snapshot.links.canonical(&alarm.event) == Some(&current.key)
+                {
+                    return Ok(None);
+                }
+                let survivor = current.key.clone();
+                let allowed = services
+                    .call(move |store| {
+                        store.sports_reminder_notice_matches_projection(
+                            &alarm,
+                            &survivor,
+                            game.start(),
+                        )
+                    })
+                    .await
+                    .map_err(|_| InspectionError::Storage)?;
+                if !services.is_current() {
+                    return Err(InspectionError::OwnerClosed);
+                }
+                if !allowed {
+                    return Ok(None);
                 }
             }
-            Ok(event)
+            let roles = snapshot
+                .venue_roles(&current.key)
+                .try_into()
+                .unwrap_or_default();
+            Ok(Some(ReminderNotice {
+                event: event.into_owned(),
+                roles,
+                time,
+            }))
+        }
+    }
+
+    fn reminder_snapshot(
+        &self,
+        key: ReminderKey,
+        window: Interval,
+        now: i64,
+        control: InspectionControl,
+    ) -> impl Future<Output = InspectionResult<Option<(SportsSnapshot, Reminder)>>> + use<> {
+        let services = self.services();
+        let event = self.query_sports(window, now, control);
+        async move {
+            let snapshot = event.await?;
+            let saved = services
+                .call(move |store| store.sports_reminder(&key))
+                .await;
+            if !services.is_current() {
+                return Err(InspectionError::OwnerClosed);
+            }
+            Ok(saved
+                .map_err(|_| InspectionError::Storage)?
+                .map(|saved| (snapshot, saved)))
         }
     }
 }
 
 impl SportsSnapshot {
+    /// The current official kickoff, or the guide airing when only that is known.
+    pub fn reminder_time(&self, event: &Event) -> Option<ReminderTime> {
+        if let Some((interval, _)) = self.reminder_fixtures.get(&event.key) {
+            Some(ReminderTime::Kickoff(*interval))
+        } else {
+            event.interval.map(ReminderTime::Airing)
+        }
+    }
+
+    fn reminder_event<'a>(&self, event: &'a Event, now: i64) -> Cow<'a, Event> {
+        let Some((interval, status)) = self.reminder_fixtures.get(&event.key) else {
+            return Cow::Borrowed(event);
+        };
+        let mut event = event.clone();
+        event.interval = Some(*interval);
+        event.status = if *status == EventStatus::Live && now < interval.start() {
+            EventStatus::Scheduled
+        } else {
+            *status
+        };
+        Cow::Owned(event)
+    }
+
     /// Events with guide or fixture authority sufficient for a kickoff reminder.
     pub fn reminder_event_keys(&self) -> BTreeSet<&EventKey> {
         let mut keys: BTreeSet<_> = self
@@ -660,7 +737,8 @@ async fn run_alarms(
         let delivery = active.sports_reminder_delivery();
         let services = active.services();
         let pending = alarm.clone();
-        let original = as_original(current, &alarm.event).into_owned();
+        let timed = snapshot.reminder_event(current, now);
+        let original = as_original(&timed, &alarm.event).into_owned();
         let event = current.key.clone();
         let mut aliases = Vec::new();
         if stage == Stage::Advance {
@@ -722,18 +800,21 @@ async fn run_alarms(
             if let Some(choice) =
                 choice.filter(|choice| active.sports_option_in_current_schedule(choice))
             {
-                if active
-                    .sports_state()
-                    .reminders
-                    .claim_kickoff(&alarm, window, &snapshot.links)
+                if let Some(time) = snapshot.reminder_time(current)
+                    && active.sports_state().reminders.claim_kickoff(
+                        &alarm,
+                        window,
+                        &snapshot.links,
+                    )
                 {
                     active.emit(RuntimeEvent::SportsReminderKickoff(Box::new(Kickoff {
                         key: alarm.key.clone(),
-                        event: current.clone(),
+                        event: timed.into_owned(),
                         roles: snapshot
                             .venue_roles(&current.key)
                             .try_into()
                             .unwrap_or_default(),
+                        time,
                         choice,
                     })));
                 }

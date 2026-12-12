@@ -48,6 +48,7 @@ pub(crate) fn reminder_set_for(time: i64) -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StartWording {
     Kickoff,
+    MatchKickoff,
     TipOff,
     Generic,
     Programme,
@@ -55,14 +56,35 @@ pub(crate) enum StartWording {
 
 impl StartWording {
     pub(crate) fn for_league(league: &LeagueKey) -> Self {
-        const WORDING: &[(&str, StartWording)] = &[
-            ("nfl", StartWording::Kickoff),
-            ("nba", StartWording::TipOff),
-        ];
-        WORDING
-            .iter()
-            .find_map(|&(key, wording)| (key == league.0).then_some(wording))
-            .unwrap_or(Self::Generic)
+        match leagues::league(&league.0).map(|entry| (entry.game_start, entry.game_noun)) {
+            Some((leagues::GameStart::Kickoff, GameNoun::Match)) => Self::MatchKickoff,
+            Some((leagues::GameStart::Kickoff, _)) => Self::Kickoff,
+            Some((leagues::GameStart::TipOff, _)) => Self::TipOff,
+            _ => Self::Generic,
+        }
+    }
+
+    pub(crate) fn header_time(self, time: String) -> String {
+        if matches!(self, Self::Generic | Self::Programme) {
+            return time;
+        }
+        trf(
+            match self {
+                Self::Kickoff | Self::Generic | Self::Programme => "Kickoff {time}",
+                Self::MatchKickoff => "Kick-off {time}",
+                Self::TipOff => "Tip-off {time}",
+            },
+            &[("time", time.as_str().into())],
+        )
+    }
+
+    pub(crate) fn watch_hint(self) -> &'static str {
+        tr(match self {
+            Self::Kickoff => "OK: watch live or from kickoff",
+            Self::MatchKickoff => "OK: watch live or from kick-off",
+            Self::TipOff => "OK: watch live or from tip-off",
+            Self::Generic | Self::Programme => "OK: watch live or from the start",
+        })
     }
 
     pub(crate) fn for_replay(event: Option<&Event>, airing: Interval, now: i64) -> Self {
@@ -79,10 +101,10 @@ impl StartWording {
 
     pub(crate) fn remind_me(self, minutes: u32) -> String {
         trf(
-            if self == Self::TipOff {
-                "Remind me {count} minutes before tip-off"
-            } else {
-                "Remind me {count} minutes before kickoff"
+            match self {
+                Self::TipOff => "Remind me {count} minutes before tip-off",
+                Self::MatchKickoff => "Remind me {count} minutes before kick-off",
+                _ => "Remind me {count} minutes before kickoff",
             },
             &[("count", minutes.into())],
         )
@@ -91,6 +113,7 @@ impl StartWording {
     pub(crate) fn replay(self) -> &'static str {
         tr(match self {
             Self::TipOff => "Watch from tip-off",
+            Self::MatchKickoff => "Watch from kick-off",
             Self::Kickoff | Self::Generic => "Watch from kickoff",
             Self::Programme => "Start from beginning",
         })
@@ -100,6 +123,7 @@ impl StartWording {
         trf(
             match self {
                 Self::TipOff => "Watch from tip-off on {channel}",
+                Self::MatchKickoff => "Watch from kick-off on {channel}",
                 Self::Kickoff | Self::Generic => "Watch from kickoff on {channel}",
                 Self::Programme => "Start from beginning on {channel}",
             },
@@ -107,10 +131,22 @@ impl StartWording {
         )
     }
 
+    pub(crate) fn watching_replay(self, game: &str) -> String {
+        trf(
+            match self {
+                Self::MatchKickoff => "Watching from kick-off · {game} · scores hidden",
+                Self::Programme => "Watching from the start · {game} · scores hidden",
+                _ => "Watching from kickoff · {game} · scores hidden",
+            },
+            &[("game", game.into())],
+        )
+    }
+
     pub(crate) fn watch_notice(self, game: &str, channel: &str) -> String {
         trf(
             match self {
                 Self::Kickoff => "Kickoff — {game} has started on {channel}",
+                Self::MatchKickoff => "Kick-off — {game} has started on {channel}",
                 Self::TipOff => "Tip-off — {game} has started on {channel}",
                 Self::Generic | Self::Programme => "{game} has started on {channel}",
             },
@@ -119,11 +155,14 @@ impl StartWording {
     }
 
     pub(crate) fn reminder_time(self, time: String) -> String {
-        if self == Self::TipOff {
-            trf("Tip-off · {time}", &[("time", time.as_str().into())])
-        } else {
-            time
-        }
+        trf(
+            match self {
+                Self::TipOff => "Tip-off · {time}",
+                Self::MatchKickoff => "Kick-off at {time}",
+                _ => "Kickoff at {time}",
+            },
+            &[("time", time.as_str().into())],
+        )
     }
 }
 
@@ -198,20 +237,11 @@ impl SpokenMatchup {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn event_time(event: &Event, scores: Scores) -> String {
-    event_time_with_finish(event, scores, FinishedLabel::default())
-}
-
 pub(crate) fn event_time_for_league(event: &Event, scores: Scores) -> String {
-    event_time_with_finish(event, scores, FinishedLabel::for_league(&event.league.0))
-}
-
-fn event_time_with_finish(event: &Event, scores: Scores, finish: FinishedLabel) -> String {
     let status = match event.status {
         EventStatus::Scheduled => tr("Upcoming"),
         EventStatus::Live => tr("Live"),
-        EventStatus::Final => finished_word(finish),
+        EventStatus::Final => finished_label(Some(&event.league)),
         EventStatus::Postponed => tr("Postponed"),
         EventStatus::Canceled => tr("Canceled"),
         EventStatus::Unknown => tr("Time to be announced"),
@@ -299,15 +329,7 @@ pub(crate) fn group_label(group: &iptv_presentation::sports::GroupKey) -> String
 }
 
 /// A short, local state line for the fixed game heading.
-pub(crate) fn panel_state(event: &Event, now: i64) -> String {
-    panel_state_with_finish(event, now, FinishedLabel::default())
-}
-
 pub(crate) fn panel_state_for_league(event: &Event, now: i64) -> String {
-    panel_state_with_finish(event, now, FinishedLabel::for_league(&event.league.0))
-}
-
-fn panel_state_with_finish(event: &Event, now: i64, finish: FinishedLabel) -> String {
     use crate::kit::clock::{date_only, time_only};
     let start = event.interval.map(|interval| interval.start());
     match (event.status, start) {
@@ -316,7 +338,7 @@ fn panel_state_with_finish(event: &Event, now: i64, finish: FinishedLabel) -> St
             &[("time", time_only(start).as_str().into())],
         ),
         (EventStatus::Live, None) => tr("Live").to_owned(),
-        (EventStatus::Final, _) => finished_word(finish).to_owned(),
+        (EventStatus::Final, _) => finished_label(Some(&event.league)).to_owned(),
         (EventStatus::Postponed, _) => tr("Postponed").to_owned(),
         (EventStatus::Canceled, _) => tr("Canceled").to_owned(),
         (_, Some(start)) if date_only(start) == date_only(now) => trf(
@@ -329,29 +351,40 @@ fn panel_state_with_finish(event: &Event, now: i64, finish: FinishedLabel) -> St
 }
 
 fn sport_name(event: &Event) -> &str {
-    match leagues::league(&event.league.0).and_then(|league| league.espn.map(|espn| espn.sport)) {
-        Some("basketball") => tr("Basketball"),
-        Some("football") => tr("American football"),
-        Some("soccer") => tr("Soccer"),
-        Some("baseball") => tr("Baseball"),
-        Some("hockey") => tr("Hockey"),
-        _ => league_name(&event.league),
+    if let Some(league_label) = leagues::league(&event.league.0)
+        .and_then(|league| league.espn)
+        .and_then(leagues::EspnLeague::sport_name)
+    {
+        tr(league_label)
+    } else {
+        league_name(&event.league)
     }
 }
 
 pub(crate) fn game_guide_title(event: &Event, at: i64) -> String {
-    if leagues::matchup_for(&event.league.0)
-        .guide_candidate_suffixes
-        .is_empty()
-    {
-        return sport_title(event);
-    }
     let game = sport_title(event);
+    if !leagues::matchup_for(&event.league.0).show_match_guide_context {
+        return game;
+    }
+    let wording = if event.status == EventStatus::Live {
+        StartWording::Generic
+    } else {
+        StartWording::for_league(&event.league)
+    };
     let time = crate::kit::clock::time_only(at);
     trf(
-        match GameNoun::for_league(&event.league.0) {
-            GameNoun::Game => "Looking for {game} · {time} · Back: return to the game",
-            GameNoun::Match => "Looking for {game} · {time} · Back: return to the match",
+        match (wording, fixture_noun(Some(&event.league))) {
+            (StartWording::MatchKickoff, _) => {
+                "Looking for {game} · kick-off {time} · Back: return to the match"
+            }
+            (StartWording::Kickoff, GameNoun::Game) => {
+                "Looking for {game} · kickoff {time} · Back: return to the game"
+            }
+            (StartWording::Kickoff, GameNoun::Match) => {
+                "Looking for {game} · kickoff {time} · Back: return to the match"
+            }
+            (_, GameNoun::Game) => "Looking for {game} · {time} · Back: return to the game",
+            (_, GameNoun::Match) => "Looking for {game} · {time} · Back: return to the match",
         },
         &[
             ("game", game.as_str().into()),
@@ -380,7 +413,9 @@ pub(crate) fn game_guide_empty(at: i64) -> String {
 }
 
 pub(crate) fn look_for_game_at(event: &Event, now: i64) -> Option<i64> {
-    if event.status == EventStatus::Live {
+    if event.status == EventStatus::Live
+        && !leagues::matchup_for(&event.league.0).anchor_live_guide_at_kickoff
+    {
         Some(now)
     } else {
         event.interval.map(|interval| interval.start())
@@ -437,6 +472,20 @@ mod tests {
             (
                 "fr",
                 "nfl",
+                "Me rappeler 10 minutes avant le début",
+                "Regarder depuis le coup d’envoi",
+                "Coup d’envoi – Bayview – Red Valley a commencé sur Local B",
+            ),
+            (
+                "en",
+                "premier-league",
+                "Remind me 10 minutes before kick-off",
+                "Watch from kick-off",
+                "Kick-off — Bayview – Red Valley has started on Local B",
+            ),
+            (
+                "fr",
+                "premier-league",
                 "Me rappeler 10 minutes avant le début",
                 "Regarder depuis le coup d’envoi",
                 "Coup d’envoi – Bayview – Red Valley a commencé sur Local B",
@@ -593,6 +642,32 @@ fn finished_word(label: FinishedLabel) -> &'static str {
     })
 }
 
+/// Fixture noun for league-scoped copy, or the default for a mixed surface.
+pub(crate) fn fixture_noun(league: Option<&LeagueKey>) -> GameNoun {
+    league.map_or_else(GameNoun::default, |league| GameNoun::for_league(&league.0))
+}
+
+pub(crate) fn game_details(league: Option<&LeagueKey>) -> &'static str {
+    tr(match fixture_noun(league) {
+        GameNoun::Game => "Game details",
+        GameNoun::Match => "Match details",
+    })
+}
+
+pub(crate) fn loading_fixtures(noun: GameNoun) -> &'static str {
+    tr(match noun {
+        GameNoun::Game => "Loading sports fixtures…",
+        GameNoun::Match => "Loading matches…",
+    })
+}
+
+pub(crate) fn empty_fixture_window(noun: GameNoun) -> &'static str {
+    tr(match noun {
+        GameNoun::Game => "No games scheduled in this window",
+        GameNoun::Match => "No matches scheduled in this window",
+    })
+}
+
 /// Localized standalone singular noun. Sentences use whole catalog messages.
 #[cfg_attr(
     not(test),
@@ -670,23 +745,16 @@ mod league_wording_tests {
             status: EventStatus::Final,
             scores: Some([3, 1]),
         };
-        for (locale, league, label, generic, when) in [
-            (
-                "en",
-                "premier-league",
-                "Full time",
-                "Final",
-                "Time to be announced",
-            ),
-            ("en", "nba", "Final", "Final", "Time to be announced"),
+        for (locale, league, label, when) in [
+            ("en", "premier-league", "Full time", "Time to be announced"),
+            ("en", "nba", "Final", "Time to be announced"),
             (
                 "fr",
                 "premier-league",
                 "Fin du match",
-                "Terminé",
                 "Horaire à confirmer",
             ),
-            ("fr", "nba", "Terminé", "Terminé", "Horaire à confirmer"),
+            ("fr", "nba", "Terminé", "Horaire à confirmer"),
         ] {
             event.league = LeagueKey(league.into());
             in_language(locale, || {
@@ -700,12 +768,6 @@ mod league_wording_tests {
                     label,
                     "{locale}/{league}"
                 );
-                assert_eq!(
-                    event_time(&event, Scores::Hidden),
-                    format!("{generic} · {when}"),
-                    "{locale}/{league}"
-                );
-                assert_eq!(panel_state(&event, 0), generic, "{locale}/{league}");
             });
         }
     }

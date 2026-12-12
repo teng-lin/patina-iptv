@@ -298,7 +298,11 @@ fn heading_band(
                     ui_kit::title(size, heading)
                         .test_id("menu-title")
                         .role(AccessibilityRole::Header)
-                        .number_of_lines(move || if kicker().is_some() { 2_u32 } else { 1 }),
+                        .number_of_lines(move || match store.sports_panel() {
+                            Some((iptv_presentation::sports::Panel::Absence(_), _)) => 0_u32,
+                            _ if kicker().is_some() => 2_u32,
+                            _ => 1_u32,
+                        }),
                 )
                 .child(when(
                     move || state().is_some(),
@@ -368,6 +372,7 @@ fn menu_row(
             Some(r) if r.enabled => mark().text(),
             _ => mark().disabled(),
         });
+    let name = reserve_wrapped_text_height(name, wraps);
     let content = list_rows::row_minimum(
         size,
         move || {
@@ -450,9 +455,13 @@ fn menu_row(
     .child(when(
         move || !subtitle().is_empty(),
         move || {
-            ui_kit::caption(size, subtitle)
-                .number_of_lines(move || if tag().is_some() { 1_u32 } else { 0 })
-                .text_color(move || mark().secondary())
+            let wraps = move || tag().is_none();
+            reserve_wrapped_text_height(
+                ui_kit::caption(size, subtitle)
+                    .number_of_lines(move || if wraps() { 0_u32 } else { 1 })
+                    .text_color(move || mark().secondary()),
+                wraps,
+            )
         },
     ));
     if let Some(item) = item {
@@ -476,6 +485,25 @@ fn menu_row(
     } else {
         content.focusable(false)
     }
+}
+
+fn reserve_wrapped_text_height(text: Text, wraps: impl Fn() -> bool + Copy + 'static) -> Text {
+    let height = signal(0.0_f32);
+    text.min_h(move || px(if wraps() { height.get() } else { 0.0 }))
+        .on_text_layout(move |layout| {
+            if wraps() {
+                // Recycled menu rows must reserve the height at their final text width.
+                let height_now = layout
+                    .lines()
+                    .iter()
+                    .map(|line| line.height.0)
+                    .sum::<f32>()
+                    .ceil();
+                if height.get_untracked() != height_now {
+                    height.set(height_now);
+                }
+            }
+        })
 }
 
 fn tag_text(tag: PanelTag) -> &'static str {

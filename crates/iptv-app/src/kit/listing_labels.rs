@@ -31,6 +31,7 @@ pub(crate) fn playback_channel(
 pub(crate) struct ReplayLabels {
     pub(crate) title: String,
     pub(crate) channel: String,
+    pub(crate) league: Option<iptv_core::sports::LeagueKey>,
     pub(crate) fixture_replay: Option<FixtureReplayStart>,
     pub(crate) verification_hint: Option<iptv_core::sports::leagues::GameNoun>,
 }

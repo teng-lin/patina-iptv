@@ -448,6 +448,7 @@ root/sports.rs	search_offered	builder-or-workflow	-
 root/sports.rs	store	feature-operation	-
 root/sports.rs	verified_live_listing	builder-or-workflow	-
 root/sports.rs	visible	builder-or-workflow	-
+root/sports.rs	watch_notice_allowed	entry-point	-
 root/sports/artwork.rs	Artwork::configured	builder-or-workflow	-
 root/sports/artwork.rs	Artwork::retire	builder-or-workflow	-
 root/sports/artwork.rs	Artwork::source	builder-or-workflow	-

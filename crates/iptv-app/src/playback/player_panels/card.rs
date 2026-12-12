@@ -18,7 +18,6 @@ use crate::kit::clock::{clock, hms};
 use crate::kit::content_image::no_logo;
 use crate::kit::facts::Kit;
 use crate::kit::fonts::{OSD_BADGE, OSD_DETAIL, OSD_TEXT, OSD_TITLE};
-use crate::kit::i18n::trf;
 use crate::stores::panels::{PanelGame, PanelsStore};
 use crate::theme::{RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::{Playback, tint};
@@ -376,7 +375,19 @@ pub(super) fn info_card(
                     replay_kickoff.get().map(|kickoff| {
                         let start =
                             crate::kit::clock::label(kickoff, crate::kit::clock::wall_unix());
-                        text(format!("{} · {start}", crate::kit::i18n::tr("Start time")))
+                        let start = (hooks.replay_labels)()
+                            .and_then(|replay| replay.league)
+                            .map(|league| {
+                                crate::kit::sports_words::StartWording::for_league(&league)
+                            })
+                            .filter(|wording| {
+                                *wording == crate::kit::sports_words::StartWording::MatchKickoff
+                            })
+                            .map_or_else(
+                                || format!("{} · {start}", crate::kit::i18n::tr("Start time")),
+                                |wording| wording.header_time(start.clone()),
+                            );
+                        text(start)
                             .test_id("player-card-kickoff")
                             .number_of_lines(1)
                             .text_size(px(OSD_DETAIL))
@@ -485,23 +496,19 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
                             catalog().listing(channel(), program(store).1),
                         );
                         use crate::kit::listing_labels::FixtureReplayStart;
+                        use crate::kit::sports_words::StartWording;
 
                         replay.with(|replay| {
                             let Some(replay) = replay else { return title };
-                            match replay.fixture_replay {
-                                Some(start) => trf(
-                                    match start {
-                                        FixtureReplayStart::Kickoff => {
-                                            "Watching from kickoff · {game} · scores hidden"
-                                        }
-                                        FixtureReplayStart::Programme => {
-                                            "Watching from the start · {game} · scores hidden"
-                                        }
-                                    },
-                                    &[("game", replay.title.as_str().into())],
-                                ),
-                                None => replay.listing(title),
-                            }
+                            let wording = match replay.fixture_replay {
+                                Some(FixtureReplayStart::Kickoff) => replay
+                                    .league
+                                    .as_ref()
+                                    .map_or(StartWording::Generic, StartWording::for_league),
+                                Some(FixtureReplayStart::Programme) => StartWording::Programme,
+                                None => return replay.listing(title),
+                            };
+                            wording.watching_replay(&replay.title)
                         })
                     })
                     .flex_1()
@@ -580,10 +587,7 @@ fn verification_hint(noun: GameNoun) -> &'static str {
 /// The remote's shortcut to Live games and, after a switch, the previous game.
 fn hint(game: &PanelGame, live_games_hold: bool) -> String {
     if game.fixture.can_verify {
-        let noun = game
-            .league
-            .as_ref()
-            .map_or_else(GameNoun::default, |league| GameNoun::for_league(&league.0));
+        let noun = crate::kit::sports_words::fixture_noun(game.league.as_ref());
         return verification_hint(noun).to_owned();
     }
     let ok = live_games_hint(live_games_hold);

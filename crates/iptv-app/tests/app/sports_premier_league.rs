@@ -24,7 +24,7 @@ const MAIN: &str = "Thornwick United – Calderby Rovers";
 const CANDIDATE: &str = "Dunmoor Forest – Northaven City";
 const FINISHED: &str = "Abbotsleigh – Kestrel Park Rangers";
 const WATCH_LIVE: &str = "id:sports-start-over >> role:button[Watch live]";
-const WATCH_REPLAY: &str = "id:sports-start-over >> role:button[Watch from kickoff]";
+const WATCH_REPLAY: &str = "id:sports-start-over >> role:button[Watch from kick-off]";
 
 fn isolated(test: &str, scenario: PremierLeagueScenario) -> Option<Home> {
     crate::isolated::run_with_env(
@@ -44,10 +44,10 @@ fn launch_matchday(
     scenario: PremierLeagueScenario,
     follow: &str,
 ) -> (Fixture, i64, Server) {
-    launch_matchday_with_guide(home, scenario, follow, |guide, _| guide)
+    launch_with_guide(home, scenario, follow, |guide, _| guide)
 }
 
-fn launch_matchday_with_guide(
+fn launch_with_guide(
     home: Home,
     scenario: PremierLeagueScenario,
     follow: &str,
@@ -117,7 +117,13 @@ fn focused_premier_league_strip_card_shows_home_first_with_an_en_dash() {
     let Some(home) = isolated(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _, _server) = launch_matchday(home, scenario, "THU");
+    let (mut fixture, _, _server) = launch_with_guide(home, scenario, "THU", |guide, _| {
+        // A league-only candidate could otherwise be offered for the unlisted match.
+        guide.replace(
+            "<title>Live Premier League Football</title><category>Premier League</category>",
+            "<title>Generated Afternoon Bulletin</title><category>News</category>",
+        )
+    });
     let app = &mut fixture.app;
     step(app.wait_for_within("text:Generated Evening News", WAIT));
 
@@ -153,6 +159,15 @@ fn focused_premier_league_strip_card_shows_home_first_with_an_en_dash() {
     step(app.press("id:play-bar-live-games"));
     let tile = "id:recent-strip >> label:/^Thornwick United versus Calderby Rovers,.*Playing$/";
     step(app.wait_for(tile));
+    let full = "Live games, then recently watched · 1 more live match isn't on your channels";
+    wait_text(app, "recent-strip-games-summary", full);
+    step(app.set_viewport(Size::new(px(500.0), px(900.0))));
+    wait_text(
+        app,
+        "recent-strip-games-summary",
+        "1 more match not on your channels",
+    );
+    step(app.set_viewport(Size::new(px(1920.0), px(1080.0))));
     step(app.press_key("left"));
     wait_text(
         app,
@@ -210,7 +225,7 @@ fn premier_league_live_question_defaults_to_live_and_keeps_replay_one_left_away(
     let app = &mut fixture.app;
     let sources = crate::tv_shared_controls::record_players(app);
     open_hub(app, MAIN);
-    wait_text(app, "sports-ok-hint", "OK: watch live or from the start");
+    wait_text(app, "sports-ok-hint", "OK: watch live or from kick-off");
     league_agenda(app);
     step(app.wait_for(
         "id:sports-agenda-events >> role:button[Riverhall Borough – Barrowfen Mariners]",
@@ -237,7 +252,8 @@ fn premier_league_live_question_defaults_to_live_and_keeps_replay_one_left_away(
     step(app.run_for(Duration::from_secs(1)));
     wait_open(app, before);
     step(app.wait_for_gone("id:sports-screen", WAIT));
-    let banner = format!("id:player-banner >> text:Watching from kickoff · {MAIN} · scores hidden");
+    let banner =
+        format!("id:player-banner >> text:Watching from kick-off · {MAIN} · scores hidden");
     step(app.wait_for(&banner));
     let utc = format!("utc={}", scenario.kickoff(now));
     let published = sources.wait(app, "archive reaches the player", WAIT, |fact| {
@@ -266,16 +282,15 @@ fn premier_league_replay_after_kickoff_labels_the_programme_start() {
     let Some(home) = isolated(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, now, _server) =
-        launch_matchday_with_guide(home, scenario, "THU", |guide, now| {
-            let kickoff = scenario.kickoff(now);
-            let prefix = "<programme channel=\"crown-main\" start=\"";
-            let early = iptv_epg::format_xmltv_time(kickoff - 3600);
-            let late = iptv_epg::format_xmltv_time(kickoff + 5 * 60);
-            let original = format!("{prefix}{early}");
-            assert!(guide.contains(&original));
-            guide.replacen(&original, &format!("{prefix}{late}"), 1)
-        });
+    let (mut fixture, now, _server) = launch_with_guide(home, scenario, "THU", |guide, now| {
+        let kickoff = scenario.kickoff(now);
+        let prefix = "<programme channel=\"crown-main\" start=\"";
+        let early = iptv_epg::format_xmltv_time(kickoff - 3600);
+        let late = iptv_epg::format_xmltv_time(kickoff + 5 * 60);
+        let original = format!("{prefix}{early}");
+        assert!(guide.contains(&original));
+        guide.replacen(&original, &format!("{prefix}{late}"), 1)
+    });
     let app = &mut fixture.app;
     let sources = crate::tv_shared_controls::record_players(app);
     open_hub(app, MAIN);
@@ -360,7 +375,7 @@ fn premier_league_candidates_explain_the_guess_and_exhaust_into_the_guide() {
     assert_eq!(iptv_app::player_opens(0), before);
     step(app.press("id:menu-panel >> role:menuitem[/^Harbor Sports/]"));
     wait_open(app, before);
-    step(app.wait_for("id:game-check >> text:/The guide lists this match from.*before kickoff/"));
+    step(app.wait_for("id:game-check >> text:/The guide lists this match from.*before kick-off/"));
     step(app.wait_for(
         "id:game-check >> text:Yes saves this channel for this match on this TV. You can undo it.",
     ));
@@ -381,7 +396,9 @@ fn premier_league_candidates_explain_the_guess_and_exhaust_into_the_guide() {
     wait_open(app, before);
     step(app.wait_for("id:game-check >> text:/guide says only.*Live Premier League Football/"));
     step(app.press("id:game-check-no"));
-    step(app.wait_for("id:menu-panel >> text:/Your provider may not carry it/"));
+    step(app.wait_for(
+        "id:menu-panel >> text:None of the channels showing Premier League is showing this match. Your provider may not carry it.",
+    ));
     step(app.wait_for("id:menu-panel >> role:menuitem[Live games]"));
     step(app.set_environment("a portrait tablet", |environment| {
         environment.idiom = Idiom::Pad;
@@ -421,7 +438,7 @@ fn premier_league_kept_guide_opens_at_a_later_kickoff_and_returns_with_back() {
         return;
     };
     let game = "Saltmarsh Town – Thornwick City";
-    let (mut fixture, _, _server) = launch_matchday_with_guide(home, scenario, "THU", |_, now| {
+    let (mut fixture, _, _server) = launch_with_guide(home, scenario, "THU", |_, now| {
         // The schedule ends before kickoff. Even the empty guide opens
         // on the later match's time, past the end of its guide data.
         let start = iptv_epg::format_xmltv_time(now - 60 * 60);
@@ -440,7 +457,7 @@ fn premier_league_kept_guide_opens_at_a_later_kickoff_and_returns_with_back() {
     wait_text(
         app,
         "guide-game-title",
-        "Looking for Saltmarsh Town – Thornwick City · 5:30 PM · Back: return to the match",
+        "Looking for Saltmarsh Town – Thornwick City · kick-off 5:30 PM · Back: return to the match",
     );
     wait_text(app, "guide-game-notice", "No sports listings at 5:30 PM.");
     step(app.wait_for("id:guide-ui >> text:6:30 PM"));
@@ -473,9 +490,9 @@ fn premier_league_final_panel_reveals_the_draw_once_and_plays_an_archive() {
     step(app.press("id:menu-panel >> role:menuitem[/^Show the score/]"));
     step(app.wait_for(score));
     let before = iptv_app::player_opens(0);
-    step(app.press("id:menu-panel >> role:menuitem[/^Watch from kickoff/]"));
+    step(app.press("id:menu-panel >> role:menuitem[/^Watch from kick-off/]"));
     wait_open(app, before);
-    step(app.wait_for("id:player-banner >> text:/Watching from kickoff.*scores hidden/"));
+    step(app.wait_for("id:player-banner >> text:/Watching from kick-off.*scores hidden/"));
     assert!(
         !app.screen()
             .matches("text:Abbotsleigh 1 – 1 Kestrel Park Rangers")
@@ -508,7 +525,7 @@ fn premier_league_finished_candidate_plays_its_archive_without_quoting_the_guide
         "id:sports-agenda-events >> text:Not sure which channel · 1 might be showing it",
     ));
     open_panel(app, game);
-    let replay = "id:menu-panel >> role:menuitem[/^Watch from kickoff on Meridian Sport 3/]";
+    let replay = "id:menu-panel >> role:menuitem[/^Watch from kick-off on Meridian Sport 3/]";
     step(app.wait_for(replay));
     assert!(
         !app.screen()
@@ -518,7 +535,7 @@ fn premier_league_finished_candidate_plays_its_archive_without_quoting_the_guide
     step(app.press("id:menu-panel >> role:menuitem[/^Show the score/]"));
     step(app.wait_for("id:menu-panel >> text:Score not available"));
     let before = iptv_app::player_opens(0);
-    step(app.press("id:menu-panel >> role:menuitem[/^Watch from kickoff on Meridian Sport 3/]"));
+    step(app.press("id:menu-panel >> role:menuitem[/^Watch from kick-off on Meridian Sport 3/]"));
     wait_open(app, before);
     step(app.wait_for("id:game-check"));
     let utc = format!("utc={}", scenario.kickoff(now) - 150 * 60);

@@ -2,8 +2,8 @@
 
 use super::TeamKey;
 use super::profile::{
-    COMPATIBILITY_TIMING, GuideLeagueScope, KickoffTiming, MatchupOrder, MatchupProfile,
-    NameDecorations,
+    COMPATIBILITY_GRAMMAR, COMPATIBILITY_TIMING, GuideGrammar, GuideLeagueScope, KickoffTiming,
+    MatchupOrder, MatchupProfile, NameDecorations,
 };
 use crate::message::key;
 use std::num::NonZeroU32;
@@ -56,6 +56,18 @@ pub struct EspnLeague {
 impl EspnLeague {
     /// Standard body budget for scoreboard and team directory responses.
     pub const STANDARD_BODY_BYTES: usize = 1024 * 1024;
+
+    /// Catalog label for the endpoint's sport when the guide groups by sport.
+    pub fn sport_name(self) -> Option<&'static str> {
+        Some(match self.sport {
+            "basketball" => key("Basketball"),
+            "football" => key("American football"),
+            "soccer" => key("Soccer"),
+            "baseball" => key("Baseball"),
+            "hockey" => key("Hockey"),
+            _ => return None,
+        })
+    }
 }
 
 /// The stable key format used by a team's directory and saved preferences.
@@ -211,6 +223,18 @@ pub enum EmptyRows {
     ScheduledTeams,
 }
 
+/// What a covered schedule establishes about an idle team.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AbsenceReason {
+    /// The league identifies an empty browsing week as a bye.
+    CertifiedBye,
+    /// The day is covered and the team has no game tonight.
+    NoGameTonight,
+    /// The displayed window has no game for the team.
+    #[default]
+    NoGame,
+}
+
 /// Local-day horizons and empty-row policy for Sports browsing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Schedule {
@@ -227,6 +251,8 @@ pub struct Schedule {
     pub next_fixture_for_idle_club: bool,
     /// Offer a jump to the next known fixture day after a certified empty league week.
     pub jump_to_next_fixture_day: bool,
+    /// Wording and time scope for a covered agenda absence.
+    pub absence_reason: AbsenceReason,
 }
 
 impl Schedule {
@@ -238,6 +264,7 @@ impl Schedule {
         followed_matchday: false,
         next_fixture_for_idle_club: false,
         jump_to_next_fixture_day: false,
+        absence_reason: AbsenceReason::NoGame,
     };
 
     /// The league's browsing policy, with shared horizons for unknown leagues.
@@ -322,6 +349,18 @@ impl ReminderPolicy {
     }
 }
 
+/// The league-specific term for a game's official start.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GameStart {
+    /// Football-style kickoff.
+    Kickoff,
+    /// Basketball tip-off.
+    TipOff,
+    /// Generic game start.
+    #[default]
+    Generic,
+}
+
 /// Stable league metadata. Display surfaces translate league names separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct League {
@@ -351,6 +390,8 @@ pub struct League {
     pub shape: EventShape,
     /// Matchup display, grammar and timing policy.
     pub matchup: MatchupProfile,
+    /// The localizable term for the official start.
+    pub game_start: GameStart,
 }
 
 impl League {
@@ -444,6 +485,7 @@ pub const WORLD_CUP: &str = "world-cup";
 pub const LEAGUES: &[League] = &[
     League {
         key: "nba",
+        game_start: GameStart::TipOff,
         name: key("NBA"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -462,6 +504,7 @@ pub const LEAGUES: &[League] = &[
         hub: HubScope::DefaultOverview,
         schedule: Schedule {
             empty_rows: EmptyRows::FollowedTeams,
+            absence_reason: AbsenceReason::NoGameTonight,
             ..Schedule::DEFAULT
         },
         typical_minutes: 135,
@@ -476,6 +519,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "nfl",
+        game_start: GameStart::Kickoff,
         name: key("NFL"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -494,6 +538,7 @@ pub const LEAGUES: &[League] = &[
         hub: HubScope::DefaultOverview,
         schedule: Schedule {
             empty_rows: EmptyRows::AllTeams,
+            absence_reason: AbsenceReason::CertifiedBye,
             ..Schedule::DEFAULT
         },
         typical_minutes: 180,
@@ -508,6 +553,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "mlb",
+        game_start: GameStart::Generic,
         name: key("MLB"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -533,6 +579,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "ncaaf",
+        game_start: GameStart::Generic,
         name: key("College football"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -575,6 +622,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "nhl",
+        game_start: GameStart::Generic,
         name: key("NHL"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -600,6 +648,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "premier-league",
+        game_start: GameStart::Kickoff,
         name: key("Premier League"),
         finished_label: FinishedLabel::FullTime,
         game_noun: GameNoun::Match,
@@ -660,7 +709,18 @@ pub const LEAGUES: &[League] = &[
                 early_allowance: NonZeroU32::new(60 * 60),
                 ..COMPATIBILITY_TIMING
             },
+            grammar: &GuideGrammar {
+                subtitle_replay_words: COMPATIBILITY_GRAMMAR.replay_words,
+                ..COMPATIBILITY_GRAMMAR
+            },
             guide_candidate_suffixes: &["", "football", "soccer"],
+            allow_named_guide_candidates: true,
+            verified_failover: true,
+            show_match_guide_context: true,
+            show_guide_candidate_count: true,
+            prefer_guide_for_candidates: true,
+            show_guide_listing_start: true,
+            show_named_final_score: true,
             guide_cup_competitions: &[
                 "FA Cup",
                 "Football Association Cup",
@@ -700,6 +760,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "champions-league",
+        game_start: GameStart::Generic,
         name: key("UEFA Champions League"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -718,6 +779,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: WORLD_CUP,
+        game_start: GameStart::Generic,
         name: key("FIFA World Cup"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -736,6 +798,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "ncaab",
+        game_start: GameStart::Generic,
         name: key("Men's college basketball"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -766,6 +829,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "ncaawb",
+        game_start: GameStart::Generic,
         name: key("Women's college basketball"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -796,6 +860,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "europa-league",
+        game_start: GameStart::Generic,
         name: key("UEFA Europa League"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -814,6 +879,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "conference-league",
+        game_start: GameStart::Generic,
         name: key("UEFA Conference League"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -836,6 +902,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "ncaah",
+        game_start: GameStart::Generic,
         name: key("Men's college hockey"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -860,6 +927,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "championship",
+        game_start: GameStart::Generic,
         name: key("EFL Championship"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -882,6 +950,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "la-liga",
+        game_start: GameStart::Generic,
         name: key("La Liga"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -900,6 +969,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "ligue-1",
+        game_start: GameStart::Generic,
         name: key("Ligue 1"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -918,6 +988,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "bundesliga",
+        game_start: GameStart::Generic,
         name: key("Bundesliga"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -936,6 +1007,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "serie-a",
+        game_start: GameStart::Generic,
         name: key("Serie A"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -954,6 +1026,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "soccer",
+        game_start: GameStart::Generic,
         name: key("Soccer"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -972,6 +1045,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "pga",
+        game_start: GameStart::Generic,
         name: key("PGA Tour"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -987,6 +1061,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "f1",
+        game_start: GameStart::Generic,
         name: key("Formula 1"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -1002,6 +1077,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "atp",
+        game_start: GameStart::Generic,
         name: key("ATP Tour"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -1017,6 +1093,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "wta",
+        game_start: GameStart::Generic,
         name: key("WTA Tour"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -1032,6 +1109,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "olympics",
+        game_start: GameStart::Generic,
         name: key("Olympics"),
         finished_label: FinishedLabel::Final,
         game_noun: GameNoun::Game,
@@ -1098,6 +1176,18 @@ mod tests {
     }
 
     #[test]
+    fn each_league_declares_its_start_word() {
+        for entry in LEAGUES {
+            let expected = match entry.key {
+                "nfl" | "premier-league" => GameStart::Kickoff,
+                "nba" => GameStart::TipOff,
+                _ => GameStart::Generic,
+            };
+            assert_eq!(entry.game_start, expected, "{}", entry.key);
+        }
+    }
+
+    #[test]
     fn each_league_preserves_its_club_rows_and_reminder_policies() {
         for key in LEAGUES
             .iter()
@@ -1123,6 +1213,56 @@ mod tests {
                     close_club_panel_on_edit: premier_league,
                 },
                 "{key}",
+            );
+        }
+    }
+
+    #[test]
+    fn league_guide_and_score_policies_preserve_each_leagues_defaults() {
+        for key in LEAGUES
+            .iter()
+            .map(|entry| entry.key)
+            .chain(["generated-league"])
+        {
+            let profile = matchup_for(key);
+            let premier_league = key == "premier-league";
+            let suffixes: &[&str] = if premier_league {
+                &["", "football", "soccer"]
+            } else {
+                &[]
+            };
+            assert_eq!(profile.guide_candidate_suffixes, suffixes, "{key}");
+            assert_eq!(
+                profile.allow_named_guide_candidates, premier_league,
+                "{key} allow_named_guide_candidates"
+            );
+            assert_eq!(
+                profile.verified_failover, premier_league,
+                "{key} verified_failover"
+            );
+            assert!(
+                !profile.anchor_live_guide_at_kickoff,
+                "{key} anchor_live_guide_at_kickoff"
+            );
+            assert_eq!(
+                profile.show_match_guide_context, premier_league,
+                "{key} show_match_guide_context"
+            );
+            assert_eq!(
+                profile.show_guide_candidate_count, premier_league,
+                "{key} show_guide_candidate_count"
+            );
+            assert_eq!(
+                profile.prefer_guide_for_candidates, premier_league,
+                "{key} prefer_guide_for_candidates"
+            );
+            assert_eq!(
+                profile.show_guide_listing_start, premier_league,
+                "{key} show_guide_listing_start"
+            );
+            assert_eq!(
+                profile.show_named_final_score, premier_league,
+                "{key} show_named_final_score"
             );
         }
     }
@@ -1235,14 +1375,16 @@ mod tests {
 
     #[test]
     fn matchup_defaults_keep_the_shipped_grammar_and_timing() {
-        use crate::sports::profile::COMPATIBILITY_GRAMMAR;
-
         for entry in LEAGUES {
-            assert_eq!(
-                *entry.matchup.grammar, COMPATIBILITY_GRAMMAR,
-                "{}",
-                entry.key
-            );
+            let grammar = if entry.key == "premier-league" {
+                GuideGrammar {
+                    subtitle_replay_words: COMPATIBILITY_GRAMMAR.replay_words,
+                    ..COMPATIBILITY_GRAMMAR
+                }
+            } else {
+                COMPATIBILITY_GRAMMAR
+            };
+            assert_eq!(*entry.matchup.grammar, grammar, "{}", entry.key);
             let timing = if entry.key == "premier-league" {
                 KickoffTiming {
                     earlier_rounding: None,

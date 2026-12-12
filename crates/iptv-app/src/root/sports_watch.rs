@@ -24,7 +24,7 @@ use iptv_runtime::{
 use nsh_core::prelude::*;
 
 use crate::kit::i18n::{tr, trf};
-use crate::kit::sports_words::{SpokenMatchup, label_with_lock};
+use crate::kit::sports_words::{SpokenMatchup, fixture_noun, label_with_lock};
 use crate::playback::player::TuneGroup;
 use crate::root::sports_tune::SportsPlaybackAction;
 use crate::stores::sports::ChoiceOrder;
@@ -112,6 +112,7 @@ struct Asking {
 /// What the "Is this…?" card shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Question {
+    pub league: Option<iptv_core::sports::LeagueKey>,
     pub title: String,
     pub channel: String,
     pub explanation: Option<String>,
@@ -794,26 +795,26 @@ pub(crate) fn seek_replay(ui: Owner, seek: impl FnOnce()) {
 
 /// Score-free fallbacks for the Sports archive selected on the main player.
 pub(crate) fn replay_labels(ui: Owner) -> Option<crate::kit::listing_labels::ReplayLabels> {
-    crate::root::sports::store(ui)?;
+    let store = crate::root::sports::store(ui)?;
     let watch = state(ui)?;
     replay_start(ui)?;
     let start = main_start(ui)?;
     use crate::kit::listing_labels::{FixtureReplayStart, ReplayLabels};
 
-    let labels = |game: &Game, fixture_replay: Option<FixtureReplay>| ReplayLabels {
-        title: game.title.clone(),
-        channel: channel_name(ui, &game.option),
-        verification_hint: (game.guide_reason.is_some() && sure(ui, game) == Sure::Unsure).then(
-            || {
-                event(ui, &game.event).map_or_else(GameNoun::default, |event| {
-                    GameNoun::for_league(&event.league.0)
-                })
-            },
-        ),
-        fixture_replay: fixture_replay.map(|replay| match replay {
-            FixtureReplay::Kickoff(_) => FixtureReplayStart::Kickoff,
-            FixtureReplay::ProgrammeStart => FixtureReplayStart::Programme,
-        }),
+    let labels = |game: &Game, fixture_replay: Option<FixtureReplay>| {
+        let league = store.event(&game.event).map(|event| event.league);
+        let verification_hint = (game.guide_reason.is_some() && sure(ui, game) == Sure::Unsure)
+            .then(|| crate::kit::sports_words::fixture_noun(league.as_ref()));
+        ReplayLabels {
+            title: game.title.clone(),
+            channel: channel_name(ui, &game.option),
+            verification_hint,
+            fixture_replay: fixture_replay.map(|replay| match replay {
+                FixtureReplay::Kickoff(_) => FixtureReplayStart::Kickoff,
+                FixtureReplay::ProgrammeStart => FixtureReplayStart::Programme,
+            }),
+            league,
+        }
     };
 
     replay_game(ui)
@@ -942,10 +943,7 @@ fn row_of(choice: &SportsOption) -> Option<(usize, String)> {
 pub(crate) fn verified_alternative(ui: Owner, failed: &WatchOption) -> Option<SportsOption> {
     let store = crate::root::sports::store(ui)?;
     let event = store.event(&failed.event)?;
-    if iptv_core::sports::leagues::matchup_for(&event.league.0)
-        .guide_candidate_suffixes
-        .is_empty()
-    {
+    if !iptv_core::sports::leagues::matchup_for(&event.league.0).verified_failover {
         return None;
     }
     store
@@ -1398,6 +1396,9 @@ pub(crate) fn question(ui: Owner) -> Option<Question> {
         reason.is_some(),
     );
     Some(Question {
+        league: crate::root::sports::store(ui)
+            .and_then(|store| store.event(&game.event))
+            .map(|event| event.league),
         next: next_candidate(ui, &game).map(|(_, option)| channel_name(ui, &option)),
         channel: channel_name(ui, &game.option),
         title: game.title,
@@ -1705,10 +1706,19 @@ pub(crate) fn answer(ui: Owner, answer: Answer) {
             } else {
                 hide(ui);
                 let surface = crate::root::player::surface(ui).unwrap_or(0);
+                let event =
+                    crate::root::sports::store(ui).and_then(|store| store.event(&game.event));
                 crate::kit::toast::notify_action_on(
                     surface,
                     tr(
-                        "None of these channels is showing this game. Your provider may not carry it.",
+                        match fixture_noun(event.as_ref().map(|event| &event.league)) {
+                            GameNoun::Game => {
+                                "None of these channels is showing this game. Your provider may not carry it."
+                            }
+                            GameNoun::Match => {
+                                "None of these channels is showing this match. Your provider may not carry it."
+                            }
+                        },
                     ),
                     tr("Live games"),
                     move || crate::root::play_bar::open_live_games(ui),
