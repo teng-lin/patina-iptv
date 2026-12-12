@@ -265,6 +265,10 @@ pub struct League {
     pub key: &'static str,
     /// Catalog key for the league display name.
     pub name: &'static str,
+    /// Status wording for a finished fixture.
+    pub finished_label: FinishedLabel,
+    /// Noun used when referring to this league's fixtures.
+    pub game_noun: GameNoun,
     /// Local directory of stable team identities.
     pub roster: Option<TeamRoster>,
     /// ESPN endpoint identity, where the league has one.
@@ -285,6 +289,40 @@ impl League {
     /// Leagues whose canonical team directories can establish exact game identity.
     pub fn supports_exact_team_identity(&self) -> bool {
         self.roster.is_some()
+    }
+}
+
+/// Wording for a completed fixture's status.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FinishedLabel {
+    /// The shared status for a completed game.
+    #[default]
+    Final,
+    /// The soccer status for a completed match.
+    FullTime,
+}
+
+impl FinishedLabel {
+    /// The league's finished label, with the shared label for unknown leagues.
+    pub fn for_league(key: &str) -> Self {
+        league(key).map_or(Self::default(), |league| league.finished_label)
+    }
+}
+
+/// Wording for a fixture in a league's labels and counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GameNoun {
+    /// Game or games.
+    #[default]
+    Game,
+    /// Match or matches.
+    Match,
+}
+
+impl GameNoun {
+    /// The league's fixture noun, with the shared noun for unknown leagues.
+    pub fn for_league(key: &str) -> Self {
+        league(key).map_or(Self::default(), |league| league.game_noun)
     }
 }
 
@@ -339,6 +377,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "nba",
         name: key("NBA"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: Some(TeamRoster {
             tsv: include_str!("nba-teams-v1.tsv"),
             namespace: TeamKeyNamespace::LocalSlug,
@@ -367,6 +407,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "nfl",
         name: key("NFL"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: Some(TeamRoster {
             tsv: include_str!("nfl-teams-v1.tsv"),
             namespace: TeamKeyNamespace::LocalSlug,
@@ -395,6 +437,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "mlb",
         name: key("MLB"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: Some(TeamRoster {
             tsv: include_str!("mlb-teams-v1.tsv"),
             namespace: TeamKeyNamespace::ProviderId {
@@ -416,6 +460,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "ncaaf",
         name: key("College football"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: Some(TeamRoster {
             tsv: include_str!("ncaaf-teams-v1.tsv"),
             namespace: TeamKeyNamespace::ProviderId {
@@ -454,6 +500,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "nhl",
         name: key("NHL"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: Some(TeamRoster {
             tsv: include_str!("nhl-teams-v1.tsv"),
             namespace: TeamKeyNamespace::ProviderId {
@@ -475,6 +523,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "premier-league",
         name: key("Premier League"),
+        finished_label: FinishedLabel::FullTime,
+        game_noun: GameNoun::Match,
         roster: Some(TeamRoster {
             tsv: include_str!("premier-league-teams-v1.tsv"),
             namespace: TeamKeyNamespace::ProviderId {
@@ -561,6 +611,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "champions-league",
         name: key("UEFA Champions League"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(espn("soccer", "uefa.champions", true)),
         hub: HubScope::Disabled,
@@ -575,6 +627,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: WORLD_CUP,
         name: key("FIFA World Cup"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(espn("soccer", "fifa.world", false)),
         hub: HubScope::Disabled,
@@ -589,6 +643,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "ncaab",
         name: key("Men's college basketball"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(EspnLeague {
             scoreboard_group: Some(50),
@@ -615,6 +671,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "ncaawb",
         name: key("Women's college basketball"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(EspnLeague {
             scoreboard_group: Some(50),
@@ -641,6 +699,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "europa-league",
         name: key("UEFA Europa League"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(espn("soccer", "uefa.europa", true)),
         hub: HubScope::Disabled,
@@ -655,6 +715,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "conference-league",
         name: key("UEFA Conference League"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(espn("soccer", "uefa.europa.conf", true)),
         hub: HubScope::Disabled,
@@ -673,6 +735,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "ncaah",
         name: key("Men's college hockey"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(espn("hockey", "mens-college-hockey", true)),
         hub: HubScope::Disabled,
@@ -693,6 +757,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "championship",
         name: key("EFL Championship"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(espn("soccer", "eng.2", true)),
         hub: HubScope::Disabled,
@@ -711,6 +777,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "la-liga",
         name: key("La Liga"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(espn("soccer", "esp.1", true)),
         hub: HubScope::Disabled,
@@ -725,6 +793,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "ligue-1",
         name: key("Ligue 1"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(espn("soccer", "fra.1", true)),
         hub: HubScope::Disabled,
@@ -739,6 +809,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "bundesliga",
         name: key("Bundesliga"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(espn("soccer", "ger.1", true)),
         hub: HubScope::Disabled,
@@ -753,6 +825,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "serie-a",
         name: key("Serie A"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(espn("soccer", "ita.1", true)),
         hub: HubScope::Disabled,
@@ -767,6 +841,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "soccer",
         name: key("Soccer"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: None,
         hub: HubScope::Disabled,
@@ -781,6 +857,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "pga",
         name: key("PGA Tour"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(espn("golf", "pga", false)),
         hub: HubScope::Disabled,
@@ -792,6 +870,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "f1",
         name: key("Formula 1"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(espn("racing", "f1", false)),
         hub: HubScope::Disabled,
@@ -803,6 +883,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "atp",
         name: key("ATP Tour"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(espn("tennis", "atp", false)),
         hub: HubScope::Disabled,
@@ -814,6 +896,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "wta",
         name: key("WTA Tour"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: Some(espn("tennis", "wta", false)),
         hub: HubScope::Disabled,
@@ -825,6 +909,8 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "olympics",
         name: key("Olympics"),
+        finished_label: FinishedLabel::Final,
+        game_noun: GameNoun::Game,
         roster: None,
         espn: None,
         hub: HubScope::Disabled,
@@ -866,6 +952,23 @@ mod tests {
         assert_eq!(league("NBA"), None, "keys are case sensitive");
         assert_eq!(league("generated-league"), None);
         assert_eq!(league(""), None);
+    }
+
+    #[test]
+    fn fixture_wording_defaults_except_for_the_premier_league() {
+        let defaults = (FinishedLabel::default(), GameNoun::default());
+        assert_eq!(defaults, (FinishedLabel::Final, GameNoun::Game));
+        let overrides: Vec<_> = LEAGUES
+            .iter()
+            .filter_map(|entry| {
+                let wording = (entry.finished_label, entry.game_noun);
+                (wording != defaults).then_some((entry.key, wording))
+            })
+            .collect();
+        assert_eq!(
+            overrides,
+            [("premier-league", (FinishedLabel::FullTime, GameNoun::Match))]
+        );
     }
 
     #[test]

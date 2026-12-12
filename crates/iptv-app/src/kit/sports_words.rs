@@ -487,3 +487,129 @@ mod tests {
         });
     }
 }
+
+/// Localized status for a finished fixture.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "The wording sweep wires this into the UI")
+)]
+pub(crate) fn finished_label(league: &LeagueKey) -> &'static str {
+    use leagues::FinishedLabel;
+
+    tr(match FinishedLabel::for_league(&league.0) {
+        FinishedLabel::Final => "Final",
+        FinishedLabel::FullTime => "Full time",
+    })
+}
+
+/// Localized standalone singular noun. Sentences use whole catalog messages.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "The wording sweep wires this into the UI")
+)]
+pub(crate) fn game_noun(noun: leagues::GameNoun) -> &'static str {
+    use leagues::GameNoun;
+
+    tr(match noun {
+        GameNoun::Game => "game",
+        GameNoun::Match => "match",
+    })
+}
+
+/// Localized standalone plural noun for labels without a count.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "The wording sweep wires this into the UI")
+)]
+pub(crate) fn game_noun_plural(noun: leagues::GameNoun) -> &'static str {
+    use leagues::GameNoun;
+
+    tr(match noun {
+        GameNoun::Game => "games",
+        GameNoun::Match => "matches",
+    })
+}
+
+/// Localized strip count. The caller supplies the shared noun for mixed leagues.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "The wording sweep wires this into the UI")
+)]
+pub(crate) fn unavailable_live_count(noun: leagues::GameNoun, count: usize) -> String {
+    use leagues::GameNoun;
+
+    trf(
+        match noun {
+            GameNoun::Game => {
+                "{count, plural, one {# more live game isn't on your channels} other {# more live games aren't on your channels}}"
+            }
+            GameNoun::Match => {
+                "{count, plural, one {# more live match isn't on your channels} other {# more live matches aren't on your channels}}"
+            }
+        },
+        &[("count", count.into())],
+    )
+}
+
+#[cfg(test)]
+mod league_wording_tests {
+    use leagues::GameNoun;
+
+    use super::*;
+    use crate::kit::i18n::in_language;
+
+    #[test]
+    fn finished_labels_use_league_wording_in_english() {
+        in_language("en", || {
+            for (key, label) in [
+                ("nfl", "Final"),
+                ("premier-league", "Full time"),
+                ("generated-league", "Final"),
+            ] {
+                assert_eq!(finished_label(&LeagueKey(key.into())), label, "{key}");
+            }
+        });
+    }
+
+    #[test]
+    fn fixture_nouns_use_league_wording_in_english() {
+        in_language("en", || {
+            for (key, singular, plural) in [
+                ("nfl", "game", "games"),
+                ("premier-league", "match", "matches"),
+                ("generated-league", "game", "games"),
+            ] {
+                let noun = GameNoun::for_league(key);
+                assert_eq!(game_noun(noun), singular, "{key}");
+                assert_eq!(game_noun_plural(noun), plural, "{key}");
+                assert_eq!(
+                    unavailable_live_count(noun, 1),
+                    format!("1 more live {singular} isn't on your channels"),
+                    "{key}"
+                );
+                assert_eq!(
+                    unavailable_live_count(noun, 2),
+                    format!("2 more live {plural} aren't on your channels"),
+                    "{key}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn match_count_uses_the_selected_languages_plural_rules() {
+        in_language("ru", || {
+            let noun = GameNoun::Match;
+            let counts = [1, 2, 5, 21];
+            assert_eq!(
+                counts.map(|count| unavailable_live_count(noun, count)),
+                [
+                    "Ещё 1 матч в прямом эфире недоступен на ваших каналах",
+                    "Ещё 2 матча в прямом эфире недоступны на ваших каналах",
+                    "Ещё 5 матчей в прямом эфире недоступны на ваших каналах",
+                    "Ещё 21 матч в прямом эфире недоступен на ваших каналах",
+                ]
+            );
+        });
+    }
+}
