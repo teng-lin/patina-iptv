@@ -535,7 +535,7 @@ fn header_time(event: &Event, scores: Scores, now: i64) -> String {
     let status = match event.status {
         EventStatus::Scheduled => tr("Upcoming"),
         EventStatus::Live => tr("Live"),
-        EventStatus::Final => tr("Final"),
+        EventStatus::Final => crate::kit::sports_words::finished_label(Some(&event.league)),
         EventStatus::Postponed => crate::kit::sports_words::postponed_pending(),
         EventStatus::Canceled => tr("Canceled"),
         EventStatus::Unknown => tr("Time to be announced"),
