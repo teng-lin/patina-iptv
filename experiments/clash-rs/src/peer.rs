@@ -6,7 +6,7 @@ mod origin;
 use std::io::{self, ErrorKind};
 use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -19,6 +19,7 @@ struct State {
     stopped: AtomicBool,
     queries: AtomicUsize,
     requests: AtomicUsize,
+    canary: AtomicU16,
 }
 
 pub struct Peer {
@@ -83,6 +84,11 @@ impl Peer {
         self.state.requests.load(Ordering::Relaxed)
     }
 
+    /// Evidence that the numeric listener attempted its connection inside WireGuard.
+    pub fn saw_canary_syn(&self, port: u16) -> bool {
+        port != 0 && self.state.canary.load(Ordering::Relaxed) == port
+    }
+
     pub fn stop(&mut self) -> Result<(), &'static str> {
         self.state.stopped.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
@@ -99,6 +105,25 @@ impl Drop for Peer {
     fn drop(&mut self) {
         let _ = self.stop();
     }
+}
+
+fn canary_syn(packet: &[u8]) -> Option<u16> {
+    use smoltcp::phy::ChecksumCapabilities;
+    use smoltcp::wire::{IpProtocol, Ipv4Packet, Ipv4Repr, TcpControl, TcpPacket, TcpRepr};
+    let caps = ChecksumCapabilities::default();
+    let ip = Ipv4Packet::new_checked(packet).ok()?;
+    if ip.dst_addr() != Ipv4Addr::LOCALHOST || ip.next_header() != IpProtocol::Tcp {
+        return None;
+    }
+    let header = Ipv4Repr::parse(&ip, &caps).ok()?;
+    let tcp = TcpRepr::parse(
+        &TcpPacket::new_checked(ip.payload()).ok()?,
+        &header.src_addr.into(),
+        &header.dst_addr.into(),
+        &caps,
+    )
+    .ok()?;
+    (tcp.control == TcpControl::Syn && tcp.ack_number.is_none()).then_some(tcp.dst_port)
 }
 
 fn serve(socket: UdpSocket, mut tunnel: Tunn, state: &State) -> io::Result<()> {
@@ -122,6 +147,9 @@ fn serve(socket: UdpSocket, mut tunnel: Tunn, state: &State) -> io::Result<()> {
                             if source == Ipv4Addr::new(10, 73, 5, 2) =>
                         {
                             client = Some(from);
+                            if let Some(port) = canary_syn(packet) {
+                                state.canary.store(port, Ordering::Relaxed);
+                            }
                             origin.receive(packet);
                             break;
                         }

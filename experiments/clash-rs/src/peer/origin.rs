@@ -254,6 +254,37 @@ mod tests {
     }
 
     #[test]
+    fn only_checksum_valid_canary_syn_counts() {
+        let mut link = Link::default();
+        let mut iface = Interface::new(Config::new(HardwareAddress::Ip), &mut link, Instant::ZERO);
+        iface.update_ip_addrs(|ips| {
+            ips.push(IpCidr::new(IpAddress::v4(10, 73, 5, 2), 32))
+                .unwrap();
+        });
+        let mut sockets = SocketSet::new(vec![]);
+        for (port, host) in [
+            (10000, Ipv4Addr::LOCALHOST),
+            (10001, Ipv4Addr::new(10, 73, 5, 1)),
+        ] {
+            let mut tcp = tcp::Socket::new(
+                tcp::SocketBuffer::new(vec![0; 128]),
+                tcp::SocketBuffer::new(vec![0; 128]),
+            );
+            tcp.connect(iface.context(), (host, 12345), port).unwrap();
+            sockets.add(tcp);
+        }
+        iface.poll(Instant::ZERO, &mut link, &mut sockets);
+        assert_eq!(link.replies.len(), 2);
+        let check = crate::peer::canary_syn;
+        assert_eq!(check(&link.replies[0]), Some(12345));
+        assert_eq!(check(&link.replies[1]), None);
+        let mut corrupt = link.replies.remove(0);
+        assert_eq!(check(&corrupt[..30]), None);
+        corrupt[23] ^= 1;
+        assert_eq!(check(&corrupt), None);
+    }
+
+    #[test]
     fn real_wireguard_roundtrip_to_isolated_dns() {
         let mut peer = Peer::start().unwrap();
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
