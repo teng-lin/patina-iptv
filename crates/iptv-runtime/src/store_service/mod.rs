@@ -25,6 +25,7 @@
 mod catalog_repo;
 mod epg_repo;
 mod favorites_repo;
+mod guide_cache;
 mod parental_repo;
 #[cfg(feature = "native")]
 mod recording_repo;
@@ -305,7 +306,7 @@ pub(crate) struct Service {
     /// The owner's task executor from its execution port, made on first use.
     pub(crate) tasks: OnceLock<Box<dyn crate::execution::Tasks>>,
     files: super::file_writer::Files,
-    guide_cache: Arc<super::guide_cache::GuideCache>,
+    guide_cache: Arc<guide_cache::GuideCache>,
     pool: Mutex<Pools>,
     settings: super::settings::Shared,
     /// The thread that started the services; it may not block on the store.
@@ -345,7 +346,7 @@ impl Service {
             reader,
             analysis,
             files: super::file_writer::Files::new(execution, ports.file_host.clone()),
-            guide_cache: Arc::new(super::guide_cache::GuideCache::default()),
+            guide_cache: Arc::new(guide_cache::GuideCache::default()),
             ports,
             epochs: Epochs::default(),
             tasks: OnceLock::new(),
@@ -847,7 +848,7 @@ impl Services {
         }
     }
 
-    pub(crate) fn guide_cache(&self) -> &Arc<super::guide_cache::GuideCache> {
+    pub(crate) fn guide_cache(&self) -> &Arc<guide_cache::GuideCache> {
         &self.service.guide_cache
     }
 

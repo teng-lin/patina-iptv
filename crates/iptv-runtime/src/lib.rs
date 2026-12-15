@@ -83,7 +83,6 @@ pub struct BrowserState {
 }
 
 mod catalog;
-mod guide_cache;
 mod guide_checks;
 mod import_state;
 mod lifecycle;
