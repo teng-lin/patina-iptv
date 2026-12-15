@@ -305,6 +305,7 @@ pub(crate) struct Service {
     /// The owner's task executor from its execution port, made on first use.
     pub(crate) tasks: OnceLock<Box<dyn crate::execution::Tasks>>,
     files: super::file_writer::Files,
+    guide_cache: Arc<super::guide_cache::GuideCache>,
     pool: Mutex<Pools>,
     settings: super::settings::Shared,
     /// The thread that started the services; it may not block on the store.
@@ -344,6 +345,7 @@ impl Service {
             reader,
             analysis,
             files: super::file_writer::Files::new(execution, ports.file_host.clone()),
+            guide_cache: Arc::new(super::guide_cache::GuideCache::default()),
             ports,
             epochs: Epochs::default(),
             tasks: OnceLock::new(),
@@ -509,6 +511,7 @@ impl Service {
         #[cfg(feature = "test-support")]
         self.hooks.release();
         self.files.close();
+        self.guide_cache.clear();
         self.close_pool();
     }
 
@@ -842,6 +845,10 @@ impl Services {
         EpgRepo {
             services: self.clone(),
         }
+    }
+
+    pub(crate) fn guide_cache(&self) -> &Arc<super::guide_cache::GuideCache> {
+        &self.service.guide_cache
     }
 
     #[cfg(feature = "native")]
