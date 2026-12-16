@@ -23,7 +23,7 @@ use iptv_runtime::parental::{VerifiedGrant, ViewingAdmission};
 use nsh_core::prelude::{Owner, Stored, provide_context, set_interval, stored, use_context};
 
 use crate::Playback;
-use crate::kit::tune_ticket::{TuneGroup, TuneId, TuneKind, TuneRequest};
+use crate::kit::tune_ticket::{TuneEntry, TuneGroup, TuneId, TuneIntent, TuneKind, TuneRequest};
 use crate::stores::window::WindowSet;
 
 mod selection;
@@ -91,6 +91,8 @@ impl LiveTuneEpoch {
 
     pub(crate) fn provide(self) {
         provide_context(self);
+        let owner = self.owner;
+        provide_context(TuneEntry(Rc::new(move |intent| enter(owner, intent))));
         crate::root::sports_tune::provide(self.owner);
     }
 
@@ -509,6 +511,20 @@ pub(crate) fn watch_focused(ui: nsh_core::prelude::Owner) {
             };
             crate::root::menu::open_description(ui, origin);
         }
+    }
+}
+
+/// The one entry into a tune: every caller names an intent. Playback paths
+/// reach it through [`TuneEntry`] (provided with the epoch), the owner's own
+/// callers directly.
+pub(crate) fn enter(ui: nsh_core::prelude::Owner, intent: TuneIntent) {
+    match intent {
+        TuneIntent::Channel {
+            channel,
+            playback,
+            group,
+        } => tune(ui, channel, playback, group),
+        TuneIntent::LastChannel => previous_channel(ui),
     }
 }
 
