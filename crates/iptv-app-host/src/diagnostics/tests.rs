@@ -703,7 +703,10 @@ fn panic_hook_persists_redacted_last_panic_and_next_launch_reports_it_once() {
         );
     }
     let summary = summarize_previous_panic(&persisted, &[]);
-    assert!(summary.contains("location=crates/iptv-app/"), "{summary}");
+    assert!(
+        summary.contains("location=crates/iptv-app-host/"),
+        "{summary}"
+    );
 
     // Verify atomic overwrite replaces an older panic cleanly without `.tmp` leftovers.
     write_last_panic_atomic(temp.path(), persisted.as_bytes()).unwrap();
