@@ -28,7 +28,7 @@ pub fn configure_allocator() {
 /// Runs on a background thread so glibc arena locking and
 /// `madvise(MADV_DONTNEED)` syscalls never stall UI frames. Concurrent calls
 /// while a trim is already in flight are coalesced.
-pub(crate) fn trim_unused_heap() {
+pub fn trim_unused_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,7 +65,7 @@ pub(crate) fn trim_unused_heap() {
 /// library is loaded, for symbolizing a simpleperf profile of a cold
 /// start (simpleperf can miss the mapping of a library loaded from the
 /// APK before it attached).
-pub(crate) fn log_library_base() {
+pub fn log_library_base() {
     #[cfg(target_os = "android")]
     {
         let mut value = [0 as libc::c_char; 92];
@@ -88,7 +88,7 @@ pub(crate) fn log_library_base() {
 /// The process's age: now on the boot clock less its start time
 /// (`/proc/self/stat` field 22, in clock ticks since boot).
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub(crate) fn process_age() -> Option<Duration> {
+pub fn process_age() -> Option<Duration> {
     let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
     let ticks = start_ticks(&stat)?;
     // SAFETY: sysconf has no preconditions.
@@ -118,7 +118,7 @@ fn start_ticks(stat: &str) -> Option<u64> {
 /// The process's start is not known here: startup marks count from the
 /// first one.
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
-pub(crate) fn process_age() -> Option<Duration> {
+pub fn process_age() -> Option<Duration> {
     None
 }
 
@@ -163,7 +163,7 @@ mod tests {
             let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
             cmd.args([
                 "--exact",
-                "host::native::process::tests::allocator_helpers_are_safe_to_call",
+                "native::process::tests::allocator_helpers_are_safe_to_call",
                 "--test-threads=1",
             ])
             .env(CHILD, "1");

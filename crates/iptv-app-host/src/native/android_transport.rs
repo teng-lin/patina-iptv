@@ -52,10 +52,7 @@ pub extern "system" fn Java_com_hantekllc_iptvrs_host_PlaybackTransport_create(
         let relay = PlaybackRelay::start_media3(
             &url,
             &fields,
-            crate::host::native::transport::policy_for(
-                public_only != 0,
-                allow_https_downgrade != 0,
-            ),
+            crate::native::transport::policy_for(public_only != 0, allow_https_downgrade != 0),
         )
         .ok()?;
         let local = relay.url().to_owned();

@@ -8,8 +8,8 @@
 //! (`__android_log_write` on Android, `os_log` + `env_logger`/stderr on Apple,
 //! `env_logger` on Linux and Windows debug builds, and `js_log` on browser web).
 
-pub(crate) mod buffer;
-pub(crate) mod redact;
+pub mod buffer;
+pub mod redact;
 
 use std::path::Path;
 #[cfg(any(not(target_family = "wasm"), test))]
@@ -19,11 +19,11 @@ use std::sync::TryLockError;
 use std::sync::{Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
-pub(crate) use buffer::{DiagnosticHeader, DiagnosticLog};
+pub use buffer::{DiagnosticHeader, DiagnosticLog};
 
 /// Non-blocking sink for mirrored formatted lines (desktop `patina.log`).
 #[cfg(any(not(target_family = "wasm"), test))]
-pub(crate) trait FileSink: Send + Sync {
+pub trait FileSink: Send + Sync {
     fn seed_lines(&self, lines: Vec<String>);
     fn write_line(&self, line: &str);
     fn flush(&self);
@@ -81,7 +81,7 @@ impl InnerSink {
 
 /// Forwarding `log::Log` implementation that captures redacted `Info`+ events
 /// into [`DiagnosticLog`] while passing all records on to an inner platform sink.
-pub(crate) struct DiagnosticLogger {
+pub struct DiagnosticLogger {
     buffer: Mutex<DiagnosticLog>,
     roots: RwLock<Vec<String>>,
     inner: RwLock<InnerSink>,
@@ -112,7 +112,7 @@ impl DiagnosticLogger {
 
     /// Constructs an isolated logger forwarding to `inner` with an explicit clock.
     #[cfg(test)]
-    pub(crate) fn with_inner(inner: Arc<dyn log::Log>, clock: fn() -> Duration) -> Self {
+    pub fn with_inner(inner: Arc<dyn log::Log>, clock: fn() -> Duration) -> Self {
         Self {
             buffer: Mutex::new(DiagnosticLog::new()),
             roots: RwLock::new(Vec::new()),
@@ -122,12 +122,12 @@ impl DiagnosticLogger {
         }
     }
 
-    pub(crate) fn set_roots(&self, raw_roots: impl IntoIterator<Item = String>) {
+    pub fn set_roots(&self, raw_roots: impl IntoIterator<Item = String>) {
         let normalized = redact::normalize_roots(raw_roots);
         *self.roots.write().unwrap_or_else(PoisonError::into_inner) = normalized;
     }
 
-    pub(crate) fn roots_snapshot(&self) -> Vec<String> {
+    pub fn roots_snapshot(&self) -> Vec<String> {
         self.roots
             .read()
             .unwrap_or_else(PoisonError::into_inner)
@@ -137,7 +137,7 @@ impl DiagnosticLogger {
     /// Non-blocking read of redaction roots for panic-hook safety: never waits
     /// on a write lock held by the panicking thread.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn try_roots_snapshot(&self) -> Vec<String> {
+    pub fn try_roots_snapshot(&self) -> Vec<String> {
         match self.roots.try_read() {
             Ok(guard) => guard.clone(),
             Err(TryLockError::Poisoned(err)) => err.into_inner().clone(),
@@ -149,7 +149,7 @@ impl DiagnosticLogger {
     /// lock order so no concurrent log record falls between snapshot and attach,
     /// and seeds existing startup lines uncapped.
     #[cfg(any(not(target_family = "wasm"), test))]
-    pub(crate) fn attach_file_sink(&self, sink: Arc<dyn FileSink>) {
+    pub fn attach_file_sink(&self, sink: Arc<dyn FileSink>) {
         let buf = self.buffer.lock().unwrap_or_else(PoisonError::into_inner);
         let existing = buf.formatted_lines();
         sink.seed_lines(existing);
@@ -162,7 +162,7 @@ impl DiagnosticLogger {
     /// Detaches and closes the active file sink so worker threads and file
     /// handles terminate cleanly on shutdown.
     #[cfg(any(not(target_family = "wasm"), test))]
-    pub(crate) fn close_file_sink(&self) {
+    pub fn close_file_sink(&self) {
         let sink = self
             .file_sink
             .write()
@@ -181,7 +181,7 @@ impl DiagnosticLogger {
     /// Non-blocking panic record append: skips the in-memory lock if the current
     /// thread panicked while holding it, avoiding self-deadlock.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn record_panic_nonblocking(&self, summary: &str, roots: &[String]) {
+    pub fn record_panic_nonblocking(&self, summary: &str, roots: &[String]) {
         let now = (self.clock)();
         let formatted = match self.buffer.try_lock() {
             Ok(mut buf) => buf.push(now, log::Level::Error, "panic", summary, roots),
@@ -209,7 +209,7 @@ impl DiagnosticLogger {
         }
     }
 
-    pub(crate) fn export(&self, header: &DiagnosticHeader, last_panic: Option<&str>) -> String {
+    pub fn export(&self, header: &DiagnosticHeader, last_panic: Option<&str>) -> String {
         let roots = self.roots_snapshot();
         self.buffer
             .lock()
@@ -297,7 +297,7 @@ static LOGGER: DiagnosticLogger = DiagnosticLogger::new_default();
 
 /// Early lock-free registration used by Android's `.init_array` before `JNI_OnLoad`.
 #[cfg(target_os = "android")]
-pub(crate) fn install_logger_early() {
+pub fn install_logger_early() {
     let _ = log::set_logger(&LOGGER);
     log::set_max_level(log::LevelFilter::Info);
 }
@@ -305,7 +305,7 @@ pub(crate) fn install_logger_early() {
 /// Outcome of delivering a user-requested diagnostic export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
-pub(crate) enum ExportOutcome {
+pub enum ExportOutcome {
     Saved,
     Shared,
     CopiedToClipboard,
@@ -314,7 +314,7 @@ pub(crate) enum ExportOutcome {
 }
 
 /// Display name for `platform` in diagnostic export headers.
-pub(crate) const fn platform_label(platform: iptv_core::capabilities::Platform) -> &'static str {
+pub const fn platform_label(platform: iptv_core::capabilities::Platform) -> &'static str {
     use iptv_core::capabilities::Platform;
     match platform {
         Platform::Android => "android",
@@ -334,7 +334,7 @@ pub(crate) const fn platform_label(platform: iptv_core::capabilities::Platform) 
 
 /// Whether `general.send_logs` has a working user-facing delivery transport on
 /// this host (save picker, non-stub share sheet, or system clipboard).
-pub(crate) fn export_offered(host: iptv_core::capabilities::Host, create_picker: bool) -> bool {
+pub fn export_offered(host: iptv_core::capabilities::Host, create_picker: bool) -> bool {
     if super::is_tui_mode() {
         return false;
     }
@@ -365,7 +365,7 @@ pub fn install() {
 }
 
 /// Monotonic time since diagnostics started in this process.
-pub(crate) fn elapsed() -> Duration {
+pub fn elapsed() -> Duration {
     #[cfg(not(target_family = "wasm"))]
     {
         super::native::diagnostics::elapsed()
@@ -377,7 +377,7 @@ pub(crate) fn elapsed() -> Duration {
 }
 
 /// Seeds redaction roots for `directory` without arming file writes yet.
-pub(crate) fn seed_roots(directory: &Path) {
+pub fn seed_roots(directory: &Path) {
     #[cfg(not(target_family = "wasm"))]
     super::native::diagnostics::seed_roots(&LOGGER, directory);
     #[cfg(target_family = "wasm")]
@@ -385,7 +385,7 @@ pub(crate) fn seed_roots(directory: &Path) {
 }
 
 /// Records the private storage path for panic persistence without opening files.
-pub(crate) fn set_panic_dir(directory: &Path) {
+pub fn set_panic_dir(directory: &Path) {
     #[cfg(not(target_family = "wasm"))]
     super::native::diagnostics::set_panic_dir(&LOGGER, directory);
     #[cfg(target_family = "wasm")]
@@ -393,10 +393,10 @@ pub(crate) fn set_panic_dir(directory: &Path) {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub(crate) use super::native::diagnostics::StorageGuard;
+pub use super::native::diagnostics::StorageGuard;
 
 #[cfg(target_family = "wasm")]
-pub(crate) struct StorageGuard;
+pub struct StorageGuard;
 
 #[cfg(target_family = "wasm")]
 impl Drop for StorageGuard {
@@ -406,7 +406,7 @@ impl Drop for StorageGuard {
 }
 
 /// Keep post-recovery diagnostics active through this root's shutdown.
-pub(crate) fn activate_storage(directory: &Path) -> StorageGuard {
+pub fn activate_storage(directory: &Path) -> StorageGuard {
     #[cfg(not(target_family = "wasm"))]
     {
         super::native::diagnostics::activate_storage(&LOGGER, directory)
@@ -424,7 +424,7 @@ pub fn flush() {
 }
 
 /// Keep the file writer closed while recovery replaces the data directory.
-pub(crate) fn suspend_storage() -> impl Send {
+pub fn suspend_storage() -> impl Send {
     #[cfg(not(target_family = "wasm"))]
     {
         super::native::diagnostics::suspend_storage(&LOGGER)
@@ -436,7 +436,7 @@ pub(crate) fn suspend_storage() -> impl Send {
 }
 
 /// Formats the current diagnostic snapshot (header + `last-panic.txt` + buffer).
-pub(crate) fn export(header: &DiagnosticHeader) -> String {
+pub fn export(header: &DiagnosticHeader) -> String {
     #[cfg(not(target_family = "wasm"))]
     let last_panic = super::native::diagnostics::read_last_panic();
     #[cfg(target_family = "wasm")]
@@ -445,7 +445,7 @@ pub(crate) fn export(header: &DiagnosticHeader) -> String {
 }
 
 /// Delivers `content` via save picker, system share sheet, or clipboard fallback.
-pub(crate) async fn deliver_export(
+pub async fn deliver_export(
     create_picker: bool,
     file_name: String,
     content: String,

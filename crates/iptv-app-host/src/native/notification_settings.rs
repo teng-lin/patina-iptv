@@ -19,7 +19,7 @@ pub extern "system" fn Java_com_hantekllc_iptvrs_host_NotificationSettings_initi
     }
 }
 
-pub(crate) fn open() -> bool {
+pub fn open() -> bool {
     let Some((vm, class)) = HOST.get() else {
         return false;
     };

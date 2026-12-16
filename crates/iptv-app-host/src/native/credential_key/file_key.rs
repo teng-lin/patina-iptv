@@ -8,7 +8,7 @@ use std::path::Path;
 use iptv_runtime::{Error, model::DatabaseKey, storage::LIBRARY_FILE_KEY};
 use zeroize::Zeroizing;
 
-use crate::host::library_key::{FILE_KEY_ERROR, FILE_KEY_EXISTING};
+use crate::library_key::{FILE_KEY_ERROR, FILE_KEY_EXISTING};
 
 pub(super) fn read(root: &Path) -> Result<Option<DatabaseKey>, Error> {
     let invalid = |_| Error::key_unavailable(FILE_KEY_ERROR);
@@ -60,7 +60,7 @@ pub(super) fn is_new_profile(root: &Path) -> bool {
         .all(|suffix| absent(iptv_runtime::storage::sibling(root, suffix)))
 }
 
-pub(in crate::host) fn enable(root: &Path) -> Result<(), Error> {
+pub fn enable(root: &Path) -> Result<(), Error> {
     // A store worker may regain keyring access and create the catalog after
     // recovery was shown. Hold the same gate through the check and publication.
     iptv_runtime::storage::with_directory_replacement(root, || create_if_new(root))

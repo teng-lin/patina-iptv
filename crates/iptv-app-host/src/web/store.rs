@@ -31,7 +31,7 @@ const RETRY: Duration = Duration::from_secs(5);
 
 /// The store's memory files and the state of their saves.
 #[derive(Default)]
-pub(crate) struct BrowserStore {
+pub struct BrowserStore {
     saves: Arc<Mutex<Saves>>,
 }
 

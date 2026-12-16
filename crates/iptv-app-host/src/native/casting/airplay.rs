@@ -19,7 +19,7 @@ const DEFAULT_TIMING_PORT: NonZeroU16 = NonZeroU16::new(49153).expect("non-zero 
 #[cfg(any(target_os = "linux", windows))]
 pub(super) struct Configuration {
     #[cfg(not(feature = "test-support"))]
-    store: crate::host::native::credential_key::CastStore,
+    store: crate::native::credential_key::CastStore,
     timing_port: Option<OsString>,
 }
 
@@ -30,7 +30,7 @@ impl Configuration {
         let _ = (directory, pairing_label);
         Self {
             #[cfg(not(feature = "test-support"))]
-            store: crate::host::native::credential_key::CastStore::new(directory, pairing_label),
+            store: crate::native::credential_key::CastStore::new(directory, pairing_label),
             timing_port: std::env::var_os("PATINA_AIRPLAY_TIMING_PORT"),
         }
     }

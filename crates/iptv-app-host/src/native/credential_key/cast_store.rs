@@ -16,7 +16,7 @@ use std::{
 use zeroize::Zeroizing;
 
 #[derive(Clone)]
-pub(in crate::host::native) struct CastStore {
+pub(in crate::native) struct CastStore {
     inner: Arc<CastStoreInner>,
 }
 
@@ -50,7 +50,7 @@ impl Lease {
 }
 
 impl CastStore {
-    pub(in crate::host::native) fn new(directory: &Path, label: String) -> Self {
+    pub(in crate::native) fn new(directory: &Path, label: String) -> Self {
         #[cfg(not(target_os = "linux"))]
         let _ = label;
         Self {

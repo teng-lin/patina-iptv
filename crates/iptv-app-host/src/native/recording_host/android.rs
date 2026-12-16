@@ -14,7 +14,7 @@ pub extern "system" fn Java_com_hantekllc_iptvrs_host_RecordingHost_initialize(
         let _ = HOST.set((vm, class));
     }
 }
-pub(crate) fn set_language(tag: &str) {
+pub fn set_language(tag: &str) {
     let Some((vm, class)) = HOST.get() else {
         return;
     };
@@ -41,7 +41,7 @@ pub(crate) fn set_language(tag: &str) {
 /// it killed the process, and before Android 12 also arms a 120-second
 /// watchdog alarm; otherwise it disarms the alarm and lets the service stop
 /// (#275).
-pub(crate) fn schedule(active: bool) {
+pub fn schedule(active: bool) {
     let Some((vm, class)) = HOST.get() else {
         return;
     };
@@ -56,7 +56,7 @@ pub(crate) fn schedule(active: bool) {
 }
 
 /// Reports an incomplete capture to the Android host without its metadata.
-pub(crate) fn notify_failed(reason: iptv_runtime::RecordingFailure) {
+pub fn notify_failed(reason: iptv_runtime::RecordingFailure) {
     let Some((vm, class)) = HOST.get() else {
         return;
     };
@@ -75,7 +75,7 @@ pub(crate) fn notify_failed(reason: iptv_runtime::RecordingFailure) {
 }
 
 /// Checks TV standby even on a cold restart, before opening any input.
-pub(crate) fn standby_blocks_recording() -> bool {
+pub fn standby_blocks_recording() -> bool {
     let Some((vm, class)) = HOST.get() else {
         return false;
     };
@@ -105,14 +105,14 @@ pub extern "system" fn Java_com_hantekllc_iptvrs_host_RecordingHost_start(
         }
         let mut ports = iptv_runtime::Ports::new(
             directory.clone(),
-            crate::host::native::credential_key::database_key,
+            crate::native::credential_key::database_key,
         );
-        crate::host::credential_key::vpn::control::attach(&directory, &mut ports);
+        crate::credential_key::vpn::control::attach(&directory, &mut ports);
         ports.background_recordings = true;
         ports.recording_schedule = schedule;
         ports.recording_failed = notify_failed;
         ports.recording_standby = Some(standby_blocks_recording);
-        ports.exclude_from_backup = crate::host::native::platform_data::exclude_from_backup;
+        ports.exclude_from_backup = crate::native::platform_data::exclude_from_backup;
         iptv_runtime::recordings::host::start_background_host(ports).ok()?;
         Some(1)
     }));

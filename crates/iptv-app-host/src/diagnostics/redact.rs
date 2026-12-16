@@ -87,7 +87,7 @@ const HEADER_REST_KEYS: &[&str] = &[
 
 /// Normalizes a sensitive directory root into `/` and `\` forms, without trailing
 /// separators, sorted longest-first so nested prefixes match before shorter parents.
-pub(crate) fn normalize_roots(raw: impl IntoIterator<Item = String>) -> Vec<String> {
+pub fn normalize_roots(raw: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut out = Vec::new();
     for entry in raw {
         let trimmed = entry.trim().trim_end_matches(['/', '\\']);
@@ -107,7 +107,7 @@ pub(crate) fn normalize_roots(raw: impl IntoIterator<Item = String>) -> Vec<Stri
 }
 
 /// Strips URLs, `user:pass@` authorities, query/header tokens and sensitive paths.
-pub(crate) fn redact_text(input: &str, roots: &[String]) -> String {
+pub fn redact_text(input: &str, roots: &[String]) -> String {
     let step1 = redact_urls(input);
     let step2 = redact_xtream_paths(&step1);
     let step3 = redact_registered_roots(&step2, roots);
@@ -749,7 +749,7 @@ fn redact_colon_secrets(input: &str) -> String {
 /// Converts a compiler or backtrace file path into a crate-relative location,
 /// stripping build-checkout, Cargo-home and user-directory prefixes.
 #[cfg(any(not(target_family = "wasm"), test))]
-pub(crate) fn crate_relative_location(file: &str) -> String {
+pub fn crate_relative_location(file: &str) -> String {
     let normalized = file.replace('\\', "/");
     for marker in ["/crates/", "/vendor/"] {
         if let Some(pos) = normalized.rfind(marker) {
@@ -776,7 +776,7 @@ pub(crate) fn crate_relative_location(file: &str) -> String {
 
 /// Strips build and user paths from `std::backtrace::Backtrace` output.
 #[cfg(any(not(target_family = "wasm"), test))]
-pub(crate) fn strip_backtrace_paths(backtrace: &str, roots: &[String]) -> String {
+pub fn strip_backtrace_paths(backtrace: &str, roots: &[String]) -> String {
     let mut out = String::with_capacity(backtrace.len());
     for line in backtrace.lines() {
         let trimmed = line.trim_start();

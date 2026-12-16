@@ -12,14 +12,14 @@ use super::redact::crate_relative_location;
 use super::redact::redact_text;
 
 /// Maximum number of diagnostic records kept in memory.
-pub(crate) const MAX_RECORDS: usize = 2_000;
+pub const MAX_RECORDS: usize = 2_000;
 /// Maximum UTF-8 byte budget across retained diagnostic records (512 KiB).
-pub(crate) const MAX_BYTES: usize = 512 * 1024;
+pub const MAX_BYTES: usize = 512 * 1024;
 /// Ceiling for a single record's message so one giant entry cannot flush the ring.
 const MAX_RECORD_MESSAGE_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DiagnosticRecord {
+pub struct DiagnosticRecord {
     pub elapsed: Duration,
     pub level: log::Level,
     pub target: String,
@@ -28,7 +28,7 @@ pub(crate) struct DiagnosticRecord {
 }
 
 impl DiagnosticRecord {
-    pub(crate) fn format_into(&self, out: &mut String) {
+    pub fn format_into(&self, out: &mut String) {
         let secs = self.elapsed.as_secs();
         let millis = self.elapsed.subsec_millis();
         let _ = writeln!(
@@ -42,7 +42,7 @@ impl DiagnosticRecord {
 /// Safe metadata header written at the top of every diagnostic export.
 /// Contains strictly build, platform, form-factor, uptime and numeric queue facts.
 #[derive(Clone, Debug)]
-pub(crate) struct DiagnosticHeader {
+pub struct DiagnosticHeader {
     pub app_version: &'static str,
     pub git_hash: &'static str,
     pub store_schema_version: u32,
@@ -57,7 +57,7 @@ pub(crate) struct DiagnosticHeader {
 }
 
 impl DiagnosticHeader {
-    pub(crate) fn format_into(&self, out: &mut String) {
+    pub fn format_into(&self, out: &mut String) {
         let _ = writeln!(out, "[patina-diagnostics]");
         let _ = writeln!(out, "app=v{}({})", self.app_version, self.git_hash);
         let _ = writeln!(
@@ -94,7 +94,7 @@ impl DiagnosticHeader {
 }
 
 /// Bounded FIFO buffer of `Info`, `Warn` and `Error` records.
-pub(crate) struct DiagnosticLog {
+pub struct DiagnosticLog {
     records: VecDeque<DiagnosticRecord>,
     total_bytes: usize,
     evicted_records: u64,
@@ -109,11 +109,11 @@ impl Default for DiagnosticLog {
 }
 
 impl DiagnosticLog {
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self::with_limits(MAX_RECORDS, MAX_BYTES)
     }
 
-    pub(crate) const fn with_limits(max_records: usize, max_bytes: usize) -> Self {
+    pub const fn with_limits(max_records: usize, max_bytes: usize) -> Self {
         Self {
             records: VecDeque::new(),
             total_bytes: 0,
@@ -128,7 +128,7 @@ impl DiagnosticLog {
     /// Of the network stack behind library sharing only problems count: it
     /// reports every packet and its addresses at `Info`, which would push the
     /// app's own records out within seconds.
-    pub(crate) fn accepts(level: log::Level, target: &str) -> bool {
+    pub fn accepts(level: log::Level, target: &str) -> bool {
         const CHATTY: [&str; 6] = [
             "iroh",
             "iroh_relay",
@@ -144,7 +144,7 @@ impl DiagnosticLog {
     /// Redacts and stores one record, evicting the oldest entries first when
     /// either the record-count or byte ceiling would be exceeded.
     /// Returns the formatted single-line entry when stored.
-    pub(crate) fn push(
+    pub fn push(
         &mut self,
         elapsed: Duration,
         level: log::Level,
@@ -192,23 +192,23 @@ impl DiagnosticLog {
     }
 
     #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.records.len()
     }
 
     #[cfg(test)]
-    pub(crate) fn total_bytes(&self) -> usize {
+    pub fn total_bytes(&self) -> usize {
         self.total_bytes
     }
 
     #[cfg(test)]
-    pub(crate) fn evicted_records(&self) -> u64 {
+    pub fn evicted_records(&self) -> u64 {
         self.evicted_records
     }
 
     /// Snapshot all currently buffered lines in chronological order (oldest first).
     #[cfg(any(not(target_family = "wasm"), test))]
-    pub(crate) fn formatted_lines(&self) -> Vec<String> {
+    pub fn formatted_lines(&self) -> Vec<String> {
         let mut lines = Vec::with_capacity(self.records.len());
         for record in &self.records {
             let mut line = String::with_capacity(record.bytes);
@@ -220,7 +220,7 @@ impl DiagnosticLog {
 
     /// Formats a complete diagnostic export: header, optional previous panic,
     /// and buffered records from oldest to newest.
-    pub(crate) fn format_export(
+    pub fn format_export(
         &self,
         header: &DiagnosticHeader,
         last_panic: Option<&str>,
@@ -282,7 +282,7 @@ fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
 /// Formats a redacted panic report suitable for `last-panic.txt`.
 #[cfg(any(not(target_family = "wasm"), test))]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn format_panic_report(
+pub fn format_panic_report(
     app_version: &str,
     git_hash: &str,
     nsh_rev: &str,

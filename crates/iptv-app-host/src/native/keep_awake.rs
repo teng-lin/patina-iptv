@@ -24,7 +24,7 @@ static HELD: Mutex<Option<Hold>> = Mutex::new(None);
 
 /// Holds the computer awake while `active` (a capture runs), and releases
 /// it when not. Blocking: called on the recorder's publication worker.
-pub(crate) fn set(active: bool) {
+pub fn set(active: bool) {
     let mut held = HELD
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -52,7 +52,7 @@ pub(crate) fn set(active: bool) {
 }
 
 /// Whether a capture runs while the computer could not be kept awake.
-pub(crate) fn failed() -> bool {
+pub fn failed() -> bool {
     FAILED.load(Ordering::SeqCst)
 }
 

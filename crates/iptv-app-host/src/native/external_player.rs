@@ -3,7 +3,7 @@ use iptv_net::playback::{ExternalAdmission, PlaybackRelay};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
-pub(crate) const EXTERNAL_PLAYER: bool = cfg!(any(target_os = "android", target_os = "linux"));
+pub const EXTERNAL_PLAYER: bool = cfg!(any(target_os = "android", target_os = "linux"));
 
 /// What the headless tests say about the handler, in place of the probe:
 /// 0 probes, 1 reports none, 2 reports one.
@@ -13,7 +13,7 @@ static TEST_HANDLER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::
 /// Pretends a handler is (`Some(true)`) or is not (`Some(false)`) installed,
 /// or probes again (`None`), for the headless tests.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn set_external_player_handler(handler: Option<bool>) {
+pub fn set_external_player_handler(handler: Option<bool>) {
     let value = match handler {
         None => 0,
         Some(false) => 1,
@@ -26,7 +26,7 @@ pub(crate) fn set_external_player_handler(handler: Option<bool>) {
 /// the handoff's intent on Android, VLC or mpv on Linux. The answer can
 /// change while Patina runs (a player installed or removed), so callers ask
 /// each time they offer or start a handoff rather than keeping it.
-pub(crate) fn external_player_available() -> bool {
+pub fn external_player_available() -> bool {
     #[cfg(any(test, feature = "test-support"))]
     match TEST_HANDLER.load(std::sync::atomic::Ordering::Relaxed) {
         1 => return false,
@@ -71,7 +71,7 @@ impl Drop for Retirement {
 }
 
 #[derive(Clone)]
-pub(crate) struct ExternalSession(Arc<Session>);
+pub struct ExternalSession(Arc<Session>);
 
 impl ExternalSession {
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -82,22 +82,22 @@ impl ExternalSession {
         }))
     }
 
-    #[cfg(test)]
-    pub(crate) fn retired_for_test() -> Self {
+    #[cfg(any(test, feature = "test-helpers"))]
+    pub fn retired_for_test() -> Self {
         Self(Arc::new(Session {
             connection: Mutex::new(None),
             retired: watch::Sender::new(true),
         }))
     }
 
-    pub(crate) fn is_open(&self) -> bool {
+    pub fn is_open(&self) -> bool {
         self.0
             .connection
             .lock()
             .is_ok_and(|connection| connection.is_some())
     }
 
-    pub(crate) fn is_retired(&self) -> bool {
+    pub fn is_retired(&self) -> bool {
         *self.0.retired.borrow()
     }
 
@@ -119,19 +119,19 @@ impl ExternalSession {
         drop(self.retire());
     }
 
-    pub(crate) fn close(&self) {
+    pub fn close(&self) {
         if let Some(retirement) = self.retire() {
             let _ = super::background("iptv-retire-external-player", move || drop(retirement));
         }
     }
 
-    pub(crate) async fn close_and_wait(&self) {
+    pub async fn close_and_wait(&self) {
         // Another caller may already be retiring this session.
         self.close();
         self.wait_retired().await;
     }
 
-    pub(crate) async fn wait_retired(&self) {
+    pub async fn wait_retired(&self) {
         let mut retired = self.0.retired.subscribe();
         let _ = retired.wait_for(|done| *done).await;
     }
@@ -139,7 +139,7 @@ impl ExternalSession {
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
 struct ExternalPlayback(PlaybackRelay, ExternalAdmission);
-pub(crate) struct ExternalHandoff {
+pub struct ExternalHandoff {
     admission: Option<ExternalAdmission>,
     session: ExternalSession,
 }
@@ -161,11 +161,11 @@ impl ExternalHandoff {
         }
     }
 
-    pub(crate) fn is_open(&self) -> bool {
+    pub fn is_open(&self) -> bool {
         self.session.is_open()
     }
 
-    pub(crate) fn allow(mut self, lease: Box<dyn Send>) -> Option<ExternalSession> {
+    pub fn allow(mut self, lease: Box<dyn Send>) -> Option<ExternalSession> {
         let allowed = {
             let mut state = self.session.0.connection.lock().ok()?;
             let connection = state.as_mut()?;
@@ -187,7 +187,7 @@ impl ExternalHandoff {
 #[cfg(any(target_os = "android", target_os = "linux"))]
 async fn prepare_external_player(source: PlaySource) -> Option<ExternalPlayback> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    if crate::host::credential_key::vpn::control::protected() {
+    if crate::credential_key::vpn::control::protected() {
         return None;
     }
     let (send, receive) = futures_channel::oneshot::channel();
@@ -265,7 +265,7 @@ mod linux {
         keep: mpsc::Sender<()>,
     }
 
-    pub(crate) async fn connect_external_player(
+    pub async fn connect_external_player(
         source: PlaySource,
         before_launch: impl Fn() -> bool,
     ) -> Option<ExternalHandoff> {
@@ -509,7 +509,7 @@ mod linux {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) use linux::connect_external_player;
+pub use linux::connect_external_player;
 
 #[cfg(target_os = "android")]
 mod android {
@@ -557,7 +557,7 @@ mod android {
         let _ = call("released", "()V");
     }
 
-    pub(crate) async fn connect_external_player(
+    pub async fn connect_external_player(
         source: PlaySource,
         before_launch: impl Fn() -> bool,
     ) -> Option<ExternalHandoff> {
@@ -606,7 +606,7 @@ mod android {
         }
     }
 
-    pub(crate) fn external_player_returned() {
+    pub fn external_player_returned() {
         if let Ok(mut current) = PLAYBACK.lock()
             && let Some(session) = current.take()
         {
@@ -616,13 +616,13 @@ mod android {
 }
 
 #[cfg(target_os = "android")]
-pub(crate) use android::{connect_external_player, external_player_returned};
+pub use android::{connect_external_player, external_player_returned};
 
 #[cfg(not(target_os = "android"))]
-pub(crate) fn external_player_returned() {}
+pub fn external_player_returned() {}
 
 #[cfg(not(any(target_os = "android", target_os = "linux")))]
-pub(crate) async fn connect_external_player(
+pub async fn connect_external_player(
     _source: PlaySource,
     _before_launch: impl Fn() -> bool,
 ) -> Option<ExternalHandoff> {

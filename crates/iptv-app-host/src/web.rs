@@ -34,43 +34,42 @@ use iptv_runtime::network::{Body, Chunks, Client, NetFuture, Network, NetworkCon
 
 /// A browser TV is none of the native platforms: one decoder, no
 /// background work, no OS registration (`iptv_core::capabilities::Host`).
-pub(crate) const PLATFORM: iptv_core::capabilities::Platform =
-    iptv_core::capabilities::Platform::Unknown;
+pub const PLATFORM: iptv_core::capabilities::Platform = iptv_core::capabilities::Platform::Unknown;
 
 /// A browser TV does not record, so never keeps anything awake.
-pub(crate) fn keep_awake_failed() -> bool {
+pub fn keep_awake_failed() -> bool {
     false
 }
 
 /// The cooperative executor has no blocking workers
 /// (`Runtime::has_workers`): no imports, recording or backups yet.
-pub(crate) const HAS_WORKERS: bool = false;
+pub const HAS_WORKERS: bool = false;
 
 /// A browser TV is driven by its remote, whose keys arrive with their
 /// press and release (`input.rs`); its platform has no keyboard bindings
 /// (NSH's keymap mount item is not shown there).
-pub(crate) const REMOTE_ONLY: bool = true;
+pub const REMOTE_ONLY: bool = true;
 
 /// Imports and guide downloads run here as cooperative tasks over the
 /// browser store's sliced publishes.
-pub(crate) const IMPORTS: bool = true;
+pub const IMPORTS: bool = true;
 
 /// The name the store's memory files are kept under.
 const DIRECTORY: &str = "/patina";
 #[cfg(not(feature = "browser-package"))]
-pub(crate) const DIAGNOSTIC_DIR: &str = DIRECTORY;
+pub const DIAGNOSTIC_DIR: &str = DIRECTORY;
 
-pub(crate) fn local_ipv4_subnet() -> Option<String> {
+pub fn local_ipv4_subnet() -> Option<String> {
     None
 }
 
-pub(crate) fn detect_linux_firewall() -> super::LinuxFirewall {
+pub fn detect_linux_firewall() -> super::LinuxFirewall {
     super::LinuxFirewall::Ufw
 }
 
 /// The runtime's ports on a browser TV. The runtime reads the host's
 /// clocks too: the Worker has no other.
-pub(crate) fn ports(directory: PathBuf, _pairing_label: String) -> iptv_runtime::Ports {
+pub fn ports(directory: PathBuf, _pairing_label: String) -> iptv_runtime::Ports {
     iptv_runtime::time::install(iptv_runtime::time::Clock {
         monotonic: iptv_web::adapters::monotonic,
         wall: iptv_web::adapters::wall,
@@ -305,14 +304,14 @@ impl CooperativeHost for WorkerLoop {
 }
 
 /// Private storage: the store's memory files, under one name.
-pub(crate) fn resolve_data_dir() -> std::io::Result<PathBuf> {
+pub fn resolve_data_dir() -> std::io::Result<PathBuf> {
     Ok(PathBuf::from(DIRECTORY))
 }
 
 /// As [`resolve_data_dir`]: there is no directory to create or protect.
 /// A package build (feature `browser-package`) reads the interface
 /// languages' messages from the package from here on.
-pub(crate) fn initialize() -> std::io::Result<PathBuf> {
+pub fn initialize() -> std::io::Result<PathBuf> {
     #[cfg(feature = "browser-package")]
     iptv_presentation::i18n::set_catalog_reader(package_catalog);
     resolve_data_dir()
@@ -334,7 +333,7 @@ thread_local! {
 
 /// Register the root until its cleanup is called or dropped. The page's
 /// lifecycle does not flush through this handle yet.
-pub(crate) fn register_host_stop(owner: iptv_runtime::HostHandle) -> impl FnOnce() {
+pub fn register_host_stop(owner: iptv_runtime::HostHandle) -> impl FnOnce() {
     let owner = std::rc::Rc::new(owner);
     HOST_STOP.with_borrow_mut(|roots| {
         roots.retain(|root| root.strong_count() != 0);
@@ -345,7 +344,7 @@ pub(crate) fn register_host_stop(owner: iptv_runtime::HostHandle) -> impl FnOnce
 
 /// The newest registered live root's owner, if any.
 #[cfg(feature = "test-support")]
-pub(crate) fn host_handle() -> Option<iptv_runtime::HostHandle> {
+pub fn host_handle() -> Option<iptv_runtime::HostHandle> {
     HOST_STOP.with_borrow(|roots| {
         roots
             .iter()
@@ -357,30 +356,30 @@ pub(crate) fn host_handle() -> Option<iptv_runtime::HostHandle> {
 }
 
 /// Time since the Unix epoch on the host's wall clock.
-pub(crate) fn since_epoch() -> Option<Duration> {
+pub fn since_epoch() -> Option<Duration> {
     Some(iptv_web::adapters::wall())
 }
 
 /// The device's offset from UTC at `unix` (the host's time zone).
-pub(crate) fn offset_minutes(unix: i64) -> i32 {
+pub fn offset_minutes(unix: i64) -> i32 {
     iptv_web::adapters::utc_offset_minutes(unix)
 }
 
-pub(crate) fn reload_time_zone() {}
+pub fn reload_time_zone() {}
 
 /// The Worker's clock starts with the page; marks count from the first.
-pub(crate) fn process_age() -> Option<Duration> {
+pub fn process_age() -> Option<Duration> {
     None
 }
 
-pub(crate) fn log_library_base() {}
+pub fn log_library_base() {}
 
 pub fn configure_allocator() {}
 
-pub(crate) fn trim_unused_heap() {}
+pub fn trim_unused_heap() {}
 
 /// An image's size from its header (NSH's own probe is native only).
-pub(crate) fn image_extent(bytes: &[u8]) -> super::Extent {
+pub fn image_extent(bytes: &[u8]) -> super::Extent {
     match imagesize::blob_size(bytes) {
         Ok(size) => super::Extent::Pixels(
             u32::try_from(size.width).unwrap_or(u32::MAX),
@@ -392,56 +391,56 @@ pub(crate) fn image_extent(bytes: &[u8]) -> super::Extent {
 }
 
 /// A browser does not know its device's name.
-pub(crate) fn device_name() -> Option<String> {
+pub fn device_name() -> Option<String> {
     None
 }
 
 /// One thread: `work` runs now, before this returns.
-pub(crate) fn background(_name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+pub fn background(_name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
     work();
     Ok(())
 }
 
-pub(crate) const NOTIFICATIONS_FOLLOW_LANGUAGE: bool = false;
+pub const NOTIFICATIONS_FOLLOW_LANGUAGE: bool = false;
 
-pub(crate) fn language_changed(_tag: &str) {}
+pub fn language_changed(_tag: &str) {}
 
 /// A browser host registers no native components: the page implements
 /// `tv.player`.
 pub mod exports {}
 
-pub(crate) const EXTERNAL_PLAYER: bool = false;
-pub(crate) fn external_player_available() -> bool {
+pub const EXTERNAL_PLAYER: bool = false;
+pub fn external_player_available() -> bool {
     false
 }
 #[cfg(feature = "test-support")]
-pub(crate) fn set_external_player_handler(_handler: Option<bool>) {}
+pub fn set_external_player_handler(_handler: Option<bool>) {}
 #[derive(Clone)]
-pub(crate) struct ExternalSession;
+pub struct ExternalSession;
 impl ExternalSession {
-    pub(crate) fn close(&self) {}
-    pub(crate) fn is_open(&self) -> bool {
+    pub fn close(&self) {}
+    pub fn is_open(&self) -> bool {
         false
     }
-    pub(crate) fn is_retired(&self) -> bool {
+    pub fn is_retired(&self) -> bool {
         true
     }
-    pub(crate) async fn close_and_wait(&self) {}
-    pub(crate) async fn wait_retired(&self) {}
+    pub async fn close_and_wait(&self) {}
+    pub async fn wait_retired(&self) {}
 }
-pub(crate) struct ExternalHandoff;
+pub struct ExternalHandoff;
 impl ExternalHandoff {
-    pub(crate) fn is_open(&self) -> bool {
+    pub fn is_open(&self) -> bool {
         false
     }
-    pub(crate) fn allow(self, _lease: Box<dyn Send>) -> Option<ExternalSession> {
+    pub fn allow(self, _lease: Box<dyn Send>) -> Option<ExternalSession> {
         None
     }
 }
-pub(crate) async fn connect_external_player(
+pub async fn connect_external_player(
     _source: iptv_core::playback::PlaySource,
     _before_launch: impl Fn() -> bool,
 ) -> Option<ExternalHandoff> {
     None
 }
-pub(crate) fn external_player_returned() {}
+pub fn external_player_returned() {}

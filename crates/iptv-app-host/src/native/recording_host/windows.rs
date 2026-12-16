@@ -71,7 +71,7 @@ unsafe extern "system" fn visit(window: Handle, data: isize) -> i32 {
     }
     1
 }
-pub(crate) fn activate_existing() -> bool {
+pub fn activate_existing() -> bool {
     let Ok(executable) = std::env::current_exe() else {
         return false;
     };

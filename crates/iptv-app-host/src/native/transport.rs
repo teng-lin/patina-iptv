@@ -1,9 +1,9 @@
 //! Playback provenance and the explicit synthetic-development override.
-pub(crate) fn policy(public_only: bool) -> iptv_net::playback::PlaybackPolicy {
+pub fn policy(public_only: bool) -> iptv_net::playback::PlaybackPolicy {
     policy_for(public_only, false)
 }
 
-pub(crate) fn policy_for(
+pub fn policy_for(
     public_only: bool,
     allow_https_downgrade: bool,
 ) -> iptv_net::playback::PlaybackPolicy {

@@ -13,10 +13,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 use log::Log as _;
 
-use crate::host::diagnostics::{DiagnosticLog, DiagnosticLogger, ExportOutcome, FileSink};
+use crate::diagnostics::{DiagnosticLog, DiagnosticLogger, ExportOutcome, FileSink};
 
 /// Rotate `patina.log` at 1 MiB, keeping `.1` and `.2` (at most ~3 MiB total).
-pub(crate) const ROTATE_BYTES: u64 = 1024 * 1024;
+pub const ROTATE_BYTES: u64 = 1024 * 1024;
 const ROTATE_RETRY_STEP_BYTES: u64 = 64 * 1024;
 const DIAGNOSTICS_SUBDIR: &str = iptv_runtime::storage::DIAGNOSTICS_DIR;
 const LOG_FILE_NAME: &str = "patina.log";
@@ -49,7 +49,7 @@ thread_local! {
 /// record is both buffered and forwarded to `__android_log_write("nsh", ...)`.
 #[cfg(target_os = "android")]
 unsafe extern "C" fn android_early_init() {
-    crate::host::diagnostics::install_logger_early();
+    crate::diagnostics::install_logger_early();
 }
 
 #[cfg(target_os = "android")]
@@ -59,7 +59,7 @@ unsafe extern "C" fn android_early_init() {
 #[unsafe(link_section = ".init_array")]
 static ANDROID_INIT: unsafe extern "C" fn() = android_early_init;
 
-pub(crate) fn elapsed() -> Duration {
+pub fn elapsed() -> Duration {
     ORIGIN.get_or_init(Instant::now).elapsed()
 }
 
@@ -92,14 +92,14 @@ fn env_sink() -> Option<&'static env_logger::Logger> {
         .as_ref()
 }
 
-pub(crate) fn platform_enabled(metadata: &log::Metadata<'_>) -> bool {
+pub fn platform_enabled(metadata: &log::Metadata<'_>) -> bool {
     if let Some(logger) = env_sink() {
         return logger.enabled(metadata);
     }
     DiagnosticLog::accepts(metadata.level(), metadata.target())
 }
 
-pub(crate) fn platform_log(record: &log::Record<'_>) {
+pub fn platform_log(record: &log::Record<'_>) {
     if let Some(logger) = env_sink() {
         if logger.matches(record) {
             logger.log(record);
@@ -129,7 +129,7 @@ pub(crate) fn platform_log(record: &log::Record<'_>) {
     }
 }
 
-pub(crate) fn platform_flush() {
+pub fn platform_flush() {
     if let Some(logger) = env_sink() {
         logger.flush();
     }
@@ -138,7 +138,7 @@ pub(crate) fn platform_flush() {
 /// Splits `message` into UTF-8 chunks of at most `max` bytes (preferring the
 /// last newline in range), matching `nsh-platform-apple`'s Unified Logging limit.
 #[cfg(any(target_os = "macos", target_os = "ios", test))]
-pub(crate) fn os_log_parts(message: &str, max: usize) -> Vec<&str> {
+pub fn os_log_parts(message: &str, max: usize) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = Some(message);
     while let Some(text) = rest {
@@ -225,7 +225,7 @@ fn android_log_write(level: log::Level, target: &str, message: &str) {
     }
 }
 
-pub(crate) fn install(logger: &'static DiagnosticLogger) {
+pub fn install(logger: &'static DiagnosticLogger) {
     let _ = ORIGIN.get_or_init(Instant::now);
     let max_level = platform_max_level();
     seed_env_roots(logger, None);
@@ -255,11 +255,11 @@ fn seed_env_roots(logger: &DiagnosticLogger, extra: Option<&Path>) {
     logger.set_roots(roots);
 }
 
-pub(crate) fn seed_roots(logger: &DiagnosticLogger, directory: &Path) {
+pub fn seed_roots(logger: &DiagnosticLogger, directory: &Path) {
     seed_env_roots(logger, Some(directory));
 }
 
-pub(crate) fn set_panic_dir(logger: &DiagnosticLogger, directory: &Path) {
+pub fn set_panic_dir(logger: &DiagnosticLogger, directory: &Path) {
     seed_env_roots(logger, Some(directory));
     *PANIC_DIR.write().unwrap_or_else(PoisonError::into_inner) = Some(directory.to_path_buf());
 }
@@ -319,7 +319,7 @@ fn record_panic(logger: &'static DiagnosticLogger, info: &std::panic::PanicHookI
     let mut roots = logger.try_roots_snapshot();
     if let Some(dir) = &dir {
         let extra =
-            crate::host::diagnostics::redact::normalize_roots([dir.to_string_lossy().into_owned()]);
+            crate::diagnostics::redact::normalize_roots([dir.to_string_lossy().into_owned()]);
         for item in extra {
             if !roots.contains(&item) {
                 roots.push(item);
@@ -327,11 +327,11 @@ fn record_panic(logger: &'static DiagnosticLogger, info: &std::panic::PanicHookI
         }
         roots.sort_by_key(|s| std::cmp::Reverse(s.len()));
     }
-    let (summary, report) = crate::host::diagnostics::buffer::format_panic_report(
+    let (summary, report) = crate::diagnostics::buffer::format_panic_report(
         env!("CARGO_PKG_VERSION"),
         env!("IPTV_GIT_HASH"),
-        include_str!("../../../../../nsh.rev").trim(),
-        crate::host::diagnostics::platform_label(super::PLATFORM),
+        include_str!("../../../../nsh.rev").trim(),
+        crate::diagnostics::platform_label(super::PLATFORM),
         env!("IPTV_TARGET"),
         elapsed(),
         thread_name,
@@ -363,7 +363,7 @@ fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
 
 /// Creates `<data_dir>/diagnostics` inside an already-existing `data_dir` without
 /// ever recreating a missing or relocated `data_dir` (e.g. during backup restore).
-pub(crate) fn ensure_diagnostics_dir(data_dir: &Path) -> io::Result<PathBuf> {
+pub fn ensure_diagnostics_dir(data_dir: &Path) -> io::Result<PathBuf> {
     let parent_meta = fs::symlink_metadata(data_dir)?;
     if is_reparse_or_symlink(&parent_meta) || !parent_meta.is_dir() {
         return Err(io::Error::from(io::ErrorKind::InvalidData));
@@ -452,7 +452,7 @@ fn create_new_temp_file(path: &Path) -> io::Result<File> {
     opts.open(path)
 }
 
-pub(crate) fn write_last_panic_atomic(data_dir: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_last_panic_atomic(data_dir: &Path, bytes: &[u8]) -> io::Result<()> {
     let diag_dir = ensure_diagnostics_dir(data_dir)?;
     let pid = std::process::id();
     let mut created = None;
@@ -491,7 +491,7 @@ pub(crate) fn write_last_panic_atomic(data_dir: &Path, bytes: &[u8]) -> io::Resu
     write_res
 }
 
-pub(crate) fn read_last_panic_in(data_dir: &Path) -> Option<String> {
+pub fn read_last_panic_in(data_dir: &Path) -> Option<String> {
     let path = data_dir.join(DIAGNOSTICS_SUBDIR).join(LAST_PANIC_FILE_NAME);
     let file = open_private_read(&path).ok()?;
     let mut buf = Vec::new();
@@ -502,7 +502,7 @@ pub(crate) fn read_last_panic_in(data_dir: &Path) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
-pub(crate) fn read_last_panic() -> Option<String> {
+pub fn read_last_panic() -> Option<String> {
     let dir = try_panic_dir()?;
     read_last_panic_in(&dir)
 }
@@ -576,12 +576,9 @@ struct StorageState {
     suspensions: usize,
 }
 
-pub(crate) struct StorageGuard(&'static DiagnosticLogger);
+pub struct StorageGuard(&'static DiagnosticLogger);
 
-pub(crate) fn activate_storage(
-    logger: &'static DiagnosticLogger,
-    directory: &Path,
-) -> StorageGuard {
+pub fn activate_storage(logger: &'static DiagnosticLogger, directory: &Path) -> StorageGuard {
     let mut active = ACTIVATED.lock().unwrap_or_else(PoisonError::into_inner);
     match active.as_mut() {
         Some(storage) => {
@@ -614,7 +611,7 @@ impl Drop for StorageGuard {
 }
 
 /// Suspend the process file writer while a worker replaces its directory.
-pub(crate) fn suspend_storage(logger: &'static DiagnosticLogger) -> impl Send {
+pub fn suspend_storage(logger: &'static DiagnosticLogger) -> impl Send {
     struct Suspension(&'static DiagnosticLogger);
 
     impl Drop for Suspension {
@@ -656,7 +653,7 @@ fn open_storage(logger: &'static DiagnosticLogger, directory: &Path) {
         log::warn!("iptv diagnostics: previous run ended in a panic ({brief})");
     }
     let desktop =
-        cfg!(any(target_os = "linux", target_os = "macos", windows)) && !crate::host::is_tui_mode();
+        cfg!(any(target_os = "linux", target_os = "macos", windows)) && !crate::is_tui_mode();
     if desktop
         && let Ok(diag_dir) = ensure_diagnostics_dir(directory)
         && let Ok(writer) = RotatingWriter::spawn(diag_dir, ROTATE_BYTES)
@@ -665,7 +662,7 @@ fn open_storage(logger: &'static DiagnosticLogger, directory: &Path) {
     }
 }
 
-pub(crate) fn summarize_previous_panic(text: &str, roots: &[String]) -> String {
+pub fn summarize_previous_panic(text: &str, roots: &[String]) -> String {
     use std::fmt::Write as _;
 
     let mut thread = "unknown";
@@ -681,7 +678,7 @@ pub(crate) fn summarize_previous_panic(text: &str, roots: &[String]) -> String {
     let _ = write!(raw, "thread={thread}");
     raw.push(' ');
     let _ = write!(raw, "location={location}");
-    crate::host::diagnostics::redact::redact_text(&raw, roots)
+    crate::diagnostics::redact::redact_text(&raw, roots)
 }
 
 fn remove_if_exists(path: &Path) -> io::Result<()> {
@@ -701,7 +698,7 @@ fn rename_if_exists(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Synchronous rotating file core (`patina.log`, `.1`, `.2`), driven off-thread
 /// by [`RotatingWriter`] in production and directly in deterministic unit tests.
-pub(crate) struct RotatingLog {
+pub struct RotatingLog {
     dir: PathBuf,
     max_bytes: u64,
     next_rotate_at: u64,
@@ -710,7 +707,7 @@ pub(crate) struct RotatingLog {
 }
 
 impl RotatingLog {
-    pub(crate) fn open(dir: PathBuf, max_bytes: u64) -> io::Result<Self> {
+    pub fn open(dir: PathBuf, max_bytes: u64) -> io::Result<Self> {
         let active = dir.join(LOG_FILE_NAME);
         if let Ok(meta) = fs::symlink_metadata(&active)
             && is_reparse_or_symlink(&meta)
@@ -729,7 +726,7 @@ impl RotatingLog {
         })
     }
 
-    pub(crate) fn write_line(&mut self, line: &str) -> io::Result<()> {
+    pub fn write_line(&mut self, line: &str) -> io::Result<()> {
         let bytes = line.as_bytes();
         if self.writer.is_none() {
             let active = self.dir.join(LOG_FILE_NAME);
@@ -769,7 +766,7 @@ impl RotatingLog {
         Ok(())
     }
 
-    pub(crate) fn flush(&mut self) -> io::Result<()> {
+    pub fn flush(&mut self) -> io::Result<()> {
         if let Some(writer) = self.writer.as_mut() {
             writer.flush()?;
         }
@@ -825,7 +822,7 @@ struct SharedQueue {
     capacity: usize,
 }
 
-pub(crate) struct RotatingWriter {
+pub struct RotatingWriter {
     shared: Arc<SharedQueue>,
     worker_thread: ThreadId,
     worker: Mutex<Option<JoinHandle<()>>>,
@@ -838,15 +835,11 @@ impl Drop for RotatingWriter {
 }
 
 impl RotatingWriter {
-    pub(crate) fn spawn(dir: PathBuf, max_bytes: u64) -> io::Result<Self> {
+    pub fn spawn(dir: PathBuf, max_bytes: u64) -> io::Result<Self> {
         Self::spawn_with_capacity(dir, max_bytes, WRITER_QUEUE_CAPACITY)
     }
 
-    pub(crate) fn spawn_with_capacity(
-        dir: PathBuf,
-        max_bytes: u64,
-        capacity: usize,
-    ) -> io::Result<Self> {
+    pub fn spawn_with_capacity(dir: PathBuf, max_bytes: u64, capacity: usize) -> io::Result<Self> {
         let mut log = RotatingLog::open(dir, max_bytes)?;
         let shared = Arc::new(SharedQueue {
             state: Mutex::new(WriterQueue {
@@ -1020,7 +1013,7 @@ impl FileSink for RotatingWriter {
     }
 }
 
-pub(crate) async fn deliver_export(
+pub async fn deliver_export(
     create_picker: bool,
     file_name: String,
     content: String,
@@ -1029,10 +1022,10 @@ pub(crate) async fn deliver_export(
     #[cfg(target_os = "android")]
     {
         let _ = (create_picker, filter_label);
-        if crate::host::backup_documents::create_text_supported()
+        if crate::backup_documents::create_text_supported()
             && let Some(staged) = prepare_share_file(&file_name, &content).await
         {
-            match crate::host::backup_documents::save_diagnostic_log(staged).await {
+            match crate::backup_documents::save_diagnostic_log(staged).await {
                 Ok(true) => return ExportOutcome::Saved,
                 Ok(false) => return ExportOutcome::Canceled,
                 Err(_) => {}
@@ -1057,7 +1050,7 @@ pub(crate) async fn deliver_export(
         }
     }
     #[cfg(target_os = "android")]
-    let allow_share = crate::host::backup_documents::share_supported();
+    let allow_share = crate::backup_documents::share_supported();
     #[cfg(not(target_os = "android"))]
     let allow_share = true;
     if allow_share && nsh_extra::share::available().await {
@@ -1116,7 +1109,7 @@ async fn write_export_file(destination: PathBuf, content: String) -> ExportOutco
 /// Writes `bytes` to `destination` via an atomic sibling temporary file so any
 /// pre-existing file at `destination` stays intact if writing fails; only falls
 /// back to direct creation when `destination` does not exist yet (`create_new`).
-pub(crate) fn write_file_atomic_or_direct(destination: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_file_atomic_or_direct(destination: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Ok(meta) = fs::symlink_metadata(destination)
         && is_reparse_or_symlink(&meta)
     {
@@ -1166,11 +1159,7 @@ pub(crate) fn write_file_atomic_or_direct(destination: &Path, bytes: &[u8]) -> i
     }
 }
 
-pub(crate) fn stage_share_file_in(
-    data_dir: &Path,
-    file_name: &str,
-    bytes: &[u8],
-) -> io::Result<PathBuf> {
+pub fn stage_share_file_in(data_dir: &Path, file_name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     let stem: String = file_name
         .strip_suffix(".txt")
         .unwrap_or(file_name)

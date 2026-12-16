@@ -75,7 +75,7 @@ pub fn install_test_data_dir(directory: PathBuf) -> io::Result<()> {
             "test storage directory must be absolute",
         ));
     }
-    crate::host::native::credential_key::database_key(&directory).map_err(|_| {
+    crate::native::credential_key::database_key(&directory).map_err(|_| {
         io::Error::new(
             io::ErrorKind::PermissionDenied,
             "synthetic database key was not installed",
@@ -87,7 +87,7 @@ pub fn install_test_data_dir(directory: PathBuf) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn resolve_data_dir() -> io::Result<PathBuf> {
+pub fn resolve_data_dir() -> io::Result<PathBuf> {
     if let Some(profile) = TUI_DEMO_PROFILE.get() {
         return Ok(profile.directory.clone());
     }
@@ -158,8 +158,8 @@ pub extern "system" fn Java_com_hantekllc_iptvrs_host_TvActivity_initializeDataD
         } else {
             let _ = ANDROID_FILES.set(path.clone());
         }
-        crate::host::diagnostics::install();
-        crate::host::diagnostics::seed_roots(&path);
+        crate::diagnostics::install();
+        crate::diagnostics::seed_roots(&path);
     }));
     if set.is_err() {
         log::error!("iptv data: setting the files directory panicked");
@@ -190,7 +190,7 @@ static HOST_STOP: std::sync::Mutex<Vec<std::sync::Weak<iptv_runtime::HostHandle>
     std::sync::Mutex::new(Vec::new());
 
 /// Register the root and keep it registered until the cleanup is called or dropped.
-pub(crate) fn register_host_stop(owner: iptv_runtime::HostHandle) -> impl FnOnce() {
+pub fn register_host_stop(owner: iptv_runtime::HostHandle) -> impl FnOnce() {
     let owner = std::sync::Arc::new(owner);
     let mut roots = HOST_STOP
         .lock()
@@ -217,7 +217,7 @@ pub fn host_handle() -> Option<iptv_runtime::HostHandle> {
 /// Waits for live roots' queued file writes using one shared `limit`.
 #[cfg(any(target_os = "android", test, feature = "test-support"))]
 pub fn host_stop_flush(limit: std::time::Duration) -> bool {
-    crate::host::diagnostics::flush();
+    crate::diagnostics::flush();
     let started = std::time::Instant::now();
     let owners: Vec<_> = HOST_STOP
         .lock()
@@ -235,14 +235,14 @@ pub fn host_stop_flush(limit: std::time::Duration) -> bool {
 
 /// Called before opening settings, the database, restore state, or any worker.
 /// The restrictive process mask also covers SQLite WAL/SHM and temporary files.
-pub(crate) fn initialize() -> io::Result<PathBuf> {
+pub fn initialize() -> io::Result<PathBuf> {
     if TUI_DEMO_PROFILE.get().is_some() {
         return resolve_data_dir();
     }
     exit_background_recorder_launch();
     #[cfg(windows)]
-    if crate::host::native::recording_host::activate_existing() {
-        crate::host::diagnostics::flush();
+    if crate::native::recording_host::activate_existing() {
+        crate::diagnostics::flush();
         std::process::exit(0);
     }
     let directory = resolve_data_dir()?;
@@ -254,7 +254,7 @@ pub(crate) fn initialize() -> io::Result<PathBuf> {
     }
     protect_directory(&directory)?;
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    crate::host::native::recording_host::retire_registrations(&directory, false);
+    crate::native::recording_host::retire_registrations(&directory, false);
     Ok(directory)
 }
 
@@ -268,12 +268,12 @@ pub fn exit_background_recorder_launch() {
     if std::env::args().any(|arg| arg == "--background-recordings") {
         match resolve_data_dir() {
             Ok(directory) => {
-                crate::host::native::recording_host::retire_registrations(&directory, true);
+                crate::native::recording_host::retire_registrations(&directory, true);
             }
             Err(error) => log::warn!("iptv recordings: no data directory ({:?})", error.kind()),
         }
         log::info!("iptv recordings: scheduled recording was removed; exiting a recorder launch");
-        crate::host::diagnostics::flush();
+        crate::diagnostics::flush();
         std::process::exit(0);
     }
 }
@@ -291,12 +291,12 @@ fn home_directory(home: Option<std::ffi::OsString>) -> io::Result<PathBuf> {
 }
 
 /// Protect storage before opening application services.
-pub(crate) fn protect_directory(path: &Path) -> io::Result<()> {
+pub fn protect_directory(path: &Path) -> io::Result<()> {
     iptv_runtime::storage::protect_directory(path, exclude_from_backup)
 }
 
 /// User-initiated exports are separate; OS backups must not copy credentials.
-pub(crate) fn exclude_from_backup(path: &Path) -> io::Result<()> {
+pub fn exclude_from_backup(path: &Path) -> io::Result<()> {
     #[cfg(target_os = "ios")]
     {
         use objc2_foundation::{NSNumber, NSString, NSURL, NSURLIsExcludedFromBackupKey};
@@ -318,56 +318,6 @@ pub(crate) fn exclude_from_backup(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[cfg(feature = "test-support")]
-    fn explicit_test_profile_requires_a_key_and_precedes_all_app_storage() {
-        const CHILD: &str = "IPTV_SYNTHETIC_PROFILE_CHILD";
-        if let Some(parent) = std::env::var_os(CHILD) {
-            let parent = PathBuf::from(parent);
-            let directory = parent.join("fresh-profile");
-            assert!(!crate::wiring::runtime_owner::has_runtime());
-            assert!(install_test_data_dir(directory.clone()).is_err());
-            assert!(
-                !directory.exists(),
-                "missing synthetic key must not create storage"
-            );
-            crate::install_test_key([0x81; 32]);
-            assert!(install_test_data_dir(PathBuf::from("relative-profile")).is_err());
-            assert!(
-                install_test_data_dir(parent.clone()).is_err(),
-                "existing profiles are refused"
-            );
-            install_test_data_dir(directory.clone()).unwrap();
-            assert_eq!(resolve_data_dir().unwrap(), directory);
-            assert!(
-                !crate::wiring::runtime_owner::has_runtime(),
-                "installation does not construct an owner"
-            );
-            assert!(install_test_data_dir(parent.join("late-profile")).is_err());
-            assert!(!parent.join("late-profile").exists());
-            assert_eq!(initialize().unwrap(), directory);
-            std::fs::write(
-                directory.join("generated-marker"),
-                b"synthetic isolated profile",
-            )
-            .unwrap();
-            return;
-        }
-        let parent = tempfile::tempdir().unwrap();
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "host::native::platform_data::tests::explicit_test_profile_requires_a_key_and_precedes_all_app_storage", "--nocapture"])
-            .env(CHILD, parent.path()).output().unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert_eq!(
-            std::fs::read(parent.path().join("fresh-profile/generated-marker")).unwrap(),
-            b"synthetic isolated profile"
-        );
-    }
 
     #[test]
     fn a_host_stop_waits_for_the_registered_owner_and_never_for_a_later_runtime() {
@@ -395,79 +345,6 @@ mod tests {
         // The registration does not keep the owner alive.
         drop(root);
         assert!(host_stop_flush(std::time::Duration::ZERO));
-    }
-
-    #[test]
-    #[cfg(not(target_os = "android"))]
-    fn bad_storage_displays_error_before_runtime_construction() {
-        const CHILD: &str = "IPTV_TEST_STORAGE_FAILURE";
-        const RAN: &str = "IPTV_TEST_STORAGE_FAILURE_RAN";
-        if std::env::var_os(CHILD).is_some() {
-            use nsh_core::element::Root;
-            let mut app = crate::test_support::headless::Headless::start(
-                nsh_engine::EngineConfig::new(Root::of::<crate::App>()),
-            )
-            .unwrap();
-            let locale = std::env::var("IPTV_RS_TEST_LOCALE").unwrap();
-            let language = iptv_presentation::i18n::resolve("system", Some(&locale));
-            let message =
-                iptv_presentation::i18n::translate(language, "Private app storage is unavailable");
-            if locale == "de" {
-                assert_ne!(message, "Private app storage is unavailable");
-            }
-            app.wait_for(&format!("text:{message}")).unwrap();
-            assert!(!crate::wiring::runtime_owner::has_runtime());
-            std::fs::write(std::env::var_os(RAN).unwrap(), b"storage error shown").unwrap();
-            return;
-        }
-        let home = tempfile::tempdir().unwrap();
-        let blocked = home.path().join("generated-file");
-        std::fs::write(&blocked, b"synthetic non-directory").unwrap();
-        let base = if cfg!(windows) {
-            "LOCALAPPDATA"
-        } else {
-            "HOME"
-        };
-        for (mode, locale) in ["missing", "relative", "non-directory"]
-            .into_iter()
-            .flat_map(|mode| ["en", "de"].map(|locale| (mode, locale)))
-        {
-            let ran = home.path().join(format!("{mode}-{locale}-ran"));
-            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-            child
-                .args([
-                    "--exact",
-                    "host::native::platform_data::tests::bad_storage_displays_error_before_runtime_construction",
-                    "--nocapture",
-                    "--test-threads=1",
-                ])
-                .current_dir(home.path())
-                .env(CHILD, mode)
-                .env("IPTV_RS_TEST_LOCALE", locale)
-                .env(RAN, &ran)
-                .env("HOME", home.path())
-                .env("LOCALAPPDATA", home.path());
-            match mode {
-                "missing" => {
-                    child.env_remove(base);
-                }
-                "relative" => {
-                    child.env(base, "generated-relative-home");
-                }
-                "non-directory" => {
-                    child.env(base, &blocked);
-                }
-                _ => unreachable!(),
-            }
-            let result = child.output().unwrap();
-            assert!(
-                result.status.success(),
-                "{mode}/{locale}: {}{}",
-                String::from_utf8_lossy(&result.stdout),
-                String::from_utf8_lossy(&result.stderr)
-            );
-            assert_eq!(std::fs::read(ran).unwrap(), b"storage error shown");
-        }
     }
 
     #[test]
@@ -510,7 +387,7 @@ mod tests {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "host::native::platform_data::tests::new_storage_is_private_under_permissive_umask",
+                "native::platform_data::tests::new_storage_is_private_under_permissive_umask",
                 "--nocapture",
             ])
             .env(CHILD, "1")

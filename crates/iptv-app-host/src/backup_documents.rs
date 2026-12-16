@@ -1,6 +1,6 @@
 //! Native backup document transport, with caller-owned picker state and labels.
 //! On Android its `tv.backup` bridge also picks playlist files (#551,
-//! [`crate::host::playlist_files`]).
+//! [`crate::playlist_files`]).
 use std::{fs, path::PathBuf};
 
 use iptv_runtime::backup::{Busy, error::Result};
@@ -207,30 +207,26 @@ mod android {
 }
 
 #[cfg(target_os = "android")]
-pub(crate) use android::{
+pub use android::{
     close, create_text_supported, layer, open_supported, pick_playlist, probe, save_diagnostic_log,
     share_supported,
 };
 
 #[cfg(not(target_os = "android"))]
-pub(crate) fn probe() {}
+pub fn probe() {}
 
 #[cfg(not(target_os = "android"))]
-pub(crate) async fn close(_: PathBuf) {}
+pub async fn close(_: PathBuf) {}
 
 #[cfg(not(target_os = "android"))]
-pub(crate) fn layer(_: impl Fn(bool, bool) + 'static) -> impl nsh_core::prelude::IntoElement {
+pub fn layer(_: impl Fn(bool, bool) + 'static) -> impl nsh_core::prelude::IntoElement {
     use nsh_core::prelude::*;
     view().absolute().w(px(0.)).h(px(0.))
 }
 
 /// Default filename for a newly exported backup archive: local
 /// `Patina-YYYYMMDD-HHMMSS.ptn`, falling back to `Patina.ptn` if the clock is unset.
-#[cfg_attr(
-    all(not(test), target_os = "android"),
-    expect(dead_code, reason = "Android names the export in DocumentPickers")
-)]
-pub(crate) fn export_file_name(epoch_secs: Option<u64>, offset_minutes: i32) -> String {
+pub fn export_file_name(epoch_secs: Option<u64>, offset_minutes: i32) -> String {
     match epoch_secs.filter(|&s| s > 0) {
         Some(secs) => {
             let local_secs = (secs as i64).saturating_add(i64::from(offset_minutes) * 60);
@@ -242,10 +238,6 @@ pub(crate) fn export_file_name(epoch_secs: Option<u64>, offset_minutes: i32) -> 
 }
 
 /// Howard Hinnant's civil-from-days algorithm (proleptic Gregorian).
-#[cfg_attr(
-    all(not(test), target_os = "android"),
-    expect(dead_code, reason = "Android names the export in DocumentPickers")
-)]
 fn civil_ymdhms(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400) as u32;
@@ -267,15 +259,15 @@ fn civil_ymdhms(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
 }
 
 #[cfg(not(target_os = "android"))]
-pub(crate) async fn save_export(
+pub async fn save_export(
     busy: &Busy,
     _root: PathBuf,
     settings: String,
     label: &'static str,
 ) -> Result<bool> {
     use nsh_core::file_dialog::{FileFilter, SaveDialog};
-    let now = crate::host::since_epoch().map(|d| d.as_secs());
-    let offset = now.map_or(0, |secs| crate::host::offset_minutes(secs as i64));
+    let now = crate::since_epoch().map(|d| d.as_secs());
+    let offset = now.map_or(0, |secs| crate::offset_minutes(secs as i64));
     let file_name = export_file_name(now, offset);
     let destination = nsh_core::element::pick_save_path(
         SaveDialog::new()
@@ -294,7 +286,7 @@ pub(crate) async fn save_export(
 }
 
 #[cfg(target_os = "android")]
-pub(crate) async fn save_export(
+pub async fn save_export(
     busy: &Busy,
     root: PathBuf,
     settings: String,
@@ -303,9 +295,9 @@ pub(crate) async fn save_export(
     android::save(busy, root, settings).await
 }
 
-pub(crate) struct ImportFile {
-    pub(crate) path: PathBuf,
-    pub(crate) name: Option<String>,
+pub struct ImportFile {
+    pub path: PathBuf,
+    pub name: Option<String>,
     temporary: bool,
 }
 
@@ -355,7 +347,7 @@ impl Drop for ImportFile {
     }
 }
 #[cfg(not(target_os = "android"))]
-pub(crate) async fn select_import(
+pub async fn select_import(
     _root: PathBuf,
     label: &'static str,
     extensions: &[&str],
@@ -378,7 +370,7 @@ pub(crate) async fn select_import(
     }
 }
 #[cfg(target_os = "android")]
-pub(crate) async fn select_import(
+pub async fn select_import(
     root: PathBuf,
     _label: &'static str,
     _extensions: &[&str],
@@ -388,7 +380,7 @@ pub(crate) async fn select_import(
 
 /// Android copies the document under a private name, and its provider
 /// may omit the display name or time out while looking it up.
-pub(crate) async fn unnamed_tivimate(_runtime: &iptv_runtime::Runtime, _file: &ImportFile) -> bool {
+pub async fn unnamed_tivimate(_runtime: &iptv_runtime::Runtime, _file: &ImportFile) -> bool {
     #[cfg(target_os = "android")]
     return _runtime.is_tivimate_backup(_file.path.clone()).await;
     #[cfg(not(target_os = "android"))]
@@ -397,7 +389,7 @@ pub(crate) async fn unnamed_tivimate(_runtime: &iptv_runtime::Runtime, _file: &I
 
 /// Keep the picker handle alive while the worker reads its temporary copy.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) async fn import_tivimate(
+pub async fn import_tivimate(
     busy: &Busy,
     file: ImportFile,
     confirm: impl AsyncFnOnce(usize, usize) -> bool,
@@ -416,7 +408,7 @@ pub(crate) async fn import_tivimate(
 }
 
 #[cfg(target_family = "wasm")]
-pub(crate) async fn import_tivimate(
+pub async fn import_tivimate(
     _: &Busy,
     _: ImportFile,
     _: impl AsyncFnOnce(usize, usize) -> bool,

@@ -3,12 +3,12 @@ use iptv_runtime::Runtime;
 use std::net::IpAddr;
 use zeroize::Zeroizing;
 
-pub(crate) const PROFILE_SHARING: bool = cfg!(any(target_os = "android", target_os = "linux"));
-pub(crate) const DEFAULT_DNS: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(1, 1, 1, 1));
+pub const PROFILE_SHARING: bool = cfg!(any(target_os = "android", target_os = "linux"));
+pub const DEFAULT_DNS: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(1, 1, 1, 1));
 
 /// Non-secret metadata for rendering `Settings → VPN` and server selection.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub(crate) struct VpnSummary {
+pub struct VpnSummary {
     pub has_profile: bool,
     pub unreadable: bool,
     pub keyring_unavailable: bool,
@@ -21,18 +21,14 @@ pub(crate) struct VpnSummary {
     pub selected_server: Option<usize>,
 }
 
-pub(crate) struct CachedNode {
+pub struct CachedNode {
     pub label: String,
     pub protocol: &'static str,
-    #[cfg_attr(
-        not(any(target_os = "android", target_os = "linux")),
-        expect(dead_code)
-    )]
     pub body: Zeroizing<String>,
 }
 
 /// A validated VPN import waiting for server selection and save confirmation.
-pub(crate) enum PendingImport {
+pub enum PendingImport {
     Direct {
         raw: Zeroizing<Vec<u8>>,
         protocol: &'static str,
@@ -46,7 +42,7 @@ pub(crate) enum PendingImport {
 }
 
 impl PendingImport {
-    pub(crate) fn servers(&self) -> Vec<(String, &'static str)> {
+    pub fn servers(&self) -> Vec<(String, &'static str)> {
         match self {
             Self::Direct { protocol, .. } => vec![((*protocol).to_owned(), *protocol)],
             Self::Feed { nodes, .. } => nodes
@@ -56,7 +52,7 @@ impl PendingImport {
         }
     }
 
-    pub(crate) fn skipped(&self) -> usize {
+    pub fn skipped(&self) -> usize {
         match self {
             Self::Direct { .. } => 0,
             Self::Feed { skipped, .. } => *skipped,
@@ -64,13 +60,13 @@ impl PendingImport {
     }
 }
 
-pub(crate) enum ImportResult {
+pub enum ImportResult {
     Ready(PendingImport),
     Canceled,
     Failed(String),
 }
 
-pub(crate) enum VpnCommand {
+pub enum VpnCommand {
     InspectSummary,
     SetEnabled(bool),
     ImportText(String),
@@ -92,16 +88,16 @@ pub(crate) enum VpnCommand {
     StartPhoneHandoff,
 }
 
-pub(crate) enum VpnReply {
+pub enum VpnReply {
     Summary(VpnSummary),
     State(VpnState),
     Import(ImportResult),
     Ok(bool),
-    Handoff(Option<crate::host::vpn_handoff::HandoffSession>),
+    Handoff(Option<crate::vpn_handoff::HandoffSession>),
     Done,
 }
 
-pub(crate) enum Operation {
+pub enum Operation {
     Inspect,
     Import(Zeroizing<Vec<u8>>),
     ImportReplace(Zeroizing<Vec<u8>>),
@@ -121,12 +117,8 @@ pub(crate) enum Operation {
 }
 
 // Hosts without profile storage expose the same dialog contract but return None.
-#[cfg_attr(
-    not(any(target_os = "android", target_os = "linux")),
-    expect(dead_code)
-)]
 #[derive(PartialEq, Eq, Debug)]
-pub(crate) enum Status {
+pub enum Status {
     Empty,
     Saved,
     Subscribed(SecretUrl),
@@ -135,10 +127,7 @@ pub(crate) enum Status {
 
 /// Reserve the receiving device's profile slot before changing its library.
 /// Dropping the returned operation cancels the reservation without storing a key.
-pub(crate) async fn reserve_import(
-    runtime: &Runtime,
-    raw: Zeroizing<Vec<u8>>,
-) -> Option<Operation> {
+pub async fn reserve_import(runtime: &Runtime, raw: Zeroizing<Vec<u8>>) -> Option<Operation> {
     #[cfg(any(target_os = "android", target_os = "linux"))]
     {
         if !allowed(runtime, false, false) {
@@ -191,7 +180,7 @@ fn allowed(runtime: &Runtime, recovery: bool, allow_while_enabled: bool) -> bool
                 .is_some_and(|vpn| vpn.state().enabled()))
 }
 
-pub(crate) async fn inspect_summary(runtime: &Runtime) -> VpnSummary {
+pub async fn inspect_summary(runtime: &Runtime) -> VpnSummary {
     #[cfg(any(target_os = "android", target_os = "linux"))]
     {
         profile_task(runtime, super::credential_key::vpn::summary)
@@ -208,7 +197,7 @@ pub(crate) async fn inspect_summary(runtime: &Runtime) -> VpnSummary {
     }
 }
 
-pub(crate) async fn operation(runtime: &Runtime, op: Operation) -> Option<Status> {
+pub async fn operation(runtime: &Runtime, op: Operation) -> Option<Status> {
     let allow_while_enabled = matches!(
         op,
         Operation::Inspect
@@ -253,7 +242,7 @@ pub(crate) async fn operation(runtime: &Runtime, op: Operation) -> Option<Status
 }
 
 use iptv_core::vpn::VpnState;
-pub(crate) async fn set_enabled(runtime: &Runtime, enabled: bool) -> VpnState {
+pub async fn set_enabled(runtime: &Runtime, enabled: bool) -> VpnState {
     if runtime
         .check_setting_write("general.vpn")
         .is_err_and(|err| enabled || !matches!(err, iptv_runtime::model::SaveError::Storage(_)))
@@ -291,7 +280,7 @@ pub(crate) async fn set_enabled(runtime: &Runtime, enabled: bool) -> VpnState {
     }
 }
 
-pub(crate) fn changes() -> Option<tokio::sync::watch::Receiver<VpnState>> {
+pub fn changes() -> Option<tokio::sync::watch::Receiver<VpnState>> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         super::credential_key::vpn::control::changes()
@@ -302,7 +291,7 @@ pub(crate) fn changes() -> Option<tokio::sync::watch::Receiver<VpnState>> {
     }
 }
 
-pub(crate) fn shareable(raw: &[u8]) -> Option<String> {
+pub fn shareable(raw: &[u8]) -> Option<String> {
     #[cfg(any(target_os = "android", target_os = "linux"))]
     {
         iptv_net::vpn_profile::Profile::shareable(raw)
@@ -314,7 +303,7 @@ pub(crate) fn shareable(raw: &[u8]) -> Option<String> {
     }
 }
 
-pub(crate) fn protocol(raw: &[u8]) -> Option<&'static str> {
+pub fn protocol(raw: &[u8]) -> Option<&'static str> {
     #[cfg(any(target_os = "android", target_os = "linux"))]
     {
         Some(iptv_net::vpn_profile::Profile::parse(raw).ok()?.protocol())
@@ -327,7 +316,7 @@ pub(crate) fn protocol(raw: &[u8]) -> Option<&'static str> {
 }
 
 #[derive(PartialEq, Eq)]
-pub(crate) struct SecretUrl(pub Zeroizing<String>);
+pub struct SecretUrl(pub Zeroizing<String>);
 
 impl std::fmt::Debug for SecretUrl {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -336,7 +325,7 @@ impl std::fmt::Debug for SecretUrl {
 }
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
-pub(crate) async fn download(runtime: &Runtime, url: &SecretUrl) -> Option<Zeroizing<Vec<u8>>> {
+pub async fn download(runtime: &Runtime, url: &SecretUrl) -> Option<Zeroizing<Vec<u8>>> {
     use iptv_import::Fetch;
     use iptv_net::{subscription::MAX_FEED, vpn_profile::subscription_url};
     use iptv_providers::HttpRequest;
@@ -367,16 +356,16 @@ pub(crate) async fn download(runtime: &Runtime, url: &SecretUrl) -> Option<Zeroi
 }
 
 #[cfg(not(any(target_os = "android", target_os = "linux")))]
-pub(crate) async fn download(_: &Runtime, _: &SecretUrl) -> Option<Zeroizing<Vec<u8>>> {
+pub async fn download(_: &Runtime, _: &SecretUrl) -> Option<Zeroizing<Vec<u8>>> {
     None
 }
 
-pub(crate) struct Servers {
+pub struct Servers {
     pub nodes: Vec<Server>,
     pub skipped: usize,
 }
 
-pub(crate) struct Server {
+pub struct Server {
     pub label: String,
     pub protocol: &'static str,
     #[cfg(any(target_os = "android", target_os = "linux"))]
@@ -412,10 +401,7 @@ impl Server {
     }
 }
 
-pub(crate) async fn servers_with_stats(
-    runtime: &Runtime,
-    raw: Zeroizing<Vec<u8>>,
-) -> Option<Servers> {
+pub async fn servers_with_stats(runtime: &Runtime, raw: Zeroizing<Vec<u8>>) -> Option<Servers> {
     #[cfg(any(target_os = "android", target_os = "linux"))]
     {
         let feed = runtime
@@ -450,13 +436,13 @@ pub(crate) async fn servers_with_stats(
     }
 }
 
-pub(crate) async fn servers(runtime: &Runtime, raw: Zeroizing<Vec<u8>>) -> Option<Servers> {
+pub async fn servers(runtime: &Runtime, raw: Zeroizing<Vec<u8>>) -> Option<Servers> {
     servers_with_stats(runtime, raw)
         .await
         .filter(|s| !s.nodes.is_empty())
 }
 
-pub(crate) async fn pick() -> Option<Zeroizing<Vec<u8>>> {
+pub async fn pick() -> Option<Zeroizing<Vec<u8>>> {
     #[cfg(any(target_os = "android", target_os = "linux"))]
     {
         use iptv_net::subscription::MAX_FEED;

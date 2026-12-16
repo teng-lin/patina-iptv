@@ -1,6 +1,6 @@
 //! One device-local VPN profile. The platform root never enters the
 //! settings or export paths. Only ciphertext reaches the temporary file.
-pub(crate) mod control;
+pub mod control;
 mod engine;
 
 use iptv_net::{
@@ -24,7 +24,7 @@ const SALT: usize = 32;
 const LIMIT: usize = MAX_FEED * 2 + MAX_BYTES + 8192 + 2 + SALT + aead::NONCE_LEN + 16;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Unavailable;
+pub struct Unavailable;
 type Result<T> = std::result::Result<T, Unavailable>;
 
 fn root_secret() -> Result<Zeroizing<Vec<u8>>> {
@@ -272,7 +272,7 @@ fn sync(dir: &Path) -> Result<()> {
         .map_err(|_| Unavailable)
 }
 
-use crate::host::vpn::{CachedNode, Operation, Status, VpnSummary};
+use crate::vpn::{CachedNode, Operation, Status, VpnSummary};
 fn profile_lock(dir: &Path) -> Result<File> {
     let lock = OpenOptions::new()
         .read(true)
@@ -291,12 +291,12 @@ fn inspect(dir: &Path, root: &[u8]) -> Result<Status> {
     let data = read_record(dir, root)?;
     let rec = parse_record(&data)?;
     Ok(match rec.url {
-        Some(url) => Status::Subscribed(crate::host::vpn::SecretUrl(url)),
+        Some(url) => Status::Subscribed(crate::vpn::SecretUrl(url)),
         None => Status::Saved,
     })
 }
 
-pub(crate) fn summary(dir: &Path) -> Result<VpnSummary> {
+pub fn summary(dir: &Path) -> Result<VpnSummary> {
     let root = match root_secret() {
         Ok(root) => root,
         Err(_) => {
@@ -396,7 +396,7 @@ fn select_server(dir: &Path, root: &[u8], index: usize) -> Result<()> {
     let dns = rec
         .dns
         .or_else(|| Profile::parse(&rec.raw).ok().map(|p| p.dns()))
-        .unwrap_or(crate::host::vpn::DEFAULT_DNS);
+        .unwrap_or(crate::vpn::DEFAULT_DNS);
     let node = Node::from_cached(label.clone(), body.clone()).ok_or(Unavailable)?;
     rec.raw = node.profile(dns).ok_or(Unavailable)?;
     rec.selected = index;
@@ -438,7 +438,7 @@ fn subscribe(dir: &Path, root: &[u8], url: &str, raw: &[u8], replace: bool) -> R
 
 const LOCK: &str = ".vpn-lock";
 
-pub(crate) struct Reservation {
+pub struct Reservation {
     lock: File,
     raw: Zeroizing<Vec<u8>>,
 }
@@ -455,7 +455,7 @@ fn with_slot<T>(dir: &Path, action: impl FnOnce(File) -> Result<T>) -> Result<T>
     })
 }
 
-pub(crate) fn reserve(dir: &Path, raw: Zeroizing<Vec<u8>>) -> Result<Reservation> {
+pub fn reserve(dir: &Path, raw: Zeroizing<Vec<u8>>) -> Result<Reservation> {
     Profile::parse(&raw).map_err(|_| Unavailable)?;
     // Fetch keys outside the restore guard and never keep one across a merge.
     root_secret()?;
@@ -496,7 +496,7 @@ fn with_live_slot<T>(dir: &Path, action: impl FnOnce(File) -> Result<T>) -> Resu
     })
 }
 
-pub(crate) fn run(dir: &Path, op: Operation) -> Result<Status> {
+pub fn run(dir: &Path, op: Operation) -> Result<Status> {
     let path = dir.join(FILE);
     match op {
         Operation::Inspect => with_directory_replacement(dir, || {

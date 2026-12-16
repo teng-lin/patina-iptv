@@ -8,7 +8,7 @@ use iptv_runtime::Runtime;
 use super::until_update_cancelled;
 use super::{Metadata, UpdatePrompts};
 
-pub(crate) enum PackageAction {
+pub enum PackageAction {
     #[cfg(target_os = "macos")]
     MacOS(String),
     /// The verified APK, and the release page for a device that cannot install it.
@@ -33,7 +33,7 @@ pub(crate) enum PackageAction {
 }
 
 impl PackageAction {
-    pub(crate) async fn run(self, _owner: &Rc<Runtime>, prompts: &impl UpdatePrompts) {
+    pub async fn run(self, _owner: &Rc<Runtime>, prompts: &impl UpdatePrompts) {
         match self {
             #[cfg(target_os = "macos")]
             Self::MacOS(version) => super::macos::update(_owner, prompts, version).await,
@@ -179,7 +179,7 @@ impl PackageAction {
 
 /// Whether this build can authorize an installation: it carries a manifest
 /// key and, on Android, is the direct-download (not Play) package.
-pub(crate) fn verified_updates(android_build: Option<(u64, u64)>) -> bool {
+pub fn verified_updates(android_build: Option<(u64, u64)>) -> bool {
     if cfg!(target_os = "android") && android_build.is_none() {
         return false;
     }
@@ -222,7 +222,7 @@ pub(super) fn installed(metadata: Metadata) -> iptv_runtime::app_updates::Instal
 
 /// Discovery stays usable without installation credentials. Only authenticated
 /// metadata (or Sparkle's signed appcast) can authorize an in-app installation.
-pub(crate) async fn action_for(
+pub async fn action_for(
     owner: &Rc<Runtime>,
     metadata: Metadata,
     channel: super::Channel,
@@ -287,7 +287,7 @@ pub(crate) async fn action_for(
     manual()
 }
 
-pub(crate) fn automatic_install_supported(metadata: Metadata) -> bool {
+pub fn automatic_install_supported(metadata: Metadata) -> bool {
     #[cfg(target_os = "macos")]
     if super::macos::supported() {
         return true;
@@ -317,7 +317,7 @@ pub(crate) fn automatic_install_supported(metadata: Metadata) -> bool {
 
 /// Whether a deb, rpm or pacman install with a manifest key is shown the
 /// verified package and its install command.
-pub(crate) fn verified_instructions_supported() -> bool {
+pub fn verified_instructions_supported() -> bool {
     #[cfg(target_os = "linux")]
     {
         verified_updates(None)
@@ -342,7 +342,7 @@ fn linux_format() -> Option<String> {
 }
 
 /// Whether the active native installer still offers genuine cancellation.
-pub(crate) fn can_cancel_install(_owner: &Runtime) -> bool {
+pub fn can_cancel_install(_owner: &Runtime) -> bool {
     #[cfg(target_os = "macos")]
     return super::macos::cancelable();
     #[cfg(target_os = "linux")]
@@ -356,7 +356,7 @@ pub(crate) fn can_cancel_install(_owner: &Runtime) -> bool {
 }
 
 /// Accept cancellation before callers change UI state or persist a skip.
-pub(crate) fn try_cancel_current(_owner: &Runtime) -> bool {
+pub fn try_cancel_current(_owner: &Runtime) -> bool {
     #[cfg(target_os = "macos")]
     return super::macos::try_cancel_current();
     #[cfg(target_os = "linux")]

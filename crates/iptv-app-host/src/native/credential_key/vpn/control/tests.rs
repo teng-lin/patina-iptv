@@ -35,7 +35,7 @@ async fn blocked_media(server: &TcpListener, url: &str, stale: &PlaybackRelay, p
     let listener = tokio::net::TcpListener::from_std(server.try_clone().unwrap()).unwrap();
     // Permit private addresses so public-only validation cannot make
     // this pass when the provider connection bypasses the route.
-    let policy = crate::host::transport::policy(false);
+    let policy = crate::transport::policy(false);
     let media = PlaybackRelay::start_media3(url, &[], policy.clone()).unwrap();
     let probes = async {
         let client = NetClient::new(NetConfig::default()).unwrap();
@@ -99,7 +99,7 @@ fn route_loss_and_locked_restart() {
     let get = |net: &NetClient| runtime.block_on(net.fetch(HttpRequest::get(&url)));
     let old = client();
     let stale =
-        PlaybackRelay::start_with_policy(&url, &[], crate::host::transport::policy(false)).unwrap();
+        PlaybackRelay::start_with_policy(&url, &[], crate::transport::policy(false)).unwrap();
     server.set_nonblocking(true).unwrap();
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::from_std(server.try_clone().unwrap()).unwrap();
@@ -151,7 +151,7 @@ fn route_loss_and_locked_restart() {
     assert!(requested(dir.path()));
     assert!(get(&old).is_err());
     assert!(get(&client()).is_err());
-    assert!(super::super::run(dir.path(), crate::host::vpn::Operation::Delete).is_err());
+    assert!(super::super::run(dir.path(), crate::vpn::Operation::Delete).is_err());
     let mut status = control.status.clone();
     runtime.block_on(async {
         tokio::time::timeout(
@@ -234,7 +234,7 @@ fn route_loss_and_locked_restart() {
 // The process-local test key must stay in the isolated child above.
 fn verify_transfer_reservation() {
     use super::super::{LOCK, profile_lock, reserve, run};
-    use crate::host::vpn::{Operation, Status};
+    use crate::vpn::{Operation, Status};
     use zeroize::Zeroizing;
 
     let home = tempfile::tempdir().unwrap();
@@ -245,7 +245,7 @@ fn verify_transfer_reservation() {
     )
     };
     assert!(reserve(dir, raw()).is_err());
-    crate::host::credential_key::install_test_key([7; 32]);
+    crate::credential_key::install_test_key([7; 32]);
     let busy = profile_lock(dir).unwrap();
     assert!(reserve(dir, raw()).is_err());
     drop(busy);
@@ -278,7 +278,7 @@ fn verify_transfer_reservation() {
 // its dependencies out of Patina and runs the packaged library interface.
 #[cfg(target_os = "linux")]
 async fn reconnect(control: Control, dir: &Path, peer: std::ffi::OsString) {
-    use crate::host::vpn::{Operation, Status};
+    use crate::vpn::{Operation, Status};
     use std::process::{Command, Stdio};
     use zeroize::Zeroizing;
 
@@ -299,7 +299,7 @@ async fn reconnect(control: Control, dir: &Path, peer: std::ffi::OsString) {
     })
     .await
     .unwrap();
-    crate::host::credential_key::install_test_key([7; 32]);
+    crate::credential_key::install_test_key([7; 32]);
     let run = |operation| super::super::run(dir, operation).unwrap();
     assert_eq!(run(Operation::Delete), Status::Empty);
     assert_eq!(run(Operation::Import(profile)), Status::Saved);
@@ -316,7 +316,7 @@ async fn reconnect(control: Control, dir: &Path, peer: std::ffi::OsString) {
     };
     assert_eq!(fetch().await.unwrap().body, vec![0x5a; 4096]);
     let source = "http://stream.test:8080/stream.m3u8";
-    let policy = crate::host::transport::policy(false);
+    let policy = crate::transport::policy(false);
     let relay = PlaybackRelay::start_media3(source, &[], policy.clone()).unwrap();
     assert_eq!(player_status(&relay).await, 200);
     let nested = PlaybackRelay::start_media3(relay.url(), &[], policy.clone()).unwrap();
@@ -409,7 +409,7 @@ async fn wait(rx: &mut watch::Receiver<VpnState>, state: VpnState) {
 #[cfg(target_os = "linux")]
 fn restart_protected(dir: &Path) {
     assert!(requested(dir));
-    crate::host::credential_key::install_test_key([7; 32]);
+    crate::credential_key::install_test_key([7; 32]);
     let control = Control::start(dir.to_owned());
     assert!(control.state().enabled());
     let mut status = control.status.clone();
@@ -431,7 +431,7 @@ fn restart_protected(dir: &Path) {
             }
             wait(&mut status, VpnState::Connected).await;
             assert_eq!(fetch().await.unwrap().body, vec![0x5a; 4096]);
-            let policy = crate::host::transport::policy(false);
+            let policy = crate::transport::policy(false);
             let media =
                 PlaybackRelay::start_media3("http://stream.test:8080/stream.m3u8", &[], policy)
                     .unwrap();

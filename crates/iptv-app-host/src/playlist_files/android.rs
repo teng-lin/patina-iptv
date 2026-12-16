@@ -1,7 +1,7 @@
 //! Android: playlist files through the Storage Access Framework (#551).
 //!
 //! The pick goes through `tv.backup`'s `playlist` operation
-//! ([`crate::host::backup_documents`]), which opens the real (non-stub)
+//! ([`crate::backup_documents`]), which opens the real (non-stub)
 //! document picker and keeps a persisted read grant for the chosen document;
 //! its `content://` URI is the origin. [`Saf`] reopens an origin through
 //! `PlaylistDocuments` (Kotlin) on the calling worker and copies the
@@ -38,11 +38,11 @@ pub extern "system" fn Java_com_hantekllc_iptvrs_host_PlaylistDocuments_initiali
 const UNAVAILABLE: i32 = -1;
 
 pub(super) fn available() -> bool {
-    crate::host::backup_documents::open_supported()
+    crate::backup_documents::open_supported()
 }
 
 pub(super) async fn pick() -> Option<PickedOrigin> {
-    match crate::host::backup_documents::pick_playlist().await {
+    match crate::backup_documents::pick_playlist().await {
         Ok(picked) => picked.map(|(origin, name)| PickedOrigin { origin, name }),
         Err(_) => {
             log::warn!("iptv playlist file: the document picker failed");

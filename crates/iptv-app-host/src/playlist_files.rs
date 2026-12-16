@@ -18,7 +18,7 @@ mod desktop;
 /// A picked playlist file: what to read it from again, and its display
 /// name (never a path).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PickedOrigin {
+pub struct PickedOrigin {
     /// Desktop: an absolute path. Android: a `content://` document URI the
     /// app holds a persisted read grant for. Kept as a secret: it can name
     /// the user's folders.
@@ -30,7 +30,7 @@ pub(crate) struct PickedOrigin {
 /// Whether this device can pick a playlist file and read it again later.
 /// False on a TV without a real document picker, in browsers and on hosts
 /// not wired yet.
-pub(crate) fn available() -> bool {
+pub fn available() -> bool {
     #[cfg(target_os = "android")]
     return android::available();
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -45,7 +45,7 @@ pub(crate) fn available() -> bool {
 }
 
 /// The platform's linking picker cannot show here after all.
-pub(crate) struct NoDialog;
+pub struct NoDialog;
 
 /// Shows the platform's picker for one playlist file. `Ok(None)`:
 /// cancelled.
@@ -64,7 +64,7 @@ async fn pick() -> Result<Option<PickedOrigin>, NoDialog> {
 }
 
 /// A playlist file the user chose, kept in the app's private storage.
-pub(crate) struct Chosen {
+pub struct Chosen {
     /// Its private copy: the playlist's location.
     pub path: String,
     /// Where it is read again on refresh; `None` for a one-time copy, on a
@@ -75,7 +75,7 @@ pub(crate) struct Chosen {
 /// Lets the user choose a playlist file and keeps it: linked to where it
 /// was picked when this device can read it again, else a one-time copy.
 /// `None`: cancelled, or it could not be kept (logged).
-pub(crate) async fn choose(runtime: &iptv_runtime::Runtime) -> Option<Chosen> {
+pub async fn choose(runtime: &iptv_runtime::Runtime) -> Option<Chosen> {
     if available()
         && let Ok(picked) = pick().await
     {
@@ -112,7 +112,7 @@ pub(crate) async fn choose(runtime: &iptv_runtime::Runtime) -> Option<Chosen> {
 /// The runtime's access to picked files on this host, for
 /// [`iptv_runtime::Ports::documents`].
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn documents() -> Option<Arc<dyn iptv_runtime::file_host::documents::Documents>> {
+pub fn documents() -> Option<Arc<dyn iptv_runtime::file_host::documents::Documents>> {
     #[cfg(target_os = "android")]
     return android::documents();
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]

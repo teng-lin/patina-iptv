@@ -26,11 +26,11 @@ fn views() -> &'static Mutex<HashMap<u64, Weak<Bridge>>> {
     VIEWS.get_or_init(Mutex::default)
 }
 
-pub(crate) struct Sender {
+pub struct Sender {
     bridge: Arc<Bridge>,
 }
 impl Sender {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         let bridge = Arc::new(Bridge {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             attached: AtomicBool::new(false),

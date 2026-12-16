@@ -41,7 +41,7 @@ pub extern "system" fn Java_com_hantekllc_iptvrs_host_CastHost_initialize(
     }
 }
 
-pub(in crate::host::native) fn registered() -> bool {
+pub(in crate::native) fn registered() -> bool {
     HOST.get().is_some()
 }
 

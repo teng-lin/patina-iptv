@@ -7,7 +7,7 @@ use std::time::Duration;
 use super::buffer::{DiagnosticHeader, DiagnosticLog, MAX_BYTES, MAX_RECORDS};
 use super::redact::{crate_relative_location, normalize_roots, redact_text, strip_backtrace_paths};
 use super::{DiagnosticLogger, FileSink};
-use crate::host::native::diagnostics::{
+use crate::native::diagnostics::{
     ROTATE_BYTES, RotatingLog, RotatingWriter, os_log_parts, read_last_panic_in,
     stage_share_file_in, summarize_previous_panic, write_file_atomic_or_direct,
     write_last_panic_atomic,
@@ -657,7 +657,7 @@ fn panic_hook_persists_redacted_last_panic_and_next_launch_reports_it_once() {
 
     let temp = tempfile::tempdir().unwrap();
     let exe = std::env::current_exe().unwrap();
-    let test_name = "host::diagnostics::tests::panic_hook_persists_redacted_last_panic_and_next_launch_reports_it_once";
+    let test_name = "diagnostics::tests::panic_hook_persists_redacted_last_panic_and_next_launch_reports_it_once";
 
     // Unowned instance panic must leave no `last-panic.txt` in `HOME` or `temp`.
     let unowned = std::process::Command::new(&exe)
@@ -686,7 +686,7 @@ fn panic_hook_persists_redacted_last_panic_and_next_launch_reports_it_once() {
     assert!(persisted.contains("app=v"), "{persisted}");
     assert!(persisted.contains("thread="), "{persisted}");
     assert!(
-        persisted.contains("location=crates/iptv-app/src/host/diagnostics/tests.rs:"),
+        persisted.contains("location=crates/iptv-app-host/src/diagnostics/tests.rs:"),
         "{persisted}"
     );
     assert!(persisted.contains("[backtrace]"), "{persisted}");

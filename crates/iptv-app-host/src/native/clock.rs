@@ -2,7 +2,7 @@
 
 /// The local UTC offset at `unix`, in minutes.
 #[cfg(unix)]
-pub(crate) fn offset_minutes(unix: i64) -> i32 {
+pub fn offset_minutes(unix: i64) -> i32 {
     let t = unix as libc::time_t;
     // SAFETY: an all-zero `tm` is valid; localtime_r only writes into it.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -12,7 +12,7 @@ pub(crate) fn offset_minutes(unix: i64) -> i32 {
 }
 
 #[cfg(windows)]
-pub(crate) fn offset_minutes(unix: i64) -> i32 {
+pub fn offset_minutes(unix: i64) -> i32 {
     // Windows system time does not follow POSIX TZ. Isolated scenarios supply
     // an explicit fixed offset; release builds never read this test override.
     #[cfg(feature = "test-support")]
@@ -31,12 +31,12 @@ pub(crate) fn offset_minutes(unix: i64) -> i32 {
 }
 
 #[cfg(not(any(unix, windows)))]
-pub(crate) fn offset_minutes(_unix: i64) -> i32 {
+pub fn offset_minutes(_unix: i64) -> i32 {
     0
 }
 
 #[cfg(unix)]
-pub(crate) fn reload_time_zone() {
+pub fn reload_time_zone() {
     unsafe extern "C" {
         fn tzset();
     }
@@ -46,4 +46,4 @@ pub(crate) fn reload_time_zone() {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn reload_time_zone() {}
+pub fn reload_time_zone() {}

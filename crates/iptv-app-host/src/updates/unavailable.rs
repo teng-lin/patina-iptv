@@ -5,13 +5,13 @@ use iptv_runtime::{Runtime, app_updates::github::ReleaseCheck};
 
 use super::{Metadata, UpdatePrompts};
 
-pub(crate) struct PackageAction;
+pub struct PackageAction;
 
 impl PackageAction {
-    pub(crate) async fn run(self, _: &Rc<Runtime>, _: &impl UpdatePrompts) {}
+    pub async fn run(self, _: &Rc<Runtime>, _: &impl UpdatePrompts) {}
 }
 
-pub(crate) async fn action_for(
+pub async fn action_for(
     _: &Rc<Runtime>,
     _: Metadata,
     _: super::Channel,
@@ -20,18 +20,18 @@ pub(crate) async fn action_for(
     Ok(None)
 }
 
-pub(crate) fn automatic_install_supported(_: Metadata) -> bool {
+pub fn automatic_install_supported(_: Metadata) -> bool {
     false
 }
 
-pub(crate) fn verified_instructions_supported() -> bool {
+pub fn verified_instructions_supported() -> bool {
     false
 }
 
-pub(crate) fn can_cancel_install(_: &Runtime) -> bool {
+pub fn can_cancel_install(_: &Runtime) -> bool {
     true
 }
 
-pub(crate) fn try_cancel_current(_: &Runtime) -> bool {
+pub fn try_cancel_current(_: &Runtime) -> bool {
     true
 }

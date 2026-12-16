@@ -15,7 +15,7 @@ pub(super) const FILE_KEY_ERROR: &str =
 pub(super) const FILE_KEY_EXISTING: &str =
     key("Patina found an existing library. Restore access to its keyring, then try again.");
 
-pub(crate) fn recovery(reason: &'static str) -> Option<(&'static str, bool)> {
+pub fn recovery(reason: &'static str) -> Option<(&'static str, bool)> {
     match reason {
         NO_KEYRING => Some((NO_KEYRING, false)),
         LOCKED => Some((LOCKED, false)),
@@ -32,7 +32,7 @@ pub(crate) fn recovery(reason: &'static str) -> Option<(&'static str, bool)> {
 }
 
 /// Create a file key only after the user chooses it in startup recovery.
-pub(crate) async fn enable(directory: std::path::PathBuf) -> Result<(), Error> {
+pub async fn enable(directory: std::path::PathBuf) -> Result<(), Error> {
     #[cfg(all(target_os = "linux", not(feature = "test-support")))]
     {
         let (send, receive) = futures_channel::oneshot::channel();

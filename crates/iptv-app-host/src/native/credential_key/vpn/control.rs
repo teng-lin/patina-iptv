@@ -21,8 +21,8 @@ static CONTROL: OnceLock<Control> = OnceLock::new();
 
 // Publish intent on the UI thread before cancelling Cast and device sync.
 // Keep admission closed until the worker has acknowledged the switch.
-pub(crate) struct Activation(&'static Control);
-pub(crate) fn activating() -> Option<Activation> {
+pub struct Activation(&'static Control);
+pub fn activating() -> Option<Activation> {
     let control = CONTROL.get()?;
     control
         .activating
@@ -60,7 +60,7 @@ impl Network for Native {
     }
 }
 
-pub(crate) fn attach(dir: &Path, ports: &mut iptv_runtime::Ports) {
+pub fn attach(dir: &Path, ports: &mut iptv_runtime::Ports) {
     // A package without the engine must honor a policy saved by an earlier
     // package. Never silently downgrade an enabled device to direct access.
     let test_vpn = cfg!(feature = "test-support") && std::env::var_os("PATINA_TEST_VPN").is_some();
@@ -362,13 +362,13 @@ async fn monitor(mut handle: engine::Engine, status: &watch::Sender<VpnState>) -
     }
 }
 
-pub(crate) fn protected() -> bool {
+pub fn protected() -> bool {
     CONTROL
         .get()
         .is_some_and(|control| control.state().enabled())
 }
 
-pub(crate) fn changes() -> Option<watch::Receiver<VpnState>> {
+pub fn changes() -> Option<watch::Receiver<VpnState>> {
     CONTROL.get().map(|control| control.status.clone())
 }
 

@@ -175,7 +175,7 @@ pub(super) async fn update(
 
 /// The verified package for a deb, rpm or pacman install, and the command
 /// that installs it. Patina never installs it itself: no PackageKit, no pkexec.
-pub(crate) struct Instructions {
+pub struct Instructions {
     url: String,
     sha256: String,
     command: String,

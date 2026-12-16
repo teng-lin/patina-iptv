@@ -17,30 +17,30 @@ mod apple_airplay;
 ))]
 mod casting;
 mod clock;
-pub(crate) mod diagnostics;
+pub mod diagnostics;
 mod external_player;
 #[cfg(target_os = "android")]
-pub(crate) mod notification_settings;
-pub(crate) use external_player::*;
-pub(crate) mod credential_key;
+pub mod notification_settings;
+pub use external_player::*;
+pub mod credential_key;
 #[cfg(all(target_os = "linux", not(feature = "test-support")))]
 pub(super) use credential_key::enable as enable_library_file_key;
 mod keep_awake;
-pub(crate) mod platform_data;
+pub mod platform_data;
 mod process;
 #[cfg(target_os = "android")]
 mod qr_reader;
-pub(crate) mod recording_host;
+pub mod recording_host;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod simulator_entitlements;
-pub(crate) mod transport;
+pub mod transport;
 
 use std::path::PathBuf;
 
 use iptv_core::capabilities::Platform;
 
 /// The platform this build runs on.
-pub(crate) const PLATFORM: Platform = if cfg!(target_os = "android") {
+pub const PLATFORM: Platform = if cfg!(target_os = "android") {
     Platform::Android
 } else if cfg!(target_os = "linux") {
     Platform::Linux
@@ -54,28 +54,28 @@ pub(crate) const PLATFORM: Platform = if cfg!(target_os = "android") {
     Platform::Unknown
 };
 
-pub(crate) use clock::{offset_minutes, reload_time_zone};
+pub use clock::{offset_minutes, reload_time_zone};
 #[cfg(feature = "test-support")]
-pub(crate) use platform_data::host_handle;
-pub(crate) use platform_data::{initialize, register_host_stop, resolve_data_dir};
+pub use platform_data::host_handle;
+pub use platform_data::{initialize, register_host_stop, resolve_data_dir};
 pub use process::configure_allocator;
-pub(crate) use process::{log_library_base, process_age, trim_unused_heap};
+pub use process::{log_library_base, process_age, trim_unused_heap};
 
 /// Whether a capture runs while the desktop could not be kept awake
 /// (`keep_awake.rs`).
-pub(crate) fn keep_awake_failed() -> bool {
+pub fn keep_awake_failed() -> bool {
     keep_awake::failed()
 }
 
 /// The execution this host supplies has blocking workers
 /// (`Runtime::has_workers`).
-pub(crate) const HAS_WORKERS: bool = true;
+pub const HAS_WORKERS: bool = true;
 
 /// Native hosts with a remote say so by platform (`host::ANDROID`).
-pub(crate) const REMOTE_ONLY: bool = false;
+pub const REMOTE_ONLY: bool = false;
 
 /// Imports and guide downloads run on the refresh pool's workers.
-pub(crate) const IMPORTS: bool = true;
+pub const IMPORTS: bool = true;
 
 #[cfg(feature = "test-support")]
 static TEST_CAST: std::sync::OnceLock<std::sync::Arc<dyn iptv_runtime::cast::Port>> =
@@ -89,7 +89,7 @@ static TEST_NATIVE_CAST: std::sync::OnceLock<std::sync::Arc<dyn iptv_runtime::ca
     std::sync::OnceLock::new();
 
 /// The runtime's ports on this host.
-pub(crate) fn ports(directory: PathBuf, _pairing_label: String) -> iptv_runtime::Ports {
+pub fn ports(directory: PathBuf, _pairing_label: String) -> iptv_runtime::Ports {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let sender = casting::Sender::new(&directory, _pairing_label);
     #[cfg(target_os = "android")]
@@ -107,11 +107,11 @@ pub(crate) fn ports(directory: PathBuf, _pairing_label: String) -> iptv_runtime:
         credential_key::vpn::control::attach(&directory, &mut ports);
     }
     ports.sports_default = || {
-        crate::host::sports_supported()
+        crate::sports_supported()
             && (cfg!(feature = "sports-hub")
                 || std::env::var_os("PATINA_SPORTS_HUB").is_some_and(|enabled| enabled == "1"))
     };
-    if crate::host::sports_supported() && (crate::host::DESKTOP || crate::host::ANDROID) {
+    if crate::sports_supported() && (crate::DESKTOP || crate::ANDROID) {
         ports.sports_reminder_delivery = iptv_core::sports::reminders::Delivery::Foreground;
     }
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -139,7 +139,7 @@ pub(crate) fn ports(directory: PathBuf, _pairing_label: String) -> iptv_runtime:
         ports.native_cast = Some(port.clone());
     }
     // A temporary demo profile must release its database when the UI stops.
-    ports.background_recordings = !demo_profile && crate::host::BUILT.background_recordings();
+    ports.background_recordings = !demo_profile && crate::BUILT.background_recordings();
     ports.recording_schedule = recording_host::schedule;
     #[cfg(target_os = "android")]
     {
@@ -147,24 +147,24 @@ pub(crate) fn ports(directory: PathBuf, _pairing_label: String) -> iptv_runtime:
         ports.recording_standby = Some(recording_host::standby_blocks_recording);
     }
     ports.exclude_from_backup = platform_data::exclude_from_backup;
-    ports.documents = crate::host::playlist_files::documents();
+    ports.documents = crate::playlist_files::documents();
     ports
 }
 
 /// Time since the Unix epoch on the system clock; `None` before it.
-pub(crate) fn since_epoch() -> Option<std::time::Duration> {
+pub fn since_epoch() -> Option<std::time::Duration> {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()
 }
 
-#[cfg(test)]
-pub(crate) fn manual_test_clock() -> nsh_core::time::Clock {
+#[cfg(any(test, feature = "test-helpers"))]
+pub fn manual_test_clock() -> nsh_core::time::Clock {
     nsh_core::time::Clock::manual(std::time::UNIX_EPOCH)
 }
 
 /// An image's size from its header (NSH's decoders' own probe).
-pub(crate) fn image_extent(bytes: &[u8]) -> super::Extent {
+pub fn image_extent(bytes: &[u8]) -> super::Extent {
     use nsh_core::image::Natural;
     match Natural::of(bytes) {
         Some(Natural::Pixels(width, height)) => super::Extent::Pixels(width, height),
@@ -175,7 +175,7 @@ pub(crate) fn image_extent(bytes: &[u8]) -> super::Extent {
 
 /// The name this computer goes by on its network. `None` on a phone, a tablet
 /// or a TV, whose host reports one (`wiring::device::name`).
-pub(crate) fn device_name() -> Option<String> {
+pub fn device_name() -> Option<String> {
     #[cfg(windows)]
     let name = std::env::var("COMPUTERNAME").ok();
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -213,7 +213,7 @@ mod device_name_tests {
 }
 
 /// Runs `work` off the UI thread, on a thread of its own named `name`.
-pub(crate) fn background(name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+pub fn background(name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name(name.into())
         .spawn(work)
@@ -222,10 +222,10 @@ pub(crate) fn background(name: &str, work: impl FnOnce() + Send + 'static) -> st
 
 /// The host's recording notifications follow the interface language
 /// ([`language_changed`]).
-pub(crate) const NOTIFICATIONS_FOLLOW_LANGUAGE: bool = cfg!(target_os = "android");
+pub const NOTIFICATIONS_FOLLOW_LANGUAGE: bool = cfg!(target_os = "android");
 
 /// The interface language is now `tag`.
-pub(crate) fn language_changed(tag: &str) {
+pub fn language_changed(tag: &str) {
     #[cfg(target_os = "android")]
     recording_host::set_language(tag);
     #[cfg(not(target_os = "android"))]
@@ -233,7 +233,7 @@ pub(crate) fn language_changed(tag: &str) {
 }
 
 /// Detects the active LAN IPv4 subnet (e.g. `192.168.1.0/24`) on Linux desktops.
-pub(crate) fn local_ipv4_subnet() -> Option<String> {
+pub fn local_ipv4_subnet() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
         let default_ip = default_route_ipv4();
@@ -258,7 +258,7 @@ pub(crate) fn local_ipv4_subnet() -> Option<String> {
 }
 
 /// Detects whether the Linux host has UFW or firewalld installed, or neither.
-pub(crate) fn detect_linux_firewall() -> super::LinuxFirewall {
+pub fn detect_linux_firewall() -> super::LinuxFirewall {
     #[cfg(target_os = "linux")]
     {
         if std::path::Path::new("/etc/ufw/ufw.conf").exists() || command_in_path("ufw") {

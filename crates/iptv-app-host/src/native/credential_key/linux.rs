@@ -3,7 +3,7 @@
 use dbus_secret_service::{EncryptionType, SecretService};
 use std::{collections::HashMap, path::Path};
 
-use crate::host::library_key::{LOCKED, LOCKED_NEW, NO_KEYRING, NO_KEYRING_NEW};
+use crate::library_key::{LOCKED, LOCKED_NEW, NO_KEYRING, NO_KEYRING_NEW};
 pub(super) struct Entry {
     broker: SecretService,
     service: String,

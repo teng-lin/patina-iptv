@@ -19,18 +19,18 @@ use zeroize::Zeroizing;
 use std::time::Duration;
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
-pub(crate) const SESSION_TTL: Duration = Duration::from_secs(300);
+pub const SESSION_TTL: Duration = Duration::from_secs(300);
 
 /// An incoming payload submitted from the phone browser, paired with a
 /// one-shot channel to report validation success or a plain-English error back
 /// to the phone page.
-pub(crate) struct IncomingSubmission {
+pub struct IncomingSubmission {
     pub payload: Zeroizing<Vec<u8>>,
     reply: Option<futures_channel::oneshot::Sender<Result<(), String>>>,
 }
 
 impl IncomingSubmission {
-    pub(crate) fn respond(mut self, result: Result<(), String>) {
+    pub fn respond(mut self, result: Result<(), String>) {
         if let Some(tx) = self.reply.take() {
             let _ = tx.send(result);
         }
@@ -38,7 +38,7 @@ impl IncomingSubmission {
 }
 
 /// Active local-Wi-Fi setup session. Dropping this handle closes the listener.
-pub(crate) struct HandoffSession {
+pub struct HandoffSession {
     pub short_url: String,
     pub qr_svg: String,
     #[cfg(any(target_os = "android", target_os = "linux"))]
@@ -50,16 +50,16 @@ pub(crate) struct HandoffSession {
 }
 
 impl HandoffSession {
-    pub(crate) fn extend(&self) {
+    pub fn extend(&self) {
         #[cfg(any(target_os = "android", target_os = "linux"))]
         let _ = self.extend_tx.send(());
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-helpers"))]
 impl HandoffSession {
     /// A session fed by the test instead of a LAN listener.
-    pub(crate) fn for_test(
+    pub fn for_test(
         incoming: futures_channel::mpsc::UnboundedReceiver<IncomingSubmission>,
         expired: futures_channel::oneshot::Receiver<()>,
     ) -> Self {
@@ -76,10 +76,10 @@ impl HandoffSession {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-helpers"))]
 impl IncomingSubmission {
     /// A phone submission and the receiver for the reply the phone would see.
-    pub(crate) fn for_test(
+    pub fn for_test(
         payload: &[u8],
     ) -> (Self, futures_channel::oneshot::Receiver<Result<(), String>>) {
         let (tx, rx) = futures_channel::oneshot::channel();
@@ -94,7 +94,7 @@ impl IncomingSubmission {
 }
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
-pub(crate) async fn start(runtime: &Runtime) -> Option<HandoffSession> {
+pub async fn start(runtime: &Runtime) -> Option<HandoffSession> {
     use std::sync::Arc;
     use tokio::net::TcpListener;
     use tokio::sync::Semaphore;
@@ -187,7 +187,7 @@ pub(crate) async fn start(runtime: &Runtime) -> Option<HandoffSession> {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "linux")))]
-pub(crate) async fn start(_runtime: &Runtime) -> Option<HandoffSession> {
+pub async fn start(_runtime: &Runtime) -> Option<HandoffSession> {
     None
 }
 

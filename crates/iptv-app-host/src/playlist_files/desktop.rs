@@ -30,7 +30,7 @@ pub(super) fn documents() -> Option<Arc<dyn Documents>> {
 }
 
 /// Picked files on a desktop's own file system.
-pub(crate) struct LocalFiles;
+pub struct LocalFiles;
 
 impl Documents for LocalFiles {
     fn snapshot(&self, origin: &str, destination: &Path) -> Result<u64, DocumentError> {

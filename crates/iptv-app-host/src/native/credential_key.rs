@@ -19,7 +19,7 @@ use linux::Entry;
 #[cfg(all(target_os = "linux", not(feature = "test-support")))]
 mod file_key;
 #[cfg(all(target_os = "linux", not(feature = "test-support")))]
-pub(in crate::host) use file_key::enable;
+pub use file_key::enable;
 
 #[cfg(all(target_os = "android", not(feature = "test-support")))]
 mod android;
@@ -82,7 +82,7 @@ pub(super) fn existing_database_key(directory: &Path) -> Result<DatabaseKey, Err
 
 /// Platform credential port. The runtime owns opening and migrating the store.
 #[cfg(any(not(target_os = "linux"), feature = "test-support"))]
-pub(crate) fn database_key(path: &Path) -> Result<DatabaseKey, Error> {
+pub fn database_key(path: &Path) -> Result<DatabaseKey, Error> {
     #[cfg(feature = "test-support")]
     {
         let _ = path;
@@ -364,7 +364,7 @@ mod tests {
         let problem = platform_key(directory.path(), &path).err().unwrap();
         assert_eq!(
             problem.unavailable_reason(),
-            Some(crate::host::library_key::LOCKED)
+            Some(crate::library_key::LOCKED)
         );
         assert!(file_key::enable(directory.path()).is_err());
         assert!(
@@ -382,7 +382,7 @@ mod tests {
     fn isolated_missing_secret_service_requires_explicit_file_key() {
         use std::os::unix::fs::PermissionsExt;
 
-        use crate::host::library_key::{FILE_KEY_EXISTING, NO_KEYRING, NO_KEYRING_NEW};
+        use crate::library_key::{FILE_KEY_EXISTING, NO_KEYRING, NO_KEYRING_NEW};
 
         assert_eq!(
             std::env::var("IPTV_TEST_ISOLATED_BROKER").as_deref(),
@@ -488,4 +488,4 @@ mod tests {
 }
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
-pub(crate) mod vpn;
+pub mod vpn;
