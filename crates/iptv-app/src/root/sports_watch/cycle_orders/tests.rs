@@ -25,6 +25,7 @@ use crate::stores::shared::SharedCommand;
 struct Lane {
     fx: FixtureStores,
     epoch: LiveTuneEpoch,
+    store: crate::stores::sports::SportsStore,
     watch: Watch,
     ch0_id: Identity,
     ch1_id: Identity,
@@ -36,13 +37,24 @@ fn lane(env: &SeededEnv) -> Lane {
     let fx = FixtureStores::new(Rc::clone(&env.runtime));
     let ui = fx.owner;
     crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
+    crate::root::shared::apply(ui, SharedCommand::SetLibraryCatalogShown(true));
     let epoch = ui.run(|| {
         let epoch = LiveTuneEpoch::new(0);
         epoch.provide();
         crate::root::sports_tune::provide(ui);
-        provide(ui);
         epoch
     });
+    // Sports is off in the seeded settings; the accessors read this switch.
+    env.runtime
+        .set_setting(
+            iptv_settings::keys::SPORTS_ENABLED.as_str(),
+            iptv_settings::Value::Bool(true),
+        )
+        .expect("Sports switch");
+    // The real install provides the watch state after the store.
+    let store = ui
+        .run(|| crate::root::sports::install(ui, Rc::clone(&env.runtime)))
+        .expect("Sports installs on a desktop host");
     let schedule = env.runtime.schedule();
     let ch0_key = schedule.channel_key(0).expect("seeded channel 0 key");
     let ch0_id = iptv_guide::combined::live_identity(&*schedule, 0).expect("channel 0 identity");
@@ -61,6 +73,7 @@ fn lane(env: &SeededEnv) -> Lane {
     Lane {
         fx,
         epoch,
+        store,
         watch,
         ch0_id,
         ch1_id,
@@ -269,6 +282,110 @@ fn a_second_game_passes_through_no_pending_game_between_the_first_ending_and_its
                         second_current: true,
                     },
                 ]
+            );
+            lane.fx.dispose();
+        })
+    });
+}
+
+// ---- 2. restore_preview (Back from full screen) -----------------------------
+
+/// What the tap sees when `Watch.pending` changes during `restore_preview`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Back {
+    pending: bool,
+    hub_open: bool,
+    mode: ViewMode,
+}
+
+/// A waiting hub choice for channel 1 over channel 0 (playing, its own hub
+/// game remembered), the window in full screen, the hub closed.
+fn waiting_choice_from_full_screen(lane: &Lane) -> TuneId {
+    let ui = lane.fx.owner;
+    remember(
+        ui,
+        lane.watch,
+        game("e-prior", lane.ch0_id.clone(), WatchStatus::Confirmed),
+    );
+    let id = start(
+        ui,
+        1,
+        selection(game(
+            "e-waiting",
+            lane.ch1_id.clone(),
+            WatchStatus::Confirmed,
+        )),
+    );
+    enter_fullscreen(ui);
+    id
+}
+
+/// `restore_preview` reads "does the viewer return to the hub?" first (the
+/// choice still pending is the only evidence here: nothing plays yet), then
+/// opens the hub, retires the choice and restores the guide mode. Observers
+/// see none of the steps between: the window goes from "choice pending, hub
+/// closed, full screen" to "no choice, hub open, guide" in one delivery.
+/// Retiring the choice before the first read would leave nothing to return to
+/// and the call would refuse (returns false, touches nothing).
+#[test]
+fn back_from_full_screen_returns_to_the_hub_in_one_delivery_after_reading_the_pending_choice() {
+    run_seeded_async(SeedOptions::default(), |env| {
+        Box::pin(async move {
+            let lane = lane(&env);
+            let ui = lane.fx.owner;
+            let id = waiting_choice_from_full_screen(&lane);
+            assert_eq!(pending_id(lane.watch), Some(id));
+            assert!(!lane.store.is_open());
+            assert_eq!(
+                untracked(|| played_live_key(ui)),
+                None,
+                "precondition: only the pending choice says the viewer came from the hub"
+            );
+            let (watch, store) = (lane.watch, lane.store);
+            let tap = record_effect(ui, move || Back {
+                pending: watch.pending.with(|slot| slot.is_some()),
+                hub_open: untracked(|| store.is_open()),
+                mode: crate::root::chrome::mode_untracked(ui),
+            });
+            assert!(ui.run(|| crate::root::sports::restore_preview(ui)));
+            assert_eq!(
+                tap.borrow().clone(),
+                [
+                    Back {
+                        pending: true,
+                        hub_open: false,
+                        mode: ViewMode::Fullscreen,
+                    },
+                    Back {
+                        pending: false,
+                        hub_open: true,
+                        mode: ViewMode::Guide,
+                    },
+                ]
+            );
+            lane.fx.dispose();
+        })
+    });
+}
+
+/// With the hub closed and no game from the hub to return to, the guard
+/// refuses before `abandon`: the pending choice and the full-screen mode stay.
+#[test]
+fn back_from_full_screen_with_no_game_from_the_hub_touches_nothing() {
+    run_seeded_async(SeedOptions::default(), |env| {
+        Box::pin(async move {
+            let lane = lane(&env);
+            let ui = lane.fx.owner;
+            let mut off_hub = game("e-off-hub", lane.ch1_id.clone(), WatchStatus::Confirmed);
+            off_hub.from_hub = false;
+            let id = start(ui, 1, selection(off_hub));
+            enter_fullscreen(ui);
+            assert!(!ui.run(|| crate::root::sports::restore_preview(ui)));
+            assert_eq!(pending_id(lane.watch), Some(id), "the choice stays");
+            assert!(!lane.store.is_open());
+            assert_eq!(
+                crate::root::chrome::mode_untracked(ui),
+                ViewMode::Fullscreen
             );
             lane.fx.dispose();
         })
