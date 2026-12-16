@@ -12,16 +12,18 @@ use nsh_core::prelude::*;
 
 use crate::kit::facts::{InputFacts, SettingsFacts};
 use crate::kit::{mode, ui_kit};
-use crate::shell::{desktop, startup_view};
-#[cfg(feature = "test-support")]
-use crate::wiring::performance_probe;
 use crate::{Input, Stats, ViewMode};
+
+#[cfg(feature = "test-support")]
+pub(crate) mod performance_probe;
+pub(crate) mod quit_confirm;
+pub(crate) mod startup_failure;
 
 /// Cross-feature callbacks needed by chrome views (`quit_confirm_view`,
 /// `startup_recovery_view`).
 #[derive(Clone)]
 pub(crate) struct ChromeHooks {
-    pub(crate) quit_confirm_choose: Rc<dyn Fn(desktop::quit_confirm::Choice)>,
+    pub(crate) quit_confirm_choose: Rc<dyn Fn(quit_confirm::Choice)>,
     pub(crate) recovery_activate: Rc<dyn Fn(RecoveryAction)>,
     pub(crate) recovery_cancel_fresh: Rc<dyn Fn()>,
     pub(crate) recovery_confirm_fresh: Rc<dyn Fn()>,
@@ -56,8 +58,8 @@ pub(crate) enum ChromeCommand {
     },
     #[cfg(feature = "test-support")]
     SetPerformance(Option<performance_probe::Probe>),
-    SetQuitConfirm(Option<desktop::quit_confirm::Choice>),
-    SetStoreStartupFailure(Option<startup_view::StoreFailure>),
+    SetQuitConfirm(Option<quit_confirm::Choice>),
+    SetStoreStartupFailure(Option<startup_failure::StoreFailure>),
     BackGuardPressed,
     BackGuardLongBack(u64),
     SetExitDeadline(Option<u64>),
@@ -73,8 +75,8 @@ pub(crate) struct ChromeStore {
     stats: Signal<Stats>,
     #[cfg(feature = "test-support")]
     performance: Signal<Option<performance_probe::Probe>>,
-    quit_confirm: Signal<Option<desktop::quit_confirm::Choice>>,
-    store_startup_failure: Signal<Option<startup_view::StoreFailure>>,
+    quit_confirm: Signal<Option<quit_confirm::Choice>>,
+    store_startup_failure: Signal<Option<startup_failure::StoreFailure>>,
     store_failure_scroll: ui_kit::FocusScroll,
     back_guard: Signal<iptv_nav::BackGuard>,
     exit_deadline: Signal<Option<u64>>,
@@ -175,19 +177,19 @@ impl ChromeStore {
         first
     }
 
-    pub(crate) fn quit_confirm(&self) -> Option<desktop::quit_confirm::Choice> {
+    pub(crate) fn quit_confirm(&self) -> Option<quit_confirm::Choice> {
         self.quit_confirm.get()
     }
 
-    pub(crate) fn quit_confirm_untracked(&self) -> Option<desktop::quit_confirm::Choice> {
+    pub(crate) fn quit_confirm_untracked(&self) -> Option<quit_confirm::Choice> {
         self.quit_confirm.get_untracked()
     }
 
-    pub(crate) fn store_startup_failure(&self) -> Option<startup_view::StoreFailure> {
+    pub(crate) fn store_startup_failure(&self) -> Option<startup_failure::StoreFailure> {
         self.store_startup_failure.get()
     }
 
-    pub(crate) fn store_startup_failure_untracked(&self) -> Option<startup_view::StoreFailure> {
+    pub(crate) fn store_startup_failure_untracked(&self) -> Option<startup_failure::StoreFailure> {
         self.store_startup_failure.get_untracked()
     }
 

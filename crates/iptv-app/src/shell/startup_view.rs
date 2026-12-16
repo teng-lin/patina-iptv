@@ -1,11 +1,11 @@
 //! Startup splash and the recovery screen for a store that failed to open.
 
-use iptv_presentation::library_recovery::{
-    Action as RecoveryAction, Cause as RecoveryCause, Effect, Recovery, Retry,
-};
+use iptv_presentation::library_recovery::{Action as RecoveryAction, Effect, Recovery, Retry};
 use nsh_core::prelude::Owner;
 
 pub(crate) use crate::kit::ui_kit::APP_NAME;
+pub(crate) use crate::stores::chrome::startup_failure::StoreFailure;
+pub(super) use crate::stores::chrome::startup_failure::{Cause, Notice};
 
 /// Widest the splash's wordmark is drawn, in dp, on a phone, tablet or
 /// desktop window of ordinary size: there it stays a mark in the middle of
@@ -67,49 +67,6 @@ pub(crate) fn splash() -> impl nsh_core::prelude::IntoElement {
                     .into_element()
             }
         }))
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(super) enum Cause {
-    Corrupt,
-    KeyUnavailable(&'static str),
-    LinuxLibraryKey {
-        message: &'static str,
-        offer_file_key: bool,
-    },
-    Newer {
-        found: u32,
-        supported: u32,
-    },
-    RestartRequired(&'static str),
-    Other(&'static str),
-}
-
-impl Cause {
-    fn recovery_cause(&self) -> RecoveryCause {
-        match self {
-            Self::Corrupt => RecoveryCause::Corrupt,
-            Self::KeyUnavailable(_) | Self::LinuxLibraryKey { .. } => RecoveryCause::KeyUnavailable,
-            Self::Newer { .. } => RecoveryCause::NewerSchema,
-            Self::RestartRequired(_) => RecoveryCause::RestartRequired,
-            Self::Other(_) => RecoveryCause::Other,
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Notice {
-    Message(&'static str),
-    Rejection(iptv_runtime::backup::error::Rejection),
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct StoreFailure {
-    pub(super) path: Option<std::path::PathBuf>,
-    pub(super) suppress_path_in_details: bool,
-    pub(super) cause: Cause,
-    pub(super) controls: Recovery,
-    pub(super) notice: Option<Notice>,
 }
 
 fn can_restore_backup() -> bool {

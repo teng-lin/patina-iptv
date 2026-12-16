@@ -7,30 +7,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use nsh_core::prelude::*;
-use serde_json::{Value, json};
+use serde_json::json;
 
-#[derive(Clone, PartialEq)]
-pub(crate) struct Probe {
-    started: Instant,
-    reads: u64,
-    opens: u64,
-    expected: u64,
-    events: Vec<Value>,
-    path: PathBuf,
-}
-
-impl Probe {
-    pub(crate) fn record_first_render(&mut self, token: u64) -> bool {
-        let first = self.events.len() == 1;
-        self.events.push(json!({
-            "kind": "first-render",
-            "selection": 1,
-            "token": token,
-            "at_us": self.started.elapsed().as_micros() as u64,
-        }));
-        first
-    }
-}
+pub(crate) use crate::stores::chrome::performance_probe::Probe;
 
 /// Only explicit synthetic journeys exclude unrelated periodic view work.
 pub(crate) fn enabled() -> bool {

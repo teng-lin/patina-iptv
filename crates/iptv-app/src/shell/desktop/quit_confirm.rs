@@ -9,12 +9,7 @@
 use iptv_nav::Action;
 use nsh_core::prelude::*;
 
-/// The question's answers, the focused one in the state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Choice {
-    StopAndQuit,
-    Keep,
-}
+pub(crate) use crate::stores::chrome::quit_confirm::Choice;
 
 /// Asks, the window shown and in front (on macOS it may be hidden).
 pub(crate) fn open(owner: Owner) {
