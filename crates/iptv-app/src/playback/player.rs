@@ -3081,8 +3081,7 @@ mod admitted_start_tests {
                 }
             });
         });
-        let phases = observed.0.borrow().iter().map(|s| s.phase).collect();
-        phases
+        observed.0.borrow().iter().map(|s| s.phase).collect()
     }
 
     #[test]
