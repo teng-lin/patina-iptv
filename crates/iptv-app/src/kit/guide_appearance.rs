@@ -29,7 +29,7 @@ pub(crate) const FAVORITE_TARGET: f32 = crate::kit::ui_kit::TOUCH;
 pub(crate) fn favorite_press_offered() -> bool {
     let _ = crate::kit::viewport::size();
     !crate::host::REMOTE_ONLY
-        && crate::wiring::device::reported_android_form().map_or_else(
+        && crate::host::device::reported_android_form().map_or_else(
             || idiom() != nsh_core::platform::Idiom::Tv,
             |form| form != iptv_core::capabilities::FormFactor::Tv,
         )

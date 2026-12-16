@@ -112,7 +112,7 @@ engine may intentionally share that engine's slot.
 | `wiring/capture_limits.rs` `REPORTED` | Capture-limits binding | Bind its own signal, reading the shared recorder's state | Desktop capture limits |
 | `wiring/data/pages.rs` `AWAY` | Page movement and eviction | Track its own surfaces | Desktop guide paging |
 | `wiring/device.rs` `ACCESSIBILITY` | Device observer binding | Use its own report signal | Desktop device signals |
-| `wiring/device.rs` `REPORTED` | Device observer binding | Use its own report and display state | Desktop device signals |
+| `host/device.rs` `REPORTED` | Device observer binding | Use its own report and display state | Desktop device signals |
 | `wiring/runtime_owner.rs` `RUNTIME` | Root install and temporary runtime scope | Bind and use a distinct runtime | Desktop two live runtime owners |
 | `wiring/settings.rs` `REVISION` | Settings observer bind and revision changes | Use its own revision signal | Desktop settings scenarios |
 | `wiring/tasks.rs` `APP_OWNER` | Runtime wiring binds or clears the task owner | Keep its own task owner when the first shuts down | Desktop surviving tune and file write |

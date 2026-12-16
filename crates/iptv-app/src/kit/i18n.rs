@@ -66,8 +66,8 @@ pub fn clock_style() -> Style {
         "system" => system().unwrap_or("en"),
         chosen => chosen,
     };
-    let system_clock = crate::wiring::device::handheld(crate::wiring::device::host().form_factor)
-        .then(crate::wiring::device::system_24_hour)
+    let system_clock = crate::host::device::handheld(crate::host::device::host().form_factor)
+        .then(crate::host::device::system_24_hour)
         .flatten();
     let hours = match system_clock {
         Some(true) => HourCycle::H24,

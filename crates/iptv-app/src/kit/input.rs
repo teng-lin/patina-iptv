@@ -68,7 +68,7 @@ pub(crate) fn keys_for(host: Host) -> Option<Keys> {
 
 /// [`keys_for`] now (reactive).
 pub(crate) fn keys_now() -> Option<Keys> {
-    keys_for(crate::wiring::device::host())
+    keys_for(crate::host::device::host())
 }
 
 /// Whether keys arrive as a remote's raw phases and tell a tap from a hold.

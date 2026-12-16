@@ -35,13 +35,13 @@ const SCALES: bool = !(crate::host::ANDROID || crate::host::IPAD);
 /// Android uses the device report, so a tablet in a narrow window keeps
 /// the tablet scale while a foldable can change scale with its display.
 pub(crate) fn phone() -> bool {
-    crate::wiring::device::reported_android_form()
+    crate::host::device::reported_android_form()
         .map_or_else(idiom_phone, |form| form == FormFactor::Phone)
 }
 
 /// Android's report includes Leanback hosts whose UI mode is not television.
 pub(crate) fn tv() -> bool {
-    crate::wiring::device::reported_android_form()
+    crate::host::device::reported_android_form()
         .map_or_else(|| idiom() == Idiom::Tv, |form| form == FormFactor::Tv)
 }
 
@@ -78,7 +78,7 @@ pub fn scale_for(width: f32, height: f32, scales: bool) -> f32 {
 /// so a foldable phone unfolded takes the tablet's).
 pub fn now() -> f32 {
     let w = crate::kit::viewport::size();
-    if let Some(form) = crate::wiring::device::reported_android_form() {
+    if let Some(form) = crate::host::device::reported_android_form() {
         return match form {
             FormFactor::Tv => TV,
             FormFactor::Phone => PHONE,

@@ -44,7 +44,7 @@ impl ChannelsListPort for LiveChannelsListPort {
     }
 
     fn window_is_compact(&self) -> bool {
-        crate::wiring::device::window_class() == crate::kit::layout::Class::Compact
+        crate::kit::layout::window_class() == crate::kit::layout::Class::Compact
     }
 
     fn show_channel_logos(&self) -> bool {

@@ -145,7 +145,7 @@ impl Mode {
             let _ = settings_revision.version();
             BrowseLayout::new(
                 crate::wiring::settings::choice(BROWSE_MODE),
-                crate::wiring::device::window_class(),
+                crate::kit::layout::window_class(),
             )
         });
         let view = computed(move || navigation.get().view(browse.get()));

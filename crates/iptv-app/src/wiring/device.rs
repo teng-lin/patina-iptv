@@ -41,26 +41,16 @@
 
 use std::cell::Cell;
 
-use iptv_core::capabilities::{FormFactor, Host, Input, Platform};
+use iptv_core::capabilities::{FormFactor, Input};
 use iptv_player_mpv::{
     DEVICE_VIEW, DeviceEvent, DeviceEventError, DeviceProp, Display, DisplayModeProps, ModeReport,
 };
 use iptv_presentation::capabilities::Device;
-use nsh_core::platform::Idiom;
 use nsh_core::prelude::*;
 
-use crate::kit::layout::Class;
-
-/// What the host reported: nothing until it does.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Report {
-    form_factor: Option<FormFactor>,
-    input: Option<Input>,
-    decoders: Option<usize>,
-    /// `None` until Android explicitly identifies its distribution channel.
-    pub(crate) direct_apk: Option<bool>,
-    pub(crate) direct_android_build: Option<(u64, u64)>,
-}
+use crate::host::device::{self as host_device, Displays, Report};
+pub(crate) use crate::host::device::{handheld, host};
+pub(crate) use crate::host::device::{reported, reported_android_form};
 
 /// How long the system asks panels that hide by themselves to stay, at
 /// least, for this viewer (ms; 0 where it asks nothing): Android's
@@ -83,30 +73,12 @@ struct Accessibility {
     switch_access: bool,
 }
 
-/// The display facts and the display-mode exchange: kept apart from
-/// [`Report`], which is `Copy` and read by every gate.
-#[derive(Clone, Copy)]
-struct Displays {
-    /// The latest `display` event; `None` until the host sends one (only
-    /// Android does).
-    facts: Signal<Option<Display>>,
-    /// The latest `displayMode` event.
-    report: Signal<Option<ModeReport>>,
-    /// What the app asks the host for: the `displayMode` prop.
-    request: Signal<DisplayModeProps>,
-}
-
-type Reported = (Signal<Report>, Displays, Signal<Option<String>>);
-
 thread_local! {
-    /// The observer's reports: the device report, the display's, and the name
-    /// the device's user gave it.
-    static REPORTED: Cell<Option<Reported>> = const { Cell::new(None) };
     static ACCESSIBILITY: Cell<Option<Signal<Accessibility>>> = const { Cell::new(None) };
 }
 
 fn displays() -> Option<Displays> {
-    Some(REPORTED.with(Cell::get)?.1)
+    Some(host_device::state()?.1)
 }
 
 /// The display the main window is on, as the host last reported it
@@ -132,7 +104,7 @@ pub(crate) fn request_display_mode(props: DisplayModeProps) {
 
 /// The name the device's user gave it, where the host reports one (reactive).
 pub(crate) fn name() -> Option<String> {
-    REPORTED.with(Cell::get)?.2.get()
+    host_device::state()?.2.get()
 }
 
 fn accessibility() -> Accessibility {
@@ -156,101 +128,11 @@ pub fn assistive() -> bool {
     screen_reader() || accessibility().switch_access
 }
 
-/// The host now (reactive): the build's platform, with the form factor
-/// and the input the device reports. Off the UI thread, and before the
-/// root mounts, it is the build's ([`crate::host::BUILT`]).
-pub fn host() -> Host {
-    let mut host = built();
-    let Some((reported, ..)) = REPORTED.with(Cell::get) else {
-        return host;
-    };
-    if crate::host::IPAD {
-        host.form_factor = match idiom() {
-            Idiom::Phone => FormFactor::Phone,
-            Idiom::Tv => FormFactor::Tv,
-            Idiom::Mac => FormFactor::Desktop,
-            _ => FormFactor::Tablet,
-        };
-    }
-    let report = reported.get();
-    if let Some(form_factor) = report.form_factor {
-        host.form_factor = form_factor;
-    }
-    if let Some(input) = report.input {
-        host.input = input;
-    }
-    if report.decoders.is_some() {
-        host.decoders = report.decoders;
-    }
-    host
-}
-
-/// The form reported by the Android host, once its observer has attached.
-pub(crate) fn reported_android_form() -> Option<FormFactor> {
-    if built().platform != Platform::Android {
-        return None;
-    }
-    reported()?.form_factor
-}
-
-pub(crate) fn reported() -> Option<Report> {
-    Some(REPORTED.with(Cell::get)?.0.get())
-}
-
-/// The current surface's size class (reactive: its size, the guide's
-/// scale and the viewer's text size). Before the root mounts, and
-/// off the UI thread, there is no window: expanded, the class that
-/// leaves nothing out.
-pub fn window_class() -> Class {
-    if REPORTED.with(Cell::get).is_none() {
-        return Class::Expanded;
-    }
-    Class::of(
-        crate::kit::viewport::size().width.0,
-        crate::kit::scale::now() * crate::kit::scale::text_factor(),
-    )
-}
-
-/// Whether the system's clock counts 24 hours (reactive): Android's
-/// 24-hour setting, else its locale's, and iPadOS's, as NSH receives them.
-/// `None` before the root mounts and off the UI thread, where the system's
-/// settings cannot be read.
-pub fn system_24_hour() -> Option<bool> {
-    REPORTED.with(Cell::get)?;
-    Some(matches!(
-        locale_settings().hour_cycle,
-        nsh_core::platform::HourCycle::H23 | nsh_core::platform::HourCycle::H24
-    ))
-}
-
-/// The build's host; in the headless scenarios of other platforms' gates,
-/// the one `IPTV_TEST_PLATFORM` names (`android`, `ipad` or `tizen`), with
-/// the form factor and input reports still applying
-/// (`tests/app/record_now_hosts.rs`).
-fn built() -> Host {
-    #[cfg(feature = "test-support")]
-    if let Some(name) = std::env::var_os("IPTV_TEST_PLATFORM") {
-        let platform = match name.to_str() {
-            Some("android") => Platform::Android,
-            Some("ipad") => Platform::Ipad,
-            Some("tizen") => Platform::Unknown,
-            _ => panic!("IPTV_TEST_PLATFORM: android, ipad or tizen"),
-        };
-        return Host::of(platform);
-    }
-    crate::host::BUILT
-}
-
-/// A phone or a tablet: the device is held, and touched first.
-pub fn handheld(form_factor: FormFactor) -> bool {
-    matches!(form_factor, FormFactor::Phone | FormFactor::Tablet)
-}
-
 /// All three signals now (reactive).
 pub fn current() -> Device {
     Device {
         host: host(),
-        window: window_class(),
+        window: crate::kit::layout::window_class(),
     }
 }
 
@@ -343,7 +225,7 @@ pub(crate) fn bridge(on_host_event: impl Fn(&NativeEvent) + Copy + 'static) -> V
         report: signal(None),
         request: signal(DisplayModeProps::default()),
     };
-    REPORTED.with(|cell| cell.set(Some((reported, displays, name))));
+    host_device::install(Some((reported, displays, name)));
     let observed = observed();
     view()
         .absolute()
@@ -431,8 +313,10 @@ pub(crate) fn test_reporter() -> impl Fn(FormFactor, bool, bool) {
         report: signal(None),
         request: signal(DisplayModeProps::default()),
     };
-    let previous = REPORTED.replace(Some((reported, displays, signal(None))));
-    cleanup(move || REPORTED.set(previous));
+    let previous = host_device::install(Some((reported, displays, signal(None))));
+    cleanup(move || {
+        host_device::install(previous);
+    });
     move |form_factor, keyboard, dpad| {
         reported.set(Report {
             form_factor: Some(form_factor),

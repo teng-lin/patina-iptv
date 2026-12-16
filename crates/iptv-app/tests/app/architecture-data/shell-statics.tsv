@@ -8,6 +8,7 @@ host/backup_documents.rs	OPEN	Android non-stub open-document picker probe signal
 host/backup_documents.rs	PROBE	Android document picker probe request.
 host/backup_documents.rs	REQUEST	Android document picker signal.
 host/backup_documents.rs	SHARE	Android non-stub text share probe signal.
+host/device.rs	REPORTED	Reactive handle of the host's device report.
 host/diagnostics.rs	LOGGER	Process-wide forwarding diagnostic logger, panic hook and rotating log handles.
 host/native.rs	TEST_CAST	Synthetic receiver for headless Cast journeys.
 host/native.rs	TEST_NATIVE_CAST	Synthetic native sender port in isolated test processes.
@@ -82,7 +83,6 @@ stores/backup.rs	PICKERS_FOR_TEST	Synthetic picker injection (headless tests).
 wiring/capture_limits.rs	REPORTED	The host's report of what can stop a capture.
 wiring/data/pages.rs	AWAY	Windows whose guide shows another time than now.
 wiring/device.rs	ACCESSIBILITY	Reactive handle of the host's accessibility report.
-wiring/device.rs	REPORTED	Reactive handle of the host's device report.
 wiring/runtime_owner.rs	ROOT_STARTED	Guard: the handle is asked for on the application thread only.
 wiring/runtime_owner.rs	RUNTIME	The shell's single application handle.
 wiring/settings.rs	REVISION	Reactive settings subscription handle.

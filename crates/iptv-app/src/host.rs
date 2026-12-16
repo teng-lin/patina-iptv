@@ -13,6 +13,7 @@
 //! - `web`: a browser TV, over `iptv-web`'s adapters and the cooperative
 //!   executor.
 pub(crate) mod backup_documents;
+pub(crate) mod device;
 pub(crate) mod diagnostics;
 pub(crate) mod library_key;
 #[cfg(not(target_family = "wasm"))]
