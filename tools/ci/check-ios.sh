@@ -16,10 +16,10 @@ bash tools/fetch-mpvkit.sh
 export IPTV_RS_MPVKIT="$PWD/target/mpvkit"
 cargo check --locked -p iptv-app --lib --target aarch64-apple-ios
 # Build the simulator slice: its Keychain needs the entitlements iptv-app
-# links itself (#136), so check its objects carry them. This links no app;
+# links through iptv-app-host (#136), so check its objects carry them. This links no app;
 # docs/testing.md checks the packaged one by hand.
 cargo build --locked -p iptv-app --lib --target aarch64-apple-ios-sim
-bash tools/check-ios-simulator-entitlements.sh target/aarch64-apple-ios-sim/debug/libiptv_app.rlib
+bash tools/check-ios-simulator-entitlements.sh target/aarch64-apple-ios-sim/debug/libiptv_app_host.rlib
 
 # The dedicated probe selects a synthetic root using the normal native adapter.
 PATINA_AIRPLAY_PROBE=1 cargo check --locked -p iptv-app --lib --target aarch64-apple-ios

@@ -960,17 +960,17 @@ class Selection(unittest.TestCase):
             self.assertTrue(v.select([path])["helpers_full"], path)
 
     def test_platform_and_production_key_inputs_have_required_lanes(self):
-        for path in ("crates/iptv-app/src/host/native/credential_key.rs", "crates/iptv-app/src/host/native/credential_key/linux.rs",
+        for path in ("crates/iptv-app-host/src/native/credential_key.rs", "crates/iptv-app-host/src/native/credential_key/linux.rs",
                      "crates/iptv-app/src/wiring/runtime_owner.rs",
-                     "crates/iptv-app/src/host/native.rs",
-                     "crates/iptv-app/src/host/native/casting.rs",
-                     "crates/iptv-app/src/host/native/casting/airplay.rs",
+                     "crates/iptv-app-host/src/native.rs",
+                     "crates/iptv-app-host/src/native/casting.rs",
+                     "crates/iptv-app-host/src/native/casting/airplay.rs",
                      "tools/ci/isolated-credentials.py", "crates/iptv-store-sqlite/src/lib.rs"):
             self.assertTrue(v.select([path])["credentials"], path)
         for path in ("tools/fetch-mpvkit.sh", "tools/mpv-runtime-ios/runtime-ios.json",
                      "crates/iptv-player-mpv/src/mpv/ios.rs", "tools/ci/check-ios.sh",
                      "crates/iptv-app/nsh.json", "tools/check-ios-simulator-entitlements.sh",
-                     "crates/iptv-app/src/host/native/apple_airplay.m", "tools/apple-airplay-probe/view.rs"):
+                     "crates/iptv-app-host/src/native/apple_airplay.m", "tools/apple-airplay-probe/view.rs"):
             self.assertTrue(v.select([path])["ios"], path)
         self.assertFalse(v.select(["docs/architecture.md"])["ios"])
 
@@ -1621,7 +1621,7 @@ def module_declarations(source):
 class TestOnlyChanges(unittest.TestCase):
     def test_test_only_paths(self):
         for path in ("crates/iptv-app/tests/app/vod_library.rs", "crates/iptv-app/tests/app/fixtures/playlist.m3u",
-                     "crates/iptv-app/src/host/native/casting/tests.rs", "crates/iptv-runtime/src/imports/recovery_tests.rs",
+                     "crates/iptv-app-host/src/native/casting/tests.rs", "crates/iptv-runtime/src/imports/recovery_tests.rs",
                      "crates/iptv-store-sqlite/tests/it/migrations.rs"):
             self.assertTrue(v.test_only(path), path)
         # A `tests/` directory inside src can hold shared fixtures (iptv-cast's test-support feature).

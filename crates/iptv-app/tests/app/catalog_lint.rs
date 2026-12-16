@@ -76,6 +76,7 @@ const UNTRANSLATED: usize = 0;
 /// Source directories read, relative to the workspace's `crates/`.
 const ROOTS: &[&str] = &[
     "iptv-app/src",
+    "iptv-app-host/src",
     "iptv-core/src",
     "iptv-presentation/src",
     "iptv-guide/src",
@@ -155,7 +156,7 @@ const MESSAGE_FILES: &[&str] = &[
 /// itself are the literals of its `context` and `Err`.
 const MESSAGE_CALLS_IN: &[(&str, &[&str])] = &[
     ("iptv-app/src/shell/ports/backup.rs", &["context", "Err"]),
-    ("iptv-app/src/host/backup_documents.rs", &["context", "Err"]),
+    ("iptv-app-host/src/backup_documents.rs", &["context", "Err"]),
     ("iptv-runtime/src/settings.rs", &["write_str"]),
 ];
 

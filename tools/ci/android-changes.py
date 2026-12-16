@@ -22,7 +22,7 @@ PACKAGE = (
     ".github/actions/setup/**", ".github/actions/nsh-cli/**",
     ".github/actions/cargo-tool/**", ".github/actions/gradle-cache/**",
     ".cargo/config", ".cargo/config.toml", "hosts/android/**", "Cargo.toml",
-    "Cargo.lock", "crates/**/Cargo.toml", "crates/iptv-app/build.rs",
+    "Cargo.lock", "crates/**/Cargo.toml", "crates/iptv-app/build.rs", "crates/iptv-app-host/build.rs",
     "crates/iptv-app/nsh.json", "crates/iptv-app/icon.png",
     "crates/iptv-app/fonts/**", "tools/sync-host.sh", "tools/ci/**",
     "crates/iptv-player-mpv/fixtures/**",
