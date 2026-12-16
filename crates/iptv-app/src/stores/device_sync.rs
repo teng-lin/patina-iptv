@@ -12,16 +12,13 @@
 
 use std::rc::Rc;
 
-use iptv_core::capabilities::{FormFactor, Platform};
 use iptv_nav::Action;
 pub(crate) use iptv_runtime::model::{
     SyncCounts, SyncDevice, SyncFailure, SyncPhase, SyncScope, SyncStatus,
 };
 use nsh_core::prelude::*;
 
-mod live;
 use crate::host::qr_scan::{CameraKind, PhotoScan, ScannerEvent};
-use crate::kit::i18n::tr;
 use crate::stores::ports::BoxFuture;
 
 /// What this device does with the other one.
@@ -45,8 +42,8 @@ pub(crate) enum SyncCategory {
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Extras {
-    guide: bool,
-    profile: bool,
+    pub(crate) guide: bool,
+    pub(crate) profile: bool,
 }
 
 pub(crate) enum SetupTarget {
@@ -214,7 +211,7 @@ pub(crate) enum SyncFocus {
     Close,
 }
 
-type CancelSetup = Box<dyn FnOnce()>;
+pub(crate) type CancelSetup = Box<dyn FnOnce()>;
 
 /// The runtime and host operations behind the screen.
 pub(crate) trait DeviceSyncPort {
@@ -243,16 +240,6 @@ pub(crate) trait DeviceSyncPort {
     fn copy_text(&self, text: String) -> BoxFuture<bool>;
     fn copied_text(&self) -> BoxFuture<String>;
     fn spawn(&self, task: BoxFuture<()>);
-}
-
-pub(crate) struct LiveDeviceSyncPort {
-    runtime: Rc<iptv_runtime::Runtime>,
-}
-
-impl LiveDeviceSyncPort {
-    pub(crate) fn new(runtime: Rc<iptv_runtime::Runtime>) -> Self {
-        Self { runtime }
-    }
 }
 
 /// Reactive state of the Share and Import screens.
@@ -1060,27 +1047,6 @@ fn grouped(code: &str) -> String {
     let (first, rest): (Vec<_>, Vec<_>) = code.chars().enumerate().partition(|(at, _)| *at < 3);
     let text = |part: Vec<(usize, char)>| part.into_iter().map(|(_, c)| c).collect::<String>();
     format!("{} {}", text(first), text(rest))
-}
-
-/// What the other device calls this one: the name its user gave it, else what
-/// kind of device it is.
-fn device_name() -> String {
-    if let Some(name) = crate::wiring::device::name().or_else(crate::host::device_name) {
-        return name;
-    }
-    let form_factor = crate::wiring::device::host().form_factor;
-    let label = match (crate::host::PLATFORM, form_factor) {
-        (Platform::Android, FormFactor::Tv) => tr("Android TV"),
-        (Platform::Android, FormFactor::Tablet) => tr("Android tablet"),
-        (Platform::Android, FormFactor::Phone) => tr("Android phone"),
-        (Platform::Android, _) => tr("Android device"),
-        (Platform::Ipad, _) => tr("iPad"),
-        (Platform::Macos, _) => tr("Mac"),
-        (Platform::Windows, _) => tr("Windows PC"),
-        (Platform::Linux, _) => tr("Linux PC"),
-        (Platform::Unknown, _) => tr("Patina device"),
-    };
-    label.to_owned()
 }
 
 #[cfg(test)]

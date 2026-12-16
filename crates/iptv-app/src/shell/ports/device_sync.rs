@@ -6,17 +6,50 @@ use iptv_runtime::Runtime;
 use iptv_sync::{DeviceSetup, SyncCounts, SyncTicket, TicketPurpose};
 use zeroize::Zeroizing;
 
-use super::{
-    BoxFuture, CameraKind, DeviceSyncPort, Extras, FormFactor, LiveDeviceSyncPort, PhotoScan,
-    Platform, SetupTarget, SyncRole, SyncScope, SyncStatus, device_name,
-};
-use crate::host::qr_scan;
+use iptv_core::capabilities::{FormFactor, Platform};
+
+use crate::host::qr_scan::{self, CameraKind, PhotoScan};
 use crate::host::vpn::{self, Operation, Status};
 use crate::kit::{
     i18n::{tr, trf},
     toast::notify,
 };
+use crate::stores::device_sync::{
+    CancelSetup, DeviceSyncPort, Extras, SetupTarget, SyncFailure, SyncRole, SyncScope, SyncStatus,
+};
+use crate::stores::ports::BoxFuture;
 use nsh_core::prelude::*;
+
+pub(crate) struct LiveDeviceSyncPort {
+    runtime: Rc<iptv_runtime::Runtime>,
+}
+
+impl LiveDeviceSyncPort {
+    pub(crate) fn new(runtime: Rc<iptv_runtime::Runtime>) -> Self {
+        Self { runtime }
+    }
+}
+
+/// What the other device calls this one: the name its user gave it, else what
+/// kind of device it is.
+fn device_name() -> String {
+    if let Some(name) = crate::wiring::device::name().or_else(crate::host::device_name) {
+        return name;
+    }
+    let form_factor = crate::wiring::device::host().form_factor;
+    let label = match (crate::host::PLATFORM, form_factor) {
+        (Platform::Android, FormFactor::Tv) => tr("Android TV"),
+        (Platform::Android, FormFactor::Tablet) => tr("Android tablet"),
+        (Platform::Android, FormFactor::Phone) => tr("Android phone"),
+        (Platform::Android, _) => tr("Android device"),
+        (Platform::Ipad, _) => tr("iPad"),
+        (Platform::Macos, _) => tr("Mac"),
+        (Platform::Windows, _) => tr("Windows PC"),
+        (Platform::Linux, _) => tr("Linux PC"),
+        (Platform::Unknown, _) => tr("Patina device"),
+    };
+    label.to_owned()
+}
 
 async fn approve(description: String) -> bool {
     nsh_base::alert_dialog()
@@ -58,11 +91,11 @@ fn send(runtime: Rc<Runtime>, target: SetupTarget, extras: Extras) -> BoxFuture<
         };
         if extras.profile {
             // Transfer only the chosen node. The update link stays with the sender.
-            let Some(crate::shell::ports::vpn::Selection {
+            let Some(super::vpn::Selection {
                 raw: bytes,
                 protocol,
                 ..
-            }) = crate::shell::ports::vpn::select(&runtime, None).await
+            }) = super::vpn::select(&runtime, None).await
             else {
                 return;
             };
@@ -101,7 +134,7 @@ fn receive(runtime: &Rc<Runtime>) {
         Some(Box::new(move |setup, counts| {
             Box::pin(async move {
                 let Some(runtime) = owner.upgrade() else {
-                    return Err(super::SyncFailure::LibrarySaveFailed);
+                    return Err(SyncFailure::LibrarySaveFailed);
                 };
                 review(&runtime, setup, counts).await
             })
@@ -113,7 +146,7 @@ async fn review(
     runtime: &Rc<Runtime>,
     mut setup: DeviceSetup,
     counts: SyncCounts,
-) -> Result<BoxFuture<Result<(), super::SyncFailure>>, super::SyncFailure> {
+) -> Result<BoxFuture<Result<(), SyncFailure>>, SyncFailure> {
     let generation = runtime.sync_generation();
     let mut lines = Vec::new();
     if !counts.is_empty() {
@@ -142,15 +175,15 @@ async fn review(
     }
     if let Some(raw) = &setup.profile {
         let Some(protocol) = vpn::protocol(raw.as_bytes()) else {
-            return Err(super::SyncFailure::InvalidProfile);
+            return Err(SyncFailure::InvalidProfile);
         };
         match vpn::operation(runtime, Operation::Inspect).await {
             Some(Status::Empty) => {}
             Some(_) => {
-                return Err(super::SyncFailure::ProfileExists);
+                return Err(SyncFailure::ProfileExists);
             }
             None => {
-                return Err(super::SyncFailure::ProfileUnavailable);
+                return Err(SyncFailure::ProfileUnavailable);
             }
         }
         lines.push(trf(
@@ -165,30 +198,30 @@ async fn review(
         || !approve(lines.join("\n")).await
         || generation != runtime.sync_generation()
     {
-        return Err(super::SyncFailure::Declined);
+        return Err(SyncFailure::Declined);
     }
     let profile = match setup.profile.take() {
         Some(raw) => Some(
             vpn::reserve_import(runtime, Zeroizing::new(raw.into_bytes()))
                 .await
-                .ok_or(super::SyncFailure::ProfileUnavailable)?,
+                .ok_or(SyncFailure::ProfileUnavailable)?,
         ),
         None => None,
     };
     let runtime = Rc::downgrade(runtime);
     Ok(Box::pin(async move {
-        let runtime = runtime.upgrade().ok_or(super::SyncFailure::Unreachable)?;
+        let runtime = runtime.upgrade().ok_or(SyncFailure::Unreachable)?;
         if let Some(guide) = setup.guide
             && !runtime.apply_guide_choices(guide, generation).await
         {
-            return Err(super::SyncFailure::GuideSaveFailed);
+            return Err(SyncFailure::GuideSaveFailed);
         }
         // Publish credentials last, only after all other selected writes succeed.
         if let Some(profile) = profile {
             if generation != runtime.sync_generation()
                 || vpn::operation(&runtime, profile).await != Some(Status::Saved)
             {
-                return Err(super::SyncFailure::ProfileUnavailable);
+                return Err(SyncFailure::ProfileUnavailable);
             }
             notify(tr("Profile saved. VPN is off."));
         }
@@ -223,7 +256,7 @@ impl DeviceSyncPort for LiveDeviceSyncPort {
         });
     }
 
-    fn send_setup(&self, target: SetupTarget, extras: Extras) -> super::CancelSetup {
+    fn send_setup(&self, target: SetupTarget, extras: Extras) -> CancelSetup {
         let task = spawn(send(Rc::clone(&self.runtime), target, extras));
         Box::new(move || task.cancel())
     }

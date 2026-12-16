@@ -5,6 +5,7 @@ pub(crate) mod backup;
 pub(crate) mod cast;
 pub(crate) mod chooser;
 pub(crate) mod custom_groups;
+pub(crate) mod device_sync;
 pub(crate) mod epg_sources;
 pub(crate) mod favorites_editor;
 pub(crate) mod guide_assign;

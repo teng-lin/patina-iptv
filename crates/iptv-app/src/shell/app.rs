@@ -26,6 +26,7 @@ use crate::screens::{
     vod_view,
 };
 use crate::shell::back::{bind_back, go_back};
+use crate::shell::ports::device_sync::LiveDeviceSyncPort;
 use crate::shell::ports::{
     LiveClipboardPort, LiveKeyboardPort, LiveNoticePort, LiveTaskPort,
     backup::LiveBackupPort,
@@ -46,7 +47,7 @@ use crate::shell::{
 };
 use crate::stores::backup::{BackupHooks, BackupStore};
 use crate::stores::custom_groups::{CustomGroupsHooks, CustomGroupsStore};
-use crate::stores::device_sync::{DeviceSyncStore, LiveDeviceSyncPort, SyncPhase};
+use crate::stores::device_sync::{DeviceSyncStore, SyncPhase};
 use crate::stores::epg_sources::{EpgSourcesHooks, EpgSourcesStore};
 use crate::stores::guide_assign::GuideAssignStore;
 use crate::stores::guide_inspect::{GuideInspectHooks, GuideInspectStore};
