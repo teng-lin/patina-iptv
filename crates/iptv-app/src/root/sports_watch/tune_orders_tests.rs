@@ -116,7 +116,7 @@ enum Leave {
 struct Starting {
     fx: FixtureStores,
     epoch: LiveTuneEpoch,
-    id: crate::root::live_tune::TuneId,
+    id: crate::kit::tune_ticket::TuneId,
     watch: Watch,
 }
 
@@ -410,11 +410,11 @@ fn go_live_keeps_the_group_saved_for_the_playing_channel() {
                 .expect("seeded channel 0 key");
 
             // Channel 0 plays live from the list's "All" entry: no group.
-            crate::playback::player::play(
+            crate::playback::tune_entry::tune_channel(
                 ui,
                 0,
                 Playback::Live,
-                crate::playback::player::TuneGroup::Current,
+                crate::kit::tune_ticket::TuneGroup::Current,
             );
             ready_on_main(&fx);
             assert_eq!(
@@ -440,7 +440,7 @@ fn go_live_keeps_the_group_saved_for_the_playing_channel() {
                     offset: 0,
                 }));
             let opens_before = fx.player.starting_selection();
-            crate::playback::player::go_live(ui);
+            crate::playback::player_keys::go_live(ui);
             assert_ne!(
                 fx.player.starting_selection(),
                 opens_before,
@@ -459,11 +459,11 @@ fn go_live_keeps_the_group_saved_for_the_playing_channel() {
             // list's group (none), so the check above would have seen it.
             fx.player_store
                 .command(PlayerCommand::SetPlayback(Playback::Live));
-            crate::playback::player::play(
+            crate::playback::tune_entry::tune_channel(
                 ui,
                 0,
                 Playback::Live,
-                crate::playback::player::TuneGroup::Current,
+                crate::kit::tune_ticket::TuneGroup::Current,
             );
             ready_on_main(&fx);
             assert_eq!(
@@ -502,11 +502,11 @@ fn last_channel_returns_to_the_previous_channel_and_records_it() {
                 )
             };
             for channel in [0, 1] {
-                crate::playback::player::play(
+                crate::playback::tune_entry::tune_channel(
                     ui,
                     channel,
                     Playback::Live,
-                    crate::playback::player::TuneGroup::Current,
+                    crate::kit::tune_ticket::TuneGroup::Current,
                 );
                 ready_on_main(&fx);
                 assert_eq!(crate::root::player::playing_untracked(ui), Some(channel));
