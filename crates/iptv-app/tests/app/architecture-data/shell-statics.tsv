@@ -1,52 +1,6 @@
 cast_handoff_trace.rs	CAST_OBSERVATIONS	test-support-only cast busy mirror and opt-in handoff write trace.
 guide/header.rs	ON	Debug overlay environment flag cache.
 guide/lists.rs	HINT_SHOWN	Visible navigation hint revision.
-host.rs	TUI_MODE	Host flag: TUI backend bypasses StickyCells trackball wrapper.
-host/backup_documents.rs	ANSWER	Android document picker callback.
-host/backup_documents.rs	CREATE_TEXT	Android non-stub text document creator probe signal.
-host/backup_documents.rs	OPEN	Android non-stub open-document picker probe signal.
-host/backup_documents.rs	PROBE	Android document picker probe request.
-host/backup_documents.rs	REQUEST	Android document picker signal.
-host/backup_documents.rs	SHARE	Android non-stub text share probe signal.
-host/diagnostics.rs	LOGGER	Process-wide forwarding diagnostic logger, panic hook and rotating log handles.
-host/native.rs	TEST_CAST	Synthetic receiver for headless Cast journeys.
-host/native.rs	TEST_NATIVE_CAST	Synthetic native sender port in isolated test processes.
-host/native.rs	TEST_NO_NETWORK_CAST	iPadOS without a network sender, in isolated test processes.
-host/native/android_transport.rs	RELAYS	JNI playback relay handles.
-host/native/apple_airplay/transport.rs	NEXT_ID	NSH native views use these IDs and weak references to attach to a runtime-owned sender.
-host/native/apple_airplay/transport.rs	VIEWS	NSH native views use these IDs and weak references to attach to a runtime-owned sender.
-host/native/casting/android.rs	HOST	The JNI class handle and non-owning callback IDs of Android's Cast foreground service.
-host/native/casting/android.rs	LEASES	The JNI class handle and non-owning callback IDs of Android's Cast foreground service.
-host/native/casting/android.rs	NEXT_LEASE	The JNI class handle and non-owning callback IDs of Android's Cast foreground service.
-host/native/credential_key.rs	TEST_KEY	Synthetic test key injection.
-host/native/credential_key/android.rs	KEY	Android keystore handle.
-host/native/credential_key/vpn/control.rs	CONTROL	Native routing worker handle shared by the Android recording service, JNI playback and the UI runtime.
-host/native/credential_key/vpn/engine.rs	ENTRY	Process-lifetime native library entry point shared across profile changes.
-host/native/diagnostics.rs	ACTIVATED	Process-wide forwarding diagnostic logger, panic hook and rotating log handles.
-host/native/diagnostics.rs	ANDROID_INIT	Process-wide forwarding diagnostic logger, panic hook and rotating log handles.
-host/native/diagnostics.rs	ENV_LOGGER	Process-wide forwarding diagnostic logger, panic hook and rotating log handles.
-host/native/diagnostics.rs	IN_PANIC	Process-wide forwarding diagnostic logger, panic hook and rotating log handles.
-host/native/diagnostics.rs	ORIGIN	Process-wide forwarding diagnostic logger, panic hook and rotating log handles.
-host/native/diagnostics.rs	PANIC_DIR	Process-wide forwarding diagnostic logger, panic hook and rotating log handles.
-host/native/diagnostics.rs	PANIC_HOOK	Process-wide forwarding diagnostic logger, panic hook and rotating log handles.
-host/native/diagnostics.rs	TEMP_SEQ	Process-wide forwarding diagnostic logger, panic hook and rotating log handles.
-host/native/external_player.rs	HOST	Android chooser JNI class handle.
-host/native/external_player.rs	PLAYBACK	External playback outlives the foreground activity.
-host/native/external_player.rs	TEST_HANDLER	test-support-only handler probe override.
-host/native/keep_awake.rs	FAILED	That hold failed, for the start notice.
-host/native/keep_awake.rs	HELD	The OS idle-sleep hold while a capture runs.
-host/native/notification_settings.rs	HOST	JNI VM/class handle for Android notification settings.
-host/native/platform_data.rs	ANDROID_FILES	Android files directory handle.
-host/native/platform_data.rs	HOST_STOP	The root owner's weak handle for off-thread host callbacks.
-host/native/platform_data.rs	TEST_DIRECTORY	Test-only explicit isolated storage handle.
-host/native/platform_data.rs	TUI_DEMO_PROFILE	Process-owned directory and ephemeral store key for the temporary terminal demo.
-host/native/process.rs	TRIM_IN_FLIGHT	Coalesces background glibc malloc_trim(0) requests.
-host/native/recording_host/android.rs	HOST	JNI VM/class handle for the recording host.
-host/native/simulator_entitlements.rs	ENTITLEMENTS	Immutable iOS simulator plist section.
-host/playlist_files/android.rs	HOST	Picked playlist documents JNI class handle.
-host/updates/android.rs	HOST	Direct APK installer JNI class handle.
-host/web.rs	FILES	Restored browser files are shared across app owners.
-host/web.rs	HOST_STOP	The root owner's weak handle, as natively.
 kit/clock.rs	SHOWN	Visible guide clock origin.
 kit/content_image.rs	CACHE	Artwork cache.
 kit/content_image.rs	CLIENT	Artwork transport cache.

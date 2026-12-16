@@ -16,7 +16,7 @@ mod cast_handoff_trace;
 pub mod guide;
 /// The platform host, its own crate since the trial extraction.
 use iptv_app_host as host;
-#[cfg(all(test, not(target_family = "wasm")))]
+#[cfg(test)]
 mod host_platform_data_tests;
 mod kit;
 mod library_ui;

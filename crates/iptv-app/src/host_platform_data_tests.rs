@@ -2,7 +2,8 @@
 //!
 //! They moved from `iptv-app-host`'s `native/platform_data.rs` unchanged
 //! when host became its own crate: they reach `App`, `test_support` and
-//! `wiring`, which the host crate cannot see.
+//! `wiring`, which the host crate cannot see. Native hosts only, as before.
+#![cfg(not(target_family = "wasm"))]
 
 use std::path::PathBuf;
 
