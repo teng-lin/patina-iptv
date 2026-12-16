@@ -14,7 +14,10 @@ pub use airplay_probe::AirPlayProbe;
 mod cast_handoff_trace;
 /// Guide values and navigation used by the shell.
 pub mod guide;
-mod host;
+/// The platform host, its own crate since the trial extraction.
+use iptv_app_host as host;
+#[cfg(all(test, not(target_family = "wasm")))]
+mod host_platform_data_tests;
 mod kit;
 mod library_ui;
 mod playback;

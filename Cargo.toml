@@ -16,6 +16,7 @@ members = [
     "crates/iptv-sqlcipher-init",
     "crates/iptv-search",
     "crates/iptv-app",
+    "crates/iptv-app-host",
     "crates/iptv-tui",
     "crates/iptv-player-mpv",
     "crates/iptv-library",
@@ -51,6 +52,7 @@ iptv-settings = { path = "crates/iptv-settings" }
 iptv-epg = { path = "crates/iptv-epg" }
 iptv-guide = { path = "crates/iptv-guide" }
 iptv-search = { path = "crates/iptv-search" }
+iptv-app-host = { path = "crates/iptv-app-host" }
 iptv-test-headless = { path = "crates/iptv-test-headless" }
 # The pinned upstream NSH checkout at the commit in nsh.rev.
 nsh-core = { path = "../nsh-patina/crates/nsh-core" }

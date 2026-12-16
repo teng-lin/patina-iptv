@@ -1,0 +1,112 @@
+[package]
+name = "iptv-app-host"
+description = "Patina's host glue: what differs by platform, behind one facade the app calls."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+# Each feature mirrors the iptv-app feature of the same name, which enables it.
+vpn = []
+sports-hub = []
+test-support = ["iptv-runtime/test-support", "iptv-cast/test-support", "iptv-player-mpv/test-support"]
+browser-package = ["iptv-presentation/external-catalog"]
+# Constructors iptv-app's unit tests use; its dev-dependency enables it.
+test-helpers = []
+
+[dependencies]
+iptv-runtime.workspace = true
+iptv-sync.workspace = true
+base64 = "0.22"
+iptv-core.workspace = true
+iptv-player-mpv.workspace = true
+iptv-providers.workspace = true
+iptv-import.workspace = true
+iptv-settings.workspace = true
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio = { version = "1", default-features = false, features = ["sync"] }
+nsh-core.workspace = true
+env_logger.workspace = true
+log.workspace = true
+serde_json.workspace = true
+zeroize = "1.8"
+
+# The native hosts (native/): the runtime's native services, iptv-net,
+# threads and Tokio.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+nsh-extra = { workspace = true, features = ["share", "camera"] }
+iptv-runtime = { workspace = true, features = ["native"] }
+iptv-sync = { workspace = true, features = ["native"] }
+iptv-net.workspace = true
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "sync"] }
+getrandom = "0.4"
+
+# The browser host (web/): iptv-web's adapters.
+[target.'cfg(target_family = "wasm")'.dependencies]
+# The adapters only, without the Live TV bridge.
+iptv-web = { path = "../iptv-web", default-features = false }
+# The browser store's memory files and their persistence (web/store.rs).
+iptv-store-sqlite.workspace = true
+# Artwork headers (NSH's own probe is native only).
+imagesize = "0.15"
+# The interface catalog read from the package (web.rs, browser-package).
+iptv-presentation.workspace = true
+
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+libloading = "0.8"
+iptv-net = { workspace = true, features = ["vpn"] }
+ring = "0.17"
+tempfile.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+
+[target.'cfg(unix)'.dependencies]
+# localtime_r for the device's UTC offset (native/clock.rs).
+libc = "0.2"
+
+[target.'cfg(any(target_os = "android", target_os = "linux", target_os = "macos", windows))'.dependencies]
+iptv-cast = { workspace = true, features = ["googlecast-streaming"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus-secret-service = { version = "4.1", features = ["crypto-rust"] }
+# The logind and portal sleep inhibitors while recording (native/keep_awake.rs).
+dbus = "0.9"
+nsh-platform-linux.workspace = true
+keyring = { version = "3.6.3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+nsh-platform-ios.workspace = true
+objc2 = "0.6.5"
+block2 = "0.6.2"
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIView", "UIResponder", "UIAccessibility", "UIApplication", "UIScene"] }
+# Native backup-exclusion values used by platform_data on device and simulator.
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSString", "NSURL", "NSValue", "NSNotification", "NSOperation", "NSObject", "block2"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+nsh-platform-windows.workspace = true
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[dev-dependencies]
+iptv-runtime = { workspace = true, features = ["test-support"] }
+rcgen = { version = "0.13", default-features = false, features = ["ring"] }
+rusqlite.workspace = true
+tempfile.workspace = true
+
+[build-dependencies]
+cc = "1"
+# The bundle id for the iOS simulator's entitlements (build.rs).
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -16,19 +16,20 @@ test = false
 
 [features]
 # Linux development builds include the separately built engine.
-vpn = []
+vpn = ["iptv-app-host/vpn"]
 # Enables the local Sports preview on landscape desktops and Android TV.
-sports-hub = []
+sports-hub = ["iptv-app-host/sports-hub"]
 # Synthetic fixture transport and key injection; never enabled in packages.
-test-support = ["iptv-runtime/test-support", "iptv-cast/test-support", "iptv-player-mpv/test-support"]
+test-support = ["iptv-app-host/test-support", "iptv-runtime/test-support", "iptv-cast/test-support", "iptv-player-mpv/test-support"]
 # A browser package (hosts/tizen-nsh) keeps its data out of the module,
 # whose size is its launch time: the interface languages' messages are
 # read per language from the package and the fonts are the page's (its
 # `fonts` option).
 # For the browser host only; native builds embed them.
-browser-package = ["iptv-presentation/external-catalog"]
+browser-package = ["iptv-app-host/browser-package", "iptv-presentation/external-catalog"]
 
 [dependencies]
+iptv-app-host.workspace = true
 iptv-runtime.workspace = true
 iptv-sync.workspace = true
 iptv-library.workspace = true
@@ -110,6 +111,8 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std",
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSString", "NSURL", "NSValue", "NSNotification", "NSOperation", "NSObject", "block2"] }
 
 [dev-dependencies]
+# The host's test constructors (`for_test`, `manual_test_clock`) for unit tests.
+iptv-app-host = { workspace = true, features = ["test-helpers"] }
 # Unit tests install their catalog explicitly in a fixture runtime.
 iptv-runtime = { workspace = true, features = ["test-support"] }
 # Syntax-only architecture inventory. This feature set is used by the test harness.
@@ -142,10 +145,7 @@ keyring = { version = "3.6.3", default-features = false, features = ["windows-na
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [build-dependencies]
-cc = "1"
 embed-resource = "3.0"
-# The bundle id for the iOS simulator's entitlements (build.rs).
-serde_json.workspace = true
 
 [[example]]
 name = "guide_window_preview"
