@@ -244,7 +244,19 @@ fn manual_package_route_is_reachable_between_install_and_skip_without_hidden_foc
     );
 }
 
-host::native_update_tests! {
+// Native update tests can exercise the actual runtime methods. The other
+// updater view tests use only the portable model and reactive handles.
+// (Moved from the host crate, whose `cfg(test)` does not cover this crate.)
+macro_rules! native_update_tests {
+    ($($item:item)*) => {
+        $(
+            #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows", target_os = "macos"))]
+            $item
+        )*
+    };
+}
+
+native_update_tests! {
     #[component]
     fn UpdateOverlap() -> impl IntoElement {
         use iptv_runtime::app_updates::github::{DownloadLink, ReleaseCheck, ReleaseInfo};
