@@ -1298,7 +1298,6 @@ shell/app.rs	stores::cast::PairingAction
 shell/app.rs	stores::custom_groups::CustomGroupsHooks
 shell/app.rs	stores::custom_groups::CustomGroupsStore
 shell/app.rs	stores::device_sync::DeviceSyncStore
-shell/app.rs	stores::device_sync::LiveDeviceSyncPort
 shell/app.rs	stores::device_sync::SyncPhase
 shell/app.rs	stores::epg_sources::EpgSourcesHooks
 shell/app.rs	stores::epg_sources::EpgSourcesStore
@@ -1401,6 +1400,7 @@ shell/desktop/quit_confirm.rs	root::chrome::ChromeCommand
 shell/desktop/quit_confirm.rs	root::chrome::apply
 shell/desktop/quit_confirm.rs	root::chrome::quit_confirm
 shell/desktop/quit_confirm.rs	root::chrome::quit_confirm_untracked
+shell/desktop/quit_confirm.rs	stores::chrome::quit_confirm
 shell/desktop/quit_confirm_view.rs	stores::chrome::ChromeStore
 shell/exit_confirmation.rs	root::chrome::ChromeCommand
 shell/exit_confirmation.rs	root::chrome::apply
@@ -1587,6 +1587,15 @@ shell/ports/chooser.rs	stores::chooser::HistoryItem
 shell/ports/chooser.rs	stores::ports::BoxFuture
 shell/ports/custom_groups.rs	stores::custom_groups::CustomGroupsPort
 shell/ports/custom_groups.rs	stores::ports::BoxFuture
+shell/ports/device_sync.rs	stores::device_sync::CancelSetup
+shell/ports/device_sync.rs	stores::device_sync::DeviceSyncPort
+shell/ports/device_sync.rs	stores::device_sync::Extras
+shell/ports/device_sync.rs	stores::device_sync::SetupTarget
+shell/ports/device_sync.rs	stores::device_sync::SyncFailure
+shell/ports/device_sync.rs	stores::device_sync::SyncRole
+shell/ports/device_sync.rs	stores::device_sync::SyncScope
+shell/ports/device_sync.rs	stores::device_sync::SyncStatus
+shell/ports/device_sync.rs	stores::ports::BoxFuture
 shell/ports/epg_sources.rs	stores::epg_sources::EpgSourcesPort
 shell/ports/epg_sources.rs	stores::epg_sources::GuideStatusFact
 shell/ports/epg_sources.rs	stores::ports::BoxFuture
@@ -1643,6 +1652,7 @@ shell/startup_view.rs	root::chrome::apply
 shell/startup_view.rs	root::chrome::store_failure_scroll
 shell/startup_view.rs	root::chrome::store_startup_failure
 shell/startup_view.rs	root::chrome::store_startup_failure_untracked
+shell/startup_view.rs	stores::chrome::startup_failure
 stores/backup.rs	stores::ports::BoxFuture
 stores/backup.rs	stores::ports::NoticePort
 stores/backup.rs	stores::ports::StoreNotice
@@ -1813,6 +1823,7 @@ wiring/performance_probe.rs	root::guide::visible_rows_untracked
 wiring/performance_probe.rs	root::player::playing_untracked
 wiring/performance_probe.rs	root::player::try_player
 wiring/performance_probe.rs	root::shared::library_shown_untracked
+wiring/performance_probe.rs	stores::chrome::performance_probe
 wiring/playback_chrome.rs	stores::chrome::ChromeCommand
 wiring/playback_chrome.rs	stores::chrome::ChromeStore
 wiring/runtime_events.rs	root::chrome::ChromeCommand
