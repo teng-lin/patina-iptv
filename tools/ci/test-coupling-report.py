@@ -372,6 +372,10 @@ playback-root\topen_more\troot/play_bar.rs
             {(file, function): (kind, "workflow", "reason") for file, function, kind in registry},
         )
 
+    @staticmethod
+    def revision(workflow):
+        return REPORT.RevisionReport(["", ""], {}, {}, None, None, workflow)
+
     def test_workflow_sites_list_only_functions_that_newly_command_more_features(self):
         base = self.scan([
             ("root/a.rs", "same", "b,c", "b::x;c::y"),
@@ -400,23 +404,21 @@ playback-root\topen_more\troot/play_bar.rs
     def test_workflow_sites_lead_the_comparison_and_never_count(self):
         base = self.scan([])
         head = self.scan([("root/a.rs", "fresh", "b,c", "b::x;c::y")])
-        report = lambda workflow: REPORT.RevisionReport(["", ""], {}, {}, None, None, workflow)
-        text = REPORT.compare(report(head), report(base), "Head", "Base")
+        text = REPORT.compare(self.revision(head), self.revision(base), "Head", "Base")
         joined = "\n".join(text)
         self.assertEqual(text[0], "## Head · Base")
         self.assertLess(joined.index("### Workflow sites"), joined.index("### Crossing changes"))
         self.assertIn("| root/a.rs | fresh | b, c | b, c | b::x → c::y |", joined)
         self.assertIn("Answer each in the PR body", joined)
-        quiet = "\n".join(REPORT.compare(report(base), report(base), "Head", "Base"))
+        quiet = "\n".join(REPORT.compare(self.revision(base), self.revision(base), "Head", "Base"))
         self.assertIn("No function newly commands two or more other features", quiet)
 
     def test_a_head_file_without_a_feature_fails_loudly_and_a_base_one_does_not(self):
         clean = self.scan([])
         unmapped = self.scan([], unmapped=["newtree/x.rs"])
-        report = lambda workflow: REPORT.RevisionReport(["", ""], {}, {}, None, None, workflow)
         with self.assertRaisesRegex(ValueError, "newtree/x.rs"):
-            REPORT.compare(report(unmapped), report(clean), "Head", "Base")
-        REPORT.compare(report(clean), report(unmapped), "Head", "Base")
+            REPORT.compare(self.revision(unmapped), self.revision(clean), "Head", "Base")
+        REPORT.compare(self.revision(clean), self.revision(unmapped), "Head", "Base")
 
     def test_the_scan_files_are_read_with_the_registry_keyed_by_file_and_function(self):
         self.rows("workflow-sites", "root/a.rs\tgo\tb,c\tb::x;c::y\n")
