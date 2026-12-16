@@ -1,7 +1,7 @@
 //! The recovery state of a store that failed to open at startup
 //! (`shell::startup_view`).
 
-use iptv_presentation::library_recovery::{Cause as RecoveryCause, Recovery};
+use iptv_presentation::library_recovery::Recovery;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Cause {
@@ -17,18 +17,6 @@ pub(crate) enum Cause {
     },
     RestartRequired(&'static str),
     Other(&'static str),
-}
-
-impl Cause {
-    pub(crate) fn recovery_cause(&self) -> RecoveryCause {
-        match self {
-            Self::Corrupt => RecoveryCause::Corrupt,
-            Self::KeyUnavailable(_) | Self::LinuxLibraryKey { .. } => RecoveryCause::KeyUnavailable,
-            Self::Newer { .. } => RecoveryCause::NewerSchema,
-            Self::RestartRequired(_) => RecoveryCause::RestartRequired,
-            Self::Other(_) => RecoveryCause::Other,
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

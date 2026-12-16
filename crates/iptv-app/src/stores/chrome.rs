@@ -19,6 +19,21 @@ pub(crate) mod performance_probe;
 pub(crate) mod quit_confirm;
 pub(crate) mod startup_failure;
 
+// Private here so the probe adds no public function to the store.
+#[cfg(feature = "test-support")]
+impl performance_probe::Probe {
+    fn record_first_render(&mut self, token: u64) -> bool {
+        let first = self.events.len() == 1;
+        self.events.push(serde_json::json!({
+            "kind": "first-render",
+            "selection": 1,
+            "token": token,
+            "at_us": self.started.elapsed().as_micros() as u64,
+        }));
+        first
+    }
+}
+
 /// Cross-feature callbacks needed by chrome views (`quit_confirm_view`,
 /// `startup_recovery_view`).
 #[derive(Clone)]

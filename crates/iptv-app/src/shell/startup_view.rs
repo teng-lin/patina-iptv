@@ -1,11 +1,25 @@
 //! Startup splash and the recovery screen for a store that failed to open.
 
-use iptv_presentation::library_recovery::{Action as RecoveryAction, Effect, Recovery, Retry};
+use iptv_presentation::library_recovery::{
+    Action as RecoveryAction, Cause as RecoveryCause, Effect, Recovery, Retry,
+};
 use nsh_core::prelude::Owner;
 
 pub(crate) use crate::kit::ui_kit::APP_NAME;
 pub(crate) use crate::stores::chrome::startup_failure::StoreFailure;
 pub(super) use crate::stores::chrome::startup_failure::{Cause, Notice};
+
+impl Cause {
+    fn recovery_cause(&self) -> RecoveryCause {
+        match self {
+            Self::Corrupt => RecoveryCause::Corrupt,
+            Self::KeyUnavailable(_) | Self::LinuxLibraryKey { .. } => RecoveryCause::KeyUnavailable,
+            Self::Newer { .. } => RecoveryCause::NewerSchema,
+            Self::RestartRequired(_) => RecoveryCause::RestartRequired,
+            Self::Other(_) => RecoveryCause::Other,
+        }
+    }
+}
 
 /// Widest the splash's wordmark is drawn, in dp, on a phone, tablet or
 /// desktop window of ordinary size: there it stays a mark in the middle of
