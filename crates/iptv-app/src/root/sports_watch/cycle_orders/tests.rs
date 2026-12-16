@@ -391,3 +391,292 @@ fn back_from_full_screen_with_no_game_from_the_hub_touches_nothing() {
         })
     });
 }
+
+// ---- 3. the outcome of a start, and the replay/live switch ------------------
+
+#[derive(Clone, Copy, Debug)]
+enum Heard {
+    Started,
+    Ended,
+    Recovered,
+}
+
+/// What the watch holds after it heard `heard` for its pending choice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct After {
+    pending: bool,
+    remembered: bool,
+    replay_bound: bool,
+    last_is_channel: bool,
+}
+
+/// A choice on channel 0 (which plays and is ready) is pending; the player
+/// plays live or an archive of the game's own airing; the watch hears `heard`.
+fn hear(replay_choice: bool, archive_playing: bool, heard: Heard) -> After {
+    let seen = Arc::new(Mutex::new(None));
+    let out = Arc::clone(&seen);
+    run_seeded_async(SeedOptions::default(), move |env| {
+        Box::pin(async move {
+            let lane = lane(&env);
+            let ui = lane.fx.owner;
+            let mut chosen = game("e-heard", lane.ch0_id.clone(), WatchStatus::Confirmed);
+            chosen.from_hub = false;
+            let airing = chosen.option.airing;
+            if archive_playing {
+                lane.fx
+                    .player_store
+                    .command(PlayerCommand::SetPlayback(Playback::CatchUp {
+                        start: 0,
+                        offset: 0,
+                        window: Some(iptv_guide::playback::Archive {
+                            start: airing.start(),
+                            end: airing.end(),
+                        }),
+                    }));
+            }
+            let id = lane
+                .epoch
+                .begin(LiveHistoryTiming::OnFirstReady)
+                .expect("a choice")
+                .id;
+            let mut chosen_selection = selection(chosen);
+            chosen_selection.replay = replay_choice;
+            registration(ui, chosen_selection)(id);
+            let outcome = match heard {
+                Heard::Started => Outcome::Started(id),
+                Heard::Ended => Outcome::Ended(id),
+                Heard::Recovered => Outcome::Recovered,
+            };
+            ui.run(|| on_outcome(ui, outcome));
+            let watch = lane.watch;
+            *out.lock().unwrap() = Some(After {
+                pending: pending_id(watch).is_some(),
+                remembered: watch.games.with_untracked(|games| !games.is_empty()),
+                replay_bound: watch.replay.with_untracked(|slot| slot.is_some()),
+                last_is_channel: watch.last.with(|last| last.as_ref() == Some(&lane.ch0_id)),
+            });
+            lane.fx.dispose();
+        })
+    });
+    let after = seen.lock().unwrap().clone();
+    after.expect("the scenario ran")
+}
+
+fn after(pending: bool, remembered: bool, replay_bound: bool, last_is_channel: bool) -> After {
+    After {
+        pending,
+        remembered,
+        replay_bound,
+        last_is_channel,
+    }
+}
+
+/// A live choice that plays live is the game over video: remembered, no
+/// replay, and the channel is noted as last seen.
+#[test]
+fn a_started_live_choice_playing_live_is_remembered() {
+    assert_eq!(
+        hear(false, false, Heard::Started),
+        after(false, true, false, true)
+    );
+}
+
+/// A replay choice that plays the archive binds the replay and is not
+/// remembered as a live game.
+#[test]
+fn a_started_replay_choice_playing_the_archive_binds_the_replay_only() {
+    assert_eq!(
+        hear(true, true, Heard::Started),
+        after(false, false, true, false)
+    );
+}
+
+/// The choice and the playback disagree (a replay that opened live, a live
+/// choice that opened an archive): the choice is consumed and nothing of it
+/// is kept, neither as a game nor as a replay.
+#[test]
+fn a_start_whose_playback_disagrees_with_the_choice_leaves_nothing_behind() {
+    assert_eq!(
+        hear(true, false, Heard::Started),
+        after(false, false, false, true),
+        "a replay choice that plays live"
+    );
+    assert_eq!(
+        hear(false, true, Heard::Started),
+        after(false, false, false, false),
+        "a live choice that plays an archive"
+    );
+}
+
+/// The choice ended (refused, overtaken, cancelled): it is consumed, nothing
+/// commits, and the channel is not noted either.
+#[test]
+fn an_ended_choice_is_consumed_without_committing() {
+    assert_eq!(
+        hear(false, false, Heard::Ended),
+        after(false, false, false, false)
+    );
+}
+
+/// A channel-only recovery says nothing about the choice: it stays pending
+/// for its own outcome.
+#[test]
+fn a_recovery_leaves_the_pending_choice_alone() {
+    assert_eq!(
+        hear(false, false, Heard::Recovered),
+        after(true, false, false, true)
+    );
+}
+
+// ---- 4. abandon and abandon_unstarted over a started choice -----------------
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Left {
+    pending: bool,
+    tune_continues: bool,
+}
+
+fn leave_started_game(abandon_unstarted_only: bool) -> (Vec<Left>, Left) {
+    let seen = Arc::new(Mutex::new((Vec::new(), None)));
+    let out = Arc::clone(&seen);
+    run_seeded_async(SeedOptions::default(), move |env| {
+        Box::pin(async move {
+            let lane = lane(&env);
+            let ui = lane.fx.owner;
+            let id = start(
+                ui,
+                1,
+                selection(game(
+                    "e-started",
+                    lane.ch1_id.clone(),
+                    WatchStatus::Confirmed,
+                )),
+            );
+            assert!(crate::root::live_tune::starting(ui, id));
+            let (epoch, watch) = (lane.epoch, lane.watch);
+            let tap = record_effect(ui, move || Left {
+                pending: watch.pending.with(|slot| slot.is_some()),
+                tune_continues: untracked(|| epoch.continues(id)),
+            });
+            ui.run(|| {
+                if abandon_unstarted_only {
+                    abandon_unstarted(ui);
+                } else {
+                    abandon(ui);
+                }
+            });
+            *out.lock().unwrap() = (
+                tap.borrow().clone(),
+                Some(Left {
+                    pending: pending_id(watch).is_some(),
+                    tune_continues: untracked(|| epoch.continues(id)),
+                }),
+            );
+            lane.fx.dispose();
+        })
+    });
+    let (changes, after) = seen.lock().unwrap().clone();
+    (changes, after.expect("the scenario ran"))
+}
+
+/// `abandon_unstarted` leaves a choice the player already started: that one
+/// is being promoted, not abandoned. Nothing changes for anyone watching.
+#[test]
+fn abandon_unstarted_keeps_a_choice_the_player_already_started() {
+    let (changes, after) = leave_started_game(true);
+    let kept = Left {
+        pending: true,
+        tune_continues: true,
+    };
+    assert_eq!(changes, [kept.clone()], "no change was delivered");
+    assert_eq!(after, kept);
+}
+
+/// `abandon` (Sports turned off, hub closed) retires the same started
+/// choice: the pending game goes and its tune with it, in one delivery.
+#[test]
+fn abandon_retires_a_started_choice_in_one_delivery() {
+    let (changes, after) = leave_started_game(false);
+    assert_eq!(
+        changes,
+        [
+            Left {
+                pending: true,
+                tune_continues: true,
+            },
+            Left {
+                pending: false,
+                tune_continues: false,
+            },
+        ]
+    );
+    assert_eq!(
+        after,
+        Left {
+            pending: false,
+            tune_continues: false,
+        }
+    );
+}
+
+// ---- 5. previous (Right) -----------------------------------------------------
+
+/// An unverified game on the previous channel plays as its channel, keeping
+/// the game: the game is registered with the tune as pending, asks nothing,
+/// does not go full screen and is not a replay.
+#[test]
+fn previous_of_an_unverified_game_registers_it_as_a_quiet_live_choice() {
+    run_seeded_async(SeedOptions::default(), |env| {
+        Box::pin(async move {
+            let lane = lane(&env);
+            let ui = lane.fx.owner;
+            let mut possible = game("e-possible", lane.ch1_id.clone(), WatchStatus::Possible);
+            possible.from_hub = false;
+            remember(ui, lane.watch, possible.clone());
+            let key = env
+                .runtime
+                .schedule()
+                .channel_key(1)
+                .expect("seeded channel 1 key");
+            assert_eq!(pending_id(lane.watch), None);
+            assert!(ui.run(|| previous(ui, &key)));
+            let id = pending_id(lane.watch).expect("the game is pending");
+            let pending = lane
+                .watch
+                .pending
+                .with_untracked(|slot| slot.clone())
+                .expect("pending");
+            assert_eq!(pending.selection, selection(possible));
+            assert_eq!(
+                untracked(|| lane.fx.player.starting_selection()),
+                Some(id),
+                "the selection is starting it"
+            );
+            lane.fx.dispose();
+        })
+    });
+}
+
+/// A verified game whose airing the guide no longer offers is not taken:
+/// `previous` refuses, and nothing is registered or started.
+#[test]
+fn previous_of_a_verified_game_without_a_current_choice_refuses() {
+    run_seeded_async(SeedOptions::default(), |env| {
+        Box::pin(async move {
+            let lane = lane(&env);
+            let ui = lane.fx.owner;
+            let mut confirmed = game("e-gone", lane.ch1_id.clone(), WatchStatus::Confirmed);
+            confirmed.from_hub = false;
+            remember(ui, lane.watch, confirmed);
+            let key = env
+                .runtime
+                .schedule()
+                .channel_key(1)
+                .expect("seeded channel 1 key");
+            assert!(!ui.run(|| previous(ui, &key)));
+            assert_eq!(pending_id(lane.watch), None);
+            assert_eq!(untracked(|| lane.fx.player.starting_selection()), None);
+            lane.fx.dispose();
+        })
+    });
+}
