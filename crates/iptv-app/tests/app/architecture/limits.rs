@@ -331,3 +331,34 @@ fn game_check_reader_check_finds_paths_and_imports() {
     let words = "fn note() { log(\"asking\"); crate::root::sports_watch::key(ui, a); }";
     assert!(!reads_game_check_from_sports("shell/app.rs", words));
 }
+
+/// The steps that leave the playing content for an on-demand start run in
+/// `Player::depart_for_on_demand`, in one order. Other files start playback
+/// through `play_recording` and `play_vod` instead of repeating them.
+#[test]
+fn leaving_content_for_on_demand_stays_inside_the_player() {
+    const OWNER: &str = "playback/player.rs";
+    const STEPS: &[&str] = &[
+        "close_recording_playback(",
+        "leave_live_for_on_demand(",
+        "depart_for_on_demand(",
+    ];
+    let (root, files) = app_sources();
+    let mut found = Vec::new();
+    for file in &files {
+        let name = file_name(&root, file);
+        if name == OWNER || name.ends_with("/tests.rs") {
+            continue;
+        }
+        let code = shipped(&code(file));
+        for step in STEPS {
+            if code.contains(step) {
+                found.push(format!("{name}: {step}"));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "departure steps run outside `{OWNER}`; start through play_recording or play_vod: {found:#?}"
+    );
+}
