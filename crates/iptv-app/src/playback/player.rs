@@ -2986,8 +2986,21 @@ mod admitted_start_tests {
     #[derive(Clone, Default)]
     struct StartObservations(Rc<RefCell<Vec<StartState>>>);
 
+    thread_local! {
+        /// Whether surface 0 holds a viewing reservation at each observed phase.
+        static VIEWING: RefCell<Vec<(StartPhase, bool)>> = const { RefCell::new(Vec::new()) };
+    }
+
     pub(super) fn observe(owner: Owner, phase: StartPhase) {
         if let Some(StartObservations(observations)) = owner.run(use_context) {
+            VIEWING.with(|v| {
+                v.borrow_mut().push((
+                    phase,
+                    runtime_owner::runtime()
+                        .viewing_reservation_revision(0)
+                        .is_some(),
+                ))
+            });
             use crate::root::player;
             let store = owner
                 .run(crate::stores::window::WindowSet::lookup)
@@ -3048,7 +3061,43 @@ mod admitted_start_tests {
         );
     }
 
+    /// What surface 0's viewing reservation does when a viewer who is
+    /// watching a live channel starts an on-demand item. Recording starts
+    /// release it (`ViewingReleased`); a first VOD start reaches
+    /// `ChannelPublished` and `load` without releasing or replacing it.
+    /// (`reopen` reserves the VOD's own source; the first start does not.)
+    /// Pinned as is: whether a VOD start should release or reserve is the
+    /// project owner's decision (viewing-release-vod report).
+    #[test]
+    fn the_viewing_reservation_through_an_on_demand_start_from_live() {
+        use StartPhase::*;
+        let held = |vod| {
+            on_demand_run(vod);
+            VIEWING.with(|v| v.borrow().clone())
+        };
+        let recording = held(false);
+        assert!(
+            recording.contains(&(ChannelPublished, true)),
+            "{recording:?}"
+        );
+        assert!(
+            recording.contains(&(ViewingReleased, false)),
+            "{recording:?}"
+        );
+        let vod = held(true);
+        assert!(!vod.is_empty());
+        assert!(
+            vod.iter().all(|(_, reserved)| *reserved),
+            "VOD does not release the live reservation before load: {vod:?}"
+        );
+    }
+
     fn on_demand_phases(vod: bool) -> Vec<StartPhase> {
+        on_demand_run(vod).into_iter().map(|s| s.phase).collect()
+    }
+
+    fn on_demand_run(vod: bool) -> Vec<StartState> {
+        VIEWING.with(|v| v.borrow_mut().clear());
         use iptv_presentation::lists::{ALL, ChannelList};
 
         let ns = Runtime::default();
@@ -3072,6 +3121,10 @@ mod admitted_start_tests {
             player.command(PlayerCommand::SetPlayback(Playback::Live));
         });
         let source = PlaySource::new("https://example.test/on-demand.ts");
+        assert!(
+            runtime.reserve_viewing(0, iptv_library::SourceId(1)),
+            "the live channel holds a viewing reservation"
+        );
         runtime_owner::with_runtime(runtime, || {
             ui.run(|| {
                 if vod {
@@ -3081,7 +3134,7 @@ mod admitted_start_tests {
                 }
             });
         });
-        observed.0.borrow().iter().map(|s| s.phase).collect()
+        observed.0.take()
     }
 
     #[test]
