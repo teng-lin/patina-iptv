@@ -181,7 +181,7 @@ tasks.matching { it.name == "preDirectReleaseBuild" }.configureEach {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20250107")
+    testImplementation("org.json:json:20261213")
     implementation("androidx.core:core:1.15.0")
     val media3 = "1.11.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
