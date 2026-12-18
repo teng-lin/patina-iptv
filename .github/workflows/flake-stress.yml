@@ -1,0 +1,127 @@
+name: Flake stress
+# Measures the flake rate: the same build's suites run several times under CPU
+# load (tools/ci/flake-stress.py), so failures can be counted per test and per
+# likely cause. Flaky failures are data, not a red job: the job fails only when
+# the harness itself broke (a build that failed, a suite that ran no test).
+# It never sets IPTV_TEST_WAIT_SCALE (ci.yml sets 2 on macOS): those crutches
+# are what these numbers are meant to justify removing.
+# Scheduled workflows run only from the default branch.
+on:
+  schedule:
+    - cron: '17 3 * * *'   # Linux, nightly, off-hours UTC
+    - cron: '43 4 * * 0'   # macOS, weekly (Sunday)
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Which job to run
+        type: choice
+        default: linux
+        options: [linux, macos, both]
+      runs:
+        description: N, the times every suite runs (default 3 on Linux, 2 on macOS)
+        type: string
+        default: ''
+      load:
+        description: Busy loops per core (0 for none)
+        type: string
+        default: '1'
+permissions:
+  contents: read
+concurrency:
+  # One stress run at a time: the 20-job account limit is shared with validation.
+  group: flake-stress
+  cancel-in-progress: false
+env:
+  FEATURES: iptv-runtime/test-support,iptv-app/test-support
+jobs:
+  linux:
+    if: >-
+      github.repository == 'teng-lin/patina-iptv' &&
+      (github.event_name == 'schedule' && github.event.schedule == '17 3 * * *' ||
+       github.event_name == 'workflow_dispatch' && inputs.platform != 'macos')
+    name: stress (linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+        timeout-minutes: 25
+        with:
+          cache-on-failure: 'true'
+          apt-packages: xvfb libgl1-mesa-dri libxtst6
+          # The app part's cache; a stress run never writes it.
+          cache-key: host-v2-app
+          cargo-cache-save: 'false'
+      - name: Stress the suites
+        env:
+          RUNS: ${{ inputs.runs || '3' }}
+          LOAD: ${{ inputs.load || '1' }}
+          OUT: ${{ runner.temp }}/flake-stress
+          IPTV_REQUIRE_PLAYER_TESTS: '1'
+          IPTV_RS_TEST_JOBS: '6'
+          # IPTV_TEST_WAIT_SCALE and IPTV_TEST_QUERY_DEADLINE stay unset on purpose.
+        run: |
+          python3 tools/ci/flake-stress.py --runs "$RUNS" --load "$LOAD" --out "$OUT" --timeout 3600 \
+            --prepare "cargo test --locked --features $FEATURES -p iptv-app --test app --no-run" \
+            --prepare "cargo test --locked --features $FEATURES -p iptv-net -p iptv-runtime -p iptv-cast --no-run" \
+            --suite "app=cargo test --locked --features $FEATURES -p iptv-app --test app -- --format=pretty --test-threads 6" \
+            --suite "core=cargo test --locked --features $FEATURES -p iptv-net -p iptv-runtime -p iptv-cast -- --format=pretty"
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/flake-stress/summary.md" ]; then cat "$RUNNER_TEMP/flake-stress/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: flake-stress-linux-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/flake-stress
+          if-no-files-found: warn
+          retention-days: 30
+  macos:
+    if: >-
+      github.repository == 'teng-lin/patina-iptv' &&
+      (github.event_name == 'schedule' && github.event.schedule == '43 4 * * 0' ||
+       github.event_name == 'workflow_dispatch' && inputs.platform != 'linux')
+    name: stress (macos)
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+        timeout-minutes: 25
+        with:
+          cache-on-failure: 'true'
+          apt-packages: xvfb libgl1-mesa-dri libxtst6
+          cache-key: host-v2
+          cargo-cache-save: 'false'
+      - name: Stress the suites
+        env:
+          RUNS: ${{ inputs.runs || '2' }}
+          LOAD: ${{ inputs.load || '1' }}
+          OUT: ${{ runner.temp }}/flake-stress
+          IPTV_REQUIRE_PLAYER_TESTS: '1'
+          IPTV_RS_TEST_JOBS: '12'
+          # IPTV_TEST_WAIT_SCALE stays unset here although ci.yml sets 2 on macOS: this measures without it.
+        run: |
+          python3 tools/ci/flake-stress.py --runs "$RUNS" --load "$LOAD" --out "$OUT" --timeout 3600 \
+            --prepare "cargo test --locked --features $FEATURES -p iptv-app --test app --no-run" \
+            --prepare "cargo test --locked --features $FEATURES -p iptv-net -p iptv-runtime -p iptv-cast --no-run" \
+            --suite "app=cargo test --locked --features $FEATURES -p iptv-app --test app -- --format=pretty --test-threads 12" \
+            --suite "core=cargo test --locked --features $FEATURES -p iptv-net -p iptv-runtime -p iptv-cast -- --format=pretty"
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/flake-stress/summary.md" ]; then cat "$RUNNER_TEMP/flake-stress/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: flake-stress-macos-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/flake-stress
+          if-no-files-found: warn
+          retention-days: 30

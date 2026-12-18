@@ -393,6 +393,44 @@ the wait observes the right state, and a timeout increase or retry does not
 hide a race. For flake fixes, include the category and fail-before/pass-after
 evidence in the PR.
 
+### Measuring the flake rate
+
+Fixing flakes one at a time gives no overall rate. `tools/ci/flake-stress.py`
+runs the same build's suites N times, optionally under CPU load, and counts
+failures per test (k of N runs), per likely cause (the categories above, where
+the message makes one clear, else `unknown`) and per binary. A scenario that
+failed in its own process is read from the child's panic, and lane I's
+`[in flight: ...; previous step: ...]` suffix is parsed when it is present.
+
+```bash
+python3 tools/ci/flake-stress.py --runs 3 --load 1 --out flake-out \
+  --wrapper /path/to/cargo-slot \
+  --prepare 'cargo test --locked --features iptv-runtime/test-support,iptv-app/test-support -p iptv-app --test app --no-run' \
+  --suite 'app=cargo test --locked --features iptv-runtime/test-support,iptv-app/test-support -p iptv-app --test app -- --format=pretty --test-threads 6'
+```
+
+- `--load K` starts K busy processes per core. The script always kills them,
+  also on Ctrl-C and on error. `--wrapper` replaces a leading `cargo`.
+- It writes every run's full log under `flake-out/logs/`, `results.jsonl` (one
+  row per failure: run, test, binary, panic location, message, the lane I
+  fields, cause guess), `meta.json` and `summary.md`. The exit code is 0 when
+  tests fail (flakes are data) and 2 only when the harness broke.
+- It never sets `IPTV_TEST_WAIT_SCALE`, and `summary.md` records whether the
+  environment had it. A test that fails in every run is a real failure, not a
+  flake, and is marked so.
+- The `Flake stress` workflow (`.github/workflows/flake-stress.yml`) runs the
+  app scenarios and the iptv-net, iptv-runtime and iptv-cast tests nightly on
+  Linux (N=3, load 1) and weekly on macOS (N=2). A scheduled workflow runs only
+  from the default branch. It uploads `flake-stress-<platform>-<attempt>`
+  artifacts and writes `summary.md` to the job summary; its status is red only
+  when the harness broke. `tools/ci/flake-trend.py --runs 14` downloads the
+  last K runs' `results.jsonl` and prints per-test rates over time, with tests
+  that newly appear listed first.
+
+These numbers are the input for removing the crutches: `IPTV_TEST_WAIT_SCALE=2`
+(macOS and Windows CI) and `IPTV_TEST_QUERY_DEADLINE=off` (`isolated.rs`). Remove
+them only after the nightly rates show no failure that they were hiding.
+
 ### Runtime checks
 
 The Linux `cargo test` parent requires every isolated scenario to have zero
