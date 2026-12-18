@@ -278,6 +278,42 @@ impl Drop for App {
 
 mod recording;
 
+/// Runs `run` where a guide read's standard deadline cannot expire.
+///
+/// `query_sports` stops scanning at half of `QUERY_DEADLINE` (3 s of real
+/// time) and then reports `GuideCoverage::Unknown`. On a loaded machine the
+/// scan of a large guide can pass that point, so a test that asserts the
+/// coverage of a full scan would be decided by machine load
+/// (docs/test-stability.md, "The guide-read deadline is off in app
+/// scenarios"). The variable is read by every query in the process, so the
+/// test runs in a child process of its own, as the app scenarios do. Export
+/// `IPTV_TEST_QUERY_DEADLINE` (for example `=real`) to keep the deadline.
+fn without_query_deadline(test: &str, run: impl FnOnce()) {
+    use iptv_runtime::inspection::QUERY_DEADLINE_ENV;
+    const CHILD: &str = "IPTV_SPORTS_JOURNEYS_SCENARIO";
+    let name = format!("sports_journeys::{test}");
+    if std::env::var(CHILD).as_deref() == Ok(name.as_str()) {
+        run();
+        return;
+    }
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args([name.as_str(), "--exact", "--nocapture"])
+        .env(CHILD, &name);
+    if std::env::var_os(QUERY_DEADLINE_ENV).is_none() {
+        command.env(QUERY_DEADLINE_ENV, "off");
+    }
+    let child = command.output().unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success(),
+        "{name} failed: {stdout}{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    // A filter that matched nothing would pass without running the test.
+    assert!(stdout.contains("1 passed"), "{name} did not run: {stdout}");
+}
+
 #[test]
 fn live_listing_verification_follows_the_program_displayed_at_a_subminute_boundary() {
     let mut app = App::new();
@@ -355,51 +391,56 @@ fn replay_rechecks_the_same_channel_and_exact_airing_after_a_guide_refresh() {
 
 #[test]
 fn ordinary_programs_do_not_crowd_out_games_on_later_guide_channels() {
-    const CHANNELS: usize = 64;
-    const HALF_HOUR: i64 = HOUR / 2;
-    const PROGRAMS: i64 = 8 * 24 * 2;
+    without_query_deadline(
+        "ordinary_programs_do_not_crowd_out_games_on_later_guide_channels",
+        || {
+            const CHANNELS: usize = 64;
+            const HALF_HOUR: i64 = HOUR / 2;
+            const PROGRAMS: i64 = 8 * 24 * 2;
 
-    let mut app = App::new();
-    let mut catalog = common::catalog(CHANNELS, 1, "generated");
-    let stations: Vec<_> = (0..CHANNELS)
-        .map(|number| format!("generated-{number:03}"))
-        .collect();
-    for (station, channel) in stations.iter().zip(&mut catalog.channels) {
-        channel.id = ContentId::from_stored(station);
-        channel.name = format!("Station {station}");
-        channel.epg_id = Some(station.clone());
-    }
-    common::replace(&mut app.store, app.source, &catalog);
-    app.catalog = catalog;
-    let last = stations.last().unwrap().as_str();
-    let listings: Vec<_> = stations
-        .iter()
-        .flat_map(|station| {
-            (0..PROGRAMS).map(move |slot| {
-                let start = NOW + slot * HALF_HOUR;
-                let title = if station == last && slot == 0 {
-                    FIRST
-                } else {
-                    NON_SPORT
-                };
-                (station.as_str(), start, Some(start + HALF_HOUR), title)
-            })
-        })
-        .collect();
-    app.publish(&listings, [MatchKind::TvgId; CHANNELS], NOW);
+            let mut app = App::new();
+            let mut catalog = common::catalog(CHANNELS, 1, "generated");
+            let stations: Vec<_> = (0..CHANNELS)
+                .map(|number| format!("generated-{number:03}"))
+                .collect();
+            for (station, channel) in stations.iter().zip(&mut catalog.channels) {
+                channel.id = ContentId::from_stored(station);
+                channel.name = format!("Station {station}");
+                channel.epg_id = Some(station.clone());
+            }
+            common::replace(&mut app.store, app.source, &catalog);
+            app.catalog = catalog;
+            let last = stations.last().unwrap().as_str();
+            let listings: Vec<_> = stations
+                .iter()
+                .flat_map(|station| {
+                    (0..PROGRAMS).map(move |slot| {
+                        let start = NOW + slot * HALF_HOUR;
+                        let title = if station == last && slot == 0 {
+                            FIRST
+                        } else {
+                            NON_SPORT
+                        };
+                        (station.as_str(), start, Some(start + HALF_HOUR), title)
+                    })
+                })
+                .collect();
+            app.publish(&listings, [MatchKind::TvgId; CHANNELS], NOW);
 
-    let snapshot = block_on(app.owner.query_sports(
-        Interval::new(NOW + 1, NOW + PROGRAMS * HALF_HOUR).unwrap(),
-        NOW + 1,
-        InspectionControl::default(),
-    ))
-    .unwrap();
-    assert_eq!(snapshot.coverage, GuideCoverage::Complete);
-    assert_eq!(snapshot.events.len(), 1);
-    assert_eq!(snapshot.options.len(), 1);
-    assert_eq!(snapshot.options[0].option.channel.channel, last);
-    assert_eq!(snapshot.options[0].option.airing.start(), NOW);
-    assert_eq!(snapshot.options[0].option.status, WatchStatus::Confirmed);
+            let snapshot = block_on(app.owner.query_sports(
+                Interval::new(NOW + 1, NOW + PROGRAMS * HALF_HOUR).unwrap(),
+                NOW + 1,
+                InspectionControl::default(),
+            ))
+            .unwrap();
+            assert_eq!(snapshot.coverage, GuideCoverage::Complete);
+            assert_eq!(snapshot.events.len(), 1);
+            assert_eq!(snapshot.options.len(), 1);
+            assert_eq!(snapshot.options[0].option.channel.channel, last);
+            assert_eq!(snapshot.options[0].option.airing.start(), NOW);
+            assert_eq!(snapshot.options[0].option.status, WatchStatus::Confirmed);
+        },
+    );
 }
 
 #[test]
@@ -518,87 +559,92 @@ fn enabled_leagues_keep_local_guide_listings() {
 
 #[test]
 fn same_team_alternate_channels_keep_airing_proof_and_scoped_revocation() {
-    let mut app = App::new();
-    app.publish(
-        &[
-            (ARENA[0], NOW, Some(NOW + HOUR), FIRST),
-            (ARENA[0], NOW + HOUR, Some(NOW + 2 * HOUR), NON_SPORT),
-            (ARENA[1], NOW, Some(NOW + HOUR), NON_SPORT),
-            (ARENA[1], NOW + HOUR, Some(NOW + 2 * HOUR), NEXT),
-        ],
-        [MatchKind::TvgId; 2],
-        NOW,
-    );
-    let snapshot = app.query(NOW + 1);
-    assert_eq!(snapshot.coverage, GuideCoverage::Complete);
-    assert_eq!(snapshot.search("northport").len(), 2);
-    let first = snapshot.search("lake")[0];
-    let second = snapshot.search("summit")[0];
-    let pick = |event: &iptv_core::sports::Event| {
-        snapshot
-            .options
-            .iter()
-            .find(|option| option.option.event == event.key)
-            .unwrap()
-    };
-    let first_choice = pick(first);
-    let next_choice = pick(second);
-    assert_eq!(first_choice.option.status, WatchStatus::Confirmed);
-    assert_eq!(next_choice.option.status, WatchStatus::Confirmed);
-    assert_ne!(first_choice.option.channel, next_choice.option.channel);
-    let first_admission = block_on(app.owner.revalidate_sports(
-        first_choice.clone(),
-        NOW + 1,
-        InspectionControl::default(),
-    ))
-    .unwrap();
-    let later = NOW + HOUR + 1;
-    let next_admission = block_on(app.owner.revalidate_sports(
-        next_choice.clone(),
-        later,
-        InspectionControl::default(),
-    ))
-    .unwrap();
-    assert_eq!(app.owner.sports_live_row(&first_admission, NOW + 1), Ok(0));
-    assert_eq!(
-        app.owner.sports_live_row(&first_admission, later),
-        Err(InspectionError::StaleEvidence)
-    );
-    assert_eq!(app.owner.sports_live_row(&next_admission, later), Ok(1));
-    assert!(app.owner.sports_can_start_over(next_choice, later));
-    assert_eq!(
-        app.owner.sports_archive_row(&first_admission, later),
-        Ok((0, 0))
-    );
-    let saved = app.owner.dismiss_sports_option(first_choice);
-    assert_eq!(
-        app.owner.sports_live_row(&first_admission, NOW + 1),
-        Err(InspectionError::StaleEvidence)
-    );
-    block_on(saved).unwrap();
-    assert_eq!(app.owner.sports_live_row(&next_admission, later), Ok(1));
-    assert!(matches!(
-        block_on(app.owner.revalidate_sports(
-            first_choice.clone(),
-            NOW + 1,
-            InspectionControl::default()
-        )),
-        Err(InspectionError::PermissionDenied)
-    ));
-    assert_eq!(
-        app.query(later)
-            .options
-            .iter()
-            .find(|option| option.option.event == first.key)
-            .unwrap()
-            .option
-            .status,
-        WatchStatus::Restricted
-    );
-    iptv_runtime::stored::note_shown(&app.owner, Some(SourceId(app.source.0 + 999)));
-    assert_eq!(
-        app.owner.sports_live_row(&next_admission, later),
-        Err(InspectionError::ChannelMissing)
+    without_query_deadline(
+        "same_team_alternate_channels_keep_airing_proof_and_scoped_revocation",
+        || {
+            let mut app = App::new();
+            app.publish(
+                &[
+                    (ARENA[0], NOW, Some(NOW + HOUR), FIRST),
+                    (ARENA[0], NOW + HOUR, Some(NOW + 2 * HOUR), NON_SPORT),
+                    (ARENA[1], NOW, Some(NOW + HOUR), NON_SPORT),
+                    (ARENA[1], NOW + HOUR, Some(NOW + 2 * HOUR), NEXT),
+                ],
+                [MatchKind::TvgId; 2],
+                NOW,
+            );
+            let snapshot = app.query(NOW + 1);
+            assert_eq!(snapshot.coverage, GuideCoverage::Complete);
+            assert_eq!(snapshot.search("northport").len(), 2);
+            let first = snapshot.search("lake")[0];
+            let second = snapshot.search("summit")[0];
+            let pick = |event: &iptv_core::sports::Event| {
+                snapshot
+                    .options
+                    .iter()
+                    .find(|option| option.option.event == event.key)
+                    .unwrap()
+            };
+            let first_choice = pick(first);
+            let next_choice = pick(second);
+            assert_eq!(first_choice.option.status, WatchStatus::Confirmed);
+            assert_eq!(next_choice.option.status, WatchStatus::Confirmed);
+            assert_ne!(first_choice.option.channel, next_choice.option.channel);
+            let first_admission = block_on(app.owner.revalidate_sports(
+                first_choice.clone(),
+                NOW + 1,
+                InspectionControl::default(),
+            ))
+            .unwrap();
+            let later = NOW + HOUR + 1;
+            let next_admission = block_on(app.owner.revalidate_sports(
+                next_choice.clone(),
+                later,
+                InspectionControl::default(),
+            ))
+            .unwrap();
+            assert_eq!(app.owner.sports_live_row(&first_admission, NOW + 1), Ok(0));
+            assert_eq!(
+                app.owner.sports_live_row(&first_admission, later),
+                Err(InspectionError::StaleEvidence)
+            );
+            assert_eq!(app.owner.sports_live_row(&next_admission, later), Ok(1));
+            assert!(app.owner.sports_can_start_over(next_choice, later));
+            assert_eq!(
+                app.owner.sports_archive_row(&first_admission, later),
+                Ok((0, 0))
+            );
+            let saved = app.owner.dismiss_sports_option(first_choice);
+            assert_eq!(
+                app.owner.sports_live_row(&first_admission, NOW + 1),
+                Err(InspectionError::StaleEvidence)
+            );
+            block_on(saved).unwrap();
+            assert_eq!(app.owner.sports_live_row(&next_admission, later), Ok(1));
+            assert!(matches!(
+                block_on(app.owner.revalidate_sports(
+                    first_choice.clone(),
+                    NOW + 1,
+                    InspectionControl::default()
+                )),
+                Err(InspectionError::PermissionDenied)
+            ));
+            assert_eq!(
+                app.query(later)
+                    .options
+                    .iter()
+                    .find(|option| option.option.event == first.key)
+                    .unwrap()
+                    .option
+                    .status,
+                WatchStatus::Restricted
+            );
+            iptv_runtime::stored::note_shown(&app.owner, Some(SourceId(app.source.0 + 999)));
+            assert_eq!(
+                app.owner.sports_live_row(&next_admission, later),
+                Err(InspectionError::ChannelMissing)
+            );
+        },
     );
 }
 
@@ -799,37 +845,42 @@ fn frozen_guide_does_not_renew_watch_and_follow_survives_backup() {
 
 #[test]
 fn complete_eligible_empty_is_distinct_from_an_all_blocked_lineup() {
-    let mut app = App::new();
-    app.publish(
-        &[
-            (ARENA[0], NOW, Some(NOW + 2 * HOUR), NON_SPORT),
-            (ARENA[1], NOW, Some(NOW + 2 * HOUR), NON_SPORT),
-        ],
-        [MatchKind::TvgId; 2],
-        NOW,
-    );
-    let local = app.query(NOW + 1);
-    assert_eq!(local.coverage, GuideCoverage::Complete);
-    assert!(local.events.is_empty());
-    for channel in ARENA {
-        app.store
-            .set_guide_block(app.source, BlockKind::Channel, channel, true)
-            .unwrap();
-    }
-    let blocked = app.query(NOW + 1);
-    assert_eq!(blocked.coverage, GuideCoverage::Unknown);
-    assert!(blocked.events.is_empty());
+    without_query_deadline(
+        "complete_eligible_empty_is_distinct_from_an_all_blocked_lineup",
+        || {
+            let mut app = App::new();
+            app.publish(
+                &[
+                    (ARENA[0], NOW, Some(NOW + 2 * HOUR), NON_SPORT),
+                    (ARENA[1], NOW, Some(NOW + 2 * HOUR), NON_SPORT),
+                ],
+                [MatchKind::TvgId; 2],
+                NOW,
+            );
+            let local = app.query(NOW + 1);
+            assert_eq!(local.coverage, GuideCoverage::Complete);
+            assert!(local.events.is_empty());
+            for channel in ARENA {
+                app.store
+                    .set_guide_block(app.source, BlockKind::Channel, channel, true)
+                    .unwrap();
+            }
+            let blocked = app.query(NOW + 1);
+            assert_eq!(blocked.coverage, GuideCoverage::Unknown);
+            assert!(blocked.events.is_empty());
 
-    let result = app.owner.inspect_channel(
-        ChannelRef {
-            source: app.source,
-            content: ContentId::from_stored(ARENA[0]),
+            let result = app.owner.inspect_channel(
+                ChannelRef {
+                    source: app.source,
+                    content: ContentId::from_stored(ARENA[0]),
+                },
+                InspectionControl::default(),
+            );
+            assert!(
+                block_on(result).is_ok(),
+                "Sports hard-block filtering is narrower than generic inspection"
+            );
         },
-        InspectionControl::default(),
-    );
-    assert!(
-        block_on(result).is_ok(),
-        "Sports hard-block filtering is narrower than generic inspection"
     );
 }
 
