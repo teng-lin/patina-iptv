@@ -62,6 +62,7 @@ pub const WIRED: &[&str] = &[
     "search.show_history",
     "playback.afr",
     keys::DESKTOP_AFR.as_str(),
+    keys::DESKTOP_BUFFER.as_str(),
     keys::SPORTS_ENABLED.as_str(),
     keys::SPORTS_ESPN_FIXTURES.as_str(),
 ];
@@ -195,9 +196,11 @@ const RETIRED: &[&str] = &[
 ///   connected iPad keyboard brings the row back immediately.
 /// - Frame-rate matching has separate TV and desktop switches. An Android
 ///   TV backup must never opt a desktop into changing the monitor mode.
+/// - `playback.desktop_buffer`: the desktop player's read-ahead, on the
+///   Advanced page of a desktop only; the TV's `playback.buffer` stays apart.
 fn by_device(device: Device, key: &str) -> Option<Offer> {
     let input = device.input();
-    if key == keys::DESKTOP_AFR.as_str() {
+    if key == keys::DESKTOP_AFR.as_str() || key == keys::DESKTOP_BUFFER.as_str() {
         use iptv_core::capabilities::Platform;
         let desktop = matches!(
             device.host.platform,
@@ -773,15 +776,17 @@ mod tests {
                             platform,
                             Platform::Linux | Platform::Windows | Platform::Macos
                         );
-                    assert_eq!(
-                        offer(device, "playback.desktop_afr"),
-                        if desktop {
-                            Offer::Advanced
-                        } else {
-                            Offer::Hidden
-                        },
-                        "{device:?}"
-                    );
+                    for key in ["playback.desktop_afr", "playback.desktop_buffer"] {
+                        assert_eq!(
+                            offer(device, key),
+                            if desktop {
+                                Offer::Advanced
+                            } else {
+                                Offer::Hidden
+                            },
+                            "{key} on {device:?}"
+                        );
+                    }
                 }
             }
         }

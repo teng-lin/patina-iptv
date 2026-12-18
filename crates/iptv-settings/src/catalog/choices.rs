@@ -109,6 +109,12 @@ pub static SIZE: Choices = Choices {
     variants: &["small", "medium", "large", "extra_large"],
 };
 
+/// How much the desktop player reads ahead (`playback.desktop_buffer`).
+pub static PLAYER_BUFFER: Choices = Choices {
+    family: "buffer",
+    variants: &["low_memory", "standard", "large"],
+};
+
 pub static CLOCK_SIZE: Choices = Choices {
     family: "size",
     variants: &["small", "medium", "large"],
@@ -258,6 +264,7 @@ pub static ALL: &[&Choices] = &[
     &APP_UPDATE_FREQUENCY,
     &APP_UPDATE_CHANNEL,
     &SIZE,
+    &PLAYER_BUFFER,
     &CLOCK_SIZE,
     &LEVEL,
     &SELECTION_STYLE,

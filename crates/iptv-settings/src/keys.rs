@@ -99,6 +99,9 @@ pub const PIP_ON_LEAVE: EnumKey = EnumKey("player.pip_on_leave");
 pub const SOUND_FOLLOWS_TILE: BoolKey = BoolKey("player.sound_follows_tile");
 /// Separate opt-in so restoring TV settings cannot change a desktop monitor.
 pub const DESKTOP_AFR: BoolKey = BoolKey("playback.desktop_afr");
+/// How much each desktop player reads ahead. Separate from the TV's
+/// `playback.buffer` so restoring TV settings cannot change a desktop's memory.
+pub const DESKTOP_BUFFER: EnumKey = EnumKey("playback.desktop_buffer");
 /// Android TV matches the display to full-screen content.
 pub const AFR: BoolKey = BoolKey("playback.afr");
 
@@ -158,6 +161,7 @@ pub const ALL: &[(&str, &str)] = &[
     (SOUND_FOLLOWS_TILE.0, "bool"),
     (AFR.0, "bool"),
     (DESKTOP_AFR.0, "bool"),
+    (DESKTOP_BUFFER.0, "enum"),
     (SEEK_KEYS.0, "enum"),
     (FORWARD_STEP.0, "duration"),
     (REWIND_STEP.0, "duration"),
