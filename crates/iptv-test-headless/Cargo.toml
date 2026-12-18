@@ -24,9 +24,5 @@ nsh-engine.workspace = true
 nsh-extra = { workspace = true, features = ["share", "camera"] }
 nsh-testing.workspace = true
 
-[dev-dependencies]
-# The shared wait scale, for the test that keeps the two readers in step.
-iptv-net = { workspace = true, features = ["test-support"] }
-
 [lints]
 workspace = true

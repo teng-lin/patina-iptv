@@ -8,8 +8,10 @@
 //! can reach it with a dev-dependency (`iptv-cast`, `iptv-sync`,
 //! `iptv-store-sqlite`, `iptv-player-mpv` and `iptv-runtime` sit above it or
 //! beside it), and the crate's own tests, the largest users, can call them
-//! without a cycle. `iptv-test-headless` re-exports the scale functions, so
-//! `IPTV_TEST_WAIT_SCALE` is read in one place.
+//! without a cycle. `iptv-test-headless` (a crate that must not enable this
+//! feature in a normal build) reads `IPTV_TEST_WAIT_SCALE` with its own copy of
+//! the same rules; a test in the app's architecture checks keeps the two
+//! readers in step.
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};

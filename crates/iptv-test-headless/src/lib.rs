@@ -1315,33 +1315,3 @@ impl DerefMut for Headless {
         &mut self.inner
     }
 }
-
-#[cfg(test)]
-mod wait_scale_tests {
-    use super::*;
-
-    /// `IPTV_TEST_WAIT_SCALE` has two readers: this crate for the scenarios and
-    /// `iptv_net::testing` for the other crates' tests. They must agree.
-    #[test]
-    fn the_scenario_scale_reads_the_variable_as_the_shared_one_does() {
-        for raw in [
-            None,
-            Some(""),
-            Some("0"),
-            Some("-1"),
-            Some("x"),
-            Some("2"),
-            Some(" 3 "),
-            Some("4294967296"),
-        ] {
-            assert_eq!(
-                parse_wait_scale(raw),
-                iptv_net::testing::parse_wait_scale(raw),
-                "{raw:?}"
-            );
-        }
-        assert_eq!(wait_scale(), iptv_net::testing::wait_scale());
-        let d = Duration::from_millis(1500);
-        assert_eq!(scaled_duration(d), iptv_net::testing::scaled_duration(d));
-    }
-}

@@ -500,3 +500,35 @@ fn only_test_code_is_scanned() {
     assert!(!is_test_file("iptv-runtime/src/testing.rs"));
     assert!(!is_test_file("iptv-runtime/src/latest.rs"));
 }
+
+/// `IPTV_TEST_WAIT_SCALE` has two readers: `iptv-test-headless` for the
+/// scenarios (a crate whose own tests do not run) and `iptv_net::testing` for
+/// the other crates' tests. They must agree.
+#[test]
+fn the_scenario_and_crate_wait_scales_read_the_variable_alike() {
+    for raw in [
+        None,
+        Some(""),
+        Some("0"),
+        Some("-1"),
+        Some("x"),
+        Some("2"),
+        Some(" 3 "),
+        Some("4294967296"),
+    ] {
+        assert_eq!(
+            iptv_test_headless::parse_wait_scale(raw),
+            iptv_net::testing::parse_wait_scale(raw),
+            "{raw:?}"
+        );
+    }
+    assert_eq!(
+        iptv_test_headless::wait_scale(),
+        iptv_net::testing::wait_scale()
+    );
+    let d = std::time::Duration::from_millis(1500);
+    assert_eq!(
+        iptv_test_headless::scaled_duration(d),
+        iptv_net::testing::scaled_duration(d)
+    );
+}
