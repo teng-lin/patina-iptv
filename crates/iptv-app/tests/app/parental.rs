@@ -41,10 +41,13 @@ fn keypad(app: &mut Headless, pin: &str) {
 fn continue_entry(app: &mut Headless) {
     step(app.press("id:parental-layer >> text:Continue"));
 }
+/// Waits for the PIN layer to show `text`. Several of these follow a PIN check
+/// or a new PIN's two hashes; at the test cost (`pin_2468`) each takes about
+/// 3 ms, so the bound is the store's usual 10 s round trip.
 fn wait(app: &mut Headless, text: &str) {
     step(app.wait_for_within(
         &format!("id:parental-layer >> text:{text}"),
-        Duration::from_secs(20),
+        Duration::from_secs(10),
     ));
 }
 fn settings_menu(app: &mut Headless) {
@@ -645,7 +648,7 @@ fn setup_block_remote_unlock_change_and_recovery() {
     wait(&mut app, "Enter parental PIN");
     digits(&mut app, "8642");
     continue_entry(&mut app);
-    step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(20)));
+    step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(10)));
     // No credential or recovery code is persisted in the public settings JSON.
     let saved = std::fs::read_to_string(fixture.home.data_dir().join("settings.json")).unwrap();
     assert!(!saved.contains(&code));
@@ -708,7 +711,7 @@ fn six_digit_pins_by_dpad_and_number_keys() {
     wait(&mut app, "Enter parental PIN");
     digits(&mut app, "135790");
     step(app.press_key("enter"));
-    step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(20)));
+    step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(10)));
 }
 
 #[test]
@@ -783,7 +786,7 @@ fn number_key_entry_protects_settings_and_changes_an_existing_pin() {
     wait(&mut app, "Incorrect PIN or recovery code");
     digits(&mut app, "1357");
     step(app.press_key("enter"));
-    step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(20)));
+    step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(10)));
 }
 
 #[test]
@@ -1006,7 +1009,7 @@ mod hidden_window {
         writer.execute_batch("ROLLBACK").unwrap();
         reopen(&mut app);
         wait(&mut app, "Enter parental PIN");
-        step(app.wait_for_gone("text:Checking…", Duration::from_secs(20)));
+        step(app.wait_for_gone("text:Checking…", Duration::from_secs(10)));
         assert!(
             code(app.screen()).is_none(),
             "a stale verify cannot redisplay the held credential"
