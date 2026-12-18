@@ -39,11 +39,6 @@ pub(crate) fn width(store: GuideStore) -> f32 {
     }
 }
 
-pub(super) fn sports_focused(store: GuideStore) -> bool {
-    let focus = store.focus();
-    focus.pane == Pane::Rail && focus.rail == RailItem::Sports
-}
-
 fn item_view(
     store: GuideStore,
     kit: Kit,
@@ -62,13 +57,10 @@ fn item_view(
             && focus.pane == Pane::Rail
             && focus.rail == item
     };
-    let selected = move || {
-        if sports_focused(store) {
-            item == RailItem::Sports
-        } else {
-            item == RailItem::Tv
-        }
-    };
+    // This rail sits beside the Live TV guide, so Live TV is the section it
+    // shows whatever the focus is on: Sports is selected only in the hub's own
+    // rail, beside the hub's page (#1231).
+    let selected = move || item == RailItem::Tv;
     item_button(
         kit,
         touch,

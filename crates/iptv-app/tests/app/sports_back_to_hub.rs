@@ -312,3 +312,166 @@ owner_steps!(
     the_owners_two_backs_end_in_the_hubs_own_view_on_a_desktop,
     Idiom::Desktop
 );
+
+/// The four device classes the hub runs on.
+#[derive(Clone, Copy)]
+enum Device {
+    Tv,
+    Desktop,
+    Phone,
+    Tablet,
+}
+
+impl Device {
+    fn fixture(self, home: crate::isolated::Home, server: &Server) -> Fixture {
+        let mut fixture = fixture(home, server, |config| match self {
+            Device::Tv => config.environment.idiom = Idiom::Tv,
+            Device::Desktop => config.environment.idiom = Idiom::Desktop,
+            Device::Phone => {
+                config.environment.idiom = Idiom::Phone;
+                config.environment.os = Os::Android;
+            }
+            Device::Tablet => {
+                config.environment.idiom = Idiom::Pad;
+                config.viewport = Size::new(px(1180.0), px(820.0));
+            }
+        });
+        if matches!(self, Device::Phone) {
+            step(fixture.app.set_viewport(Size::new(px(390.0), px(740.0))));
+        }
+        fixture
+    }
+
+    /// Plays Northport – Lake City from the open hub.
+    fn play(self, app: &mut Headless) {
+        let before = iptv_app::player_opens(0);
+        match self {
+            Device::Phone => {
+                let game = "id:sports-agenda-events >> role:button[Northport – Lake City]";
+                step(app.wait_for(game));
+                wait_preferences(app);
+                step(app.press(game));
+                step(app.run_for(DELAY));
+            }
+            _ => {
+                wait_text(app, "sports-focused-event", CURRENT_GAME);
+                wait_preferences(app);
+                select(app);
+            }
+        }
+        wait_open(app, before);
+    }
+}
+
+/// The left panel and the page agree (#1231): the Sports hub's page has the
+/// hub's own panel on Sports, and every other page has the main panel on Live
+/// TV, so Sports is never selected over the Live TV channel guide. Returns
+/// whether the hub's page is shown.
+fn panel_and_page_agree(app: &Headless, when: &str) -> bool {
+    let screen = app.screen();
+    let selected = |tab: &str| {
+        screen
+            .accessibility_state(tab)
+            .ok()
+            .map(|state| state.selected)
+    };
+    let hub = screen.matches("id:sports-screen").unwrap();
+    let main_sports = selected("id:navigation-rail >> role:tab[Sports hub]");
+    let main_live = selected("id:navigation-rail >> role:tab[Live TV]");
+    assert_ne!(
+        main_sports,
+        Some(true),
+        "{when}: the main panel selects Sports (hub page shown: {hub})"
+    );
+    if hub {
+        if let Some(own) = selected("id:sports-navigation-rail >> role:tab[Sports hub]") {
+            assert!(own, "{when}: the hub's own panel is not on Sports");
+        }
+    } else if let Some(live) = main_live {
+        assert!(live, "{when}: the guide shows with the panel off Live TV");
+    }
+    hub
+}
+
+/// One Back, then whether the hub's page shows; `None` once there is
+/// nothing left to go back from.
+fn back_once(app: &mut Headless, when: &str, press: usize) -> Option<bool> {
+    app.back().ok()?;
+    step(app.run_for(DELAY));
+    Some(panel_and_page_agree(
+        app,
+        &format!("{when}, after Back #{press}"),
+    ))
+}
+
+/// Backs out until the app has nowhere to go; whether the hub showed on the
+/// way. Panel and page are checked after every press.
+fn back_until_the_end(app: &mut Headless, when: &str) -> bool {
+    (1..=6)
+        .map_while(|press| back_once(app, when, press))
+        .collect::<Vec<_>>()
+        .contains(&true)
+}
+
+macro_rules! panel_and_page {
+    ($name:ident, $device:expr) => {
+        mod $name {
+            use super::*;
+
+            /// The hub with no video: Back out of it, press by press.
+            #[test]
+            fn leaving_the_hub_without_video_keeps_panel_and_page_in_step() {
+                let Some(home) = sports_home!() else { return };
+                let server = streams();
+                let mut fixture = $device.fixture(home, &server);
+                let app = &mut fixture.app;
+                open_rail_item(app, "Sports hub");
+                step(app.wait_for("id:sports-screen"));
+                assert!(panel_and_page_agree(app, "the hub opened"));
+                back_until_the_end(app, "no video");
+                assert!(!hub_shown(app), "Back left the hub");
+            }
+
+            /// The owner's flow: a live game from the hub (here in its
+            /// preview), Back until the left panel.
+            #[test]
+            fn backs_from_a_hub_preview_keep_panel_and_page_in_step() {
+                let Some(home) = sports_home!() else { return };
+                let server = streams();
+                let mut fixture = $device.fixture(home, &server);
+                let app = &mut fixture.app;
+                open_rail_item(app, "Sports hub");
+                $device.play(app);
+                step(app.wait_for("id:sports-preview"));
+                assert!(panel_and_page_agree(app, "the game plays"));
+                back_until_the_end(app, "preview");
+                assert!(!hub_shown(app), "Back left the hub");
+            }
+
+            /// The same, with the game full screen first: the hub is
+            /// reached on the way, and the press that leaves it is checked.
+            #[test]
+            fn backs_from_a_full_screen_hub_game_keep_panel_and_page_in_step() {
+                let Some(home) = sports_home!() else { return };
+                let server = streams();
+                let mut fixture = $device.fixture(home, &server);
+                let app = &mut fixture.app;
+                open_rail_item(app, "Sports hub");
+                $device.play(app);
+                step(app.wait_for("id:sports-preview"));
+                step(app.press("id:sports-preview"));
+                step(app.run_for(DELAY));
+                step(app.run_for(Duration::from_secs(12)));
+                assert!(
+                    back_until_the_end(app, "full screen"),
+                    "Back passes through the hub on the way out"
+                );
+                assert!(!hub_shown(app), "Back left the hub");
+            }
+        }
+    };
+}
+panel_and_page!(on_a_tv, Device::Tv);
+panel_and_page!(on_a_desktop, Device::Desktop);
+panel_and_page!(on_a_phone, Device::Phone);
+panel_and_page!(on_a_tablet, Device::Tablet);

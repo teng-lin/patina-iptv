@@ -713,9 +713,11 @@ fn portrait_tap_plays_a_game_and_more_options_leaves_the_preview_in_place() {
     step(app.wait_for_gone("id:sports-screen", WAIT));
     let sports = "id:navigation-rail >> role:tab[Sports hub]";
     step(app.wait_for(sports));
-    assert!(app.screen().accessibility_state(sports).unwrap().selected);
+    // Leaving the hub shows the Live TV guide: Live TV is the selected
+    // section, with the focus left on Sports (#1231).
+    assert!(!app.screen().accessibility_state(sports).unwrap().selected);
     assert!(
-        !app.screen()
+        app.screen()
             .accessibility_state("id:navigation-rail >> role:tab[Live TV]")
             .unwrap()
             .selected
