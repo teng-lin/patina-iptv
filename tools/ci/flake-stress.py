@@ -32,8 +32,12 @@ from pathlib import Path
 
 # The docs/test-stability.md category a failure message makes clear, else "unknown".
 CAUSES = (
+    # Every wait failure prints `clock=manual, app_time_moved=...`: that is a
+    # diagnostic, not a sign. A wait that timed out on a held app clock with an
+    # app timer pending says so in its own note (iptv-test-headless
+    # `format_frozen_clock_note`).
     ("3: manual clock vs async worker",
-     re.compile(r"(?:clock=manual|app_time_moved)(?s:.*)(?:never happened|timed out)|(?:never happened|timed out)(?s:.*)(?:clock=manual|app_time_moved)")),
+     re.compile(r"the app clock is paused and the next app timer is due")),
     ("1: action before its target mounted and settled",
      re.compile(r"no (?:pressable |long-pressable )?view matches")),
     ("8: port or scheduler race in a mock",
@@ -47,7 +51,10 @@ STALL_GAP = re.compile(r"max scheduling gap (\d+) ms")
 STALL_LIMIT_MS = 1000
 WAIT_FAILURE = re.compile(r"never happened|timed out|did not (?:appear|settle)")
 PANIC = re.compile(r"thread '(?P<thread>.*?)'(?: \(\d+\))? panicked at (?P<file>[^:\n]+):(?P<line>\d+)(?::\d+)?:?\s*$")
-RUNNING = re.compile(r"^\s*(?:Running|Doc-tests)\s+(?P<what>.*)$")
+RUNNING = re.compile(r"^\s*(?P<kind>Running|Doc-tests)\s+(?P<what>.*)$")
+LONG_RUNNING = re.compile(r"^test (?P<name>.+?) has been running for over \d+ seconds\s*$")
+TEST_STARTED = re.compile(r"^test (?P<name>.+?) \.\.\. $")
+TEST_DONE = re.compile(r"^test (?P<name>.+?) \.\.\. (?:ok|FAILED|ignored.*|bench:.*)\s*$")
 TEST_FAILED = re.compile(r"^test (?P<name>.+?) \.\.\. FAILED\s*$")
 SECTION = re.compile(r"^---- (?P<name>.+?) stdout ----\s*$")
 RESULT = re.compile(r"^test result: (?P<status>\w+)\. (?P<passed>\d+) passed; (?P<failed>\d+) failed; "
@@ -55,6 +62,12 @@ RESULT = re.compile(r"^test result: (?P<status>\w+)\. (?P<passed>\d+) passed; (?
 SUFFIX = re.compile(r"\[in flight: (?P<in_flight>.*?); previous step: (?P<previous>.*?)\]")
 PREVIOUS = re.compile(r"^(?P<action>\S+) ended (?P<exit>\S+) \((?P<basis>.+)\)$")
 CRASH = re.compile(r"process didn't exit successfully: `(?P<what>.*?)` \((?P<how>.*?)\)")
+
+
+def binary_id(what):
+    """`tests/it/main.rs (target/debug/deps/it-9dbb5059)` -> `it-9dbb5059`: tells the `it` binaries of several crates apart."""
+    inside = re.search(r"\(([^)]*)\)\s*$", what)
+    return Path(inside.group(1)).name if inside else binary_label(what)
 
 
 def binary_label(what):
@@ -114,6 +127,41 @@ def guess_cause(message, section):
     return "unknown"
 
 
+def split_blocks(lines):
+    """[label, identity, first line index, [lines]] per test binary the log shows running."""
+    blocks = []
+    for index, line in enumerate(lines):
+        running = RUNNING.match(line)
+        if running:
+            what = running.group("what")
+            if running.group("kind") == "Doc-tests":
+                label = identity = f"doc-tests {what.strip()}"
+            else:
+                label, identity = binary_label(what), binary_id(what)
+            blocks.append([label, identity, index, []])
+        if blocks:
+            blocks[-1][3].append(line)
+    return blocks
+
+
+def binaries_run(text):
+    """The identities of the test binaries a log shows running, in order."""
+    return list(dict.fromkeys(block[1] for block in split_blocks(text.split("\n"))))
+
+
+def unfinished_tests(text):
+    """[(binary label, identity, test)] the log shows started or slow but never finished, for a run that hung."""
+    blocks = split_blocks(text.split("\n"))
+    found = []
+    for label, identity, _, block in blocks:
+        done = {match.group("name") for match in map(TEST_DONE.match, block) if match}
+        for line in block:
+            match = LONG_RUNNING.match(line) or TEST_STARTED.match(line)
+            if match and match.group("name") not in done and (label, identity, match.group("name")) not in found:
+                found.append((label, identity, match.group("name")))
+    return found
+
+
 def parse_log(text):
     """(failures, results) of one run's log.
 
@@ -123,24 +171,20 @@ def parse_log(text):
     plus `ran` (tests the log shows running).
     """
     lines = text.split("\n")
-    blocks = []  # (binary, first line index, [lines])
-    for index, line in enumerate(lines):
-        running = RUNNING.match(line)
-        if running:
-            blocks.append([binary_label(running.group("what")), index, []])
-        if blocks:
-            blocks[-1][2].append(line)
+    blocks = split_blocks(lines)
     failures, results = [], []
-    for binary, start, block in blocks:
+    for binary, identity, start, block in blocks:
         names = []
         for line in block:
             failed = TEST_FAILED.match(line)
             if failed and failed.group("name") not in names:
                 names.append(failed.group("name"))
-            result = RESULT.match(line)
-            if result:
-                results.append({"binary": binary, **{k: v if k == "status" else int(v)
-                                                      for k, v in result.groupdict().items()}})
+        # A binary has one `test result:` of its own, its last line. The ones
+        # before it are printed by a scenario's child process, inside a failure.
+        own = [match for match in map(RESULT.match, block) if match]
+        if own:
+            results.append({"binary": binary, **{k: v if k == "status" else int(v)
+                                                  for k, v in own[-1].groupdict().items()}})
         # The first header of each failed test is the outer one: a child
         # process's output printed inside it repeats the same header.
         firsts = {}
@@ -162,7 +206,7 @@ def parse_log(text):
             joined = "\n".join(section)
             summary = re.search(r"test result: FAILED\. 0 passed; 1 failed; \d+ ignored; \d+ measured; \d+ filtered out", joined)
             failures.append({
-                "binary": binary, "test": name, "location": location, "message": message,
+                "binary": binary, "binary_id": identity, "test": name, "location": location, "message": message,
                 "child": "failed in its own process" in joined,
                 "child_summary": summary.group(0) if summary else None,
                 "line": start + offset + 1,
@@ -172,13 +216,13 @@ def parse_log(text):
         for name in names:
             if name not in firsts:
                 at = next(i for i, line in enumerate(block) if TEST_FAILED.match(line) and TEST_FAILED.match(line).group("name") == name)
-                failures.append({"binary": binary, "test": name, "location": "", "message": "",
+                failures.append({"binary": binary, "binary_id": identity, "test": name, "location": "", "message": "",
                                  "child": False, "child_summary": None, "line": start + at + 1,
                                  "cause": "unknown", **parse_suffix("")})
         for line in block:
             crash = CRASH.search(line)
             if crash:
-                failures.append({"binary": binary, "test": f"({binary} process crashed)", "location": "",
+                failures.append({"binary": binary, "binary_id": identity, "test": f"({binary} process crashed)", "location": "",
                                  "message": crash.group(0), "child": False, "child_summary": None,
                                  "line": start + block.index(line) + 1, "cause": "unknown", **parse_suffix("")})
     return failures, results
@@ -195,19 +239,27 @@ def summarize(rows, runs_per_suite, meta):
     if meta.get("errors"):
         out.append(f"- harness errors: {len(meta['errors'])}")
         out.extend(f"  - {error}" for error in meta["errors"])
+    per_binary_runs = meta.get("runs_per_binary", {})
+
+    def runs_of(row):
+        """Runs in which this row's test could have run: its binary ran (a run that stopped earlier never ran it)."""
+        return per_binary_runs.get(f"{row['suite']}|{row.get('binary_id')}", runs_per_suite.get(row["suite"], 0))
+
     failing = {(row["suite"], row["binary"], row["test"]) for row in rows}
     out.append(f"- failing tests: {len(failing)}; failure rows: {len(rows)}")
     out.append("")
     per_test = collections.defaultdict(set)
+    denominators = {}
     for row in rows:
         per_test[(row["suite"], row["binary"], row["test"])].add(row["run"])
+        denominators[(row["suite"], row["binary"], row["test"])] = runs_of(row)
     out.append("## Failures per test")
     out.append("")
     if per_test:
         out += ["| Test | Binary | Failed | Rate | Causes |", "| --- | --- | --- | --- | --- |"]
         order = sorted(per_test.items(), key=lambda item: (-len(item[1]), item[0][2]))
         for (suite, binary, test), failed_runs in order:
-            n = runs_per_suite.get(suite, 0)
+            n = denominators[(suite, binary, test)]
             causes = sorted({row["cause"] for row in rows if (row["suite"], row["binary"], row["test"]) == (suite, binary, test)})
             note = " (every run: not a flake)" if n and len(failed_runs) == n else ""
             out.append(f"| `{test}` | {binary} | {len(failed_runs)} of {n} | {len(failed_runs) / n:.0%}{note} | {'; '.join(causes)} |"
@@ -232,9 +284,17 @@ def summarize(rows, runs_per_suite, meta):
         out += ["| Suite | Binary | Failure rows | Distinct tests | Runs with a failure |", "| --- | --- | --- | --- | --- |"]
         for (suite, binary), group in sorted(per_binary.items(), key=lambda item: (-len(item[1]), item[0])):
             out.append(f"| {suite} | {binary} | {len(group)} | {len({r['test'] for r in group})} | "
-                       f"{len({r['run'] for r in group})} of {runs_per_suite.get(suite, '?')} |")
+                       f"{len({r['run'] for r in group})} of {runs_of(group[0])} |")
     else:
         out.append("None.")
+    skipped = [(key, count) for key, count in sorted(per_binary_runs.items())
+               if count < runs_per_suite.get(key.split("|")[0], 0)]
+    if skipped:
+        out += ["", "## Binaries that did not run in every run", "",
+                "A run that stopped early (cargo without `--no-fail-fast`, a hang) never ran these; "
+                "their tests count as not run, not as passed, and their rates use the runs that did run them.", ""]
+        out += [f"- `{key.split('|', 1)[1]}` ({key.split('|')[0]}): ran in {count} of {runs_per_suite[key.split('|')[0]]} runs"
+                for key, count in skipped]
     held = [row for row in rows if row.get("in_flight") not in (None, "none", "ledger off")]
     suffixed = [row for row in rows if row.get("in_flight") is not None]
     out += ["", "## Failure context (lane I)", ""]
@@ -294,24 +354,98 @@ def child_environment():
     return env
 
 
+WATCHDOG = """
+import os, signal, sys
+groups = set()
+for line in sys.stdin:
+    command, _, argument = line.strip().partition(" ")
+    if command == "GROUP":
+        groups.add(int(argument))
+    elif command == "DONE":
+        groups.discard(int(argument))
+for group in groups:
+    try:
+        os.killpg(group, signal.SIGKILL)
+    except OSError:
+        pass
+"""
+
+
+class Watchdog:
+    """Kills a suite's whole process group when the script dies, SIGKILL included.
+
+    The script holds the write end of a pipe; when it dies the kernel closes
+    it, the watchdog reads EOF and kills every group it was told about. A
+    suite runs in its own session (so a timeout can kill its tree), which
+    nothing else would clean up after the script's death.
+    """
+
+    def __init__(self):
+        self.process = None
+
+    def send(self, line):
+        if self.process is None:
+            self.process = subprocess.Popen([sys.executable, "-c", WATCHDOG], stdin=subprocess.PIPE,
+                                            start_new_session=True)
+            atexit.register(self.close)
+        try:
+            self.process.stdin.write((line + "\n").encode())
+            self.process.stdin.flush()
+        except OSError:
+            pass
+
+    def close(self):
+        if self.process is not None:
+            try:
+                self.process.stdin.close()
+            except OSError:
+                pass
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+            self.process = None
+
+
+WATCHDOG_INSTANCE = Watchdog()
+
+
+def kill_group(group):
+    try:
+        os.killpg(group, signal.SIGKILL)
+    except OSError:
+        pass
+
+
 def run_command(argv, log_path, timeout):
-    """Run `argv` with its output in `log_path`. Returns (exit code or None on timeout/start failure, note)."""
+    """Run `argv` in its own process group with its output in `log_path`.
+
+    Returns (exit code, note, timed out). The exit code is None when the
+    command could not start or ran past `timeout`; its whole tree is killed
+    then, and when the script is killed or fails.
+    """
     with open(log_path, "wb") as log:
         try:
             process = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
                                        env=child_environment())
         except OSError as error:
-            return None, f"cannot start {argv[0]}: {error}"
+            return None, f"cannot start {argv[0]}: {error}", False
+        WATCHDOG_INSTANCE.send(f"GROUP {process.pid}")
         try:
-            return process.wait(timeout=timeout), ""
+            return process.wait(timeout=timeout), "", False
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
+            kill_group(process.pid)
             process.wait()
-            return None, f"timed out after {timeout} s"
+            return None, f"no result within the {timeout} s timeout", True
         except BaseException:
-            os.killpg(process.pid, signal.SIGKILL)
+            kill_group(process.pid)
             process.wait()
             raise
+        finally:
+            # The suite's own group is dead or done (a leader's exit leaves stragglers
+            # in it, killed here too); the pid may be reused from now on.
+            kill_group(process.pid)
+            WATCHDOG_INSTANCE.send(f"DONE {process.pid}")
 
 
 def git(*args):
@@ -331,7 +465,7 @@ def main(argv=None):
                         help="build step run once before the runs (e.g. `cargo test ... --no-run`)")
     parser.add_argument("--suite", action="append", default=[], metavar="NAME=COMMAND",
                         help="a suite: a cargo test command or a test binary; repeatable")
-    parser.add_argument("--timeout", type=int, default=None, help="seconds per run of a suite")
+    parser.add_argument("--timeout", type=float, default=None, help="seconds per run of a suite")
     parser.add_argument("--fail-on-failure", action="store_true", help="exit 1 when any test failed (off: failures are data)")
     args = parser.parse_args(argv)
     suites = []
@@ -350,12 +484,12 @@ def main(argv=None):
             "env_wait_scale": os.environ.get("IPTV_TEST_WAIT_SCALE"),
             "env_query_deadline": os.environ.get("IPTV_TEST_QUERY_DEADLINE"),
             "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "errors": []}
-    rows, runs_per_suite = [], {}
+    rows, runs_per_suite, binary_runs = [], {}, {}
     load = Load(args.load) if args.load > 0 else None
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
         for index, command in enumerate(args.prepare, 1):
-            code, note = run_command(command_argv(command, args.wrapper), args.out / "logs" / f"prepare{index}.log", None)
+            code, note, _ = run_command(command_argv(command, args.wrapper), args.out / "logs" / f"prepare{index}.log", None)
             if code != 0:
                 meta["errors"].append(f"prepare step {index} failed ({note or f'exit {code}'}): {command}")
         if not meta["errors"]:
@@ -365,12 +499,22 @@ def main(argv=None):
                 for name, command in suites:
                     log = args.out / "logs" / f"{name}-run{run}.log"
                     started = time.monotonic()
-                    code, note = run_command(command_argv(command, args.wrapper), log, args.timeout)
+                    code, note, hung = run_command(command_argv(command, args.wrapper), log, args.timeout)
                     text = log.read_text(encoding="utf-8", errors="replace")
                     failures, results = parse_log(text)
                     runs_per_suite[name] = runs_per_suite.get(name, 0) + 1
+                    for identity in binaries_run(text):
+                        key = f"{name}|{identity}"
+                        binary_runs[key] = binary_runs.get(key, 0) + 1
                     ran = sum(result["passed"] + result["failed"] for result in results)
-                    if code is None:
+                    if hung:
+                        # A hang is a flake: data, with the tests that were running named.
+                        stuck = unfinished_tests(text) or [("unknown", f"{name} (no test started)", f"({name} suite)")]
+                        for label, identity, test in stuck:
+                            failures.append({"binary": label, "binary_id": identity, "test": test, "location": "",
+                                             "message": note, "child": False, "child_summary": None, "line": 0,
+                                             "cause": "hang", **parse_suffix("")})
+                    elif code is None:
                         meta["errors"].append(f"{name} run {run}: {note}")
                     elif not results:
                         meta["errors"].append(f"{name} run {run}: no `test result:` line (exit {code}); the build or the command broke")
@@ -388,6 +532,7 @@ def main(argv=None):
             load.stop()
     meta["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     meta["runs_per_suite"] = runs_per_suite
+    meta["runs_per_binary"] = binary_runs
     (args.out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     (args.out / "results.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     summary = summarize(rows, runs_per_suite, meta)

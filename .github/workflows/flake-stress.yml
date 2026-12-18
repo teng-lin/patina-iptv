@@ -70,7 +70,7 @@ jobs:
             --prepare "cargo test --locked --features $FEATURES -p iptv-app --test app --no-run" \
             --prepare "cargo test --locked --features $CORE_FEATURES -p iptv-net -p iptv-runtime -p iptv-cast --no-run" \
             --suite "app=cargo test --locked --features $FEATURES -p iptv-app --test app -- --format=pretty --test-threads 6" \
-            --suite "core=cargo test --locked --features $CORE_FEATURES -p iptv-net -p iptv-runtime -p iptv-cast -- --format=pretty"
+            --suite "core=cargo test --locked --features $CORE_FEATURES -p iptv-net -p iptv-runtime -p iptv-cast --no-fail-fast -- --format=pretty"
       - name: Summary
         if: always()
         run: |
@@ -115,7 +115,7 @@ jobs:
             --prepare "cargo test --locked --features $FEATURES -p iptv-app --test app --no-run" \
             --prepare "cargo test --locked --features $CORE_FEATURES -p iptv-net -p iptv-runtime -p iptv-cast --no-run" \
             --suite "app=cargo test --locked --features $FEATURES -p iptv-app --test app -- --format=pretty --test-threads 12" \
-            --suite "core=cargo test --locked --features $CORE_FEATURES -p iptv-net -p iptv-runtime -p iptv-cast -- --format=pretty"
+            --suite "core=cargo test --locked --features $CORE_FEATURES -p iptv-net -p iptv-runtime -p iptv-cast --no-fail-fast -- --format=pretty"
       - name: Summary
         if: always()
         run: |

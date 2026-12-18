@@ -409,6 +409,14 @@ python3 tools/ci/flake-stress.py --runs 3 --load 1 --out flake-out \
   --suite 'app=cargo test --locked --features iptv-runtime/test-support,iptv-app/test-support -p iptv-app --test app -- --format=pretty --test-threads 6'
 ```
 
+- A suite that runs several test binaries (`-p a -p b`, or a whole crate) needs
+  `--no-fail-fast`: without it cargo stops at the first failing binary, and the
+  later ones never run. The script counts a test only in the runs where its
+  binary ran, lists such binaries in `summary.md`, and never reports a test
+  that did not run as passed.
+- A suite that runs past `--timeout` seconds is killed with its
+  whole process tree and reported as data: one row per test that had started
+  and not finished, with cause `hang`.
 - `--load K` starts K busy processes per core. The script always kills them,
   also on Ctrl-C and on error. `--wrapper` replaces a leading `cargo`.
 - It writes every run's full log under `flake-out/logs/`, `results.jsonl` (one

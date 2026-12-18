@@ -79,7 +79,7 @@ failures:
 
 ---- scenario::in_a_child stdout ----
 thread 'scenario::in_a_child' (777) panicked at crates/iptv-app/tests/app/scenario.rs:41:13:
-wait_for(`text:Ready`) never happened; clock=manual app_time_moved=0 ms {SUFFIX}
+wait_for(`text:Ready`) never happened in 5000 ms; the app clock is paused and the next app timer is due in 250 ms of app time: if the awaited result needs app time, use run_until or wait_for_import (docs/test-stability.md category 3); clock=manual, app_time_moved=0 ms, mounted_controls=[none] {SUFFIX}
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
 
@@ -164,8 +164,8 @@ class Parsing(unittest.TestCase):
         self.assertEqual(failure["previous_exit"], "idle")
         self.assertEqual(failure["cause"], "3: manual clock vs async worker")
         # Only the outer binary's result counts as the run's result lines (the child's is inside the section).
-        self.assertEqual(results[-1]["passed"], 1)
-        self.assertEqual(results[-1]["failed"], 1)
+        # (the child's own `0 passed; 1 failed` line is not a result of the binary)
+        self.assertEqual([(r["passed"], r["failed"]) for r in results], [(1, 1)])
 
     def test_a_non_app_libtest_failure(self):
         failures, results = stress.parse_log(LIB_LOG)
@@ -188,6 +188,31 @@ class Parsing(unittest.TestCase):
                                              "running 1 test\ntest a ... ok\n\n"
                                              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n")
         self.assertEqual((failures, [r["passed"] for r in results]), ([], [1]))
+
+    def test_a_missing_view_wait_under_a_manual_clock_is_not_category_3(self):
+        # Every wait failure prints `clock=manual, app_time_moved=...`.
+        message = ("wait_for(`id:missing`) never happened in 5000 ms; on screen: [\"Tap once\"]; "
+                   "clock=manual, app_time_moved=0 ms, mounted_controls=[none]")
+        self.assertEqual(stress.guess_cause(message, message), "unknown")
+        frozen = message.replace("; on screen", "; the app clock is paused and the next app timer is due now: if the awaited "
+                                 "result needs app time, use run_until or wait_for_import (docs/test-stability.md category 3); on screen")
+        self.assertEqual(stress.guess_cause(frozen, frozen), "3: manual clock vs async worker")
+
+    def test_two_binaries_where_the_first_fails_and_the_second_never_ran(self):
+        stopped = APP_LOG.replace("error: test failed, to rerun pass `-p iptv-app --test app`", "error: test failed")
+        self.assertEqual(stress.binaries_run(stopped), ["app-0123456789abcdef"])
+        both = stopped + LIB_LOG
+        self.assertEqual(stress.binaries_run(both), ["app-0123456789abcdef", "iptv_net-9c1d2e3f4a5b6c7d",
+                                                      "doc-tests iptv_net"])
+        failures, results = stress.parse_log(both)
+        self.assertEqual({f["binary_id"] for f in failures}, {"app-0123456789abcdef", "iptv_net-9c1d2e3f4a5b6c7d"})
+        self.assertEqual(sum(r["passed"] + r["failed"] for r in results), 3 + 2)
+
+    def test_unfinished_tests_of_a_hung_run(self):
+        log = ("     Running tests/app/main.rs (target/debug/deps/app-0123456789abcdef)\n\nrunning 3 tests\n"
+               "test a::done ... ok\ntest a::slow has been running for over 60 seconds\n"
+               "test a::stuck has been running for over 60 seconds\ntest a::slow ... ok\n")
+        self.assertEqual(stress.unfinished_tests(log), [("app", "app-0123456789abcdef", "a::stuck")])
 
     def test_a_long_wait_stalled_by_the_runner(self):
         section = "runner stall monitor: max scheduling gap 2400 ms during x"
@@ -253,11 +278,16 @@ class Commands(unittest.TestCase):
             self.assertEqual(_busy_children(), before)
 
 
+def _pgrep(pattern, parent=None):
+    """Process ids whose command line contains `pattern` (optionally only children of `parent`)."""
+    import subprocess
+    command = ["pgrep", "-f", pattern] if parent is None else ["pgrep", "-P", str(parent), "-f", pattern]
+    return subprocess.run(command, capture_output=True, text=True).stdout.split()
+
+
 def _busy_children():
     """The busy loops that are children of this process."""
-    import subprocess
-    done = subprocess.run(["pgrep", "-P", str(os.getpid()), "-f", "while True: pass"], capture_output=True, text=True)
-    return done.stdout.split()
+    return _pgrep("while True: pass", parent=os.getpid())
 
 
 FAKE_SUITE = textwrap.dedent("""\
@@ -334,6 +364,124 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("prepare step 1 failed", Path(out, "summary.md").read_text())
         self.assertFalse(list(Path(out, "logs").glob("fake-run*.log")))
+
+
+TWO_BINARIES = textwrap.dedent("""\
+    import sys
+    path = sys.argv[1]
+    n = int(open(path).read() or 0) + 1
+    open(path, "w").write(str(n))
+    def binary(name, tests, failing):
+        print("     Running tests/%s/main.rs (target/debug/deps/%s-0123456789abcdef)" % (name, name))
+        print()
+        print("running %d tests" % len(tests))
+        for test in tests:
+            print("test %s::%s ... %s" % (name, test, "FAILED" if test in failing else "ok"))
+        if failing:
+            print()
+            print("failures:")
+            for test in failing:
+                print()
+                print("---- %s::%s stdout ----" % (name, test))
+                print("thread '%s::%s' (1) panicked at %s.rs:1:1:" % (name, test, name))
+                print("boom")
+            print()
+            print("failures:")
+            for test in failing:
+                print("    %s::%s" % (name, test))
+        print()
+        print("test result: %s. %d passed; %d failed; 0 ignored; 0 measured; 0 filtered out" % (
+            "FAILED" if failing else "ok", len(tests) - len(failing), len(failing)))
+        print()
+    # Run 1: the first binary fails and cargo stops (no --no-fail-fast), so the second never runs.
+    # Run 2: both run and the second fails. Run 3: both run and pass.
+    binary("first", ["one"], ["one"] if n == 1 else [])
+    if n == 1:
+        sys.exit(101)
+    binary("second", ["two"], ["two"] if n == 2 else [])
+    sys.exit(101 if n == 2 else 0)
+""")
+
+
+class EarlyStopAndHang(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.directory, ignore_errors=True))
+
+    def run_script(self, *args):
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(io.StringIO()):
+            code = stress.main([*args, "--out", str(self.directory / "out")])
+        return code
+
+    def rows(self):
+        return [json.loads(line) for line in (self.directory / "out" / "results.jsonl").read_text().splitlines()]
+
+    def test_tests_of_a_binary_that_never_ran_are_not_counted_as_passed(self):
+        script = self.directory / "two.py"
+        script.write_text(TWO_BINARIES, encoding="utf-8")
+        counter = self.directory / "count"
+        counter.write_text("0", encoding="utf-8")
+        code = self.run_script("--runs", "3", "--suite", f"two={sys.executable} {script} {counter}")
+        self.assertEqual(code, 0)
+        self.assertEqual([(r["run"], r["test"]) for r in self.rows()], [(1, "first::one"), (2, "second::two")])
+        summary = (self.directory / "out" / "summary.md").read_text()
+        # `first` ran in all 3 runs; `second` in 2 of 3 (run 1 stopped before it): 1 of 2, not 1 of 3.
+        self.assertIn("| `first::one` | first | 1 of 3 |", summary)
+        self.assertIn("| `second::two` | second | 1 of 2 |", summary)
+        self.assertIn("`second-0123456789abcdef` (two): ran in 2 of 3 runs", summary)
+        meta = json.loads((self.directory / "out" / "meta.json").read_text())
+        self.assertEqual(meta["runs_per_binary"], {"two|first-0123456789abcdef": 3, "two|second-0123456789abcdef": 2})
+
+    def test_a_hang_is_a_row_with_the_stuck_test_and_the_tree_is_killed(self):
+        script = self.directory / "hang.py"
+        script.write_text(textwrap.dedent("""\
+            import subprocess, sys, time
+            print("     Running tests/app/main.rs (target/debug/deps/app-0123456789abcdef)", flush=True)
+            print("running 2 tests", flush=True)
+            print("test a::fine ... ok", flush=True)
+            print("test a::stuck has been running for over 60 seconds", flush=True)
+            subprocess.Popen(["sleep", "731"])
+            time.sleep(600)
+        """), encoding="utf-8")
+        code = self.run_script("--runs", "1", "--timeout", "3", "--suite", f"hang={sys.executable} {script}")
+        self.assertEqual(code, 0, "a hang is data, not a harness error")
+        rows = self.rows()
+        self.assertEqual([(r["test"], r["cause"], r["binary"]) for r in rows], [("a::stuck", "hang", "app")])
+        self.assertIn("no result within the 3.0 s timeout", rows[0]["message"])
+        time.sleep(0.5)
+        self.assertEqual(_pgrep("^sleep 731$"), [], "the grandchild survived the timeout")
+        self.assertIn("| `a::stuck` | app | 1 of 1 |", (self.directory / "out" / "summary.md").read_text())
+
+    def test_a_hang_before_any_test_names_the_suite(self):
+        code = self.run_script("--runs", "1", "--timeout", "1", "--suite", "idle=sleep 732")
+        self.assertEqual(code, 0)
+        self.assertEqual([(r["test"], r["cause"]) for r in self.rows()], [("(idle suite)", "hang")])
+        time.sleep(0.3)
+        self.assertEqual(_pgrep("^sleep 732$"), [])
+
+    def test_sigkill_of_the_script_leaves_no_suite_process(self):
+        import signal
+        import subprocess
+        script = HERE / "flake-stress.py"
+        busy = 1.0 / (os.cpu_count() or 1)
+        process = subprocess.Popen([sys.executable, str(script), "--runs", "1", "--load", str(busy), "--out", str(self.directory / "out"),
+                                    "--suite", "tree=sh -c 'sleep 733 & sleep 734 & wait'"])
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and not (_pgrep("^sleep 733$") and _pgrep("^sleep 734$")):
+            time.sleep(0.1)
+        self.assertTrue(_pgrep("^sleep 733$") and _pgrep("^sleep 734$"), "the suite never started")
+        busy_before = _pgrep("while True: pass", parent=process.pid)
+        self.assertEqual(len(busy_before), 1)
+        os.kill(process.pid, signal.SIGKILL)
+        process.wait()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and (_pgrep("^sleep 733$") or _pgrep("^sleep 734$") or _pgrep("while True: pass", parent=process.pid)):
+            time.sleep(0.1)
+        self.assertEqual(_pgrep("^sleep 733$"), [])
+        self.assertEqual(_pgrep("^sleep 734$"), [])
+        self.assertEqual(_pgrep("while True: pass", parent=process.pid), [])
 
 
 class Trend(unittest.TestCase):
