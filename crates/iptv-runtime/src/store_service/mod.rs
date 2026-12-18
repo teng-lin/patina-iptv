@@ -1623,11 +1623,16 @@ impl Lane {
     /// `token`'s work is queued on this lane until it runs: parked while the
     /// lane's thread is (`work_ledger::Token::queue_in`).
     fn mark_queued(&self, token: &work_ledger::Token) {
+        // Nothing without the feature: not even the lane start, which the
+        // job's own push attempts.
+        #[cfg(feature = "work-ledger")]
         if let Ok(lane) = self.initialize()
             && let Some(queue) = lane.ledger_queue()
         {
             token.queue_in(queue);
         }
+        #[cfg(not(feature = "work-ledger"))]
+        let _ = token;
     }
 
     fn queue(&self, job: Job) -> Result<(), StoreError> {

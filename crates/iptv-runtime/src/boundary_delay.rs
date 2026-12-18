@@ -232,11 +232,11 @@ struct PendingHold {
 impl PendingHold {
     async fn wait(self) {
         // A job parked on a hold holds no token in the work ledger.
-        self.parked.park();
+        // The guard ends the parking when this future is dropped before the
+        // release (a losing `select!` arm), as well as when it completes.
+        let _parked = self.parked.park_guard();
         self.entered.store(true, Ordering::SeqCst);
         let _ = self.release.await;
-        // Released already, unless the hold was dropped unreleased.
-        self.parked.release();
     }
 }
 
@@ -257,8 +257,10 @@ impl BoundaryHold {
     /// Release the held boundary hook so execution continues.
     pub fn release(mut self) {
         if let Some(tx) = self.release.take() {
-            self.parked.release();
-            let _ = tx.send(());
+            // The holds end before the waiter wakes.
+            self.parked.release_then(|| {
+                let _ = tx.send(());
+            });
         }
     }
 }
@@ -266,8 +268,10 @@ impl BoundaryHold {
 impl Drop for BoundaryHold {
     fn drop(&mut self) {
         if let Some(tx) = self.release.take() {
-            self.parked.release();
-            let _ = tx.send(());
+            // The holds end before the waiter wakes.
+            self.parked.release_then(|| {
+                let _ = tx.send(());
+            });
         }
     }
 }
@@ -446,7 +450,9 @@ impl Controller {
         let armed = self.arm(operation, phase, surface);
         tokio::pin!(cancel);
         if let Some(hold) = hold {
-            hold.parked.park();
+            // Ends with the future, canceled, released or dropped: the work
+            // goes on holding its tokens again.
+            let _parked = hold.parked.park_guard();
             hold.entered.store(true, Ordering::SeqCst);
             let mut release = hold.release;
             let cancelled = std::future::poll_fn(|cx| {
@@ -459,8 +465,6 @@ impl Controller {
                 std::task::Poll::Pending
             })
             .await;
-            // Canceled, the work goes on: it holds its tokens again.
-            hold.parked.release();
             if cancelled {
                 return;
             }
@@ -717,6 +721,60 @@ pub(crate) fn take_staged_source_preparation_phase(
 #[cfg(all(test, feature = "native"))]
 mod tests {
     use super::*;
+
+    /// How many tokens of `op` the ledger holds (it is process-wide, so a
+    /// test looks only at its own name).
+    #[cfg(feature = "work-ledger")]
+    fn held(op: &str) -> usize {
+        iptv_import::work_ledger::held_names()
+            .into_iter()
+            .filter(|(name, _)| name.starts_with(op))
+            .map(|(_, n)| n)
+            .sum()
+    }
+
+    #[cfg(feature = "work-ledger")]
+    #[test]
+    fn a_waiting_future_dropped_before_the_release_leaves_nothing_parked() {
+        let controller = Controller::new(Config::from_lookup(map_lookup(&[])));
+        let hold = controller.hold_next("op", "phase");
+        let token = iptv_import::work_ledger::begin_here("test.dropped_hold");
+        let _running = token.running();
+        let mut waiting = Box::pin(async {
+            controller.take_hold("op", "phase").unwrap().wait().await;
+        });
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(waiting.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(held("test.dropped_hold@"), 0, "parked while it waits");
+        // The future loses a `select!`: dropped, never released.
+        drop(waiting);
+        assert_eq!(held("test.dropped_hold@"), 1, "the work holds again");
+        // The release that comes later changes nothing.
+        hold.release();
+        assert_eq!(held("test.dropped_hold@"), 1);
+    }
+
+    #[cfg(feature = "work-ledger")]
+    #[test]
+    fn a_cancellable_wait_dropped_before_the_release_leaves_nothing_parked() {
+        let controller = Controller::new(Config::from_lookup(map_lookup(&[])));
+        let hold = controller.hold_next("op", "phase");
+        let token = iptv_import::work_ledger::begin_here("test.dropped_cancellable");
+        let _running = token.running();
+        let mut waiting = Box::pin(controller.wait_cancellable(
+            "op",
+            "phase",
+            None,
+            std::future::pending::<()>(),
+        ));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(waiting.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(held("test.dropped_cancellable@"), 0);
+        drop(waiting);
+        assert_eq!(held("test.dropped_cancellable@"), 1);
+        hold.release();
+        assert_eq!(held("test.dropped_cancellable@"), 1);
+    }
 
     fn map_lookup<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |key| {

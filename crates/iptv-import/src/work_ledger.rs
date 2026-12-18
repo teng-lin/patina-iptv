@@ -273,8 +273,13 @@ pub struct Serving {
 /// after the release holds nothing, so work never stays parked behind a
 /// release that came first.
 #[derive(Clone, Default)]
-pub struct Parking(std::sync::Arc<std::sync::Mutex<Parked>>);
+pub struct Parking(#[cfg(feature = "work-ledger")] std::sync::Arc<std::sync::Mutex<Parked>>);
 
+// Without the feature a parking is nothing, as a token is.
+#[cfg(not(feature = "work-ledger"))]
+const _: () = assert!(std::mem::size_of::<Parking>() == 0);
+
+#[cfg(feature = "work-ledger")]
 #[derive(Default)]
 struct Parked {
     released: bool,
@@ -289,35 +294,77 @@ impl Parking {
     /// Parks the work running on this thread until [`Parking::release`],
     /// unless that came already.
     pub fn park(&self) {
-        let mut parked = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !parked.released {
-            parked.holds.push(hold());
+        #[cfg(feature = "work-ledger")]
+        {
+            let mut parked = self.lock();
+            if !parked.released {
+                parked.holds.push(hold());
+            }
         }
+    }
+
+    /// Parks like [`Parking::park`], and ends the parking when the guard is
+    /// dropped: a waiting future owns it, so one dropped before the release
+    /// (the losing arm of a `select!`) does not leave its work parked.
+    pub fn park_guard(&self) -> ParkGuard {
+        self.park();
+        ParkGuard(self.clone())
     }
 
     /// Whether [`Parking::release`] came.
     pub fn is_released(&self) -> bool {
+        #[cfg(feature = "work-ledger")]
+        {
+            self.lock().released
+        }
+        #[cfg(not(feature = "work-ledger"))]
+        {
+            true
+        }
+    }
+
+    /// Ends the holds parked here and counts a release ([`releases`]), once:
+    /// a later release does nothing.
+    pub fn release(&self) {
+        #[cfg(feature = "work-ledger")]
+        {
+            let holds = {
+                let mut parked = self.lock();
+                if parked.released {
+                    return;
+                }
+                parked.released = true;
+                std::mem::take(&mut parked.holds)
+            };
+            drop(holds);
+            imp::released();
+        }
+    }
+
+    /// Ends the holds ([`Parking::release`]), and only then runs `wake`,
+    /// the call that lets the waiting threads run: the work counts as held
+    /// again before it can do anything. A release from another thread with
+    /// nothing else to order it (no lock the waiter needs) takes this form.
+    pub fn release_then(&self, wake: impl FnOnce()) {
+        self.release();
+        wake();
+    }
+
+    #[cfg(feature = "work-ledger")]
+    fn lock(&self) -> std::sync::MutexGuard<'_, Parked> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .released
     }
+}
 
-    /// Ends the holds parked here and counts a release ([`releases`]).
-    pub fn release(&self) {
-        let holds = {
-            let mut parked = self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            parked.released = true;
-            std::mem::take(&mut parked.holds)
-        };
-        drop(holds);
-        imp::released();
+/// See [`Parking::park_guard`]: ends the parking when dropped.
+#[must_use = "the work is parked only while the guard lives"]
+pub struct ParkGuard(Parking);
+
+impl Drop for ParkGuard {
+    fn drop(&mut self) {
+        self.0.release();
     }
 }
 
@@ -1152,6 +1199,41 @@ mod tests {
         parking.release();
         assert_eq!(count("test.parking"), 1);
         assert!(releases() > before, "a release is counted");
+        drop(running);
+        drop(token);
+    }
+
+    #[test]
+    fn the_holds_end_before_the_wake_runs() {
+        let parking = Parking::new();
+        let token = begin(Name::Op("test.wake_order"));
+        let running = token.running();
+        parking.park();
+        assert_eq!(count("test.wake_order"), 0);
+        let mut counted_at_the_wake = None;
+        parking.release_then(|| counted_at_the_wake = Some(count("test.wake_order")));
+        assert_eq!(
+            counted_at_the_wake,
+            Some(1),
+            "the work holds its token again before the waiter is woken"
+        );
+        drop(running);
+        drop(token);
+    }
+
+    #[test]
+    fn a_dropped_park_guard_ends_the_parking_and_a_later_release_adds_nothing() {
+        let parking = Parking::new();
+        let token = begin(Name::Op("test.guard"));
+        let running = token.running();
+        let guard = parking.park_guard();
+        assert_eq!(count("test.guard"), 0);
+        drop(guard);
+        assert_eq!(count("test.guard"), 1);
+        let before = releases();
+        parking.release();
+        assert_eq!(count("test.guard"), 1);
+        assert_eq!(releases(), before, "already ended: not counted again");
         drop(running);
         drop(token);
     }

@@ -611,6 +611,12 @@ impl Headless {
     /// `serve`, a gate's release, `hold_reports(false)`): the work it parked
     /// may run, so wait for it as after an action. Nothing when no release
     /// came or the module did not opt in.
+    ///
+    /// Known gap: the settle happens at the start of the next *step*
+    /// (`input`, `run_for`, ...). A `&self` read straight after the release
+    /// (`shows`, `screen()`) is not a step and does not wait, so it can still
+    /// see the state from before the parked work ran. Take a step first, or
+    /// wait for what the read expects.
     fn settle_releases(&mut self) -> Result<(), String> {
         let releases = audit::releases();
         if releases == self.releases_seen {
@@ -1778,7 +1784,12 @@ impl DerefMut for Headless {
     }
 }
 
-/// See `Headless::_parked_at_end`.
+/// See `Headless::_parked_at_end`. Advisory: it reports (and the ledger rows
+/// carry `hold_never_released`) a hold still parked when the app drops. A hold
+/// helper declared *after* the app is dropped first, and its own drop ends the
+/// hold, so that case is not flagged here by design: flagging it would need
+/// the helper to say it was dropped unreleased, and a drop that ends a hold is
+/// how most scenarios finish one on purpose.
 struct ParkedAtEnd;
 
 impl Drop for ParkedAtEnd {
