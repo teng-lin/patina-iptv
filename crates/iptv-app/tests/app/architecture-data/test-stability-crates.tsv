@@ -11,6 +11,8 @@ iptv-app/src/host/native/credential_key/vpn/control/tests.rs::reconnect unscaled
 iptv-app/src/host/native/credential_key/vpn/control/tests.rs::route_loss_and_locked_restart unscaled-deadline	3
 iptv-app/src/host/native/credential_key/vpn/control/tests.rs::wait unscaled-deadline	1
 iptv-app/src/stores/fakes/playback_controllers_tests/recording_holds.rs::start sleep	1
+iptv-app/tests/native_player.rs::wait sleep	1
+iptv-app/tests/native_player.rs::wait unscaled-deadline	1
 iptv-cast/src/airplay/hap/tests.rs::approval_can_be_denied_or_expire unscaled-deadline	1
 iptv-cast/src/airplay/hap/tests.rs::distinguishes_connect_failure_timeout_after_auth_write_and_explicit_reply unscaled-deadline	1
 iptv-cast/src/airplay/hap/tests.rs::rejects_pin_refusal_and_preserves_identity_on_replacement unscaled-deadline	1

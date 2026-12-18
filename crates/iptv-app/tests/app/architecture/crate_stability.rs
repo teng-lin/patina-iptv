@@ -27,9 +27,10 @@ const CRATES: &[&str] = &[
     "iptv-tunnel",
 ];
 
-/// Test directories and files of this crate's own source, scanned as whole
-/// files. Its scenario harness (`tests/app`) has its own ratchet.
-const APP_SRC: &str = "iptv-app/src";
+/// The application's own unit tests (`src`) and its other integration tests
+/// (`tests/*.rs`). Its scenario harness (`tests/app`) has its own ratchet.
+const APP_ROOTS: &[&str] = &["iptv-app/src", "iptv-app/tests"];
+const APP_SCENARIOS: &str = "iptv-app/tests/app/";
 
 /// Whether a path component names test code: `tests`, `foo_tests`,
 /// `test_foo`, and the app's fake directories.
@@ -211,7 +212,7 @@ fn scan_crates(crates: &Path) -> BTreeMap<String, usize> {
             ]
         })
         .collect();
-    roots.push(crates.join(APP_SRC));
+    roots.extend(APP_ROOTS.iter().map(|root| crates.join(root)));
     let mut counts = BTreeMap::new();
     for root in roots.into_iter().filter(|root| root.is_dir()) {
         let mut paths = Vec::new();
@@ -219,6 +220,9 @@ fn scan_crates(crates: &Path) -> BTreeMap<String, usize> {
         paths.sort_unstable();
         for path in paths {
             let name = file_name(crates, &path);
+            if name.starts_with(APP_SCENARIOS) {
+                continue;
+            }
             let source = std::fs::read_to_string(&path).unwrap();
             let file = Scanned::new(name.clone(), &source);
             let region = if is_test_file(&name) {
