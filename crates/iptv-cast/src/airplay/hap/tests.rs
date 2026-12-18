@@ -540,9 +540,10 @@ async fn time_out_after_write<T>(
 
 #[tokio::test]
 async fn distinguishes_connect_failure_timeout_after_auth_write_and_explicit_reply() {
-    let dead = Accessory::bind().await;
-    let dead_address = dead.address();
-    drop(dead);
+    // Hold the refused port while the connection fails: freeing a bound
+    // accessory's port would let a parallel test's listener take it.
+    let dead = iptv_net::testing::refused_endpoint();
+    let dead_address = dead.local_addr().unwrap();
     assert!(matches!(
         start_pairing(dead_address).await,
         Err(AuthFailure(

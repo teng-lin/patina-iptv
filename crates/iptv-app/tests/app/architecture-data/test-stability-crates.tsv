@@ -12,7 +12,6 @@ iptv-app/src/host/native/credential_key/vpn/control/tests.rs::route_loss_and_loc
 iptv-app/src/host/native/credential_key/vpn/control/tests.rs::wait unscaled-deadline	1
 iptv-app/src/stores/fakes/playback_controllers_tests/recording_holds.rs::start sleep	1
 iptv-cast/src/airplay/hap/tests.rs::approval_can_be_denied_or_expire unscaled-deadline	1
-iptv-cast/src/airplay/hap/tests.rs::distinguishes_connect_failure_timeout_after_auth_write_and_explicit_reply port-rebind	1
 iptv-cast/src/airplay/hap/tests.rs::distinguishes_connect_failure_timeout_after_auth_write_and_explicit_reply unscaled-deadline	1
 iptv-cast/src/airplay/hap/tests.rs::rejects_pin_refusal_and_preserves_identity_on_replacement unscaled-deadline	1
 iptv-cast/src/airplay/hap/tests.rs::verified_setup_acknowledgement_survives_failure_to_reconnect port-rebind	1
@@ -227,7 +226,6 @@ iptv-runtime/src/imports.rs::worker_cancel_guard_cancels_post_playlist_guide_aft
 iptv-runtime/src/imports/recovery_tests.rs::catalog_and_guide_server sleep	1
 iptv-runtime/src/library.rs::run sleep	1
 iptv-runtime/src/library.rs::run unscaled-deadline	1
-iptv-runtime/src/native/app_updates/github/tests.rs::reports_network_rate_limit_timeout_and_invalid_responses_as_errors port-rebind	1
 iptv-runtime/src/native/app_updates/github/tests.rs::reports_network_rate_limit_timeout_and_invalid_responses_as_errors sleep	1
 iptv-runtime/src/native/app_updates/github/tests.rs::serve sleep	2
 iptv-runtime/src/native/app_updates/github/tests.rs::serve unscaled-deadline	1
