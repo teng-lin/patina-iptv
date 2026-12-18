@@ -189,12 +189,13 @@ pub(crate) fn visible(ui: Owner) -> bool {
 }
 
 /// Whether Back from the video goes to the Sports hub: the hub is open under
-/// it, or it shows a game started there.
+/// it, or the video was started there and stays the hub's through a switch of
+/// channel, until the viewer chooses Live TV (#1231).
 pub(crate) fn preview_waits(ui: Owner) -> bool {
     // Back in a player window never follows the main window's open hub.
     crate::root::player::surface(ui) == Some(0)
         && store(ui).is_some_and(|store| {
-            store.is_open() || (crate::root::sports_watch::hub_game(ui).is_some() && offered(ui))
+            store.is_open() || (crate::root::sports_watch::hub_owns_video(ui) && offered(ui))
         })
 }
 
@@ -636,7 +637,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             }
             surfaces.close(&Surface::Search);
             crate::guide::lists::open_groups(ui);
-            if item != iptv_presentation::browse::RailItem::Tv {
+            if item == iptv_presentation::browse::RailItem::Tv {
+                crate::root::sports_watch::release(ui);
+            } else {
                 crate::guide::lists::open(ui, item);
             }
         }),

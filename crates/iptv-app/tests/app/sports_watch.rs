@@ -33,6 +33,8 @@ const OTHER_GUIDE_TITLE: &str = "Red Valley vs Summit";
 
 #[path = "sports_admission_pins.rs"]
 mod admission_pins;
+#[path = "sports_back_to_hub.rs"]
+mod back_to_hub;
 #[path = "sports_cast_pins.rs"]
 mod cast_pins;
 #[path = "sports_lineup.rs"]

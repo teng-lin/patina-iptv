@@ -215,6 +215,12 @@ struct Watch {
     access_tick: Signal<u64>,
     /// The game each surface opened, valid while its session lasts.
     airing: Stored<airing::Records>,
+    /// The video belongs to the Sports hub: it was started there, and it
+    /// stays the hub's through any switch of channel in the player. It ends
+    /// when the viewer chooses Live TV in the hub's left panel ([`release`]),
+    /// or starts something from the Live TV guide ([`release_to_live_tv`]).
+    /// Back from the video goes to the hub while it holds (#1231).
+    hub_owned: Signal<bool>,
 }
 
 impl Watch {
@@ -282,6 +288,7 @@ pub(crate) fn provide(ui: Owner) {
         shown: stored(None),
         access_tick: signal(0),
         airing: stored(airing::records()),
+        hub_owned: signal(false),
     };
     provide_context(watch);
     let _access_timer = set_interval(std::time::Duration::from_secs(1), move || {
@@ -505,6 +512,9 @@ fn commit(ui: Owner, watch: Watch, id: TuneId, selection: Selection) {
         fullscreen,
         replay,
     } = selection;
+    // A game started in the hub, or over the video of one that was, keeps
+    // the video the hub's; one started elsewhere hands it back.
+    watch.hub_owned.set(game.from_hub);
     let channel = game.option.channel.clone();
     let replay_banner = replay && game.fixture_replay.is_some();
     let allow_question = !replay || game.option.status == WatchStatus::Possible;
@@ -1108,6 +1118,32 @@ pub(super) fn live_game_playing_or_starting(ui: Owner) -> bool {
                 })
             })
         })
+}
+
+/// Whether the video belongs to the Sports hub: started there, and not since
+/// handed to Live TV (see [`Watch::hub_owned`]).
+pub(crate) fn hub_owns_video(ui: Owner) -> bool {
+    state(ui).is_some_and(|watch| watch.hub_owned.get())
+}
+
+/// The viewer chose Live TV in the hub's left panel: the video, still
+/// playing, is Live TV's from here on.
+pub(crate) fn release(ui: Owner) {
+    if let Some(watch) = state(ui) {
+        watch.hub_owned.set(false);
+    }
+}
+
+/// A channel started from the Live TV guide, with the hub closed: the video
+/// is Live TV's. A switch inside the player (full screen, or the guide laid
+/// over the video) is not such a start.
+pub(crate) fn release_to_live_tv(ui: Owner) {
+    if untracked(|| {
+        crate::root::chrome::mode(ui) == ViewMode::Guide
+            && !crate::root::sports::store(ui).is_some_and(|store| store.is_open())
+    }) {
+        release(ui);
+    }
 }
 
 /// The game playing when Back should return to the hub: one started from
