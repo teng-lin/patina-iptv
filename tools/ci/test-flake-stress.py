@@ -3,6 +3,7 @@
 import contextlib
 import importlib.util
 import io
+import re
 import json
 import os
 import sys
@@ -278,6 +279,20 @@ class Commands(unittest.TestCase):
             self.assertEqual(_busy_children(), before)
 
 
+def _gone(*patterns, within=10.0):
+    """Wait until no process matches any of `patterns` (bounded; polls the real condition, never a fixed sleep).
+
+    Returns the patterns still matched when the bound ran out, so the caller's assertion names them.
+    """
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
+        left = [pattern for pattern in patterns if _pgrep(pattern)]
+        if not left:
+            return []
+        time.sleep(0.05)
+    return [pattern for pattern in patterns if _pgrep(pattern)]
+
+
 def _pgrep(pattern, parent=None):
     """Process ids whose command line contains `pattern` (optionally only children of `parent`)."""
     import subprocess
@@ -449,16 +464,14 @@ class EarlyStopAndHang(unittest.TestCase):
         rows = self.rows()
         self.assertEqual([(r["test"], r["cause"], r["binary"]) for r in rows], [("a::stuck", "hang", "app")])
         self.assertIn("no result within the 3.0 s timeout", rows[0]["message"])
-        time.sleep(0.5)
-        self.assertEqual(_pgrep("^sleep 731$"), [], "the grandchild survived the timeout")
+        self.assertEqual(_gone("^sleep 731$"), [], "the grandchild survived the timeout")
         self.assertIn("| `a::stuck` | app | 1 of 1 |", (self.directory / "out" / "summary.md").read_text())
 
     def test_a_hang_before_any_test_names_the_suite(self):
         code = self.run_script("--runs", "1", "--timeout", "1", "--suite", "idle=sleep 732")
         self.assertEqual(code, 0)
         self.assertEqual([(r["test"], r["cause"]) for r in self.rows()], [("(idle suite)", "hang")])
-        time.sleep(0.3)
-        self.assertEqual(_pgrep("^sleep 732$"), [])
+        self.assertEqual(_gone("^sleep 732$"), [])
 
     def test_sigkill_of_the_script_leaves_no_suite_process(self):
         import signal
@@ -484,6 +497,115 @@ class EarlyStopAndHang(unittest.TestCase):
         self.assertEqual(_pgrep("^sleep 733$"), [])
         self.assertEqual(_pgrep("^sleep 734$"), [])
         self.assertEqual(_pgrep(marker), [], "a busy loop survived SIGKILL of the script")
+
+
+class CutOff(unittest.TestCase):
+    """A job that hits its timeout, or is cancelled, still leaves results, a summary and no children."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.directory, ignore_errors=True))
+        self.out = self.directory / "out"
+
+    def start(self, tag):
+        """The script on two suites: `done` finishes (one failure, so one row) and `stuck` never does."""
+        import subprocess
+        script = self.directory / "fake.py"
+        script.write_text(FAKE_SUITE, encoding="utf-8")
+        counter = self.directory / "count"
+        counter.write_text("2", encoding="utf-8")  # the next run is the 3rd: `fake::flaky` fails
+        process = subprocess.Popen([sys.executable, str(HERE / "flake-stress.py"), "--runs", "1", "--out", str(self.out),
+                                    "--load", str(1.0 / (os.cpu_count() or 1)),
+                                    "--suite", f"done={sys.executable} {script} {counter}",
+                                    "--suite", f"stuck=sh -c 'sleep {tag} & sleep {tag + 1} & wait'"],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        self.addCleanup(lambda: [stream.close() for stream in (process.stdout, process.stderr)])
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and not (_pgrep(f"^sleep {tag}$") and _pgrep(f"^sleep {tag + 1}$")):
+            time.sleep(0.1)
+        self.assertTrue(_pgrep(f"^sleep {tag}$"), "the stuck suite never started")
+        return process
+
+    def test_sigterm_or_sigint_mid_run_leaves_a_partial_summary_and_no_children(self):
+        import signal
+        for tag, number in ((741, signal.SIGTERM), (743, signal.SIGINT)):
+            with self.subTest(signal=number.name):
+                process = self.start(tag)
+                os.kill(process.pid, number)
+                try:
+                    stdout, _ = process.communicate(timeout=30)
+                except Exception:
+                    process.kill()
+                    raise
+                self.assertEqual(process.returncode, 128 + number, "exit code 128 + the signal")
+                summary = (self.out / "summary.md").read_text()
+                self.assertIn(f"**PARTIAL: stopped by {number.name} before every run finished.**", summary)
+                self.assertIn("cut off while running: stuck run 1", summary)
+                # The finished `done` run is in all three files; the cut-off one is named, not counted.
+                self.assertIn("| `fake::flaky` | app | 1 of 1 |", summary)
+                rows = [json.loads(line) for line in (self.out / "results.jsonl").read_text().splitlines()]
+                self.assertEqual([(r["suite"], r["test"]) for r in rows], [("done", "fake::flaky")])
+                meta = json.loads((self.out / "meta.json").read_text())
+                self.assertEqual(meta["runs_per_suite"], {"done": 1})
+                self.assertEqual(meta["interrupted_run"], "stuck run 1")
+                self.assertIn(f"stopped by {number.name}", meta["partial"])
+                self.assertIn("PARTIAL", stdout)
+                self.assertEqual(_gone(f"^sleep {tag}$", f"^sleep {tag + 1}$"), [], "the suite's tree survived")
+                self.assertEqual(_gone(f"flake-stress-load-{process.pid}"), [], "a busy loop survived")
+
+    def test_sigkill_after_a_run_still_leaves_that_runs_summary(self):
+        import signal
+        process = self.start(745)
+        os.kill(process.pid, signal.SIGKILL)
+        process.wait()
+        summary = (self.out / "summary.md").read_text()
+        self.assertIn("**PARTIAL: the script has not finished", summary)
+        self.assertIn("| `fake::flaky` | app | 1 of 1 |", summary)
+        self.assertEqual(len((self.out / "results.jsonl").read_text().splitlines()), 1)
+        subprocess_cleanup = _pgrep("^sleep 74[56]$")
+        deadline = time.monotonic() + 10
+        while subprocess_cleanup and time.monotonic() < deadline:
+            time.sleep(0.1)
+            subprocess_cleanup = _pgrep("^sleep 74[56]$")
+        self.assertEqual(subprocess_cleanup, [])
+
+    def run_script(self, *args):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return stress.main([*args, "--out", str(self.out)])
+
+    def test_hanging_suites_cannot_use_up_the_budget(self):
+        # Two suites that hang, 3 runs each, 3 s timeout, 6 s budget: only the first starts, the
+        # second finds less than one timeout left; nothing after it starts.
+        code = self.run_script("--runs", "3", "--timeout", "3", "--budget", "6",
+                               "--suite", "first=sleep 747", "--suite", "second=sleep 748")
+        self.assertEqual(code, 0, "a hang is data, and a budget stop is not a harness error")
+        meta = json.loads((self.out / "meta.json").read_text())
+        self.assertEqual(meta["runs_per_suite"], {"first": 1})
+        self.assertEqual(meta["not_started"], ["second run 1", "first run 2", "second run 2", "first run 3", "second run 3"])
+        self.assertIsNone(meta["partial"], "the script finished: the budget stop is listed, not a cut-off")
+        summary = (self.out / "summary.md").read_text()
+        self.assertIn("not started, less of the 6.0 s budget was left than one suite timeout (3.0 s): second run 1, first run 2", summary)
+        self.assertIn("| `(first suite)` | unknown | 1 of 1 |", summary)
+        self.assertFalse((self.out / "logs" / "second-run1.log").exists())
+        self.assertEqual(_gone("^sleep 747$"), [])
+
+    def test_the_prepare_steps_get_what_is_left_of_the_budget(self):
+        code = self.run_script("--runs", "1", "--timeout", "1", "--budget", "2",
+                               "--prepare", "sleep 749", "--suite", "never=sleep 1")
+        self.assertEqual(code, 2)
+        # The prepare step gets what is left of the 2 s budget, so its timeout is at most 2.0 s;
+        # the exact figure depends on how long the script took to get there.
+        found = re.search(r"prepare step 1 failed \(no result within the (\d+\.\d) s timeout\)",
+                          (self.out / "summary.md").read_text())
+        self.assertIsNotNone(found, "the prepare step's timeout is not reported")
+        self.assertLessEqual(float(found.group(1)), 2.0)
+        self.assertFalse((self.out / "logs" / "never-run1.log").exists())
+
+    def test_a_budget_needs_a_timeout(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+            stress.main(["--budget", "10", "--out", str(self.out), "--suite", "x=true"])
+        self.assertEqual(stop.exception.code, 2)
 
 
 class Trend(unittest.TestCase):

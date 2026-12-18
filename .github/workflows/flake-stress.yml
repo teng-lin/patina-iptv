@@ -32,6 +32,9 @@ concurrency:
   group: flake-stress
   cancel-in-progress: false
 env:
+  # The jobs' timeout-minutes is 180: 25 for the setup step at most, --budget 9000 s (150 min) for the
+  # script, and 5 min left for the summary and the artifact upload. --timeout 2400 s is 5x the longest
+  # suite run measured (455 s); with --budget a run starts only when at least one timeout is left.
   FEATURES: iptv-runtime/test-support,iptv-app/test-support
   # cargo rejects a feature of an unselected package, so the non-app suite names only its own.
   CORE_FEATURES: iptv-runtime/test-support
@@ -66,7 +69,7 @@ jobs:
           IPTV_RS_TEST_JOBS: '6'
           # IPTV_TEST_WAIT_SCALE and IPTV_TEST_QUERY_DEADLINE stay unset on purpose.
         run: |
-          python3 tools/ci/flake-stress.py --runs "$RUNS" --load "$LOAD" --out "$OUT" --timeout 3600 \
+          python3 tools/ci/flake-stress.py --runs "$RUNS" --load "$LOAD" --out "$OUT" --timeout 2400 --budget 9000 \
             --prepare "cargo test --locked --features $FEATURES -p iptv-app --test app --no-run" \
             --prepare "cargo test --locked --features $CORE_FEATURES -p iptv-net -p iptv-runtime -p iptv-cast --no-run" \
             --suite "app=cargo test --locked --features $FEATURES -p iptv-app --test app -- --format=pretty --test-threads 6" \
@@ -111,7 +114,7 @@ jobs:
           IPTV_RS_TEST_JOBS: '12'
           # IPTV_TEST_WAIT_SCALE stays unset here although ci.yml sets 2 on macOS: this measures without it.
         run: |
-          python3 tools/ci/flake-stress.py --runs "$RUNS" --load "$LOAD" --out "$OUT" --timeout 3600 \
+          python3 tools/ci/flake-stress.py --runs "$RUNS" --load "$LOAD" --out "$OUT" --timeout 2400 --budget 9000 \
             --prepare "cargo test --locked --features $FEATURES -p iptv-app --test app --no-run" \
             --prepare "cargo test --locked --features $CORE_FEATURES -p iptv-net -p iptv-runtime -p iptv-cast --no-run" \
             --suite "app=cargo test --locked --features $FEATURES -p iptv-app --test app -- --format=pretty --test-threads 12" \
