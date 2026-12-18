@@ -70,16 +70,7 @@ fn display_names_can_be_edited_while_settings_are_locked() {
         |path, _| {
             crate::isolated::open_database(path)
                 .unwrap()
-                .set_parental_credential(&iptv_store_sqlite::parental::ParentalCredential {
-                    salt: [0x63; 16],
-                    verifier: [
-                        108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236,
-                        123, 169, 134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
-                    ],
-                    recovery_verifier: [0; 32],
-                    failures: 0,
-                    retry_after: 0,
-                })
+                .set_parental_credential(&crate::parental::pin_2468())
                 .unwrap();
         },
         |_| {},
@@ -158,15 +149,33 @@ fn unlock_settings(app: &mut Headless, pin: &str) {
     wait_for_unlock(app);
 }
 
-// Let the store worker finish verifying the PIN before waiting on the destination.
+/// Lets the store worker finish verifying the PIN before the caller waits on
+/// the destination, so the check is not part of the destination's bound. The
+/// test cost (`pin_2468`) makes the hash about 3 ms; what remains is a store
+/// round trip, at the store's usual 10 s.
 pub(super) fn wait_for_unlock(app: &mut Headless) {
-    step(app.wait_for_gone("id:parental-card", Duration::from_secs(20)));
+    step(app.wait_for_gone("id:parental-card", Duration::from_secs(10)));
+}
+
+/// The synthetic PIN 2468 (salt 0x63, no recovery code) as a test build stores
+/// it: PBKDF2-SHA256 at the test cost of 1,000 rounds (`test-pin-cost`, which
+/// `test-support` turns on). The runtime's unit tests pin these bytes
+/// (`store_service::parental_repo`), and the shipped 210,000-round ones.
+pub(super) fn pin_2468() -> iptv_store_sqlite::parental::ParentalCredential {
+    iptv_store_sqlite::parental::ParentalCredential {
+        salt: [0x63; 16],
+        verifier: [
+            120, 241, 46, 40, 84, 55, 24, 86, 77, 157, 82, 97, 193, 26, 63, 9, 41, 97, 145, 11, 62,
+            176, 229, 114, 236, 187, 116, 138, 103, 185, 16, 195,
+        ],
+        recovery_verifier: [0; 32],
+        failures: 0,
+        retry_after: 0,
+    }
 }
 
 #[test]
 fn aggregate_playlist_reorder_requires_the_settings_pin() {
-    use iptv_store_sqlite::parental::ParentalCredential;
-
     let Some(home) = isolated!() else { return };
     let mut settings = Settings::new();
     settings
@@ -211,16 +220,7 @@ fn aggregate_playlist_reorder_requires_the_settings_pin() {
     }
     store.set_all_playlists(true).unwrap();
     store
-        .set_parental_credential(&ParentalCredential {
-            salt: [0x63; 16],
-            verifier: [
-                108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236, 123, 169,
-                134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
-            ],
-            recovery_verifier: [0; 32],
-            failures: 0,
-            retry_after: 0,
-        })
+        .set_parental_credential(&crate::parental::pin_2468())
         .unwrap();
     drop(store);
     let mut app = Headless::start_controlled(nsh_engine::EngineConfig {
@@ -282,16 +282,7 @@ fn an_open_playlist_menu_checks_the_settings_pin_again_before_changing_policy() 
         |path, _| {
             crate::isolated::open_database(path)
                 .unwrap()
-                .set_parental_credential(&iptv_store_sqlite::parental::ParentalCredential {
-                    salt: [0x63; 16],
-                    verifier: [
-                        108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236,
-                        123, 169, 134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
-                    ],
-                    recovery_verifier: [0; 32],
-                    failures: 0,
-                    retry_after: 0,
-                })
+                .set_parental_credential(&crate::parental::pin_2468())
                 .unwrap();
         },
         |_| {},
@@ -1109,16 +1100,7 @@ mod hidden_window {
             .unwrap();
         store.set_active_source(source).unwrap();
         store
-            .set_parental_credential(&iptv_store_sqlite::parental::ParentalCredential {
-                salt: [0x63; 16],
-                verifier: [
-                    108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236, 123,
-                    169, 134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
-                ],
-                recovery_verifier: [0; 32],
-                failures: 0,
-                retry_after: 0,
-            })
+            .set_parental_credential(&crate::parental::pin_2468())
             .unwrap();
         for channel in &catalog.channels.items[..2] {
             store
