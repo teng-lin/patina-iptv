@@ -1,5 +1,4 @@
 iptv-app/src/host/native/apple_airplay/transport.rs::revoked_authority_cannot_admit_a_primed_native_request unscaled-deadline	2
-iptv-app/src/host/native/casting.rs::obsolete sleep	1
 iptv-app/src/host/native/casting/tests.rs::canceled_retirement_and_stop_waiters_share_one_relay_shutdown sleep	1
 iptv-app/src/host/native/casting/tests.rs::canceled_retirement_and_stop_waiters_share_one_relay_shutdown unscaled-deadline	4
 iptv-app/src/host/native/casting/tests.rs::dropping_a_pending_handoff_outside_the_runtime_retires_its_receiver_and_relay sleep	2
@@ -113,10 +112,13 @@ iptv-net/src/live/tests.rs::producer_waits_for_a_consumer_and_capture_continues_
 iptv-net/src/live/tests.rs::producer_waits_for_a_consumer_and_capture_continues_while_playback_is_paused unscaled-deadline	1
 iptv-net/src/live/tests.rs::quiet_since_measures_from_last_media_not_return_time notify-waiters	1
 iptv-net/src/live/tests.rs::receive sleep	5
+iptv-net/src/live/tests.rs::serve_returns_503_for_silent_input_within_bound paused-real-io	1
 iptv-net/src/live/tests.rs::serve_returns_503_when_first_chunk_times_out sleep	1
+iptv-net/src/live/tests.rs::serve_waits_through_twelve_second_burst_gap_without_retiring_input paused-real-io	1
 iptv-net/src/live/tests.rs::silent_hls_socket_triggers_in_place_reopen unscaled-deadline	1
 iptv-net/src/live/tests.rs::silent_ts_socket_triggers_in_place_reopen unscaled-deadline	1
 iptv-net/src/live/tests.rs::start sleep	1
+iptv-net/src/live/tests.rs::ts_monitor_allowed_gap_stays_anchored_across_idle_ticks_and_covers_credited_burst paused-real-io	1
 iptv-net/src/live/tests.rs::ts_prefix_then_trickle_before_first_packet_ends_within_bound paused-real-io	1
 iptv-net/src/live/tests.rs::ts_slow_first_bytes_at_twelve_seconds_starts_and_plays paused-real-io	1
 iptv-net/src/live/tests.rs::ts_trickle_at_five_percent_triggers_in_place_reopen elapsed-bound	1
@@ -240,13 +242,6 @@ iptv-runtime/src/native/app_updates/windows.rs::a_started_setup_stays_until_a_la
 iptv-runtime/src/native/app_updates/windows.rs::a_started_setup_stays_until_a_later_sweep_after_it_exits unscaled-deadline	1
 iptv-runtime/src/parental.rs::queued_unblock_is_revoked_before_the_writer_executes_it sleep	1
 iptv-runtime/src/parental.rs::queued_unblock_is_revoked_before_the_writer_executes_it unscaled-deadline	1
-iptv-runtime/src/recordings.rs::record sleep	3
-iptv-runtime/src/recordings.rs::record unscaled-deadline	1
-iptv-runtime/src/recordings.rs::request_idle_shutdown notify-waiters	1
-iptv-runtime/src/recordings.rs::request_shutdown notify-waiters	1
-iptv-runtime/src/recordings.rs::run notify-waiters	1
-iptv-runtime/src/recordings.rs::run sleep	4
-iptv-runtime/src/recordings.rs::schedule_capture_with_selection sleep	1
 iptv-runtime/src/recordings/completion.rs::restart_reconciles_each_durable_completion_boundary_without_losing_success sleep	1
 iptv-runtime/src/recordings/completion.rs::restart_reconciles_each_durable_completion_boundary_without_losing_success unscaled-deadline	1
 iptv-runtime/src/recordings/recovery_tests.rs::assert_retained sleep	1
@@ -356,8 +351,6 @@ iptv-store-sqlite/tests/it/concurrency.rs::a_reader_reads_during_a_held_write_an
 iptv-store-sqlite/tests/it/concurrency.rs::held_mutation_writer sleep	1
 iptv-store-sqlite/tests/it/concurrency.rs::writes_that_read_first_wait_for_another_writers_commit sleep	1
 iptv-store-sqlite/tests/memory/catalog_stream_memory.rs::run elapsed-bound	1
-iptv-tui/src/main.rs::run sleep	1
-iptv-tui/src/main.rs::run unscaled-deadline	1
 iptv-tui/src/player/tests/processes.rs::popup_keeps_its_player_in_guide_mode_and_retries_controls_when_ipc_appears unscaled-deadline	1
 iptv-tui/src/player/tests/processes.rs::terminal_video_reads_a_complete_frame_then_reaps_the_decoder unscaled-deadline	1
 iptv-tui/src/player/tests/processes.rs::wait_for sleep	1

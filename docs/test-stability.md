@@ -359,17 +359,46 @@ rules.
 
 A shrink-only ratchet keeps new cases out:
 [test-stability-crates.tsv](../crates/iptv-app/tests/app/architecture-data/test-stability-crates.tsv)
-counts, per `file::fn rule`, the existing cases in these crates' test code
-(whole files named `tests`, `*_tests`, `test_*`, or under `tests/`, and the
-`#[cfg(test)]` modules of other files). The check is
+counts, per `file::fn rule`, the existing cases in these crates' test code.
+The check is
 [crate_stability.rs](../crates/iptv-app/tests/app/architecture/crate_stability.rs).
+
+What it scans, exactly:
+
+- **Files:** every `.rs` file under `src/` and `tests/` of `iptv-net`,
+  `iptv-runtime`, `iptv-cast`, `iptv-sync`, `iptv-tunnel`, `iptv-player-mpv`,
+  `iptv-store-sqlite`, `iptv-tui`, `iptv-epg` and `iptv-import`, plus
+  `iptv-app/src` and `iptv-app/tests/*.rs` (not `iptv-app/tests/app/`, which
+  has the scenario ratchet above).
+- **Test files, scanned whole:** a file with a path component (directory or
+  file name) that is `test`, `tests`, `fakes`, `test_support`, `*_tests`,
+  `*_test` or `test_*`; any file under `tests/`; and the file or directory
+  that a test-only `#[cfg(test)] mod x;` declaration names (`x.rs`,
+  `x/mod.rs` and what is under `x/`).
+- **Other files:** only the block of each test-only inline module
+  (`#[cfg(test)] mod x { … }`, from its `{` to its matching `}`). Production
+  code before or after the module is not counted, and an out-of-line
+  declaration starts no region.
+- **Test-only gates:** `test`, `all(…)` with a test-only argument (so
+  `all(test, not(target_family = "wasm"))` counts), and `any(…)` whose every
+  argument is test-only. `any(target_os = "android", test)` and `not(test)` do
+  not. A `#[cfg(test)]` on a function, `impl` or `use` is not a module and
+  starts no region.
+- **What it cannot see:** it reads tokens and does not follow calls. A paused
+  test that calls a helper doing real I/O (a socket opened in a fixture
+  function) looks like an in-memory test and is not counted as `paused-real-io`
+  unless it names a socket type, `spawn_blocking`, or a helper listed in
+  `REAL_IO_HELPERS` (today `pace_socket_clock`; the three live tests that use
+  it are rows). A bare `sleep(` on a paused clock is counted only when the file
+  imports `sleep` from `std::thread`; an alias or a path written another way
+  escapes it. Reviewers still check what a paused test calls.
 
 | Rule | Counts | What to use |
 | --- | --- | --- |
-| `sleep` | `thread::sleep`, or a free `sleep(` outside a paused-clock test | `eventually`, a latch, or a paused clock |
+| `sleep` | `thread::sleep`, a `sleep(` imported from `std::thread`, or any other free `sleep(` outside a paused-clock test | `eventually`, a latch, or a paused clock |
 | `unscaled-deadline` | `Instant::now() + Duration::…`, `timeout(Duration::from_…)` outside a paused-clock test | `scaled_duration`, `eventually` |
 | `elapsed-bound` | an `assert!` that bounds `elapsed()` or `duration_since` from above, outside a paused-clock test | a paused clock and an exact `assert_eq!`, or a count |
-| `paused-real-io` | a paused-clock test naming `TcpListener`, `UdpSocket`, `TcpStream` or `spawn_blocking` | an in-memory transport, or the real clock |
+| `paused-real-io` | a paused-clock test naming `TcpListener`, `UdpSocket`, `TcpStream`, `spawn_blocking` or `pace_socket_clock` | an in-memory transport, or the real clock |
 | `port-rebind` | a bound listener's address read, then the listener dropped | `refused_endpoint()` |
 | `notify-waiters` | `.notify_waiters()` in test code | a `watch` channel |
 

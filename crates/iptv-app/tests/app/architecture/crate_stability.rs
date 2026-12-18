@@ -49,31 +49,94 @@ fn is_test_file(relative: &str) -> bool {
     parts.any(is_test_component)
 }
 
-/// The token where the test region of a source file starts: the first
-/// `#[cfg(test)]` or `#[cfg(all(test, …))]` that gates a module. `None` when
-/// there is none.
-fn test_module_start(tokens: &[&str]) -> Option<usize> {
-    (0..tokens.len()).find(|&i| {
-        if tokens[i..].starts_with(&["#", "[", "cfg", "("]) {
-            let close = group_end(tokens, i + 1);
-            let gate = &tokens[i + 4..close.min(tokens.len())];
-            let tests = gate.contains(&"test") && !gate.contains(&"not");
-            let mut next = close + 1;
-            // Further attributes, then the item: a module.
-            while tokens.get(next) == Some(&"#") && tokens.get(next + 1) == Some(&"[") {
-                next = group_end(tokens, next + 1) + 1;
-            }
-            let item = tokens.get(next).copied();
-            let item = if item == Some("pub") && tokens.get(next + 1) == Some(&"(") {
-                tokens.get(group_end(tokens, next + 1) + 1).copied()
-            } else if item == Some("pub") {
-                tokens.get(next + 1).copied()
+/// Whether a `cfg` predicate holds only in test builds: `test`, an `all(…)`
+/// with a test-only argument, or an `any(…)` whose every argument is
+/// test-only. `any(target_os = "android", test)` also compiles on Android and
+/// `not(test)` never compiles under test, so neither is test-only.
+fn test_only(predicate: &[&str]) -> bool {
+    match predicate {
+        ["test"] => true,
+        [name @ ("all" | "any"), "(", .., ")"] => {
+            let arguments = call_arguments(predicate, 1);
+            let holds = |&(from, to): &(usize, usize)| test_only(&predicate[from..to]);
+            if *name == "all" {
+                arguments.iter().any(holds)
             } else {
-                item
-            };
-            tests && item == Some("mod")
-        } else {
-            false
+                !arguments.is_empty() && arguments.iter().all(holds)
+            }
+        }
+        _ => false,
+    }
+}
+
+/// The test-only modules of a source file: the token span of each inline
+/// block (`mod x { … }`, braces excluded), and the names of the out-of-line
+/// declarations (`mod x;`), whose files are test files of their own.
+fn test_modules<'a>(tokens: &[&'a str]) -> (Vec<(usize, usize)>, Vec<&'a str>) {
+    let (mut inline, mut declared) = (Vec::new(), Vec::new());
+    for i in 0..tokens.len() {
+        if !tokens[i..].starts_with(&["#", "[", "cfg", "("]) {
+            continue;
+        }
+        let predicate_end = group_end(tokens, i + 3);
+        if !test_only(&tokens[i + 4..predicate_end.min(tokens.len())]) {
+            continue;
+        }
+        // Further attributes, a visibility, then the item.
+        let mut next = group_end(tokens, i + 1) + 1;
+        while tokens.get(next) == Some(&"#") && tokens.get(next + 1) == Some(&"[") {
+            next = group_end(tokens, next + 1) + 1;
+        }
+        if tokens.get(next) == Some(&"pub") {
+            next += 1;
+            if tokens.get(next) == Some(&"(") {
+                next = group_end(tokens, next) + 1;
+            }
+        }
+        if tokens.get(next) != Some(&"mod") {
+            continue;
+        }
+        let (Some(name), Some(open)) = (tokens.get(next + 1), tokens.get(next + 2)) else {
+            continue;
+        };
+        match *open {
+            "{" => inline.push((next + 3, group_end(tokens, next + 2))),
+            ";" => declared.push(*name),
+            _ => {}
+        }
+    }
+    (inline, declared)
+}
+
+/// The files that `#[cfg(test)] mod <name>;` declarations in `relative`
+/// name: `<dir>/<name>.rs` and `<dir>/<name>/mod.rs`, where `<dir>` is the
+/// file's own directory for `mod.rs`, `lib.rs` and `main.rs`, and the
+/// directory named like the file otherwise. The module's descendants live
+/// under `<dir>/<name>/`.
+fn declared_test_files(relative: &str, names: &[&str]) -> Vec<String> {
+    let base = match relative.rsplit_once('/') {
+        Some((dir, "mod.rs" | "lib.rs" | "main.rs")) => dir.to_owned(),
+        _ => relative.strip_suffix(".rs").unwrap_or(relative).to_owned(),
+    };
+    names
+        .iter()
+        .flat_map(|name| [format!("{base}/{name}.rs"), format!("{base}/{name}/")])
+        .collect()
+}
+
+/// Whether the file imports `sleep` from `std::thread`, so that a bare
+/// `sleep(` there is the real one, even on a paused clock.
+fn imports_std_sleep(tokens: &[&str]) -> bool {
+    tokens.iter().enumerate().any(|(i, token)| {
+        *token == "use" && (i == 0 || !matches!(tokens[i - 1], "." | "::")) && {
+            let end = tokens[i..]
+                .iter()
+                .position(|t| *t == ";")
+                .map_or(tokens.len(), |n| i + n);
+            let statement = &tokens[i..end];
+            ["std", "thread", "sleep"]
+                .iter()
+                .all(|name| statement.contains(name))
         }
     })
 }
@@ -103,10 +166,25 @@ fn paused(file: &Scanned<'_>, function: &FnItem<'_>) -> bool {
         })
 }
 
-/// What the scan counts in the test code of `file`, from token `region`
-/// on: `"<file>::<fn> <rule>"` to a count.
-fn crate_stability_counts(file: &Scanned<'_>, region: usize) -> BTreeMap<String, usize> {
+/// Helpers that put real sockets under a paused clock without naming a
+/// socket type in the test: the scan cannot follow calls, so these are named.
+/// (A paused test calling any other helper that does real I/O is invisible
+/// to the scan; the guide says so.)
+const REAL_IO_HELPERS: &[&str] = &["pace_socket_clock"];
+
+/// What the scan counts in the test code of `file`, inside the token spans
+/// `regions`: `"<file>::<fn> <rule>"` to a count.
+///
+/// The paused-clock exemption looks at the test function itself. It does not
+/// follow calls: a paused test whose helper does real I/O is only caught by a
+/// socket type or a name in [`REAL_IO_HELPERS`] in its own body.
+fn crate_stability_counts(
+    file: &Scanned<'_>,
+    regions: &[(usize, usize)],
+) -> BTreeMap<String, usize> {
     let tokens = &file.tokens;
+    let in_region = |at: usize| regions.iter().any(|&(from, to)| from <= at && at < to);
+    let std_sleep = imports_std_sleep(tokens);
     let mut counts = BTreeMap::new();
     let mut count = |at: usize, rule: &str| {
         let name = file.enclosing(at).map_or("<module>", |item| item.name);
@@ -118,13 +196,15 @@ fn crate_stability_counts(file: &Scanned<'_>, region: usize) -> BTreeMap<String,
         file.enclosing(at)
             .is_some_and(|function| paused(file, function))
     };
-    for i in region..tokens.len() {
+    for i in (0..tokens.len()).filter(|&i| in_region(i)) {
         let rest = &tokens[i..];
         match rest {
-            // `thread::sleep` is real even on a paused clock; a bare `sleep(`
-            // there is Tokio's, and virtual.
+            // `thread::sleep` is real even on a paused clock, and so is a bare
+            // `sleep(` the file imports from `std::thread`; any other bare
+            // `sleep(` there is Tokio's, and virtual.
             ["sleep", "(", ..] if i == 0 || !matches!(tokens[i - 1], "." | "fn") => {
-                let real = i >= 2 && tokens[i - 1] == "::" && tokens[i - 2] == "thread";
+                let real =
+                    std_sleep || (i >= 2 && tokens[i - 1] == "::" && tokens[i - 2] == "thread");
                 if real || !on_paused_clock(i) {
                     count(i, "sleep");
                 }
@@ -184,7 +264,7 @@ fn crate_stability_counts(file: &Scanned<'_>, region: usize) -> BTreeMap<String,
     // A paused clock beside real I/O: the runtime advances virtual time while
     // the socket or the blocking pool is still working.
     for function in &file.fns {
-        if function.body.0 >= region
+        if in_region(function.body.0)
             && paused(file, function)
             && tokens[function.body.0..function.body.1]
                 .iter()
@@ -192,13 +272,25 @@ fn crate_stability_counts(file: &Scanned<'_>, region: usize) -> BTreeMap<String,
                     matches!(
                         *token,
                         "TcpListener" | "UdpSocket" | "TcpStream" | "spawn_blocking"
-                    )
+                    ) || REAL_IO_HELPERS.contains(token)
                 })
         {
             count(function.body.0, "paused-real-io");
         }
     }
     counts
+}
+
+/// What one source file's test code counts: the whole file when it is a test
+/// file, otherwise the blocks of its test-only inline modules.
+fn scan_file(name: &str, source: &str, whole_file: bool) -> BTreeMap<String, usize> {
+    let file = Scanned::new(name.to_owned(), source);
+    let regions = if whole_file {
+        vec![(0, file.tokens.len())]
+    } else {
+        test_modules(&file.tokens).0
+    };
+    crate_stability_counts(&file, &regions)
 }
 
 /// The test code of every crate in scope, scanned: all keys and counts.
@@ -213,27 +305,34 @@ fn scan_crates(crates: &Path) -> BTreeMap<String, usize> {
         })
         .collect();
     roots.extend(APP_ROOTS.iter().map(|root| crates.join(root)));
-    let mut counts = BTreeMap::new();
+    let mut sources_by_name = BTreeMap::new();
     for root in roots.into_iter().filter(|root| root.is_dir()) {
         let mut paths = Vec::new();
         sources(&root, &mut paths);
-        paths.sort_unstable();
         for path in paths {
             let name = file_name(crates, &path);
-            if name.starts_with(APP_SCENARIOS) {
-                continue;
-            }
-            let source = std::fs::read_to_string(&path).unwrap();
-            let file = Scanned::new(name.clone(), &source);
-            let region = if is_test_file(&name) {
-                Some(0)
-            } else {
-                test_module_start(&file.tokens)
-            };
-            if let Some(region) = region {
-                counts.extend(crate_stability_counts(&file, region));
+            if !name.starts_with(APP_SCENARIOS) {
+                sources_by_name.insert(name, std::fs::read_to_string(&path).unwrap());
             }
         }
+    }
+    // Files and directories that `#[cfg(test)] mod x;` declarations name.
+    let declared: BTreeSet<String> = sources_by_name
+        .iter()
+        .flat_map(|(name, source)| {
+            let tokens = rust_tokens(source);
+            declared_test_files(name, &test_modules(&tokens).1)
+        })
+        .collect();
+    let declared_test_file = |name: &str| {
+        declared.iter().any(|entry| {
+            name == entry || (entry.ends_with('/') && name.starts_with(entry.as_str()))
+        })
+    };
+    let mut counts = BTreeMap::new();
+    for (name, source) in &sources_by_name {
+        let whole_file = is_test_file(name) || declared_test_file(name);
+        counts.extend(scan_file(name, source, whole_file));
     }
     counts
 }
@@ -275,11 +374,7 @@ fn crate_test_stability_exceptions_only_shrink() {
 }
 
 fn counts_of(source: &str, file: &str) -> Vec<(String, usize)> {
-    let scanned = Scanned::new(file.into(), source);
-    let start = test_module_start(&scanned.tokens).unwrap_or(0);
-    crate_stability_counts(&scanned, start)
-        .into_iter()
-        .collect()
+    scan_file(file, source, false).into_iter().collect()
 }
 
 fn keyed(rows: &[(&str, usize)]) -> Vec<(String, usize)> {
@@ -488,8 +583,7 @@ fn only_test_code_is_scanned() {
         keyed(&[("c/src/x.rs::case sleep", 1)])
     );
     let no_module = "fn shipped() { std::thread::sleep(d); }";
-    let tokens = rust_tokens(no_module);
-    assert_eq!(test_module_start(&tokens), None);
+    assert_eq!(counts_of(no_module, "c/src/x.rs"), keyed(&[]));
     assert!(is_test_file("iptv-net/src/live/tests.rs"));
     assert!(is_test_file("iptv-net/src/live/soak_tests.rs"));
     assert!(is_test_file("iptv-net/src/test_transport.rs"));
@@ -499,6 +593,183 @@ fn only_test_code_is_scanned() {
     assert!(!is_test_file("iptv-net/src/live.rs"));
     assert!(!is_test_file("iptv-runtime/src/testing.rs"));
     assert!(!is_test_file("iptv-runtime/src/latest.rs"));
+}
+
+#[test]
+fn code_after_an_inline_test_module_is_not_scanned() {
+    let source = r#"
+        fn before() { thread::sleep(d); }
+        #[cfg(test)]
+        mod tests {
+            fn inside() { thread::sleep(d); }
+            mod nested { fn deeper() { thread::sleep(d); } }
+        }
+        fn shipped_after() { thread::sleep(d); latch.notify_waiters(); }
+        impl Shipped { fn also_after(&self) { thread::sleep(d); } }
+        #[cfg(test)]
+        mod more_tests { fn second() { thread::sleep(d); } }
+    "#;
+    assert_eq!(
+        counts_of(source, "c/src/x.rs"),
+        keyed(&[
+            ("c/src/x.rs::deeper sleep", 1),
+            ("c/src/x.rs::inside sleep", 1),
+            ("c/src/x.rs::second sleep", 1),
+        ])
+    );
+}
+
+#[test]
+fn an_out_of_line_test_module_declaration_starts_no_region() {
+    let source = r#"
+        #[cfg(test)]
+        mod x_tests;
+        #[cfg(test)]
+        pub(crate) mod fixtures;
+        fn shipped() { thread::sleep(d); }
+    "#;
+    assert_eq!(counts_of(source, "c/src/x.rs"), keyed(&[]));
+}
+
+#[test]
+fn an_out_of_line_test_module_makes_its_own_file_a_test_file() {
+    let tokens = rust_tokens("#[cfg(test)] mod x_tests; #[cfg(test)] pub(crate) mod fixtures;");
+    let (inline, declared) = test_modules(&tokens);
+    assert!(inline.is_empty());
+    assert_eq!(declared, ["x_tests", "fixtures"]);
+    // `mod.rs`, `lib.rs` and `main.rs` declare into their own directory; any
+    // other file into the directory named like it.
+    assert_eq!(
+        declared_test_files("c/src/live.rs", &declared),
+        [
+            "c/src/live/x_tests.rs",
+            "c/src/live/x_tests/",
+            "c/src/live/fixtures.rs",
+            "c/src/live/fixtures/"
+        ]
+    );
+    assert_eq!(
+        declared_test_files("c/src/live/mod.rs", &["fixtures"]),
+        ["c/src/live/fixtures.rs", "c/src/live/fixtures/"]
+    );
+    assert_eq!(
+        declared_test_files("c/src/lib.rs", &["fixtures"]),
+        ["c/src/fixtures.rs", "c/src/fixtures/"]
+    );
+    // The declared file is scanned whole, and the declaring file is not.
+    let fixture = "fn helper() { thread::sleep(d); }";
+    assert_eq!(
+        scan_file("c/src/live/fixtures.rs", fixture, true)
+            .into_iter()
+            .collect::<Vec<_>>(),
+        keyed(&[("c/src/live/fixtures.rs::helper sleep", 1)])
+    );
+    assert_eq!(
+        scan_file(
+            "c/src/live.rs",
+            "#[cfg(test)] mod fixtures; fn shipped() { thread::sleep(d); }",
+            false
+        )
+        .into_iter()
+        .collect::<Vec<_>>(),
+        keyed(&[])
+    );
+}
+
+#[test]
+fn a_gate_that_also_compiles_outside_tests_is_not_a_test_region() {
+    let source = r#"
+        #[cfg(any(target_os = "android", test))]
+        mod helpers { fn shipped_on_android() { thread::sleep(d); } }
+        #[cfg(any(test, feature = "fixtures"))]
+        mod fixtures { fn shipped_with_fixtures() { thread::sleep(d); } }
+        #[cfg(not(test))]
+        mod real { fn production() { thread::sleep(d); } }
+        #[cfg(feature = "x")]
+        #[cfg(test)]
+        mod stacked { fn tested() { thread::sleep(d); } }
+        #[cfg(all(test, feature = "x"))]
+        mod both { fn narrowed() { thread::sleep(d); } }
+    "#;
+    assert_eq!(
+        counts_of(source, "c/src/x.rs"),
+        keyed(&[
+            ("c/src/x.rs::narrowed sleep", 1),
+            ("c/src/x.rs::tested sleep", 1),
+        ])
+    );
+}
+
+#[test]
+fn a_test_module_gated_off_wasm_is_scanned() {
+    let source = r#"
+        #[cfg(all(test, not(target_family = "wasm")))]
+        mod native_tests { fn on_native() { thread::sleep(d); } }
+        #[cfg(all(not(target_family = "wasm"), test))]
+        mod reversed { fn here_too() { thread::sleep(d); } }
+        #[cfg(all(not(target_family = "wasm"), feature = "x"))]
+        mod production { fn not_a_test() { thread::sleep(d); } }
+    "#;
+    assert_eq!(
+        counts_of(source, "c/src/x.rs"),
+        keyed(&[
+            ("c/src/x.rs::here_too sleep", 1),
+            ("c/src/x.rs::on_native sleep", 1),
+        ])
+    );
+}
+
+#[test]
+fn a_sleep_imported_from_std_thread_counts_on_a_paused_clock() {
+    let source = r#"
+        #[cfg(test)]
+        mod tests {
+            use std::thread::sleep;
+            #[tokio::test(start_paused = true)]
+            async fn really_sleeps() { sleep(d); }
+        }
+        #[cfg(test)]
+        mod other {
+            use std::{thread::{self, sleep}, time::Duration};
+            #[tokio::test(start_paused = true)]
+            async fn also() { sleep(d); }
+        }
+    "#;
+    assert_eq!(
+        counts_of(source, "c/src/x.rs"),
+        keyed(&[
+            ("c/src/x.rs::also sleep", 1),
+            ("c/src/x.rs::really_sleeps sleep", 1),
+        ])
+    );
+    let tokio = r#"
+        #[cfg(test)]
+        mod tests {
+            use tokio::time::{sleep, Duration};
+            #[tokio::test(start_paused = true)]
+            async fn virtual_sleep() { sleep(d).await; }
+        }
+    "#;
+    assert_eq!(counts_of(tokio, "c/src/x.rs"), keyed(&[]));
+}
+
+#[test]
+fn a_paused_test_pacing_real_sockets_through_the_known_helper_is_real_io() {
+    let source = r#"
+        #[cfg(test)]
+        mod tests {
+            #[tokio::test(start_paused = true)]
+            async fn paced() { pace_socket_clock(); serve().await; }
+            #[tokio::test(start_paused = true)]
+            async fn in_memory() { serve().await; }
+            #[tokio::test]
+            async fn unpaused() { pace_socket_clock(); }
+        }
+    "#;
+    assert_eq!(
+        counts_of(source, "c/src/x.rs"),
+        keyed(&[("c/src/x.rs::paced paused-real-io", 1)])
+    );
 }
 
 /// `IPTV_TEST_WAIT_SCALE` has two readers: `iptv-test-headless` for the
