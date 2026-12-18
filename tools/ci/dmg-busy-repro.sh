@@ -20,7 +20,7 @@ printf 'int main(void){for(;;){}}\n' > "$work/spin.c"
 cc -O0 -o "$src/Patina.app/Contents/MacOS/Patina" "$work/spin.c" && codesign --force -s - "$src/Patina.app/Contents/MacOS/Patina"
 if [ "$iterations" = debug ]; then
   hdiutil create -debug -verbose -volname Patina -srcfolder "$src" -ov -format UDZO "$work/debug.dmg" 2>&1 \
-    | grep -inE 'attach|detach|eject|mount|DIHLDiskImage|disk[0-9]|busy|register|convert|_create|ditto|helper' | cut -c1-200 | head -150
+    | grep -iE 'attach|detach|eject|unmount|mounted|/dev/disk|busy|convert|DIHLDiskImageC|returning [1-9]|error' | grep -v 'frameworkCallback\|_check\|XML' | cut -c1-220 | head -400
   exit 0
 fi
 pids=()
