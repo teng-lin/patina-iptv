@@ -33,6 +33,8 @@ concurrency:
   cancel-in-progress: false
 env:
   FEATURES: iptv-runtime/test-support,iptv-app/test-support
+  # cargo rejects a feature of an unselected package, so the non-app suite names only its own.
+  CORE_FEATURES: iptv-runtime/test-support
 jobs:
   linux:
     if: >-
@@ -66,9 +68,9 @@ jobs:
         run: |
           python3 tools/ci/flake-stress.py --runs "$RUNS" --load "$LOAD" --out "$OUT" --timeout 3600 \
             --prepare "cargo test --locked --features $FEATURES -p iptv-app --test app --no-run" \
-            --prepare "cargo test --locked --features $FEATURES -p iptv-net -p iptv-runtime -p iptv-cast --no-run" \
+            --prepare "cargo test --locked --features $CORE_FEATURES -p iptv-net -p iptv-runtime -p iptv-cast --no-run" \
             --suite "app=cargo test --locked --features $FEATURES -p iptv-app --test app -- --format=pretty --test-threads 6" \
-            --suite "core=cargo test --locked --features $FEATURES -p iptv-net -p iptv-runtime -p iptv-cast -- --format=pretty"
+            --suite "core=cargo test --locked --features $CORE_FEATURES -p iptv-net -p iptv-runtime -p iptv-cast -- --format=pretty"
       - name: Summary
         if: always()
         run: |
@@ -111,9 +113,9 @@ jobs:
         run: |
           python3 tools/ci/flake-stress.py --runs "$RUNS" --load "$LOAD" --out "$OUT" --timeout 3600 \
             --prepare "cargo test --locked --features $FEATURES -p iptv-app --test app --no-run" \
-            --prepare "cargo test --locked --features $FEATURES -p iptv-net -p iptv-runtime -p iptv-cast --no-run" \
+            --prepare "cargo test --locked --features $CORE_FEATURES -p iptv-net -p iptv-runtime -p iptv-cast --no-run" \
             --suite "app=cargo test --locked --features $FEATURES -p iptv-app --test app -- --format=pretty --test-threads 12" \
-            --suite "core=cargo test --locked --features $FEATURES -p iptv-net -p iptv-runtime -p iptv-cast -- --format=pretty"
+            --suite "core=cargo test --locked --features $CORE_FEATURES -p iptv-net -p iptv-runtime -p iptv-cast -- --format=pretty"
       - name: Summary
         if: always()
         run: |
