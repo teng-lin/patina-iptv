@@ -281,6 +281,10 @@ pub struct Parking(#[cfg(feature = "work-ledger")] std::sync::Arc<std::sync::Mut
 struct Parked {
     released: bool,
     holds: Vec<Hold>,
+    /// How often this parking counted a release ([`releases`]): at most once.
+    /// Tests read it instead of the process-wide counter, which any other
+    /// release in the binary moves.
+    counted: usize,
 }
 
 impl Parking {
@@ -331,6 +335,7 @@ impl Parking {
                     return;
                 }
                 parked.released = true;
+                parked.counted += 1;
                 std::mem::take(&mut parked.holds)
             };
             drop(holds);
@@ -345,6 +350,12 @@ impl Parking {
     pub fn release_then(&self, wake: impl FnOnce()) {
         self.release();
         wake();
+    }
+
+    /// How often this parking counted a release (test hook).
+    #[cfg(all(test, feature = "work-ledger"))]
+    fn counted(&self) -> usize {
+        self.lock().counted
     }
 
     #[cfg(feature = "work-ledger")]
@@ -1202,12 +1213,12 @@ mod tests {
         let running = token.running();
         parking.park();
         assert_eq!(count("test.parking"), 0);
-        let before = releases();
+        assert_eq!(parking.counted(), 0);
         // The release comes from the test, while the work is still parked on
         // its thread: it counts again before it wakes.
         parking.release();
         assert_eq!(count("test.parking"), 1);
-        assert!(releases() > before, "a release is counted");
+        assert_eq!(parking.counted(), 1, "a release is counted");
         drop(running);
         drop(token);
     }
@@ -1239,10 +1250,28 @@ mod tests {
         assert_eq!(count("test.guard"), 0);
         drop(guard);
         assert_eq!(count("test.guard"), 1);
-        let before = releases();
+        assert_eq!(parking.counted(), 1, "the drop counted the release");
+        // Another parking is released on another thread right here, between
+        // the read above and the one below (a handshake, not a sleep). The
+        // process-wide `releases()` would move; this parking's count cannot.
+        let other = Parking::new();
+        let (at_the_point, go) = std::sync::mpsc::channel();
+        let (released, done) = std::sync::mpsc::channel();
+        let releaser = std::thread::spawn(move || {
+            go.recv().unwrap();
+            other.release();
+            released.send(()).unwrap();
+        });
+        at_the_point.send(()).unwrap();
+        done.recv().unwrap();
+        releaser.join().unwrap();
         parking.release();
         assert_eq!(count("test.guard"), 1);
-        assert_eq!(releases(), before, "already ended: not counted again");
+        assert_eq!(
+            parking.counted(),
+            1,
+            "already ended: not counted again, whatever else released meanwhile"
+        );
         drop(running);
         drop(token);
     }
