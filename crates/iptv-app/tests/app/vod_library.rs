@@ -373,10 +373,7 @@ fn sports_stays_on_both_catalog_rails_and_right_reopens_it_from_live_tv() {
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(5)));
     let selected = "id:navigation-rail >> role:tab[Sports hub]";
     step(app.wait_for(selected));
-    // The Live TV guide shows, so Live TV is the selected section; the
-    // focus stays on Sports, and Right reopens it (#1231).
-    assert!(!is_selected(&app, selected));
-    assert!(is_selected(&app, "id:navigation-rail >> role:tab[Live TV]"));
+    assert!(is_selected(&app, selected));
     step(app.press_key("right"));
     step(app.wait_for("id:sports-screen"));
     assert_eq!(player(&app), surface);

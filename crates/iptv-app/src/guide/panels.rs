@@ -167,7 +167,8 @@ pub(crate) fn group_column(
             let entry = move || (store.hooks().visible_entries)().entry(at.index());
             // The list shown; while a groups column step waits for the
             // focus to rest (`lists::navigate`), the focus is on another.
-            let current = move || entry() == Some(store.list_entry());
+            let current =
+                move || !super::rail::sports_focused(store) && entry() == Some(store.list_entry());
             let focused = move || {
                 entry() == Some(store.focus().group)
                     && store.focus_pane() == Pane::Groups
