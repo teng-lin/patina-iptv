@@ -485,3 +485,50 @@ fn choosing_sports_again_keeps_the_game_that_was_played() {
         "the game that was played is still the selected one"
     );
 }
+
+/// Moving the main panel's cursor onto Sports without choosing it keeps Live TV
+/// the selected item, and the guide the page; choosing Sports shows the hub
+/// with Sports selected in its own panel.
+macro_rules! cursor_on_sports {
+    ($name:ident, $device:expr) => {
+        #[test]
+        fn $name() {
+            let Some(home) = sports_home!() else { return };
+            let server = streams();
+            let mut fixture = $device.fixture(home, &server);
+            let app = &mut fixture.app;
+            step(app.open_guide_groups());
+            step(app.wait_for("id:navigation-rail >> role:tab[Live TV]"));
+            step(app.press_key("left"));
+            step(app.run_for(DELAY));
+            let sports = "id:navigation-rail >> role:tab[Sports hub]";
+            let live = "id:navigation-rail >> role:tab[Live TV]";
+            // The cursor starts on Search; two steps down rest it on Sports.
+            step(app.press_key("down"));
+            step(app.run_for(DELAY));
+            step(app.press_key("down"));
+            step(app.run_for(DELAY));
+            assert!(!panel_and_page_agree(app, "the cursor is on Sports"));
+            assert!(!app.screen().accessibility_state(sports).unwrap().selected);
+            assert!(app.screen().accessibility_state(live).unwrap().selected);
+            assert!(app.screen().matches("id:guide-row").unwrap());
+            step(app.press_key("enter"));
+            step(app.wait_for("id:sports-screen"));
+            assert!(panel_and_page_agree(app, "Sports chosen"));
+            assert!(
+                app.screen()
+                    .accessibility_state("id:sports-navigation-rail >> role:tab[Sports hub]")
+                    .unwrap()
+                    .selected
+            );
+        }
+    };
+}
+cursor_on_sports!(
+    on_a_tv_the_cursor_on_sports_keeps_live_tv_selected,
+    Device::Tv
+);
+cursor_on_sports!(
+    on_a_desktop_the_cursor_on_sports_keeps_live_tv_selected,
+    Device::Desktop
+);
