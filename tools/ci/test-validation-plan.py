@@ -1764,14 +1764,12 @@ class ScopedCiInputs(unittest.TestCase):
             self.assertLessEqual(set(lanes), set(v.LANES))
         # Every workflow or script naming the cargo check runner belongs to a scoped lane,
         # the helpers (planner, candidates, the flaky ledger's log parser, whose tests the
-        # helpers job runs for any change) or the runner's own entry points. shipped-features.py
-        # names it only to say it does not read it, and check.sh runs it in the host lane.
+        # helpers job runs for any change) or the runner's own entry points.
         users = subprocess.check_output(["git", "grep", "-l", "check-plan.py", "--", ".github", "tools", "hosts"],
                                         cwd=v.ROOT, text=True).split()
         expected = {".github/workflows/ci.yml", ".github/workflows/package-check.yml", ".github/workflows/windows.yml",
                     "tools/build-windows.ps1", "tools/check.sh", "tools/ci/coverage.sh", "tools/ci/dependency-candidate.py",
-                    "tools/ci/release-candidate.py", "tools/ci/validation-plan.py", "tools/ci/flaky-ledger.py",
-                    "tools/ci/shipped-features.py"}
+                    "tools/ci/release-candidate.py", "tools/ci/validation-plan.py", "tools/ci/flaky-ledger.py"}
         self.assertLessEqual({path for path in users if not re.search(r"(^|/)test[-_]", path)}, expected,
                              "a new consumer of check-plan.py: extend SCOPED_CI or drop the scope")
 
