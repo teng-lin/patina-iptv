@@ -37,6 +37,7 @@ class Verification(unittest.TestCase):
         self.devices = []
         self.detaching = False
         self.attach_devices = []
+        self.mount_point = None
 
     def exclusive_is_refused(self):
         with open(self.image, "rb") as other:
@@ -63,14 +64,17 @@ class Verification(unittest.TestCase):
             self.calls.append(argv)
             if argv[0] == "lsof":
                 self.assert_no_probe_open()
+                if "+f" in argv:
+                    return subprocess.CompletedProcess(argv, 0, f"COMMAND PID NAME\ngenerated-reader 43 {argv[-1]}/file\n", "")
                 return subprocess.CompletedProcess(argv, 0, "COMMAND PID NAME\ngenerated-holder 42 image\n", "")
             if argv[1:] == ["info", "-plist"]:
                 self.assert_no_probe_open()
                 images = [{"image-path": "/generated/unrelated.dmg", "system-entities": [{"dev-entry": "/dev/disk1"}]}]
                 if self.devices:
-                    images.append({"image-path": self.image, "system-entities": [
-                        {"dev-entry": device} for device in self.devices
-                    ]})
+                    entities = [{"dev-entry": device} for device in self.devices]
+                    if self.mount_point:
+                        entities[-1]["mount-point"] = self.mount_point
+                    images.append({"image-path": self.image, "system-entities": entities})
                 return subprocess.CompletedProcess(argv, 0, plistlib.dumps({"images": images}), b"")
             if argv[1] == "detach":
                 self.assert_no_probe_open()
@@ -209,6 +213,16 @@ class Verification(unittest.TestCase):
         self.devices = ["/dev/disk5", "/dev/disk5s1"]
         with self.assertRaisesRegex(SystemExit, "/dev/disk5"):
             self.run_main([self.image], {"detach": 3})
+        self.assertEqual(self.hdiutil_calls(), [["hdiutil", "detach", "/dev/disk5"]])
+
+    def test_a_failed_detach_names_the_process_holding_its_volume(self):
+        self.devices = ["/dev/disk5", "/dev/disk5s1"]
+        self.mount_point = "/generated/mount"
+        with self.assertRaises(SystemExit) as failure:
+            self.run_main([self.image, "--detach"], {"detach": 16})
+        self.assertIn("generated-reader 43 /generated/mount/file", str(failure.exception))
+        self.assertIn(["lsof", "-nP", "+f", "--", "/generated/mount"], self.calls)
+        # The diagnostics do not detach again.
         self.assertEqual(self.hdiutil_calls(), [["hdiutil", "detach", "/dev/disk5"]])
 
     def test_a_failed_verification_is_not_retried_or_attached(self):

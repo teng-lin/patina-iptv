@@ -32,6 +32,31 @@ def holders(image):
     return result.stdout.strip() or result.stderr.strip() or "(lsof names no process with the image open)"
 
 
+def volume_holders(image):
+    """The processes with files open on the image's mounted volumes, as lsof lists them.
+
+    A volume that cannot be unmounted is the usual reason for EBUSY (hdiutil(1),
+    #1244), and lsof on the image file names only DiskImages' own helper.
+    """
+    result = run("hdiutil", "info", "-plist", text=False)
+    if result.returncode:
+        return "(hdiutil could not list attached images)"
+    mounts = [entity["mount-point"]
+              for entry in plistlib.loads(result.stdout)["images"]
+              if entry.get("image-path") and Path(entry["image-path"]).resolve() == image
+              for entity in entry.get("system-entities", []) if entity.get("mount-point")]
+    if not mounts:
+        return "(no volume of the image is mounted)"
+    listed = []
+    for mount in mounts:
+        try:
+            found = run("lsof", "-nP", "+f", "--", mount)
+        except OSError as error:
+            return f"(lsof unavailable: {error})"
+        listed.append(f"{mount}:\n{found.stdout.strip() or '(lsof names no process with a file open there)'}")
+    return "\n".join(listed)
+
+
 def attached_devices(image):
     result = run("hdiutil", "info", "-plist", text=False)
     if result.returncode:
@@ -61,10 +86,12 @@ def detach_image(image, deadline):
         result = hdiutil("detach", device)
         device_gone = result.returncode == errno.ENOENT or "No such file or directory" in result.stderr
         if result.returncode and not device_gone and device in attached_devices(image):
-            raise SystemExit(f"hdiutil could not detach {device} for {image}\nOpen by:\n{holders(image)}")
+            raise SystemExit(f"hdiutil could not detach {device} for {image}\nOpen by:\n{holders(image)}\n"
+                             f"Open on its volumes:\n{volume_holders(image)}")
     while remaining := attached_devices(image):
         if time.monotonic() >= deadline:
-            raise SystemExit(f"{image} stayed attached for {WAIT}s ({', '.join(remaining)})\nOpen by:\n{holders(image)}")
+            raise SystemExit(f"{image} stayed attached for {WAIT}s ({', '.join(remaining)})\nOpen by:\n{holders(image)}\n"
+                             f"Open on its volumes:\n{volume_holders(image)}")
         time.sleep(POLL)
 
 
