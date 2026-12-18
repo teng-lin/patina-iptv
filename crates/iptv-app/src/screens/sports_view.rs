@@ -340,21 +340,28 @@ fn preview_card(
                 )
         }));
     view().flex_shrink_0().child(video).child(
-        round_back(
-            TOUCH,
-            0.0,
-            move || tint(kit.with_theme(|theme| theme.background.panel), 0xE0),
-            || tr("Back"),
+        // From the hub's panel a tap would do nothing (Back leaves the app,
+        // which a button does not): the button is not shown then (#1231).
+        when(
+            move || store.exploring() || !matches!(store.pane(), Pane::Rail(_)),
             move || {
-                touch.notify();
-                store.back();
+                round_back(
+                    TOUCH,
+                    0.0,
+                    move || tint(kit.with_theme(|theme| theme.background.panel), 0xE0),
+                    || tr("Back"),
+                    move || {
+                        touch.notify();
+                        store.back();
+                    },
+                )
+                .test_id("sports-corner-back")
+                .focusable(true)
+                .absolute()
+                .left(px(20.0 - PREVIEW_MARGIN))
+                .top(px(16.0 - PREVIEW_MARGIN))
             },
-        )
-        .test_id("sports-corner-back")
-        .focusable(true)
-        .absolute()
-        .left(px(20.0 - PREVIEW_MARGIN))
-        .top(px(16.0 - PREVIEW_MARGIN)),
+        ),
     )
 }
 

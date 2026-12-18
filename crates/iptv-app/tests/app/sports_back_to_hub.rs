@@ -213,12 +213,10 @@ fn a_channel_started_from_the_live_tv_guide_returns_to_the_guide_after_a_hub_gam
     select(app);
     wait_open(app, before);
     step(app.wait_for("id:sports-preview"));
-    // The hub's panel takes the viewer to Settings and back to the guide,
-    // the game still playing; a channel started there is Live TV's.
-    step(app.press("id:sports-navigation-rail >> role:tab[Settings]"));
-    step(app.wait_for("id:settings-content"));
-    step(app.back());
-    step(app.wait_for_gone("id:settings-content", WAIT));
+    // Live TV chosen in the hub's panel, the game still playing: a channel
+    // started in the guide is Live TV's.
+    choose_in_the_panel(app, "Live TV");
+    step(app.wait_for_gone("id:sports-screen", WAIT));
     step(app.wait_for("id:guide-preview"));
     let opens = iptv_app::player_opens(0);
     step(app.press("id:guide-row >> label:Local C"));
@@ -531,4 +529,73 @@ cursor_on_sports!(
 cursor_on_sports!(
     on_a_desktop_the_cursor_on_sports_keeps_live_tv_selected,
     Device::Desktop
+);
+
+/// Live TV shows only when chosen in the left panel: a section chosen there
+/// (here Settings) opens over the hub, and Back from it returns to the hub's
+/// page with Sports selected, the game still playing.
+macro_rules! section_from_the_panel {
+    ($name:ident, $device:expr) => {
+        #[test]
+        fn $name() {
+            let Some(home) = sports_home!() else { return };
+            let server = streams();
+            let mut fixture = $device.fixture(home, &server);
+            let app = &mut fixture.app;
+            open_rail_item(app, "Sports hub");
+            $device.play(app);
+            step(app.wait_for("id:sports-preview"));
+            choose_in_the_panel(app, "Settings");
+            step(app.wait_for("id:settings-content"));
+            step(app.back());
+            step(app.wait_for_gone("id:settings-content", WAIT));
+            assert!(
+                panel_and_page_agree(app, "back from Settings"),
+                "Back from Settings returns to the hub's page"
+            );
+            assert!(iptv_app::player_has_source(0), "the game plays on");
+        }
+    };
+}
+section_from_the_panel!(
+    on_a_tv_back_from_a_section_chosen_in_the_panel_returns_to_the_hub,
+    Device::Tv
+);
+section_from_the_panel!(
+    on_a_phone_back_from_a_section_chosen_in_the_panel_returns_to_the_hub,
+    Device::Phone
+);
+
+/// The corner Back button is never a dead button: the first tap shows the
+/// hub's panel and takes the button away, as the device's Back does.
+macro_rules! corner_back {
+    ($name:ident, $device:expr) => {
+        #[test]
+        fn $name() {
+            let Some(home) = sports_home!() else { return };
+            let server = streams();
+            let mut fixture = $device.fixture(home, &server);
+            let app = &mut fixture.app;
+            open_rail_item(app, "Sports hub");
+            $device.play(app);
+            step(app.wait_for("id:sports-corner-back"));
+            step(app.press("id:sports-corner-back"));
+            step(app.wait_for_gone("id:sports-corner-back", WAIT));
+            assert!(panel_and_page_agree(app, "after the corner Back"));
+            assert!(
+                app.screen()
+                    .accessibility_state("id:sports-navigation-rail >> role:tab[Sports hub]")
+                    .unwrap()
+                    .selected
+            );
+        }
+    };
+}
+corner_back!(
+    on_a_phone_the_corner_back_is_not_a_dead_button,
+    Device::Phone
+);
+corner_back!(
+    on_a_tablet_the_corner_back_is_not_a_dead_button,
+    Device::Tablet
 );

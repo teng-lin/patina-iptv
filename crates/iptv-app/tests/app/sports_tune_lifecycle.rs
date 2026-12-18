@@ -126,7 +126,7 @@ fn lifecycle(home: crate::isolated::Home, stale_after_back: bool) {
     // 5. Back abandons Red Valley – Summit. Its stage is released and the
     // parked Local A returns. Stale preparations then return without
     // publishing or restoring Local A a second time.
-    crate::sports_ui::leave_the_hub(app);
+    step(app.back());
     if stale_after_back {
         drop(first.take());
         step(
@@ -160,7 +160,9 @@ fn lifecycle(home: crate::isolated::Home, stale_after_back: bool) {
     assert_eq!(iptv_app::main_tune_requests(), requests);
 
     // 6. Control: the same game still publishes when nothing supersedes it,
-    // so the checks above would have seen a stale publication.
+    // so the checks above would have seen a stale publication. The hub is left
+    // by choosing Live TV (Back only took it to its panel) and opened again.
+    crate::sports_ui::leave_the_hub(app);
     open_rail_item(app, "Sports hub");
     step(app.press("id:sports-timeline >> role:cell[/^Red Valley – Summit/] >> nth=0"));
     wait_text(app, "sports-focused-event", OTHER_GAME);

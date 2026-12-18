@@ -89,11 +89,18 @@ pub(crate) fn fixture_explore_offered(ui: Owner) -> bool {
 }
 
 /// The hub's left panel has the focus, where Back is the guide rail's: it
-/// leaves the app (the hub's own Back, once, from its content, comes here).
+/// leaves the app. Not so for a hub that is a layer on a search or the
+/// settings explorer, where Back returns (the same cases as
+/// `SportsStore::back`, which the Back prediction must agree with).
 pub(crate) fn in_panel(ui: Owner) -> bool {
+    let searching = ui
+        .run(crate::stores::window::WindowSet::lookup)
+        .main(|main| main.surfaces)
+        .is_some_and(|surfaces| surfaces.contains(&Surface::Search));
     store(ui).is_some_and(|store| {
         store.is_open()
             && !store.exploring()
+            && !searching
             && matches!(store.pane(), crate::stores::sports::Pane::Rail(_))
     })
 }
@@ -649,8 +656,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 return;
             }
             surfaces.close(&Surface::Search);
-            crate::guide::lists::open_groups(ui);
             if item == iptv_presentation::browse::RailItem::Tv {
+                crate::guide::lists::open_groups(ui);
                 crate::root::sports_watch::release(ui);
             } else {
                 crate::guide::lists::open(ui, item);

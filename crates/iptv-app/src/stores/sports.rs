@@ -566,12 +566,19 @@ impl SportsStore {
             RailItem::Search => self.control(SportsControl::Search),
             _ => {
                 let open = self.hooks.with(|hooks| Rc::clone(&hooks.open_destination));
-                let keep = self.hooks.with(|hooks| (hooks.video_is_the_hubs)());
-                batch(|| {
-                    self.leave();
-                    self.place_kept.replace(keep);
+                if item == RailItem::Tv {
+                    let keep = self.hooks.with(|hooks| (hooks.video_is_the_hubs)());
+                    batch(|| {
+                        self.leave();
+                        self.place_kept.replace(keep);
+                        open(item);
+                    });
+                } else {
+                    // A section chosen in the panel opens over the hub, which
+                    // stays below it: Back returns to the hub's page, and Live
+                    // TV is only what the viewer chooses (#1231).
                     open(item);
-                });
+                }
             }
         }
     }
