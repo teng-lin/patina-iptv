@@ -311,7 +311,12 @@ def command_argv(command, wrapper):
 
 
 class Load:
-    """Busy processes the script started; always killed, also on Ctrl-C and on error."""
+    """Busy processes the script started; always killed, also on Ctrl-C, on error and on SIGKILL of the script.
+
+    They carry `flake-stress-load-<script pid>` in their command line, and have
+    no stdin, stdout or stderr: one that outlived the script must not hold the
+    pipe of whatever ran it open.
+    """
 
     def __init__(self, per_core):
         self.processes = []
@@ -320,8 +325,12 @@ class Load:
     def start(self):
         count = int(self.per_core * (os.cpu_count() or 1))
         for _ in range(count):
-            self.processes.append(subprocess.Popen([sys.executable, "-c", "while True: pass"],
-                                                   preexec_fn=die_with_parent if sys.platform.startswith("linux") else None))
+            process = subprocess.Popen([sys.executable, "-c", "while True: pass", f"flake-stress-load-{os.getpid()}"],
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       preexec_fn=die_with_parent if sys.platform.startswith("linux") and not os.environ.get("FLAKE_STRESS_NO_PDEATHSIG") else None)
+            self.processes.append(process)
+            # PR_SET_PDEATHSIG exists only on Linux: the watchdog covers every platform.
+            WATCHDOG_INSTANCE.send(f"PID {process.pid}")
         atexit.register(self.stop)
         return count
 
@@ -334,6 +343,7 @@ class Load:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 pass
+            WATCHDOG_INSTANCE.send(f"GONE {process.pid}")
         self.processes = []
 
 
@@ -356,23 +366,32 @@ def child_environment():
 
 WATCHDOG = """
 import os, signal, sys
-groups = set()
+groups, pids = set(), set()
 for line in sys.stdin:
     command, _, argument = line.strip().partition(" ")
     if command == "GROUP":
         groups.add(int(argument))
     elif command == "DONE":
         groups.discard(int(argument))
+    elif command == "PID":
+        pids.add(int(argument))
+    elif command == "GONE":
+        pids.discard(int(argument))
 for group in groups:
     try:
         os.killpg(group, signal.SIGKILL)
+    except OSError:
+        pass
+for pid in pids:
+    try:
+        os.kill(pid, signal.SIGKILL)
     except OSError:
         pass
 """
 
 
 class Watchdog:
-    """Kills a suite's whole process group when the script dies, SIGKILL included.
+    """Kills a suite's process group and the load processes when the script dies, SIGKILL included.
 
     The script holds the write end of a pipe; when it dies the kernel closes
     it, the watchdog reads EOF and kills every group it was told about. A
@@ -386,6 +405,7 @@ class Watchdog:
     def send(self, line):
         if self.process is None:
             self.process = subprocess.Popen([sys.executable, "-c", WATCHDOG], stdin=subprocess.PIPE,
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                             start_new_session=True)
             atexit.register(self.close)
         try:

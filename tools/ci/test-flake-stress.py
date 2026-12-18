@@ -466,22 +466,24 @@ class EarlyStopAndHang(unittest.TestCase):
         script = HERE / "flake-stress.py"
         busy = 1.0 / (os.cpu_count() or 1)
         process = subprocess.Popen([sys.executable, str(script), "--runs", "1", "--load", str(busy), "--out", str(self.directory / "out"),
-                                    "--suite", "tree=sh -c 'sleep 733 & sleep 734 & wait'"])
+                                    "--suite", "tree=sh -c 'sleep 733 & sleep 734 & wait'"],
+                                   # macOS has no PR_SET_PDEATHSIG: the watchdog alone must kill the load there.
+                                   env={**os.environ, "FLAKE_STRESS_NO_PDEATHSIG": "1"})
         self.addCleanup(lambda: process.poll() is None and process.kill())
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline and not (_pgrep("^sleep 733$") and _pgrep("^sleep 734$")):
             time.sleep(0.1)
         self.assertTrue(_pgrep("^sleep 733$") and _pgrep("^sleep 734$"), "the suite never started")
-        busy_before = _pgrep("while True: pass", parent=process.pid)
-        self.assertEqual(len(busy_before), 1)
+        marker = f"flake-stress-load-{process.pid}"
+        self.assertEqual(len(_pgrep(marker)), 1, "the busy loop did not start")
         os.kill(process.pid, signal.SIGKILL)
         process.wait()
         deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and (_pgrep("^sleep 733$") or _pgrep("^sleep 734$") or _pgrep("while True: pass", parent=process.pid)):
+        while time.monotonic() < deadline and (_pgrep("^sleep 733$") or _pgrep("^sleep 734$") or _pgrep(marker)):
             time.sleep(0.1)
         self.assertEqual(_pgrep("^sleep 733$"), [])
         self.assertEqual(_pgrep("^sleep 734$"), [])
-        self.assertEqual(_pgrep("while True: pass", parent=process.pid), [])
+        self.assertEqual(_pgrep(marker), [], "a busy loop survived SIGKILL of the script")
 
 
 class Trend(unittest.TestCase):
