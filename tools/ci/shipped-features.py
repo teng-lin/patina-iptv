@@ -8,16 +8,21 @@ crate's `test-support`). This check has two parts.
 1. The release recipe. It reads `.github/workflows/release.yml`, the
    workflows it calls (except the validation gate, `TEST_GATES`), their
    composite actions, and the shell and PowerShell scripts those run, one
-   script leading to the next. In them it finds every `cargo build`,
-   `cargo rustc`, `cargo install` and `nsh package` command and fails when:
+   script leading to the next. In them it finds every cargo `build`, `b`,
+   `rustc`, `install`, `run` and `r` command and every `nsh package`. Cargo
+   is `cargo` or any `$...CARGO...` variable, with or without a `+toolchain`
+   and flags before the subcommand. It fails when:
    - it builds a package this file does not know (`SHIPPED`, `TOOLS`);
    - a shipped package is built with `--features`, `-F`, `--all-features`
-     or `--no-default-features`, or with an argument list it cannot read;
+     or `--no-default-features`, or with an argument it cannot read (a
+     `$VAR` or array that is not the value of a known option);
    - a shipped package is built for a target, or `nsh package` for a
      platform, that this file does not know;
    - any command names a forbidden feature (`FORBIDDEN_FEATURES`).
    Python helpers are not read; in the release path they build nothing but
-   the test plan (check-plan.py), which has its own tests.
+   the test plan (the check plan), which has its own tests. Workflows that
+   ship artifacts outside the release (`OTHER_ARTIFACTS`) are named with why
+   they need no check.
 2. The feature graph. For every shipped package and every target the recipe
    builds it for, `cargo tree -e normal,features` with the features the
    recipe uses (nsh.json's for the app) must not show a forbidden feature or
@@ -46,6 +51,13 @@ RELEASE_WORKFLOW = ".github/workflows/release.yml"
 TEST_GATES = {
     ".github/workflows/validation.yml": "the test gate: it runs the test tiers, and the candidate it "
                                        "builds is unsigned-candidate.yml, which release.yml calls too",
+}
+
+# Workflows that publish artifacts outside the release, each with why no
+# check is needed.
+OTHER_ARTIFACTS = {
+    ".github/workflows/mpv-runtime.yml": "publishes the prebuilt libmpv runtime; it builds no iptv crate",
+    ".github/workflows/nsh-cli-releases.yml": "publishes nsh-cli binaries, the packager; it builds no iptv crate",
 }
 
 ANDROID_TARGETS = ("aarch64-linux-android", "armv7-linux-androideabi")
@@ -79,6 +91,8 @@ NSH_PLATFORMS = {
 TOOLS = {
     "nsh-cli": "the NSH packager, built from the pinned NSH checkout; it runs on the runner",
     "$TOOL_NAME": "cargo-about and cargo-cyclonedx (.github/actions/cargo-tool), for notices and the SBOM",
+    "xtask": "NSH's build tool (.github/actions/android, run in the NSH checkout); it builds NSH's Android "
+             "runtime, which holds no iptv crate",
 }
 WASM = "wasm32-unknown-unknown"
 # Shipped outside the release workflows, by their own build scripts.
@@ -89,8 +103,19 @@ EXTRA_QUERIES = (
 )
 FEATURE_FLAGS = ("--features", "-F", "--all-features", "--no-default-features")
 
-BUILD = re.compile(r'(?:\bcargo\b"?|\bcargo\}"|"\$\{?IPTV_REAL_CARGO[^"]*")\s+(?:"\+\$\w+"\s+)?'
-                   r'(build|rustc|install)\b|\$\{?(?:nsh|NSH)\}?"?\s+package\b|\bcargo\s+@(\w+)')
+# Where a cargo command may start: `cargo`, or a variable naming cargo.
+CARGO = re.compile(r'"?(?<![\w/-])(?:cargo\b|\$\{?[A-Za-z_]*(?i:cargo)\w*(?::-[^}"\s]*)?\}?)(?![\w.-])')
+NSH = re.compile(r'"?\$\{?(?:nsh|NSH)\}?"?\s+package\b')
+BUILD_SUBCOMMANDS = {"build": "build", "b": "build", "rustc": "rustc", "install": "install",
+                     "run": "run", "r": "run"}
+# Cargo options before the subcommand that take a value.
+GLOBAL_VALUE_OPTIONS = ("--config", "-Z", "-C", "--color")
+# Options whose value may be a variable: it is read (target) or does not
+# change what is built (paths, versions, ABIs, icons).
+VALUE_OPTIONS = ("-p", "--package", "--manifest-path", "--target", "--features", "-F", "--version", "--root",
+                 "--bin", "--example", "-o", "--out-dir", "--target-dir", "--artifact-dir", "--abi", "--icon",
+                 "--profile", "-j", "--jobs", "--config", "--color", "--git", "--branch", "--tag", "--rev",
+                 "--path", "--registry", "--index", *GLOBAL_VALUE_OPTIONS)
 # A command quoted in a message, not run.
 MESSAGE = re.compile(r'^\s*(?:echo|Write-Host|Write-Output|record_missing|printf)\b|"Run: ')
 SCRIPT = re.compile(r'((?:tools|hosts)/[\w./-]+\.(?:sh|ps1))')
@@ -146,27 +171,51 @@ def _tokens(segment):
         return segment.split()
 
 
+def _cargo_tokens(tokens):
+    """(subcommand, the arguments after it) for cargo `tokens` (the first is
+    cargo itself), or None if it runs no build subcommand."""
+    at = 1
+    if at < len(tokens) and tokens[at].startswith("+"):
+        at += 1
+    while at < len(tokens) and tokens[at].startswith("-"):
+        at += 2 if tokens[at] in GLOBAL_VALUE_OPTIONS else 1
+    if at < len(tokens) and tokens[at] in BUILD_SUBCOMMANDS:
+        return BUILD_SUBCOMMANDS[tokens[at]], tokens[at + 1:]
+    return None
+
+
+def _command(where, line, text):
+    """(Command, its arguments) for the first build command in `line`."""
+    for found in CARGO.finditer(line):
+        tokens = _tokens(line[found.start():])
+        array = re.fullmatch(r"@(\w+)", tokens[1]) if len(tokens) > 1 else None
+        if array:  # PowerShell `cargo @args`
+            tokens = [tokens[0], *_array(text, array[1])]
+            if len(tokens) == 1:
+                command = Command(where, line.strip(), unreadable=True)
+                return command, None, []
+        parsed = _cargo_tokens(tokens)
+        if parsed:
+            return Command(where, line.strip()), parsed[0], parsed[1]
+    found = NSH.search(line)
+    if found:
+        return Command(where, line.strip(), packages=["iptv-app"]), "nsh", _tokens(line[found.end():])
+    return None, None, []
+
+
 def parse(where, line, text=""):
     """The command in `line` (of a file whose whole text is `text`), or None."""
     if MESSAGE.search(line):
         return None
-    found = BUILD.search(line)
-    if not found:
-        return None
-    command = Command(where, line.strip())
-    if found[2]:  # PowerShell `cargo @args`
-        tokens = _array(text, found[2])
-        command.unreadable = not tokens
-    else:
-        tokens = _tokens(line[found.start():])
-    nsh = found[0].endswith("package") and not found[1]
-    if nsh:
-        command.packages.append("iptv-app")
-    elif found[1] and found[1].lower() == "install":
-        command.packages.append(tokens[2] if len(tokens) > 2 else "?")
-    manifest = None
-    for at, token in enumerate(tokens):
-        value = tokens[at + 1] if at + 1 < len(tokens) else ""
+    command, subcommand, arguments = _command(where, line, text)
+    if command is None or subcommand is None:
+        return command
+    if subcommand == "run" and "--" in arguments:
+        arguments = arguments[:arguments.index("--")]
+    manifest, at = None, 0
+    while at < len(arguments):
+        token = arguments[at]
+        value = arguments[at + 1] if at + 1 < len(arguments) else ""
         if token in ("-p", "--package"):
             command.packages.append(value)
         elif token.startswith("--package="):
@@ -179,11 +228,20 @@ def parse(where, line, text=""):
             command.feature_flags.append(f"{token} {value}")
         elif token.startswith(("--features=", "-F=")) or token in FEATURE_FLAGS[2:]:
             command.feature_flags.append(token)
-        elif "[@]" in token or token.startswith("@"):
+        elif "$" in token or token.startswith("@"):
             command.unreadable = True
+        elif subcommand == "install" and not token.startswith("-"):
+            command.packages.append(token)
+        if token in VALUE_OPTIONS:
+            at += 1
+        at += 1
+    if subcommand == "install" and not command.packages:
+        # `cargo install "$TOOL_NAME" …`: the crate is the first argument.
+        first = next((token for token in arguments if not token.startswith("-")), "?")
+        command.packages.append(first)
     if manifest and not command.packages:
         command.packages.append(manifest)
-    if nsh:
+    if subcommand == "nsh":
         command.targets = [f"nsh:{target}" for target in command.targets]
     return command
 

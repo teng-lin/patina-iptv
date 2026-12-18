@@ -168,6 +168,40 @@ class ReleaseRecipe(unittest.TestCase):
         self.assertIn("NSH_PLATFORMS", drift_of('"$NSH" package --target windows .')[0])
         self.assertIn("cannot read", drift_of('cargo build -p iptv-app "${extra[@]}"')[0])
 
+    def test_every_way_to_call_cargo_is_read(self):
+        # The round-3 review's forms: each builds an unknown package, so each must fail.
+        for line in ("cargo +stable build --release -p iptv-tui",
+                     '"$CARGO" build --release -p iptv-tui',
+                     "${CARGO} build --release -p iptv-tui",
+                     "cargo --locked build --release -p iptv-tui",
+                     "cargo --config net.offline=true build -p iptv-tui",
+                     "cargo b --release -p iptv-tui",
+                     "cargo run --release -p iptv-tui",
+                     "cargo r -p iptv-tui -- --flag",
+                     "cd x && cargo build -p iptv-tui"):
+            found = drift_of(line)
+            self.assertTrue(found and "iptv-tui" in found[0], (line, found))
+        # A variable argument to a shipped build cannot be read, quoted or not.
+        for line in ("cargo build --release -p iptv-app $EXTRA_FEATURES",
+                     'cargo build --release -p iptv-app "$EXTRA"',
+                     "cargo build -p iptv-app ${EXTRA}"):
+            self.assertIn("cannot read", " ".join(drift_of(line)), line)
+        # A variable as the value of a known option is fine; arguments after `--` belong to the program.
+        self.assertEqual(drift_of('cargo build --release -p iptv-tunnel --target "$target" --target-dir "$dir"'), [])
+        self.assertEqual(drift_of('cargo run --locked -p xtask -- android --release "${args[@]}"'), [])
+        # Not a build: other subcommands, cargo-named tools, prose.
+        for line in ("cargo tree -p iptv-app --features test-support", "cargo --version", "cargo-about generate x",
+                     "cargo fmt --check", "tools/cargo-slot build -p x"):
+            self.assertIsNone(shipped.parse("x:1", line), line)
+
+    def test_artifact_workflows_outside_the_release_are_named(self):
+        found, called = shipped.release_files()
+        for workflow, reason in shipped.OTHER_ARTIFACTS.items():
+            self.assertTrue((shipped.ROOT / workflow).is_file(), workflow)
+            self.assertTrue(reason, workflow)
+            self.assertNotIn(workflow, found + sorted(called), f"{workflow} is in the release; drop it here")
+        self.assertIn(".github/actions/android/action.yml", found)
+
     def test_the_recipe_is_found_through_workflows_actions_and_scripts(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
