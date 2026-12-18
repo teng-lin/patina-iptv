@@ -134,10 +134,9 @@ class Command:
     unreadable: bool = False
 
 
-def release_files(root=ROOT):
-    """The workflows, actions and scripts the release recipe runs, in order
-    found, and the workflows release.yml calls."""
-    found, todo, called = [], [RELEASE_WORKFLOW], set()
+def _crawl(root=ROOT):
+    """(files found in order, workflows release.yml calls, local actions with no metadata file)."""
+    found, todo, called, missing = [], [RELEASE_WORKFLOW], set(), []
     while todo:
         name = todo.pop(0)
         if name in found or not (root / name).is_file():
@@ -148,17 +147,31 @@ def release_files(root=ROOT):
             called.add(workflow)
             if workflow not in TEST_GATES:
                 todo.append(workflow)
-        todo += [f"{action}/action.yml" for action in ACTION.findall(text)]
+        for action in ACTION.findall(text):
+            # GitHub reads action.yml or action.yaml.
+            metadata = [f"{action}/{file}" for file in ("action.yml", "action.yaml") if (root / action / file).is_file()]
+            if not metadata and action not in missing:
+                missing.append(action)
+            todo += metadata[:1]
         todo += SCRIPT.findall(text)
-    return found, called
+    return found, called, missing
+
+
+def release_files(root=ROOT):
+    """The workflows, actions and scripts the release recipe runs, in order
+    found, and the workflows release.yml calls."""
+    return _crawl(root)[:2]
 
 
 def _array(text, name):
-    """The string literals a PowerShell `$name = @(..)` / `$name += ..` holds."""
+    """The string literals a PowerShell `$name = @(..)` / `$name += ..` holds, or None when an
+    assignment holds anything else (a double-quoted string, a variable): it cannot be read whole."""
     values = []
     for line in text.splitlines():
         assigned = re.search(rf"\${name}\s*\+?=\s*(.*)", line)
         if assigned:
+            if re.sub(r"'[^']*'", "", assigned[1]).strip(" \t@(),{};"):
+                return None
             values += re.findall(r"'([^']*)'", assigned[1])
     return values
 
@@ -190,7 +203,7 @@ def _command(where, line, text):
         tokens = _tokens(line[found.start():])
         array = re.fullmatch(r"@(\w+)", tokens[1]) if len(tokens) > 1 else None
         if array:  # PowerShell `cargo @args`
-            tokens = [tokens[0], *_array(text, array[1])]
+            tokens = [tokens[0], *(_array(text, array[1]) or [])]
             if len(tokens) == 1:
                 command = Command(where, line.strip(), unreadable=True)
                 return command, None, []
@@ -203,15 +216,42 @@ def _command(where, line, text):
     return None, None, []
 
 
+# Options cargo also takes attached: `-Fx`, `-px`, `--target=x`.
+ATTACHED = re.compile(r"(?P<option>--(?:package|manifest-path|target|features)=|-[Fp](?=[^=\s]))(?P<value>.*)")
+
+
 def parse(where, line, text=""):
-    """The command in `line` (of a file whose whole text is `text`), or None."""
+    """The build commands in `line` (of a file whose whole text is `text`) as one Command, or None.
+
+    A line that chains commands (`&&`, `||`, `;`, `|`) has each one read; their packages,
+    flags and targets are put together so `drift` sees every one.
+    """
     if MESSAGE.search(line):
         return None
+    found = [command for segment in re.split(r"\s(?:&&|\|\||;|\|)\s", line)
+             if (command := _parse_one(where, segment, text))]
+    if len(found) <= 1:
+        return found[0] if found else None
+    merged = Command(where, line.strip())
+    for command in found:
+        merged.packages += command.packages
+        merged.feature_flags += command.feature_flags
+        merged.targets += command.targets
+        merged.unreadable = merged.unreadable or command.unreadable
+    return merged
+
+
+def _parse_one(where, line, text):
     command, subcommand, arguments = _command(where, line, text)
     if command is None or subcommand is None:
         return command
     if subcommand == "run" and "--" in arguments:
         arguments = arguments[:arguments.index("--")]
+    split = []
+    for token in arguments:
+        attached = ATTACHED.fullmatch(token)
+        split += [attached["option"].rstrip("="), attached["value"]] if attached else [token]
+    arguments = split
     manifest, at = None, 0
     while at < len(arguments):
         token = arguments[at]
@@ -352,6 +392,8 @@ def tree(arguments, root=ROOT, runner=subprocess.run):
 def check(root=ROOT, runner=subprocess.run, out=sys.stdout):
     commands = build_commands(root)
     uncovered = drift(commands)
+    uncovered += [f"the release uses ./{action}, which has no action.yml or action.yaml to read"
+                  for action in _crawl(root)[2]]
     for problem in uncovered:
         print(f"error: release recipe: {problem}", file=out)
     if uncovered:
