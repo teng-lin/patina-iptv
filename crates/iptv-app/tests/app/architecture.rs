@@ -18,6 +18,7 @@ mod lists;
 mod paths;
 mod round_two;
 mod seams;
+mod shared_test_hooks;
 mod source;
 mod spawns;
 mod stability;
