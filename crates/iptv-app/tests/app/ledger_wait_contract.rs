@@ -135,3 +135,127 @@ fn a_step_whose_work_never_ends_fails_at_its_bound_naming_the_token() {
     );
     assert!(err.contains("contract.stuck@"), "{err}");
 }
+
+/// The hold of the scenario's parked job (each test has a process of its
+/// own).
+fn parking() -> work_ledger::Parking {
+    static PARKING: std::sync::OnceLock<work_ledger::Parking> = std::sync::OnceLock::new();
+    PARKING.get_or_init(work_ledger::Parking::new).clone()
+}
+
+/// Two threads serve one queue, as the refresh pool's two workers do. The
+/// button parks a job on one of them on purpose and gives the other a job
+/// that runs, then posts its result. The parked job keeps the first thread
+/// until the test releases it.
+#[component]
+fn PoolApp() -> impl IntoElement {
+    let parking = parking();
+    let shown = signal("idle");
+    view().child(text(move || shown.get())).child(
+        view()
+            .test_id("go")
+            .on_press(move || {
+                let queue = std::sync::Arc::new(work_ledger::Queue::new());
+                let (post, result) = oneshot::channel();
+                let parked = parking.clone();
+                let held_queue = queue.clone();
+                let held =
+                    work_ledger::track_job(work_ledger::begin_here("contract.parked"), move || {
+                        let _serving = held_queue.serve();
+                        parked.park();
+                        while !parked.is_released() {
+                            std::thread::yield_now();
+                        }
+                    });
+                std::thread::spawn(held);
+                let free =
+                    work_ledger::track_job(work_ledger::begin_here("contract.beside"), move || {
+                        let _serving = queue.serve();
+                        while iptv_test_headless::ledger_wait::rounds() < 2 {
+                            std::thread::yield_now();
+                        }
+                        let _ = post.send("done");
+                    });
+                std::thread::spawn(free);
+                let _task = spawn(async move {
+                    if let Ok(next) = result.await {
+                        shown.set(next);
+                    }
+                });
+            })
+            .child(text("Go")),
+    )
+}
+
+#[test]
+fn a_step_waits_for_a_free_workers_job_beside_a_held_one() {
+    let Some(_home) = isolated!() else { return };
+    let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<PoolApp>())).unwrap();
+    app.press("id:go").unwrap();
+    // The step neither waited out its bound for the parked job nor left
+    // before the free worker's job ended.
+    assert!(
+        app.shows("done"),
+        "the step did not wait for the runnable job"
+    );
+    parking().release();
+}
+
+/// A writer lane parked on purpose with a write queued behind it, and a
+/// reader lane of its own. The button queues both; the read runs and posts
+/// its result, the write waits for the writer.
+#[component]
+fn LanesApp() -> impl IntoElement {
+    let parking = parking();
+    let shown = signal("idle");
+    view().child(text(move || shown.get())).child(
+        view()
+            .test_id("go")
+            .on_press(move || {
+                let writer = std::sync::Arc::new(work_ledger::Queue::new());
+                let (post, result) = oneshot::channel();
+                let queued_write = work_ledger::begin_here("contract.write");
+                queued_write.queue_in(&writer);
+                let parked = parking.clone();
+                let lane = writer.clone();
+                let hold = work_ledger::track_job(
+                    work_ledger::begin_here("contract.writer_held"),
+                    move || {
+                        let _serving = lane.serve();
+                        parked.park();
+                        while !parked.is_released() {
+                            std::thread::yield_now();
+                        }
+                        // The write behind it runs once the writer is free.
+                        let _running = queued_write.running();
+                    },
+                );
+                std::thread::spawn(hold);
+                let reader = work_ledger::Queue::new();
+                let read =
+                    work_ledger::track_job(work_ledger::begin_here("contract.read"), move || {
+                        let _serving = reader.serve();
+                        while iptv_test_headless::ledger_wait::rounds() < 2 {
+                            std::thread::yield_now();
+                        }
+                        let _ = post.send("read");
+                    });
+                std::thread::spawn(read);
+                let _task = spawn(async move {
+                    if let Ok(next) = result.await {
+                        shown.set(next);
+                    }
+                });
+            })
+            .child(text("Go")),
+    )
+}
+
+#[test]
+fn a_step_waits_for_a_read_while_the_writer_is_held() {
+    let Some(_home) = isolated!() else { return };
+    let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<LanesApp>())).unwrap();
+    app.press("id:go").unwrap();
+    assert!(app.shows("read"), "the step did not wait for the read");
+    parking().release();
+}

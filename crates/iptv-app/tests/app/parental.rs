@@ -1193,9 +1193,7 @@ mod hidden_window {
         ));
         assert!(!iptv_app::player_has_source(0));
         // The provider answers: the edited record replaces the catalog.
-        let (released, signal) = &*release;
-        *released.lock().unwrap() = true;
-        signal.notify_all();
+        crate::combined_playlists::release_playlist(&release);
         step(app.wait_for_import("id:app-ui >> id:guide-row >> text:Local D"));
         press_window_pin(&mut app, "id:app-ui", "2468");
         step(app.wait_outside(

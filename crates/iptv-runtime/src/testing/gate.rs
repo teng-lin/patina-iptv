@@ -10,11 +10,17 @@ pub(super) struct Progress {
 pub(crate) struct GateState {
     pub(super) progress: Mutex<Progress>,
     pub(super) changed: Condvar,
+    /// The job parked here, released with the gate (see `work_ledger`).
+    parked: iptv_import::work_ledger::Parking,
 }
 
 impl GateState {
     pub(super) fn release(&self) {
-        self.progress.lock().unwrap().released = true;
+        let mut progress = self.progress.lock().unwrap();
+        progress.released = true;
+        // Before the job wakes: it counts again from the release on.
+        self.parked.release();
+        drop(progress);
         self.changed.notify_all();
     }
 
@@ -24,9 +30,11 @@ impl GateState {
     }
     /// Called only after a worker has reached the boundary being exercised.
     pub(crate) fn pause(&self) {
-        // A parked job holds no token: tests read the screen during a hold.
-        let _hold = iptv_import::work_ledger::hold();
         let mut progress = self.progress.lock().unwrap();
+        if !progress.released {
+            // A parked job holds no token: tests read the screen during a hold.
+            self.parked.park();
+        }
         progress.entered = true;
         self.changed.notify_all();
         while !progress.released {

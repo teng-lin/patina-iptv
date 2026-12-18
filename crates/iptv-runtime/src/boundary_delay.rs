@@ -225,14 +225,18 @@ struct PendingHold {
     phase: String,
     entered: std::sync::Arc<std::sync::atomic::AtomicBool>,
     release: tokio::sync::oneshot::Receiver<()>,
+    /// The work parked here, released by [`BoundaryHold`] before it wakes.
+    parked: iptv_import::work_ledger::Parking,
 }
 
 impl PendingHold {
     async fn wait(self) {
         // A job parked on a hold holds no token in the work ledger.
-        let _hold = iptv_import::work_ledger::hold();
+        self.parked.park();
         self.entered.store(true, Ordering::SeqCst);
         let _ = self.release.await;
+        // Released already, unless the hold was dropped unreleased.
+        self.parked.release();
     }
 }
 
@@ -241,6 +245,7 @@ impl PendingHold {
 pub struct BoundaryHold {
     entered: std::sync::Arc<std::sync::atomic::AtomicBool>,
     release: Option<tokio::sync::oneshot::Sender<()>>,
+    parked: iptv_import::work_ledger::Parking,
 }
 
 impl BoundaryHold {
@@ -252,6 +257,7 @@ impl BoundaryHold {
     /// Release the held boundary hook so execution continues.
     pub fn release(mut self) {
         if let Some(tx) = self.release.take() {
+            self.parked.release();
             let _ = tx.send(());
         }
     }
@@ -260,6 +266,7 @@ impl BoundaryHold {
 impl Drop for BoundaryHold {
     fn drop(&mut self) {
         if let Some(tx) = self.release.take() {
+            self.parked.release();
             let _ = tx.send(());
         }
     }
@@ -381,6 +388,7 @@ impl Controller {
     pub fn hold_next(&self, operation: &str, phase: &str) -> BoundaryHold {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let entered = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let parked = iptv_import::work_ledger::Parking::new();
         self.holds
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -389,10 +397,12 @@ impl Controller {
                 phase: phase.to_owned(),
                 entered: entered.clone(),
                 release: rx,
+                parked: parked.clone(),
             });
         BoundaryHold {
             entered,
             release: Some(tx),
+            parked,
         }
     }
 
@@ -436,7 +446,7 @@ impl Controller {
         let armed = self.arm(operation, phase, surface);
         tokio::pin!(cancel);
         if let Some(hold) = hold {
-            let _hold = iptv_import::work_ledger::hold();
+            hold.parked.park();
             hold.entered.store(true, Ordering::SeqCst);
             let mut release = hold.release;
             let cancelled = std::future::poll_fn(|cx| {
@@ -449,6 +459,8 @@ impl Controller {
                 std::task::Poll::Pending
             })
             .await;
+            // Canceled, the work goes on: it holds its tokens again.
+            hold.parked.release();
             if cancelled {
                 return;
             }

@@ -20,11 +20,24 @@ struct State {
     closed: bool,
 }
 
-#[derive(Default)]
 struct Shared {
     state: Mutex<State>,
     ready: Condvar,
     finished: Condvar,
+    /// The pool's queue in the work ledger: its workers serve it, so queued
+    /// work is parked only while every worker is parked.
+    queue: work_ledger::Queue,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            state: Mutex::default(),
+            ready: Condvar::new(),
+            finished: Condvar::new(),
+            queue: work_ledger::Queue::new(),
+        }
+    }
 }
 
 pub(crate) struct Pool {
@@ -61,7 +74,9 @@ impl Pool {
     pub(crate) fn submit(&self, visible: bool, work: Work) -> bool {
         // Held from the queue until the work has run, or until it is
         // dropped unrun (a full queue or a closed pool).
-        let work = crate::ledger::tracked_job(work_ledger::begin_here("workers.submit"), work);
+        let token = work_ledger::begin_here("workers.submit");
+        token.queue_in(&self.shared.queue);
+        let work = crate::ledger::tracked_job(token, work);
         let mut state = self
             .shared
             .state
@@ -153,6 +168,7 @@ impl Drop for ActiveJob<'_> {
 /// One worker: runs queued work, the visible source's first, until the
 /// pool closes.
 fn work(shared: &Shared) {
+    let _serving = shared.queue.serve();
     loop {
         let work = {
             let mut state = shared
@@ -191,6 +207,9 @@ fn work(shared: &Shared) {
 pub(crate) struct Hooks {
     refusals: std::sync::atomic::AtomicUsize,
     reports: Mutex<(bool, usize)>,
+    /// The imports parked at the report hook, released with it; a new
+    /// parking for each hold.
+    parked_reports: Mutex<work_ledger::Parking>,
     pub(crate) wizard_reports_delivered: std::sync::atomic::AtomicUsize,
     released: Condvar,
     publication: Mutex<Option<Arc<crate::testing::GateState>>>,
@@ -266,7 +285,13 @@ impl Hooks {
     }
     pub(crate) fn hold_reports(&self, held: bool) {
         if held {
-            self.reports().0 = true;
+            let mut reports = self.reports();
+            reports.0 = true;
+            *self
+                .parked_reports
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = work_ledger::Parking::new();
+            drop(reports);
         } else {
             self.release();
         }
@@ -277,6 +302,13 @@ impl Hooks {
     pub(crate) fn before_report(&self) {
         let mut reports = self.reports();
         reports.1 += 1;
+        if reports.0 {
+            // Held on purpose: the import is parked until the release.
+            self.parked_reports
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .park();
+        }
         while reports.0 {
             reports = self
                 .released
@@ -286,7 +318,14 @@ impl Hooks {
         reports.1 -= 1;
     }
     pub(crate) fn release(&self) {
-        self.reports().0 = false;
+        let mut reports = self.reports();
+        reports.0 = false;
+        // Before the imports wake: they count again from the release on.
+        self.parked_reports
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .release();
+        drop(reports);
         self.released.notify_all();
     }
     pub(crate) fn record_ui_callback(&self) {
@@ -295,6 +334,85 @@ impl Hooks {
     }
     pub(crate) fn ui_callback_counter(&self) -> Arc<std::sync::atomic::AtomicU64> {
         Arc::clone(&self.ui_callbacks)
+    }
+}
+
+/// The pool's queue in the work ledger: queued work is parked only while
+/// every worker is.
+#[cfg(all(test, feature = "native", feature = "work-ledger"))]
+mod ledger_tests {
+    use std::sync::mpsc;
+
+    use iptv_import::work_ledger::{self, Parking};
+
+    use super::Pool;
+
+    fn count(names: Vec<(String, usize)>, line: u32) -> usize {
+        let name = format!("workers.submit@crates/iptv-runtime/src/workers.rs:{line}");
+        names
+            .iter()
+            .filter(|(held, _)| *held == name)
+            .map(|(_, count)| *count)
+            .sum()
+    }
+
+    /// Work that parks on `parking` until it is released, then waits for
+    /// `end`. It says when it is parked.
+    fn parked_job(
+        parking: Parking,
+        parked: mpsc::Sender<()>,
+        end: mpsc::Receiver<()>,
+    ) -> super::Work {
+        Box::new(move || {
+            parking.park();
+            parked.send(()).unwrap();
+            end.recv().unwrap();
+        })
+    }
+
+    #[test]
+    fn a_free_workers_job_is_held_and_queued_work_parks_only_when_both_are_held() {
+        let pool = Pool::new(&crate::native::execution::NativeExecution, 2, 4);
+        let first = Parking::new();
+        let (first_parked, first_is_parked) = mpsc::channel();
+        let (end_first, first_ends) = mpsc::channel();
+        assert!(pool.submit(true, parked_job(first.clone(), first_parked, first_ends)));
+        first_is_parked.recv().unwrap();
+        // The second worker is free: its job runs, and is held.
+        let (started, second_started) = mpsc::channel();
+        let (park_second, second_parks) = mpsc::channel::<()>();
+        let second = Parking::new();
+        let parking = second.clone();
+        let (second_parked, second_is_parked) = mpsc::channel();
+        let (end_second, second_ends) = mpsc::channel::<()>();
+        let second_line = line!() + 1;
+        assert!(pool.submit(
+            true,
+            Box::new(move || {
+                started.send(()).unwrap();
+                second_parks.recv().unwrap();
+                parking.park();
+                second_parked.send(()).unwrap();
+                second_ends.recv().unwrap();
+            })
+        ));
+        second_started.recv().unwrap();
+        assert_eq!(count(work_ledger::held_names(), second_line), 1, "runnable");
+        // Now both workers are parked: queued work cannot start.
+        park_second.send(()).unwrap();
+        second_is_parked.recv().unwrap();
+        let (ran, third_ran) = mpsc::channel();
+        let queued_line = line!() + 1;
+        assert!(pool.submit(true, Box::new(move || ran.send(()).unwrap())));
+        assert_eq!(count(work_ledger::held_names(), queued_line), 0);
+        assert_eq!(count(work_ledger::parked_names(), queued_line), 1);
+        // One release frees a worker: the queued work counts again at once.
+        first.release();
+        assert_eq!(count(work_ledger::held_names(), queued_line), 1);
+        end_first.send(()).unwrap();
+        third_ran.recv().unwrap();
+        second.release();
+        end_second.send(()).unwrap();
     }
 }
 

@@ -304,6 +304,13 @@ pub struct Headless {
     /// How this scenario waits for the work its steps start, when its
     /// module opted in (`ledger-wait-modules.tsv`).
     ledger_wait: Option<ledger_wait::Mode>,
+    /// The holds released when this scenario last settled
+    /// (`work_ledger::releases`): a release since then is waited for, as an
+    /// action is, before the next step.
+    releases_seen: usize,
+    /// Flags, as the scenario ends, work it left parked (a hold never
+    /// released). Only where the module waits for its work.
+    _parked_at_end: Option<ParkedAtEnd>,
     inner: nsh_testing::Headless,
     ready_for_input: bool,
     picker: Option<Arc<Picker>>,
@@ -371,7 +378,11 @@ impl Headless {
     /// paused manual clock, using [`Headless::run_until`] so the splash timer
     /// can finish).
     pub fn ready_for_input(&mut self) -> Result<(), String> {
-        let result = self.ready_for_input_steps();
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.ready_for_input_steps(),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -407,7 +418,11 @@ impl Headless {
     /// enabled press target. Invalid or ambiguous selectors fail immediately;
     /// timeouts fall through so NSH's own press reports missing/disabled state.
     fn wait_for_press_target(&mut self, selector: &str) -> Result<(), String> {
-        let result = self.wait_for_press_target_steps(selector);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.wait_for_press_target_steps(selector),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -447,7 +462,11 @@ impl Headless {
     /// enabled. Invalid or ambiguous selectors fail immediately; timeouts fall
     /// through to NSH's own `long_press` error.
     fn wait_for_long_press_target(&mut self, selector: &str) -> Result<(), String> {
-        let result = self.wait_for_long_press_target_steps(selector);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.wait_for_long_press_target_steps(selector),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -496,7 +515,11 @@ impl Headless {
     /// Invalid selectors fail immediately; timeouts fall through to NSH's own
     /// error for the action.
     fn wait_for_view_target(&mut self, selector: &str) -> Result<(), String> {
-        let result = self.wait_for_view_target_steps(selector);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.wait_for_view_target_steps(selector),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -533,6 +556,9 @@ impl Headless {
         action: &'static str,
         send: impl FnOnce(&mut nsh_testing::Headless) -> Result<(), String>,
     ) -> Result<(), String> {
+        if let Err(err) = self.settle_releases() {
+            return Err(self.add_failure_context(err, false));
+        }
         if let Some(tokens) = &mut self.tokens {
             tokens.action(action);
         }
@@ -581,6 +607,22 @@ impl Headless {
         failure_context::append(err, audit::in_flight().as_deref(), previous)
     }
 
+    /// A hold was released since the scenario last settled (a server's
+    /// `serve`, a gate's release, `hold_reports(false)`): the work it parked
+    /// may run, so wait for it as after an action. Nothing when no release
+    /// came or the module did not opt in.
+    fn settle_releases(&mut self) -> Result<(), String> {
+        let releases = audit::releases();
+        if releases == self.releases_seen {
+            return Ok(());
+        }
+        self.releases_seen = releases;
+        match self.ledger_wait {
+            Some(mode) => self.wait_for_started_work("release", mode),
+            None => Ok(()),
+        }
+    }
+
     /// After `action` settled: drives the engine until the work ledger holds
     /// no token, then once more so the results that work posted are applied
     /// (and drives on while that applying starts more work). See
@@ -615,8 +657,13 @@ impl Headless {
                 // The last job posted its result before it ended: apply it.
                 self.inner.fast_forward(Duration::ZERO)?;
                 if audit::held_tokens().is_empty() {
-                    if let (Some(first), Some(tokens)) = (first, &mut self.tokens) {
-                        tokens.waited(action, started.elapsed(), &first);
+                    // A release during the wait is waited for already.
+                    self.releases_seen = audit::releases();
+                    if let Some(tokens) = &mut self.tokens {
+                        if let Some(first) = first {
+                            tokens.waited(action, started.elapsed(), &first);
+                        }
+                        tokens.parked(action, &audit::parked_tokens());
                     }
                     return Ok(());
                 }
@@ -626,10 +673,19 @@ impl Headless {
                     .iter()
                     .map(|(name, count)| format!("{name} x{count}"))
                     .collect();
+                let parked: Vec<String> = audit::parked_tokens()
+                    .iter()
+                    .map(|(name, count)| format!("{name} x{count}"))
+                    .collect();
                 return Err(format!(
-                    "after `{action}`, work was still in flight after {} ms (ledger wait): {}",
+                    "after `{action}`, work was still in flight after {} ms (ledger wait): {}; parked: {}",
                     ledger_wait::limit().as_millis(),
-                    held.join(", ")
+                    held.join(", "),
+                    if parked.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        parked.join(", ")
+                    }
                 ));
             }
             std::thread::sleep(Duration::from_millis(1));
@@ -639,7 +695,11 @@ impl Headless {
     /// Advance app time while observing overlap with injected delays.
     #[track_caller]
     pub fn run_for(&mut self, time: Duration) -> Result<(), String> {
-        let result = self.run_for_steps(time);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.run_for_steps(time),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -656,7 +716,11 @@ impl Headless {
     /// Jump app time while observing overlap with injected delays.
     #[track_caller]
     pub fn fast_forward(&mut self, time: Duration) -> Result<(), String> {
-        let result = self.fast_forward_steps(time);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.fast_forward_steps(time),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -688,7 +752,11 @@ impl Headless {
     /// see what such a timer does, follow with [`Headless::run_until_past`].
     #[track_caller]
     pub fn fast_forward_to(&mut self, at_unix_ms: f64) -> Result<(), String> {
-        let result = self.fast_forward_to_steps(at_unix_ms);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.fast_forward_to_steps(at_unix_ms),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -728,7 +796,11 @@ impl Headless {
     /// A quiet UI can still have in-flight worker results.
     #[track_caller]
     pub fn idle(&mut self, quiet: Duration) -> Result<bool, String> {
-        let result = self.idle_steps(quiet);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.idle_steps(quiet),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -763,7 +835,11 @@ impl Headless {
     }
 
     pub fn wait_for_dialog(&mut self, title: &str, timeout: Duration) -> Result<(), String> {
-        let result = self.wait_for_dialog_steps(title, timeout);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.wait_for_dialog_steps(title, timeout),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -1054,6 +1130,11 @@ impl Headless {
                     ledger_wait: std::env::var("IPTV_TEST_SCENARIO")
                         .ok()
                         .and_then(|scenario| ledger_wait::mode(&scenario)),
+                    releases_seen: audit::releases(),
+                    _parked_at_end: std::env::var("IPTV_TEST_SCENARIO")
+                        .ok()
+                        .filter(|scenario| ledger_wait::mode(scenario).is_some())
+                        .map(|_| ParkedAtEnd),
                     inner,
                     ready_for_input: false,
                     picker: None,
@@ -1236,7 +1317,11 @@ impl Headless {
     /// `timeout` begins.
     #[track_caller]
     pub fn wait_for_within(&mut self, selector: &str, timeout: Duration) -> Result<(), String> {
-        let result = self.wait_for_within_steps(selector, timeout);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.wait_for_within_steps(selector, timeout),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -1268,7 +1353,11 @@ impl Headless {
     /// The step `waitFor(<selector>, gone)`: applies batches until no view
     /// on screen matches `selector`, waiting scaled `timeout` at most.
     pub fn wait_for_gone(&mut self, selector: &str, timeout: Duration) -> Result<(), String> {
-        let result = self.wait_for_gone_steps(selector, timeout);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.wait_for_gone_steps(selector, timeout),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -1329,7 +1418,11 @@ impl Headless {
         timeout: Duration,
         done: impl Fn(&Screen) -> bool,
     ) -> Result<(), String> {
-        let result = self.wait_until_steps(what, timeout, done);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.wait_until_steps(what, timeout, done),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -1381,7 +1474,11 @@ impl Headless {
         max_app_time: Duration,
         done: impl Fn(&Screen) -> bool,
     ) -> Result<(), String> {
-        let result = self.run_until_steps(what, max_app_time, done);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.run_until_steps(what, max_app_time, done),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -1461,7 +1558,11 @@ impl Headless {
         what: &str,
         done: impl Fn(&Screen) -> bool,
     ) -> Result<(), String> {
-        let result = self.run_until_past_steps(at_unix_ms, what, done);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.run_until_past_steps(at_unix_ms, what, done),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -1567,7 +1668,11 @@ impl Headless {
         timeout: Duration,
         done: impl FnMut() -> bool,
     ) -> Result<(), String> {
-        let result = self.wait_outside_steps(what, timeout, done);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.wait_outside_steps(what, timeout, done),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -1641,7 +1746,11 @@ impl Headless {
 
     /// Waits for an import's result at the pace of real time.
     pub fn wait_for_import(&mut self, selector: &str) -> Result<(), String> {
-        let result = self.wait_for_import_steps(selector);
+        // Not in a closure: the step keeps its caller's site (`track_caller`).
+        let result = match self.settle_releases() {
+            Ok(()) => self.wait_for_import_steps(selector),
+            Err(err) => Err(err),
+        };
         self.with_failure_context(result)
     }
 
@@ -1666,5 +1775,24 @@ impl Deref for Headless {
 impl DerefMut for Headless {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.inner
+    }
+}
+
+/// See `Headless::_parked_at_end`.
+struct ParkedAtEnd;
+
+impl Drop for ParkedAtEnd {
+    fn drop(&mut self) {
+        let parked = audit::parked_tokens();
+        if !parked.is_empty() {
+            let parked: Vec<String> = parked
+                .iter()
+                .map(|(name, count)| format!("{name} x{count}"))
+                .collect();
+            eprintln!(
+                "ledger wait: the scenario ended with a hold never released; parked: {}",
+                parked.join(", ")
+            );
+        }
     }
 }

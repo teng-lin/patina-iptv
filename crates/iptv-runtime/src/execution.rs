@@ -107,6 +107,13 @@ pub trait Lane: Send + Sync {
     /// The caller is running one of this lane's jobs (a job may not wait for
     /// its own lane).
     fn is_current(&self) -> bool;
+
+    /// The lane's queue in the test-only work ledger, where its thread is
+    /// known (`work_ledger::Queue`): work queued behind a job parked on the
+    /// thread is parked too. None where the ledger cannot see the thread.
+    fn ledger_queue(&self) -> Option<&iptv_import::work_ledger::Queue> {
+        None
+    }
 }
 
 /// Runs `job` to its end in one go; a panicking step ends the job (and is
