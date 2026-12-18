@@ -70,6 +70,7 @@ mod interface_languages;
 mod ipad_windows;
 mod keyboard_dismissal;
 mod keyboard_remote_settings;
+mod ledger_wait_contract;
 mod library_cached_epg;
 mod library_management;
 mod library_refresh;

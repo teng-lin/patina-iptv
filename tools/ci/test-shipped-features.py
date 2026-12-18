@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Tests for tools/ci/shipped-features.py, without running Cargo."""
+import importlib.util
+import io
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location("shipped_features", ROOT / "tools/ci/shipped-features.py")
+shipped = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(shipped)
+
+# Trimmed from real `cargo tree -e normal,features --prefix none -f '{p}|{f}'`
+# output of the app with and without test-support.
+CLEAN = """\
+iptv-app v0.2.5 (/w/crates/iptv-app)|
+iptv-import feature "default"
+iptv-import v0.2.5 (/w/crates/iptv-import)|
+iptv-net v0.2.5 (/w/crates/iptv-net)|vpn
+iptv-net v0.2.5 (/w/crates/iptv-net)|vpn (*)
+iptv-runtime feature "native"
+iptv-runtime v0.2.5 (/w/crates/iptv-runtime)|default,native
+tokio v1.48.0|rt,sync
+"""
+TEST_BUILD = """\
+iptv-app v0.2.5 (/w/crates/iptv-app)|test-support,work-ledger
+iptv-import feature "work-ledger"
+iptv-import v0.2.5 (/w/crates/iptv-import)|work-ledger
+iptv-net v0.2.5 (/w/crates/iptv-net)|test-support,vpn,work-ledger (*)
+iptv-runtime v0.2.5 (/w/crates/iptv-runtime)|native,test-support,work-ledger
+iptv-test-headless v0.2.5 (/w/crates/iptv-test-headless)|boundary-audit
+"""
+
+
+class Runner:
+    """A fake `subprocess.run` answering each query from `answer(argv)`."""
+
+    def __init__(self, answer):
+        self.answer = answer
+        self.calls = []
+
+    def __call__(self, argv, **_):
+        self.calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=self.answer(argv), stderr="")
+
+
+def is_control(argv):
+    return "iptv-app/test-support" in argv
+
+
+class ShippedFeatures(unittest.TestCase):
+    def test_reads_both_package_and_feature_nodes(self):
+        packages = shipped.enabled(TEST_BUILD)
+        self.assertEqual(packages["iptv-import"], {"work-ledger"})
+        self.assertEqual(packages["iptv-net"], {"test-support", "vpn", "work-ledger"})
+        self.assertEqual(shipped.enabled(CLEAN)["tokio"], {"rt", "sync"})
+        self.assertEqual(shipped.enabled(CLEAN)["iptv-app"], set())
+        # A feature node alone is enough.
+        self.assertEqual(shipped.enabled('iptv-import feature "work-ledger"\n'),
+                         {"iptv-import": {"work-ledger"}})
+
+    def test_a_clean_graph_has_no_problems(self):
+        self.assertEqual(shipped.problems(shipped.enabled(CLEAN)), [])
+
+    def test_the_ledger_test_support_and_the_harness_are_problems(self):
+        self.assertEqual(shipped.problems(shipped.enabled(TEST_BUILD)), [
+            "iptv-app/test-support", "iptv-app/work-ledger", "iptv-import/work-ledger",
+            "iptv-net/test-support", "iptv-net/work-ledger", "iptv-runtime/test-support",
+            "iptv-runtime/work-ledger", "package iptv-test-headless",
+        ])
+        # Any package's test-support, not only ours.
+        self.assertEqual(shipped.problems({"some-crate": {"test-support"}}), ["some-crate/test-support"])
+
+    def test_every_shipped_build_is_queried_and_passes_when_clean(self):
+        runner = Runner(lambda argv: TEST_BUILD if is_control(argv) else CLEAN)
+        out = io.StringIO()
+        self.assertEqual(shipped.check(runner=runner, out=out), 0, out.getvalue())
+        queried = [call for call in runner.calls if not is_control(call)]
+        self.assertEqual(len(queried), len(shipped.builds()))
+        for argv in runner.calls:
+            self.assertEqual(argv[:8], ["cargo", "tree", "--locked", "-e", "normal,features",
+                                        "--prefix", "none", "-f"])
+            self.assertIn("--target", argv)
+
+    def test_a_shipped_build_with_the_ledger_fails(self):
+        def answer(argv):
+            return TEST_BUILD if is_control(argv) or "aarch64-linux-android" in argv else CLEAN
+        out = io.StringIO()
+        self.assertEqual(shipped.check(runner=Runner(answer), out=out), 1)
+        self.assertIn("error: iptv-app on aarch64-linux-android turns on test-only features: "
+                      "iptv-app/test-support", out.getvalue())
+
+    def test_a_blind_query_fails_before_reading_any_shipped_build(self):
+        runner = Runner(lambda argv: CLEAN)
+        out = io.StringIO()
+        self.assertEqual(shipped.check(runner=runner, out=out), 1)
+        self.assertIn("proves nothing", out.getvalue())
+        self.assertEqual(len(runner.calls), 1)
+
+    def test_the_build_list_matches_the_release_recipes(self):
+        names = [name for name, _ in shipped.builds()]
+        for package in ("iptv-app", "iptv-tunnel", "iptv-web", "hosts/tizen-nsh"):
+            self.assertTrue(any(name.startswith(package + " ") for name in names), package)
+        # The app ships with nsh.json's features, which are none today.
+        self.assertEqual(shipped.app_features(), [])
+        # sync-host.sh --release's default ABIs, as Rust targets.
+        sync_host = (ROOT / "tools/sync-host.sh").read_text(encoding="utf-8")
+        abis = re.search(r'= "--release" \]; then\n(?:.*\n)*?\s*abis=\$\{ABIS:-([^}]+)\}', sync_host)[1]
+        triples = {"arm64-v8a": "aarch64-linux-android", "armeabi-v7a": "armv7-linux-androideabi",
+                   "x86_64": "x86_64-linux-android", "x86": "i686-linux-android"}
+        # The release's Android ABI matrix (unsigned-candidate.yml).
+        workflow = (ROOT / ".github/workflows/unsigned-candidate.yml").read_text(encoding="utf-8")
+        matrix = re.search(r"\n\s*abi: \[([^\]]+)\]", workflow)[1]
+        for abi in {*abis.split(","), *(abi.strip() for abi in matrix.split(","))}:
+            self.assertIn(triples[abi], shipped.SHIPPED["iptv-app"], abi)
+        # Each shipped manifest-path build exists.
+        for _, arguments in shipped.builds():
+            if "--manifest-path" in arguments:
+                self.assertTrue((ROOT / arguments[arguments.index("--manifest-path") + 1]).is_file())
+
+
+
+def drift_of(line, where="release.yml:1", text=""):
+    command = shipped.parse(where, line, text)
+    return None if command is None else shipped.drift([command])
+
+
+class ReleaseRecipe(unittest.TestCase):
+    def test_reads_the_commands_the_release_runs(self):
+        cargo = shipped.parse("x:1", '  "${IPTV_REAL_CARGO:-cargo}" build --locked --release -p iptv-tunnel '
+                                     '--target "$target"')
+        self.assertEqual((cargo.packages, cargo.targets, cargo.feature_flags), (["iptv-tunnel"], ["$target"], []))
+        nsh = shipped.parse("x:1", '(cd crates/iptv-app && "$NSH" package . --target ios --icon i.png -o out)')
+        self.assertEqual((nsh.packages, nsh.targets), (["iptv-app"], ["nsh:ios"]))
+        tool = shipped.parse("x:1", 'cargo build --release --locked --manifest-path ../n/Cargo.toml -p nsh-cli')
+        self.assertEqual(tool.packages, ["nsh-cli"])
+        powershell = "$buildArgs = @('build', '--locked', '-p', 'iptv-app')\nif ($Release) { $buildArgs += '--release' }\n"
+        built = shipped.parse("x:3", "        & cargo @buildArgs", powershell)
+        self.assertEqual((built.packages, built.unreadable), (["iptv-app"], False))
+        # Commands quoted in messages, and prose, are not commands.
+        for line in ('echo "  cargo install cargo-about --version 0.9.3 --features cli --locked" >&2',
+                     '"Run: cargo build --release -p nsh-cli"',
+                     "description: Restore and save bulk Cargo build caches"):
+            self.assertIsNone(shipped.parse("x:1", line), line)
+
+    def test_known_builds_pass(self):
+        for line in ("cargo build --locked --release -p iptv-tunnel",
+                     "run: cargo build --release --locked --manifest-path ../nsh-patina/Cargo.toml -p nsh-cli",
+                     '(cd "$app" && "$nsh" package --target android --abi "$abis")',
+                     'cargo install "$TOOL_NAME" --version "$TOOL_VERSION" --locked "${args[@]}"'):
+            self.assertEqual(drift_of(line), [], line)
+
+    def test_a_test_feature_in_a_release_build_fails(self):
+        # The review's mutation d3.
+        found = drift_of("        run: cargo build --release -p iptv-app --features iptv-app/test-support")
+        self.assertTrue(any("test-only feature" in problem for problem in found), found)
+        for flags in ("-F work-ledger", "--features=iptv-runtime/test-support", "--all-features",
+                      "--no-default-features", "--features vpn"):
+            self.assertNotEqual(drift_of(f"cargo build --release -p iptv-app {flags}"), [], flags)
+
+    def test_an_unknown_package_target_or_platform_fails(self):
+        self.assertIn("neither in SHIPPED nor in TOOLS", drift_of("cargo build --release -p iptv-tui")[0])
+        self.assertIn("builds no package", drift_of("cargo build --release")[0])
+        self.assertIn("does not list", drift_of("cargo build -p iptv-tunnel --target riscv64gc-unknown-linux-gnu")[0])
+        self.assertIn("NSH_PLATFORMS", drift_of('"$NSH" package --target windows .')[0])
+        self.assertIn("cannot read", drift_of('cargo build -p iptv-app "${extra[@]}"')[0])
+
+    def test_every_way_to_call_cargo_is_read(self):
+        # The round-3 review's forms: each builds an unknown package, so each must fail.
+        for line in ("cargo +stable build --release -p iptv-tui",
+                     '"$CARGO" build --release -p iptv-tui',
+                     "${CARGO} build --release -p iptv-tui",
+                     "cargo --locked build --release -p iptv-tui",
+                     "cargo --config net.offline=true build -p iptv-tui",
+                     "cargo b --release -p iptv-tui",
+                     "cargo run --release -p iptv-tui",
+                     "cargo r -p iptv-tui -- --flag",
+                     "cd x && cargo build -p iptv-tui"):
+            found = drift_of(line)
+            self.assertTrue(found and "iptv-tui" in found[0], (line, found))
+        # A variable argument to a shipped build cannot be read, quoted or not.
+        for line in ("cargo build --release -p iptv-app $EXTRA_FEATURES",
+                     'cargo build --release -p iptv-app "$EXTRA"',
+                     "cargo build -p iptv-app ${EXTRA}"):
+            self.assertIn("cannot read", " ".join(drift_of(line)), line)
+        # A variable as the value of a known option is fine; arguments after `--` belong to the program.
+        self.assertEqual(drift_of('cargo build --release -p iptv-tunnel --target "$target" --target-dir "$dir"'), [])
+        self.assertEqual(drift_of('cargo run --locked -p xtask -- android --release "${args[@]}"'), [])
+        # Not a build: other subcommands, cargo-named tools, prose.
+        for line in ("cargo tree -p iptv-app --features test-support", "cargo --version", "cargo-about generate x",
+                     "cargo fmt --check", "tools/cargo-slot build -p x"):
+            self.assertIsNone(shipped.parse("x:1", line), line)
+
+    def test_artifact_workflows_outside_the_release_are_named(self):
+        found, called = shipped.release_files()
+        for workflow, reason in shipped.OTHER_ARTIFACTS.items():
+            self.assertTrue((shipped.ROOT / workflow).is_file(), workflow)
+            self.assertTrue(reason, workflow)
+            self.assertNotIn(workflow, found + sorted(called), f"{workflow} is in the release; drop it here")
+        self.assertIn(".github/actions/android/action.yml", found)
+
+    def test_the_recipe_is_found_through_workflows_actions_and_scripts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = {
+                ".github/workflows/release.yml": "jobs:\n  a:\n    uses: ./.github/workflows/unsigned-candidate.yml\n"
+                                                 "  b:\n    uses: ./.github/workflows/validation.yml\n",
+                ".github/workflows/unsigned-candidate.yml": "steps:\n  - uses: ./.github/actions/tool\n"
+                                                            "  - run: bash tools/ci/package.sh\n",
+                ".github/workflows/validation.yml": "steps:\n  - run: cargo build -p iptv-app --features test-support\n",
+                ".github/actions/tool/action.yml": "runs:\n  steps:\n    - run: cargo build -p nsh-cli\n",
+                "tools/ci/package.sh": "bash tools/ci/inner.sh\n",
+                "tools/ci/inner.sh": "# cargo build -p commented\ncargo build --release \\\n  -p iptv-ui-preview\n",
+            }
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            found, called = shipped.release_files(root)
+            self.assertNotIn(".github/workflows/validation.yml", found, "the test gate is not read")
+            self.assertEqual(called, {".github/workflows/unsigned-candidate.yml", ".github/workflows/validation.yml"})
+            commands = shipped.build_commands(root)
+            self.assertEqual(sorted(package for command in commands for package in command.packages),
+                             ["iptv-ui-preview", "nsh-cli"])
+            out = io.StringIO()
+            runner = Runner(lambda argv: self.fail("no query runs while the recipe drifts"))
+            self.assertEqual(shipped.check(root=root, runner=runner, out=out), 1)
+            self.assertIn("tools/ci/inner.sh:2", out.getvalue())
+
+    def test_every_workflow_release_calls_is_read_or_a_named_test_gate(self):
+        found, called = shipped.release_files()
+        for workflow in called:
+            self.assertTrue(workflow in found or workflow in shipped.TEST_GATES, workflow)
+        self.assertIn(".github/workflows/unsigned-candidate.yml", found)
+        # The real recipe: every package it builds is known, nothing drifts.
+        commands = shipped.build_commands()
+        self.assertEqual(shipped.drift(commands), [])
+        packages = {package for command in commands for package in command.packages}
+        self.assertTrue({"iptv-app", "iptv-tunnel", "nsh-cli"} <= packages, packages)
+
+
+if __name__ == "__main__":
+    unittest.main()

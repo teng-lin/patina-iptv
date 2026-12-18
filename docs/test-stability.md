@@ -407,6 +407,65 @@ the wait observes the right state, and a timeout increase or retry does not
 hide a race. For flake fixes, include the category and fail-before/pass-after
 evidence in the PR.
 
+### Measuring the flake rate
+
+Fixing flakes one at a time gives no overall rate. `tools/ci/flake-stress.py`
+runs the same build's suites N times, optionally under CPU load, and counts
+failures per test (k of N runs), per likely cause (the categories above, where
+the message makes one clear, else `unknown`) and per binary. A scenario that
+failed in its own process is read from the child's panic, and lane I's
+`[in flight: ...; previous step: ...]` suffix is parsed when it is present.
+
+```bash
+python3 tools/ci/flake-stress.py --runs 3 --load 1 --out flake-out \
+  --wrapper /path/to/cargo-slot \
+  --prepare 'cargo test --locked --features iptv-runtime/test-support,iptv-app/test-support -p iptv-app --test app --no-run' \
+  --suite 'app=cargo test --locked --features iptv-runtime/test-support,iptv-app/test-support -p iptv-app --test app -- --format=pretty --test-threads 6'
+```
+
+- A suite that runs several test binaries (`-p a -p b`, or a whole crate) needs
+  `--no-fail-fast`: without it cargo stops at the first failing binary, and the
+  later ones never run. The script counts a test only in the runs where its
+  binary ran, lists such binaries in `summary.md`, and never reports a test
+  that did not run as passed.
+- A suite that runs past `--timeout` seconds is killed with its
+  whole process tree and reported as data: one row per test that had started
+  and not finished, with cause `hang`. The timeout counts from the start of
+  the command, so with `--wrapper cargo-slot` it includes the wait for a build
+  slot (CI has no wrapper).
+- `--budget SECONDS` (needs `--timeout`) bounds the whole script: a run is not
+  started when less than one `--timeout` is left, and the prepare steps get what
+  is left as their timeout. Set it below the job's `timeout-minutes` (minus the
+  setup and the upload), so two hanging suites cannot use up the job before a
+  summary exists. The runs not started are listed in `summary.md`.
+- A job that is cut off still leaves its data. `results.jsonl` gets each
+  finished run's rows at once; `meta.json` and `summary.md` are rewritten after
+  every run, marked `PARTIAL` until the script ends; SIGINT and SIGTERM (what
+  the runner sends at `timeout-minutes`) kill the running suite's tree, write
+  them a last time with the run that was cut off named (its log is kept, the
+  run is not counted), and exit 128 + the signal.
+- `--load K` starts K busy processes per core. The script always kills them,
+  also on Ctrl-C and on error. `--wrapper` replaces a leading `cargo`.
+- It writes every run's full log under `flake-out/logs/`, `results.jsonl` (one
+  row per failure: run, test, binary, panic location, message, the lane I
+  fields, cause guess), `meta.json` and `summary.md`. The exit code is 0 when
+  tests fail (flakes are data) and 2 only when the harness broke.
+- It never sets `IPTV_TEST_WAIT_SCALE`, and `summary.md` records whether the
+  environment had it. A test that fails in every run is a real failure, not a
+  flake, and is marked so.
+- The `Flake stress` workflow (`.github/workflows/flake-stress.yml`) runs the
+  app scenarios and the iptv-net, iptv-runtime and iptv-cast tests nightly on
+  Linux (N=3, load 1) and weekly on macOS (N=2). A scheduled workflow runs only
+  from the default branch. It uploads `flake-stress-<platform>-<attempt>`
+  artifacts and writes `summary.md` to the job summary; its status is red only
+  when the harness broke. `tools/ci/flake-trend.py --runs 14` downloads the
+  last K runs' `results.jsonl` and prints per-test rates over time, with tests
+  that newly appear listed first.
+
+These numbers are the input for removing the crutches: `IPTV_TEST_WAIT_SCALE=2`
+(macOS and Windows CI) and `IPTV_TEST_QUERY_DEADLINE=off` (`isolated.rs`). Remove
+them only after the nightly rates show no failure that they were hiding.
+
 ### Runtime checks
 
 The Linux `cargo test` parent requires every isolated scenario to have zero
@@ -508,3 +567,51 @@ because of it. To see what was in flight at every scenario action:
     in `iptv-app`, `iptv-runtime` and `iptv-net` outside the hooked wrappers.
     The existing ones are in `raw-spawn-sites.tsv` with a reason, and the list
     can only shrink.
+  - Three guards keep the shipped build unchanged by the ledger's hooks.
+    `work_ledger.rs` asserts at compile time that a token (and every other
+    ledger handle) is zero-sized without the feature; the app build compiles
+    it that way, which also bounds hooks that call the ledger directly. The
+    architecture test `architecture::ledger_guards` reads the hooked sources:
+    `NetClient::fetch` and `fetch_stream` stay `async fn` without the
+    feature, every `track_caller` in `iptv-import`, `iptv-app`,
+    `iptv-runtime` and `iptv-net` is
+    `cfg_attr(feature = "work-ledger", track_caller)` (or sits on an item
+    gated on the feature), and `ledger::tracked_*` hand back their input
+    unchanged without it. `tools/ci/shipped-features.py` (run by
+    `tools/check.sh` on Linux) reads the release recipe (`release.yml`, the
+    workflows it calls and the scripts they run) and fails on a build of an
+    unknown package or target, or with a feature flag; it then resolves the
+    features of every shipped package and target with `cargo tree` and fails
+    if `work-ledger`, a `test-support` feature or `iptv-test-headless`
+    appears.
+
+### Ledger wait (opt-in per test module)
+
+A scenario step can wait for the off-engine work it started. A module opts in
+by name in `crates/iptv-test-headless/ledger-wait-modules.tsv` (pilot:
+`combined_playlists`). After an action settles, the harness drives the engine
+until the ledger holds no token, then once more so the results that work
+posted are applied, and on until that applying starts no more work.
+
+  - **A real signal, not a duration.** The wait ends when the last token ends.
+    Its bound (`ledger_wait::LIMIT`, 10 s of real time) is its own: it is
+    not a step limit, `IPTV_TEST_WAIT_SCALE` does not scale it, and
+    `IPTV_TEST_LEDGER_WAIT_LIMIT_MS` can only lower it. On expiry the step
+    fails and names the tokens still held.
+  - **Only an isolated scenario waits** (the ledger is process-wide): one that
+    names itself in `IPTV_TEST_SCENARIO`. Lib tests and shared-process tests
+    never do.
+  - **A scenario that keeps work in flight on purpose is excluded** by a row
+    naming it (`module::test`, with what it holds): a mock server that
+    withholds a guide download, a second connection that locks the database, a
+    stalled worker. Waiting there would skip the state the test asserts.
+    Add the row, never a longer bound.
+  - **The token ends when the result is delivered.** A store request
+    (`store.read`, `store.write`, `store.analyze`) carries its token from the
+    job to the awaiting caller, so it spans the reply and the
+    `store_results` delay seam, not only the SQLite job.
+  - **Controls.** `IPTV_TEST_LEDGER_WAIT=zero` is a stub that reads no token and keeps the engine drives (the
+    module behaves as without the wait); `=slower=<ms>` pauses a fixed time
+    after each action instead. They exist to show what the wait adds.
+  - The report (`IPTV_TEST_WORK_LEDGER_DIR`) gains a `ledger_wait` row for each
+    step that waited, with how long and for which tokens.

@@ -63,7 +63,7 @@ use std::thread::ThreadId;
 use std::time::Duration;
 
 use futures_channel::oneshot;
-use iptv_import::CancelToken;
+use iptv_import::{CancelToken, work_ledger};
 use iptv_store_sqlite::Store;
 use iptv_store_sqlite::StoreError;
 
@@ -1172,6 +1172,7 @@ impl Services {
     /// future. Bulk producers are bounded by the refresh pool; no SQLite work
     /// or enqueue wait runs on the UI thread. Use it for every write, and for
     /// a read that must see a write the caller has queued but not awaited.
+    #[cfg_attr(feature = "work-ledger", track_caller)]
     pub(crate) fn call<R, F>(
         &self,
         operation: F,
@@ -1185,6 +1186,7 @@ impl Services {
 
     /// Read the startup library even if an earlier request failed to open
     /// the store. Startup needs the underlying error to explain the failure.
+    #[cfg_attr(feature = "work-ledger", track_caller)]
     pub(crate) fn call_at_startup<R, F>(
         &self,
         operation: F,
@@ -1196,6 +1198,7 @@ impl Services {
         self.queue_write(OpenPolicy::Retry, operation)
     }
 
+    #[cfg_attr(feature = "work-ledger", track_caller)]
     fn queue_write<R, F>(
         &self,
         policy: OpenPolicy,
@@ -1215,6 +1218,7 @@ impl Services {
 
     // A history merge has to retain accepted edits even if opening the
     // database fails before the store operation can run.
+    #[cfg_attr(feature = "work-ledger", track_caller)]
     fn queue_writer_job<R, F>(
         &self,
         job: F,
@@ -1224,19 +1228,28 @@ impl Services {
         F: FnOnce(&Service, u64, &mut Connection) -> Result<R, StoreError> + Send + 'static,
     {
         let (sender, receiver) = oneshot::channel();
+        // The token travels with the reply (see `work_ledger`): it ends when
+        // the awaiting caller has the result, not when the job returns.
+        let token = work_ledger::begin_here("store.write");
         let queued = self.affinity().and_then(|epoch| {
             let owner = self.service.clone();
             self.service.writer.queue(Box::new(move |connection| {
-                let _ = sender.send(job(&owner, epoch, connection));
+                let _running = token.running();
+                let _ = sender.send((job(&owner, epoch, connection), token));
             }))
         });
         async move {
             queued?;
-            let reply = receiver
+            let (reply, token) = receiver
                 .await
                 .map_err(|_| StoreError::Unavailable("store reply lost"))?;
             #[cfg(feature = "test-support")]
-            crate::boundary_delay::wait("store_results", "write", None).await;
+            work_ledger::marking(
+                &token,
+                crate::boundary_delay::wait("store_results", "write", None),
+            )
+            .await;
+            token.delivered();
             reply
         }
     }
@@ -1245,6 +1258,7 @@ impl Services {
     /// last commit that does not wait for the writer (see the module docs).
     /// The first read opens the reader's connection through the writer. Dropping
     /// its reply skips a still-queued read; an already-started read may finish.
+    #[cfg_attr(feature = "work-ledger", track_caller)]
     pub(crate) fn read<R, F>(
         &self,
         operation: F,
@@ -1257,6 +1271,7 @@ impl Services {
     }
 
     /// Open the reader promptly after a startup recovery attempt succeeds.
+    #[cfg_attr(feature = "work-ledger", track_caller)]
     pub(crate) fn read_at_startup<R, F>(
         &self,
         operation: F,
@@ -1268,6 +1283,7 @@ impl Services {
         self.queue_read(OpenPolicy::Retry, operation)
     }
 
+    #[cfg_attr(feature = "work-ledger", track_caller)]
     fn queue_read<R, F>(
         &self,
         policy: OpenPolicy,
@@ -1278,9 +1294,11 @@ impl Services {
         F: FnOnce(&Store) -> Result<R, StoreError> + Send + 'static,
     {
         let (sender, receiver) = oneshot::channel();
+        let token = work_ledger::begin_here("store.read");
         let queued = self.affinity().and_then(|epoch| {
             let owner = self.service.clone();
             self.service.reader.queue(Box::new(move |connection| {
+                let _running = token.running();
                 // Superseded/dropped UI reads have no durable effect. Skip them
                 // before opening SQLite or scanning data; writer jobs always run.
                 if sender.is_canceled() {
@@ -1290,7 +1308,7 @@ impl Services {
                 if matches!(policy, OpenPolicy::Retry) && owner.epochs.permits(epoch) {
                     connection.retry_open_at = None;
                 }
-                let _ = sender.send(owner.read(epoch, connection, operation));
+                let _ = sender.send((owner.read(epoch, connection, operation), token));
             }))?;
             #[cfg(feature = "test-support")]
             self.service.reads.fetch_add(1, Ordering::Relaxed);
@@ -1298,11 +1316,16 @@ impl Services {
         });
         async move {
             queued?;
-            let reply = receiver
+            let (reply, token) = receiver
                 .await
                 .map_err(|_| StoreError::Unavailable("store reply lost"))?;
             #[cfg(feature = "test-support")]
-            crate::boundary_delay::wait("store_results", "read", None).await;
+            work_ledger::marking(
+                &token,
+                crate::boundary_delay::wait("store_results", "read", None),
+            )
+            .await;
+            token.delivered();
             reply
         }
     }
@@ -1310,6 +1333,7 @@ impl Services {
     /// Bounded inspection uses its own lazy query-only lane so a scan cannot
     /// queue guide-page reads behind itself. Dropping its reply skips queued
     /// work; already-running inspections retain their own cancellation contract.
+    #[cfg_attr(feature = "work-ledger", track_caller)]
     pub(crate) fn analyze<R, F>(
         &self,
         operation: F,
@@ -1319,29 +1343,37 @@ impl Services {
         F: FnOnce(&mut Store) -> Result<R, StoreError> + Send + 'static,
     {
         let (sender, receiver) = oneshot::channel();
+        let token = work_ledger::begin_here("store.analyze");
         let queued = self.affinity().and_then(|epoch| {
             let owner = self.service.clone();
             self.service.analysis.queue(Box::new(move |connection| {
+                let _running = token.running();
                 if sender.is_canceled() {
                     owner.analysis.skipped_read();
                     return;
                 }
-                let _ = sender.send(with_epoch(
+                let reply = with_epoch(
                     &owner.epochs,
                     epoch,
                     connection,
                     || owner.open_analysis(epoch),
                     operation,
-                ));
+                );
+                let _ = sender.send((reply, token));
             }))
         });
         async move {
             queued?;
-            let reply = receiver
+            let (reply, token) = receiver
                 .await
                 .map_err(|_| StoreError::Unavailable("store reply lost"))?;
             #[cfg(feature = "test-support")]
-            crate::boundary_delay::wait("store_results", "analyze", None).await;
+            work_ledger::marking(
+                &token,
+                crate::boundary_delay::wait("store_results", "analyze", None),
+            )
+            .await;
+            token.delivered();
             reply
         }
     }
@@ -2564,5 +2596,71 @@ mod tests {
         );
         assert!(owner_a.drain_on_shutdown());
         assert!(late_owner.drain_on_shutdown());
+    }
+}
+
+/// The store's hooks into the work ledger: a request's token ends when its
+/// result is delivered to the caller, not when the store's job returns.
+///
+/// The ledger is process-wide and these tests share it, so each looks only at
+/// the tokens of the call it made itself (named by its own line).
+#[cfg(all(test, feature = "native", feature = "work-ledger"))]
+mod ledger_tests {
+    use super::{Service, Services};
+
+    /// An owner of its own in `directory`, with a key of its own.
+    fn services(directory: &std::path::Path) -> Services {
+        let service = Service::shared(crate::Ports::new(directory.to_owned(), |_| {
+            Ok(iptv_store_sqlite::DatabaseKey::from_bytes([7; 32]))
+        }));
+        service.epochs.begin();
+        service.accept()
+    }
+
+    fn held(operation: &str, line: u32) -> usize {
+        let name = format!("{operation}@crates/iptv-runtime/src/store_service/mod.rs:{line}");
+        iptv_import::work_ledger::held_names()
+            .iter()
+            .filter(|(held, _)| *held == name)
+            .map(|(_, count)| *count)
+            .sum()
+    }
+
+    #[test]
+    fn a_read_holds_its_token_until_its_result_is_delivered() {
+        let directory = tempfile::tempdir().unwrap();
+        let services = services(directory.path());
+        let line = line!() + 1;
+        let reply = services.read(|_| Ok(7_u32));
+        // A read queued behind it returns only after the first job has run
+        // and posted its result: the caller has not looked at it yet.
+        services.block_on(services.read(|_| Ok(()))).unwrap();
+        assert_eq!(held("store.read", line), 1, "the result is not delivered");
+        assert_eq!(services.block_on(reply).unwrap(), 7);
+        assert_eq!(held("store.read", line), 0, "delivered");
+    }
+
+    #[test]
+    fn a_write_holds_its_token_until_its_result_is_delivered() {
+        let directory = tempfile::tempdir().unwrap();
+        let services = services(directory.path());
+        let line = line!() + 1;
+        let reply = services.call(|_| Ok(8_u32));
+        services.block_on(services.call(|_| Ok(()))).unwrap();
+        assert_eq!(held("store.write", line), 1, "the result is not delivered");
+        assert_eq!(services.block_on(reply).unwrap(), 8);
+        assert_eq!(held("store.write", line), 0, "delivered");
+    }
+
+    #[test]
+    fn a_reply_dropped_unread_releases_its_token() {
+        let directory = tempfile::tempdir().unwrap();
+        let services = services(directory.path());
+        let line = line!() + 1;
+        let reply = services.read(|_| Ok(9_u32));
+        services.block_on(services.read(|_| Ok(()))).unwrap();
+        assert_eq!(held("store.read", line), 1);
+        drop(reply);
+        assert_eq!(held("store.read", line), 0, "dropped unread");
     }
 }

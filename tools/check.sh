@@ -36,6 +36,11 @@ fi
 python3 tools/ci/check-plan.py format
 bash tools/ci/check-line-length.sh
 bash tools/ci/lint.sh
+# No shipped build turns on the work ledger or test support. Feature
+# resolution does not depend on the host, so Linux alone runs it.
+if [ "$host" = linux ]; then
+  python3 tools/ci/shipped-features.py
+fi
 if [ "${IPTV_DENY_ADVISORIES:-true}" = false ]; then
   cargo deny --locked check bans licenses sources
 else
@@ -83,6 +88,7 @@ python3 tools/ci/test-check-plan.py
 python3 tools/ci/test-coupling-report.py
 python3 tools/ci/test-interface-catalog.py
 python3 tools/ci/test-layers.py
+python3 tools/ci/test-shipped-features.py
 python3 tools/ci/test-validation-plan.py
 python3 tools/ci/test-validation-timeline.py
 python3 tools/ci/test-fuzz-targets.py
@@ -102,6 +108,7 @@ python3 tools/ci/test-nightly-alert.py
 python3 tools/ci/test-flaky-ledger.py
 python3 tools/ci/test-stability-report.py
 python3 tools/ci/test-boundary-delay-sweep.py
+python3 tools/ci/test-flake-stress.py
 python3 tools/ci/test-settle-exit-report.py
 python3 tools/ci/test-dependency-candidate.py
 python3 tools/ci/test-candidate-handoff.py
