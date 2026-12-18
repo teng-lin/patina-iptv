@@ -30,6 +30,12 @@
 //! - 4 (a base taken before the wait): the player-open base is read after the
 //!   hub is loaded and just before the start.
 //! - the busy state is held by the fake's own release handle, not by a timer.
+//! - 9 (a recording the runner's temporary volume cannot hold): the recorder
+//!   refuses a capture whose estimate (1 MB per second of airing) exceeds the
+//!   free space under `TMPDIR`, and the shared two-games guide's live airing
+//!   has an hour left. The two scenarios that record use a live airing with
+//!   [`RECORDED_AIRING`] seconds left, and read the stored job back: it ends
+//!   with that airing and asks for no more than that.
 //!
 //! No sleeps, no clock-moving waits in loops, no retries; Back loops are
 //! bounded.
@@ -162,17 +168,29 @@ fn launched(
     connections: Option<i64>,
     archive: bool,
 ) -> (Server, Fixture) {
+    let guide = if archive {
+        iptv_app::generated_sports_guide(crate::support::now())
+    } else {
+        two_live_games(crate::support::now(), true)
+    };
+    launched_with(home, tv, connections, archive, guide)
+}
+
+/// [`launched`] with the guide chosen by the caller.
+fn launched_with(
+    home: crate::isolated::Home,
+    tv: &GeneratedTv,
+    connections: Option<i64>,
+    archive: bool,
+    guide: String,
+) -> (Server, Fixture) {
     iptv_app::install_test_cast_port(Arc::new(tv.clone()));
     let server = streams();
     let fixture = launch_prepared(
         home,
         &server,
         archive,
-        if archive {
-            iptv_app::generated_sports_guide(crate::support::now())
-        } else {
-            two_live_games(crate::support::now(), true)
-        },
+        guide,
         |path, _| {
             if let Some(connections) = connections {
                 let file = path.parent().unwrap().join("settings.json");
@@ -456,10 +474,55 @@ fn a_sports_tile_with_no_capacity_says_so() {
 const NO_CAPACITY_RECORDING: &str =
     "No provider connection available while recording; stop a recording or check Streams at once";
 
+/// How long the recorded airing still has to run, from the minute the guide
+/// was built. The recorder refuses a capture that the volume under `TMPDIR`
+/// cannot hold at its estimated rate (1 MB per second of airing), so this is
+/// what the scenario asks of the runner: 600 MB. The fixture's hour-long live
+/// airing asked for 3.6 GB, and a busy box whose `/tmp` had less free than
+/// that refused the recording (test-stability.md category 9). Ten minutes is
+/// still far longer than the scenario, so the recording is running to the end.
+const RECORDED_AIRING: i64 = 600;
+
+/// The two-games guide whose live airing on Local A (the program the guide
+/// shows first, which `record_from_the_guide` records) ends
+/// [`RECORDED_AIRING`] seconds after the minute `now` falls in, and the stop
+/// time it was given.
+fn guide_with_a_short_live_airing(now: i64) -> (String, i64) {
+    let now = now.div_euclid(60) * 60;
+    let guide = two_live_games(now, true);
+    let start = iptv_epg::format_xmltv_time(now - 1_800);
+    let long = format!(
+        "channel=\"a\" start=\"{start}\" stop=\"{}\"",
+        iptv_epg::format_xmltv_time(now + 3_600)
+    );
+    let end = now + RECORDED_AIRING;
+    let short = format!(
+        "channel=\"a\" start=\"{start}\" stop=\"{}\"",
+        iptv_epg::format_xmltv_time(end)
+    );
+    assert!(guide.contains(&long), "Local A's live airing changed");
+    (guide.replace(&long, &short), end)
+}
+
+/// [`launched`] for the scenarios that record: a short live airing, so that
+/// the recording asks the volume for [`RECORDED_AIRING`] seconds, not an hour.
+/// Returns the airing's end, which the stored job must carry.
+fn launched_recording(
+    home: crate::isolated::Home,
+    tv: &GeneratedTv,
+    connections: i64,
+) -> (Server, Fixture, i64) {
+    let (guide, end) = guide_with_a_short_live_airing(crate::support::now());
+    let (server, fixture) = launched_with(home, tv, Some(connections), false, guide);
+    (server, fixture, end)
+}
+
 /// Records the guide's current program from its menu, with nothing playing,
 /// and waits until the store holds a running job: the recording then holds a
-/// provider connection of its own.
-fn record_from_the_guide(fixture: &mut Fixture) {
+/// provider connection of its own. The job ends with the airing: `end` is the
+/// stop [`launched_recording`] gave it, so the space check ran on the short
+/// airing and not on an hour.
+fn record_from_the_guide(fixture: &mut Fixture, end: i64) {
     let app = &mut fixture.app;
     step(app.wait_for("id:guide-header-program"));
     crate::personalization::open_program_menu(app);
@@ -478,6 +541,24 @@ fn record_from_the_guide(fixture: &mut Fixture) {
             })
         },
     ));
+    let jobs = crate::isolated::open_database(&fixture.path)
+        .unwrap()
+        .recording_jobs()
+        .unwrap();
+    let running: Vec<_> = jobs
+        .iter()
+        .filter(|job| job.status == iptv_core::recording::Status::Recording)
+        .collect();
+    assert_eq!(running.len(), 1, "one running recording: {jobs:?}");
+    let request = &running[0].request;
+    assert_eq!(request.end, end, "the job ends with the short airing");
+    // What the recorder's space check was asked for: at most the short airing.
+    assert!(
+        request.end - request.start <= RECORDED_AIRING,
+        "the recording asks the volume for {} s of capture, not at most {RECORDED_AIRING} s \
+         (test-stability.md category 9)",
+        request.end - request.start
+    );
 }
 
 /// A recording holds the account's one connection while nothing plays, so a
@@ -487,8 +568,8 @@ fn record_from_the_guide(fixture: &mut Fixture) {
 fn a_sports_main_start_while_a_recording_holds_the_account_says_so() {
     let Some(home) = sports_home!() else { return };
     let tv = GeneratedTv::default();
-    let (_server, mut fixture) = launched(home, &tv, Some(1), false);
-    record_from_the_guide(&mut fixture);
+    let (_server, mut fixture, end) = launched_recording(home, &tv, 1);
+    record_from_the_guide(&mut fixture, end);
     let app = &mut fixture.app;
 
     open_loaded_hub(app);
@@ -510,8 +591,8 @@ fn a_sports_main_start_while_a_recording_holds_the_account_says_so() {
 fn a_sports_main_start_with_a_recording_and_a_connection_to_spare_opens_the_player() {
     let Some(home) = sports_home!() else { return };
     let tv = GeneratedTv::default();
-    let (_server, mut fixture) = launched(home, &tv, Some(2), false);
-    record_from_the_guide(&mut fixture);
+    let (_server, mut fixture, end) = launched_recording(home, &tv, 2);
+    record_from_the_guide(&mut fixture, end);
     let app = &mut fixture.app;
 
     open_loaded_hub(app);

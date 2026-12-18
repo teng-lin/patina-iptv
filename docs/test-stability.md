@@ -285,6 +285,7 @@ in the [audit evidence](test-stability-audit.md#follow-up-evidence).
 - **Symptom:** A record-now test times out waiting for a durable job because an hour-long fixture exceeds the free space estimated for the capture on the runner's temporary volume.
 - **Preferred:** Give the synthetic airing a short remaining duration that stays clear of the recorder's one-hour fallback. Keep the real space check and verify the stored job uses the airing's end.
 - **Reproduction:** Run the Sports recording scenario with its `TMPDIR` on a private temporary volume that fits the short airing and cannot fit an hour at the recorder's estimated rate.
+- **Historical examples:** `sports_playback.rs` (`record_verified_game`), `sports_cast_pins.rs` (`launched_recording`: the recording's stored window is asserted to be the short airing, so a fixture that asks for an hour fails on any volume). Free space needed is 1 MB per second of airing: `TMPDIR` on a 500 MB volume refuses a 600 s airing, 700 MB admits it (`unshare -Urm` + `mount -t tmpfs -o size=…` makes such a volume without root).
 
 ### 10. OS resource teardown races in packaging
 
