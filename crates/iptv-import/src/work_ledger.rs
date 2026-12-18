@@ -352,6 +352,7 @@ pub fn server_target(url: &str) -> Option<String> {
 
 /// Whether the server hold `held` covers a request for `target`: the same
 /// server, and the held path or below it.
+#[cfg(feature = "work-ledger")]
 fn covers(held: &str, target: &str) -> bool {
     target.strip_prefix(held).is_some_and(|rest| {
         held.ends_with('/') || rest.is_empty() || rest.starts_with(['/', '?', '#'])
