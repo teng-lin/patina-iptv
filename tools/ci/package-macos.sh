@@ -33,9 +33,9 @@ ln -s /Applications target/dmg/Applications
 dmg="${IPTV_DMG_PATH:-$PWD/dist/Patina-$VERSION-macos-arm64.dmg}"
 mkdir -p "$(dirname "$dmg")"
 status=0
-hdiutil create -volname Patina -srcfolder target/dmg -ov -format UDZO "$dmg" || status=$?
+bash tools/ci/create-macos-dmg.sh target/dmg "$dmg" Patina || status=$?
 if [ "$status" -ne 0 ]; then
-  echo "hdiutil create failed for $dmg (exit $status); inspecting attached images and open handles" >&2
+  echo "creating $dmg failed (exit $status); inspecting attached images and open handles" >&2
   hdiutil info >&2 || true
   if [ -e "$dmg" ]; then
     lsof -nP -- "$dmg" >&2 || true
