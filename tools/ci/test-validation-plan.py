@@ -1891,14 +1891,32 @@ class VersionBump(unittest.TestCase):
         self.assertIn("::warning::Not treating this pull request as a version bump", stderr.getvalue())
 
     def test_the_real_bump_tool_output_is_version_only(self):
-        # The last release commit (#550) in this repository's history, when available.
-        try:
-            commit = subprocess.check_output(["git", "rev-parse", "--verify", "-q", "ce790fcc^{commit}"],
-                                             cwd=v.ROOT, text=True).strip()
-        except subprocess.CalledProcessError:
-            self.skipTest("shallow checkout without the 0.1.15 release commit")
-        self.assertTrue(v.version_bump_only(f"{commit}^1", commit))
-        self.assertFalse(v.version_bump_only(f"{commit}^1^1", commit))
+        # tools/bump-version.py itself, run on a synthetic repository with every file it rewrites, as
+        # a release commit (#550) does. A fixture, not that commit: reading history blobs from a
+        # blobless checkout fetches them over the network (docs/test-stability.md).
+        spec = importlib.util.spec_from_file_location("bump_version", v.ROOT / "tools/bump-version.py")
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        lock = VERSION_REPOSITORY["experiments/meow-rs/Cargo.lock"]
+        base = self.repo.commit({
+            "crates/a/Cargo.toml": '[package]\nname = "a"\nversion.workspace = true\n',
+            "tools/ci/package.Cargo.lock": lock,
+            "fuzz/Cargo.lock": lock + '\n[[package]]\nname = "fuzz"\nversion = "0.0.0"\n',
+            "hosts/tizen-nsh/Cargo.lock": 'version = 4\n\n[[package]]\nname = "patina-tizen"\nversion = "0.1.4"\n',
+        }, "every version file")
+        self.assertEqual(tool.bump(self.repo.root, "patch"), ("0.1.4", "0.1.5"))
+        changelog = (self.repo.root / "CHANGELOG.md").read_text() + "\n## [0.1.5] - 2026-12-01\n"
+        release = self.repo.commit({"CHANGELOG.md": changelog}, "release 0.1.5")
+        changed = self.repo.git("diff", "--name-only", base, release).split()
+        self.assertEqual(set(changed) - {"CHANGELOG.md"}, set(v.VERSION_FILES),
+                         "the fixture covers every file a bump rewrites")
+        self.assertTrue(v.version_bump_only(base, release, self.repo.root))
+        # The same bump with a code change before it (the release commit's grandparent) is not.
+        self.repo.git("reset", "-q", "--hard", base)
+        self.repo.commit({"crates/a/src/lib.rs": "pub fn a() { /* changed */ }\n"}, "code")
+        tool.bump(self.repo.root, "patch")
+        self.assertFalse(v.version_bump_only(base, self.repo.commit({"CHANGELOG.md": changelog}, "release"),
+                                             self.repo.root))
 
 
 def master_run(identifier, head_sha, **changes):
