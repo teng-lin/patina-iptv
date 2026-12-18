@@ -94,21 +94,21 @@ enum Predicate {
 }
 
 /// A test source, tokenized, with its `fn` items.
-struct Scanned<'a> {
-    name: String,
-    tokens: Vec<&'a str>,
-    fns: Vec<FnItem<'a>>,
+pub(super) struct Scanned<'a> {
+    pub(super) name: String,
+    pub(super) tokens: Vec<&'a str>,
+    pub(super) fns: Vec<FnItem<'a>>,
 }
 
 impl<'a> Scanned<'a> {
-    fn new(name: String, source: &'a str) -> Self {
+    pub(super) fn new(name: String, source: &'a str) -> Self {
         let tokens = rust_tokens(source);
         let fns = fn_items(&tokens);
         Self { name, tokens, fns }
     }
 
     /// The innermost `fn` whose body holds token `at`.
-    fn enclosing(&self, at: usize) -> Option<&FnItem<'a>> {
+    pub(super) fn enclosing(&self, at: usize) -> Option<&FnItem<'a>> {
         self.fns
             .iter()
             .filter(|item| item.body.0 <= at && at < item.body.1)
@@ -117,7 +117,7 @@ impl<'a> Scanned<'a> {
 
     /// The initializer span of the last `let <name> = …;` before `at` in
     /// the function that holds `at`.
-    fn binding(&self, name: &str, at: usize) -> Option<(usize, usize)> {
+    pub(super) fn binding(&self, name: &str, at: usize) -> Option<(usize, usize)> {
         let from = self.enclosing(at).map_or(0, |item| item.body.0);
         let tokens = &self.tokens;
         (from..at).rev().find_map(|i| {

@@ -52,6 +52,8 @@ pub mod recording_file;
 mod redirect;
 #[cfg(test)]
 mod test_log;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 #[cfg(test)]
 mod test_transport;
 mod tls;
