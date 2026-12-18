@@ -16,6 +16,12 @@ test).
 `--wrapper` replaces a leading `cargo` (so `cargo-slot` can be used locally).
 The script never sets IPTV_TEST_WAIT_SCALE: it records whether the environment
 had it, because that crutch hides the flakes this measures.
+
+A job that is cut off (a CI `timeout-minutes`, Ctrl-C) still leaves its data:
+results.jsonl grows one finished run at a time, meta.json and summary.md are
+rewritten after every run, and SIGINT/SIGTERM write them a last time, marked
+partial, after the running suite's whole tree is killed. `--budget` keeps two
+hanging suites from using up the job before any summary exists.
 """
 import argparse
 import atexit
@@ -231,11 +237,19 @@ def parse_log(text):
 def summarize(rows, runs_per_suite, meta):
     """The text of summary.md. `rows` are results.jsonl rows; `runs_per_suite` maps suite -> N."""
     out = ["# Flake stress", ""]
+    if meta.get("partial"):
+        out += [f"**PARTIAL: {meta['partial']}.** Only the runs below finished; "
+                "every count is k of the runs that finished, not of the N asked for.", ""]
     out.append(f"- commit: `{meta.get('commit', 'unknown')}`{' (dirty tree)' if meta.get('dirty') else ''}")
     out.append(f"- runs: {', '.join(f'{suite} x{n}' for suite, n in sorted(runs_per_suite.items())) or 'none'}")
     out.append(f"- load: {meta.get('load', 0)} busy loop(s) per core ({meta.get('load_processes', 0)} processes)")
     out.append(f"- IPTV_TEST_WAIT_SCALE in the environment: `{meta.get('env_wait_scale')}` (the script never sets it)")
     out.append(f"- IPTV_TEST_QUERY_DEADLINE in the environment: `{meta.get('env_query_deadline')}`")
+    if meta.get("interrupted_run"):
+        out.append(f"- cut off while running: {meta['interrupted_run']} (its log is kept; the run is not counted)")
+    if meta.get("not_started"):
+        out.append(f"- not started, the time budget ({meta.get('budget')} s) was below the suite timeout "
+                   f"({meta.get('timeout')} s): {', '.join(meta['not_started'])}")
     if meta.get("errors"):
         out.append(f"- harness errors: {len(meta['errors'])}")
         out.extend(f"  - {error}" for error in meta["errors"])
@@ -456,7 +470,7 @@ def run_command(argv, log_path, timeout):
         except subprocess.TimeoutExpired:
             kill_group(process.pid)
             process.wait()
-            return None, f"no result within the {timeout} s timeout", True
+            return None, f"no result within the {timeout:.1f} s timeout", True
         except BaseException:
             kill_group(process.pid)
             process.wait()
@@ -485,7 +499,13 @@ def main(argv=None):
                         help="build step run once before the runs (e.g. `cargo test ... --no-run`)")
     parser.add_argument("--suite", action="append", default=[], metavar="NAME=COMMAND",
                         help="a suite: a cargo test command or a test binary; repeatable")
-    parser.add_argument("--timeout", type=float, default=None, help="seconds per run of a suite")
+    parser.add_argument("--timeout", type=float, default=None,
+                        help="seconds per run of a suite, from the moment its command starts: with --wrapper cargo-slot "
+                             "that includes the wait for a build slot (the script cannot see when the test binary starts)")
+    parser.add_argument("--budget", type=float, default=None,
+                        help="seconds the whole script may take, from its start (needs --timeout). A run is not started when "
+                             "less than --timeout is left, and the prepare steps get what is left as their timeout, so "
+                             "hanging suites cannot use up the job before summary.md exists. Set it below the job's limit")
     parser.add_argument("--fail-on-failure", action="store_true", help="exit 1 when any test failed (off: failures are data)")
     args = parser.parse_args(argv)
     suites = []
@@ -496,6 +516,8 @@ def main(argv=None):
         suites.append((name, command))
     if not suites or args.runs < 1:
         parser.error("give at least one --suite and --runs >= 1")
+    if args.budget is not None and (args.timeout is None or args.budget <= 0):
+        parser.error("--budget needs a positive number and --timeout")
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "logs").mkdir(exist_ok=True)
     meta = {"commit": git("rev-parse", "HEAD") or "unknown", "dirty": bool(git("status", "--porcelain")),
@@ -505,11 +527,43 @@ def main(argv=None):
             "env_query_deadline": os.environ.get("IPTV_TEST_QUERY_DEADLINE"),
             "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "errors": []}
     rows, runs_per_suite, binary_runs = [], {}, {}
+    meta.update({"timeout": args.timeout, "budget": args.budget, "not_started": [], "partial": None})
+    began = time.monotonic()
+    deadline = began + args.budget if args.budget else None
     load = Load(args.load) if args.load > 0 else None
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    current = None  # (suite, run) while a suite is running
+    results = open(args.out / "results.jsonl", "w", encoding="utf-8")
+
+    def write(path, text):
+        """Replace `path` whole: a reader (or a kill) never sees half a file."""
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(text, encoding="utf-8")
+        os.replace(temporary, path)
+
+    def checkpoint(partial=None):
+        """meta.json and summary.md as they stand. Called after every run, so even SIGKILL leaves a recent one."""
+        meta["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        meta["runs_per_suite"] = dict(runs_per_suite)
+        meta["runs_per_binary"] = dict(binary_runs)
+        meta["partial"] = partial
+        meta["interrupted_run"] = f"{current[0]} run {current[1]}" if partial and current else None
+        write(args.out / "meta.json", json.dumps(meta, indent=2) + "\n")
+        text = summarize(rows, runs_per_suite, meta)
+        write(args.out / "summary.md", text + "\n")
+        return text
+
+    def stopped(signum, _frame):
+        # The runner sends SIGINT, then SIGTERM seconds later: the first one is enough.
+        for other in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(other, signal.SIG_IGN)
+        raise Stopped(signum)
+
+    previous_handlers = {number: signal.signal(number, stopped) for number in (signal.SIGINT, signal.SIGTERM)}
+    interrupted = None
     try:
         for index, command in enumerate(args.prepare, 1):
-            code, note, _ = run_command(command_argv(command, args.wrapper), args.out / "logs" / f"prepare{index}.log", None)
+            left = None if deadline is None else max(deadline - time.monotonic(), 1.0)
+            code, note, _ = run_command(command_argv(command, args.wrapper), args.out / "logs" / f"prepare{index}.log", left)
             if code != 0:
                 meta["errors"].append(f"prepare step {index} failed ({note or f'exit {code}'}): {command}")
         if not meta["errors"]:
@@ -517,16 +571,21 @@ def main(argv=None):
                 meta["load_processes"] = load.start()
             for run in range(1, args.runs + 1):
                 for name, command in suites:
+                    if deadline is not None and deadline - time.monotonic() < args.timeout:
+                        meta["not_started"].append(f"{name} run {run}")
+                        continue
                     log = args.out / "logs" / f"{name}-run{run}.log"
                     started = time.monotonic()
+                    current = (name, run)
                     code, note, hung = run_command(command_argv(command, args.wrapper), log, args.timeout)
+                    current = None
                     text = log.read_text(encoding="utf-8", errors="replace")
-                    failures, results = parse_log(text)
+                    failures, results_of_run = parse_log(text)
                     runs_per_suite[name] = runs_per_suite.get(name, 0) + 1
                     for identity in binaries_run(text):
                         key = f"{name}|{identity}"
                         binary_runs[key] = binary_runs.get(key, 0) + 1
-                    ran = sum(result["passed"] + result["failed"] for result in results)
+                    ran = sum(result["passed"] + result["failed"] for result in results_of_run)
                     if hung:
                         # A hang is a flake: data, with the tests that were running named.
                         stuck = unfinished_tests(text) or [("unknown", f"{name} (no test started)", f"({name} suite)")]
@@ -536,32 +595,54 @@ def main(argv=None):
                                              "cause": "hang", **parse_suffix("")})
                     elif code is None:
                         meta["errors"].append(f"{name} run {run}: {note}")
-                    elif not results:
+                    elif not results_of_run:
                         meta["errors"].append(f"{name} run {run}: no `test result:` line (exit {code}); the build or the command broke")
                     elif ran == 0:
                         meta["errors"].append(f"{name} run {run}: no test ran")
                     elif code != 0 and not failures:
                         meta["errors"].append(f"{name} run {run}: exit {code} but no failing test found in the log")
                     for failure in failures:
-                        rows.append({"run": run, "suite": name, **failure, "log": str(log.relative_to(args.out)),
-                                     "wait_scale_in_env": meta["env_wait_scale"]})
+                        row = {"run": run, "suite": name, **failure, "log": str(log.relative_to(args.out)),
+                               "wait_scale_in_env": meta["env_wait_scale"]}
+                        rows.append(row)
+                        results.write(json.dumps(row) + "\n")
+                    results.flush()
+                    checkpoint(partial="the script has not finished (a job that was cut off leaves this file)")
                     print(f"{name} run {run}/{args.runs}: exit {code}, {ran} tests, {len(failures)} failed, "
                           f"{time.monotonic() - started:.0f} s", flush=True)
+    except Stopped as stop:
+        interrupted = stop.signum
     finally:
+        # run_command killed the running suite's tree on the way here. Write the
+        # summary before anything slow, a second signal can follow the first.
+        for number in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(number, signal.SIG_IGN)
+        reason = None
+        if interrupted:
+            reason = f"stopped by {signal.Signals(interrupted).name} before every run finished"
+        elif sys.exc_info()[0] is not None:
+            reason = f"the script failed with {sys.exc_info()[0].__name__} before every run finished"
+        summary = checkpoint(partial=reason)
+        results.close()
         if load:
             load.stop()
-    meta["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    meta["runs_per_suite"] = runs_per_suite
-    meta["runs_per_binary"] = binary_runs
-    (args.out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    (args.out / "results.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-    summary = summarize(rows, runs_per_suite, meta)
-    (args.out / "summary.md").write_text(summary + "\n", encoding="utf-8")
+        for number, handler in previous_handlers.items():
+            signal.signal(number, handler)
     print(summary)
+    if interrupted:
+        return 128 + interrupted
     if meta["errors"]:
         print("flake-stress: the harness itself broke (see summary)", file=sys.stderr)
         return 2
     return 1 if rows and args.fail_on_failure else 0
+
+
+class Stopped(BaseException):
+    """SIGINT or SIGTERM arrived: stop the suite, write the partial summary, exit 128 + signal."""
+
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
 
 
 if __name__ == "__main__":

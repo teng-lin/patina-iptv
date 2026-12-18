@@ -416,7 +416,20 @@ python3 tools/ci/flake-stress.py --runs 3 --load 1 --out flake-out \
   that did not run as passed.
 - A suite that runs past `--timeout` seconds is killed with its
   whole process tree and reported as data: one row per test that had started
-  and not finished, with cause `hang`.
+  and not finished, with cause `hang`. The timeout counts from the start of
+  the command, so with `--wrapper cargo-slot` it includes the wait for a build
+  slot (CI has no wrapper).
+- `--budget SECONDS` (needs `--timeout`) bounds the whole script: a run is not
+  started when less than one `--timeout` is left, and the prepare steps get what
+  is left as their timeout. Set it below the job's `timeout-minutes` (minus the
+  setup and the upload), so two hanging suites cannot use up the job before a
+  summary exists. The runs not started are listed in `summary.md`.
+- A job that is cut off still leaves its data. `results.jsonl` gets each
+  finished run's rows at once; `meta.json` and `summary.md` are rewritten after
+  every run, marked `PARTIAL` until the script ends; SIGINT and SIGTERM (what
+  the runner sends at `timeout-minutes`) kill the running suite's tree, write
+  them a last time with the run that was cut off named (its log is kept, the
+  run is not counted), and exit 128 + the signal.
 - `--load K` starts K busy processes per core. The script always kills them,
   also on Ctrl-C and on error. `--wrapper` replaces a leading `cargo`.
 - It writes every run's full log under `flake-out/logs/`, `results.jsonl` (one
