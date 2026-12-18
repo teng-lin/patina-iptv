@@ -897,8 +897,6 @@ mod imp {
         None
     }
 
-    pub(super) fn released() {}
-
     pub(super) fn releases() -> usize {
         0
     }
