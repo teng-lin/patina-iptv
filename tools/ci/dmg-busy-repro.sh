@@ -18,7 +18,7 @@ fail=0
 # The device entries an attached image owns (backing disk, partitions, synthesized APFS disk).
 image_devices() { hdiutil info -plist | python3 -c 'import plistlib,sys,os
 p=os.path.realpath(sys.argv[1])
-for i in plistlib.load(sys.stdin.buffer)["images"]:
+for i in plistlib.loads(sys.stdin.buffer.read())["images"]:
     if os.path.realpath(i.get("image-path",""))==p:
         print(" ".join(e["dev-entry"] for e in i["system-entities"] if "dev-entry" in e))' "$1"; }
 present() { for d in $1; do [ -e "$d" ] && printf '%s ' "$d"; done; }
