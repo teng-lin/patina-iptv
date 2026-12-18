@@ -32,7 +32,7 @@ pub(crate) fn tracked_task(token: Token, task: crate::execution::Task) -> crate:
 #[cfg(all(test, feature = "work-ledger", feature = "native"))]
 mod tests {
     use std::sync::mpsc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use crate::execution::{Execution, Lane, Tasks};
     use crate::native::execution::NativeExecution;
@@ -51,11 +51,10 @@ mod tests {
     /// Waits for `condition`, which becomes true once a worker has finished
     /// what it was doing. Time only bounds a failed test.
     fn wait_until(what: &str, condition: impl Fn() -> bool) {
-        let limit = Instant::now() + Duration::from_secs(20);
-        while !condition() {
-            assert!(Instant::now() < limit, "{what} never happened");
-            std::thread::yield_now();
-        }
+        // A real-time wait on worker threads: the budget is scaled
+        // (docs/test-stability.md, "Non-app tests"), and it only bounds a
+        // failed test.
+        iptv_net::testing::eventually(what, std::time::Duration::from_secs(20), condition);
     }
 
     #[test]

@@ -218,7 +218,6 @@ iptv-runtime/src/favorites.rs::run sleep	1
 iptv-runtime/src/favorites.rs::run unscaled-deadline	1
 iptv-runtime/src/guide_repair/tests.rs::an_inflight_deadline_reports_uncertainty_and_the_journal_reconciles_actual_commit unscaled-deadline	2
 iptv-runtime/src/guide_repair/tests.rs::apply_and_undo_recheck_stale_grant_after_acquiring_sqlite_immediate_lock unscaled-deadline	4
-iptv-runtime/src/guide_repair/tests.rs::drive unscaled-deadline	1
 iptv-runtime/src/guide_repair/tests.rs::durable_inverse_receipt_reconciles_a_stale_original_operation_cache unscaled-deadline	2
 iptv-runtime/src/guide_repair/tests.rs::one_stage_repairs_500_channels_with_one_bounded_evidence_batch elapsed-bound	1
 iptv-runtime/src/guide_repair/tests.rs::queued_apply_and_undo_reject_after_mid_flight_parental_lock unscaled-deadline	4

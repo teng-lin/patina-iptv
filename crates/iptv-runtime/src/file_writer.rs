@@ -547,11 +547,10 @@ mod tests {
     /// what it was doing. Time only bounds a failed test.
     #[cfg(feature = "work-ledger")]
     fn wait_until(what: &str, condition: impl Fn() -> bool) {
-        let limit = std::time::Instant::now() + Duration::from_secs(20);
-        while !condition() {
-            assert!(std::time::Instant::now() < limit, "{what} never happened");
-            std::thread::yield_now();
-        }
+        // A real-time wait on worker threads: the budget is scaled
+        // (docs/test-stability.md, "Non-app tests"), and it only bounds a
+        // failed test.
+        iptv_net::testing::eventually(what, std::time::Duration::from_secs(20), condition);
     }
 
     #[cfg(feature = "work-ledger")]
