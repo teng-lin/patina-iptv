@@ -9,15 +9,23 @@
 //! - `NetClient::fetch` and `fetch_stream` stay `async fn` without the
 //!   feature; their `fn -> impl Future` form, which `#[track_caller]` needs
 //!   to name the calling line, exists only under `cfg(feature)`.
-//! - `#[track_caller]` on a hooked function is
+//! - Every `#[track_caller]` in the shipped code of iptv-import (the ledger
+//!   itself), iptv-app, iptv-runtime and iptv-net is
 //!   `#[cfg_attr(feature = "work-ledger", track_caller)]`, or bare only on
 //!   an item that is itself gated on the feature.
 //! - iptv-runtime's `ledger::tracked_*` helpers hand back their input
 //!   unchanged without the feature.
 //!
-//! The other two guards: a `const` assertion in `work_ledger.rs` keeps a
-//! token zero-sized without the feature, and `tools/ci/shipped-features.py`
-//! fails if a shipped build's feature graph turns the ledger on.
+//! What this scan does not read is bounded by the zero-size guard: a hook
+//! that calls the ledger directly, such as `work_ledger::track_job` in
+//! `host::background`, wraps its work in a closure that holds a token and a
+//! `running()` guard, both zero-sized without the feature, so that wrapper
+//! adds no data and its calls are empty.
+//!
+//! The other two guards: a `const` assertion in `work_ledger.rs` keeps every
+//! ledger handle zero-sized without the feature, and
+//! `tools/ci/shipped-features.py` fails if the release recipe or a shipped
+//! build's feature graph turns the ledger on.
 
 use super::*;
 
@@ -273,7 +281,7 @@ fn tracked_helper_problems(source: &str) -> (usize, Vec<String>) {
 fn hooked_crate_sources() -> Vec<(String, String)> {
     let workspace = workspace();
     let mut found = Vec::new();
-    for krate in ["iptv-app", "iptv-runtime", "iptv-net"] {
+    for krate in ["iptv-import", "iptv-app", "iptv-runtime", "iptv-net"] {
         let mut files = Vec::new();
         sources(
             &workspace.join("crates").join(krate).join("src"),

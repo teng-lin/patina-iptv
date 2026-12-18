@@ -109,8 +109,9 @@ pub fn begin(name: Name) -> Token {
     }
 }
 
-/// [`begin`] for the operation `op`, at the caller's site.
-#[track_caller]
+/// [`begin`] for the operation `op`, at the caller's site. Without the
+/// feature the name is not kept, so the caller's site is not tracked either.
+#[cfg_attr(feature = "work-ledger", track_caller)]
 pub fn begin_here(op: &'static str) -> Token {
     begin(Name::Site(op, Location::caller()))
 }
