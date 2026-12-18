@@ -396,8 +396,7 @@ fn relaunch_with_watched_channels_then_show_scores(
     step(app.wait_for("role:button[Show scores]"));
     step(app.press("role:button[Show scores]"));
     step(app.wait_for("role:button[Hide scores]"));
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(&mut app);
     step(app.wait_for("id:guide-ui"));
 
     // Guide Recently watched shows both the scored channel name and scored programme title.
@@ -703,8 +702,7 @@ fn check_replay_window(home: crate::isolated::Home, shown: bool) {
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.press("role:button[Show scores]"));
     step(app.wait_for("role:button[Hide scores]"));
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     open_scored_window(app, &titles);
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
@@ -1467,8 +1465,7 @@ fn reauthorize_during_switch(home: crate::isolated::Home, cancel: bool) {
         json!({"token": preview, "allowed": true}),
     );
     if cancel {
-        step(app.back());
-        step(app.wait_for_gone("id:sports-screen", WAIT));
+        crate::sports_ui::leave_the_hub(app);
     }
     step(app.run_for(DELAY));
 
@@ -1653,8 +1650,7 @@ fn verified_channels_offer_no_answer_to_forget_and_keep_playing() {
     let app: &mut Headless = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     let opens = iptv_app::player_opens(0);
     step(app.press("id:guide-ui >> label:/Local A/"));
     step(app.run_for(DELAY));
@@ -1746,8 +1742,7 @@ fn right_after_disabling_sports_shows_the_ordinary_channel_banner() {
     step(app.back());
     step(app.back());
     step(app.wait_for("id:sports-screen"));
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     open_rail_item(app, "Settings");
     step(app.press("id:settings-content >> role:tab[Sports]"));
     let switch = "id:settings-content >> role:switch[/^Sports Hub/]";
@@ -1841,7 +1836,7 @@ fn switching_playlists_does_not_reuse_a_game_on_a_matching_local_key() {
     step(app.back());
     step(app.back());
     step(app.wait_for("id:sports-screen"));
-    step(app.back());
+    crate::sports_ui::leave_the_hub(app);
     step(app.wait_for("id:guide-ui"));
     step(app.open_playlist_actions("Other generated playlist"));
     step(app.press("id:playlist-actions-list >> text:Show this playlist"));
@@ -1928,8 +1923,7 @@ fn the_strip_shows_the_count_when_the_live_game_has_no_channel() {
     let app: &mut Headless = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     step(app.wait_for("id:sports-screen >> text:Northport – Lake City"));
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     open_strip_on_local_a(app);
     wait_text(
         app,
@@ -1992,8 +1986,7 @@ fn the_strip_fetches_live_fixtures_after_visiting_another_league() {
     open_rail_item(app, "Sports hub");
     step(app.press("id:sports-groups >> role:tab[NFL]"));
     wait_text(app, "sports-focused-event", "Ridgefield – High Plains");
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
 
     // Enable fresh fixture data after leaving the hub, so the NBA game
     // cannot already be cached when the strip chooses its request scope.
@@ -2028,8 +2021,7 @@ fn rejected_same_channel_game_leaves_the_original_game_on_screen() {
     step(app.back());
     step(app.back());
     step(app.wait_for("id:sports-screen"));
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
 
     // A guide update replaces the current listing on the same channel. The
     // existing playback still carries the original game's association.
@@ -2067,8 +2059,7 @@ fn rejected_same_channel_game_leaves_the_original_game_on_screen() {
     step(app.wait_for("id:menu-panel >> text:This airing changed or is unavailable"));
     step(app.back());
     step(app.wait_for_gone("id:menu-title", WAIT));
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     step(app.press("id:guide-preview"));
     step(app.press_key("i"));
     step(app.wait_for("id:player-card >> text:Northport – Lake City"));

@@ -126,8 +126,7 @@ fn lifecycle(home: crate::isolated::Home, stale_after_back: bool) {
     // 5. Back abandons Red Valley – Summit. Its stage is released and the
     // parked Local A returns. Stale preparations then return without
     // publishing or restoring Local A a second time.
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     if stale_after_back {
         drop(first.take());
         step(

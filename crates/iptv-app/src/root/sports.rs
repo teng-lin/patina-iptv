@@ -88,6 +88,16 @@ pub(crate) fn fixture_explore_offered(ui: Owner) -> bool {
         && crate::wiring::runtime_owner::runtime().sports_fixture_provider_supported()
 }
 
+/// The hub's left panel has the focus, where Back is the guide rail's: it
+/// leaves the app (the hub's own Back, once, from its content, comes here).
+pub(crate) fn in_panel(ui: Owner) -> bool {
+    store(ui).is_some_and(|store| {
+        store.is_open()
+            && !store.exploring()
+            && matches!(store.pane(), crate::stores::sports::Pane::Rail(_))
+    })
+}
+
 pub(crate) fn exploring(ui: Owner) -> bool {
     store(ui).is_some_and(SportsStore::exploring)
 }
@@ -630,6 +640,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             crate::root::shared::library_catalog_shown_untracked(ui)
         }),
         rail_items: Rc::new(move || crate::guide::lists::rail(ui)),
+        video_is_the_hubs: Rc::new(move || {
+            untracked(|| crate::root::sports_watch::hub_owns_video(ui))
+        }),
         open_destination: Rc::new(move |item| {
             if item == iptv_presentation::browse::RailItem::Settings && exploring(ui) {
                 crate::root::settings_screen::open_sports(ui);
@@ -642,9 +655,6 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             } else {
                 crate::guide::lists::open(ui, item);
             }
-        }),
-        return_rail: Rc::new(move || {
-            crate::guide::lists::open_rail(ui, Some(iptv_presentation::browse::RailItem::Sports));
         }),
         open_guide: Rc::new(move |event| {
             surfaces.close(&Surface::Search);

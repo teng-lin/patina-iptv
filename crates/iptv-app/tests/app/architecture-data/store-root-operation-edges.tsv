@@ -1480,6 +1480,7 @@ shell/back.rs	root::rate_match::back_from_prompt
 shell/back.rs	root::recordings::open
 shell/back.rs	root::search::apply
 shell/back.rs	root::settings_screen::back
+shell/back.rs	root::sports::in_panel
 shell/back.rs	root::sports::restore_preview
 shell/back.rs	root::sports::store
 shell/back.rs	root::sports::watch_notice_allowed

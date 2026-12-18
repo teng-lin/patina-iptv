@@ -36,6 +36,11 @@ fn unlocked_c(home: crate::isolated::Home) -> (Server, Fixture) {
 /// Presses the rail's Sports hub, going Back while the rail is covered (the
 /// guide folds it away behind the timeline while a channel previews).
 fn open_hub(app: &mut Headless) {
+    // A game started from the hub leaves the hub open under it: Back stops
+    // there (#1231).
+    if app.screen().matches("id:sports-screen").unwrap() {
+        return;
+    }
     let item = "id:navigation-rail >> label:Sports hub";
     if app.press_now(item).is_err() {
         step(app.back());
@@ -70,8 +75,7 @@ fn open_loaded_hub(app: &mut Headless) {
 }
 
 fn close_hub(app: &mut Headless) {
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
 }
 
 /// Red Valley – Summit is only on the protected Local C. Its menu checks the
@@ -131,8 +135,7 @@ fn a_sports_start_on_a_tile_locks_a_protected_channel_again() {
             iptv_app::player_has_source(1)
         }),
     );
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
 
     // A Sports tile applies "an unblocked channel played" like a Live TV tile
     // and the main surface (owner decision 20, 3a).

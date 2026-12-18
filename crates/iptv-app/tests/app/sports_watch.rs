@@ -241,12 +241,18 @@ fn back_in_the_sports_hub_leaves_only_where_go_back_has_nothing_to_do() {
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     step(app.wait_for("id:sports-screen"));
-    // The hub takes Back itself, then the guide under it does.
+    // The hub takes Back itself, to its left panel, its page staying; from
+    // the panel Back is the guide rail's: the platform leaves.
     assert!(crate::back_prediction::back_or_prove_it_leaves(
         app,
         "the Sports hub"
     ));
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    assert!(app.screen().matches("id:sports-screen").unwrap());
+    assert!(!crate::back_prediction::back_or_prove_it_leaves(
+        app,
+        "the Sports hub's panel"
+    ));
+    assert!(app.screen().matches("id:sports-screen").unwrap());
 }
 
 #[test]

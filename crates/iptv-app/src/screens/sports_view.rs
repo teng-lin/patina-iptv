@@ -806,7 +806,9 @@ fn fixture_consent(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, 
                     touch,
                     || tr("Cancel").to_owned(),
                     move || at == 0,
-                    move || store.back(),
+                    move || {
+                        store.back();
+                    },
                 ))
                 .child(control(
                     size,

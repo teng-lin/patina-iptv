@@ -26,6 +26,20 @@ pub(super) fn wait_text(app: &mut Headless, id: &str, value: &str) {
     }));
 }
 
+/// Leaves the hub the way the viewer does (#1231): choosing Live TV in the
+/// hub's left panel closes it. Back reaches the panel when a game's panel or
+/// the preview has the focus first.
+pub(crate) fn leave_the_hub(app: &mut Headless) {
+    let live_tv = "id:sports-navigation-rail >> role:tab[Live TV]";
+    for _ in 0..3 {
+        if app.press_now(live_tv).is_ok() {
+            break;
+        }
+        step(app.back());
+    }
+    step(app.wait_for_gone("id:sports-screen", Duration::from_secs(5)));
+}
+
 pub(super) fn wait_panel_title(app: &mut Headless, title: &str) {
     step(app.wait_until(title, Duration::from_secs(10), |screen| {
         screen
@@ -1483,8 +1497,7 @@ fn sports_master_setting_defaults_off_and_updates_the_live_rail() {
     );
     assert!(!app.screen().matches("id:sports-fixture-consent").unwrap());
 
-    step(app.press("id:sports-corner-back"));
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    leave_the_hub(app);
     open_setting(app);
     toggle(
         app,
@@ -1501,8 +1514,7 @@ fn sports_master_setting_defaults_off_and_updates_the_live_rail() {
             .unwrap()
     );
 
-    step(app.press("id:sports-corner-back"));
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    leave_the_hub(app);
     open_setting(app);
     toggle(app, SWITCH, SPORTS_ENABLED.as_str(), false);
     open_rail(app);

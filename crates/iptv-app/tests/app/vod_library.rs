@@ -369,11 +369,13 @@ fn sports_stays_on_both_catalog_rails_and_right_reopens_it_from_live_tv() {
     step(app.wait_for("id:sports-screen"));
     assert_eq!(player(&app), surface);
 
+    // The hub is a section with its own page: Back goes to its left panel,
+    // the page stays, and Sports is the selected item there (#1231).
     step(app.back());
-    step(app.wait_for_gone("id:sports-screen", Duration::from_secs(5)));
-    let selected = "id:navigation-rail >> role:tab[Sports hub]";
+    let selected = "id:sports-navigation-rail >> role:tab[Sports hub]";
     step(app.wait_for(selected));
     assert!(is_selected(&app, selected));
+    assert!(app.screen().matches("id:sports-screen").unwrap());
     step(app.press_key("right"));
     step(app.wait_for("id:sports-screen"));
     assert_eq!(player(&app), surface);

@@ -337,7 +337,8 @@ pub(crate) struct Hooks {
     pub library_catalog_shown: Rc<dyn Fn() -> bool>,
     pub rail_items: Rc<dyn Fn() -> Vec<RailItem>>,
     pub open_destination: Rc<dyn Fn(RailItem)>,
-    pub return_rail: Rc<dyn Fn()>,
+    /// The hub's own game is the video playing.
+    pub video_is_the_hubs: Rc<dyn Fn() -> bool>,
     pub open_guide: Rc<dyn Fn(Event)>,
     pub forget_answer: Rc<dyn Fn(&WatchOption)>,
     pub favorite_channel: Rc<dyn Fn(&WatchOption) -> bool>,
@@ -385,8 +386,8 @@ impl Default for Hooks {
             cancel_play: Rc::new(|| {}),
             library_catalog_shown: Rc::new(|| false),
             rail_items: Rc::new(|| vec![RailItem::Tv, RailItem::Sports]),
+            video_is_the_hubs: Rc::new(|| false),
             open_destination: Rc::new(|_| {}),
-            return_rail: Rc::new(|| {}),
             open_guide: Rc::new(|_| {}),
             forget_answer: Rc::new(|_| {}),
             favorite_channel: Rc::new(|_| false),
@@ -424,6 +425,10 @@ pub(crate) struct SportsStore {
     panel: Signal<Pane>,
     focus: Signal<Focus>,
     entry_focus_pending: Stored<bool>,
+    /// The hub was left through its left panel with its game playing:
+    /// choosing Sports again shows it as it was, the tab or league and the
+    /// game that had the focus.
+    place_kept: Stored<bool>,
     now: Signal<i64>,
     window: Signal<Interval>,
     today: Signal<Interval>,
@@ -479,6 +484,7 @@ impl SportsStore {
             panel: signal(Pane::Grid),
             focus: signal(Focus::new(GroupKey::Today, now)),
             entry_focus_pending: stored(false),
+            place_kept: stored(false),
             now: signal(now),
             window: signal(window),
             today: signal(today),
@@ -531,6 +537,7 @@ impl SportsStore {
     /// Opens the hub, optionally starting at a followed team once its row is available.
     pub(crate) fn show(self, focus_followed: bool) {
         if !self.is_open_untracked() {
+            let focus_followed = focus_followed && !self.place_kept.replace(false);
             batch(|| {
                 if focus_followed {
                     // A fresh visit starts at Now. Returns from a game keep their destination.
@@ -559,8 +566,10 @@ impl SportsStore {
             RailItem::Search => self.control(SportsControl::Search),
             _ => {
                 let open = self.hooks.with(|hooks| Rc::clone(&hooks.open_destination));
+                let keep = self.hooks.with(|hooks| (hooks.video_is_the_hubs)());
                 batch(|| {
                     self.leave();
+                    self.place_kept.replace(keep);
                     open(item);
                 });
             }
@@ -577,18 +586,6 @@ impl SportsStore {
     fn drop_search_without_library(self) {
         if !self.hooks.with(|hooks| (hooks.library_catalog_shown)()) {
             self.surfaces.close(&Surface::Search);
-        }
-    }
-
-    fn exit_browse(self) {
-        if self.exploring() {
-            self.close();
-        } else {
-            let return_rail = self.hooks.with(|hooks| Rc::clone(&hooks.return_rail));
-            batch(|| {
-                self.leave();
-                return_rail();
-            });
         }
     }
 
@@ -2659,15 +2656,33 @@ impl SportsStore {
         play(option, intent, fullscreen);
     }
 
-    pub(crate) fn back(self) {
+    /// Back in the hub. The hub is a section with its own page: Back from its
+    /// content goes to its left panel, with Sports selected and the page
+    /// still shown (#1231), and Back from the panel is what Back from the
+    /// guide's rail is: `false` where it leaves the app (the shell asks first
+    /// where the host does). Live TV is reached by choosing it in the panel.
+    pub(crate) fn back(self) -> bool {
         self.cancel_playback();
         match self.pane() {
             Pane::Grid if self.surfaces.game_untracked().is_some() => self.leave_game(),
-            Pane::Grid | Pane::Controls(_) | Pane::Groups | Pane::Rail(_) => self.exit_browse(),
+            Pane::Grid | Pane::Controls(_) | Pane::Groups | Pane::Rail(_) if self.exploring() => {
+                self.close();
+            }
+            // A hub opened over a search is a layer on it: Back returns there.
+            Pane::Grid | Pane::Controls(_) | Pane::Groups | Pane::Rail(_)
+                if self.surfaces.contains_untracked(&Surface::Search) =>
+            {
+                self.leave();
+            }
+            Pane::Grid | Pane::Controls(_) | Pane::Groups => {
+                self.panel.set(Pane::Rail(RailItem::Sports));
+            }
+            Pane::Rail(_) => return false,
             Pane::ClubGuide | Pane::StartOver(_, _, false, _) => self.panel.set(Pane::Grid),
             Pane::StartOver(option, _, true, _) => self.show_details(option.event.clone(), false),
             Pane::FixtureConsent(_) => self.close(),
         }
+        true
     }
 
     /// A game's route went while the store did not close it: the viewer
@@ -2715,7 +2730,10 @@ impl SportsStore {
         self.entry_focus_pending.replace(false);
         let pane = self.pane();
         match (action, &pane) {
-            (Action::Back, _) => return self.back(),
+            (Action::Back, _) => {
+                self.back();
+                return;
+            }
             (Action::ReturnToPlayer, _) => return self.fullscreen(),
             (Action::OpenSearch, Pane::Grid | Pane::Groups | Pane::Controls(_)) => {
                 return self.control(SportsControl::Search);
@@ -2774,7 +2792,7 @@ impl SportsStore {
                 Action::MoveRight | Action::Select | Action::ToggleGroups => {
                     self.panel.set(Pane::Grid)
                 }
-                Action::MoveLeft if self.exploring() => self.exit_browse(),
+                Action::MoveLeft if self.exploring() => self.close(),
                 Action::MoveLeft => self.panel.set(Pane::Rail(RailItem::Sports)),
                 _ => {}
             },
@@ -2830,7 +2848,9 @@ impl SportsStore {
                 Action::MoveLeft | Action::MoveRight => self.panel.set(Pane::FixtureConsent(
                     neighbor(at, 2, action == Action::MoveRight),
                 )),
-                Action::Select if at == 0 => self.back(),
+                Action::Select if at == 0 => {
+                    self.back();
+                }
                 Action::Select => self.enable_fixtures(),
                 _ => {}
             },
