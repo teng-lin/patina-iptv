@@ -358,8 +358,11 @@ The Linux validation plan runs the app architecture tests. Run just the
 stability checks locally with
 
 ```bash
-cargo test --locked -p iptv-app --features test-support --test app -- architecture::stability::
+cargo test --locked -p iptv-app --features test-support --test app -- architecture::stability:: architecture::shared_test_hooks::
 ```
+
+(The second filter is the last row of the table below. `check-plan.py architecture`
+runs every architecture check.)
 
 The [source checks](../crates/iptv-app/tests/app/architecture/stability.rs)
 scan `crates/iptv-app/tests/app/` outside the architecture checks themselves.
@@ -378,13 +381,23 @@ scan `crates/iptv-app/tests/app/` outside the architecture checks themselves.
 | New `#[ignore]` attributes | Keep the scenario enabled and fix the race |
 | A static or `thread_local!` that test code writes and two or more non-isolated tests reach | Scope it per test or app instance, use `isolated!()`, or a reasoned row in `shared-test-hooks.tsv` (category 12) |
 
-The last five rows use [test-stability.tsv](../crates/iptv-app/tests/app/architecture-data/test-stability.tsv).
+The five rows above the last one use [test-stability.tsv](../crates/iptv-app/tests/app/architecture-data/test-stability.tsv).
 Each count belongs to a file, function name and rule. After removing legacy
 calls, run the following command and review the deletions. It refuses new
 entries and increases. For a rename, move the existing entry with the function.
 
 ```bash
 IPTV_ARCHITECTURE_BLESS=1 cargo test --locked -p iptv-app --features test-support --test app -- architecture::stability::stability_exceptions_only_shrink
+```
+
+The last row (a shared test hook) uses
+[shared-test-hooks.tsv](../crates/iptv-app/tests/app/architecture-data/shared-test-hooks.tsv),
+one row per static with its owning functions and the reason it is safe. Its
+filter is `architecture::shared_test_hooks::`; blessing removes the rows of
+statics that are gone and never adds one:
+
+```bash
+IPTV_ARCHITECTURE_BLESS=1 cargo test --locked -p iptv-app --features test-support --test app -- architecture::shared_test_hooks::process_wide_test_hooks_are_isolated_scoped_or_listed_with_a_reason
 ```
 
 These checks recognize source patterns. Aliases and indirect calls can escape
@@ -416,7 +429,20 @@ python3 tools/ci/flake-stress.py --runs 3 --load 1 --out flake-out \
   that did not run as passed.
 - A suite that runs past `--timeout` seconds is killed with its
   whole process tree and reported as data: one row per test that had started
-  and not finished, with cause `hang`.
+  and not finished, with cause `hang`. The timeout counts from the start of
+  the command, so with `--wrapper cargo-slot` it includes the wait for a build
+  slot (CI has no wrapper).
+- `--budget SECONDS` (needs `--timeout`) bounds the whole script: a run is not
+  started when less than one `--timeout` is left, and the prepare steps get what
+  is left as their timeout. Set it below the job's `timeout-minutes` (minus the
+  setup and the upload), so two hanging suites cannot use up the job before a
+  summary exists. The runs not started are listed in `summary.md`.
+- A job that is cut off still leaves its data. `results.jsonl` gets each
+  finished run's rows at once; `meta.json` and `summary.md` are rewritten after
+  every run, marked `PARTIAL` until the script ends; SIGINT and SIGTERM (what
+  the runner sends at `timeout-minutes`) kill the running suite's tree, write
+  them a last time with the run that was cut off named (its log is kept, the
+  run is not counted), and exit 128 + the signal.
 - `--load K` starts K busy processes per core. The script always kills them,
   also on Ctrl-C and on error. `--wrapper` replaces a leading `cargo`.
 - It writes every run's full log under `flake-out/logs/`, `results.jsonl` (one
@@ -540,6 +566,23 @@ because of it. To see what was in flight at every scenario action:
     in `iptv-app`, `iptv-runtime` and `iptv-net` outside the hooked wrappers.
     The existing ones are in `raw-spawn-sites.tsv` with a reason, and the list
     can only shrink.
+  - Three guards keep the shipped build unchanged by the ledger's hooks.
+    `work_ledger.rs` asserts at compile time that a token (and every other
+    ledger handle) is zero-sized without the feature; the app build compiles
+    it that way, which also bounds hooks that call the ledger directly. The
+    architecture test `architecture::ledger_guards` reads the hooked sources:
+    `NetClient::fetch` and `fetch_stream` stay `async fn` without the
+    feature, every `track_caller` in `iptv-import`, `iptv-app`,
+    `iptv-runtime` and `iptv-net` is
+    `cfg_attr(feature = "work-ledger", track_caller)` (or sits on an item
+    gated on the feature), and `ledger::tracked_*` hand back their input
+    unchanged without it. `tools/ci/shipped-features.py` (run by
+    `tools/check.sh` on Linux) reads the release recipe (`release.yml`, the
+    workflows it calls and the scripts they run) and fails on a build of an
+    unknown package or target, or with a feature flag; it then resolves the
+    features of every shipped package and target with `cargo tree` and fails
+    if `work-ledger`, a `test-support` feature or `iptv-test-headless`
+    appears.
 
 ### Ledger wait (opt-in per test module)
 

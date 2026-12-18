@@ -123,8 +123,9 @@ pub fn begin(name: Name) -> Token {
     }
 }
 
-/// [`begin`] for the operation `op`, at the caller's site.
-#[track_caller]
+/// [`begin`] for the operation `op`, at the caller's site. Without the
+/// feature the name is not kept, so the caller's site is not tracked either.
+#[cfg_attr(feature = "work-ledger", track_caller)]
 pub fn begin_here(op: &'static str) -> Token {
     begin(Name::Site(op, Location::caller()))
 }
@@ -274,10 +275,6 @@ pub struct Serving {
 /// release that came first.
 #[derive(Clone, Default)]
 pub struct Parking(#[cfg(feature = "work-ledger")] std::sync::Arc<std::sync::Mutex<Parked>>);
-
-// Without the feature a parking is nothing, as a token is.
-#[cfg(not(feature = "work-ledger"))]
-const _: () = assert!(std::mem::size_of::<Parking>() == 0);
 
 #[cfg(feature = "work-ledger")]
 #[derive(Default)]
@@ -448,6 +445,20 @@ impl<F: Future> Future for AwaitingServer<F> {
         poll
     }
 }
+
+// Without the feature every handle here is zero-sized, so production code
+// that takes one pays nothing. A field added to the inert `imp` types fails
+// this at compile time; the shipped app build (CI's `app-build` step) builds
+// this crate without the feature.
+#[cfg(not(feature = "work-ledger"))]
+const _: () = assert!(
+    std::mem::size_of::<Token>() == 0
+        && std::mem::size_of::<Running>() == 0
+        && std::mem::size_of::<Hold>() == 0
+        && std::mem::size_of::<LongLived>() == 0
+        && std::mem::size_of::<Parking>() == 0,
+    "a work-ledger handle is not zero-sized without the `work-ledger` feature"
+);
 
 #[cfg(feature = "work-ledger")]
 mod imp {
