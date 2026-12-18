@@ -12,6 +12,7 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).parent
 
@@ -259,7 +260,7 @@ class Commands(unittest.TestCase):
                          ["target/debug/app-1", "--format=pretty"])
 
     def test_load_processes_are_killed(self):
-        load = stress.Load(1.0 / (os.cpu_count() or 1))
+        load = stress.Load(one_worker())
         self.assertEqual(load.start(), 1)
         process = load.processes[0]
         self.assertIsNone(process.poll())
@@ -272,7 +273,7 @@ class Commands(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             before = _busy_children()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                code = stress.main(["--runs", "1", "--load", str(1.0 / (os.cpu_count() or 1)), "--out", out,
+                code = stress.main(["--runs", "1", "--load", str(one_worker()), "--out", out,
                                     "--suite", "x=/nonexistent/binary"])
             self.assertEqual(code, 2)
             time.sleep(0.2)
@@ -291,6 +292,14 @@ def _gone(*patterns, within=10.0):
             return []
         time.sleep(0.05)
     return [pattern for pattern in patterns if _pgrep(pattern)]
+
+
+def one_worker(cpus=None):
+    """A `--load` that starts exactly one busy process on any CPU count.
+
+    `1.0 / n` does not: `int((1.0 / 49) * 49)` is 0. Half a worker more keeps the product in [1, 2).
+    """
+    return 1.5 / (cpus or os.cpu_count() or 1)
 
 
 def _pgrep(pattern, parent=None):
@@ -477,7 +486,7 @@ class EarlyStopAndHang(unittest.TestCase):
         import signal
         import subprocess
         script = HERE / "flake-stress.py"
-        busy = 1.0 / (os.cpu_count() or 1)
+        busy = one_worker()
         process = subprocess.Popen([sys.executable, str(script), "--runs", "1", "--load", str(busy), "--out", str(self.directory / "out"),
                                     "--suite", "tree=sh -c 'sleep 733 & sleep 734 & wait'"],
                                    # macOS has no PR_SET_PDEATHSIG: the watchdog alone must kill the load there.
@@ -515,7 +524,7 @@ class CutOff(unittest.TestCase):
         counter = self.directory / "count"
         counter.write_text("2", encoding="utf-8")  # the next run is the 3rd: `fake::flaky` fails
         process = subprocess.Popen([sys.executable, str(HERE / "flake-stress.py"), "--runs", "1", "--out", str(self.out),
-                                    "--load", str(1.0 / (os.cpu_count() or 1)),
+                                    "--load", str(one_worker()),
                                     "--suite", f"done={sys.executable} {script} {counter}",
                                     "--suite", f"stuck=sh -c 'sleep {tag} & sleep {tag + 1} & wait'"],
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -642,6 +651,225 @@ class Trend(unittest.TestCase):
     def test_a_directory_without_results_is_skipped(self):
         with tempfile.TemporaryDirectory() as directory:
             self.assertIsNone(trend.load_run_directory(Path(directory), "1"))
+
+
+
+class Review1238(unittest.TestCase):
+    """Findings of the #1238 review, each pinned by a test that fails without its fix."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.directory, ignore_errors=True))
+        self.out = self.directory / "out"
+
+    def run_script(self, *args):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return stress.main([*args, "--out", str(self.out)])
+
+    def meta(self):
+        return json.loads((self.out / "meta.json").read_text())
+
+    def rows(self):
+        return [json.loads(line) for line in (self.out / "results.jsonl").read_text().splitlines()]
+
+    def script(self, name, body):
+        path = self.directory / name
+        path.write_text(f"#!{sys.executable}\n" + textwrap.dedent(body), encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def test_a_test_binary_run_directly_is_parsed_without_a_cargo_header(self):
+        binary = self.script("app-0123456789abcdef", """\
+            print("running 2 tests")
+            print("test a::one ... ok")
+            print("test a::two ... FAILED")
+            print("failures:")
+            print("---- a::two stdout ----")
+            print("thread 'a::two' (1) panicked at a.rs:1:1:")
+            print("boom")
+            print("failures:")
+            print("    a::two")
+            print("test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s")
+            raise SystemExit(101)
+        """)
+        self.assertEqual(self.run_script("--runs", "1", "--suite", f"direct={binary} --format=pretty"), 0)
+        self.assertEqual([(r["binary"], r["binary_id"], r["test"]) for r in self.rows()],
+                         [("app", "app-0123456789abcdef", "a::two")])
+        self.assertEqual(self.meta()["runs_per_binary"], {"direct|app-0123456789abcdef": 1})
+        self.assertEqual(self.meta()["errors"], [])
+
+    def test_binaries_that_share_a_label_keep_their_own_counts(self):
+        # Two crates' `it` binaries: each ran once and failed once, in different runs.
+        rows = [{"run": 1, "suite": "core", "binary": "it", "binary_id": "it-aaaaaaaa", "test": "x", "cause": "unknown"},
+                {"run": 2, "suite": "core", "binary": "it", "binary_id": "it-bbbbbbbb", "test": "y", "cause": "unknown"}]
+        text = stress.summarize(rows, {"core": 2}, {"runs_per_binary": {"core|it-aaaaaaaa": 1, "core|it-bbbbbbbb": 1}})
+        self.assertNotIn("2 of 1", text)
+        self.assertIn("| core | it (it-aaaaaaaa) | 1 | 1 | 1 of 1 |", text)
+        self.assertIn("| core | it (it-bbbbbbbb) | 1 | 1 | 1 of 1 |", text)
+        self.assertIn("| `x` | it (it-aaaaaaaa) | 1 of 1 |", text)
+
+    def test_a_signal_while_a_process_registers_still_kills_it(self):
+        def refuse(line):
+            raise stress.Stopped(15)
+        # A name only this run uses: a group an earlier run leaked must not fail this one.
+        sleep = f"sleep 754.{os.getpid()}"
+        with mock.patch.object(stress.WATCHDOG_INSTANCE, "send", refuse):
+            with self.assertRaises(stress.Stopped):
+                stress.run_command(["sh", "-c", f"{sleep} & wait"], self.directory / "log", None)
+            self.assertEqual(_gone(f"^{re.escape(sleep)}$"), [], "the suite's group outlived a signal during its registration")
+            load = stress.Load(one_worker())
+            with self.assertRaises(stress.Stopped):
+                load.start()
+            self.assertEqual(_gone(f"flake-stress-load-{os.getpid()}"), [], "a busy loop outlived its registration")
+
+    def test_no_prepare_step_starts_after_the_budget_is_used_up(self):
+        marker = self.directory / "second-started"
+        code = self.run_script("--runs", "1", "--timeout", "1", "--budget", "1", "--prepare", "sleep 755",
+                               "--prepare", f"touch {marker}", "--suite", "never=true")
+        self.assertEqual(code, 2)
+        self.assertFalse(marker.exists(), "a prepare step started after the budget was used up")
+        self.assertTrue(any("prepare step 2 not started" in error for error in self.meta()["errors"]), self.meta()["errors"])
+
+    def test_a_signal_while_a_run_is_published_keeps_its_count_and_rows_together(self):
+        import signal
+        script = self.directory / "fake.py"
+        script.write_text(FAKE_SUITE, encoding="utf-8")
+        original_binaries, original_dumps = stress.binaries_run, stress.json.dumps
+        sent = []
+
+        def signal_once(*args, **kwargs):
+            if not sent:
+                sent.append(True)
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        def while_parsing(*args, **kwargs):
+            signal_once()
+            return original_binaries(*args, **kwargs)
+
+        def while_writing(value, *args, **kwargs):
+            if isinstance(value, dict) and "run" in value:
+                signal_once()
+            return original_dumps(value, *args, **kwargs)
+
+        for where, patch in (("while parsing", mock.patch.object(stress, "binaries_run", while_parsing)),
+                             ("while writing its rows", mock.patch.object(stress.json, "dumps", while_writing))):
+            with self.subTest(where):
+                sent.clear()
+                counter = self.directory / "count"
+                counter.write_text("2", encoding="utf-8")  # this run is the 3rd: `fake::flaky` fails, one row
+                with patch:
+                    code = self.run_script("--runs", "1", "--suite", f"done={sys.executable} {script} {counter}")
+                self.assertEqual(code, 128 + signal.SIGTERM)
+                counted = self.meta()["runs_per_suite"].get("done", 0)
+                self.assertEqual(counted, len({r["run"] for r in self.rows()}), "a run counted without its rows")
+                if not counted:
+                    self.assertEqual(self.meta()["interrupted_run"], "done run 1", "the left-out run is not named")
+
+    def test_a_test_process_crash_is_data_not_a_harness_error(self):
+        crash = self.script("crash.py", """\
+            print("     Running tests/app/main.rs (target/debug/deps/app-0123456789abcdef)")
+            print("running 1 test")
+            print("error: test failed, to rerun pass `-p iptv-app --test app`")
+            print("error: process didn't exit successfully: `/x/app-0123456789abcdef` (signal: 11, SIGSEGV: invalid memory reference)")
+            raise SystemExit(101)
+        """)
+        self.assertEqual(self.run_script("--runs", "1", "--suite", f"crash={sys.executable} {crash}"), 0)
+        self.assertEqual([r["test"] for r in self.rows()], ["(app process crashed)"])
+        self.assertEqual(self.meta()["errors"], [])
+        # A command that never reached a test binary is still a broken harness.
+        broken = self.script("broken.py", "print('error: could not compile `iptv-app`')\nraise SystemExit(101)\n")
+        self.assertEqual(self.run_script("--runs", "1", "--suite", f"broken={sys.executable} {broken}"), 2)
+
+    def test_one_worker_fixtures_start_one_process_on_any_cpu_count(self):
+        started = []
+
+        class Process:
+            pid = 0
+
+        def popen(*args, **kwargs):
+            started.append(args)
+            return Process()
+
+        for cpus in range(1, 513):
+            started.clear()
+            load = stress.Load(one_worker(cpus))
+            with mock.patch.object(stress.os, "cpu_count", return_value=cpus), \
+                    mock.patch.object(stress.subprocess, "Popen", popen), \
+                    mock.patch.object(stress.WATCHDOG_INSTANCE, "send", lambda line: None), \
+                    mock.patch.object(stress.atexit, "register", lambda function: None):
+                self.assertEqual(load.start(), 1, f"{cpus} CPUs")
+            self.assertEqual(len(started), 1)
+
+    def test_the_stress_steps_keep_the_guide_read_deadline_and_no_wait_scale(self):
+        workflow = (HERE.parents[1] / ".github/workflows/flake-stress.yml").read_text()
+        steps = re.findall(r"- name: Stress the suites\n((?:        .*\n)+)", workflow)
+        self.assertEqual(len(steps), 2, "one stress step per platform")
+        for step in steps:
+            # The app suite's isolated.rs turns the deadline off when the variable is unset.
+            deadline = re.search(r"^\s+IPTV_TEST_QUERY_DEADLINE: '?([^'\n]*)'?$", step, re.MULTILINE)
+            self.assertTrue(deadline and deadline.group(1) not in ("", "off"), step)
+            self.assertNotRegex(step, r"^\s+IPTV_TEST_WAIT_SCALE:", step)
+
+
+class TrendReview1238(unittest.TestCase):
+    def artifact(self, root, name, rows, **meta):
+        directory = Path(root, name)
+        directory.mkdir(parents=True)
+        directory.joinpath("results.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+        directory.joinpath("meta.json").write_text(json.dumps({"commit": "abc", "started": "2026-12-18T03:00:00Z", **meta}))
+
+    def test_a_binary_rate_uses_that_binarys_runs_and_a_binary_that_did_not_run_has_no_sample(self):
+        row = {"suite": "core", "binary": "it", "binary_id": "it-b", "test": "x", "run": 2}
+        early = {"id": "1", "date": "2026-12-17", "sha": "a", "suites": {"core": 3}, "rows": [],
+                 "binaries": {"core|it-a": 3}}
+        late = {"id": "2", "date": "2026-12-18", "sha": "b", "suites": {"core": 3}, "rows": [row],
+                "binaries": {"core|it-a": 3, "core|it-b": 2}}
+        self.assertEqual(trend.trend_rows([early, late])[0]["cells"], ["not run", "1/2"])
+
+    def test_attempts_and_platforms_keep_their_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            failure = {"suite": "app", "binary": "app", "binary_id": "app-1", "test": "t", "run": 1}
+            counts = {"runs_per_suite": {"app": 3}, "runs_per_binary": {"app|app-1": 3}}
+            self.artifact(directory, "7/flake-stress-linux-1", [failure], **counts)
+            self.artifact(directory, "7/flake-stress-linux-2", [failure], **counts)
+            self.artifact(directory, "7/flake-stress-macos-1", [failure], **counts)
+            runs = trend.load_all(directory, "linux")
+            self.assertEqual(trend.trend_rows(runs)[0]["cells"], ["2/6"])
+
+    def test_a_run_that_is_not_clean_evidence_is_marked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.artifact(directory, "8/flake-stress-linux-1", [], runs_per_suite={"app": 1}, runs_per_binary={},
+                          partial="stopped by SIGTERM before every run finished", errors=["app run 1: no test ran"])
+            text = trend.render(trend.load_all(directory, "linux"))
+        self.assertNotIn("No test failed in any of these runs.", text)
+        self.assertIn("not complete evidence", text)
+        self.assertIn("partial (stopped by SIGTERM", text)
+        self.assertIn("1 harness error(s)", text)
+
+    def test_the_last_k_scheduled_runs_of_the_platform_are_downloaded_and_then_removed(self):
+        calls, made = [], []
+
+        def gh(*args):
+            calls.append(args)
+            if args[:2] == ("run", "list"):
+                return json.dumps([{"databaseId": n, "status": "completed"} for n in (5, 4, 3, 2, 1)])
+            run, target = args[2], Path(args[args.index("-D") + 1])
+            if run in ("5", "3"):  # macOS-only runs: no linux artifact
+                raise trend.subprocess.CalledProcessError(1, "gh", stderr="no artifact matches")
+            made.append(target)
+            target.joinpath("flake-stress-linux-1").mkdir(parents=True)
+            target.joinpath("flake-stress-linux-1", "results.jsonl").write_text("")
+            target.joinpath("flake-stress-linux-1", "meta.json").write_text(json.dumps({"runs_per_suite": {"app": 3}}))
+            return ""
+
+        with mock.patch.object(trend, "gh", gh), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(trend.main(["--runs", "2", "--platform", "linux"]), 0)
+        listing = calls[0]
+        self.assertIn("--event", listing)
+        self.assertEqual(listing[listing.index("--event") + 1], "schedule")
+        self.assertEqual([call[2] for call in calls[1:]], ["5", "4", "3", "2"], "stops at K runs of the platform")
+        self.assertTrue(made and not any(path.exists() for path in made), "the downloads were left behind")
 
 
 if __name__ == "__main__":
