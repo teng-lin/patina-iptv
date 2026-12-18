@@ -1,0 +1,18 @@
+# Test modules whose scenario steps wait for the off-engine work they started
+# (`iptv_import::work_ledger`), one module per line: the module's name (the
+# first segment of its scenario name, `combined_playlists::a_test`), a tab,
+# and why. Read by `src/ledger_wait.rs`. See docs/test-stability.md.
+ledger_wait_contract	the contract tests of the wait itself (crates/iptv-app/tests/app/ledger_wait_contract.rs)
+combined_playlists	pilot (lane L): most actions sent with a store job in flight
+# A line naming a scenario (`module::test`) excludes it from its module's wait:
+# the scenario keeps work in flight on purpose and asserts the screen meanwhile,
+# so waiting for that work would skip the state it tests. Say what it holds.
+combined_playlists::a_failed_expansion_save_preserves_a_newer_choice_and_recovers_the_last_failure	a second connection locks the database on purpose; the failed save is the state asserted
+combined_playlists::playlist_section_navigation_does_not_wait_for_the_expansion_writer	the expansion writer is blocked on purpose; the test is that navigation does not wait for it
+combined_playlists::a_chosen_combined_guide_row_is_followed_as_an_earlier_playlist_loads	the mock server withholds a playlist download's response on purpose (`held_playlist`)
+combined_playlists::automatic_join_receives_previous_inflight_guide_with_automatic_updates_disabled	the mock server withholds a guide download's response on purpose
+combined_playlists::automatic_join_reloads_previous_source_whose_account_refresh_is_still_pending	the mock server withholds an account refresh request's response on purpose
+combined_playlists::automatic_join_receives_previous_manual_guide_update_with_automatic_updates_disabled	the mock server withholds a guide download's response on purpose
+combined_playlists::deleting_guide_supersedes_a_retained_previous_download	the mock server withholds a guide download's response on purpose
+combined_playlists::automatic_join_keeps_account_format_limit_and_the_original_guide_job_and_timer	the mock server withholds a guide download's response on purpose
+combined_playlists::forty_cached_sources_open_while_both_network_workers_are_stalled	both network workers are stalled on purpose

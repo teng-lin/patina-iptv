@@ -37,6 +37,11 @@ mod work_ledger {
     }
 }
 
+/// The tokens the work ledger holds now, by name.
+pub(super) fn held_tokens() -> Vec<(String, usize)> {
+    work_ledger::held_names()
+}
+
 pub(super) struct Audit {
     file: File,
     scenario: String,
@@ -430,6 +435,21 @@ impl Tokens {
         let row = serde_json::json!({
             "kind": "action", "scenario": self.scenario, "action": action,
             "ordinal": self.actions, "tokens": held,
+        });
+        self.write(&row);
+    }
+
+    /// A step waited `waited` for the work the ledger held after `action`.
+    pub(super) fn waited(
+        &mut self,
+        action: &'static str,
+        waited: Duration,
+        tokens: &[(String, usize)],
+    ) {
+        let row = serde_json::json!({
+            "kind": "ledger_wait", "scenario": self.scenario, "action": action,
+            "ordinal": self.actions, "waited_us": waited.as_micros() as u64,
+            "tokens": tokens,
         });
         self.write(&row);
     }

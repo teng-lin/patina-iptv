@@ -1,0 +1,137 @@
+//! Contract tests for the harness's ledger wait: a step of an opted-in module
+//! waits for the off-engine work it started, and for nothing else
+//! (`crates/iptv-test-headless/src/ledger_wait.rs`).
+//!
+//! This module is itself listed in `ledger-wait-modules.tsv`. Each test runs
+//! alone in its own process, because the ledger is process-wide.
+
+use std::time::Duration;
+
+use iptv_import::work_ledger;
+use nsh_core::element::{Root, signal, spawn};
+use nsh_core::prelude::*;
+use nsh_engine::EngineConfig;
+use tokio::sync::oneshot;
+
+use crate::Headless;
+
+/// A button whose press starts off-engine work. The work holds a ledger token
+/// and, when it ends, posts its result to a task of the engine.
+#[component]
+fn WorkApp() -> impl IntoElement {
+    let shown = signal("idle");
+    view().child(text(move || shown.get())).child(
+        view()
+            .test_id("go")
+            .on_press(move || {
+                let (post, result) = oneshot::channel();
+                let job =
+                    work_ledger::track_job(work_ledger::begin_here("contract.work"), move || {
+                        // The work ends once the step has looked for it twice:
+                        // it ends because the step waits for it.
+                        while iptv_test_headless::ledger_wait::rounds() < 2 {
+                            std::thread::yield_now();
+                        }
+                        let _ = post.send("done");
+                    });
+                std::thread::spawn(job);
+                let _task = spawn(async move {
+                    if let Ok(next) = result.await {
+                        shown.set(next);
+                    }
+                });
+            })
+            .child(text("Go")),
+    )
+}
+
+/// An app with one timer on the app's clock, armed as it mounts, and a
+/// button. The result waits for nothing but app time, so the ledger holds
+/// nothing.
+#[component]
+fn TimerApp() -> impl IntoElement {
+    let shown = signal("idle");
+    let _timer = set_timeout(Duration::from_secs(5), move || shown.set("fired"));
+    view()
+        .child(text(move || shown.get()))
+        .child(view().test_id("go").on_press(|| {}).child(text("Go")))
+}
+
+#[test]
+fn a_step_waits_for_the_work_it_started_and_applies_its_result() {
+    let Some(_home) = isolated!() else { return };
+    let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<WorkApp>())).unwrap();
+    app.press("id:go").unwrap();
+    // No wait of the test's own: the step returned after the work ended and
+    // the engine took its result.
+    assert!(app.shows("done"), "the step returned before its work ended");
+}
+
+#[test]
+fn a_step_does_not_wait_for_what_the_ledger_cannot_see() {
+    let Some(_home) = isolated!() else { return };
+    let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<TimerApp>())).unwrap();
+    app.press("id:go").unwrap();
+    // An app timer is the engine's own business: no token, so no wait, and
+    // the result is not there until app time reaches it.
+    assert!(!app.shows("fired"), "the step waited for an app timer");
+    app.run_until("the timer fires", Duration::from_secs(6), |screen| {
+        screen.matches("text:fired") == Ok(true)
+    })
+    .unwrap();
+}
+
+/// A button whose press starts work that never ends: it holds a ledger token
+/// and blocks on a channel whose sender is kept alive.
+#[component]
+fn StuckApp() -> impl IntoElement {
+    view().child(
+        view()
+            .test_id("go")
+            .on_press(|| {
+                let (keep, never) = std::sync::mpsc::channel::<()>();
+                let job =
+                    work_ledger::track_job(work_ledger::begin_here("contract.stuck"), move || {
+                        let _ = never.recv();
+                    });
+                std::thread::spawn(job);
+                // The sender outlives the press: the job is never released.
+                std::mem::forget(keep);
+            })
+            .child(text("Go")),
+    )
+}
+
+#[test]
+fn a_step_whose_work_never_ends_fails_at_its_bound_naming_the_token() {
+    let Some(_home) = ({
+        fn here() {}
+        crate::isolated::run_with_env(
+            ::std::any::type_name_of_val(&here),
+            &[("IPTV_TEST_LEDGER_WAIT_LIMIT_MS", "50")],
+        )
+    }) else {
+        return;
+    };
+    let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<StuckApp>())).unwrap();
+    // Real-time watchdog, well past the 50 ms bound: if the bound path is
+    // missing the step never returns, so end the process with a clear message.
+    let (done, watching) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if watching
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .is_err_and(|e| e == std::sync::mpsc::RecvTimeoutError::Timeout)
+        {
+            eprintln!("bound did not fire: the step was still waiting 5 s after a 50 ms bound");
+            std::process::exit(101);
+        }
+    });
+    let result = app.press("id:go");
+    let _ = done.send(());
+    let err = result.expect_err("the step must fail at its bound");
+    assert!(
+        err.contains("work was still in flight after 50 ms"),
+        "{err}"
+    );
+    assert!(err.contains("contract.stuck@"), "{err}");
+}
