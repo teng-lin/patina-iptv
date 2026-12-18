@@ -591,7 +591,11 @@ impl Headless {
         mode: ledger_wait::Mode,
     ) -> Result<(), String> {
         match mode {
-            ledger_wait::Mode::Zero => return Ok(()),
+            // A stub that reads no token: the drives stay, the waiting goes.
+            ledger_wait::Mode::Zero => {
+                self.inner.fast_forward(Duration::ZERO)?;
+                return self.inner.fast_forward(Duration::ZERO);
+            }
             ledger_wait::Mode::Slower(pause) => {
                 std::thread::sleep(pause);
                 return self.inner.fast_forward(Duration::ZERO);

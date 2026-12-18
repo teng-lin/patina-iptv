@@ -80,3 +80,46 @@ fn a_step_does_not_wait_for_what_the_ledger_cannot_see() {
     })
     .unwrap();
 }
+
+/// A button whose press starts work that never ends: it holds a ledger token
+/// and blocks on a channel whose sender is kept alive.
+#[component]
+fn StuckApp() -> impl IntoElement {
+    view().child(
+        view()
+            .test_id("go")
+            .on_press(|| {
+                let (keep, never) = std::sync::mpsc::channel::<()>();
+                let job =
+                    work_ledger::track_job(work_ledger::begin_here("contract.stuck"), move || {
+                        let _ = never.recv();
+                    });
+                std::thread::spawn(job);
+                // The sender outlives the press: the job is never released.
+                std::mem::forget(keep);
+            })
+            .child(text("Go")),
+    )
+}
+
+#[test]
+fn a_step_whose_work_never_ends_fails_at_its_bound_naming_the_token() {
+    let Some(_home) = ({
+        fn here() {}
+        crate::isolated::run_with_env(
+            ::std::any::type_name_of_val(&here),
+            &[("IPTV_TEST_LEDGER_WAIT_LIMIT_MS", "50")],
+        )
+    }) else {
+        return;
+    };
+    let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<StuckApp>())).unwrap();
+    let err = app
+        .press("id:go")
+        .expect_err("the step must fail at its bound");
+    assert!(
+        err.contains("work was still in flight after 50 ms"),
+        "{err}"
+    );
+    assert!(err.contains("contract.stuck@"), "{err}");
+}

@@ -4,7 +4,7 @@
 //! `ledger-wait-modules.tsv`) drives the engine until the work ledger
 //! (`iptv_import::work_ledger`) holds no token, then drives it once more so
 //! the results that work posted are applied. It waits for the real
-//! completion signal, never for a duration: [`LIMIT`] only bounds a step
+//! completion signal, never for a duration: `LIMIT` only bounds a step
 //! whose work never ends, and then the step fails naming the tokens held.
 //!
 //! Only a scenario that runs alone in its process waits, because the ledger
@@ -19,7 +19,7 @@ use std::time::Duration;
 /// scale it.
 pub(super) const LIMIT: Duration = Duration::from_secs(10);
 
-/// [`LIMIT`], or the shorter bound `IPTV_TEST_LEDGER_WAIT_LIMIT_MS` names (it
+/// `LIMIT`, or the shorter bound `IPTV_TEST_LEDGER_WAIT_LIMIT_MS` names (it
 /// can only lower the bound, so a contract test need not wait it out).
 pub(super) fn limit() -> Duration {
     std::env::var("IPTV_TEST_LEDGER_WAIT_LIMIT_MS")
@@ -38,7 +38,7 @@ pub(super) fn looked() {
     ROUNDS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// See [`ROUNDS`].
+/// See `ROUNDS`.
 pub fn rounds() -> usize {
     ROUNDS.load(std::sync::atomic::Ordering::SeqCst)
 }

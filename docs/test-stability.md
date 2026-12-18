@@ -520,7 +520,7 @@ posted are applied, and on until that applying starts no more work.
     (`store.read`, `store.write`, `store.analyze`) carries its token from the
     job to the awaiting caller, so it spans the reply and the
     `store_results` delay seam, not only the SQLite job.
-  - **Controls.** `IPTV_TEST_LEDGER_WAIT=zero` makes the ledger read empty (the
+  - **Controls.** `IPTV_TEST_LEDGER_WAIT=zero` is a stub that reads no token and keeps the engine drives (the
     module behaves as without the wait); `=slower=<ms>` pauses a fixed time
     after each action instead. They exist to show what the wait adds.
   - The report (`IPTV_TEST_WORK_LEDGER_DIR`) gains a `ledger_wait` row for each
