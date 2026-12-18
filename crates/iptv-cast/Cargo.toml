@@ -55,6 +55,8 @@ zeroize = "1.9"
 dbus = { version = "0.9", optional = true }
 
 [dev-dependencies]
+# The shared test helpers: a refused loopback endpoint, the wait scale.
+iptv-net = { workspace = true, features = ["test-support"] }
 tokio = { version = "1", features = ["test-util"] }
 rcgen = { version = "0.13", default-features = false, features = ["ring"] }
 rpassword = "7"

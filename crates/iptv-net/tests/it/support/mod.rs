@@ -13,51 +13,8 @@ pub mod synth;
 
 use synth::SimRequest;
 
-/// A loopback TCP endpoint that refuses connections without racing parallel
-/// `127.0.0.1:0` listeners.
-///
-/// On Linux and Windows, keeping a bound non-listening `TcpSocket` alive
-/// reserves the ephemeral port while returning `ECONNREFUSED`. On macOS (XNU),
-/// a bound non-listening TCP socket drops incoming SYNs and times out instead
-/// of sending RST, and binding/dropping an ephemeral listener races parallel
-/// fixtures; connecting to `127.0.0.1:0` fails immediately without ever being
-/// claimable by a listener.
-pub struct RefusedEndpoint {
-    addr: SocketAddr,
-    #[cfg(not(target_os = "macos"))]
-    _socket: Option<tokio::net::TcpSocket>,
-}
-
-impl RefusedEndpoint {
-    pub fn unassigned_loopback() -> Self {
-        Self {
-            addr: SocketAddr::from(([127, 0, 0, 1], 0)),
-            #[cfg(not(target_os = "macos"))]
-            _socket: None,
-        }
-    }
-
-    pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
-        Ok(self.addr)
-    }
-}
-
-pub fn refused_endpoint() -> RefusedEndpoint {
-    #[cfg(target_os = "macos")]
-    {
-        RefusedEndpoint::unassigned_loopback()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let socket = tokio::net::TcpSocket::new_v4().unwrap();
-        socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
-        let addr = socket.local_addr().unwrap();
-        RefusedEndpoint {
-            addr,
-            _socket: Some(socket),
-        }
-    }
-}
+// Moved to `iptv_net::testing` so other crates' tests can hold a refused port.
+pub use iptv_net::testing::{RefusedEndpoint, refused_endpoint};
 
 /// What the handler answers.
 #[derive(Clone, Debug, Default)]

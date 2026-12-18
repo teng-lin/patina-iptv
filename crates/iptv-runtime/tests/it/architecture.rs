@@ -49,8 +49,9 @@ const DEPENDENCIES: &[&str] = &[
 /// reaches them through the network and execution ports.
 const NATIVE_ONLY: &[&str] = &["native.rs", "native/", "recordings.rs", "recordings/"];
 
-/// Test-only additions.
-const DEV_DEPENDENCIES: &[&str] = &["loom", "rusqlite", "tempfile"];
+/// Test-only additions. `iptv-net` brings its `test-support` helpers: a
+/// refused endpoint and the wait scale.
+const DEV_DEPENDENCIES: &[&str] = &["iptv-net", "loom", "rusqlite", "tempfile"];
 
 /// Shipped runtime modules that may name the store adapter. Test fixtures
 /// are tracked separately below.

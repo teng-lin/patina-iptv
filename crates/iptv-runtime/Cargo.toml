@@ -64,6 +64,8 @@ libc = "0.2"
 loom = "0.7"
 
 [dev-dependencies]
+# The shared test helpers: a refused loopback endpoint, the wait scale.
+iptv-net = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
 tempfile.workspace = true
 

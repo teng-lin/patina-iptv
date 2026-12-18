@@ -54,6 +54,8 @@ mod redirect;
 mod test_log;
 #[cfg(test)]
 mod test_transport;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 mod tls;
 
 pub use body::NetBody;

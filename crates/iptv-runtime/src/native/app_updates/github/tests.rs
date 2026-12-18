@@ -358,13 +358,15 @@ async fn reports_network_rate_limit_timeout_and_invalid_responses_as_errors() {
         assert_eq!(get(&endpoint, installed("0.1.9")).await, Err(expected));
         received(worker).await;
     }
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://{}/releases", listener.local_addr().unwrap());
-    drop(listener);
+    // Hold the refused port while the request fails: freeing a bound
+    // listener's port would let a parallel test's listener take it.
+    let refused = iptv_net::testing::refused_endpoint();
+    let endpoint = format!("http://{}/releases", refused.local_addr().unwrap());
     assert_eq!(
         get(&endpoint, installed("0.1.9")).await,
         Err(CheckError::Network)
     );
+    drop(refused);
 
     for deadline in [Duration::ZERO, Duration::from_millis(20)] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
