@@ -16,6 +16,7 @@
 //! `wait_for_import` pass ([`FROZEN_CLOCK_ADVICE`]).
 
 mod audit;
+pub mod ledger_wait;
 pub mod panic_guard;
 #[doc(hidden)]
 pub mod settle_exit;
@@ -284,6 +285,9 @@ pub struct Headless {
     audit: Option<audit::Audit>,
     /// The off-engine work in flight at each action (report-only).
     tokens: Option<audit::Tokens>,
+    /// How this scenario waits for the work its steps start, when its
+    /// module opted in (`ledger-wait-modules.tsv`).
+    ledger_wait: Option<ledger_wait::Mode>,
     inner: nsh_testing::Headless,
     ready_for_input: bool,
     picker: Option<Arc<Picker>>,
@@ -503,9 +507,14 @@ impl Headless {
             .audit
             .as_mut()
             .and_then(|audit| audit.step_start(&self.inner));
-        let result = send(&mut self.inner);
+        let mut result = send(&mut self.inner);
         if let (Some(audit), Some(watch)) = (&mut self.audit, watch) {
             audit.step_end(&self.inner, action, watch);
+        }
+        if result.is_ok()
+            && let Some(mode) = self.ledger_wait
+        {
+            result = self.wait_for_started_work(action, mode);
         }
         if result.is_err()
             && let Some(audit) = &mut self.audit
@@ -513,6 +522,57 @@ impl Headless {
             audit.clear();
         }
         result
+    }
+
+    /// After `action` settled: drives the engine until the work ledger holds
+    /// no token, then once more so the results that work posted are applied
+    /// (and drives on while that applying starts more work). See
+    /// [`ledger_wait`].
+    fn wait_for_started_work(
+        &mut self,
+        action: &'static str,
+        mode: ledger_wait::Mode,
+    ) -> Result<(), String> {
+        match mode {
+            ledger_wait::Mode::Zero => return Ok(()),
+            ledger_wait::Mode::Slower(pause) => {
+                std::thread::sleep(pause);
+                return self.inner.fast_forward(Duration::ZERO);
+            }
+            ledger_wait::Mode::Ledger => {}
+        }
+        let started = Instant::now();
+        let mut first = None;
+        loop {
+            self.inner.fast_forward(Duration::ZERO)?;
+            ledger_wait::looked();
+            let held = audit::held_tokens();
+            if first.is_none() && !held.is_empty() {
+                first = Some(held);
+            }
+            if audit::held_tokens().is_empty() {
+                // The last job posted its result before it ended: apply it.
+                self.inner.fast_forward(Duration::ZERO)?;
+                if audit::held_tokens().is_empty() {
+                    if let (Some(first), Some(tokens)) = (first, &mut self.tokens) {
+                        tokens.waited(action, started.elapsed(), &first);
+                    }
+                    return Ok(());
+                }
+            }
+            if started.elapsed() >= ledger_wait::limit() {
+                let held: Vec<String> = audit::held_tokens()
+                    .iter()
+                    .map(|(name, count)| format!("{name} x{count}"))
+                    .collect();
+                return Err(format!(
+                    "after `{action}`, work was still in flight after {} ms (ledger wait): {}",
+                    ledger_wait::limit().as_millis(),
+                    held.join(", ")
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Advance app time while observing overlap with injected delays.
@@ -901,6 +961,9 @@ impl Headless {
                 Ok(Self {
                     audit,
                     tokens,
+                    ledger_wait: std::env::var("IPTV_TEST_SCENARIO")
+                        .ok()
+                        .and_then(|scenario| ledger_wait::mode(&scenario)),
                     inner,
                     ready_for_input: false,
                     picker: None,

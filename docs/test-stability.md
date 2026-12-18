@@ -468,3 +468,34 @@ because of it. To see what was in flight at every scenario action:
     in `iptv-app`, `iptv-runtime` and `iptv-net` outside the hooked wrappers.
     The existing ones are in `raw-spawn-sites.tsv` with a reason, and the list
     can only shrink.
+
+### Ledger wait (opt-in per test module)
+
+A scenario step can wait for the off-engine work it started. A module opts in
+by name in `crates/iptv-test-headless/ledger-wait-modules.tsv` (pilot:
+`combined_playlists`). After an action settles, the harness drives the engine
+until the ledger holds no token, then once more so the results that work
+posted are applied, and on until that applying starts no more work.
+
+  - **A real signal, not a duration.** The wait ends when the last token ends.
+    Its bound (`ledger_wait::LIMIT`, 10 s of real time) is its own: it is
+    not a step limit, `IPTV_TEST_WAIT_SCALE` does not scale it, and
+    `IPTV_TEST_LEDGER_WAIT_LIMIT_MS` can only lower it. On expiry the step
+    fails and names the tokens still held.
+  - **Only an isolated scenario waits** (the ledger is process-wide): one that
+    names itself in `IPTV_TEST_SCENARIO`. Lib tests and shared-process tests
+    never do.
+  - **A scenario that keeps work in flight on purpose is excluded** by a row
+    naming it (`module::test`, with what it holds): a mock server that
+    withholds a guide download, a second connection that locks the database, a
+    stalled worker. Waiting there would skip the state the test asserts.
+    Add the row, never a longer bound.
+  - **The token ends when the result is delivered.** A store request
+    (`store.read`, `store.write`, `store.analyze`) carries its token from the
+    job to the awaiting caller, so it spans the reply and the
+    `store_results` delay seam, not only the SQLite job.
+  - **Controls.** `IPTV_TEST_LEDGER_WAIT=zero` makes the ledger read empty (the
+    module behaves as without the wait); `=slower=<ms>` pauses a fixed time
+    after each action instead. They exist to show what the wait adds.
+  - The report (`IPTV_TEST_WORK_LEDGER_DIR`) gains a `ledger_wait` row for each
+    step that waited, with how long and for which tokens.

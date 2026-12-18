@@ -66,6 +66,7 @@ mod guide_player_windows;
 mod guide_rows;
 mod guide_scroll_cost;
 mod headless_contract;
+mod ledger_wait_contract;
 mod interface_languages;
 mod ipad_windows;
 mod keyboard_dismissal;
