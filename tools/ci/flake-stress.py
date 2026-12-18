@@ -248,7 +248,7 @@ def summarize(rows, runs_per_suite, meta):
     if meta.get("interrupted_run"):
         out.append(f"- cut off while running: {meta['interrupted_run']} (its log is kept; the run is not counted)")
     if meta.get("not_started"):
-        out.append(f"- not started, the time budget ({meta.get('budget')} s) was below the suite timeout "
+        out.append(f"- not started, less of the {meta.get('budget')} s budget was left than one suite timeout "
                    f"({meta.get('timeout')} s): {', '.join(meta['not_started'])}")
     if meta.get("errors"):
         out.append(f"- harness errors: {len(meta['errors'])}")

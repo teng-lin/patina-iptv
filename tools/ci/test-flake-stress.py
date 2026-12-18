@@ -3,6 +3,7 @@
 import contextlib
 import importlib.util
 import io
+import re
 import json
 import os
 import sys
@@ -278,6 +279,20 @@ class Commands(unittest.TestCase):
             self.assertEqual(_busy_children(), before)
 
 
+def _gone(*patterns, within=10.0):
+    """Wait until no process matches any of `patterns` (bounded; polls the real condition, never a fixed sleep).
+
+    Returns the patterns still matched when the bound ran out, so the caller's assertion names them.
+    """
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
+        left = [pattern for pattern in patterns if _pgrep(pattern)]
+        if not left:
+            return []
+        time.sleep(0.05)
+    return [pattern for pattern in patterns if _pgrep(pattern)]
+
+
 def _pgrep(pattern, parent=None):
     """Process ids whose command line contains `pattern` (optionally only children of `parent`)."""
     import subprocess
@@ -449,16 +464,14 @@ class EarlyStopAndHang(unittest.TestCase):
         rows = self.rows()
         self.assertEqual([(r["test"], r["cause"], r["binary"]) for r in rows], [("a::stuck", "hang", "app")])
         self.assertIn("no result within the 3.0 s timeout", rows[0]["message"])
-        time.sleep(0.5)
-        self.assertEqual(_pgrep("^sleep 731$"), [], "the grandchild survived the timeout")
+        self.assertEqual(_gone("^sleep 731$"), [], "the grandchild survived the timeout")
         self.assertIn("| `a::stuck` | app | 1 of 1 |", (self.directory / "out" / "summary.md").read_text())
 
     def test_a_hang_before_any_test_names_the_suite(self):
         code = self.run_script("--runs", "1", "--timeout", "1", "--suite", "idle=sleep 732")
         self.assertEqual(code, 0)
         self.assertEqual([(r["test"], r["cause"]) for r in self.rows()], [("(idle suite)", "hang")])
-        time.sleep(0.3)
-        self.assertEqual(_pgrep("^sleep 732$"), [])
+        self.assertEqual(_gone("^sleep 732$"), [])
 
     def test_sigkill_of_the_script_leaves_no_suite_process(self):
         import signal
@@ -538,10 +551,8 @@ class CutOff(unittest.TestCase):
                 self.assertEqual(meta["interrupted_run"], "stuck run 1")
                 self.assertIn(f"stopped by {number.name}", meta["partial"])
                 self.assertIn("PARTIAL", stdout)
-                time.sleep(0.3)
-                self.assertEqual(_pgrep(f"^sleep {tag}$"), [], "the suite's tree survived")
-                self.assertEqual(_pgrep(f"^sleep {tag + 1}$"), [])
-                self.assertEqual(_pgrep(f"flake-stress-load-{process.pid}"), [], "a busy loop survived")
+                self.assertEqual(_gone(f"^sleep {tag}$", f"^sleep {tag + 1}$"), [], "the suite's tree survived")
+                self.assertEqual(_gone(f"flake-stress-load-{process.pid}"), [], "a busy loop survived")
 
     def test_sigkill_after_a_run_still_leaves_that_runs_summary(self):
         import signal
@@ -574,17 +585,21 @@ class CutOff(unittest.TestCase):
         self.assertEqual(meta["not_started"], ["second run 1", "first run 2", "second run 2", "first run 3", "second run 3"])
         self.assertIsNone(meta["partial"], "the script finished: the budget stop is listed, not a cut-off")
         summary = (self.out / "summary.md").read_text()
-        self.assertIn("not started, the time budget (6.0 s) was below the suite timeout (3.0 s): second run 1, first run 2", summary)
+        self.assertIn("not started, less of the 6.0 s budget was left than one suite timeout (3.0 s): second run 1, first run 2", summary)
         self.assertIn("| `(first suite)` | unknown | 1 of 1 |", summary)
         self.assertFalse((self.out / "logs" / "second-run1.log").exists())
-        time.sleep(0.3)
-        self.assertEqual(_pgrep("^sleep 747$"), [])
+        self.assertEqual(_gone("^sleep 747$"), [])
 
     def test_the_prepare_steps_get_what_is_left_of_the_budget(self):
         code = self.run_script("--runs", "1", "--timeout", "1", "--budget", "2",
                                "--prepare", "sleep 749", "--suite", "never=sleep 1")
         self.assertEqual(code, 2)
-        self.assertIn("prepare step 1 failed (no result within the 2.0 s timeout)", (self.out / "summary.md").read_text())
+        # The prepare step gets what is left of the 2 s budget, so its timeout is at most 2.0 s;
+        # the exact figure depends on how long the script took to get there.
+        found = re.search(r"prepare step 1 failed \(no result within the (\d+\.\d) s timeout\)",
+                          (self.out / "summary.md").read_text())
+        self.assertIsNotNone(found, "the prepare step's timeout is not reported")
+        self.assertLessEqual(float(found.group(1)), 2.0)
         self.assertFalse((self.out / "logs" / "never-run1.log").exists())
 
     def test_a_budget_needs_a_timeout(self):
