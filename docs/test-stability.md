@@ -494,3 +494,15 @@ because of it. To see what was in flight at every scenario action:
     in `iptv-app`, `iptv-runtime` and `iptv-net` outside the hooked wrappers.
     The existing ones are in `raw-spawn-sites.tsv` with a reason, and the list
     can only shrink.
+  - Three guards keep the shipped build unchanged by the ledger's hooks.
+    `work_ledger.rs` asserts at compile time that a token (and every other
+    ledger handle) is zero-sized without the feature; the app build compiles
+    it that way. The architecture test `architecture::ledger_guards` reads the
+    hooked sources: `NetClient::fetch` and `fetch_stream` stay `async fn`
+    without the feature, every `track_caller` in `iptv-app`, `iptv-runtime`
+    and `iptv-net` is `cfg_attr(feature = "work-ledger", track_caller)` (or
+    sits on an item gated on the feature), and `ledger::tracked_*` hand back
+    their input unchanged without it. `tools/ci/shipped-features.py` (run by
+    `tools/check.sh` on Linux) resolves the features of every shipped build
+    with `cargo tree` and fails if `work-ledger`, a `test-support` feature or
+    `iptv-test-headless` appears.

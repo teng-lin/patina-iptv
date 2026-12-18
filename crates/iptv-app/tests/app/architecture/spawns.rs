@@ -25,7 +25,7 @@ const HOOKED_WRAPPERS: &[&str] = &[
 ];
 
 /// A source file only a test build compiles, by its path.
-fn is_test_source(path: &str) -> bool {
+pub(super) fn is_test_source(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     name == "tests.rs"
         || name == "testing.rs"
