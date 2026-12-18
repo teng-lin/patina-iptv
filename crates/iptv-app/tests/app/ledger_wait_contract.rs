@@ -114,9 +114,21 @@ fn a_step_whose_work_never_ends_fails_at_its_bound_naming_the_token() {
         return;
     };
     let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<StuckApp>())).unwrap();
-    let err = app
-        .press("id:go")
-        .expect_err("the step must fail at its bound");
+    // Real-time watchdog, well past the 50 ms bound: if the bound path is
+    // missing the step never returns, so end the process with a clear message.
+    let (done, watching) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if watching
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .is_err_and(|e| e == std::sync::mpsc::RecvTimeoutError::Timeout)
+        {
+            eprintln!("bound did not fire: the step was still waiting 5 s after a 50 ms bound");
+            std::process::exit(101);
+        }
+    });
+    let result = app.press("id:go");
+    let _ = done.send(());
+    let err = result.expect_err("the step must fail at its bound");
     assert!(
         err.contains("work was still in flight after 50 ms"),
         "{err}"
