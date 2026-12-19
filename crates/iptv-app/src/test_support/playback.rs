@@ -9,6 +9,7 @@ static DEFERRED_TILE_PROMPTS: AtomicU64 = AtomicU64::new(0);
 static SPORTS_REJECTIONS: AtomicU64 = AtomicU64::new(0);
 static SPORTS_HUB_RELOADED: AtomicU64 = AtomicU64::new(0);
 static SPORTS_HUB_LANDED: AtomicU64 = AtomicU64::new(0);
+static SPORTS_HUB_PUBLISHES: AtomicU64 = AtomicU64::new(0);
 
 /// Number of live tune requests dispatched to the main surface.
 pub fn main_tune_requests() -> u64 {
@@ -37,11 +38,18 @@ pub fn sports_hub_landed() -> u64 {
     SPORTS_HUB_LANDED.load(Ordering::Acquire)
 }
 
+/// How many guide reads the hub has taken so far, whatever they answered. A
+/// read that passed its cutoff counts when its answer is taken.
+pub fn sports_hub_publishes() -> u64 {
+    SPORTS_HUB_PUBLISHES.load(Ordering::Acquire)
+}
+
 pub(crate) fn record_sports_hub_reload(request: u64) {
     SPORTS_HUB_RELOADED.store(request, Ordering::Release);
 }
 
 pub(crate) fn record_sports_hub_landed(request: u64) {
+    SPORTS_HUB_PUBLISHES.fetch_add(1, Ordering::Release);
     SPORTS_HUB_LANDED.fetch_max(request, Ordering::Release);
 }
 

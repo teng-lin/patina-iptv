@@ -75,6 +75,9 @@ pub(crate) struct Snapshot {
     pub programme_teams: ProgrammeTeams,
     pub links: EventLinks,
     pub options: Vec<Choice>,
+    /// The read that produced this snapshot (see `FixtureRequests::generation`).
+    /// 0 is a snapshot that belongs to no read, which is always current.
+    pub request: u64,
     pub guide: GuideCoverage,
     pub complete_fixture_windows: BTreeMap<LeagueKey, Interval>,
     pub fixture_leagues: BTreeSet<LeagueKey>,
@@ -105,6 +108,7 @@ impl Default for Snapshot {
             programme_teams: ProgrammeTeams::default(),
             links: EventLinks::default(),
             options: Vec::new(),
+            request: 0,
             guide: GuideCoverage::Unknown,
             complete_fixture_windows: BTreeMap::new(),
             fixture_leagues: BTreeSet::new(),
@@ -413,6 +417,9 @@ impl Default for Hooks {
 pub(crate) struct FixtureRequests {
     pub pending: BTreeSet<LeagueKey>,
     pub failed: BTreeSet<LeagueKey>,
+    /// Which read of the hub these requests belong to. A later read has a
+    /// higher number; 0 is a store that was never given one.
+    pub generation: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -425,6 +432,10 @@ pub(crate) struct SportsStore {
     panel: Signal<Pane>,
     focus: Signal<Focus>,
     entry_focus_pending: Stored<bool>,
+    /// The read that was newest when the entry-focus wish was made. Only a
+    /// result of a later read can spend the wish: an older result is about
+    /// the state the hub had before it was reopened.
+    entry_focus_after: Stored<u64>,
     /// The hub was left through its left panel with its game playing:
     /// choosing Sports again shows it as it was, the tab or league and the
     /// game that had the focus.
@@ -484,6 +495,7 @@ impl SportsStore {
             panel: signal(Pane::Grid),
             focus: signal(Focus::new(GroupKey::Today, now)),
             entry_focus_pending: stored(false),
+            entry_focus_after: stored(0),
             place_kept: stored(false),
             now: signal(now),
             window: signal(window),
@@ -546,8 +558,13 @@ impl SportsStore {
                     self.request_pan(None);
                 }
                 self.entry_focus_pending.replace(focus_followed);
+                // What the hub already holds may spend the wish now. What is
+                // still missing waits for a read made after this opening.
+                self.entry_focus_after.replace(0);
                 self.panel.set(Pane::Grid);
                 self.reconcile();
+                self.entry_focus_after
+                    .replace(self.fixture_requests.get_untracked().generation);
                 self.surfaces.open(Surface::Sports);
             });
         }
@@ -678,7 +695,10 @@ impl SportsStore {
                 }
             }
             if !enabled {
-                self.fixture_requests.set(FixtureRequests::default());
+                self.fixture_requests.set(FixtureRequests {
+                    generation: self.fixture_requests.get_untracked().generation,
+                    ..FixtureRequests::default()
+                });
                 // Never expose revoked fixture render data while the local query reloads.
                 let (follows, directory) = self.snapshot.with_untracked(|snapshot| {
                     (snapshot.follows.clone(), snapshot.directory.clone())
@@ -994,6 +1014,10 @@ impl SportsStore {
     }
 
     pub(crate) fn querying(self, requests: FixtureRequests, reading_guide: bool) {
+        if requests.generation < self.fixture_requests.get_untracked().generation {
+            // The answer of a read the hub has since replaced.
+            return;
+        }
         if reading_guide {
             self.loading.set(true);
             self.failed.set(false);
@@ -1549,8 +1573,15 @@ impl SportsStore {
         true
     }
 
+    /// Whether the snapshot is the answer of a read made after the wish.
+    fn entry_may_spend(self) -> bool {
+        let after = self.entry_focus_after.get();
+        self.snapshot
+            .with(|snapshot| snapshot.request == 0 || snapshot.request > after)
+    }
+
     fn reconcile(self) {
-        if self.entry_focus_pending.get() && self.focus_on_entry() {
+        if self.entry_focus_pending.get() && self.entry_may_spend() && self.focus_on_entry() {
             return;
         }
         let mut focus = self.focus.get_untracked();
@@ -1676,6 +1707,8 @@ impl SportsStore {
             }
             SportsControl::Refresh if self.fixture_failure() => {
                 self.entry_focus_pending.replace(true);
+                self.entry_focus_after
+                    .replace(self.fixture_requests.get_untracked().generation);
                 self.panel.set(Pane::Grid);
                 self.reload();
             }

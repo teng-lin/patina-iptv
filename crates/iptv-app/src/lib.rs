@@ -88,8 +88,8 @@ pub use test_support::pages::{mount_page_state, page_state_names};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use test_support::playback::{
-    PlaybackContinuation, main_tune_requests, sports_hub_landed, sports_hub_reloaded,
-    sports_rejections, watch_playback_continuation,
+    PlaybackContinuation, main_tune_requests, sports_hub_landed, sports_hub_publishes,
+    sports_hub_reloaded, sports_rejections, watch_playback_continuation,
 };
 /// Whether the hub has the saved Sports preferences (headless tests).
 #[cfg(feature = "test-support")]
@@ -192,6 +192,23 @@ pub fn hold_analysis() -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sende
     host::host_handle()
         .and_then(|owner| owner.hold_analysis())
         .expect("hold_analysis needs a started app")
+}
+
+/// The next `count` Sports guide reads pass their cutoff at once (headless tests).
+#[cfg(feature = "test-support")]
+pub fn expire_next_sports_reads(count: u32) {
+    host::host_handle()
+        .expect("expire_next_sports_reads needs a started app")
+        .expire_next_sports_reads(count);
+}
+
+/// Parks the answer of a Sports guide read, `skip` reads from now, until the
+/// gate is released or dropped (headless tests).
+#[cfg(feature = "test-support")]
+pub fn hold_sports_read_after(skip: u32) -> iptv_runtime::TestGate {
+    host::host_handle()
+        .and_then(|owner| owner.hold_sports_read_after(skip))
+        .expect("hold_sports_read_after needs a started app")
 }
 
 /// Count of protected tile PIN prompts deferred while the main gate was busy.

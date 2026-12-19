@@ -192,6 +192,7 @@ pub(crate) fn look_for_game(
             entry: ALL,
             owed: false,
             keep_scroll: false,
+            keep_columns: false,
             row: Some(0),
             view,
         });
@@ -385,13 +386,30 @@ pub(crate) fn refresh_game_guide(
     if let Some(updated) = project_game_guide(event.clone(), Some(snapshot), now)
         && updated != guide
     {
-        rebuild_in(ui, true, None, false, Some(updated));
+        // The rebuild keeps what the viewer has open while its game is still
+        // in the snapshot; a game that is gone closes it.
+        rebuild_in(
+            ui,
+            true,
+            None,
+            false,
+            Some(updated),
+            game_in_snapshot(snapshot, key),
+        );
     }
+}
+
+/// Whether the snapshot still lists the game a game guide was built for.
+fn game_in_snapshot(
+    snapshot: &iptv_runtime::sports::SportsSnapshot,
+    key: &iptv_core::sports::EventKey,
+) -> bool {
+    snapshot.events.iter().any(|event| &event.key == key)
 }
 
 pub(crate) fn leave_game_guide(ui: Owner) {
     if game_guide(ui).is_some() {
-        rebuild_in(ui, false, None, false, None);
+        rebuild_in(ui, false, None, false, None, false);
         crate::root::guide::command(ui, GuideCommand::JumpToNow);
     }
 }
@@ -411,7 +429,7 @@ pub(crate) fn back_from_game_guide(ui: Owner) -> bool {
 /// its channel (the content changed under it); a newly selected list
 /// starts where the core put the focus (its top).
 pub fn rebuild(ui: nsh_core::prelude::Owner, keep: bool) {
-    rebuild_in(ui, keep, None, false, game_guide(ui));
+    rebuild_in(ui, keep, None, false, game_guide(ui), false);
 }
 
 fn rebuild_in(
@@ -420,6 +438,7 @@ fn rebuild_in(
     explicit_entry: Option<usize>,
     keep_scroll: bool,
     game_guide: Option<Rc<crate::stores::guide::GameGuide>>,
+    keep_columns: bool,
 ) {
     // A groups column step still owed (`navigate`): its list shows from the
     // top at now, as a step shown at once does, not at the place the list
@@ -467,6 +486,7 @@ fn rebuild_in(
                 keep_scroll: keep_scroll
                     && !owed
                     && entry == crate::root::guide::list_entry_untracked(ui),
+                keep_columns,
                 row,
                 view: view.clone(),
             },
@@ -495,6 +515,7 @@ pub fn favorites_changed(ui: nsh_core::prelude::Owner) {
             None,
             !crate::root::chrome::keys_shown(ui),
             game_guide(ui),
+            false,
         );
     }
 }
@@ -732,7 +753,7 @@ fn listed(ui: nsh_core::prelude::Owner, channel: usize) -> usize {
     let entry = group_of(&*catalog, channel).map_or(ALL, |g| Entry::Group(g).index());
     // A direct selection (for example from Search) can reach an ungrouped
     // channel through the aggregate even when its category tab is hidden.
-    rebuild_in(ui, false, Some(entry), false, None);
+    rebuild_in(ui, false, Some(entry), false, None, false);
     crate::root::guide::list_rc_untracked(ui)
         .row_of(channel)
         .unwrap_or(0)
@@ -806,7 +827,7 @@ fn into_resume_list(ui: nsh_core::prelude::Owner, channel: usize, group: Option<
     forgo_preview(ui);
     if crate::root::guide::focus_untracked(ui).group != entry {
         crate::root::guide::command(ui, GuideCommand::SelectGroup(entry));
-        rebuild_in(ui, false, explicit_entry, false, None);
+        rebuild_in(ui, false, explicit_entry, false, None, false);
     }
     if crate::root::guide::list_rc_untracked(ui)
         .row_of(channel)
@@ -980,7 +1001,7 @@ pub fn back(ui: nsh_core::prelude::Owner) -> bool {
 /// Shows the groups column (the Groups key or the guide's corner Back control).
 pub fn open_groups(owner: Owner) {
     if game_guide(owner).is_some() {
-        rebuild_in(owner, false, None, false, None);
+        rebuild_in(owner, false, None, false, None, false);
     }
     crate::root::guide::command(owner, GuideCommand::OpenGroups);
 }
@@ -1033,7 +1054,7 @@ fn tap_list(ui: nsh_core::prelude::Owner, focus_step: FocusStep) -> Outcome {
 fn follow(ui: nsh_core::prelude::Owner, outcome: Outcome) {
     match outcome {
         Outcome::Preview => {
-            rebuild_in(ui, false, None, false, None);
+            rebuild_in(ui, false, None, false, None, false);
         }
         Outcome::Committed if crate::root::guide::focus_untracked(ui).hint => arm_hint(ui),
         Outcome::Watch => crate::root::guide::watch_focused(ui),
@@ -1394,5 +1415,40 @@ mod identity_tests {
                 Some("b")
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod game_guide_tests {
+    use super::game_in_snapshot;
+    use iptv_core::sports::{Event, EventKey, EventStatus, LeagueKey};
+
+    fn event(key: &str) -> Event {
+        Event {
+            key: EventKey(key.into()),
+            league: LeagueKey("fixture".into()),
+            participants: vec![],
+            interval: None,
+            status: EventStatus::Live,
+            scores: None,
+        }
+    }
+
+    /// #1273 item 2: a rebuild keeps the viewer's column only for a game the
+    /// snapshot still lists.
+    #[test]
+    fn a_game_guide_keeps_its_column_only_for_a_game_the_snapshot_lists() {
+        let mut snapshot = iptv_runtime::sports::SportsSnapshot::default();
+        snapshot.events.push(event("generated-a"));
+        assert!(game_in_snapshot(&snapshot, &EventKey("generated-a".into())));
+        assert!(!game_in_snapshot(
+            &snapshot,
+            &EventKey("generated-b".into())
+        ));
+        snapshot.events.clear();
+        assert!(!game_in_snapshot(
+            &snapshot,
+            &EventKey("generated-a".into())
+        ));
     }
 }

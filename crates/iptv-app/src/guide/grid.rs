@@ -714,6 +714,7 @@ mod tap_tests {
                     entry: 0,
                     owed: false,
                     keep_scroll: false,
+                    keep_columns: false,
                     row: Some(2),
                     view: ListView::new(Rc::new(SyntheticSchedule), next),
                 });
@@ -728,6 +729,7 @@ mod tap_tests {
                     entry: 0,
                     owed: false,
                     keep_scroll: false,
+                    keep_columns: false,
                     row: None,
                     view: ListView::new(Rc::new(SyntheticSchedule), next),
                 });
@@ -742,6 +744,7 @@ mod tap_tests {
                     entry: 0,
                     owed: false,
                     keep_scroll: false,
+                    keep_columns: false,
                     row: None,
                     view: ListView::new(Rc::new(SyntheticSchedule), next),
                 });
