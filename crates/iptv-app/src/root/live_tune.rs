@@ -726,6 +726,7 @@ fn gated_tune(
     if !crate::playback::player::allow_guide_channel(channel) || !before() {
         return false;
     }
+    listener::guide_start(ui);
     tune(ui, channel, playback, group);
     true
 }

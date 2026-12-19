@@ -336,8 +336,7 @@ fn the_finished_panel_hides_a_relocked_replay_in_the_cached_snapshot() {
     step(app.back());
     step(app.wait_for_gone(title, WAIT));
     step(app.wait_for(final_row));
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
 
     let release = crate::sports_playback::hold_analysis(app);
     let opens = iptv_app::player_opens(0);
@@ -651,8 +650,7 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     wait_watch_state(app, "No replay kept");
     crate::sports_ui::wait_text(app, "sports-ok-hint", "OK: see the channels");
     assert_finished_score_hidden(app);
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     step(app.fast_forward(Duration::from_secs(2 * 3_600)));
     open_rail_item(app, "Sports hub");
     step(app.wait_for("id:sports-screen"));
@@ -854,8 +852,7 @@ fn check_near_term_reminder(test: &str, surface: ReminderSurface, expire: bool) 
         step(app.back());
         step(app.wait_for_gone("id:menu-title", WAIT));
     }
-    step(app.press("id:sports-corner-back"));
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     let guide = "id:guide-ui >> id:guide-row >> text:/^(★ )?Local A$/";
     step(app.wait_for(guide));
     if surface != ReminderSurface::Guide {
@@ -1072,8 +1069,7 @@ fn relaunch_rebuilds_the_foreground_reminder_without_tuning() {
     std::fs::write(guide, xml.replace("</tv>", &listing)).unwrap();
     open_rail_item(&mut app, "Sports hub");
     step(app.press("id:sports-screen >> role:button[Update guide]"));
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(&mut app);
     step(app.wait_for_within("text:Generated Evening Update", WAIT));
     assert!(
         app.wait_for_within(reminder, Duration::from_secs(1))
