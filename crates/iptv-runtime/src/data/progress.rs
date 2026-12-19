@@ -226,11 +226,20 @@ pub(crate) fn start_import_with(
             let mut answered = false;
             // The next check this job asked for after its handoff was revoked.
             let mut unscheduled = None;
+            // Progress that came during the last frame, and the message that
+            // ended that frame early: handled first by the next pass.
+            let mut carried = None;
+            let mut pending = None;
             loop {
-                let mut progress = None;
+                let mut progress = carried.take();
                 let mut open = true;
-                // Sleeps until the import sends: its send wakes this task.
-                let mut next = rx.recv().await.ok_or(TryRecvError::Disconnected);
+                let mut next = match pending.take() {
+                    Some(next) => next,
+                    // Progress came during the frame: report it now.
+                    None if progress.is_some() => rx.try_recv(),
+                    // Sleeps until the import sends: its send wakes this task.
+                    None => rx.recv().await.ok_or(TryRecvError::Disconnected),
+                };
                 loop {
                     match next {
                         Ok(Msg::Progress(p)) => progress = Some(p),
@@ -363,8 +372,33 @@ pub(crate) fn start_import_with(
                 }
                 if reported {
                     // Progress comes as fast as a local file reads: repaint it
-                    // at most this often. No wait while nothing comes.
-                    owner.delay(PROGRESS_FRAME).await;
+                    // at most this often. No wait while nothing comes. Only
+                    // further progress waits the frame out: the result, any
+                    // other message or the import's end is handled at once.
+                    // A throttle may delay intermediate updates, never the
+                    // last one, so no import needs the app clock to finish.
+                    let mut frame = std::pin::pin!(owner.delay(PROGRESS_FRAME));
+                    loop {
+                        let woke = std::future::poll_fn(|cx| {
+                            if let std::task::Poll::Ready(message) = rx.poll_recv(cx) {
+                                return std::task::Poll::Ready(Some(message));
+                            }
+                            frame.as_mut().poll(cx).map(|()| None)
+                        })
+                        .await;
+                        match woke {
+                            Some(Some(Msg::Progress(p))) => carried = Some(p),
+                            Some(Some(message)) => {
+                                pending = Some(Ok(message));
+                                break;
+                            }
+                            Some(None) => {
+                                pending = Some(Err(TryRecvError::Disconnected));
+                                break;
+                            }
+                            None => break,
+                        }
+                    }
                 }
             }
             completion.finish();
