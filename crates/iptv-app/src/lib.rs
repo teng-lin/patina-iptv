@@ -202,6 +202,15 @@ pub fn expire_next_sports_reads(count: u32) {
         .expire_next_sports_reads(count);
 }
 
+/// Parks the answer of a Sports guide read, `skip` reads from now, until the
+/// gate is released or dropped (headless tests).
+#[cfg(feature = "test-support")]
+pub fn hold_sports_read_after(skip: u32) -> iptv_runtime::TestGate {
+    host::host_handle()
+        .and_then(|owner| owner.hold_sports_read_after(skip))
+        .expect("hold_sports_read_after needs a started app")
+}
+
 /// Count of protected tile PIN prompts deferred while the main gate was busy.
 #[cfg(feature = "test-support")]
 pub fn deferred_tile_prompts() -> u64 {

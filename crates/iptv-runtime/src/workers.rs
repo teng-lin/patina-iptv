@@ -213,6 +213,8 @@ pub(crate) struct Hooks {
     pub(crate) wizard_reports_delivered: std::sync::atomic::AtomicUsize,
     /// How many of the next Sports guide reads get no time at all.
     expired_reads: std::sync::atomic::AtomicU32,
+    /// A gate that parks one Sports guide read's answer, after `skip` more reads.
+    read_gate: Mutex<(u32, Option<Arc<crate::testing::GateState>>)>,
     released: Condvar,
     publication: Mutex<Option<Arc<crate::testing::GateState>>>,
     source_preparation: Mutex<Option<Arc<crate::testing::GateState>>>,
@@ -223,6 +225,20 @@ pub(crate) struct Hooks {
 }
 #[cfg(feature = "test-support")]
 impl Hooks {
+    pub(crate) fn hold_read_after(&self, skip: u32) -> crate::TestGate {
+        let gate = crate::TestGate::new();
+        *self.read_gate.lock().unwrap() = (skip, Some(gate.0.clone()));
+        gate
+    }
+    /// The gate for this read, once `skip` reads have gone by.
+    pub(crate) fn take_read_gate(&self) -> Option<Arc<crate::testing::GateState>> {
+        let mut held = self.read_gate.lock().unwrap();
+        if held.0 > 0 {
+            held.0 -= 1;
+            return None;
+        }
+        held.1.take()
+    }
     pub(crate) fn expire_next_reads(&self, count: u32) {
         self.expired_reads
             .store(count, std::sync::atomic::Ordering::SeqCst);

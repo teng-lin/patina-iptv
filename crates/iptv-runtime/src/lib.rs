@@ -606,6 +606,16 @@ impl HostHandle {
         }
     }
 
+    /// Parks the answer of a Sports guide read, `skip` reads from now (0 is
+    /// the next one), until the gate is released or dropped. The read runs;
+    /// its answer waits. The gate acknowledges when the read has parked.
+    #[cfg(feature = "test-support")]
+    pub fn hold_sports_read_after(&self, skip: u32) -> Option<TestGate> {
+        self.0
+            .upgrade()
+            .map(|service| service.hooks.hold_read_after(skip))
+    }
+
     /// Queue a test barrier ahead of the next analysis request.
     #[cfg(feature = "test-support")]
     pub fn hold_analysis(

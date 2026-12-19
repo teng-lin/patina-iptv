@@ -807,6 +807,8 @@ impl Runtime {
         } else {
             control
         };
+        #[cfg(feature = "test-support")]
+        let pause = self.services().service().hooks.take_read_gate();
         let ledger_control = control.clone();
         let budget =
             crate::inspection::query_budget(control.timeout.min(crate::inspection::QUERY_DEADLINE));
@@ -1027,6 +1029,17 @@ impl Runtime {
         let services = self.services();
         async move {
             let guide = guide.await;
+            #[cfg(feature = "test-support")]
+            if let Some(pause) = pause {
+                // The answer waits for the test; parking the job parks it too.
+                let waiting = iptv_import::work_ledger::running_here();
+                let _ = services
+                    .spawn_blocking(move || {
+                        let _waiting = waiting.enter();
+                        pause.pause()
+                    })
+                    .await;
+            }
             if !services.is_current() {
                 return Err(InspectionError::OwnerClosed);
             }
