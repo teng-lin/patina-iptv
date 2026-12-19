@@ -44,6 +44,7 @@
 //! render API draws black meanwhile. Each
 //! load sets its cache options first ([`map::load_options`]). mpv
 //! loads through the origin-scoped playback transport ([`map::http`]).
+//! Desktop prop `bufferSize` ([`crate::BufferSize`]) sizes those options.
 //! `IPTV_RS_AUDIO` names mpv's audio output (`null` mutes, for tests);
 //! `IPTV_RS_HWDEC` overrides `hwdec`; `IPTV_RS_LIVE_BRIDGE=0` turns
 //! bridging off.
@@ -355,6 +356,8 @@ struct Inner {
     /// A control thread that ended, kept until its replacement starts.
     dead: RefCell<Option<Worker>>,
     playback_diagnostics: Cell<bool>,
+    /// Read-ahead of the next load ([`crate::BUFFER_SIZE_PROP`]).
+    buffer: Cell<crate::BufferSize>,
     #[cfg(not(target_os = "ios"))]
     refresh: RefCell<refresh::Controller>,
     render: Cell<*mut ffi::mpv_render_context>,
@@ -428,6 +431,7 @@ impl Inner {
             worker: RefCell::new(worker),
             dead: RefCell::default(),
             playback_diagnostics: Cell::new(false),
+            buffer: Cell::default(),
             #[cfg(not(target_os = "ios"))]
             refresh: RefCell::default(),
             render: Cell::new(std::ptr::null_mut()),
@@ -523,6 +527,15 @@ impl Inner {
         #[cfg(not(target_os = "ios"))]
         if name == crate::MATCH_REFRESH_PROP {
             self.refresh.borrow_mut().set_policy(
+                value
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default(),
+            );
+            return;
+        }
+        if name == crate::BUFFER_SIZE_PROP {
+            // A stream already open keeps its buffer; a bad value is the default.
+            self.buffer.set(
                 value
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
                     .unwrap_or_default(),
@@ -780,7 +793,7 @@ impl Inner {
                 let public_only = st.public_only;
                 let allow_https_downgrade = st.allow_https_downgrade;
                 drop(st);
-                let options = map::load_options(live, keep_frame);
+                let options = map::load_options(live, keep_frame, self.buffer.get());
                 self.send(Cmd::Load {
                     load,
                     url,

@@ -796,6 +796,7 @@ fn ready_app(
     let controls = crate::wiring::playback_chrome::PlaybackChrome::new(chrome);
     let touch = TouchHook::new(move || crate::root::chrome::touched(ui));
     let playback_diagnostics = settings_wiring::bind(ui);
+    let desktop_buffer = settings_wiring::bind_player_buffer(ui);
     browse_playback::bind(ui);
     let desktop_refresh = crate::root::rate_match::bind(ui, rate_match);
     crate::root::multiview::bind_picker(ui);
@@ -906,11 +907,20 @@ fn ready_app(
             0,
             playback_diagnostics,
             desktop_refresh,
+            desktop_buffer,
         ))
         .children((1..player::SURFACES).map(move |s| {
             when(
                 move || multiview::mounted(ui, s) || player_windows::mounted(ui, s),
-                move || video::layer(player_store, s, playback_diagnostics, desktop_refresh),
+                move || {
+                    video::layer(
+                        player_store,
+                        s,
+                        playback_diagnostics,
+                        desktop_refresh,
+                        desktop_buffer,
+                    )
+                },
             )
         }))
         .child(ui_layers(ui, stores, touch))

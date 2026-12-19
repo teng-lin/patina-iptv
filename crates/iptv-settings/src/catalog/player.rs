@@ -251,6 +251,13 @@ pub static PLAYBACK: &[Setting] = &[
         choice(&SIZE, "small"),
         key("Buffer size: larger rides out network hiccups but makes switching slower."),
     ),
+    // default: ours — the player's long-standing read-ahead
+    playback(
+        "buffering",
+        crate::keys::DESKTOP_BUFFER.as_str(),
+        choice(&PLAYER_BUFFER, "standard"),
+        key("How far each player reads ahead. Low memory suits Multiview; Large rides out network hiccups. Applies to the next channel you open."),
+    ),
     // default: observed (07) — off
     playback(
         "frame_rate",
