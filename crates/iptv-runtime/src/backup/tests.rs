@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(test)]
+mod recovery;
+
 /// Each test owns an independent synthetic root with its own services.
 fn export(root: &Path, destination: &Path, settings: &str) -> Result<()> {
     super::export(&Services::for_tests(root), destination, settings)
