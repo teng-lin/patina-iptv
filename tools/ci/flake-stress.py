@@ -133,8 +133,22 @@ def guess_cause(message, section):
     return "unknown"
 
 
-def split_blocks(lines):
-    """[label, identity, first line index, [lines]] per test binary the log shows running."""
+def direct_binary(command):
+    """The test binary a suite runs directly (not through cargo), as (label, identity), else None."""
+    argv = shlex.split(command)
+    if not argv or argv[0] == "cargo":
+        return None
+    identity = Path(argv[0]).name
+    return re.sub(r"-[0-9a-f]{8,}$", "", identity), identity
+
+
+def split_blocks(lines, direct=None):
+    """[label, identity, first line index, [lines]] per test binary the log shows running.
+
+    A binary run directly (`direct`, from `direct_binary`) prints no `Running` header: its whole log is its block.
+    """
+    if direct and not any(RUNNING.match(line) for line in lines):
+        return [[direct[0], direct[1], 0, list(lines)]]
     blocks = []
     for index, line in enumerate(lines):
         running = RUNNING.match(line)
@@ -150,14 +164,14 @@ def split_blocks(lines):
     return blocks
 
 
-def binaries_run(text):
+def binaries_run(text, direct=None):
     """The identities of the test binaries a log shows running, in order."""
-    return list(dict.fromkeys(block[1] for block in split_blocks(text.split("\n"))))
+    return list(dict.fromkeys(block[1] for block in split_blocks(text.split("\n"), direct)))
 
 
-def unfinished_tests(text):
+def unfinished_tests(text, direct=None):
     """[(binary label, identity, test)] the log shows started or slow but never finished, for a run that hung."""
-    blocks = split_blocks(text.split("\n"))
+    blocks = split_blocks(text.split("\n"), direct)
     found = []
     for label, identity, _, block in blocks:
         done = {match.group("name") for match in map(TEST_DONE.match, block) if match}
@@ -168,7 +182,7 @@ def unfinished_tests(text):
     return found
 
 
-def parse_log(text):
+def parse_log(text, direct=None):
     """(failures, results) of one run's log.
 
     failures: dicts with binary, test, location, message, child, child_summary,
@@ -177,7 +191,7 @@ def parse_log(text):
     plus `ran` (tests the log shows running).
     """
     lines = text.split("\n")
-    blocks = split_blocks(lines)
+    blocks = split_blocks(lines, direct)
     failures, results = [], []
     for binary, identity, start, block in blocks:
         names = []
@@ -259,22 +273,39 @@ def summarize(rows, runs_per_suite, meta):
         """Runs in which this row's test could have run: its binary ran (a run that stopped earlier never ran it)."""
         return per_binary_runs.get(f"{row['suite']}|{row.get('binary_id')}", runs_per_suite.get(row["suite"], 0))
 
-    failing = {(row["suite"], row["binary"], row["test"]) for row in rows}
+    def identity(row):
+        return row.get("binary_id") or row["binary"]
+
+    # Several crates have an `it` binary: rows are grouped by the binary's identity, and a
+    # label two identities share is shown with the identity.
+    identities = collections.defaultdict(set)
+    for row in rows:
+        identities[(row["suite"], row["binary"])].add(identity(row))
+
+    def shown(row):
+        shared = len(identities[(row["suite"], row["binary"])]) > 1
+        return f"{row['binary']} ({identity(row)})" if shared else row["binary"]
+
+    def test_key(row):
+        return row["suite"], identity(row), row["test"]
+
+    failing = {test_key(row) for row in rows}
     out.append(f"- failing tests: {len(failing)}; failure rows: {len(rows)}")
     out.append("")
     per_test = collections.defaultdict(set)
-    denominators = {}
+    denominators, labels = {}, {}
     for row in rows:
-        per_test[(row["suite"], row["binary"], row["test"])].add(row["run"])
-        denominators[(row["suite"], row["binary"], row["test"])] = runs_of(row)
+        per_test[test_key(row)].add(row["run"])
+        denominators[test_key(row)] = runs_of(row)
+        labels[test_key(row)] = shown(row)
     out.append("## Failures per test")
     out.append("")
     if per_test:
         out += ["| Test | Binary | Failed | Rate | Causes |", "| --- | --- | --- | --- | --- |"]
         order = sorted(per_test.items(), key=lambda item: (-len(item[1]), item[0][2]))
-        for (suite, binary, test), failed_runs in order:
-            n = denominators[(suite, binary, test)]
-            causes = sorted({row["cause"] for row in rows if (row["suite"], row["binary"], row["test"]) == (suite, binary, test)})
+        for key, failed_runs in order:
+            test, binary, n = key[2], labels[key], denominators[key]
+            causes = sorted({row["cause"] for row in rows if test_key(row) == key})
             note = " (every run: not a flake)" if n and len(failed_runs) == n else ""
             out.append(f"| `{test}` | {binary} | {len(failed_runs)} of {n} | {len(failed_runs) / n:.0%}{note} | {'; '.join(causes)} |"
                        if n else f"| `{test}` | {binary} | {len(failed_runs)} of ? | ? | {'; '.join(causes)} |")
@@ -287,17 +318,17 @@ def summarize(rows, runs_per_suite, meta):
     if per_cause:
         out += ["| Cause | Failure rows | Distinct tests |", "| --- | --- | --- |"]
         for cause, group in sorted(per_cause.items(), key=lambda item: (-len(item[1]), item[0])):
-            out.append(f"| {cause} | {len(group)} | {len({(r['suite'], r['binary'], r['test']) for r in group})} |")
+            out.append(f"| {cause} | {len(group)} | {len({test_key(r) for r in group})} |")
     else:
         out.append("None.")
     out += ["", "## Failures per binary", ""]
     per_binary = collections.defaultdict(list)
     for row in rows:
-        per_binary[(row["suite"], row["binary"])].append(row)
+        per_binary[(row["suite"], identity(row))].append(row)
     if per_binary:
         out += ["| Suite | Binary | Failure rows | Distinct tests | Runs with a failure |", "| --- | --- | --- | --- | --- |"]
-        for (suite, binary), group in sorted(per_binary.items(), key=lambda item: (-len(item[1]), item[0])):
-            out.append(f"| {suite} | {binary} | {len(group)} | {len({r['test'] for r in group})} | "
+        for (suite, _), group in sorted(per_binary.items(), key=lambda item: (-len(item[1]), item[0])):
+            out.append(f"| {suite} | {shown(group[0])} | {len(group)} | {len({r['test'] for r in group})} | "
                        f"{len({r['run'] for r in group})} of {runs_of(group[0])} |")
     else:
         out.append("None.")
@@ -342,9 +373,14 @@ class Load:
             process = subprocess.Popen([sys.executable, "-c", "while True: pass", f"flake-stress-load-{os.getpid()}"],
                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                        preexec_fn=die_with_parent if sys.platform.startswith("linux") and not os.environ.get("FLAKE_STRESS_NO_PDEATHSIG") else None)
-            self.processes.append(process)
-            # PR_SET_PDEATHSIG exists only on Linux: the watchdog covers every platform.
-            WATCHDOG_INSTANCE.send(f"PID {process.pid}")
+            try:
+                self.processes.append(process)
+                # PR_SET_PDEATHSIG exists only on Linux: the watchdog covers every platform.
+                WATCHDOG_INSTANCE.send(f"PID {process.pid}")
+            except BaseException:
+                # A signal between Popen and registration: nothing else would kill this one.
+                process.kill()
+                raise
         atexit.register(self.stop)
         return count
 
@@ -464,8 +500,9 @@ def run_command(argv, log_path, timeout):
                                        env=child_environment())
         except OSError as error:
             return None, f"cannot start {argv[0]}: {error}", False
-        WATCHDOG_INSTANCE.send(f"GROUP {process.pid}")
         try:
+            # Inside the cleanup below: a signal during registration still kills the group.
+            WATCHDOG_INSTANCE.send(f"GROUP {process.pid}")
             return process.wait(timeout=timeout), "", False
         except subprocess.TimeoutExpired:
             kill_group(process.pid)
@@ -552,17 +589,25 @@ def main(argv=None):
         write(args.out / "summary.md", text + "\n")
         return text
 
+    held = {"on": False, "signum": None}  # a run's results being published: a signal waits for them
+
     def stopped(signum, _frame):
         # The runner sends SIGINT, then SIGTERM seconds later: the first one is enough.
         for other in (signal.SIGINT, signal.SIGTERM):
             signal.signal(other, signal.SIG_IGN)
+        if held["on"]:
+            held["signum"] = signum
+            return
         raise Stopped(signum)
 
     previous_handlers = {number: signal.signal(number, stopped) for number in (signal.SIGINT, signal.SIGTERM)}
     interrupted = None
     try:
         for index, command in enumerate(args.prepare, 1):
-            left = None if deadline is None else max(deadline - time.monotonic(), 1.0)
+            left = None if deadline is None else deadline - time.monotonic()
+            if left is not None and left <= 0:
+                meta["errors"].append(f"prepare step {index} not started: the {args.budget} s budget was used up: {command}")
+                continue
             code, note, _ = run_command(command_argv(command, args.wrapper), args.out / "logs" / f"prepare{index}.log", left)
             if code != 0:
                 meta["errors"].append(f"prepare step {index} failed ({note or f'exit {code}'}): {command}")
@@ -578,35 +623,48 @@ def main(argv=None):
                     started = time.monotonic()
                     current = (name, run)
                     code, note, hung = run_command(command_argv(command, args.wrapper), log, args.timeout)
-                    current = None
                     text = log.read_text(encoding="utf-8", errors="replace")
-                    failures, results_of_run = parse_log(text)
-                    runs_per_suite[name] = runs_per_suite.get(name, 0) + 1
-                    for identity in binaries_run(text):
-                        key = f"{name}|{identity}"
-                        binary_runs[key] = binary_runs.get(key, 0) + 1
+                    direct = direct_binary(command)
+                    failures, results_of_run = parse_log(text, direct)
+                    identities = binaries_run(text, direct)
                     ran = sum(result["passed"] + result["failed"] for result in results_of_run)
+                    crashed = any(CRASH.search(failure["message"]) for failure in failures)
+                    errors = []
                     if hung:
                         # A hang is a flake: data, with the tests that were running named.
-                        stuck = unfinished_tests(text) or [("unknown", f"{name} (no test started)", f"({name} suite)")]
+                        stuck = unfinished_tests(text, direct) or [("unknown", f"{name} (no test started)", f"({name} suite)")]
                         for label, identity, test in stuck:
                             failures.append({"binary": label, "binary_id": identity, "test": test, "location": "",
                                              "message": note, "child": False, "child_summary": None, "line": 0,
                                              "cause": "hang", **parse_suffix("")})
                     elif code is None:
-                        meta["errors"].append(f"{name} run {run}: {note}")
+                        errors.append(f"{name} run {run}: {note}")
+                    elif crashed and not results_of_run:
+                        pass  # A test process crashed before its result line: a failure row, not a broken harness.
                     elif not results_of_run:
-                        meta["errors"].append(f"{name} run {run}: no `test result:` line (exit {code}); the build or the command broke")
+                        errors.append(f"{name} run {run}: no `test result:` line (exit {code}); the build or the command broke")
                     elif ran == 0:
-                        meta["errors"].append(f"{name} run {run}: no test ran")
+                        errors.append(f"{name} run {run}: no test ran")
                     elif code != 0 and not failures:
-                        meta["errors"].append(f"{name} run {run}: exit {code} but no failing test found in the log")
-                    for failure in failures:
-                        row = {"run": run, "suite": name, **failure, "log": str(log.relative_to(args.out)),
-                               "wait_scale_in_env": meta["env_wait_scale"]}
-                        rows.append(row)
+                        errors.append(f"{name} run {run}: exit {code} but no failing test found in the log")
+                    new_rows = [{"run": run, "suite": name, **failure, "log": str(log.relative_to(args.out)),
+                                 "wait_scale_in_env": meta["env_wait_scale"]} for failure in failures]
+                    # The run's count, rows and errors go out together: a signal that arrives now waits
+                    # for them (one before this point leaves the run out of all three, and names it cut off).
+                    held["on"] = True
+                    runs_per_suite[name] = runs_per_suite.get(name, 0) + 1
+                    for identity in identities:
+                        key = f"{name}|{identity}"
+                        binary_runs[key] = binary_runs.get(key, 0) + 1
+                    meta["errors"].extend(errors)
+                    rows.extend(new_rows)
+                    for row in new_rows:
                         results.write(json.dumps(row) + "\n")
                     results.flush()
+                    current = None
+                    held["on"] = False
+                    if held["signum"] is not None:
+                        raise Stopped(held["signum"])
                     checkpoint(partial="the script has not finished (a job that was cut off leaves this file)")
                     print(f"{name} run {run}/{args.runs}: exit {code}, {ran} tests, {len(failures)} failed, "
                           f"{time.monotonic() - started:.0f} s", flush=True)

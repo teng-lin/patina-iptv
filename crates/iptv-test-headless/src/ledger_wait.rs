@@ -16,7 +16,11 @@ use std::time::Duration;
 
 /// The longest a step waits for its work to end, in real time. A bound of
 /// its own: it is not any step limit and `IPTV_TEST_WAIT_SCALE` does not
-/// scale it.
+/// scale it. It is checked between engine drives, which it does not
+/// interrupt: a drive that is under way adds its own nsh-testing bound
+/// (about 2 s to settle, up to 10 s for a clock move, which then fails with
+/// nsh's clock-stall error instead of the ledger's), so a step can end that
+/// much past it, still in bounded time.
 pub(super) const LIMIT: Duration = Duration::from_secs(10);
 
 /// `LIMIT`, or the shorter bound `IPTV_TEST_LEDGER_WAIT_LIMIT_MS` names (it

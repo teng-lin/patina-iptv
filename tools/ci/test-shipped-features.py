@@ -194,6 +194,43 @@ class ReleaseRecipe(unittest.TestCase):
                      "cargo fmt --check", "tools/cargo-slot build -p x"):
             self.assertIsNone(shipped.parse("x:1", line), line)
 
+    def test_a_powershell_array_that_cannot_be_read_whole_is_unreadable(self):
+        base = "$buildArgs = @('build', '--locked', '-p', 'iptv-app')\n"
+        self.assertEqual(drift_of("& cargo @buildArgs", text=base + "if ($Release) { $buildArgs += '--release' }\n"), [])
+        for added in ('$buildArgs += "--features", "work-ledger"', "$buildArgs += $extraArgs"):
+            found = drift_of("& cargo @buildArgs", text=base + added + "\n")
+            self.assertTrue(found, added)
+
+    def test_every_command_on_a_chained_line_is_read(self):
+        found = drift_of("cargo build -p iptv-app && cargo build -p iptv-app --features work-ledger")
+        self.assertTrue(any("test-only feature" in problem for problem in found), found)
+        found = drift_of("cargo build -p iptv-app; cargo build -p iptv-tui")
+        self.assertTrue(any("iptv-tui" in problem for problem in found), found)
+        self.assertEqual(drift_of("cargo build -p iptv-app && cargo build -p iptv-tunnel"), [])
+
+    def test_attached_option_values_are_read(self):
+        # Cargo 1.99.1 takes each of these spellings (checked: it reports the feature, target or package missing).
+        self.assertIn("test-only feature", " ".join(drift_of("cargo build -p iptv-app -Fwork-ledger")))
+        self.assertIn("does not list", " ".join(drift_of("cargo build -p iptv-app --target=riscv64gc-unknown-linux-gnu")))
+        self.assertIn("iptv-tui", " ".join(drift_of("cargo build -piptv-tui")))
+        self.assertIn("x/Cargo.toml", " ".join(drift_of("cargo build --manifest-path=x/Cargo.toml")))
+        self.assertEqual(drift_of('cargo build -p iptv-tunnel --target="$target"'), [])
+
+    def test_a_release_action_is_read_from_action_yaml_and_a_missing_one_fails(self):
+        for metadata, expected in (("action.yaml", "test-only feature"), (None, "no action.yml or action.yaml")):
+            with self.subTest(metadata=metadata), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / ".github/workflows").mkdir(parents=True)
+                (root / shipped.RELEASE_WORKFLOW).write_text("steps:\n  - uses: ./.github/actions/tool\n")
+                if metadata:
+                    (root / ".github/actions/tool").mkdir(parents=True)
+                    (root / ".github/actions/tool" / metadata).write_text(
+                        "runs:\n  steps:\n    - run: cargo build --release -p iptv-app --features work-ledger\n")
+                out = io.StringIO()
+                runner = Runner(lambda argv: self.fail("no query runs while the recipe drifts"))
+                self.assertEqual(shipped.check(root=root, runner=runner, out=out), 1)
+                self.assertIn(expected, out.getvalue())
+
     def test_artifact_workflows_outside_the_release_are_named(self):
         found, called = shipped.release_files()
         for workflow, reason in shipped.OTHER_ARTIFACTS.items():

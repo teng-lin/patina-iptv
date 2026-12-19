@@ -3,8 +3,10 @@ name: Flake stress
 # load (tools/ci/flake-stress.py), so failures can be counted per test and per
 # likely cause. Flaky failures are data, not a red job: the job fails only when
 # the harness itself broke (a build that failed, a suite that ran no test).
-# It never sets IPTV_TEST_WAIT_SCALE (ci.yml sets 2 on macOS): those crutches
-# are what these numbers are meant to justify removing.
+# It never sets IPTV_TEST_WAIT_SCALE (ci.yml sets 2 on macOS) and keeps the
+# guide-read deadline (IPTV_TEST_QUERY_DEADLINE=real: the app suite's
+# isolated.rs turns it off when the variable is unset): those crutches are
+# what these numbers are meant to justify removing.
 # Scheduled workflows run only from the default branch.
 on:
   schedule:
@@ -67,7 +69,8 @@ jobs:
           OUT: ${{ runner.temp }}/flake-stress
           IPTV_REQUIRE_PLAYER_TESTS: '1'
           IPTV_RS_TEST_JOBS: '6'
-          # IPTV_TEST_WAIT_SCALE and IPTV_TEST_QUERY_DEADLINE stay unset on purpose.
+          # IPTV_TEST_WAIT_SCALE stays unset on purpose; any value but `off` keeps the deadline.
+          IPTV_TEST_QUERY_DEADLINE: 'real'
         run: |
           python3 tools/ci/flake-stress.py --runs "$RUNS" --load "$LOAD" --out "$OUT" --timeout 2400 --budget 9000 \
             --prepare "cargo test --locked --features $FEATURES -p iptv-app --test app --no-run" \
@@ -113,6 +116,7 @@ jobs:
           IPTV_REQUIRE_PLAYER_TESTS: '1'
           IPTV_RS_TEST_JOBS: '12'
           # IPTV_TEST_WAIT_SCALE stays unset here although ci.yml sets 2 on macOS: this measures without it.
+          IPTV_TEST_QUERY_DEADLINE: 'real'
         run: |
           python3 tools/ci/flake-stress.py --runs "$RUNS" --load "$LOAD" --out "$OUT" --timeout 2400 --budget 9000 \
             --prepare "cargo test --locked --features $FEATURES -p iptv-app --test app --no-run" \
