@@ -3,6 +3,8 @@
 //! Media3 error-code names `iptv_core::playback::ErrorKind` classifies.
 //! Pure functions, tested without mpv.
 
+use crate::BufferSize;
+
 /// How mpv shows a picture-size mode (`pictureSize` prop): the same
 /// rectangle `PictureFrame.pictureSize()` gives the Android surface, clipped
 /// by the view.
@@ -119,41 +121,77 @@ pub fn keeps_frame_on_error(live: bool) -> bool {
     live
 }
 
-/// How much a live stream's cache reads ahead, s. A live stream cannot
-/// read past its live edge, so this is a cap, not a wait.
-pub const LIVE_CACHE_SECS: u32 = 20;
+/// How much one player's cache reads ahead and keeps behind.
+struct Cache {
+    /// Seconds a live stream reads ahead. A live stream cannot read past
+    /// its live edge, so this is a cap, not a wait.
+    live_secs: u32,
+    live_bytes: &'static str,
+    live_back_bytes: &'static str,
+    archive_bytes: &'static str,
+    archive_back_bytes: &'static str,
+}
 
-const LIVE_DEMUXER_MAX_BYTES: &str = "48MiB";
-const LIVE_DEMUXER_MAX_BACK_BYTES: &str = "8MiB";
-const ARCHIVE_DEMUXER_MAX_BYTES: &str = "64MiB";
-const ARCHIVE_DEMUXER_MAX_BACK_BYTES: &str = "16MiB";
+impl Cache {
+    const fn of(size: BufferSize) -> Self {
+        match size {
+            BufferSize::LowMemory => Cache {
+                live_secs: 10,
+                live_bytes: "24MiB",
+                live_back_bytes: "4MiB",
+                archive_bytes: "32MiB",
+                archive_back_bytes: "8MiB",
+            },
+            BufferSize::Standard => Cache {
+                live_secs: 20,
+                live_bytes: "48MiB",
+                live_back_bytes: "8MiB",
+                archive_bytes: "64MiB",
+                archive_back_bytes: "16MiB",
+            },
+            BufferSize::Large => Cache {
+                live_secs: 40,
+                live_bytes: "96MiB",
+                live_back_bytes: "16MiB",
+                archive_bytes: "128MiB",
+                archive_back_bytes: "32MiB",
+            },
+        }
+    }
+}
 
 /// mpv's options for one load (set as properties before `loadfile`).
 /// The cache is on for every stream, and playback starts as soon as the
 /// first frame decodes (`cache-pause-initial=no`: zapping waits for
-/// nothing more). A live stream keeps up to [`LIVE_CACHE_SECS`] ahead and
-/// after running dry waits for 2 s of it (not 1), so a stream with
+/// nothing more). A live stream keeps up to the buffer's `live_secs` ahead
+/// and after running dry waits for 2 s of it (not 1), so a stream with
 /// hiccups settles a little further behind live instead of stuttering. A
 /// reopen of a live stream (`reconnect`) starts three HLS segments back
 /// from the newest, as a first open does, rather than at the live edge;
 /// every load clears the spare's options of the bridge
 /// ([`super::worker`]). Both live and archive streams set explicit demuxer
-/// byte caps so mpv does not hold its 150 MiB + 50 MiB default per player.
-pub fn load_options(live: bool, reconnect: bool) -> Vec<(&'static str, String)> {
+/// byte caps, sized by `buffer`, so mpv does not hold its 150 MiB + 50 MiB
+/// default per player.
+pub fn load_options(
+    live: bool,
+    reconnect: bool,
+    buffer: BufferSize,
+) -> Vec<(&'static str, String)> {
+    let cache = Cache::of(buffer);
     let (cache_secs, pause_wait, max_bytes, max_back_bytes) = if live {
         (
-            LIVE_CACHE_SECS.to_string(),
+            cache.live_secs.to_string(),
             "2",
-            LIVE_DEMUXER_MAX_BYTES,
-            LIVE_DEMUXER_MAX_BACK_BYTES,
+            cache.live_bytes,
+            cache.live_back_bytes,
         )
     } else {
         // Catch-up and VOD read ahead up to the byte cap for smooth seeking.
         (
             "1000".to_owned(),
             "1",
-            ARCHIVE_DEMUXER_MAX_BYTES,
-            ARCHIVE_DEMUXER_MAX_BACK_BYTES,
+            cache.archive_bytes,
+            cache.archive_back_bytes,
         )
     };
     let lavf = if live && reconnect {
@@ -434,7 +472,7 @@ mod tests {
     #[test]
     fn load_options_buffer_live_streams_without_delaying_the_first_frame() {
         for (live, reconnect) in [(true, false), (true, true), (false, false), (false, true)] {
-            let o = load_options(live, reconnect);
+            let o = load_options(live, reconnect, BufferSize::Standard);
             assert_eq!(option(&o, "cache"), Some("yes"));
             assert_eq!(
                 option(&o, "cache-pause-initial"),
@@ -446,7 +484,7 @@ mod tests {
             unique.dedup();
             assert_eq!(names, unique);
         }
-        let live = load_options(true, false);
+        let live = load_options(true, false, BufferSize::Standard);
         assert_eq!(option(&live, "cache-secs"), Some("20"));
         assert_eq!(option(&live, "cache-pause-wait"), Some("2"));
         assert_eq!(option(&live, "demuxer-max-bytes"), Some("48MiB"));
@@ -456,18 +494,69 @@ mod tests {
             Some(""),
             "a first open: ffmpeg's own start, and no spare's options"
         );
-        let again = load_options(true, true);
+        let again = load_options(true, true, BufferSize::Standard);
         assert_eq!(
             option(&again, "demuxer-lavf-o"),
             Some("live_start_index=-3"),
             "a reopen starts segments back, not at the live edge"
         );
-        let archive = load_options(false, true);
+        let archive = load_options(false, true, BufferSize::Standard);
         assert_eq!(option(&archive, "cache-secs"), Some("1000"));
         assert_eq!(option(&archive, "cache-pause-wait"), Some("1"));
         assert_eq!(option(&archive, "demuxer-max-bytes"), Some("64MiB"));
         assert_eq!(option(&archive, "demuxer-max-back-bytes"), Some("16MiB"));
         assert_eq!(option(&archive, "demuxer-lavf-o"), Some(""));
+    }
+
+    /// Every size sets the same options, ordered low < standard < large,
+    /// and the standard one is what the player shipped with.
+    #[test]
+    fn buffer_sizes_scale_the_cache_and_standard_keeps_the_shipped_numbers() {
+        fn mib(options: &[(&'static str, String)], name: &str) -> u32 {
+            option(options, name)
+                .and_then(|v| v.strip_suffix("MiB"))
+                .and_then(|v| v.parse().ok())
+                .unwrap_or_else(|| panic!("{name} is a whole number of MiB"))
+        }
+        let names = |size, live| -> Vec<_> {
+            load_options(live, false, size)
+                .iter()
+                .map(|(n, _)| *n)
+                .collect()
+        };
+        let sizes = [
+            BufferSize::LowMemory,
+            BufferSize::Standard,
+            BufferSize::Large,
+        ];
+        for live in [true, false] {
+            for pair in sizes.windows(2) {
+                let (small, big) = (
+                    load_options(live, false, pair[0]),
+                    load_options(live, false, pair[1]),
+                );
+                assert_eq!(names(pair[0], live), names(pair[1], live));
+                for name in ["demuxer-max-bytes", "demuxer-max-back-bytes"] {
+                    assert!(
+                        mib(&small, name) < mib(&big, name),
+                        "{pair:?} {live} {name}"
+                    );
+                }
+            }
+        }
+        let secs = |size| -> u32 {
+            option(&load_options(true, false, size), "cache-secs")
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        assert!(secs(BufferSize::LowMemory) < secs(BufferSize::Standard));
+        assert!(secs(BufferSize::Standard) < secs(BufferSize::Large));
+        assert!(
+            secs(BufferSize::LowMemory) >= 10,
+            "below ten seconds a hiccup rebuffers at once"
+        );
+        assert_eq!(BufferSize::default(), BufferSize::Standard);
     }
 
     #[test]
