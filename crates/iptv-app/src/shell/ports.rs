@@ -87,6 +87,9 @@ impl NoticePort for LiveNoticePort {
             StoreNotice::FinishCurrentGuideChangesFirst => {
                 tr("Finish the current guide changes first")
             }
+            StoreNotice::WaitForTheGuideChangesStep => {
+                tr("Wait for the current guide step to finish")
+            }
             StoreNotice::ChangeSaveFailed => {
                 tr("The change could not be saved. Reopen the list and try again.")
             }

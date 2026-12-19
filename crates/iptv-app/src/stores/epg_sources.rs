@@ -227,15 +227,19 @@ impl EpgSourcesStore {
         }
     }
 
-    pub(crate) fn tap_item(self, index: usize) {
+    /// A press on the row that showed `shown`. The row is named by what it
+    /// showed, not by its place: the list may have been read again since
+    /// the viewer saw it, and the row that moved into that place is not the
+    /// one pressed. A row that is gone gets nothing; the list shows that.
+    pub(crate) fn tap_item(self, shown: Item) {
         if !self.owner.is_live() {
             return;
         }
-        let item = self
+        let listed = self
             .screen
-            .with_untracked(|s| s.as_ref().and_then(|s| s.items().get(index).copied()));
-        if let Some(item) = item {
-            self.apply(|s| s.tap(item));
+            .with_untracked(|s| s.as_ref().is_some_and(|s| s.items().contains(&shown)));
+        if listed {
+            self.apply(|s| s.tap(shown));
         }
     }
 
@@ -560,6 +564,9 @@ mod tests {
 
     #[derive(Default)]
     struct FakeState {
+        lines: Vec<SourceLine>,
+        updates: usize,
+        inspected: Vec<SourceId>,
         refreshed: usize,
         closed_parental: usize,
         notices: Vec<StoreNotice>,
@@ -573,7 +580,7 @@ mod tests {
             true
         }
         fn source_lines(&self, _playlist: SourceId) -> Vec<SourceLine> {
-            Vec::new()
+            self.0.borrow().lines.clone()
         }
         fn reusable_sources(&self, _playlist: SourceId) -> Vec<ReusableGuideSource> {
             Vec::new()
@@ -602,6 +609,7 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
         fn update_source(&self, _playlist: SourceId, _on_done: Box<dyn FnOnce(bool)>) -> bool {
+            self.0.borrow_mut().updates += 1;
             false
         }
         fn clear_source(
@@ -672,6 +680,60 @@ mod tests {
             assert_eq!(state.borrow().retired, 1);
             assert_eq!(state.borrow().closed_parental, 1);
             assert_eq!(state.borrow().dismissed, 1);
+        });
+        root.dispose();
+    }
+
+    fn line(feed: iptv_epg::FeedId) -> SourceLine {
+        SourceLine {
+            source: iptv_library::GuideSource {
+                feed,
+                provider_index: None,
+                url: SecretUrl::new("http://guide.example.test/e.xml"),
+                name: None,
+                enabled: true,
+                shift_minutes: 0,
+            },
+            result: None,
+        }
+    }
+
+    /// `tap_item` acts on the item it names, wherever the list now has it:
+    /// "Update the guide now" was the third row (one source, then Add); the
+    /// stored sources are read again (the source is gone) and the third row
+    /// is "Inspect guide coverage". Naming Update runs the update and opens
+    /// nothing. (The view's press is checked through the view:
+    /// `library_ui::epg_sources_view::tests`.)
+    #[test]
+    fn tap_item_acts_on_the_item_it_names_after_the_list_moves() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let state = Rc::new(RefCell::new(FakeState::default()));
+        state.borrow_mut().lines = vec![line(F)];
+        let looked = Rc::clone(&state);
+        let hooks = EpgSourcesHooks {
+            open_inspect: Rc::new(move |playlist| looked.borrow_mut().inspected.push(playlist)),
+            ..Default::default()
+        };
+        let (root, ()) = nsh_core::element::create_root(|| {
+            let store = EpgSourcesStore::new(
+                FakePort(Rc::clone(&state)),
+                NoopTasks,
+                FakeNotices(Rc::clone(&state)),
+                FakeKeyboard(Rc::clone(&state)),
+                hooks,
+            );
+            store.open(SourceId(7));
+            let pressed = 2;
+            let (shown, _) = store.item_at(pressed).unwrap();
+            assert_eq!(shown, Item::Update, "the row the viewer sees");
+            // The reload lands; the press arrives after it.
+            state.borrow_mut().lines.clear();
+            store.reload();
+            assert_eq!(store.item_at(pressed).unwrap().0, Item::Inspect, "moved up");
+            store.tap_item(shown);
+            assert!(state.borrow().inspected.is_empty(), "no other row opened");
+            assert_eq!(state.borrow().updates, 1, "the pressed row ran");
         });
         root.dispose();
     }

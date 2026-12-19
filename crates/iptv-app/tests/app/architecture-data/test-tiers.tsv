@@ -67,6 +67,7 @@ fake-store	stores/device_sync.rs	tests::the_remote_rests_on_the_first_device_and
 fake-store	stores/device_sync.rs	tests::the_sixth_digit_of_a_waiting_devices_number_sends
 fake-store	stores/device_sync.rs	tests::without_a_camera_import_shows_a_code_and_does_again_after_giving_up
 fake-store	stores/epg_sources.rs	tests::open_refreshes_status_and_close_retires_gate_and_closes_parental
+fake-store	stores/epg_sources.rs	tests::tap_item_acts_on_the_item_it_names_after_the_list_moves
 fake-store	stores/epg_sources.rs	tests::the_log_never_names_sources_or_links
 fake-store	stores/favorites_editor.rs	tests::open_toggle_add_all_and_confirm_clear
 fake-store	stores/guide_assign.rs	tests::assignment_presence_and_current_binding_precedence_preserve_empty_and_automatic_cases
@@ -82,6 +83,7 @@ fake-store	stores/guide_assign.rs	tests::reopening_while_save_is_pending_drops_r
 fake-store	stores/guide_inspect.rs	tests::open_audits_and_back_dismisses_typing_before_closing
 fake-store	stores/guide_repair.rs	tests::a_canceled_callback_cannot_finish_a_reopened_screen_at_the_same_generation
 fake-store	stores/guide_repair.rs	tests::a_preview_returning_after_back_is_released_and_cannot_restore_the_dialog
+fake-store	stores/guide_repair.rs	tests::an_apply_pressed_while_a_preview_is_made_is_refused_with_a_reason
 fake-store	stores/guide_repair.rs	tests::changing_the_draft_releases_its_plan_and_rejects_another_playlist
 fake-store	stores/guide_repair.rs	tests::delayed_pin_callback_ignores_closed_changed_or_reopened_screen
 fake-store	stores/guide_repair.rs	tests::history_opens_dismisses_inspection_input_and_apply_checks_pin
