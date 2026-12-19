@@ -11,8 +11,8 @@ The macOS and Windows downloads are preview builds.
 
 ### Added
 
-- The app-only VPN (**Settings → VPN**, off by default) now works on macOS and
-  Windows as well as Android and Linux. <!-- #1208 -->
+- The app-only VPN (**Settings → VPN**, off by default) now works on macOS as
+  well as Android and Linux; Windows follows in a later release. <!-- #1208 #1262 -->
 - Every player has its own sound on or off: the main player, each multiview
   tile and each desktop player window. Tiles get Sound on and Sound off in
   their menu and a speaker badge you can press; new tiles and windows still
