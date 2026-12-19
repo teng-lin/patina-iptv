@@ -31,8 +31,19 @@ async fn player_status(relay: &PlaybackRelay) -> u16 {
     line.split_whitespace().nth(1).unwrap().parse().unwrap()
 }
 
+// A tokio listener on a clone of `server`. On Unix the clone is a dup()
+// that shares the original's nonblocking flag; on Windows it is a new
+// socket handle (WSADuplicateSocketW) in blocking mode, and tokio cannot
+// tell. A blocking clone stalls the runtime's only thread in accept(), so
+// set the mode on the clone itself.
+fn async_listener(server: &TcpListener) -> tokio::net::TcpListener {
+    let clone = server.try_clone().unwrap();
+    clone.set_nonblocking(true).unwrap();
+    tokio::net::TcpListener::from_std(clone).unwrap()
+}
+
 async fn blocked_media(server: &TcpListener, url: &str, stale: &PlaybackRelay, path: &Path) {
-    let listener = tokio::net::TcpListener::from_std(server.try_clone().unwrap()).unwrap();
+    let listener = async_listener(server);
     // Permit private addresses so public-only validation cannot make
     // this pass when the provider connection bypasses the route.
     let policy = crate::host::transport::policy(false);
@@ -57,6 +68,55 @@ async fn blocked_media(server: &TcpListener, url: &str, stale: &PlaybackRelay, p
     );
 }
 
+// The child runs in a few seconds. Bound the wait so a hang fails with the
+// child's output instead of running into the CI job's timeout; the bound
+// only limits a failing run.
+fn wait_for_child(mut child: std::process::Child) -> std::process::Output {
+    use std::io::Read;
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut out);
+            }
+            out
+        })
+    };
+    let stdout = read(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let stderr = read(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(300);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "the isolated child did not finish in 300 s\nstdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&stdout.join().unwrap()),
+                String::from_utf8_lossy(&stderr.join().unwrap())
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    std::process::Output {
+        status,
+        stdout: stdout.join().unwrap(),
+        stderr: stderr.join().unwrap(),
+    }
+}
+
 #[test]
 fn route_loss_and_locked_restart() {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -75,8 +135,11 @@ fn route_loss_and_locked_restart() {
                 ),
             ])
             .env(CHILD, "1")
-            .output()
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .unwrap();
+        let result = wait_for_child(result);
         assert!(
             result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
             "{result:?}"
@@ -102,7 +165,7 @@ fn route_loss_and_locked_restart() {
         PlaybackRelay::start_with_policy(&url, &[], crate::host::transport::policy(false)).unwrap();
     server.set_nonblocking(true).unwrap();
     runtime.block_on(async {
-        let listener = tokio::net::TcpListener::from_std(server.try_clone().unwrap()).unwrap();
+        let listener = async_listener(&server);
         // Observe the exact request and shutdown of its keep-alive
         // socket. A lost request must not strand a blocking accept.
         let mut media = [0x5a; 188 * 8];
