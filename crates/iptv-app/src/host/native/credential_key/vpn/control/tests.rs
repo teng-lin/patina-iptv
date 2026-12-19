@@ -124,12 +124,12 @@ fn wait_for_child(mut child: std::process::Child) -> std::process::Output {
         }
         open
     };
-    if collect(scaled_duration(Duration::from_secs(300)), &mut output) > 0 {
+    if collect(scaled_duration(Duration::from_secs(120)), &mut output) > 0 {
         let _ = child.kill();
         let _ = child.wait();
         let still_open = collect(scaled_duration(Duration::from_secs(5)), &mut output);
         panic!(
-            "the isolated child did not finish in its 300 s budget \
+            "the isolated child did not finish in its 120 s budget \
              ({still_open} pipe(s) still open after the kill)\nstdout:\n{}\nstderr:\n{}",
             String::from_utf8_lossy(&output[0]),
             String::from_utf8_lossy(&output[1])
