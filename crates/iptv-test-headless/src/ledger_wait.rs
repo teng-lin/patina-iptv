@@ -1,9 +1,9 @@
 //! A scenario step that waits for the off-engine work it started.
 //!
-//! After an action settles, a module that opted in (see
-//! `ledger-wait-modules.tsv`) drives the engine until the work ledger
+//! After an action settles, a scenario drives the engine until the work ledger
 //! (`iptv_import::work_ledger`) holds no token, then drives it once more so
-//! the results that work posted are applied. It waits for the real
+//! the results that work posted are applied. Every module waits by default;
+//! `ledger-wait-modules.tsv` lists the exclusions. It waits for the real
 //! completion signal, never for a duration: `LIMIT` only bounds a step
 //! whose work never ends, and then the step fails naming the tokens held.
 //!
@@ -47,8 +47,9 @@ pub fn rounds() -> usize {
     ROUNDS.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-/// The modules that opted in.
-const MODULES: &str = include_str!("../ledger-wait-modules.tsv");
+/// The exclusions: modules and scenarios that do not wait, each with a reason
+/// (a shrink-only list, `architecture::ledger_wait`).
+const EXCLUSIONS: &str = include_str!("../ledger-wait-modules.tsv");
 
 /// What the wait does, as `IPTV_TEST_LEDGER_WAIT` says (controls of the
 /// pilot, see `docs/test-stability.md`).
@@ -62,10 +63,10 @@ pub(super) enum Mode {
     Slower(Duration),
 }
 
-/// How the scenario named `scenario` waits, or `None` when its module did
-/// not opt in.
+/// How the scenario named `scenario` waits, or `None` when it or its module
+/// is excluded.
 pub(super) fn mode(scenario: &str) -> Option<Mode> {
-    if !opted_in(scenario) {
+    if excluded_from_wait(scenario) {
         return None;
     }
     Some(
@@ -86,23 +87,24 @@ pub(super) fn mode(scenario: &str) -> Option<Mode> {
 }
 
 fn rows() -> impl Iterator<Item = &'static str> {
-    MODULES
+    EXCLUSIONS
         .lines()
         .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
         .filter_map(|line| line.split('\t').next())
 }
 
-fn opted_in(scenario: &str) -> bool {
+/// Whether the scenario, or the module it belongs to, is on the exclusion list.
+fn excluded_from_wait(scenario: &str) -> bool {
     let module = scenario.split("::").next().unwrap_or(scenario);
-    rows().any(|name| name == module) && !rows().any(|name| name == scenario)
+    rows().any(|name| name == module || name == scenario)
 }
 
-/// The modules that opted in, for the check that each one exists.
+/// The modules excluded as a whole, for the check that each one exists.
 pub fn modules() -> Vec<&'static str> {
     rows().filter(|name| !name.contains("::")).collect()
 }
 
-/// The scenarios excluded from their module's wait.
+/// The scenarios excluded from a module that otherwise waits.
 pub fn excluded() -> Vec<&'static str> {
     rows().filter(|name| name.contains("::")).collect()
 }
@@ -112,20 +114,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_listed_module_waits() {
-        assert!(opted_in("combined_playlists::a_test"));
-        assert!(!opted_in("combined::a_test"));
-        assert!(!opted_in("guide_nav::a_test"));
-        assert_eq!(mode("guide_nav::a_test"), None);
-        // An excluded scenario does not wait; its neighbours do.
-        let excluded = excluded().first().copied().expect("an exclusion");
-        assert!(!opted_in(excluded));
-        assert_eq!(mode(excluded), None);
+    fn every_scenario_waits_unless_it_or_its_module_is_excluded() {
+        assert!(!excluded_from_wait("guide_nav::a_test"));
+        assert!(mode("guide_nav::a_test").is_some());
+        assert!(!excluded_from_wait("no_such_module::a_test"));
+        // An excluded scenario, or a scenario of an excluded module, does not wait.
+        for name in rows() {
+            assert!(excluded_from_wait(name), "{name}");
+            assert_eq!(mode(name), None, "{name}");
+        }
     }
 
     #[test]
     fn every_line_names_its_module_and_why() {
-        for line in MODULES.lines().filter(|l| !l.starts_with('#')) {
+        for line in EXCLUSIONS.lines().filter(|l| !l.starts_with('#')) {
             let (name, why) = line.split_once('\t').expect("module, a tab, and why");
             assert!(!name.is_empty() && !why.trim().is_empty(), "{line}");
         }

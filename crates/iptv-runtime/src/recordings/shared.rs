@@ -503,7 +503,14 @@ impl Runtime {
                     let _gate = gate.lock().await;
                     #[cfg(feature = "test-support")]
                     if let Some(pause) = pause {
-                        let _ = work.spawn_blocking(move || pause.pause()).await;
+                        // The task waits for this job: parking the job parks it too.
+                        let waiting = iptv_import::work_ledger::running_here();
+                        let _ = work
+                            .spawn_blocking(move || {
+                                let _waiting = waiting.enter();
+                                pause.pause()
+                            })
+                            .await;
                     }
                     #[cfg(not(feature = "test-support"))]
                     let _ = work;
@@ -874,7 +881,14 @@ impl Runtime {
                 trace_preparation("acquired surface gate");
                 #[cfg(feature = "test-support")]
                 if let Some(pause) = pause {
-                    let _ = work.spawn_blocking(move || pause.pause()).await;
+                    // The task waits for this job: parking the job parks it too.
+                    let waiting = iptv_import::work_ledger::running_here();
+                    let _ = work
+                        .spawn_blocking(move || {
+                            let _waiting = waiting.enter();
+                            pause.pause()
+                        })
+                        .await;
                 }
                 let result = async {
                     trace_preparation("retiring unused inputs");

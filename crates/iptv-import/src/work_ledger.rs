@@ -115,6 +115,35 @@ pub struct Hold {
     _suspended: imp::Suspended,
 }
 
+/// The work running on this thread now, to be marked running on another
+/// thread: a task that awaits a blocking job it spawned hands its own work to
+/// that job, so a gate that parks the job ([`hold`]) parks the task waiting on
+/// it too, and the ledger does not count a task that cannot end.
+pub fn running_here() -> Inherited {
+    Inherited {
+        _running: imp::running_here(),
+    }
+}
+
+/// See [`running_here`].
+pub struct Inherited {
+    _running: imp::Inherited,
+}
+
+impl Inherited {
+    /// Marks the inherited work running on this thread until the guard drops.
+    pub fn enter(&self) -> Inheriting {
+        Inheriting {
+            _entered: imp::enter_inherited(&self._running),
+        }
+    }
+}
+
+/// See [`Inherited::enter`].
+pub struct Inheriting {
+    _entered: imp::EnteredMany,
+}
+
 /// Takes a token for work queued or spawned now, named `name`. With the
 /// feature off, or inside [`long_lived`], it holds nothing.
 pub fn begin(name: Name) -> Token {
@@ -467,7 +496,9 @@ const _: () = assert!(
         && std::mem::size_of::<Running>() == 0
         && std::mem::size_of::<Hold>() == 0
         && std::mem::size_of::<LongLived>() == 0
-        && std::mem::size_of::<Parking>() == 0,
+        && std::mem::size_of::<Parking>() == 0
+        && std::mem::size_of::<Inherited>() == 0
+        && std::mem::size_of::<Inheriting>() == 0,
     "a work-ledger handle is not zero-sized without the `work-ledger` feature"
 );
 
@@ -628,6 +659,30 @@ mod imp {
             ended: AtomicBool::new(false),
             queued: AtomicBool::new(false),
         })))
+    }
+
+    #[derive(Clone)]
+    pub(super) struct Inherited(Vec<Arc<Entry>>);
+
+    pub(super) fn running_here() -> Inherited {
+        Inherited(RUNNING.with(|running| running.borrow().clone()))
+    }
+
+    pub(super) struct EnteredMany(usize);
+
+    pub(super) fn enter_inherited(inherited: &Inherited) -> EnteredMany {
+        RUNNING.with(|running| running.borrow_mut().extend(inherited.0.iter().cloned()));
+        EnteredMany(inherited.0.len())
+    }
+
+    impl Drop for EnteredMany {
+        fn drop(&mut self) {
+            RUNNING.with(|running| {
+                let mut running = running.borrow_mut();
+                let keep = running.len().saturating_sub(self.0);
+                running.truncate(keep);
+            });
+        }
     }
 
     pub(super) struct Entered(bool);
@@ -884,6 +939,17 @@ mod imp {
 
     pub(super) fn begin(_: Name) -> Held {
         Held
+    }
+
+    pub(super) struct Inherited;
+    pub(super) struct EnteredMany;
+
+    pub(super) fn running_here() -> Inherited {
+        Inherited
+    }
+
+    pub(super) fn enter_inherited(_: &Inherited) -> EnteredMany {
+        EnteredMany
     }
 
     pub(super) fn enter(_: &Held) -> Entered {
