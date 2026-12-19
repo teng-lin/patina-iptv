@@ -100,7 +100,9 @@ pub const SOUND_FOLLOWS_TILE: BoolKey = BoolKey("player.sound_follows_tile");
 /// Separate opt-in so restoring TV settings cannot change a desktop monitor.
 pub const DESKTOP_AFR: BoolKey = BoolKey("playback.desktop_afr");
 /// How much each desktop player reads ahead. Separate from the TV's
-/// `playback.buffer` so restoring TV settings cannot change a desktop's memory.
+/// `playback.buffer` so a TV backup's buffer is never read as a desktop's. A
+/// restore replaces every setting, so a backup without this key leaves the
+/// default (standard), as for any other setting it lacks.
 pub const DESKTOP_BUFFER: EnumKey = EnumKey("playback.desktop_buffer");
 /// Android TV matches the display to full-screen content.
 pub const AFR: BoolKey = BoolKey("playback.afr");
