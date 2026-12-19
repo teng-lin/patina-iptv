@@ -75,6 +75,7 @@ pub fn layer(
     surface: usize,
     playback_diagnostics: Signal<bool>,
     desktop_refresh: Signal<iptv_player_mpv::RefreshPolicy>,
+    desktop_buffer: Signal<iptv_player_mpv::BufferSize>,
 ) -> impl IntoElement {
     let hooks = store.hooks();
     let observation = SourceObservation {
@@ -124,6 +125,13 @@ pub fn layer(
     if crate::host::DESKTOP || crate::host::ANDROID {
         player = player.prop(iptv_player_mpv::PLAYBACK_DIAGNOSTICS_PROP, move || {
             serde_json::json!(playback_diagnostics.get())
+        });
+    }
+    if crate::host::DESKTOP {
+        // Every tile reads ahead by the same amount, so a multiview of four
+        // holds four times one tile's buffer.
+        player = player.prop(iptv_player_mpv::BUFFER_SIZE_PROP, move || {
+            serde_json::json!(desktop_buffer.get())
         });
     }
     if crate::host::DESKTOP && surface == 0 {

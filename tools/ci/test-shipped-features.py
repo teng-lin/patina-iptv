@@ -30,7 +30,8 @@ iptv-app v0.2.5 (/w/crates/iptv-app)|test-support,work-ledger
 iptv-import feature "work-ledger"
 iptv-import v0.2.5 (/w/crates/iptv-import)|work-ledger
 iptv-net v0.2.5 (/w/crates/iptv-net)|test-support,vpn,work-ledger (*)
-iptv-runtime v0.2.5 (/w/crates/iptv-runtime)|native,test-support,work-ledger
+iptv-runtime feature "test-pin-cost"
+iptv-runtime v0.2.5 (/w/crates/iptv-runtime)|native,test-pin-cost,test-support,work-ledger
 iptv-test-headless v0.2.5 (/w/crates/iptv-test-headless)|boundary-audit
 """
 
@@ -68,8 +69,8 @@ class ShippedFeatures(unittest.TestCase):
     def test_the_ledger_test_support_and_the_harness_are_problems(self):
         self.assertEqual(shipped.problems(shipped.enabled(TEST_BUILD)), [
             "iptv-app/test-support", "iptv-app/work-ledger", "iptv-import/work-ledger",
-            "iptv-net/test-support", "iptv-net/work-ledger", "iptv-runtime/test-support",
-            "iptv-runtime/work-ledger", "package iptv-test-headless",
+            "iptv-net/test-support", "iptv-net/work-ledger", "iptv-runtime/test-pin-cost",
+            "iptv-runtime/test-support", "iptv-runtime/work-ledger", "package iptv-test-headless",
         ])
         # Any package's test-support, not only ours.
         self.assertEqual(shipped.problems({"some-crate": {"test-support"}}), ["some-crate/test-support"])
@@ -92,6 +93,24 @@ class ShippedFeatures(unittest.TestCase):
         self.assertEqual(shipped.check(runner=Runner(answer), out=out), 1)
         self.assertIn("error: iptv-app on aarch64-linux-android turns on test-only features: "
                       "iptv-app/test-support", out.getvalue())
+
+    def test_a_shipped_build_with_only_the_pin_test_cost_fails(self):
+        pin_cost = CLEAN.replace("|default,native", "|default,native,test-pin-cost")
+        def answer(argv):
+            return TEST_BUILD if is_control(argv) else pin_cost if "aarch64-apple-ios" in argv else CLEAN
+        out = io.StringIO()
+        self.assertEqual(shipped.check(runner=Runner(answer), out=out), 1)
+        self.assertIn("error: iptv-app on aarch64-apple-ios turns on test-only features: "
+                      "iptv-runtime/test-pin-cost\n", out.getvalue())
+
+    def test_a_control_without_the_pin_test_cost_is_blind(self):
+        no_pin_cost = TEST_BUILD.replace('iptv-runtime feature "test-pin-cost"\n', "").replace(
+            "native,test-pin-cost,", "native,")
+        runner = Runner(lambda argv: no_pin_cost)
+        out = io.StringIO()
+        self.assertEqual(shipped.check(runner=runner, out=out), 1)
+        self.assertIn("no iptv-runtime/test-pin-cost", out.getvalue())
+        self.assertEqual(len(runner.calls), 1)
 
     def test_a_blind_query_fails_before_reading_any_shipped_build(self):
         runner = Runner(lambda argv: CLEAN)
@@ -157,7 +176,8 @@ class ReleaseRecipe(unittest.TestCase):
         # The review's mutation d3.
         found = drift_of("        run: cargo build --release -p iptv-app --features iptv-app/test-support")
         self.assertTrue(any("test-only feature" in problem for problem in found), found)
-        for flags in ("-F work-ledger", "--features=iptv-runtime/test-support", "--all-features",
+        for flags in ("-F work-ledger", "--features=iptv-runtime/test-support", "-F iptv-runtime/test-pin-cost",
+                      "--all-features",
                       "--no-default-features", "--features vpn"):
             self.assertNotEqual(drift_of(f"cargo build --release -p iptv-app {flags}"), [], flags)
 

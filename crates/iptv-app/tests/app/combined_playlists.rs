@@ -537,10 +537,35 @@ fn multiview_picker_expansion_preserves_the_guides_category_and_saved_expansion(
     );
 }
 
+/// A local server's replies to `target`, withheld until [`Self::release`].
+pub(super) struct HeldReplies {
+    gate: Arc<(Mutex<bool>, std::sync::Condvar)>,
+    /// While held, the requests waiting for a reply are parked in the work
+    /// ledger (`work_ledger::hold_server`); it ends with the release or with
+    /// this helper.
+    parked: Mutex<Option<iptv_import::work_ledger::ServerHold>>,
+}
+
+impl HeldReplies {
+    /// `gate`, which the server's threads wait on, holds back the replies
+    /// to `target` (`host:port`, or `host:port/path`).
+    fn new(gate: Arc<(Mutex<bool>, std::sync::Condvar)>, target: String) -> Self {
+        Self {
+            gate,
+            parked: Mutex::new(Some(iptv_import::work_ledger::hold_server(target))),
+        }
+    }
+
+    pub(super) fn release(&self) {
+        *self.gate.0.lock().unwrap() = true;
+        // Before the replies go: the waiting requests count again.
+        drop(self.parked.lock().unwrap().take());
+        self.gate.1.notify_all();
+    }
+}
+
 /// A local M3U server that answers only once released.
-pub(super) fn held_playlist(
-    playlist: &'static str,
-) -> (String, Arc<(Mutex<bool>, std::sync::Condvar)>) {
+pub(super) fn held_playlist(playlist: &'static str) -> (String, HeldReplies) {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/synthetic.m3u", listener.local_addr().unwrap());
@@ -570,14 +595,22 @@ pub(super) fn held_playlist(
             });
         }
     });
-    (url, release)
+    let held = HeldReplies::new(release, listener_target(&url));
+    (url, held)
+}
+
+/// The `host:port` of a test server's `url`, as the work ledger names it.
+fn listener_target(url: &str) -> String {
+    let target = iptv_import::work_ledger::server_target(url).expect("a server's url");
+    target
+        .split_once('/')
+        .map_or(target.clone(), |(server, _)| server.to_owned())
 }
 
 /// The combined guide with its second playlist, Beta, on screen while the
-/// first, Alpha, is still downloading. Setting the returned flag lets Alpha in.
-fn second_playlist_first(
-    home: &crate::isolated::Home,
-) -> (Headless, Arc<(Mutex<bool>, std::sync::Condvar)>) {
+/// first, Alpha, is still downloading. Releasing the returned server lets
+/// Alpha in.
+fn second_playlist_first(home: &crate::isolated::Home) -> (Headless, HeldReplies) {
     let dir = home.data_dir();
     std::fs::create_dir_all(&dir).unwrap();
     let mut settings = Settings::new();
@@ -619,9 +652,8 @@ fn second_playlist_first(
     (app, release)
 }
 
-fn release_playlist(release: &(Mutex<bool>, std::sync::Condvar)) {
-    *release.0.lock().unwrap() = true;
-    release.1.notify_all();
+pub(super) fn release_playlist(release: &HeldReplies) {
+    release.release();
 }
 
 #[test]
@@ -1222,16 +1254,7 @@ fn saving_a_playlist_order_draft_rechecks_settings_access() {
     let zulu = seed(&mut store, home.path(), "Zulu");
     store.set_all_playlists(true).unwrap();
     store
-        .set_parental_credential(&iptv_store_sqlite::parental::ParentalCredential {
-            salt: [0x63; 16],
-            verifier: [
-                108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236, 123, 169,
-                134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
-            ],
-            recovery_verifier: [0; 32],
-            failures: 0,
-            retry_after: 0,
-        })
+        .set_parental_credential(&crate::parental::pin_2468())
         .unwrap();
     drop(store);
     let mut settings = Settings::new();
@@ -2062,11 +2085,15 @@ fn adding_second_playlist_opens_combined_browser_without_management_switch() {
 /// A generated account permits only TS and one connection. Its first guide is
 /// held until the Add result has joined the browser; another account import is
 /// rejected so retaining the successful result cannot depend on a second fetch.
+///
+/// Only the guide's replies are parked in the work ledger while held: the
+/// held first account shares its path with the replies that are not held, so
+/// it stays counted.
 type DelayedAccount = (
     String,
     Arc<std::sync::atomic::AtomicUsize>,
     Arc<std::sync::atomic::AtomicUsize>,
-    Arc<(Mutex<bool>, std::sync::Condvar)>,
+    HeldReplies,
 );
 
 fn delayed_account(hold_first_account: bool) -> DelayedAccount {
@@ -2170,7 +2197,7 @@ fn delayed_account(hold_first_account: bool) -> DelayedAccount {
         format!("http://127.0.0.1:{port}"),
         accounts,
         guides,
-        release,
+        HeldReplies::new(release, format!("127.0.0.1:{port}/xmltv.php")),
     )
 }
 
@@ -2230,8 +2257,7 @@ fn automatic_join_keeps_account_format_limit_and_the_original_guide_job_and_time
         1,
         "joining must reuse the completed account import"
     );
-    *release.0.lock().unwrap() = true;
-    release.1.notify_all();
+    release.release();
     step(app.wait_for_within("text:Delayed Beta guide 1", Duration::from_secs(20)));
     // This is the original Add's post-playlist Guide message, not a reimport.
     let opened: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -2361,8 +2387,7 @@ fn automatic_join_reloads_previous_source_whose_account_refresh_is_still_pending
         2,
         "an unfinished previous import must be replaced, not retained as provisional cached rows"
     );
-    *release.0.lock().unwrap() = true;
-    release.1.notify_all();
+    release.release();
     step(app.wait_for_within("text:Delayed Beta guide 1", Duration::from_secs(20)));
     step(app.wait_for("text:Added Alpha"));
     assert!(
@@ -2506,6 +2531,9 @@ fn exercise_previous_guide_handoff(home: &super::isolated::Home, action: Previou
     })
     .unwrap();
     step(app.wait_for_within("text:Previous original guide", Duration::from_secs(20)));
+    // The first guide download was answered: from now on the server holds
+    // the guide's replies until released.
+    let release = HeldReplies::new(release, format!("{}/guide.xml", listener_target(&base)));
     if manual_guide {
         step(app.open_guide_groups());
         step(app.press_key("left"));
@@ -2590,8 +2618,7 @@ fn exercise_previous_guide_handoff(home: &super::isolated::Home, action: Previou
         step(app.press("id:guide-sources-screen >> text:Delete"));
         step(app.wait_for_gone("text:Previous original guide", Duration::from_secs(5)));
     }
-    *release.0.lock().unwrap() = true;
-    release.1.notify_all();
+    release.release();
     if let Some(finished) = finished {
         step(app.wait_outside(
             "superseded refresh finished",
@@ -2648,6 +2675,8 @@ fn forty_cached_sources_open_while_both_network_workers_are_stalled() {
     std::fs::create_dir_all(&directory).unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/synthetic.m3u", listener.local_addr().unwrap());
+    // The server never answers: its requests are held for the whole scenario.
+    let _stalled = iptv_import::work_ledger::hold_server(listener_target(&url));
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stopped = stop.clone();
     let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));

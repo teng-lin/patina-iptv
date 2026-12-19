@@ -920,6 +920,53 @@ fn a_source_plays_through_the_render_api() {
     p.wait_prop(c"idle-active", "yes");
 }
 
+/// `bufferSize` sizes the cache of the next load, live or archive; a value
+/// the player does not know is the standard size, and a stream already
+/// playing keeps the cache it started with.
+#[test]
+fn the_buffer_size_prop_sizes_the_next_loads_cache() {
+    let _serial = serial();
+    let Some((dir, gpu)) = rig() else { return };
+    let Some(clip) = clip(dir.path(), "blue", 6.0) else {
+        return;
+    };
+    let server = Server::start(vec![("/blue.ts", Answer::Body(clip))]);
+    let mut p = Player::new();
+    assert!(p.inner.create_render());
+    let mib = |p: &Player| -> u64 {
+        p.prop(c"demuxer-max-bytes")
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+            >> 20
+    };
+    // (prop value, live MiB, archive MiB)
+    let cases = [
+        (json!("low_memory"), 24, 32),
+        (json!("large"), 96, 128),
+        (json!("standard"), 48, 64),
+        (json!("not-a-size"), 48, 64),
+    ];
+    let mut token = 0;
+    for (size, live, archive) in cases {
+        p.set(crate::BUFFER_SIZE_PROP, size.clone());
+        for (is_live, want) in [(true, live), (false, archive)] {
+            // A new token reopens the same address.
+            token += 1;
+            p.clear();
+            p.set(
+                "source",
+                json!({ "url": server.url("/blue.ts"), "live": is_live, "token": token }),
+            );
+            p.wait_state(Some(&gpu), "ready");
+            assert_eq!(mib(&p), want, "{size} live={is_live}");
+        }
+    }
+    // Changing the size while a stream plays leaves its cache alone.
+    p.set(crate::BUFFER_SIZE_PROP, json!("low_memory"));
+    assert_eq!(mib(&p), 64, "the playing archive stream keeps its cache");
+}
+
 /// A failed stream: `error` with Media3's code (and the server's status),
 /// then `idle`, black.
 #[test]

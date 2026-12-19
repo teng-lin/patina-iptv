@@ -150,7 +150,10 @@ impl SettingsPort for FakeSettingsPort {
 
     fn platform_offer(&self, key: &str) -> Offer {
         match key {
-            "catchup.forward_step" | "catchup.rewind_step" | "playback.desktop_afr"
+            "catchup.forward_step"
+            | "catchup.rewind_step"
+            | "playback.desktop_afr"
+            | "playback.desktop_buffer"
                 if self.advanced =>
             {
                 Offer::Advanced

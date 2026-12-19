@@ -15,10 +15,6 @@ use std::{
 
 /// Length of the one generated program every fixture uses.
 const FIXTURE_SPAN: i64 = 7200;
-/// The bound for a parental PIN hash (`docs/test-stability.md` category 6):
-/// PBKDF2 PIN setup and verification waits get 20 s, kept apart from the wait
-/// for the operation under test.
-const PBKDF2_WAIT: Duration = Duration::from_secs(20);
 /// The current UTC hour: where a fixture's program and windows start. Fixtures
 /// follow the real clock because the runtime imports guides against it and
 /// drops programs that ended more than `epg.keep_past` (a week by default)
@@ -141,29 +137,12 @@ impl Fixture {
         )
     }
     fn drive<F: Future>(&self, future: F) -> F::Output {
-        self.drive_within(
-            future,
-            Duration::from_secs(10),
-            "synthetic host future exceeded ten seconds",
-        )
-    }
-    /// Drives a call that hashes a parental PIN (setting one hashes the PIN
-    /// and its recovery code, authorizing hashes the PIN): PBKDF2-SHA256 at
-    /// 210,000 iterations, unoptimized in debug builds. It gets the PBKDF2
-    /// bound of `docs/test-stability.md` category 6, apart from the 10 s of
-    /// the repair operations driven by [`Fixture::drive`].
-    fn drive_pin_hash<F: Future>(&self, future: F) -> F::Output {
-        self.drive_within(
-            future,
-            PBKDF2_WAIT,
-            "synthetic PIN hash exceeded twenty seconds",
-        )
-    }
-    fn drive_within<F: Future>(&self, future: F, limit: Duration, exceeded: &str) -> F::Output {
         let waker = Arc::new(Unpark(std::thread::current())).into();
         let mut cx = Context::from_waker(&waker);
         let mut future = std::pin::pin!(future);
-        let end = Instant::now() + limit;
+        // A real-time bound on a failed test only, scaled like every other
+        // non-app budget (docs/test-stability.md, "Non-app tests").
+        let end = Instant::now() + iptv_net::testing::scaled_duration(Duration::from_secs(10));
         loop {
             if let Poll::Ready(value) = future.as_mut().poll(&mut cx) {
                 return value;
@@ -177,7 +156,10 @@ impl Fixture {
                     self.tasks.borrow_mut().push_back(task);
                 }
             }
-            assert!(Instant::now() < end, "{exceeded}");
+            assert!(
+                Instant::now() < end,
+                "synthetic host future exceeded its scaled ten-second budget"
+            );
             std::thread::park_timeout(Duration::from_millis(2));
         }
     }
@@ -2030,7 +2012,7 @@ fn apply_and_undo_guide_repair_require_settings_pin_authorization_at_runtime() {
     let fixture = Fixture::new();
     let pin = iptv_core::parental::Pin::parse("1234").unwrap();
     fixture
-        .drive_pin_hash(fixture.owner.parental_change_pin(None, pin.clone()))
+        .drive(fixture.owner.parental_change_pin(None, pin.clone()))
         .unwrap();
     fixture
         .owner
@@ -2062,7 +2044,7 @@ fn apply_and_undo_guide_repair_require_settings_pin_authorization_at_runtime() {
 
     // Unlocking settings allows apply_guide_repair to commit.
     fixture
-        .drive_pin_hash(
+        .drive(
             fixture
                 .owner
                 .parental_authorize(iptv_core::parental::Target::settings(), pin.clone()),
@@ -2097,7 +2079,7 @@ fn apply_and_undo_guide_repair_require_settings_pin_authorization_at_runtime() {
 
     // Re-unlocking settings allows undo_guide_repair to revert the commit.
     fixture
-        .drive_pin_hash(
+        .drive(
             fixture
                 .owner
                 .parental_authorize(iptv_core::parental::Target::settings(), pin),
@@ -2124,7 +2106,7 @@ fn queued_apply_and_undo_reject_after_mid_flight_parental_lock() {
     let fixture = Fixture::new();
     let pin = iptv_core::parental::Pin::parse("1234").unwrap();
     fixture
-        .drive_pin_hash(fixture.owner.parental_change_pin(None, pin.clone()))
+        .drive(fixture.owner.parental_change_pin(None, pin.clone()))
         .unwrap();
     fixture
         .owner
@@ -2134,7 +2116,7 @@ fn queued_apply_and_undo_reject_after_mid_flight_parental_lock() {
         )
         .unwrap();
     fixture
-        .drive_pin_hash(
+        .drive(
             fixture
                 .owner
                 .parental_authorize(iptv_core::parental::Target::settings(), pin.clone()),
@@ -2200,7 +2182,7 @@ fn queued_apply_and_undo_reject_after_mid_flight_parental_lock() {
     // 2. Re-unlock and commit while unlocked, then verify queued undo is
     // rejected when locked while genuinely queued behind the writer barrier.
     fixture
-        .drive_pin_hash(
+        .drive(
             fixture
                 .owner
                 .parental_authorize(iptv_core::parental::Target::settings(), pin),
@@ -2258,7 +2240,7 @@ fn apply_and_undo_recheck_stale_grant_after_acquiring_sqlite_immediate_lock() {
     let fixture = Fixture::new();
     let pin = iptv_core::parental::Pin::parse("1234").unwrap();
     fixture
-        .drive_pin_hash(fixture.owner.parental_change_pin(None, pin.clone()))
+        .drive(fixture.owner.parental_change_pin(None, pin.clone()))
         .unwrap();
     fixture
         .owner
@@ -2268,7 +2250,7 @@ fn apply_and_undo_recheck_stale_grant_after_acquiring_sqlite_immediate_lock() {
         )
         .unwrap();
     fixture
-        .drive_pin_hash(
+        .drive(
             fixture
                 .owner
                 .parental_authorize(iptv_core::parental::Target::settings(), pin.clone()),
@@ -2347,7 +2329,7 @@ fn apply_and_undo_recheck_stale_grant_after_acquiring_sqlite_immediate_lock() {
     // 2. Re-unlock, apply cleanly, then verify `undo_guide_repair` also
     // re-checks the stale grant after acquiring SQLite's IMMEDIATE lock.
     fixture
-        .drive_pin_hash(
+        .drive(
             fixture
                 .owner
                 .parental_authorize(iptv_core::parental::Target::settings(), pin),
