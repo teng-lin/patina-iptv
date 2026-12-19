@@ -1233,6 +1233,7 @@ impl Services {
         let token = work_ledger::begin_here("store.write");
         let queued = self.affinity().and_then(|epoch| {
             let owner = self.service.clone();
+            self.service.writer.mark_queued(&token);
             self.service.writer.queue(Box::new(move |connection| {
                 let _running = token.running();
                 let _ = sender.send((job(&owner, epoch, connection), token));
@@ -1297,6 +1298,7 @@ impl Services {
         let token = work_ledger::begin_here("store.read");
         let queued = self.affinity().and_then(|epoch| {
             let owner = self.service.clone();
+            self.service.reader.mark_queued(&token);
             self.service.reader.queue(Box::new(move |connection| {
                 let _running = token.running();
                 // Superseded/dropped UI reads have no durable effect. Skip them
@@ -1346,6 +1348,7 @@ impl Services {
         let token = work_ledger::begin_here("store.analyze");
         let queued = self.affinity().and_then(|epoch| {
             let owner = self.service.clone();
+            self.service.analysis.mark_queued(&token);
             self.service.analysis.queue(Box::new(move |connection| {
                 let _running = token.running();
                 if sender.is_canceled() {
@@ -1615,6 +1618,21 @@ impl Lane {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             run_job(&mut connection, job);
         })
+    }
+
+    /// `token`'s work is queued on this lane until it runs: parked while the
+    /// lane's thread is (`work_ledger::Token::queue_in`).
+    fn mark_queued(&self, token: &work_ledger::Token) {
+        // Nothing without the feature: not even the lane start, which the
+        // job's own push attempts.
+        #[cfg(feature = "work-ledger")]
+        if let Ok(lane) = self.initialize()
+            && let Some(queue) = lane.ledger_queue()
+        {
+            token.queue_in(queue);
+        }
+        #[cfg(not(feature = "work-ledger"))]
+        let _ = token;
     }
 
     fn queue(&self, job: Job) -> Result<(), StoreError> {
@@ -2650,6 +2668,51 @@ mod ledger_tests {
         assert_eq!(held("store.write", line), 1, "the result is not delivered");
         assert_eq!(services.block_on(reply).unwrap(), 8);
         assert_eq!(held("store.write", line), 0, "delivered");
+    }
+
+    fn parked(operation: &str, line: u32) -> usize {
+        let name = format!("{operation}@crates/iptv-runtime/src/store_service/mod.rs:{line}");
+        iptv_import::work_ledger::parked_names()
+            .iter()
+            .filter(|(parked, _)| *parked == name)
+            .map(|(_, count)| *count)
+            .sum()
+    }
+
+    /// The writer is held on purpose (`hold_writer`): a write queued behind
+    /// it is parked, as nothing can run it, but a read is not. The reader
+    /// lane has a thread of its own, so the read runs and is waited for.
+    #[test]
+    fn a_read_beside_a_held_writer_is_held_and_a_write_behind_it_is_parked() {
+        let directory = tempfile::tempdir().unwrap();
+        let service = std::sync::Arc::new(Service::new(crate::Ports::new(
+            directory.path().to_owned(),
+            |_| Ok(iptv_store_sqlite::DatabaseKey::from_bytes([7; 32])),
+        )));
+        service.epochs.begin();
+        let services = service.accept();
+        // The reader's connection is made through the writer: open it first.
+        services.block_on(services.read(|_| Ok(()))).unwrap();
+        let gate = services.hold_writer();
+        assert!(gate.wait_entered(std::time::Duration::from_secs(20)));
+        let write_line = line!() + 1;
+        let write = services.call(|_| Ok(1_u32));
+        assert_eq!(held("store.write", write_line), 0, "queued behind the hold");
+        assert_eq!(parked("store.write", write_line), 1);
+        let (sender, receiver) = std::sync::mpsc::channel::<()>();
+        let read_line = line!() + 1;
+        let read = services.read(move |_| {
+            receiver.recv().unwrap();
+            Ok(2_u32)
+        });
+        assert_eq!(held("store.read", read_line), 1, "the reader can run it");
+        sender.send(()).unwrap();
+        assert_eq!(services.block_on(read).unwrap(), 2);
+        gate.release();
+        // At the release, before the writer's thread wakes.
+        assert_eq!(held("store.write", write_line), 1, "it may run now");
+        assert_eq!(services.block_on(write).unwrap(), 1);
+        assert_eq!(held("store.write", write_line), 0);
     }
 
     #[test]

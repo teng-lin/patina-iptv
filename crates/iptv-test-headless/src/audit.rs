@@ -35,11 +35,30 @@ mod work_ledger {
     pub(super) fn opted_out() -> Vec<(&'static str, usize)> {
         Vec::new()
     }
+
+    pub(super) fn parked_names() -> Vec<(String, usize)> {
+        Vec::new()
+    }
+
+    pub(super) fn releases() -> usize {
+        0
+    }
 }
 
 /// The tokens the work ledger holds now, by name.
 pub(super) fn held_tokens() -> Vec<(String, usize)> {
     work_ledger::held_names()
+}
+
+/// The tokens parked now (held on purpose, or queued behind such work), by
+/// name.
+pub(super) fn parked_tokens() -> Vec<(String, usize)> {
+    work_ledger::parked_names()
+}
+
+/// How many holds were released in this process.
+pub(super) fn releases() -> usize {
+    work_ledger::releases()
 }
 
 pub(super) struct Audit {
@@ -457,6 +476,19 @@ impl Tokens {
         self.write(&row);
     }
 
+    /// The tokens left parked when `action` settled: work held on purpose,
+    /// which the step did not wait for. Nothing when none are.
+    pub(super) fn parked(&mut self, action: &'static str, tokens: &[(String, usize)]) {
+        if tokens.is_empty() {
+            return;
+        }
+        let row = serde_json::json!({
+            "kind": "ledger_parked", "scenario": self.scenario, "action": action,
+            "ordinal": self.actions, "tokens": tokens,
+        });
+        self.write(&row);
+    }
+
     fn write(&mut self, row: &serde_json::Value) {
         if let Err(err) = self.file.write_all(format!("{row}\n").as_bytes()) {
             eprintln!("failed to record the work ledger: {err}");
@@ -466,10 +498,21 @@ impl Tokens {
 
 impl Drop for Tokens {
     fn drop(&mut self) {
+        let parked = work_ledger::parked_names();
+        if !parked.is_empty() {
+            // The scenario ended with work still parked: a hold it never
+            // released.
+            let row = serde_json::json!({
+                "kind": "hold_never_released", "scenario": self.scenario,
+                "tokens": parked,
+            });
+            self.write(&row);
+        }
         let row = serde_json::json!({
             "kind": "summary", "scenario": self.scenario, "actions": self.actions,
             "actions_with_tokens": self.with_tokens,
             "tokens_at_end": work_ledger::held_names(),
+            "parked_at_end": parked,
             "opted_out": work_ledger::opted_out(),
         });
         self.write(&row);

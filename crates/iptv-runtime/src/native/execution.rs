@@ -35,9 +35,12 @@ pub(crate) struct NativeExecution;
 impl Execution for NativeExecution {
     fn lane(&self, name: &'static str) -> io::Result<Box<dyn Lane>> {
         let (sender, receiver) = mpsc::channel::<Job>();
+        let queue = Arc::new(work_ledger::Queue::new());
+        let served = queue.clone();
         let thread = std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
+                let _serving = served.serve();
                 while let Ok(job) = receiver.recv() {
                     job();
                 }
@@ -45,6 +48,7 @@ impl Execution for NativeExecution {
         Ok(Box::new(ThreadLane {
             sender,
             thread: thread.thread().id(),
+            queue,
         }))
     }
 
@@ -62,6 +66,8 @@ impl Execution for NativeExecution {
 pub(crate) struct ThreadLane {
     sender: mpsc::Sender<Job>,
     thread: ThreadId,
+    /// The lane's queue in the work ledger: one thread serves it.
+    queue: Arc<work_ledger::Queue>,
 }
 
 #[cfg(test)]
@@ -71,7 +77,11 @@ impl ThreadLane {
         let thread = std::thread::spawn(|| std::thread::current().id())
             .join()
             .unwrap();
-        Self { sender, thread }
+        Self {
+            sender,
+            thread,
+            queue: Arc::new(work_ledger::Queue::new()),
+        }
     }
 }
 
@@ -80,7 +90,9 @@ impl Lane for ThreadLane {
     fn push(&self, job: Job) -> bool {
         // The token goes into the queued job: it is held while the job
         // waits and runs, and released when it ends or is dropped unrun.
-        let job = tracked_job(work_ledger::begin_here("lane.push"), job);
+        let token = work_ledger::begin_here("lane.push");
+        token.queue_in(&self.queue);
+        let job = tracked_job(token, job);
         self.sender.send(job).is_ok()
     }
 
@@ -115,6 +127,10 @@ impl Lane for ThreadLane {
 
     fn is_current(&self) -> bool {
         self.thread == std::thread::current().id()
+    }
+
+    fn ledger_queue(&self) -> Option<&work_ledger::Queue> {
+        Some(&self.queue)
     }
 }
 
