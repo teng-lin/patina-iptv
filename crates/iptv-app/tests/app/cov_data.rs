@@ -851,14 +851,20 @@ fn a_picked_file_refresh_reads_the_file_again() {
     rail(&mut app, "Playlists");
     step(app.wait_for("text:/^Playlist file · 1 channel( · |$)/"));
     act(&mut app, "list", "Refresh now");
-    step(app.wait_for_import("text:/^Playlist file · 2 channels( · |$)/"));
+    step(app.wait_for_within(
+        "text:/^Playlist file · 2 channels( · |$)/",
+        crate::headless::IMPORT,
+    ));
     to_guide(&mut app);
     step(app.wait_for("text:Picked Two"));
 
     std::fs::remove_file(&file).unwrap();
     rail(&mut app, "Playlists");
     act(&mut app, "list", "Refresh now");
-    step(app.wait_for_import("text:/the playlist file could not be opened/"));
+    step(app.wait_for_within(
+        "text:/the playlist file could not be opened/",
+        crate::headless::IMPORT,
+    ));
     assert!(
         app.screen()
             .matches("text:/^Playlist file · 2 channels( · |$)/")
