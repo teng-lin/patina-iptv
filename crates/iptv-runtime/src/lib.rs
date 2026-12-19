@@ -55,7 +55,6 @@ pub mod guide_repair;
 pub mod inspection;
 mod ledger;
 mod operations;
-mod stream_limits;
 pub mod parental;
 #[cfg(feature = "native")]
 pub mod recordings;
@@ -63,6 +62,7 @@ pub mod recordings;
 #[path = "recordings_unavailable.rs"]
 pub mod recordings;
 pub mod sports;
+mod stream_limits;
 pub mod sync;
 pub mod vod;
 pub use error::Error;
