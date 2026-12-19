@@ -2,7 +2,7 @@ use super::*;
 use crate::imports::{Imported, Msg, Streams, pipeline};
 use crate::store_service::Services;
 use crate::time::now_unix;
-use iptv_core::add_playlist::{FailureKind, ImportFailure};
+use iptv_core::add_playlist::{FailureKind, ImportFailure, ImportProgress};
 use iptv_import::CancelToken;
 use std::cell::Cell;
 use tokio::sync::mpsc::error::TryRecvError;
@@ -226,11 +226,21 @@ pub(crate) fn start_import_with(
             let mut answered = false;
             // The next check this job asked for after its handoff was revoked.
             let mut unscheduled = None;
+            // Progress that came during the last frame, and the message that
+            // ended that frame early: handled first by the next pass.
+            let mut carried = None;
+            let mut pending = None;
+            let mut pace = Pace::default();
             loop {
-                let mut progress = None;
+                let mut progress = carried.take();
                 let mut open = true;
-                // Sleeps until the import sends: its send wakes this task.
-                let mut next = rx.recv().await.ok_or(TryRecvError::Disconnected);
+                let mut next = match pending.take() {
+                    Some(next) => next,
+                    // Progress came during the frame: report it now.
+                    None if progress.is_some() => rx.try_recv(),
+                    // Sleeps until the import sends: its send wakes this task.
+                    None => rx.recv().await.ok_or(TryRecvError::Disconnected),
+                };
                 loop {
                     match next {
                         Ok(Msg::Progress(p)) => progress = Some(p),
@@ -344,9 +354,18 @@ pub(crate) fn start_import_with(
                     // What else came meanwhile, in one go (progress coalesces).
                     next = rx.try_recv();
                 }
-                let reported = progress.is_some();
+                if !open {
+                    // The import ended: its last progress is drawn before
+                    // the failure, whatever frame runs.
+                    pace = Pace::default();
+                }
                 if let Some(p) = progress.filter(|_| !finished) {
-                    on_update(Update::Progress(p));
+                    if pace.paint(|| owner.delay(PROGRESS_FRAME)) {
+                        on_update(Update::Progress(p));
+                    } else {
+                        // The frame that started with the last repaint runs on.
+                        carried = Some(p);
+                    }
                 }
                 if !open {
                     if !finished {
@@ -361,11 +380,7 @@ pub(crate) fn start_import_with(
                     }
                     break;
                 }
-                if reported {
-                    // Progress comes as fast as a local file reads: repaint it
-                    // at most this often. No wait while nothing comes.
-                    owner.delay(PROGRESS_FRAME).await;
-                }
+                pending = pace.wait(&mut rx, &mut carried).await;
             }
             completion.finish();
             // This job canceled the source's timer when it started and did
@@ -399,6 +414,66 @@ pub(crate) fn start_import_with(
     });
 }
 
+/// Paces an import's progress repaints: at most one per [`PROGRESS_FRAME`].
+/// Progress comes as fast as a local file reads; a repaint starts a frame and
+/// further progress waits it out. Every other message is handled at once and
+/// leaves the frame running. The result (`Msg::Playlist`) or the import's end
+/// also ends the frame: a throttle may delay intermediate updates, never the
+/// last one, so no import needs the app clock to finish.
+#[derive(Default)]
+struct Pace {
+    frame: Option<std::pin::Pin<Box<dyn Future<Output = ()>>>>,
+}
+
+impl Pace {
+    /// Whether progress may be repainted now, starting a frame with `delay`
+    /// if so; not while the last repaint's frame runs.
+    fn paint<F: Future<Output = ()> + 'static>(&mut self, delay: impl FnOnce() -> F) -> bool {
+        if self.frame.is_some() {
+            return false;
+        }
+        self.frame = Some(Box::pin(delay()));
+        true
+    }
+
+    /// While a frame runs: takes progress into `carried` until the frame
+    /// ends (then `None`) or another message comes, which is returned for
+    /// the next pass. No wait while no frame runs.
+    async fn wait(
+        &mut self,
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>,
+        carried: &mut Option<ImportProgress>,
+    ) -> Option<Result<Msg, TryRecvError>> {
+        let frame = self.frame.as_mut()?;
+        loop {
+            let woke = std::future::poll_fn(|cx| {
+                if let std::task::Poll::Ready(message) = rx.poll_recv(cx) {
+                    return std::task::Poll::Ready(Some(message));
+                }
+                frame.as_mut().poll(cx).map(|()| None)
+            })
+            .await;
+            match woke {
+                Some(Some(Msg::Progress(p))) => *carried = Some(p),
+                Some(Some(result @ Msg::Playlist(_))) => {
+                    self.frame = None;
+                    return Some(Ok(result));
+                }
+                // Handled at once; the frame runs on for the progress.
+                Some(Some(message)) => return Some(Ok(message)),
+                Some(None) => {
+                    self.frame = None;
+                    return Some(Err(TryRecvError::Disconnected));
+                }
+                None => {
+                    self.frame = None;
+                    return None;
+                }
+            }
+        }
+    }
+}
+
 #[cfg(feature = "test-support")]
 fn import_publication_phase(purpose: Purpose) -> &'static str {
     match purpose {
@@ -408,5 +483,111 @@ fn import_publication_phase(purpose: Purpose) -> &'static str {
         Purpose::Refresh => "refresh",
         Purpose::Background => "background",
         Purpose::Combined => "combined",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iptv_core::add_playlist::ImportStage;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::task::{Context, Poll, Waker};
+
+    fn progress(done: u64) -> Msg {
+        Msg::Progress(ImportProgress {
+            stage: ImportStage::Parsing,
+            done,
+            total: None,
+        })
+    }
+
+    /// Nothing is left to read or to draw.
+    fn message_was_last(
+        rx: &tokio::sync::mpsc::UnboundedReceiver<Msg>,
+        carried: &Option<ImportProgress>,
+    ) -> bool {
+        rx.is_empty() && carried.is_none()
+    }
+
+    /// The loop's protocol, as `start_import` runs it, over `Pace`: each
+    /// message returned by `wait` is a pass, after which the progress
+    /// carried so far is repainted if `paint` allows. The frame never ends,
+    /// as an app clock that nobody moves.
+    #[test]
+    fn messages_mid_frame_never_repaint_progress_before_the_frame_ends() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let frames = Rc::new(RefCell::new(0));
+        let started = frames.clone();
+        let mut frame = move || {
+            *started.borrow_mut() += 1;
+            std::future::pending::<()>()
+        };
+        let mut pace = Pace::default();
+        let mut paints = 0;
+        assert!(
+            pace.paint(&mut frame),
+            "the first progress is drawn at once"
+        );
+        paints += 1;
+        // First screen, guide, next-check: several non-progress messages
+        // mid-frame, each with progress behind it.
+        for i in 1..=3 {
+            tx.send(Msg::WorkerUnavailable).unwrap();
+            tx.send(progress(i)).unwrap();
+            tx.send(Msg::NoCheck {
+                source: iptv_library::SourceId(7),
+            })
+            .unwrap();
+            tx.send(Msg::NextCheck {
+                source: iptv_library::SourceId(7),
+                at: 1_800_000_000,
+            })
+            .unwrap();
+        }
+        let mut carried = None;
+        let mut handled = 0;
+        let mut context = Context::from_waker(Waker::noop());
+        loop {
+            let waited = std::pin::pin!(pace.wait(&mut rx, &mut carried)).poll(&mut context);
+            let message = match waited {
+                Poll::Ready(Some(Ok(message))) => Some(message),
+                Poll::Ready(Some(Err(error))) => panic!("the channel is open: {error:?}"),
+                // No frame runs: the next pass reads the import itself.
+                Poll::Ready(None) => match rx.try_recv() {
+                    Ok(Msg::Progress(p)) => {
+                        carried = Some(p);
+                        None
+                    }
+                    Ok(message) => Some(message),
+                    Err(_) => None,
+                },
+                // The frame runs and nothing came: the step is over.
+                Poll::Pending => break,
+            };
+            if let Some(message) = message {
+                assert!(!matches!(message, Msg::Progress(_)));
+                handled += 1;
+            }
+            if carried.is_some() && pace.paint(&mut frame) {
+                paints += 1;
+                carried = None;
+            } else if message_was_last(&rx, &carried) {
+                break;
+            }
+        }
+        assert_eq!(handled, 9, "every other message is handled at once");
+        assert_eq!(
+            (paints, *frames.borrow()),
+            (1, 1),
+            "progress is drawn at most once a frame"
+        );
+        assert!(matches!(&carried, Some(ImportProgress { done: 3, .. })));
+        // The result ends the frame: its progress, then Done, at once.
+        tx.send(Msg::Playlist(Err(ImportFailure::new(FailureKind::Network))))
+            .unwrap();
+        let waited = std::pin::pin!(pace.wait(&mut rx, &mut carried)).poll(&mut context);
+        assert!(matches!(waited, Poll::Ready(Some(Ok(Msg::Playlist(_))))));
+        assert!(pace.paint(&mut frame), "no frame runs after the result");
     }
 }

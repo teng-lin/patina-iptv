@@ -424,7 +424,8 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
     t.wait("text:Guide choices saved; verification pending", 10);
     // The runtime checks edited guide sources once the edits settle
     // (`iptv_runtime`'s `GUIDE_EDIT_SETTLE`, two seconds of app time); that
-    // check is an import, whose result waits behind its progress frames.
+    // check is an import. Its result no longer waits for a progress frame,
+    // but the settle delay before it is app time.
     let settled = t.app.run_for(std::time::Duration::from_secs(2));
     t.ok("guide edits settled", settled);
     let refreshed = t.app.run_until(
