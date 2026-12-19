@@ -1752,6 +1752,10 @@ mod tests {
                     crate::stores::player::PlayerReport::MainDisplaced { session: parked },
                 );
                 assert!(staged_on_main(ui), "the parked session is on screen");
+                assert!(
+                    crate::root::player::main_choice_staged(ui),
+                    "the player's question agrees"
+                );
 
                 let mut other = 0;
                 fx.player
@@ -1763,6 +1767,10 @@ mod tests {
                 assert!(
                     !staged_on_main(ui),
                     "another session is on screen: nothing holds back a retry"
+                );
+                assert!(
+                    !crate::root::player::main_choice_staged(ui),
+                    "the player's question agrees"
                 );
                 fx.dispose();
             })
