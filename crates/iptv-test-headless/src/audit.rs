@@ -381,11 +381,7 @@ impl Audit {
         };
         if pending && let Some(step) = settle.pending.as_ref() {
             let (exit, basis) = exit_of(step.action, step.elapsed, Probe::None);
-            let basis = if step.answer.is_some() && exit == Exit::Undetermined {
-                failure_context::PROBE_UNREAD
-            } else {
-                basis
-            };
+            let basis = pending_basis(basis, step.answer.is_some());
             return Previous::Ended {
                 action: step.action,
                 exit,
@@ -400,6 +396,19 @@ impl Audit {
             },
             None => Previous::NoStep,
         }
+    }
+}
+
+/// The basis of a step whose row is not written yet. Its probe, when one
+/// was sent, is not read here, so a step only that probe would decide
+/// (`unprobed`) reads `probe_unread`. Any other basis stands: a gesture's
+/// whole-step time (`gesture_time`) is undetermined whatever the probe says,
+/// as its row will say too (#1235 review).
+fn pending_basis(basis: &'static str, probed: bool) -> &'static str {
+    if probed && basis == "unprobed" {
+        failure_context::PROBE_UNREAD
+    } else {
+        basis
     }
 }
 
@@ -516,5 +525,27 @@ impl Drop for Tokens {
             "opted_out": work_ledger::opted_out(),
         });
         self.write(&row);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #1235 review: a pending gesture past the limit keeps `gesture_time`,
+    /// as its row will; only a step its probe would decide reads
+    /// `probe_unread`.
+    #[test]
+    fn a_pending_step_reads_probe_unread_only_when_its_probe_decides_it() {
+        let gesture = exit_of(settle_exit::GESTURES[0], settle_exit::LIMIT, Probe::None);
+        assert_eq!(gesture.0, Exit::Undetermined);
+        assert_eq!(pending_basis(gesture.1, true), "gesture_time");
+        let unprobed = exit_of("press", settle_exit::QUIET, Probe::None);
+        assert_eq!(unprobed, (Exit::Undetermined, "unprobed"));
+        assert_eq!(
+            pending_basis(unprobed.1, true),
+            failure_context::PROBE_UNREAD
+        );
+        assert_eq!(pending_basis(unprobed.1, false), "unprobed");
     }
 }

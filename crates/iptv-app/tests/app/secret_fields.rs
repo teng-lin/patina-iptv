@@ -7,7 +7,10 @@ use std::time::Duration;
 
 use crate::recorded::Recorded;
 use crate::{AppHeadlessExt, Headless};
-use iptv_providers::model::{MacAddress, Source, SourceConfig, StalkerCredentials};
+use iptv_providers::Secret;
+use iptv_providers::model::{
+    MacAddress, Source, SourceConfig, StalkerCredentials, XtreamCredentials,
+};
 use iptv_store_sqlite::SourcePolicy;
 use nsh_core::{Size, element::Root, prelude::*};
 use nsh_engine::EngineConfig;
@@ -132,4 +135,47 @@ fn editing_a_portal_masks_its_mac_address_while_typed() {
     let (placeholder, masked) = sheet(&mut app, &sheets, "text:MAC address");
     assert_eq!(placeholder, KEPT);
     assert!(masked, "MAC address");
+}
+
+/// The edit sheet masks the password while it is typed, and shows the
+/// username (#1145, decision 9: edit follows the add wizard).
+#[test]
+fn editing_an_xtream_login_masks_the_password_and_shows_the_username() {
+    let Some(home) = isolated!() else { return };
+    let data = home.data_dir();
+    std::fs::create_dir_all(&data).unwrap();
+    let mut store = crate::isolated::open_database(data.join("iptv.sqlite")).unwrap();
+    let source = store
+        .add_source(&Source {
+            name: "Account".into(),
+            config: SourceConfig::Xtream(XtreamCredentials {
+                server_url: "http://account.example.test".into(),
+                username: Secret::new("generated-user"),
+                password: Secret::new("generated-pass"),
+                user_agent: None,
+            }),
+        })
+        .unwrap();
+    store
+        .set_source_policy(
+            source,
+            SourcePolicy {
+                refresh_on_start: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store.set_active_source(source).unwrap();
+    drop(store);
+
+    let mut app = start();
+    let sheets = watch(&mut app);
+    step(app.open_playlist_actions("Account"));
+    step(app.press("text:Server and login"));
+    step(app.wait_for("text:Password"));
+    let (placeholder, masked) = sheet(&mut app, &sheets, "text:Password");
+    assert_eq!(placeholder, KEPT);
+    assert!(masked, "the password is shown while typed");
+    let (_, masked) = sheet(&mut app, &sheets, "text:Username");
+    assert!(!masked, "the username is masked while typed");
 }

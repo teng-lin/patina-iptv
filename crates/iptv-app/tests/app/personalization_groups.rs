@@ -873,3 +873,28 @@ fn a_channel_blocked_through_its_group_reads_blocked_by_group_and_cannot_be_togg
             .unwrap()
     );
 }
+
+/// The Options editor's action row for a channel blocked only through its
+/// group reads "Blocked by group" and refuses with the reason (#1160's
+/// round 2: nothing else asserted this text).
+#[test]
+fn the_options_editor_action_row_reads_blocked_by_group() {
+    let Some(home) = isolated!() else { return };
+    let mut f = start(home, Settings::new());
+    let app = &mut f.app;
+    step(app.set_environment("desktop", |env| {
+        env.os = nsh_core::platform::Os::Linux;
+        env.idiom = nsh_core::platform::Idiom::Desktop;
+    }));
+    group(app, "News");
+    menu(app, "Group options…");
+    step(app.press("text:Block group"));
+    step(app.wait_for("text:Content blocked"));
+
+    step(app.open_playlist_actions("Synthetic personalization"));
+    step(app.press("text:Organize channels"));
+    step(app.press("id:organization-row-0"));
+    step(app.wait_for("text:Blocked by group"));
+    step(app.press("text:Blocked by group"));
+    step(app.wait_for("id:app-notice >> text:This channel is blocked by a group."));
+}
