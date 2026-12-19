@@ -22,6 +22,11 @@ use iptv_sync::{SyncScope, SyncState, SyncTicket};
 use nsh_core::{EventKind, EventPayload, Size, element::Root, prelude::*};
 use nsh_engine::EngineConfig;
 
+/// The bound of a wait. The harness's waits scale it themselves
+/// (`wait_for_within`, `wait_until`, `wait_outside`); a peer's connect timeout
+/// is scaled where it is passed (`scaled_duration`). A peer's
+/// `session.serve(..)` time is its session's lifetime, not a wait: the test
+/// waits on the peer's result through `finished`, which scales.
 const WAIT: Duration = Duration::from_secs(20);
 
 /// Runs the other device on its own thread; its result arrives when done.
@@ -125,7 +130,8 @@ fn a_device_that_scans_the_shared_code_gets_the_library_with_no_further_press() 
         let source = ImportSource::Ticket(SyncTicket::decode(&code).unwrap());
         let cancel = SyncCancel::new();
         let mode = TransportMode::LoopbackOnly;
-        let import = import(mode, &source, "Phone", WAIT, cancel, |_| {
+        let connect = crate::isolated::scaled_duration(WAIT);
+        let import = import(mode, &source, "Phone", connect, cancel, |_| {
             panic!("a scanned code asks for no number")
         });
         let import = import.await.unwrap();
@@ -152,7 +158,8 @@ fn a_nearby_device_gets_the_library_after_one_approval_against_the_same_number()
         let source = ImportSource::Nearby(found);
         let cancel = SyncCancel::new();
         let mode = TransportMode::LoopbackOnly;
-        let import = import(mode, &source, "Living Room", WAIT, cancel, move |code| {
+        let connect = crate::isolated::scaled_duration(WAIT);
+        let import = import(mode, &source, "Living Room", connect, cancel, move |code| {
             show.send(code).unwrap();
         });
         let import = import.await.unwrap();
@@ -499,7 +506,7 @@ fn send_setup(
             transfer,
             scope,
             "Study PC",
-            WAIT,
+            crate::isolated::scaled_duration(WAIT),
             SyncCancel::new(),
         );
         sent.await
@@ -542,11 +549,15 @@ fn guide_setup() -> iptv_sync::DeviceSetup {
 }
 
 /// The importing device's stored guide choices: favorites, recent, all channels.
+/// No settings file yet means the defaults; any other failed read fails the
+/// test, so that "nothing changed" never stands for "nothing was read".
 fn stored_guide(home: &crate::isolated::Home) -> [bool; 3] {
     let path = crate::isolated::data_dir(home.path()).join("settings.json");
-    let settings = std::fs::read_to_string(path)
-        .map(|text| iptv_settings::Settings::from_json(&text).unwrap().0)
-        .unwrap_or_else(|_| iptv_settings::Settings::new());
+    let settings = match std::fs::read_to_string(&path) {
+        Ok(text) => iptv_settings::Settings::from_json(&text).unwrap().0,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => iptv_settings::Settings::new(),
+        Err(err) => panic!("cannot read {path:?}: {err}"),
+    };
     [
         "channels.show_favorites",
         "channels.show_recent",
@@ -689,6 +700,10 @@ fn a_received_vpn_profile_is_saved_sealed_after_continue_and_the_vpn_stays_off()
             .windows(private.len())
             .any(|w| w == private.as_bytes())
     );
+    // The VPN is on exactly when this device keeps its marker
+    // (`iptv_runtime::storage::VPN_ENABLED`).
+    let marker = crate::isolated::data_dir(home.path()).join(iptv_runtime::storage::VPN_ENABLED);
+    assert!(!marker.exists(), "the VPN stays off");
 }
 
 /// Waits until the toast says `words` (the bubble is the text itself; the
