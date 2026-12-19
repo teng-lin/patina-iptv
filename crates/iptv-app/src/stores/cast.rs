@@ -1890,6 +1890,7 @@ mod tests {
         run_seeded_async(
             SeedOptions {
                 external_player_group: true,
+                ..SeedOptions::default()
             },
             |env| {
                 Box::pin(async move {

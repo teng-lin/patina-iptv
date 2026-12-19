@@ -13,9 +13,9 @@ default = ["native"]
 # and the native-only services (recording, backup files, the credential
 # store, staged probes). Without it the crate builds for wasm32.
 native = ["dep:aes", "dep:ctr", "dep:hmac", "dep:zip", "dep:iptv-net", "iptv-sync/native", "dep:getrandom", "tokio/fs", "tokio/io-util", "dep:minisign-verify", "dep:url", "dep:tempfile", "dep:semver", "tokio/rt", "tokio/rt-multi-thread", "tokio/time"]
-# Synthetic latency controls and iptv-net's hermetic test DNS, absent from
-# production packages.
-test-support = ["iptv-net?/test-support", "work-ledger", "test-pin-cost"]
+# Synthetic latency controls, iptv-net's hermetic test DNS and the store's
+# shared playlist helpers, absent from production packages.
+test-support = ["iptv-net?/test-support", "work-ledger", "test-pin-cost", "iptv-store-sqlite/test-support"]
 # The ledger of off-engine work in flight, for the scenario harness (report-only).
 work-ledger = ["iptv-import/work-ledger"]
 # Parental PIN verifiers hashed at 1,000 PBKDF2 rounds instead of 210,000, so
