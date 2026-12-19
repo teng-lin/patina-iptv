@@ -186,8 +186,11 @@ in the [audit evidence](test-stability-audit.md#follow-up-evidence).
 - **Combined playlist refresh.** The All playlists grid can already show a
   cached channel while a replacement account import is still running. The
   replacement's result once waited for the import's next 100 ms progress
-  frame (E-107); now a result never waits for a frame. In
-  `combined_playlists.rs`, wait in real time for the newly imported row. Keep the original request held until the replacement
+  frame (E-107); now a result never waits for a frame, so a real-time wait
+  at a held clock sees the newly imported row (`wait_for_within(…, IMPORT)`,
+  as the two earlier-playlist scenarios in `combined_playlists.rs` do).
+  `wait_for_import` still works where a test also needs progress or other
+  app timers. Keep the original request held until the replacement
   publishes so the test still proves that the app replaced the pending import.
 - **A picked playlist file is kept in the background.** The wizard shows the
   chosen file as `<name>, saving…` at once and `<name>` when its private copy
