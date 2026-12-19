@@ -56,6 +56,7 @@ type Limit = (Name, usize);
 list!(TEST_STABILITY, "test-stability", 1, Limit, [name, n] => (name, count(n)));
 list!(TEST_STABILITY_CRATES, "test-stability-crates", 1, Limit, [name, n] => (name, count(n)));
 
+list!(LEDGER_WAIT_EXCLUSIONS, "ledger-wait-exclusions", 1, Name, [name] => name);
 list!(REMOVED_UI_STRUCTS, "removed-ui-structs", 1, Name, [name] => name);
 list!(SHELL_STATICS, "shell-statics", 2, (Name, Name, Name), [file, name, reason] => (file, name, reason));
 list!(PLATFORM_CFG_OUTSIDE_HOST, "platform-cfg-outside-host", 1, Name, [name] => name);
