@@ -20,6 +20,13 @@ pub(crate) struct FakeGuideRepairState {
     pub(crate) calls: RefCell<Vec<String>>,
     pub(crate) notices: RefCell<Vec<StoreNotice>>,
     pub(crate) recent: RefCell<Vec<model::Commit>>,
+    /// What inspecting a channel finds; `None` fails with a storage error.
+    pub(crate) channel: RefCell<Option<ChannelInfo>>,
+    /// The replies of the steps; `None` fails each with an invalid request.
+    pub(crate) preview: RefCell<Option<model::Result<model::Preview>>>,
+    pub(crate) applied: RefCell<Option<model::Result<model::Outcome>>>,
+    pub(crate) verified: RefCell<Option<model::Result<model::Verification>>>,
+    pub(crate) undone: RefCell<Option<model::Result<model::Outcome>>>,
 }
 
 impl Default for FakeGuideRepairState {
@@ -32,6 +39,11 @@ impl Default for FakeGuideRepairState {
             calls: RefCell::new(Vec::new()),
             notices: RefCell::new(Vec::new()),
             recent: RefCell::new(Vec::new()),
+            channel: RefCell::new(None),
+            preview: RefCell::new(None),
+            applied: RefCell::new(None),
+            verified: RefCell::new(None),
+            undone: RefCell::new(None),
         }
     }
 }
@@ -60,7 +72,8 @@ impl GuideRepairPort for FakeGuideRepairPort {
             .calls
             .borrow_mut()
             .push("inspect_channel".to_owned());
-        Box::pin(async { Err(InspectionError::Storage) })
+        let found = self.state.channel.borrow().clone();
+        Box::pin(async move { found.ok_or(InspectionError::Storage) })
     }
     fn recent_repairs(
         &self,
@@ -93,7 +106,8 @@ impl GuideRepairPort for FakeGuideRepairPort {
             .calls
             .borrow_mut()
             .push("preview_repair".to_owned());
-        Box::pin(async { Err(model::Error::InvalidRequest) })
+        let reply = self.state.preview.borrow().clone();
+        Box::pin(async move { reply.unwrap_or(Err(model::Error::InvalidRequest)) })
     }
     fn apply_repair(
         &self,
@@ -105,7 +119,8 @@ impl GuideRepairPort for FakeGuideRepairPort {
             .calls
             .borrow_mut()
             .push(format!("apply_repair({id})"));
-        Box::pin(async { Err(model::Error::InvalidRequest) })
+        let reply = self.state.applied.borrow().clone();
+        Box::pin(async move { reply.unwrap_or(Err(model::Error::InvalidRequest)) })
     }
     fn operation_status(&self, id: String) -> BoxFuture<model::Result<model::Operation>> {
         self.state
@@ -124,7 +139,8 @@ impl GuideRepairPort for FakeGuideRepairPort {
             .calls
             .borrow_mut()
             .push(format!("verify_repair({id})"));
-        Box::pin(async { Err(model::Error::InvalidRequest) })
+        let reply = self.state.verified.borrow().clone();
+        Box::pin(async move { reply.unwrap_or(Err(model::Error::InvalidRequest)) })
     }
     fn undo_repair(
         &self,
@@ -135,7 +151,8 @@ impl GuideRepairPort for FakeGuideRepairPort {
             .calls
             .borrow_mut()
             .push(format!("undo_repair({id})"));
-        Box::pin(async { Err(model::Error::InvalidRequest) })
+        let reply = self.state.undone.borrow().clone();
+        Box::pin(async move { reply.unwrap_or(Err(model::Error::InvalidRequest)) })
     }
     fn plan_page(
         &self,

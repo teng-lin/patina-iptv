@@ -735,3 +735,756 @@ fn vpn_server_picker(store: SettingsStore, kit: Kit, touch: TouchHook) -> impl I
                 })),
         )
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::Arc;
+    use std::task::{Context, Poll, Waker};
+
+    use iptv_core::vpn::VpnState;
+    use iptv_presentation::settings::screen::{Offer, RowId};
+    use iptv_settings::Settings;
+    use nsh_core::{EventKind, EventPayload};
+    use zeroize::Zeroizing;
+
+    use super::*;
+    use crate::host::vpn::{CachedNode, ImportResult, PendingImport, VpnCommand, VpnReply};
+    use crate::host::vpn_handoff::{HandoffSession, IncomingSubmission};
+    use crate::kit::facts::{InputFacts, ThemeFacts};
+    use crate::stores::fakes::settings::{self as fake_settings, FakeSettingsPort};
+    use crate::stores::ports::{BoxFuture, KeyboardPort, NoticePort, StoreNotice, TaskPort};
+    use crate::stores::settings_screen::SettingsPort;
+    use crate::test_support::headless::Headless;
+
+    /// Polls each task once when spawned and keeps the unfinished ones for
+    /// [`Tasks::run`], so a test decides when a waiting task looks again.
+    #[derive(Clone, Default)]
+    struct Tasks(Rc<RefCell<Vec<BoxFuture<()>>>>);
+    impl Tasks {
+        fn poll(mut task: BoxFuture<()>) -> Option<BoxFuture<()>> {
+            match task.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                Poll::Ready(()) => None,
+                Poll::Pending => Some(task),
+            }
+        }
+        fn run(&self) {
+            let waiting = std::mem::take(&mut *self.0.borrow_mut());
+            let still: Vec<_> = waiting.into_iter().filter_map(Self::poll).collect();
+            self.0.borrow_mut().extend(still);
+        }
+    }
+    impl TaskPort for Tasks {
+        fn spawn(&self, task: BoxFuture<()>) {
+            if let Some(task) = Self::poll(task) {
+                self.0.borrow_mut().push(task);
+            }
+        }
+    }
+
+    struct Quiet;
+    impl NoticePort for Quiet {
+        fn notify(&self, _notice: StoreNotice) {}
+    }
+    impl KeyboardPort for Quiet {
+        fn dismiss_keyboard(&self) {}
+    }
+
+    /// A settings store on the fake port, with the VPN commands it sent.
+    #[derive(Clone)]
+    struct Rig {
+        store: SettingsStore,
+        port: FakeSettingsPort,
+        tasks: Tasks,
+        sent: Signal<Vec<String>>,
+    }
+
+    type Buttons = Vec<(&'static str, Box<dyn Fn()>)>;
+
+    impl Rig {
+        fn new(vpn: VpnState) -> Self {
+            let port = FakeSettingsPort::new(signal(Arc::new(Settings::default())));
+            port.vpn.set(vpn);
+            let tasks = Tasks::default();
+            let store =
+                SettingsStore::new(port, tasks.clone(), Quiet, Quiet, fake_settings::hooks());
+            store.open();
+            Self {
+                store,
+                port,
+                tasks,
+                sent: signal(Vec::new()),
+            }
+        }
+
+        /// Answers VPN commands with `answer`, logging each one it answers.
+        fn script(&self, answer: impl Fn(&VpnCommand) -> Option<(String, VpnReply)> + 'static) {
+            let sent = self.sent;
+            let answer = Rc::new(RefCell::new(answer));
+            self.port.vpn_script.with(move |script| {
+                *script = Some(Rc::new(move |command: &VpnCommand| {
+                    let (said, reply) = (answer.borrow())(command)?;
+                    sent.update(|log| log.push(said));
+                    Some(Box::pin(async move { reply }) as BoxFuture<VpnReply>)
+                }));
+            });
+        }
+
+        fn tap(&self, page: &str, key: &'static str) {
+            self.tap_offered(page, key, Offer::Active);
+        }
+
+        /// Taps `key` on `page`, offering it as `offer` if the fake does not.
+        fn tap_offered(&self, page: &str, key: &'static str, offer: Offer) {
+            if self.port.platform_offer(key) == Offer::Hidden {
+                self.port.offered.with(|offered| offered.push((key, offer)));
+                self.store.refresh_screen();
+            }
+            let at = self
+                .store
+                .pages_view()
+                .0
+                .iter()
+                .position(|p| p.key == page)
+                .unwrap();
+            self.store.tap_page(at);
+            self.store.tap_row(RowId::Key(key));
+        }
+    }
+
+    /// The editors layer over a store `setup` opens an editor on, under the
+    /// buttons `setup` returns, and the VPN commands the store sent.
+    fn fixture(vpn: VpnState, setup: fn(&Rig) -> Buttons) -> impl IntoElement {
+        let rig = Rig::new(vpn);
+        let buttons = setup(&rig);
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Pointer)),
+        );
+        let sent = rig.sent;
+        let cleared = rig.port.watch_order_refreshes;
+        let mut root = view()
+            .w(percentage(1.0))
+            .h(percentage(1.0))
+            .child(text(move || format!("Sent: {}", sent.get().join(", "))))
+            .child(text(move || format!("History cleared: {}", cleared.get())));
+        for (label, act) in buttons {
+            let tasks = rig.tasks.clone();
+            root = root.child(text(label).on_press(move || {
+                act();
+                tasks.run();
+            }));
+        }
+        root.child(layer(rig.store, kit, TouchHook::new(|| {})))
+    }
+
+    fn start<C: nsh_core::element::Component + 'static>() -> Headless
+    where
+        C::Props: Default,
+    {
+        let config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<C>());
+        Headless::start_controlled(config).unwrap()
+    }
+
+    /// Presses the fixture's own button (under the full-screen layer, so by its node).
+    fn press_button(app: &mut Headless, label: &str) {
+        let button = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|n| n.text.as_ref().is_some_and(|t| t.text.text == label))
+            .unwrap()
+            .id;
+        app.engine()
+            .control()
+            .dispatch_event(button, EventKind::Press, EventPayload::None);
+        app.settle();
+    }
+
+    /// Presses beside the panel of the overlay `test_id` names: the topmost
+    /// view there, inside that overlay, is its backdrop.
+    fn press_beside(app: &mut Headless, test_id: &str) {
+        let nodes = app.screen().layout_nodes();
+        let overlay = nodes
+            .iter()
+            .find(|n| n.test_id.as_deref() == Some(test_id))
+            .unwrap()
+            .id;
+        let inside = |mut id| loop {
+            if id == overlay {
+                return true;
+            }
+            match nodes.iter().find(|n| n.id == id) {
+                Some(n) if n.parent != id => id = n.parent,
+                _ => return false,
+            }
+        };
+        let spot = point(px(8.0), px(8.0));
+        let backdrop = nodes
+            .iter()
+            .rfind(|n| n.id != overlay && inside(n.id) && n.bounds.contains(&spot))
+            .unwrap()
+            .id;
+        app.engine()
+            .control()
+            .dispatch_event(backdrop, EventKind::Press, EventPayload::None);
+        app.settle();
+    }
+
+    /// The text field of the open sheet, as a selector.
+    fn field(app: &mut Headless) -> String {
+        app.wait_until("a text field", nsh_testing::WAIT, |screen| {
+            screen
+                .layout_nodes()
+                .iter()
+                .any(|n| matches!(n.kind, nsh_core::ViewKind::Input) && !n.hidden)
+        })
+        .unwrap();
+        let id = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .filter(|n| matches!(n.kind, nsh_core::ViewKind::Input) && !n.hidden)
+            .map(|n| n.id)
+            .next_back()
+            .unwrap();
+        format!("view:{id}")
+    }
+
+    /// A button by its spoken name (a button's text is part of its name).
+    fn button(name: &str) -> String {
+        format!("role:button[{name}]")
+    }
+
+    /// Whether a text on screen reads exactly `text`, leading spaces and all.
+    fn reads(app: &Headless, text: &str) -> bool {
+        app.screen().texts().contains(&text)
+    }
+
+    fn sent(app: &Headless) -> String {
+        app.screen()
+            .texts()
+            .into_iter()
+            .find(|t| t.starts_with("Sent: "))
+            .unwrap()
+            .to_owned()
+    }
+
+    #[component]
+    fn TextFixture() -> impl IntoElement {
+        fixture(VpnState::Off, |rig| {
+            rig.tap_offered("advanced", "general.udp_proxy", Offer::Advanced);
+            Vec::new()
+        })
+    }
+
+    /// A value the setting refuses keeps the sheet open with a note saying
+    /// so; Cancel then closes it.
+    #[test]
+    fn a_refused_value_keeps_the_text_sheet_open_with_a_note() {
+        let mut app = start::<TextFixture>();
+        let input = field(&mut app);
+        let note = "That is not a valid value here";
+        assert!(!app.screen().shows(note));
+        app.type_text(&input, "not a relay").unwrap();
+        app.press(&button("Done")).unwrap();
+        app.wait_for(&format!("text:{note}")).unwrap();
+        assert!(!field(&mut app).is_empty(), "the sheet stays open");
+        app.press(&button("Cancel")).unwrap();
+        app.wait_until("the sheet closed", nsh_testing::WAIT, |screen| {
+            !screen
+                .layout_nodes()
+                .iter()
+                .any(|n| matches!(n.kind, nsh_core::ViewKind::Input) && !n.hidden)
+        })
+        .unwrap();
+    }
+
+    #[component]
+    fn ChoiceFixture() -> impl IntoElement {
+        fixture(VpnState::Off, |rig| {
+            rig.tap("general", "general.clock");
+            Vec::new()
+        })
+    }
+
+    /// A press beside a choice panel cancels it.
+    #[test]
+    fn a_press_beside_a_choice_panel_cancels_it() {
+        let mut app = start::<ChoiceFixture>();
+        app.wait_for("role:option").unwrap();
+        press_beside(&mut app, "settings-editor");
+        app.wait_for_gone("role:option", nsh_testing::WAIT).unwrap();
+    }
+
+    fn feed(names: &[(&str, &'static str)], skipped: usize) -> PendingImport {
+        PendingImport::Feed {
+            url: None,
+            nodes: names
+                .iter()
+                .map(|(label, protocol)| CachedNode {
+                    label: (*label).to_owned(),
+                    protocol,
+                    body: Zeroizing::new(String::new()),
+                })
+                .collect(),
+            skipped,
+            dns: IpAddr::V4(Ipv4Addr::new(192, 0, 2, 53)),
+        }
+    }
+
+    #[component]
+    fn LinkFixture() -> impl IntoElement {
+        fixture(VpnState::MissingProfile, |rig| {
+            rig.script(|command| match command {
+                VpnCommand::ImportText(text) if text == "bad" => Some((
+                    "ImportText(bad)".into(),
+                    VpnReply::Import(ImportResult::Failed("Generated link failure".into())),
+                )),
+                VpnCommand::ImportText(_) => Some((
+                    "ImportText".into(),
+                    VpnReply::Import(ImportResult::Ready(feed(
+                        &[("Generated A", "vless"), ("Generated B", "ss")],
+                        1,
+                    ))),
+                )),
+                VpnCommand::SavePending {
+                    selected, turn_on, ..
+                } => Some((
+                    format!("SavePending({selected}, {turn_on})"),
+                    VpnReply::Ok(true),
+                )),
+                _ => None,
+            });
+            rig.tap("vpn", "vpn.enter_link");
+            Vec::new()
+        })
+    }
+
+    /// A refused VPN link is explained under the field; an accepted one
+    /// lists its servers by name and protocol, ready to pick one and save it
+    /// turned on.
+    #[test]
+    fn a_vpn_link_is_checked_then_its_servers_are_picked_and_saved() {
+        let mut app = start::<LinkFixture>();
+        app.wait_for("text:Enter VPN link").unwrap();
+        let input = field(&mut app);
+        app.type_text(&input, "bad").unwrap();
+        app.press(&button("Done")).unwrap();
+        app.wait_for("text:Generated link failure").unwrap();
+
+        let input = field(&mut app);
+        app.clear(&input).unwrap();
+        app.type_text(&input, "vless://generated").unwrap();
+        app.press(&button("Done")).unwrap();
+        app.wait_for("id:vpn-server-picker").unwrap();
+        let screen = app.screen();
+        assert!(
+            screen.shows("2 servers ready (1 unsupported skipped)"),
+            "{:?}",
+            screen.texts()
+        );
+        assert!(
+            reads(&app, "✓  Generated A  ·  vless"),
+            "{:?}",
+            screen.texts()
+        );
+        assert!(
+            reads(&app, "    Generated B  ·  ss"),
+            "{:?}",
+            screen.texts()
+        );
+        let second = "role:option[/^Generated B, ss$/]";
+        assert_eq!(
+            screen.accessibility_state(second).unwrap().checked,
+            Some(Checked::False)
+        );
+        app.press(second).unwrap();
+        app.settle();
+        assert!(reads(&app, "✓  Generated B  ·  ss"));
+        assert!(reads(&app, "    Generated A  ·  vless"));
+        assert_eq!(
+            app.screen().accessibility_state(second).unwrap().checked,
+            Some(Checked::True)
+        );
+        app.press(&button("Save and turn on")).unwrap();
+        app.wait_for_gone("id:vpn-server-picker", nsh_testing::WAIT)
+            .unwrap();
+        assert!(
+            sent(&app).ends_with("SavePending(1, true)"),
+            "{}",
+            sent(&app)
+        );
+    }
+
+    #[component]
+    fn SaveOffFixture() -> impl IntoElement {
+        fixture(VpnState::MissingProfile, |rig| {
+            rig.script(|command| match command {
+                VpnCommand::ImportText(_) => Some((
+                    "ImportText".into(),
+                    VpnReply::Import(ImportResult::Ready(feed(&[("Generated A", "vless")], 0))),
+                )),
+                VpnCommand::SavePending {
+                    selected, turn_on, ..
+                } => Some((
+                    format!("SavePending({selected}, {turn_on})"),
+                    VpnReply::Ok(true),
+                )),
+                _ => None,
+            });
+            rig.tap("vpn", "vpn.enter_link");
+            rig.store
+                .editor_action(EditorAction::Vpn(VpnAction::SetLinkText("ss://x".into())));
+            rig.store
+                .editor_action(EditorAction::Vpn(VpnAction::SubmitLink));
+            Vec::new()
+        })
+    }
+
+    /// One server is offered to save as a profile; Save keeps it off, and
+    /// Cancel is offered beside it.
+    #[test]
+    fn a_single_server_is_saved_without_turning_it_on() {
+        let mut app = start::<SaveOffFixture>();
+        app.wait_for("id:vpn-server-picker").unwrap();
+        let screen = app.screen();
+        assert!(screen.shows("Save VPN profile"), "{:?}", screen.texts());
+        assert!(screen.shows("Ready to save on this device."));
+        assert!(screen.matches(&button("Cancel")).unwrap());
+        app.press(&button("Save")).unwrap();
+        app.wait_for_gone("id:vpn-server-picker", nsh_testing::WAIT)
+            .unwrap();
+        assert!(
+            sent(&app).ends_with("SavePending(0, false)"),
+            "{}",
+            sent(&app)
+        );
+    }
+
+    #[component]
+    fn DnsFixture() -> impl IntoElement {
+        fixture(VpnState::Off, |rig| {
+            rig.tap("vpn", "vpn.dns");
+            Vec::new()
+        })
+    }
+
+    /// The DNS list names each server without a protocol, marks the custom
+    /// address in use, saves nothing on its own, and on a TV-sized screen a
+    /// press beside it cancels it.
+    #[test]
+    fn the_dns_list_reads_by_name_and_a_press_beside_it_cancels() {
+        let mut app = start::<DnsFixture>();
+        app.wait_for("id:vpn-server-picker").unwrap();
+        let screen = app.screen();
+        assert!(screen.shows("DNS server"), "{:?}", screen.texts());
+        assert!(screen.shows("Used inside the VPN tunnel."));
+        assert!(reads(&app, "✓  Custom IP…"), "{:?}", screen.texts());
+        assert!(reads(&app, "    1.1.1.1"));
+        assert!(screen.matches("role:option[Custom IP…]").unwrap());
+        assert!(
+            !screen.matches(&button("Save")).unwrap(),
+            "no import footer"
+        );
+        // Beside the panel there is room only on a screen wider than it.
+        app.set_viewport(nsh_core::geometry::Size::new(px(1280.0), px(720.0)))
+            .unwrap();
+        app.settle();
+        press_beside(&mut app, "vpn-server-picker");
+        app.wait_for_gone("id:vpn-server-picker", nsh_testing::WAIT)
+            .unwrap();
+    }
+
+    /// A session's phone, and its clock until the code expires.
+    type Phone = (
+        futures_channel::mpsc::UnboundedSender<IncomingSubmission>,
+        Option<futures_channel::oneshot::Sender<()>>,
+    );
+
+    #[component]
+    fn PhoneFixture() -> impl IntoElement {
+        fixture(VpnState::MissingProfile, |rig| {
+            let sessions = RefCell::new(VecDeque::new());
+            let phones: Rc<RefCell<VecDeque<Phone>>> = Rc::default();
+            for _ in 0..2 {
+                let (submit, incoming) = futures_channel::mpsc::unbounded();
+                let (expire, expired) = futures_channel::oneshot::channel();
+                let mut session = HandoffSession::for_test(incoming, expired);
+                session.qr_svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'><rect width='1' height='1'/></svg>".into();
+                sessions.borrow_mut().push_back(session);
+                phones.borrow_mut().push_back((submit, Some(expire)));
+            }
+            rig.script(move |command| match command {
+                VpnCommand::StartPhoneHandoff => Some((
+                    "StartPhoneHandoff".into(),
+                    VpnReply::Handoff(sessions.borrow_mut().pop_front()),
+                )),
+                VpnCommand::ImportRaw(_) => Some((
+                    "ImportRaw".into(),
+                    VpnReply::Import(ImportResult::Failed("Generated phone failure".into())),
+                )),
+                _ => None,
+            });
+            rig.tap("vpn", "vpn.setup_phone");
+            let clock = Rc::clone(&phones);
+            vec![
+                (
+                    "Phone sends",
+                    Box::new(move || {
+                        let (submission, _reply) = IncomingSubmission::for_test(b"generated");
+                        phones.borrow()[0].0.unbounded_send(submission).unwrap();
+                    }) as Box<dyn Fn()>,
+                ),
+                (
+                    "Code expires",
+                    Box::new(move || {
+                        let expire = clock.borrow_mut()[0].1.take().unwrap();
+                        expire.send(()).unwrap();
+                    }),
+                ),
+            ]
+        })
+    }
+
+    /// The phone setup shows its code and address, says why a phone's
+    /// submission failed, offers a new code once it expires, and falls back
+    /// to typing the link on this device.
+    #[test]
+    fn phone_setup_explains_failures_renews_an_expired_code_and_falls_back_to_a_link() {
+        let mut app = start::<PhoneFixture>();
+        app.wait_for("id:vpn-phone-setup").unwrap();
+        let screen = app.screen();
+        assert!(
+            screen.shows("http://192.0.2.1:8080/s/test"),
+            "{:?}",
+            screen.texts()
+        );
+        assert!(screen.matches(&button("Extend 5 min")).unwrap());
+        assert!(
+            screen
+                .layout_nodes()
+                .iter()
+                .any(|n| matches!(n.kind, nsh_core::ViewKind::Canvas)),
+            "the QR code is drawn: {:?}",
+            screen
+                .layout_nodes()
+                .iter()
+                .map(|n| format!("{:?}", n.kind))
+                .collect::<Vec<_>>()
+        );
+        assert!(!screen.shows("Generated phone failure"));
+
+        press_button(&mut app, "Phone sends");
+        app.wait_for("text:Generated phone failure").unwrap();
+
+        press_button(&mut app, "Code expires");
+        app.wait_for(&button("Show new code")).unwrap();
+        assert!(
+            app.screen()
+                .shows("This setup code expired. Choose Show new code to try again."),
+            "{:?}",
+            app.screen().texts()
+        );
+        assert!(!app.screen().matches(&button("Extend 5 min")).unwrap());
+        app.press(&button("Show new code")).unwrap();
+        app.wait_for(&button("Extend 5 min")).unwrap();
+        assert!(
+            sent(&app).ends_with("StartPhoneHandoff, ImportRaw, StartPhoneHandoff"),
+            "{}",
+            sent(&app)
+        );
+
+        app.press(&button("Enter link on TV")).unwrap();
+        app.wait_for_gone("id:vpn-phone-setup", nsh_testing::WAIT)
+            .unwrap();
+        app.wait_for("text:Enter VPN link").unwrap();
+    }
+
+    #[component]
+    fn PhoneCancelFixture() -> impl IntoElement {
+        fixture(VpnState::MissingProfile, |rig| {
+            let mut senders = Vec::new();
+            let mut sessions = VecDeque::new();
+            for _ in 0..2 {
+                let (submit, incoming) = futures_channel::mpsc::unbounded();
+                let (expire, expired) = futures_channel::oneshot::channel();
+                senders.push((submit, expire));
+                sessions.push_back(HandoffSession::for_test(incoming, expired));
+            }
+            let sessions = RefCell::new(sessions);
+            rig.script(move |command| {
+                // The phone and the clock stay connected while the script lives.
+                let _ = &senders;
+                match command {
+                    VpnCommand::StartPhoneHandoff => Some((
+                        "StartPhoneHandoff".into(),
+                        VpnReply::Handoff(sessions.borrow_mut().pop_front()),
+                    )),
+                    _ => None,
+                }
+            });
+            rig.tap("vpn", "vpn.setup_phone");
+            let again = rig.clone();
+            vec![(
+                "Open again",
+                Box::new(move || again.tap("vpn", "vpn.setup_phone")) as Box<dyn Fn()>,
+            )]
+        })
+    }
+
+    /// Cancel, or a press beside the phone setup, closes it.
+    #[test]
+    fn phone_setup_closes_on_cancel_or_a_press_beside_it() {
+        let mut app = start::<PhoneCancelFixture>();
+        app.wait_for("id:vpn-phone-setup").unwrap();
+        app.press(&format!("id:vpn-phone-setup >> {}", button("Cancel")))
+            .unwrap();
+        app.wait_for_gone("id:vpn-phone-setup", nsh_testing::WAIT)
+            .unwrap();
+        press_button(&mut app, "Open again");
+        app.wait_for("id:vpn-phone-setup").unwrap();
+        press_beside(&mut app, "vpn-phone-setup");
+        app.wait_for_gone("id:vpn-phone-setup", nsh_testing::WAIT)
+            .unwrap();
+    }
+
+    /// A fixture whose editor `key` on `page` opens at once and again on
+    /// "Reopen".
+    fn reopening(rig: &Rig, page: &'static str, key: &'static str) -> Buttons {
+        rig.tap(page, key);
+        let again = rig.clone();
+        vec![(
+            "Reopen",
+            Box::new(move || again.tap(page, key)) as Box<dyn Fn()>,
+        )]
+    }
+
+    #[component]
+    fn ClockFixture() -> impl IntoElement {
+        fixture(VpnState::Off, |rig| {
+            reopening(rig, "general", "general.clock")
+        })
+    }
+
+    /// Picking a choice keeps it and closes the panel; the panel then opens
+    /// with that choice marked.
+    #[test]
+    fn a_picked_choice_is_kept_and_marked_next_time() {
+        let mut app = start::<ClockFixture>();
+        app.wait_for("role:option").unwrap();
+        let picked = "role:option[/24-hour/]";
+        assert_eq!(
+            app.screen().accessibility_state(picked).unwrap().checked,
+            Some(Checked::False)
+        );
+        app.press(picked).unwrap();
+        app.wait_for_gone("role:option", nsh_testing::WAIT).unwrap();
+        press_button(&mut app, "Reopen");
+        app.wait_for("role:option").unwrap();
+        assert!(reads(&app, "✓  24-hour"), "{:?}", app.screen().texts());
+        assert_eq!(
+            app.screen().accessibility_state(picked).unwrap().checked,
+            Some(Checked::True)
+        );
+    }
+
+    #[component]
+    fn FontFixture() -> impl IntoElement {
+        fixture(VpnState::Off, |rig| {
+            rig.port.offered.with(|offered| {
+                offered.push(("catchup.forward_step", Offer::Advanced));
+            });
+            rig.store.refresh_screen();
+            reopening(rig, "advanced", "catchup.forward_step")
+        })
+    }
+
+    fn shown_value(app: &Headless) -> String {
+        app.screen()
+            .texts()
+            .into_iter()
+            .find(|t| t.starts_with("◀  "))
+            .unwrap()
+            .to_owned()
+    }
+
+    /// The stepper's + and − change the value shown; Keep keeps it, while
+    /// Cancel drops a change.
+    #[test]
+    fn the_stepper_keeps_a_stepped_value_and_cancel_drops_one() {
+        let mut app = start::<FontFixture>();
+        app.wait_for(&button("Keep")).unwrap();
+        let first = shown_value(&app);
+        app.press(&button("+")).unwrap();
+        app.settle();
+        let stepped = shown_value(&app);
+        assert_ne!(stepped, first, "+ steps the value");
+        app.press(&button("−")).unwrap();
+        app.settle();
+        assert_eq!(shown_value(&app), first, "− steps it back");
+        app.press(&button("+")).unwrap();
+        app.press(&button("Keep")).unwrap();
+        app.wait_for_gone(&button("Keep"), nsh_testing::WAIT)
+            .unwrap();
+
+        press_button(&mut app, "Reopen");
+        app.wait_for(&button("Keep")).unwrap();
+        assert_eq!(shown_value(&app), stepped, "Keep kept it");
+        app.press(&button("+")).unwrap();
+        app.press(&button("Cancel")).unwrap();
+        app.wait_for_gone(&button("Keep"), nsh_testing::WAIT)
+            .unwrap();
+        press_button(&mut app, "Reopen");
+        app.wait_for(&button("Keep")).unwrap();
+        assert_eq!(shown_value(&app), stepped, "Cancel dropped the step");
+    }
+
+    #[component]
+    fn ConfirmFixture() -> impl IntoElement {
+        fixture(VpnState::Off, |rig| {
+            reopening(rig, "general", "history.clear")
+        })
+    }
+
+    /// A confirmation asks its question; Cancel or a press beside it leaves
+    /// without acting, and its own button confirms.
+    #[test]
+    fn a_confirmation_asks_and_only_its_own_button_confirms() {
+        let mut app = start::<ConfirmFixture>();
+        app.wait_until("a question", nsh_testing::WAIT, |screen| {
+            screen.texts().iter().any(|t| t.ends_with('?'))
+        })
+        .unwrap();
+        let title = app
+            .screen()
+            .texts()
+            .into_iter()
+            .find(|t| t.ends_with('?'))
+            .unwrap()
+            .to_owned();
+        let subject = title.trim_end_matches('?').to_owned();
+        assert!(app.screen().shows("History cleared: 0"));
+        app.press(&button("Cancel")).unwrap();
+        app.wait_for_gone(&format!("text:{title}"), nsh_testing::WAIT)
+            .unwrap();
+
+        press_button(&mut app, "Reopen");
+        app.wait_for(&format!("text:{title}")).unwrap();
+        press_beside(&mut app, "settings-editor");
+        app.wait_for_gone(&format!("text:{title}"), nsh_testing::WAIT)
+            .unwrap();
+        assert!(
+            app.screen().shows("History cleared: 0"),
+            "nothing cleared yet"
+        );
+
+        press_button(&mut app, "Reopen");
+        app.wait_for(&format!("text:{title}")).unwrap();
+        app.press(&button(&subject)).unwrap();
+        app.wait_for("text:History cleared: 1").unwrap();
+        assert!(!app.screen().shows(&title));
+    }
+}
