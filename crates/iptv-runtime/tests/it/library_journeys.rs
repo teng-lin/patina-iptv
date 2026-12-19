@@ -24,6 +24,8 @@ async fn displayed(
     .expect("cached library did not publish the expected catalog");
 }
 
+// `Runtime::pending_import_completion`, which this waits on, exists only with `test-support`.
+#[cfg(feature = "test-support")]
 #[test]
 fn aggregate_policy_and_deletion_never_reassign_another_sources_channel_identity() {
     let executor = tokio::runtime::Builder::new_current_thread()
@@ -258,6 +260,8 @@ fn aggregate_policy_and_deletion_never_reassign_another_sources_channel_identity
     });
 }
 
+// `Runtime::pending_import_completion`, which this waits on, exists only with `test-support`.
+#[cfg(feature = "test-support")]
 #[test]
 fn deleting_down_to_one_playlist_keeps_surviving_guide_check_timer() {
     let executor = tokio::runtime::Builder::new_current_thread()
