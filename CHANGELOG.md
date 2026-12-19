@@ -19,7 +19,7 @@ The macOS and Windows downloads are preview builds.
   start with the sound off. <!-- #1201 -->
 - On desktop, **Settings → Advanced → Playback buffer** (Low memory, Standard,
   Large) trades the player's memory use against riding out provider hiccups.
-  It applies to the next channel you open. <!-- #1243 -->
+  It applies to the next channel you open. <!-- #1243 #1265 -->
 
 ### Fixed
 
