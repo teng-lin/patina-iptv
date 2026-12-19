@@ -377,6 +377,7 @@ pub(crate) fn open_reminder(ui: Owner, snapshot: SportsSnapshot, event: &EventKe
         PublishMode {
             watch_enabled: available,
             keep_known_options: false,
+            request: 0,
         },
     );
     store.open_event(event, OpenEventFrom::Reminder);
@@ -1084,6 +1085,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     });
     let fixture_scope = RefCell::new((false, Vec::new()));
     let startup_fixtures_started = stored(false);
+    let reads = std::cell::Cell::new(0u64);
     effect(move || {
         let is_active = active.get();
         let needs_snapshot = live_banner.get() || is_active;
@@ -1148,11 +1150,22 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             fixture_scope.replace((browse_fixtures, windows.clone()));
         }
         if !needs_snapshot && windows.is_empty() {
-            untracked(|| store.querying(FixtureRequests::default(), false));
+            untracked(|| {
+                store.querying(
+                    FixtureRequests {
+                        generation: reads.get(),
+                        ..Default::default()
+                    },
+                    false,
+                )
+            });
             return;
         }
         let token = CancelToken::new();
         *cancel.borrow_mut() = Some(token.clone());
+        // Each read has a number; a result carries its read's number.
+        let generation = reads.get() + 1;
+        reads.set(generation);
         #[cfg(feature = "test-support")]
         let request_refresh = untracked(|| store.refresh_id());
         let follow_revision = store.follow_revision();
@@ -1161,6 +1174,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 .iter()
                 .map(|window| window.league().clone())
                 .collect(),
+            generation,
             ..Default::default()
         };
         untracked(|| {
@@ -1222,6 +1236,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                                     PublishMode {
                                         watch_enabled,
                                         keep_known_options: keep,
+                                        request: generation,
                                     },
                                 );
                             }
@@ -1309,6 +1324,8 @@ struct PublishMode {
     watch_enabled: bool,
     /// The guide read passed its cutoff: keep the options already known.
     keep_known_options: bool,
+    /// The read that gave the snapshot; 0 when it belongs to none.
+    request: u64,
 }
 
 fn publish_snapshot(
@@ -1356,6 +1373,7 @@ fn publish_snapshot(
         programme_teams: Default::default(),
         links: snapshot.links.clone(),
         options,
+        request: mode.request,
         guide: snapshot.coverage,
         complete_fixture_windows: snapshot.complete_fixture_windows().clone(),
         fixture_leagues: runtime
