@@ -378,14 +378,24 @@ fn sports_stays_on_both_catalog_rails_and_right_reopens_it_from_live_tv() {
     step(app.press_key("up"));
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(5)));
-    let live = "id:navigation-rail >> role:tab[Live TV]";
-    step(app.wait_for(live));
-    assert!(is_selected(&app, live));
-    // Right on Sports in the Live TV guide's rail reopens the hub.
+    // The guide is the page: its rail shows (the hub is gone, waited for
+    // above).
+    step(app.wait_for("id:navigation-rail >> role:tab[Live TV]"));
+    // Right on Sports in the Live TV guide's rail reopens the hub: the
+    // cursor rests there (the rail always marks Live TV selected, so only
+    // the focused item's cell says where the cursor is).
     step(app.press_key("left"));
     step(app.press_key("down"));
     step(app.press_key("down"));
-    assert!(is_selected(&app, live));
+    let focused = (iptv_app::theme::FOCUSED_CELL << 8) | 0xff;
+    assert_eq!(
+        app.screen()
+            .view_style("id:navigation-rail >> label:Sports hub")
+            .unwrap()
+            .and_then(|style| style.background_color),
+        Some(focused),
+        "the rail's cursor is not on Sports"
+    );
     step(app.press_key("right"));
     step(app.wait_for("id:sports-screen"));
     assert_eq!(player(&app), surface);

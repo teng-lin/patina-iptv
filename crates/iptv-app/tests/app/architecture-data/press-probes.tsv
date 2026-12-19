@@ -40,8 +40,6 @@ personalization_playback.rs::rapid_navigation_cancels_tuning_menus_cancel_previe
 personalization_selection.rs::explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves back-back	1
 play_bar_customization.rs::tv_customizes_the_bar_and_opens_search_from_more back-back	1
 sports_admission_pins.rs::back_to_guide back-back	1
-sports_admission_pins.rs::open_hub probe-branch	1
-sports_cast_pins.rs::close_hub back-back	1
 sports_nba.rs::a_followed_live_game_opens_full_screen_before_tomorrows_game back-back	1
 sports_pl_clubs.rs::check_near_term_reminder back-back	1
 sports_playback.rs::an_ordinary_guide_replay_returns_to_the_guide_after_the_same_sports_replay back-back	1

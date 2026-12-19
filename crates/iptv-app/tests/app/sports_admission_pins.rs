@@ -13,6 +13,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::AppHeadlessExt;
 
 /// The PIN prompt leaves once the store has checked the PIN: a store round trip
 /// (the test cost makes the hash itself about 3 ms).
@@ -46,14 +47,7 @@ fn open_hub(app: &mut Headless) {
     if app.screen().matches("id:sports-screen").unwrap() {
         return;
     }
-    let item = "id:navigation-rail >> label:Sports hub";
-    for _ in 0..4 {
-        if app.press_now(item).is_ok() {
-            return;
-        }
-        step(app.back());
-    }
-    step(app.press(item));
+    step(app.back_until_pressed("id:navigation-rail >> label:Sports hub", 4));
 }
 
 /// Back out of full screen until the video is the guide's preview.
@@ -235,4 +229,30 @@ fn open_hub_backs_out_of_every_layer_that_covers_the_rail() {
     );
     open_hub(app);
     step(app.wait_for("id:sports-screen"));
+}
+
+/// With the hub already left, leaving it again fails at once with its own
+/// message and goes Back nowhere: a Back there would act on the guide.
+#[test]
+fn leave_the_hub_without_a_hub_fails_before_any_back() {
+    let Some(home) = sports_home!() else { return };
+    let (_server, mut fixture) = unlocked_c(home);
+    let app = &mut fixture.app;
+    open_hub(app);
+    step(app.wait_for("id:sports-screen"));
+    crate::sports_ui::leave_the_hub(app);
+    let texts = |app: &Headless| -> Vec<String> {
+        app.screen()
+            .texts()
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    };
+    let before = texts(app);
+    let error = crate::sports_ui::try_leave_the_hub(app).unwrap_err();
+    assert!(
+        error.starts_with("leave_the_hub: the Sports hub is not open"),
+        "{error}"
+    );
+    assert_eq!(texts(app), before, "the screen changed: a Back was pressed");
 }
