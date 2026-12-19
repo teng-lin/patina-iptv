@@ -88,6 +88,23 @@ pub(crate) fn fixture_explore_offered(ui: Owner) -> bool {
         && crate::wiring::runtime_owner::runtime().sports_fixture_provider_supported()
 }
 
+/// The hub's left panel has the focus, where Back is the guide rail's: it
+/// leaves the app. Not so for a hub that is a layer on a search or the
+/// settings explorer, where Back returns (the same cases as
+/// `SportsStore::back`, which the Back prediction must agree with).
+pub(crate) fn in_panel(ui: Owner) -> bool {
+    let searching = ui
+        .run(crate::stores::window::WindowSet::lookup)
+        .main(|main| main.surfaces)
+        .is_some_and(|surfaces| surfaces.contains(&Surface::Search));
+    store(ui).is_some_and(|store| {
+        store.is_open()
+            && !store.exploring()
+            && !searching
+            && matches!(store.pane(), crate::stores::sports::Pane::Rail(_))
+    })
+}
+
 pub(crate) fn exploring(ui: Owner) -> bool {
     store(ui).is_some_and(SportsStore::exploring)
 }
@@ -189,12 +206,13 @@ pub(crate) fn visible(ui: Owner) -> bool {
 }
 
 /// Whether Back from the video goes to the Sports hub: the hub is open under
-/// it, or it shows a game started there.
+/// it, or the video was started there and stays the hub's through a switch of
+/// channel, until the viewer chooses Live TV (#1231).
 pub(crate) fn preview_waits(ui: Owner) -> bool {
     // Back in a player window never follows the main window's open hub.
     crate::root::player::surface(ui) == Some(0)
         && store(ui).is_some_and(|store| {
-            store.is_open() || (crate::root::sports_watch::hub_game(ui).is_some() && offered(ui))
+            store.is_open() || (crate::root::sports_watch::hub_owns_video(ui) && offered(ui))
         })
 }
 
@@ -232,6 +250,17 @@ pub(crate) fn return_from_game_guide(ui: Owner, event: EventKey) {
 
 pub(crate) fn open(ui: Owner) {
     open_hub(ui, true);
+}
+
+/// Live TV chosen in another section's rail (Movies, Shows, ...) that was
+/// opened over the hub: the hub goes with it and Live TV shows, as when it is
+/// chosen in the hub's own panel (#1231). Nothing happens without a hub.
+pub(crate) fn live_tv_chosen(ui: Owner) {
+    if let Some(store) = store(ui)
+        && untracked(|| store.is_open() && !store.exploring())
+    {
+        store.choose_destination(iptv_presentation::browse::RailItem::Tv);
+    }
 }
 
 fn open_hub(ui: Owner, focus_followed: bool) {
@@ -629,19 +658,21 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             crate::root::shared::library_catalog_shown_untracked(ui)
         }),
         rail_items: Rc::new(move || crate::guide::lists::rail(ui)),
+        video_is_the_hubs: Rc::new(move || {
+            untracked(|| crate::root::sports_watch::hub_owns_video(ui))
+        }),
         open_destination: Rc::new(move |item| {
             if item == iptv_presentation::browse::RailItem::Settings && exploring(ui) {
                 crate::root::settings_screen::open_sports(ui);
                 return;
             }
             surfaces.close(&Surface::Search);
-            crate::guide::lists::open_groups(ui);
-            if item != iptv_presentation::browse::RailItem::Tv {
+            if item == iptv_presentation::browse::RailItem::Tv {
+                crate::guide::lists::open_groups(ui);
+                crate::root::sports_watch::release(ui);
+            } else {
                 crate::guide::lists::open(ui, item);
             }
-        }),
-        return_rail: Rc::new(move || {
-            crate::guide::lists::open_rail(ui, Some(iptv_presentation::browse::RailItem::Sports));
         }),
         open_guide: Rc::new(move |event| {
             surfaces.close(&Surface::Search);

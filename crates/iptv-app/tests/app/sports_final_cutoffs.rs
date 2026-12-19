@@ -117,8 +117,7 @@ fn check(here: &str, league: &str, kickoff: bool, league_tab: Option<&str>) {
         step(app.wait_for_gone(FINAL_ROW, WAIT));
     }
     step(app.wait_for_gone(FINAL_ARROW, WAIT));
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     open_rail_item(app, "Sports hub");
     wait_for_focused(app, "Elm Rovers");
 }
