@@ -741,6 +741,18 @@ on in the preview. Returning cancels a pending Sports switch. If the switch
 already took over the player, Patina reopens the original preview when it is
 still available. Live games enter channel history once the stream is ready.
 
+The hub is a section with its own page, not a layer over Live TV. Back from
+its content goes to its own left panel with Sports selected and the page still
+shown; Back from the panel does what Back from the guide's rail does (leave the
+app, or ask first). The viewer reaches Live TV by choosing it in the panel, and
+choosing Sports again shows the hub as it was, on the game that was playing.
+Playback started in the hub belongs to it, also after a channel switch in the
+player, until Live TV is chosen there or a channel starts from the Live TV guide.
+A hub opened over a search is a layer on it: Back returns to the search. A
+section chosen in the hub's panel (Settings, Movies, ...) opens over the hub, and
+Back from it returns to the hub's page. On a phone or tablet the corner Back
+button does what Back does and is not shown while the hub's panel has the focus.
+
 **Is this <game>?** shows over the video in the corner with **Not sure yet**
 (focused), **Yes, keep watching** and **Try <next channel>** (**No, it
 isn't** with no other channel). The question explains that Yes saves this

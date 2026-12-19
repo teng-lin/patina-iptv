@@ -27,6 +27,9 @@ pub(crate) struct TuneListener {
     pub(crate) selection_bound: Rc<dyn Fn(TuneId)>,
     /// A reopening moved the choice from the session `previous` to `next`.
     pub(crate) selection_continued: Rc<dyn Fn(u64, u64)>,
+    /// A channel is about to start from the guide's own list: whatever owned
+    /// the video before may hand it back.
+    pub(crate) guide_start: Rc<dyn Fn()>,
 }
 
 impl TuneListener {
@@ -67,5 +70,11 @@ pub(super) fn selection_bound(ui: Owner, id: TuneId) {
 pub(super) fn selection_continued(ui: Owner, previous: u64, next: u64) {
     if let Some(listener) = TuneListener::of(ui) {
         (listener.selection_continued)(previous, next);
+    }
+}
+
+pub(super) fn guide_start(ui: Owner) {
+    if let Some(listener) = TuneListener::of(ui) {
+        (listener.guide_start)();
     }
 }

@@ -35,7 +35,10 @@
 //!   free space under `TMPDIR`, and the shared two-games guide's live airing
 //!   has an hour left. The two scenarios that record use a live airing with
 //!   [`RECORDED_AIRING`] seconds left, and read the stored job back: it ends
-//!   with that airing and asks for no more than that.
+//!   with that airing and asks for no more than [`MAX_RECORDING_BUDGET`]
+//!   seconds. A refused capture stores no job: `schedule_recording` checks the
+//!   space before any write (`iptv-runtime/src/recordings.rs`), so on a volume
+//!   too small the wait sees no job at all, never a failed or missed one.
 //!
 //! No sleeps, no clock-moving waits in loops, no retries; Back loops are
 //! bounded.
@@ -266,13 +269,7 @@ fn open_hub(app: &mut Headless) {
 /// Back until the hub is gone: the first Back can close a panel the refused
 /// start left open; bounded.
 fn close_hub(app: &mut Headless) {
-    for _ in 0..3 {
-        step(app.back());
-        if !app.screen().matches("id:sports-screen").unwrap() {
-            return;
-        }
-    }
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
 }
 
 /// Opens the hub and returns once the current game's row is focused.
@@ -496,9 +493,14 @@ const NO_CAPACITY_RECORDING: &str =
 /// cannot hold at its estimated rate (1 MB per second of airing), so this is
 /// what the scenario asks of the runner: 600 MB. The fixture's hour-long live
 /// airing asked for 3.6 GB, and a busy box whose `/tmp` had less free than
-/// that refused the recording (test-stability.md category 9). Ten minutes is
+/// that refused the recording, and stored no job (test-stability.md category 9). Ten minutes is
 /// still far longer than the scenario, so the recording is running to the end.
 const RECORDED_AIRING: i64 = 600;
+
+/// The most capture the stored job may ask the volume for: 600 MB at the
+/// estimated rate. It is a fixed budget of its own, not [`RECORDED_AIRING`]:
+/// the check on the stored job must not move when that constant does.
+const MAX_RECORDING_BUDGET: i64 = 600;
 
 /// The two-games guide whose live airing on Local A (the program the guide
 /// shows first, which `record_from_the_guide` records) ends
@@ -569,10 +571,10 @@ fn record_from_the_guide(fixture: &mut Fixture, end: i64) {
     assert_eq!(running.len(), 1, "one running recording: {jobs:?}");
     let request = &running[0].request;
     assert_eq!(request.end, end, "the job ends with the short airing");
-    // What the recorder's space check was asked for: at most the short airing.
+    // What the recorder's space check was asked for: no more than the budget.
     assert!(
-        request.end - request.start <= RECORDED_AIRING,
-        "the recording asks the volume for {} s of capture, not at most {RECORDED_AIRING} s \
+        request.end - request.start <= MAX_RECORDING_BUDGET,
+        "the recording asks the volume for {} s of capture, more than {MAX_RECORDING_BUDGET} s \
          (test-stability.md category 9)",
         request.end - request.start
     );

@@ -30,6 +30,7 @@ pub(crate) fn bind_sports(owner: Owner) {
         selection_continued: Rc::new(move |previous, next| {
             crate::root::sports_watch::rebind_replay(owner, previous, next);
         }),
+        guide_start: Rc::new(move || crate::root::sports_watch::release_to_live_tv(owner)),
     }
     .register();
 }
