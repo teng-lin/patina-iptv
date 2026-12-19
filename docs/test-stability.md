@@ -235,7 +235,7 @@ in the [audit evidence](test-stability-audit.md#follow-up-evidence).
     }
     ```
   - **Preferred:** `app.back_until_pressed(item, max_backs)` (`AppHeadlessExt`, `tests/app/headless.rs`) to press a target the screen may hide. To go Back to a state, use `app.back_until(what, max_backs, |screen| …)`. Both helpers:
-    - press Back only while the target is not on screen or covered;
+    - press Back only while nothing on screen can take the press (folded away, hidden or disabled) or another view covers the target;
     - after each Back, wait within the scaled `WAIT` for the screen to answer: the cover moves or goes, or the layout or text changes;
     - fail with the target, what hides it, and the number of Backs.
 

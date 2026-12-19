@@ -369,8 +369,8 @@ fn back_until_pressed_names_a_target_that_never_shows_and_its_backs() {
     let error = app.back_until_pressed(missing, 1).unwrap_err();
     assert!(
         error.contains(
-            "`id:navigation-rail >> label:No such item` is still not on screen after 1 Back \
-             presses (back_until_pressed allows 1)"
+            "`id:navigation-rail >> label:No such item` is still not pressable on screen after \
+             1 Back presses (back_until_pressed allows 1)"
         ),
         "{error}"
     );

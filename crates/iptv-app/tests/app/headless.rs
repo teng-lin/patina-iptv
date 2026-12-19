@@ -51,9 +51,9 @@ pub trait AppHeadlessExt {
     /// check `press_probes` rejects hand-written probe-and-Back code).
     ///
     /// Each round presses the target once ([`Headless::press_now`]). Back
-    /// follows only when it is not on screen (a panel folded it away) or
-    /// another view covers it; any other failure (disabled, ambiguous) is
-    /// returned as it is. After each Back it waits, within the scaled
+    /// follows only when nothing on screen can take the press (a panel
+    /// folded it away or hides it, or it is disabled) or another view covers
+    /// it; any other failure (ambiguous) is returned as it is. After each Back it waits, within the scaled
     /// [`nsh_testing::WAIT`], for the screen to answer it — the covering
     /// view moves or goes, or the screen's layout or text changes — so the
     /// next probe never reads a screen Back left unchanged (a video still
@@ -326,7 +326,7 @@ impl AppHeadlessExt for Headless {
     fn back_until_pressed(&mut self, selector: &str, max_backs: usize) -> Result<(), String> {
         let mut backs = 0;
         loop {
-            let (cover, error) = if self.screen().matches(selector)? {
+            let (cover, error) = if self.screen().press_target(selector)?.is_some() {
                 let error = match self.press_now(selector) {
                     Ok(()) => return Ok(()),
                     Err(error) => error,
@@ -336,7 +336,7 @@ impl AppHeadlessExt for Headless {
                     None => return Err(error),
                 }
             } else {
-                ("not on screen".to_owned(), String::new())
+                ("not pressable on screen".to_owned(), String::new())
             };
             if backs == max_backs {
                 return Err(format!(
