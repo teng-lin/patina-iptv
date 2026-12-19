@@ -172,7 +172,8 @@ impl<K: Copy + PartialEq> Heard<K> {
     }
 
     /// `from` is `to` from now on (the main player becoming the first tile
-    /// of a multiview session, and back): its sound state moves with it.
+    /// of a multiview session, and back): its sound state moves with it,
+    /// its place in the handback history included.
     pub fn rekey(&mut self, from: K, to: K) {
         if from == to {
             return;
@@ -180,7 +181,13 @@ impl<K: Copy + PartialEq> Heard<K> {
         let was_on = self.is_on(from);
         let was_off = self.off.contains(&from);
         self.on.retain(|p| *p != from && *p != to);
-        self.before.retain(|b| *b != from && *b != to);
+        // Its place in the handback history goes with it, at that place.
+        self.before.retain(|b| *b != to);
+        for b in &mut self.before {
+            if *b == from {
+                *b = to;
+            }
+        }
         self.off.retain(|o| *o != from && *o != to);
         if was_on {
             self.on.push(to);
@@ -354,6 +361,31 @@ mod tests {
         h.rekey(0, 7);
         h.gone(1, 7, |_| true);
         assert!(h.on().is_empty(), "still off under its new identity");
+    }
+
+    /// #1201 review: a player's place in the handback history moves with
+    /// it. 1 and 0 on, Listen to this on 2 remembers 0 last; 0 away to 5
+    /// and back (a multiview session on the main player) keeps that, so
+    /// closing 2 hands the sound to 0, as it does without the round trip.
+    #[test]
+    fn rekey_keeps_a_players_place_in_the_handback_history() {
+        let mut h = Heard::new(1);
+        h.toggle(0);
+        h.listen_only(2);
+        let mut round_trip = h.clone();
+        round_trip.rekey(0, 5);
+        round_trip.rekey(5, 0);
+        h.gone(2, 9, |_| true);
+        round_trip.gone(2, 9, |_| true);
+        assert_eq!(h.on(), [0]);
+        assert_eq!(round_trip.on(), [0], "the round trip lost 0's handback");
+        // Its place, not the end: 1 is still remembered before it.
+        let mut moved = Heard::new(1);
+        moved.toggle(0);
+        moved.listen_only(2);
+        moved.rekey(1, 6);
+        moved.gone(2, 9, |_| true);
+        assert_eq!(moved.on(), [0], "6 took 1's place, behind 0");
     }
 
     #[test]
