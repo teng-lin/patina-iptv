@@ -224,6 +224,28 @@ in the [audit evidence](test-stability-audit.md#follow-up-evidence).
 - **Symptom:** Waiting on a selector already visible before the action (`id:app-update-notice` sitting underneath a PIN modal) or snapshotting a counter (`let detour = opens(3)`) before an in-flight async transition completes.
 - **Preferred:** Wait for the previous overlay/control to disappear (`wait_for_gone("id:parental-layer >> text:Enter parental PIN", ...)`), or wait for the in-flight transition's post-condition before sampling the baseline.
 - **Historical examples:** `app_updates.rs`, `multiview_heard.rs`, and the Cast picker in `casting.rs` (the handoff clears before the picker closes on screen).
+- **Back without waiting for the last Back.** A helper that tries a press once (`press_now`, or `press(..).is_ok()`) and, when the target is hidden, presses Back a fixed number of times, or Back again right after Back, acts on a screen the app is still changing. In #1236's CI run, a full-screen video was still being handed over to Live TV, so the rail stayed covered (`` `id:navigation-rail >> label:Sports hub` is covered: a press there reaches `id:video` ``) and the next Back overshot. It passes locally and fails in CI.
+  - **Anti-pattern:**
+    ```rust
+    for _ in 0..3 {
+        if app.press_now(item).is_ok() {
+            break;
+        }
+        step(app.back());
+    }
+    ```
+  - **Preferred:** `app.back_until_pressed(item, max_backs)` (`AppHeadlessExt`, `tests/app/headless.rs`) to press a target the screen may hide. To go Back to a state, use `app.back_until(what, max_backs, |screen| …)`. Both helpers:
+    - press Back only while the target is not on screen or covered;
+    - after each Back, wait within the scaled `WAIT` for the screen to answer: the cover moves or goes, or the layout or text changes;
+    - fail with the target, what hides it, and the number of Backs.
+
+    Between two hand-written Backs, wait for what the first one closes (`wait_for_gone`).
+  - **Check:** `architecture::press_probes` reads `tests/app/**` and rejects three shapes:
+    - a Back in the failure branch of a press probe;
+    - a loop that leaves on a probe's success and presses Back;
+    - two Backs with no wait, input action or helper call between them, including a loop's wraparound.
+
+    Today's sites are rows in `architecture-data/press-probes.tsv`, which only shrinks. The module's doc comment says what the check cannot see.
 
 ### 5. State a test recorded itself, read without a wait (`iptv-app`)
 - **Symptom:** A batch observer (`app.observe`) or a fake records state (`tv.player` mounts, `source` props, cast events), and the test reads it right after an action, or after a wait on a neighboring fact. An observer records only when the test applies the app's batches. `player_opens(n)` and `player_has_source(n)` count on the engine thread before the batch with the new `source` reaches the observer. A fake that clears a flag and then records its event can be caught between the two.
