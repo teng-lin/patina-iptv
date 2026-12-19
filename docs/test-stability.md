@@ -298,13 +298,18 @@ in the [audit evidence](test-stability-audit.md#follow-up-evidence).
   Release failed lock probes before collecting diagnostics or polling.
 - Reproduce the lifecycle with a fake delaying deregistration and a native
   synthetic image held open by DiskImages.
-- Do not build a DMG with `hdiutil create -srcfolder`: it mounts the new
-  volume browsable at `/Volumes/<name>` and ejects it inside one command, so
-  any process holding that volume fails the build with `create failed -
-  Resource busy` and no holder named (#1244). `create-macos-dmg.sh` copies
-  into a `-nobrowse` private mount and releases it through
-  `verify-macos-dmg.py`, which names the processes holding the volume. To see
-  the old failure, hold a file under `/Volumes/<name>` during the create.
+- Do not let `hdiutil create` attach the image (`-srcfolder`, `-fs`): it
+  attaches, formats, mounts or ejects inside one command, and a failure there
+  (`create failed - Resource busy`, #1244) names no holder and can leave the
+  image attached. The cause of #1244 is unproven. A hypothesis that fits its
+  state (new image attached, nothing mounted, detach busy too) is a process
+  holding the image's device: a reader of the partition during a create with
+  `-fs` reproduces that state. `create-macos-dmg.sh` creates a blank image and
+  runs attach (`-nomount`), `newfs_apfs`, the `-nobrowse` copy mount and each
+  release as steps of its own. On a failure, `verify-macos-dmg.py --holders`
+  names what holds the image file, its volumes and its devices (`/dev/diskN*`
+  and `/dev/rdiskN*`) before anything is released. To see the old failure, hold
+  the partition open (`exec 3</dev/diskNs1`) during a `create -fs APFS`.
 
 ---
 
