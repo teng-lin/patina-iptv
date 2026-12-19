@@ -1551,25 +1551,9 @@ async fn refresh_accounts(
     Ok(())
 }
 
-/// The streams at once a playlist allows (#482): the number chosen in
-/// Settings, or with Automatic the allowance its provider reports, else
-/// [`DEFAULT_STREAMS`].
-pub(crate) fn connection_limit(settings: &iptv_settings::Settings, observed: Option<u32>) -> u32 {
-    let chosen = settings.int(
-        iptv_settings::keys::PLAYLISTS_MAX_CONNECTIONS,
-        &iptv_settings::Target::Global,
-    );
-    if chosen > 0 {
-        return chosen.clamp(1, 20) as u32;
-    }
-    observed
-        .filter(|limit| *limit > 0)
-        .unwrap_or(DEFAULT_STREAMS)
-}
-
-/// Automatic's streams at once for a provider that reports none (an M3U
-/// playlist, a portal): multiview's second tile, or a second window.
-pub(crate) const DEFAULT_STREAMS: u32 = 2;
+#[cfg(test)]
+pub(crate) use crate::stream_limits::DEFAULT_STREAMS;
+pub(crate) use crate::stream_limits::connection_limit;
 async fn transition(
     services: &Services,
     job: &Job,

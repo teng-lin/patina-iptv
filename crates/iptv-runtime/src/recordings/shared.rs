@@ -602,13 +602,8 @@ impl Runtime {
             .provider_limits
             .get(&source.0)
             .copied();
-        let observed = recorded
-            .or_else(|| self.reported_streams(source))
-            .filter(|n| *n > 0);
-        // A number caps every playlist; a provider's lower allowance still
-        // holds, as admission keeps it.
-        let limit = super::connection_limit(&self.services().settings(), observed);
-        observed.map_or(limit, |observed| limit.min(observed))
+        let observed = recorded.or_else(|| self.reported_streams(source));
+        crate::stream_limits::streams_at_once(&self.services().settings(), observed)
     }
     /// Settings' streams at once changed: every playlist's allowance
     /// follows at once, for recordings as for viewing.

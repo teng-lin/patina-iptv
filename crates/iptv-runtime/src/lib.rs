@@ -55,6 +55,7 @@ pub mod guide_repair;
 pub mod inspection;
 mod ledger;
 mod operations;
+mod stream_limits;
 pub mod parental;
 #[cfg(feature = "native")]
 pub mod recordings;
