@@ -239,20 +239,23 @@ impl Ctx<'_, '_> {
     }
 }
 
-/// The shapes in one `fn` body.
-fn shapes(cx: &Ctx<'_, '_>, body: Span) -> BTreeSet<&'static str> {
+/// The sites in one `fn` body, counted by shape. A site is known by the
+/// token it starts at (the `if`, the `Err` arm, the `while`, a back-back's
+/// first Back), so one seen from a nested loop and from the whole body
+/// counts once.
+fn shapes(cx: &Ctx<'_, '_>, body: Span) -> BTreeMap<&'static str, usize> {
     let t = cx.t;
-    let mut found = BTreeSet::new();
+    let mut found: BTreeSet<(&'static str, usize)> = BTreeSet::new();
     for i in body.0..body.1 {
         if t[i] == "if"
             && let Some((cond, then, otherwise)) = if_parts(t, i)
         {
             match probe_test(&t[cond.0..cond.1]) {
                 Some(true) if has_back(t, then) => {
-                    found.insert("probe-branch");
+                    found.insert(("probe-branch", i));
                 }
                 Some(false) if otherwise.is_some_and(|span| has_back(t, span)) => {
-                    found.insert("probe-branch");
+                    found.insert(("probe-branch", i));
                 }
                 _ => {}
             }
@@ -275,7 +278,7 @@ fn shapes(cx: &Ctx<'_, '_>, body: Span) -> BTreeSet<&'static str> {
                                 .unwrap_or(close)
                         };
                         if has_back(t, (arrow, end)) {
-                            found.insert("probe-branch");
+                            found.insert(("probe-branch", k));
                         }
                         k = end;
                         continue;
@@ -290,7 +293,7 @@ fn shapes(cx: &Ctx<'_, '_>, body: Span) -> BTreeSet<&'static str> {
             continue;
         }
         if t[start] == "while" && probe_test(&t[start + 1..body_span.0]) == Some(true) {
-            found.insert("probe-loop");
+            found.insert(("probe-loop", start));
         }
         for i in body_span.0..body_span.1 {
             if t[i] == "if"
@@ -298,7 +301,7 @@ fn shapes(cx: &Ctx<'_, '_>, body: Span) -> BTreeSet<&'static str> {
                 && probe_test(&t[cond.0..cond.1]) == Some(false)
                 && leaves(t, then)
             {
-                found.insert("probe-loop");
+                found.insert(("probe-loop", i));
             }
         }
         let backs: Vec<_> = (body_span.0..body_span.1)
@@ -306,14 +309,20 @@ fn shapes(cx: &Ctx<'_, '_>, body: Span) -> BTreeSet<&'static str> {
             .collect();
         let (first, last) = (backs[0], backs[backs.len() - 1]);
         if cx.quiet(last + 4, body_span.1) && cx.quiet(body_span.0, first) {
-            found.insert("back-back");
+            found.insert(("back-back", first));
         }
     }
     let backs: Vec<_> = (body.0..body.1).filter(|&i| is_back(t, i)).collect();
-    if backs.windows(2).any(|pair| cx.quiet(pair[0] + 4, pair[1])) {
-        found.insert("back-back");
+    for pair in backs.windows(2) {
+        if cx.quiet(pair[0] + 4, pair[1]) {
+            found.insert(("back-back", pair[0]));
+        }
     }
-    found
+    let mut counts = BTreeMap::new();
+    for (shape, _) in found {
+        *counts.entry(shape).or_default() += 1;
+    }
+    counts
 }
 
 /// Whether `from..to` closes every bracket it opens (a `,` there ends a
@@ -330,9 +339,9 @@ fn quiet_depth(t: &[&str], from: usize, to: usize) -> bool {
     depth == 0
 }
 
-/// `<file>::<fn>` and shape for every site in `file`.
-fn sites(file: &Scanned<'_>) -> BTreeSet<(String, &'static str)> {
-    let mut found = BTreeSet::new();
+/// How many sites of each shape every `<file>::<fn>` in `file` has.
+fn sites(file: &Scanned<'_>) -> BTreeMap<(String, &'static str), usize> {
+    let mut found = BTreeMap::new();
     let cx = Ctx {
         t: &file.tokens,
         fns: file.fns.iter().map(|item| (item.name, item.body)).collect(),
@@ -341,18 +350,18 @@ fn sites(file: &Scanned<'_>) -> BTreeSet<(String, &'static str)> {
         if APPROVED.contains(&item.name) {
             continue;
         }
-        for shape in shapes(&cx, item.body) {
-            found.insert((format!("{}::{}", file.name, item.name), shape));
+        for (shape, n) in shapes(&cx, item.body) {
+            found.insert((format!("{}::{}", file.name, item.name), shape), n);
         }
     }
     found
 }
 
-fn scenario_sites() -> BTreeSet<(String, &'static str)> {
+fn scenario_sites() -> BTreeMap<(String, &'static str), usize> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/app");
     let mut paths = Vec::new();
     sources(&root, &mut paths);
-    let mut found = BTreeSet::new();
+    let mut found = BTreeMap::new();
     for path in paths {
         let name = file_name(&root, &path);
         if name == "architecture.rs" || name.starts_with("architecture/") {
@@ -366,19 +375,22 @@ fn scenario_sites() -> BTreeSet<(String, &'static str)> {
 
 #[test]
 fn probe_and_back_helpers_only_shrink() {
-    let found: BTreeSet<(String, String)> = scenario_sites()
+    let found: BTreeMap<String, usize> = scenario_sites()
         .into_iter()
-        .map(|(key, shape)| (key, shape.to_owned()))
+        .map(|((key, shape), n)| (format!("{key} {shape}"), n))
         .collect();
-    let expected: BTreeSet<(String, String)> = PRESS_PROBES
+    let expected: BTreeMap<String, usize> = PRESS_PROBES
         .iter()
-        .map(|&(key, shape)| (key.to_owned(), shape.to_owned()))
+        .map(|&(key, n)| (key.to_owned(), n))
         .collect();
-    let row = |(key, shape): &(String, String)| format!("{key}\t{shape}");
-    if bless_rows("press-probes", &expected, &found, row) {
+    if bless_counts("press-probes", &expected, &found, true) {
         return;
     }
-    let added: Vec<_> = found.difference(&expected).map(row).collect();
+    let added: Vec<_> = found
+        .iter()
+        .filter(|&(key, n)| *n > expected.get(key).copied().unwrap_or_default())
+        .map(|(key, n)| format!("{key}\t{n}"))
+        .collect();
     assert!(
         added.is_empty(),
         "Back without waiting for the screen to answer the last Back \
@@ -388,7 +400,11 @@ fn probe_and_back_helpers_only_shrink() {
          between two Backs, wait for what the first one changes.",
         added.join("\n")
     );
-    let stale: Vec<_> = expected.difference(&found).map(row).collect();
+    let stale: Vec<_> = expected
+        .iter()
+        .filter(|&(key, n)| found.get(key) != Some(n))
+        .map(|(key, n)| format!("{key}\t{n}"))
+        .collect();
     assert!(
         stale.is_empty(),
         "Shrink press-probes.tsv with IPTV_ARCHITECTURE_BLESS=1: {stale:?}"
@@ -396,7 +412,7 @@ fn probe_and_back_helpers_only_shrink() {
 }
 
 #[cfg(test)]
-fn shapes_of(source: &str) -> BTreeSet<(String, &'static str)> {
+fn shapes_of(source: &str) -> BTreeMap<(String, &'static str), usize> {
     sites(&Scanned::new("x.rs".to_owned(), source))
 }
 
@@ -446,7 +462,7 @@ fn the_detector_flags_each_shape() {
     ];
     for (source, shape) in cases {
         assert!(
-            shapes_of(source).contains(&("x.rs::".to_owned() + fn_name(source), shape)),
+            shapes_of(source).contains_key(&("x.rs::".to_owned() + fn_name(source), shape)),
             "{shape} not found in {source}: {:?}",
             shapes_of(source)
         );
