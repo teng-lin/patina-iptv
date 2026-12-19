@@ -3363,7 +3363,6 @@ dependencies = [
  "rcgen",
  "ring",
  "rusqlite",
- "same-file",
  "serde_json",
  "syn 2.0.119",
  "sys-locale",

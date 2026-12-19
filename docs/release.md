@@ -632,7 +632,7 @@ Every release carries, next to the packages:
 - `Patina-<version>-sbom.cdx.json`: a CycloneDX 1.5 SBOM written by
   `tools/ci/sbom.py` (`cargo cyclonedx` 0.5.10). It lists the app and
   `iptv-tunnel` crates' resolved `Cargo.lock` graphs for all targets, so the
-  VPN engine bundled on Android, Linux, macOS and Windows is described (normal
+  VPN engine bundled on Android, Linux and macOS is described (normal
   and build dependencies, with registry checksums) and records the NSH commit. It does not list the
   platform host crates of the generated NSH runners (those are in
   `runner-components.json` inside each package) or the native media libraries
@@ -885,16 +885,10 @@ signs it when the Azure secrets exist ([Platform signing](#platform-signing)).
 The package smoke check uses synthetic data and verifies the executable and window
 icons, launch, clean exit, and uninstall.
 
-The installer also carries the opt-in app-only VPN engine, `iptv_tunnel.dll`, beside
-`Patina.exe`. `tools/package-windows.ps1` builds it with
-`cargo build --locked --release -p iptv-tunnel` unless `PATINA_VPN=0`, and the
-packaging and candidate jobs set `PATINA_VPN=1`. The app loads it by its full path
-(never the DLL search order) only when **Use VPN** is on, which is off by default.
-`tools/ci/check-windows-package.ps1` fails a package that lacks the DLL or the
-BoringSSL and AWS-LC notices, or whose DLL does not load and export
-`patina_tunnel_v1` from the installed location. The profile key derives from the
-catalog key in Windows Credential Manager (the same entry the library uses), never
-from a library file key alone.
+Windows builds have no app-only VPN: its engine was never verified on a Windows
+machine, so the app neither compiles the VPN nor offers **Settings → VPN** there, and
+`tools/package-windows.ps1` builds and stages no `iptv_tunnel.dll`.
+`tools/ci/check-windows-package.ps1` fails an installer that carries one.
 
 The native runtime comes from the separate, manually dispatched
 `.github/workflows/mpv-runtime.yml` dependency workflow (platform `windows`). It
