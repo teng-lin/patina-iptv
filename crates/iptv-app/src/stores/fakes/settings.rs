@@ -26,7 +26,18 @@ pub(crate) struct FakeSettingsPort {
     pub(crate) history_clear_saved: bool,
     #[cfg(test)]
     pub(crate) watch_order_refreshes: Signal<usize>,
+    /// Replies a test scripts for VPN commands; a command it answers `None`
+    /// for gets the fake's usual reply.
+    #[cfg(test)]
+    pub(crate) vpn_script: nsh_core::prelude::Stored<Option<VpnScript>>,
+    /// Settings a test offers beyond the fake's own, and how.
+    #[cfg(test)]
+    pub(crate) offered: nsh_core::prelude::Stored<Vec<(&'static str, Offer)>>,
 }
+
+/// A test's answer to a VPN command, or `None` for the fake's usual reply.
+#[cfg(test)]
+pub(crate) type VpnScript = Rc<dyn Fn(&VpnCommand) -> Option<BoxFuture<VpnReply>>>;
 
 impl FakeSettingsPort {
     pub(crate) fn new(values: Signal<Arc<Settings>>) -> Self {
@@ -38,6 +49,10 @@ impl FakeSettingsPort {
             history_clear_saved: true,
             #[cfg(test)]
             watch_order_refreshes: nsh_core::prelude::signal(0),
+            #[cfg(test)]
+            vpn_script: nsh_core::prelude::stored(None),
+            #[cfg(test)]
+            offered: nsh_core::prelude::stored(Vec::new()),
         }
     }
 }
@@ -48,6 +63,13 @@ impl SettingsPort for FakeSettingsPort {
     }
 
     fn vpn_command(&self, cmd: VpnCommand) -> BoxFuture<VpnReply> {
+        #[cfg(test)]
+        if let Some(reply) = self
+            .vpn_script
+            .with(|script| script.as_ref().and_then(|answer| answer(&cmd)))
+        {
+            return reply;
+        }
         match cmd {
             VpnCommand::InspectSummary => {
                 Box::pin(async { VpnReply::Summary(VpnSummary::default()) })
@@ -149,6 +171,13 @@ impl SettingsPort for FakeSettingsPort {
     }
 
     fn platform_offer(&self, key: &str) -> Offer {
+        #[cfg(test)]
+        if let Some(offer) = self
+            .offered
+            .with(|offered| offered.iter().find(|(k, _)| *k == key).map(|(_, o)| *o))
+        {
+            return offer;
+        }
         match key {
             "catchup.forward_step"
             | "catchup.rewind_step"

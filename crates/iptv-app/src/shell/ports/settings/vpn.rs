@@ -278,3 +278,373 @@ pub(crate) async fn set_enabled_with_cast_prompt(runtime: &Runtime, enabled: boo
     }
     vpn::set_enabled(runtime, enabled).await
 }
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use super::*;
+    use crate::kit::toast::shown_for_test;
+    use crate::stores::fakes::playback_controllers_tests::seeded::{
+        NetworkWrap, SeedOptions, run_seeded_async_on,
+    };
+    use base64::{
+        Engine, engine::general_purpose::STANDARD,
+        engine::general_purpose::URL_SAFE_NO_PAD as STANDARD_NO_PAD_URL,
+    };
+    use nsh_core::element::create_root;
+    use std::rc::Rc;
+
+    /// Runs `body` in the seeded app environment (a reactive runtime, an
+    /// executor and a real runtime on a temporary directory) with a notice
+    /// line to read back what the port told the viewer.
+    fn run(body: impl FnOnce(Rc<Runtime>) -> crate::stores::ports::BoxFuture<()> + Send + 'static) {
+        run_on(None, body);
+    }
+
+    /// [`run`] with `network` wrapped round the runtime's own, to see its requests.
+    fn run_on(
+        network: Option<NetworkWrap>,
+        body: impl FnOnce(Rc<Runtime>) -> crate::stores::ports::BoxFuture<()> + Send + 'static,
+    ) {
+        // The VPN is off where the host keeps no profile (Windows, the web).
+        if !(crate::host::LINUX || crate::host::MACOS) {
+            return;
+        }
+        crate::host::credential_key::install_test_key([7; 32]);
+        run_seeded_async_on(SeedOptions::default(), network, move |env| {
+            Box::pin(async move {
+                let (_owner, ()) = create_root(crate::kit::toast::provide_for_test);
+                body(env.runtime).await;
+            })
+        });
+    }
+
+    fn conf() -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(
+            format!(
+                "[Interface]\nPrivateKey={}\nDNS=10.0.0.1\nAddress=10.0.0.2/32\n[Peer]\nPublicKey={}\nAllowedIPs=0.0.0.0/0\nEndpoint=192.0.2.1:51820",
+                STANDARD.encode([3; 32]),
+                STANDARD.encode([4; 32])
+            )
+            .into_bytes(),
+        )
+    }
+
+    const SERVER: &str = "192.0.2.10";
+    const UUID: &str = "01234567-89ab-4cde-abcd-0123456789ab";
+
+    /// Two servers this app can use and one it cannot (a Reality link).
+    fn feed() -> String {
+        let ss = STANDARD_NO_PAD_URL.encode("aes-128-gcm:generated");
+        format!(
+            "ss://{ss}@{SERVER}:443#North\nhy2://generated@{SERVER}:443?sni=edge.test#South\nvless://{UUID}@{SERVER}:443?security=reality&sni=edge.test#Skipped"
+        )
+    }
+
+    fn failed(result: ImportResult) -> String {
+        match result {
+            ImportResult::Failed(message) => message,
+            ImportResult::Ready(_) => panic!("expected a failure, got a ready import"),
+            ImportResult::Canceled => panic!("expected a failure, got a cancel"),
+        }
+    }
+
+    fn ready(result: ImportResult) -> PendingImport {
+        match result {
+            ImportResult::Ready(pending) => pending,
+            ImportResult::Failed(message) => panic!("expected a ready import, got: {message}"),
+            ImportResult::Canceled => panic!("expected a ready import, got a cancel"),
+        }
+    }
+
+    async fn label(runtime: &Runtime) -> Option<String> {
+        inspect_summary(runtime).await.server_label
+    }
+
+    /// The runtime's own network until [`Self::arm`], then one that counts the
+    /// clients asked of it and gives none: no request leaves the test.
+    struct CountingNetwork {
+        inner: std::sync::Arc<dyn iptv_runtime::network::Network>,
+        armed: std::sync::atomic::AtomicBool,
+        requests: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CountingNetwork {
+        fn arm(&self) {
+            self.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        fn requests(&self) -> usize {
+            self.requests.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl iptv_runtime::network::Network for CountingNetwork {
+        fn vpn(&self) -> Option<&dyn iptv_core::vpn::VpnControl> {
+            self.inner.vpn()
+        }
+
+        fn client(
+            &self,
+            config: &iptv_runtime::network::NetworkConfig,
+        ) -> Result<iptv_runtime::network::Client, iptv_import::FetchError> {
+            if !self.armed.load(std::sync::atomic::Ordering::SeqCst) {
+                return self.inner.client(config);
+            }
+            self.requests
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(iptv_import::FetchError::new(
+                iptv_import::FetchErrorKind::Connect,
+                "synthetic network",
+            ))
+        }
+    }
+
+    #[test]
+    fn pasted_text_is_judged_before_anything_is_fetched() {
+        let counted: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<CountingNetwork>>> =
+            Default::default();
+        let wrapped = std::sync::Arc::clone(&counted);
+        let wrap: NetworkWrap = Box::new(move |inner| {
+            let network = std::sync::Arc::new(CountingNetwork {
+                inner,
+                armed: false.into(),
+                requests: 0.into(),
+            });
+            let _ = wrapped.set(std::sync::Arc::clone(&network));
+            network
+        });
+        run_on(Some(wrap), move |runtime| {
+            Box::pin(async move {
+                let counted = counted.get().expect("the runtime was built on it").clone();
+                counted.arm();
+                assert_eq!(
+                    failed(import_text(&runtime, " \n\t".into()).await),
+                    "Paste a VPN link or config first."
+                );
+                assert_eq!(
+                    failed(import_text(&runtime, "http://feed.example.test/list".into()).await),
+                    "VPN subscription links must use HTTPS."
+                );
+                assert!(
+                    failed(import_text(&runtime, "not a vpn link".into()).await)
+                        .starts_with("Could not read a valid VPN link or config.")
+                );
+                // A link with credentials is refused without a request.
+                assert!(
+                    failed(
+                        import_text(&runtime, "https://user:pw@feed.example.test/list".into())
+                            .await
+                    )
+                    .starts_with("Could not download that VPN link.")
+                );
+                assert_eq!(counted.requests(), 0, "nothing was fetched");
+                // The count sees a fetch: a link without credentials is tried.
+                assert!(
+                    failed(import_text(&runtime, "https://feed.example.test/list".into()).await)
+                        .starts_with("Could not download that VPN link.")
+                );
+                assert_eq!(counted.requests(), 1, "an ordinary link is fetched");
+            })
+        });
+    }
+
+    #[test]
+    fn a_pasted_config_is_ready_as_a_direct_profile_and_a_feed_as_its_servers() {
+        run(|runtime| {
+            Box::pin(async move {
+                let text = String::from_utf8(conf().to_vec()).unwrap();
+                match ready(import_text(&runtime, format!("  {text}\n")).await) {
+                    PendingImport::Direct { protocol, .. } => assert_eq!(protocol, "WireGuard"),
+                    PendingImport::Feed { .. } => panic!("a config is a direct profile"),
+                }
+                match ready(import_text(&runtime, feed()).await) {
+                    PendingImport::Feed {
+                        url,
+                        nodes,
+                        skipped,
+                        dns,
+                    } => {
+                        assert!(url.is_none(), "pasted servers have no link to update from");
+                        assert_eq!(
+                            nodes.iter().map(|n| n.label.as_str()).collect::<Vec<_>>(),
+                            ["North", "South"]
+                        );
+                        assert_eq!(skipped, 1);
+                        assert_eq!(dns, DEFAULT_DNS);
+                    }
+                    PendingImport::Direct { .. } => panic!("a feed lists servers"),
+                }
+            })
+        });
+    }
+
+    #[test]
+    fn a_feed_with_no_usable_server_says_how_many_it_skipped() {
+        run(|runtime| {
+            Box::pin(async move {
+                let only_unusable = format!(
+                    "vless://{UUID}@{SERVER}:443?security=reality&sni=edge.test\nvless://{UUID}@{SERVER}:444?security=reality&sni=edge.test"
+                );
+                let message = failed(import_text(&runtime, only_unusable).await);
+                assert!(
+                    message.starts_with("None of the 2 servers in this link work with Patina yet."),
+                    "{message}"
+                );
+            })
+        });
+    }
+
+    #[test]
+    fn a_raw_link_body_is_read_as_a_link_but_a_downloaded_feed_is_not() {
+        run(|runtime| {
+            Box::pin(async move {
+                // The phone hand-off posts a pasted link as raw bytes: it is fetched, not parsed.
+                let posted =
+                    Zeroizing::new(b"  https://user:pw@feed.example.test/list \n".to_vec());
+                assert!(
+                    failed(import_raw(&runtime, posted, None).await)
+                        .starts_with("Could not download that VPN link.")
+                );
+                // The same bytes that came from a link are content, never a link to follow.
+                let downloaded = Zeroizing::new(b"https://user:pw@feed.example.test/list".to_vec());
+                let url = SecretUrl(Zeroizing::new("https://feed.example.test/list".to_owned()));
+                let message = failed(import_raw(&runtime, downloaded, Some(url)).await);
+                assert!(!message.starts_with("Could not download"), "{message}");
+                // A file that is not UTF-8 text goes straight to the parser.
+                let binary = Zeroizing::new(vec![0xff, 0xfe, 0x00]);
+                assert!(
+                    failed(import_raw(&runtime, binary, None).await)
+                        .starts_with("Could not read a valid VPN link or config.")
+                );
+            })
+        });
+    }
+
+    #[test]
+    fn a_downloaded_feed_keeps_the_link_it_came_from() {
+        run(|runtime| {
+            Box::pin(async move {
+                let url = SecretUrl(Zeroizing::new("https://feed.example.test/list".to_owned()));
+                let raw = Zeroizing::new(feed().into_bytes());
+                match ready(import_raw(&runtime, raw, Some(url)).await) {
+                    PendingImport::Feed { url, nodes, .. } => {
+                        assert_eq!(nodes.len(), 2);
+                        assert_eq!(url.unwrap().0.as_str(), "https://feed.example.test/list");
+                    }
+                    PendingImport::Direct { .. } => panic!("a feed lists servers"),
+                }
+            })
+        });
+    }
+
+    #[test]
+    fn saving_a_config_stores_one_profile_that_can_be_removed() {
+        run(|runtime| {
+            Box::pin(async move {
+                assert!(!inspect_summary(&runtime).await.has_profile);
+                let pending = PendingImport::Direct {
+                    raw: conf(),
+                    protocol: "WireGuard",
+                };
+                assert!(save_pending(&runtime, pending, 0, false, false).await);
+                assert_eq!(
+                    shown_for_test().as_deref(),
+                    Some("Profile saved. VPN is off.")
+                );
+                let summary = inspect_summary(&runtime).await;
+                assert!(summary.has_profile);
+                assert_eq!(summary.protocol, Some("WireGuard"));
+                assert!(!summary.has_subscription);
+                // Replacing is allowed over a stored profile.
+                let again = PendingImport::Direct {
+                    raw: conf(),
+                    protocol: "WireGuard",
+                };
+                assert!(save_pending(&runtime, again, 0, false, true).await);
+                assert!(remove_profile(&runtime).await);
+                assert_eq!(shown_for_test().as_deref(), Some("VPN profile removed."));
+                assert!(!inspect_summary(&runtime).await.has_profile);
+            })
+        });
+    }
+
+    #[test]
+    fn saving_a_feed_selects_a_server_that_exists_and_a_later_choice_sticks() {
+        run(|runtime| {
+            Box::pin(async move {
+                let pending = ready(import_text(&runtime, feed()).await);
+                // Asking for a server past the end picks the last one.
+                assert!(save_pending(&runtime, pending, 99, false, false).await);
+                assert_eq!(label(&runtime).await.as_deref(), Some("South"));
+                assert!(select_server(&runtime, 0).await);
+                assert_eq!(shown_for_test().as_deref(), Some("Server updated."));
+                assert_eq!(label(&runtime).await.as_deref(), Some("North"));
+                assert!(!select_server(&runtime, 9).await);
+                assert_eq!(
+                    shown_for_test().as_deref(),
+                    Some("Could not switch VPN server.")
+                );
+                assert_eq!(label(&runtime).await.as_deref(), Some("North"));
+            })
+        });
+    }
+
+    #[test]
+    fn a_dns_choice_is_kept_and_refused_without_a_profile() {
+        run(|runtime| {
+            Box::pin(async move {
+                let dns: IpAddr = "192.0.2.53".parse().unwrap();
+                assert!(!set_dns(&runtime, dns).await);
+                assert_eq!(
+                    shown_for_test().as_deref(),
+                    Some("Could not update DNS server.")
+                );
+                let pending = ready(import_text(&runtime, feed()).await);
+                assert!(save_pending(&runtime, pending, 0, false, false).await);
+                assert!(set_dns(&runtime, dns).await);
+                assert_eq!(shown_for_test().as_deref(), Some("DNS server updated."));
+                assert_eq!(inspect_summary(&runtime).await.dns, Some(dns));
+            })
+        });
+    }
+
+    #[test]
+    fn updating_the_server_list_needs_a_saved_subscription_link() {
+        run(|runtime| {
+            Box::pin(async move {
+                assert!(!update_servers(&runtime).await, "nothing is saved");
+                assert_eq!(
+                    shown_for_test().as_deref(),
+                    Some("No saved subscription link to update.")
+                );
+                let pending = ready(import_text(&runtime, feed()).await);
+                assert!(save_pending(&runtime, pending, 0, false, false).await);
+                // Servers saved from pasted text have no link to fetch again.
+                assert!(!update_servers(&runtime).await);
+                assert_eq!(
+                    shown_for_test().as_deref(),
+                    Some("No saved subscription link to update.")
+                );
+            })
+        });
+    }
+
+    #[test]
+    fn turning_the_vpn_off_and_retrying_with_no_profile_change_nothing() {
+        run(|runtime| {
+            Box::pin(async move {
+                // With nothing stored there is nothing to remove, and it says so.
+                assert!(!remove_profile(&runtime).await);
+                assert_eq!(
+                    shown_for_test().as_deref(),
+                    Some("Could not remove VPN profile.")
+                );
+                retry(&runtime).await;
+                assert_eq!(
+                    set_enabled_with_cast_prompt(&runtime, false).await,
+                    VpnState::default()
+                );
+                assert!(!inspect_summary(&runtime).await.has_profile);
+            })
+        });
+    }
+}

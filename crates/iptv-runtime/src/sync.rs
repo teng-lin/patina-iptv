@@ -671,9 +671,13 @@ impl Runtime {
                     return;
                 }
                 let canceled = cancel.clone();
-                let served = services.spawn(async move {
-                    let _announced = announced;
-                    session.serve(SHARE_LIFETIME, canceled).await
+                // A receive session is up until it ends or is cancelled, as a
+                // share session is: long-lived.
+                let served = iptv_import::work_ledger::long_lived("sync.receive_session", || {
+                    services.spawn(async move {
+                        let _announced = announced;
+                        session.serve(SHARE_LIFETIME, canceled).await
+                    })
                 });
                 // Ends with the session, which holds the sender.
                 while let Some(sender) = happened.recv().await {

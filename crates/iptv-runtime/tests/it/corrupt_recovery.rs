@@ -1350,3 +1350,189 @@ fn failed_restore_rollback_keeps_three_recovered_copies_and_second_owner_closes_
     );
     assert!(!future_slot.join("iptv.sqlite-wal").exists());
 }
+
+/// A backup of a small synthetic library, made as an app would make it.
+fn synthetic_archive(temp: &Path, name: &str) -> PathBuf {
+    let origin_root = temp.join("archive-origin");
+    fs::create_dir_all(&origin_root).unwrap();
+    let archive = temp.join("synthetic.ptn");
+    let origin = runtime_with_ports(ports_with_key(&origin_root, KEY_B));
+    let mut store = Store::open_encrypted(
+        origin_root.join("iptv.sqlite"),
+        &DatabaseKey::from_bytes(KEY_B),
+    )
+    .unwrap();
+    store
+        .add_source(&Source {
+            name: name.into(),
+            config: SourceConfig::M3u(M3uSourceConfig {
+                location: SecretUrl::new("http://playlist.example.test/synthetic.m3u"),
+                user_agent: None,
+                referrer: None,
+                origin: None,
+            }),
+        })
+        .unwrap();
+    drop(store);
+    let busy = origin.begin_backup().unwrap();
+    let out = archive.clone();
+    let settings_text = origin.settings().to_json_string();
+    block_on(busy.worker(move |b| b.export(&out, &settings_text))).unwrap();
+    assert!(origin.drain_services());
+    archive
+}
+
+/// A target whose library is positively corrupt, with its bytes.
+fn corrupt_target(temp: &Path) -> (PathBuf, PathBuf, Vec<u8>) {
+    let root = temp.join("target-app");
+    let db = seed_multipage_encrypted_store(&root, KEY_A, "Damaged Target");
+    let bytes = corrupt_pages_after_header(&db);
+    (root, db, bytes)
+}
+
+fn restored_name(db: &Path) -> String {
+    Store::open_encrypted(db, &DatabaseKey::from_bytes(KEY_A))
+        .unwrap()
+        .sources()
+        .unwrap()[0]
+        .name
+        .clone()
+}
+
+#[test]
+fn recovering_from_a_chosen_backup_file_restores_it_and_names_an_unreadable_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = synthetic_archive(temp.path(), "Synthetic From File");
+    let (root, db, corrupt) = corrupt_target(temp.path());
+    let owner = runtime_with_ports(ports_with_key(&root, KEY_A));
+
+    let missing = temp.path().join("no-such-file.ptn");
+    let error = block_on(owner.recover_corrupt_restore_backup(missing, ())).unwrap_err();
+    let backup::RecoveryRestoreError::Backup(error) = error else {
+        panic!("an unreadable file is the backup's failure: {error:?}");
+    };
+    assert_eq!(error.message(), "Could not read the chosen backup");
+    assert_eq!(fs::read(&db).unwrap(), corrupt, "the library is untouched");
+    assert!(!root.join("recovered").exists());
+
+    let slot = block_on(owner.recover_corrupt_restore_backup(archive, ())).unwrap();
+    assert_eq!(fs::read(slot.join("iptv.sqlite")).unwrap(), corrupt);
+    assert_eq!(restored_name(&db), "Synthetic From File");
+    assert!(owner.drain_services());
+}
+
+#[test]
+fn a_chosen_backup_is_refused_when_the_library_is_not_positively_corrupt() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = synthetic_archive(temp.path(), "Synthetic Refused");
+    let root = temp.path().join("healthy-app");
+    let db = seed_multipage_encrypted_store(&root, KEY_A, "Healthy Target");
+    let bytes = fs::read(&db).unwrap();
+    let owner = runtime_with_ports(ports_with_key(&root, KEY_A));
+    let error = block_on(owner.recover_corrupt_restore_backup(archive, ())).unwrap_err();
+    assert!(
+        matches!(error, backup::RecoveryRestoreError::Store(_)),
+        "{error:?}"
+    );
+    assert_eq!(fs::read(&db).unwrap(), bytes);
+    assert!(owner.drain_services());
+}
+
+#[test]
+fn a_restore_drops_what_an_earlier_attempt_left_staged_and_prior() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = synthetic_archive(temp.path(), "Synthetic After Retry");
+    let (root, db, _) = corrupt_target(temp.path());
+    let staged = backup::sibling(&root, "restore-corrupt-staged");
+    let prior = backup::sibling(&root, "restore-prior");
+    for tree in [&staged, &prior] {
+        fs::create_dir_all(tree).unwrap();
+        fs::write(tree.join("iptv.sqlite"), b"left by an earlier attempt").unwrap();
+    }
+    backup::restore_backup_into_empty_library(
+        &ports_with_key(&root, KEY_A),
+        &mut fs::File::open(archive).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(restored_name(&db), "Synthetic After Retry");
+    assert!(!staged.exists());
+    assert!(!prior.exists());
+}
+
+#[test]
+fn a_restore_that_cannot_make_the_folder_for_the_damaged_library_changes_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = synthetic_archive(temp.path(), "Synthetic Blocked");
+    let (root, db, corrupt) = corrupt_target(temp.path());
+    // `recovered` is a file: no folder can be made in it.
+    fs::write(root.join("recovered"), b"in the way").unwrap();
+    let error = backup::restore_backup_into_empty_library(
+        &ports_with_key(&root, KEY_A),
+        &mut fs::File::open(archive).unwrap(),
+    )
+    .unwrap_err();
+    assert_eq!(error.message(), "Could not move the damaged library aside");
+    assert_eq!(fs::read(&db).unwrap(), corrupt);
+    assert!(!backup::sibling(&root, "restore-corrupt-staged").exists());
+    assert!(!backup::sibling(&root, "restore-pending").exists());
+    assert!(!backup::sibling(&root, "restore-corrupt-active").exists());
+}
+
+#[test]
+fn a_restore_that_cannot_record_that_it_is_under_way_changes_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = synthetic_archive(temp.path(), "Synthetic Unrecorded");
+    let (root, db, corrupt) = corrupt_target(temp.path());
+    // The marker is written through a neighbour with this name.
+    fs::create_dir(backup::sibling(
+        &backup::sibling(&root, "restore-corrupt-active"),
+        "writing",
+    ))
+    .unwrap();
+    let error = backup::restore_backup_into_empty_library(
+        &ports_with_key(&root, KEY_A),
+        &mut fs::File::open(archive).unwrap(),
+    )
+    .unwrap_err();
+    assert_eq!(error.message(), "Could not schedule the restore");
+    assert_eq!(fs::read(&db).unwrap(), corrupt);
+    assert!(!backup::sibling(&root, "restore-corrupt-staged").exists());
+    let folders = fs::read_dir(root.join("recovered")).unwrap().count();
+    assert_eq!(folders, 0, "the folder made for the library is removed");
+}
+
+#[test]
+fn a_restore_that_cannot_set_the_damaged_library_aside_leaves_it_and_no_trace_of_the_attempt() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = synthetic_archive(temp.path(), "Synthetic Not Moved");
+    let (root, db, corrupt) = corrupt_target(temp.path());
+    // The marker of the set-aside is written through a neighbour with this name.
+    fs::create_dir_all(root.join("recovered/.latest.writing")).unwrap();
+    let error = backup::restore_backup_into_empty_library(
+        &ports_with_key(&root, KEY_A),
+        &mut fs::File::open(archive).unwrap(),
+    )
+    .unwrap_err();
+    assert_eq!(error.message(), "Could not move the damaged library aside");
+    assert_eq!(fs::read(&db).unwrap(), corrupt);
+    assert!(!backup::sibling(&root, "restore-corrupt-active").exists());
+    assert!(!backup::sibling(&root, "restore-corrupt-staged").exists());
+    assert!(!backup::sibling(&root, "restore-pending").exists());
+}
+
+#[test]
+fn without_private_storage_a_corrupt_library_is_neither_set_aside_nor_restored_over() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = synthetic_archive(temp.path(), "Synthetic Unstored");
+    let (root, db, corrupt) = corrupt_target(temp.path());
+    let mut ports = ports_with_key(&root, KEY_A);
+    ports.file_storage = false;
+    assert!(backup::set_aside_corrupt_library(&ports).is_err());
+    let error =
+        backup::restore_backup_into_empty_library(&ports, &mut fs::File::open(archive).unwrap())
+            .unwrap_err();
+    assert_eq!(error.message(), "The saved library could not be opened");
+    assert_eq!(fs::read(&db).unwrap(), corrupt);
+    assert!(!root.join("recovered").exists());
+    assert!(!backup::sibling(&root, "restore-corrupt-staged").exists());
+}

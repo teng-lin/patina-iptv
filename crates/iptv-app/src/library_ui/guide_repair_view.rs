@@ -30,6 +30,15 @@ fn target(value: &model::Target) -> String {
     }
 }
 
+/// A change as "before → after", or the one side an added or removed guide
+/// source has; nothing when it has neither.
+fn sides(before: Option<String>, after: Option<String>) -> Option<String> {
+    match (before, after) {
+        (Some(before), Some(after)) => Some(format!("{before} → {after}")),
+        (one, other) => one.or(other),
+    }
+}
+
 fn choice(value: &Choice) -> String {
     match value {
         Choice::Automatic => tr("Automatic").into(),
@@ -224,23 +233,26 @@ fn feeds(store: GuideRepairStore, size: Scale) -> impl IntoElement {
                                 .map(|f| {
                                     let switch =
                                         |enabled| if enabled { tr("On") } else { tr("Off") };
-                                    format!(
-                                        "{} → {} · {} → {} · #{} → #{}",
-                                        f.before_enabled.map(switch).unwrap_or(tr("Add")),
-                                        f.after_enabled.map(switch).unwrap_or(tr("Remove")),
-                                        f.before_shift_minutes
-                                            .map(|n| n.to_string())
-                                            .unwrap_or_default(),
-                                        f.after_shift_minutes
-                                            .map(|n| n.to_string())
-                                            .unwrap_or_default(),
-                                        f.before_position
-                                            .map(|n| (n + 1).to_string())
-                                            .unwrap_or_default(),
-                                        f.after_position
-                                            .map(|n| (n + 1).to_string())
-                                            .unwrap_or_default()
-                                    )
+                                    let position = |n: u32| format!("#{}", n + 1);
+                                    [
+                                        Some(format!(
+                                            "{} → {}",
+                                            f.before_enabled.map(switch).unwrap_or(tr("Add")),
+                                            f.after_enabled.map(switch).unwrap_or(tr("Remove")),
+                                        )),
+                                        sides(
+                                            f.before_shift_minutes.map(|n| n.to_string()),
+                                            f.after_shift_minutes.map(|n| n.to_string()),
+                                        ),
+                                        sides(
+                                            f.before_position.map(position),
+                                            f.after_position.map(position),
+                                        ),
+                                    ]
+                                    .into_iter()
+                                    .flatten()
+                                    .collect::<Vec<_>>()
+                                    .join(" · ")
                                 })
                                 .unwrap_or_default()
                         }))
@@ -487,4 +499,586 @@ pub(crate) fn layer(
                 .child(rows(store, kit, touch, size))
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use iptv_epg::FeedId;
+    use iptv_library::SourceId;
+    use iptv_library::inspection::{
+        CandidateRef, ChannelInfo, ChannelRef, InspectionError, ProbeEvidence, ProbeId, TimeWindow,
+    };
+    use nsh_core::{EventKind, EventPayload};
+
+    use super::*;
+    use crate::kit::facts::{InputFacts, ThemeFacts};
+    use crate::stores::fakes::guide_repair::{FakeGuideRepairPort, FakeGuideRepairState};
+    use crate::stores::guide_repair::GuideRepairHooks;
+    use crate::stores::ports::{BoxFuture, NoticePort, StoreNotice, TaskPort};
+    use crate::test_support::headless::Headless;
+
+    struct ReadyTasks;
+    impl TaskPort for ReadyTasks {
+        fn spawn(&self, mut task: BoxFuture<()>) {
+            let _ = task
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+        }
+    }
+    struct Quiet;
+    impl NoticePort for Quiet {
+        fn notify(&self, _notice: StoreNotice) {}
+    }
+
+    const WINDOW: TimeWindow = TimeWindow {
+        from: 1_700_000_000,
+        to: 1_700_003_600,
+    };
+
+    fn key(id: &str) -> ChannelRef {
+        ChannelRef {
+            source: SourceId(1),
+            content: iptv_providers::ContentId::from_stored(id),
+        }
+    }
+
+    fn info(id: &str, name: &str, choice: Choice) -> ChannelInfo {
+        ChannelInfo {
+            key: key(id),
+            name: name.into(),
+            number: None,
+            hidden: false,
+            blocked: false,
+            epg_id: None,
+            epg_name: None,
+            choice,
+        }
+    }
+
+    fn configured(epg_channel: &str) -> model::Target {
+        model::Target::Configured(CandidateRef {
+            source: SourceId(1),
+            feed: FeedId(4),
+            incarnation: "generated".into(),
+            epg_channel: epg_channel.into(),
+        })
+    }
+
+    fn commit(id: &str, undone: bool) -> model::Commit {
+        model::Commit {
+            id: id.into(),
+            source: SourceId(1),
+            created_at: WINDOW.from,
+            undo_expires_at: WINDOW.to,
+            undone,
+            revisions: model::Revisions {
+                mapping: 1,
+                configuration: 1,
+            },
+            added_feeds: Vec::new(),
+        }
+    }
+
+    fn outcome(effective: model::Effective, undone: bool) -> model::Outcome {
+        model::Outcome {
+            commit: commit("generated-commit", undone),
+            configuration_committed: true,
+            mapping_saved: true,
+            effective,
+            verification_pending: true,
+            operation: "generated-operation".into(),
+        }
+    }
+
+    fn preview() -> model::Preview {
+        model::Preview {
+            id: "generated-plan".into(),
+            digest: [3; 32],
+            source: SourceId(1),
+            created_at: WINDOW.from,
+            expires_at: WINDOW.to,
+            mapping_count: 2,
+            indirect_count: 5,
+            indirect_complete: true,
+            mappings: vec![model::MappingPreview {
+                channel: key("channel-a"),
+                name: "Generated Channel A".into(),
+                before: Choice::Channel {
+                    feed: FeedId(4),
+                    epg_channel: "previewed.before".into(),
+                },
+                after: configured("generated.after"),
+                explicit_replacement: true,
+            }],
+            feeds: Vec::new(),
+            indirect: Vec::new(),
+            next_mapping: None,
+            next_indirect: None,
+            expires_on_owner_close: true,
+        }
+    }
+
+    /// The repair screen over a fake port that `setup` prepares and acts on
+    /// before the first frame. A "Next failure" button fails the next
+    /// preview with the next of [`FAILURES`].
+    fn fixture(setup: fn(&FakeGuideRepairState, GuideRepairStore)) -> impl IntoElement {
+        let state = Rc::new(FakeGuideRepairState::default());
+        let store = GuideRepairStore::new(
+            FakeGuideRepairPort {
+                state: Rc::clone(&state),
+            },
+            ReadyTasks,
+            Quiet,
+            GuideRepairHooks {
+                protected_settings_if: Rc::new(|current, run| {
+                    if current() {
+                        run();
+                    }
+                }),
+                dismiss_inspection_input: Rc::new(|| {}),
+                inspection_cancel_token: Rc::new(|| None),
+            },
+        );
+        setup(&state, store);
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Pointer)),
+        );
+        let failures = Cell::new(0);
+        view()
+            .w(px(1280.))
+            .h(px(2000.))
+            .child(text("Next failure").on_press(move || {
+                let at = failures.get();
+                failures.set(at + 1);
+                *state.preview.borrow_mut() = Some(Err(FAILURES[at % FAILURES.len()].0.clone()));
+                store.activate(Row::Preview);
+            }))
+            .child(layer(store, kit, TouchHook::new(|| {}), || false))
+    }
+
+    fn start<C: nsh_core::element::Component + 'static>() -> Headless
+    where
+        C::Props: Default,
+    {
+        let config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<C>());
+        Headless::start_controlled(config).unwrap()
+    }
+
+    /// Presses the fixture's own button (under the full-screen layer, so by its node).
+    fn press_button(app: &mut Headless, label: &str) {
+        let button = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|n| n.text.as_ref().is_some_and(|t| t.text.text == label))
+            .unwrap()
+            .id;
+        app.engine()
+            .control()
+            .dispatch_event(button, EventKind::Press, EventPayload::None);
+        app.settle();
+    }
+
+    fn draft(state: &FakeGuideRepairState, store: GuideRepairStore) {
+        *state.channel.borrow_mut() = Some(info(
+            "channel-a",
+            "Generated Channel A",
+            Choice::Channel {
+                feed: FeedId(4),
+                epg_channel: "saved.before".into(),
+            },
+        ));
+        store.add(key("channel-a"), configured("generated.after"), WINDOW);
+    }
+
+    #[component]
+    fn DraftFixture() -> impl IntoElement {
+        fixture(draft)
+    }
+
+    /// A selected channel reads as what its saved choice becomes, offers its
+    /// removal, and is a checkbox for "replace this saved choice" that a
+    /// press turns on.
+    #[test]
+    fn a_selected_channel_shows_its_change_and_a_press_allows_the_replacement() {
+        let mut app = start::<DraftFixture>();
+        app.wait_for("text:Generated Channel A").unwrap();
+        assert!(
+            app.screen()
+                .shows("saved.before → generated.after · Allow replacing this saved choice"),
+            "{:?}",
+            app.screen().texts()
+        );
+        assert!(app.screen().shows("Remove · Generated Channel A"));
+        let row = "id:guide-repair-screen >> role:checkbox";
+        assert_eq!(
+            app.screen().accessibility_state(row).unwrap().checked,
+            Some(Checked::False)
+        );
+        app.press("text:Generated Channel A").unwrap();
+        app.settle();
+        assert_eq!(
+            app.screen().accessibility_state(row).unwrap().checked,
+            Some(Checked::True),
+            "the press allows replacing the saved choice"
+        );
+    }
+
+    fn automatic(state: &FakeGuideRepairState, store: GuideRepairStore) {
+        *state.channel.borrow_mut() = Some(info("channel-a", "Generated A", Choice::NoGuide));
+        store.add(key("channel-a"), model::Target::Automatic, WINDOW);
+        *state.channel.borrow_mut() = Some(info("channel-b", "Generated B", Choice::Automatic));
+        store.add(key("channel-b"), model::Target::NoGuide, WINDOW);
+        *state.channel.borrow_mut() = Some(info("channel-c", "Generated C", Choice::Automatic));
+        store.add(
+            key("channel-c"),
+            model::Target::Staged {
+                evidence: ProbeEvidence {
+                    stage: ProbeId("generated-probe".into()),
+                    source: SourceId(1),
+                    feed: None,
+                    incarnation: "generated".into(),
+                    digest: [1; 32],
+                    expires_at: WINDOW.to,
+                },
+                epg_channel: "staged.channel".into(),
+                addition: None,
+            },
+            WINDOW,
+        );
+    }
+
+    #[component]
+    fn AutomaticFixture() -> impl IntoElement {
+        fixture(automatic)
+    }
+
+    /// "Automatic" and "No guide data" name the saved choice and the target
+    /// in words, never as an empty guide channel; a target from a source not
+    /// yet added reads as its guide channel.
+    #[test]
+    fn automatic_and_no_guide_read_as_words() {
+        let mut app = start::<AutomaticFixture>();
+        app.wait_for("text:Generated B").unwrap();
+        let screen = app.screen();
+        assert!(
+            screen.shows("No guide data → Automatic · Allow replacing this saved choice"),
+            "{:?}",
+            screen.texts()
+        );
+        assert!(screen.shows("Automatic → No guide data · Allow replacing this saved choice"));
+        assert!(
+            screen.shows("Automatic → staged.channel · Allow replacing this saved choice"),
+            "{:?}",
+            screen.texts()
+        );
+    }
+
+    fn previewed(state: &FakeGuideRepairState, store: GuideRepairStore) {
+        draft(state, store);
+        let mut plan = preview();
+        plan.indirect_complete = false;
+        plan.next_mapping = Some(200);
+        plan.feeds = vec![
+            model::FeedPreview {
+                feed: Some(FeedId(4)),
+                name: String::new(),
+                before_position: Some(0),
+                after_position: Some(2),
+                before_enabled: Some(true),
+                after_enabled: Some(false),
+                before_shift_minutes: Some(0),
+                after_shift_minutes: Some(30),
+                added: false,
+                removed: false,
+            },
+            // As the runtime previews an added source: no before side.
+            model::FeedPreview {
+                feed: None,
+                name: "Generated Feed".into(),
+                before_position: None,
+                after_position: Some(2),
+                before_enabled: None,
+                after_enabled: Some(true),
+                before_shift_minutes: None,
+                after_shift_minutes: Some(30),
+                added: true,
+                removed: false,
+            },
+            // As it previews a removed source: no after side.
+            model::FeedPreview {
+                feed: Some(FeedId(5)),
+                name: "Generated Removed".into(),
+                before_position: Some(0),
+                after_position: None,
+                before_enabled: Some(true),
+                after_enabled: None,
+                before_shift_minutes: Some(0),
+                after_shift_minutes: None,
+                added: false,
+                removed: true,
+            },
+        ];
+        plan.indirect = vec![
+            model::IndirectEffect {
+                channel: key("channel-c"),
+                name: "Generated Neighbour".into(),
+                before: Some(model::Target::NoGuide),
+                after: Some(configured("generated.neighbour")),
+                timing_changed: false,
+                availability_unknown: false,
+            },
+            model::IndirectEffect {
+                channel: key("channel-d"),
+                name: "Generated Unknown".into(),
+                before: Some(model::Target::Automatic),
+                after: Some(configured("never.shown")),
+                timing_changed: false,
+                availability_unknown: true,
+            },
+        ];
+        *state.preview.borrow_mut() = Some(Ok(plan));
+    }
+
+    #[component]
+    fn PreviewFixture() -> impl IntoElement {
+        fixture(previewed)
+    }
+
+    /// The preview counts the changes, lists each guide source change with
+    /// one-based positions (an unnamed source by its kind, and an added or
+    /// removed one without the side it lacks), lists the other
+    /// channels affected (or says their availability is unverified), warns
+    /// when the preview may be incomplete, and reads "before" from the plan.
+    #[test]
+    fn a_preview_lists_source_and_neighbour_changes_and_warns_when_incomplete() {
+        let mut app = start::<PreviewFixture>();
+        app.wait_for("text:Preview guide changes").unwrap();
+        app.press("text:Preview guide changes").unwrap();
+        app.wait_for("id:guide-repair-preview").unwrap();
+        let screen = app.screen();
+        let texts = screen.texts();
+        assert!(
+            screen.shows("Guide data: 2 · Other channels affected: 5"),
+            "{texts:?}"
+        );
+        assert!(
+            screen.shows("Guide sources"),
+            "an unnamed source: {texts:?}"
+        );
+        assert!(screen.shows("On → Off · 0 → 30 · #1 → #3"), "{texts:?}");
+        assert!(screen.shows("Generated Feed"));
+        assert!(
+            screen.shows("Add → On · 30 · #3"),
+            "an added source has no before side: {texts:?}"
+        );
+        assert!(screen.shows("Generated Removed"));
+        assert!(
+            screen.shows("On → Remove · 0 · #1"),
+            "a removed source has no after side: {texts:?}"
+        );
+        assert!(screen.shows("Generated Neighbour"));
+        assert!(
+            screen.shows("No guide data → generated.neighbour"),
+            "{texts:?}"
+        );
+        assert!(
+            screen.shows("Automatic → Availability is not verified"),
+            "{texts:?}"
+        );
+        assert!(!texts.iter().any(|t| t.contains("never.shown")));
+        assert!(
+            screen.shows("Some guide inputs are unavailable; preview effects may be incomplete")
+        );
+        assert!(
+            screen.shows("previewed.before → generated.after · Allow replacing this saved choice"),
+            "before is the plan's, not the inspected one: {texts:?}"
+        );
+        assert!(screen.shows("Next"), "more mappings page: {texts:?}");
+    }
+
+    /// Each failure of a step, in the order the fixture's button raises them,
+    /// with the words the screen must show for it.
+    const FAILURES: [(model::Error, &str); 10] = [
+        (
+            model::Error::Conflict(Vec::new()),
+            "Guide changes conflict; inspect again",
+        ),
+        (model::Error::UndoExpired, "Undo is no longer available"),
+        (
+            model::Error::CompletionUnknown {
+                operation: String::new(),
+            },
+            "Save outcome is unknown; check status",
+        ),
+        (
+            model::Error::PlanExpired,
+            "Guide evidence changed; inspect again",
+        ),
+        (
+            model::Error::PlanMissing,
+            "Guide evidence changed; inspect again",
+        ),
+        (
+            model::Error::WrongDigest,
+            "Guide evidence changed; inspect again",
+        ),
+        (
+            model::Error::Inspection(InspectionError::Deadline),
+            "The request timed out",
+        ),
+        (model::Error::Canceled, "Canceled"),
+        (model::Error::Storage, "Guide changes could not be saved"),
+        (model::Error::Busy, "Guide changes could not be saved"),
+    ];
+
+    /// A failed step is shown as the reason the viewer can act on, one
+    /// message per kind of failure.
+    #[test]
+    fn each_failure_reads_as_its_own_message() {
+        let mut app = start::<DraftFixture>();
+        app.wait_for("text:Generated Channel A").unwrap();
+        for (error, words) in FAILURES {
+            press_button(&mut app, "Next failure");
+            let shown = app.screen().texts();
+            assert!(
+                shown.contains(&words),
+                "{error:?} should read {words:?}: {shown:?}"
+            );
+        }
+    }
+
+    fn applied(state: &FakeGuideRepairState, store: GuideRepairStore) {
+        draft(state, store);
+        *state.preview.borrow_mut() = Some(Ok(preview()));
+        *state.applied.borrow_mut() = Some(Ok(outcome(model::Effective::Failed, false)));
+        store.activate(Row::Preview);
+    }
+
+    #[component]
+    fn RefreshFailedFixture() -> impl IntoElement {
+        fixture(applied)
+    }
+
+    /// Saved choices whose guide refresh failed say so, and the screen then
+    /// offers status, verification, undo and cancel instead of the draft.
+    #[test]
+    fn saved_choices_say_when_the_guide_refresh_failed() {
+        let mut app = start::<RefreshFailedFixture>();
+        app.wait_for("text:Apply guide changes").unwrap();
+        app.press("text:Apply guide changes").unwrap();
+        app.wait_for("id:guide-repair-outcome").unwrap();
+        let screen = app.screen();
+        assert!(
+            screen.shows("Guide choices saved; guide refresh failed"),
+            "{:?}",
+            screen.texts()
+        );
+        for row in [
+            "Check repair status",
+            "Verify guide changes",
+            "Undo guide changes",
+            "Cancel",
+            "Saved choices remain",
+        ] {
+            assert!(screen.shows(row), "{row}: {:?}", screen.texts());
+        }
+        assert!(!screen.shows("Apply guide changes"));
+    }
+
+    fn verifiable(state: &FakeGuideRepairState, store: GuideRepairStore) {
+        draft(state, store);
+        *state.preview.borrow_mut() = Some(Ok(preview()));
+        store.activate(Row::Preview);
+        *state.applied.borrow_mut() = Some(Ok(outcome(model::Effective::Pending, false)));
+        *state.verified.borrow_mut() = Some(Ok(model::Verification {
+            commit: "generated-commit".into(),
+            source: SourceId(1),
+            examined: model::Revisions {
+                mapping: 1,
+                configuration: 1,
+            },
+            evidence_revision: "generated".into(),
+            current_evidence_revision: "generated".into(),
+            expected: model::Revisions {
+                mapping: 1,
+                configuration: 1,
+            },
+            current: model::Revisions {
+                mapping: 1,
+                configuration: 1,
+            },
+            window: WINDOW,
+            channels: 4,
+            programs_available: 3,
+            covered_seconds: 3_600,
+            identity_unresolved: false,
+            current_revision: true,
+            configuration_effective: true,
+            verified_coverage: true,
+        }));
+        *state.undone.borrow_mut() = Some(Ok(outcome(model::Effective::Installed, true)));
+    }
+
+    #[component]
+    fn VerifyFixture() -> impl IntoElement {
+        fixture(verifiable)
+    }
+
+    /// Saved choices wait for verification; verifying reports how many
+    /// channels have programs, and undoing says so and stops offering undo.
+    #[test]
+    fn saved_choices_can_be_verified_then_undone() {
+        let mut app = start::<VerifyFixture>();
+        app.wait_for("text:Apply guide changes").unwrap();
+        app.press("text:Apply guide changes").unwrap();
+        app.wait_for("text:Guide choices saved; verification pending")
+            .unwrap();
+        assert!(!app.screen().shows("Program coverage available: 3 / 4"));
+        app.press("text:Verify guide changes").unwrap();
+        app.wait_for("text:Guide coverage verified").unwrap();
+        assert!(
+            app.screen().shows("Program coverage available: 3 / 4"),
+            "{:?}",
+            app.screen().texts()
+        );
+        app.press("text:Undo guide changes").unwrap();
+        app.wait_for("text:Guide changes undone").unwrap();
+        assert!(!app.screen().shows("Undo guide changes"));
+    }
+
+    fn history(state: &FakeGuideRepairState, store: GuideRepairStore) {
+        state
+            .recent
+            .borrow_mut()
+            .push(commit("generated-earlier", false));
+        state.now_unix.set(WINDOW.from);
+        store.history(SourceId(1), WINDOW);
+    }
+
+    #[component]
+    fn HistoryFixture() -> impl IntoElement {
+        fixture(history)
+    }
+
+    /// Earlier repairs are listed by when they were made, and the Back row
+    /// closes the screen.
+    #[test]
+    fn earlier_repairs_are_listed_and_back_closes_the_screen() {
+        let mut app = start::<HistoryFixture>();
+        app.wait_for("id:guide-repair-screen").unwrap();
+        let screen = app.screen();
+        assert!(
+            screen.texts().iter().any(|t| t.starts_with("History · ")),
+            "{:?}",
+            screen.texts()
+        );
+        app.press("text:Back").unwrap();
+        app.wait_for_gone("id:guide-repair-screen", nsh_testing::WAIT)
+            .unwrap();
+    }
 }

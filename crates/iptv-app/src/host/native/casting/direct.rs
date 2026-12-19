@@ -442,3 +442,103 @@ impl Remote for Playing {
         })
     }
 }
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::*;
+    use futures_util::stream;
+
+    fn source(url: &str) -> PlaySource {
+        PlaySource {
+            timeline_offset_ms: 0,
+            public_only: false,
+            allow_https_downgrade: false,
+            url: url.into(),
+            headers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_tv_is_offered_the_provider_url_only_when_its_type_is_known() {
+        for url in [
+            "http://p.example.test/live/1.m3u8",
+            "http://p.example.test/live/1.M3U8?token=a.php#frag",
+            "https://p.example.test/vod/movie.mp4",
+            "http://p.example.test/live/1.ts?token=1",
+        ] {
+            assert!(
+                provider_media(&source(url), CastRelayFormat::Hls).is_some(),
+                "{url}"
+            );
+        }
+        for url in [
+            // The type comes from the path, not from a query or a fragment.
+            "http://p.example.test/live/1?file=a.m3u8",
+            "http://p.example.test/live/1#a.mp4",
+            "http://p.example.test/live/1.mkv",
+            "http://p.example.test/live/1.php",
+            "http://p.example.test/live/stream",
+            // Not a URL the TV could fetch.
+            "p.example.test/live/1.m3u8",
+            "ftp://p.example.test/live/1.ts",
+            "http://user:pw@p.example.test/live/1.ts",
+        ] {
+            assert!(
+                provider_media(&source(url), CastRelayFormat::Hls).is_none(),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_dash_stream_is_offered_as_dash_whatever_its_path_says() {
+        let url = "http://p.example.test/live/manifest";
+        assert!(provider_media(&source(url), CastRelayFormat::Hls).is_none());
+        assert!(provider_media(&source(url), CastRelayFormat::Dash).is_some());
+        assert!(
+            provider_media(&source("not a url"), CastRelayFormat::Dash).is_none(),
+            "a DASH stream still needs a URL the TV can fetch"
+        );
+    }
+
+    fn playing(input: impl futures_util::Stream<Item = Arc<[u8]>> + Send + 'static) -> Playing {
+        Playing {
+            flow: tokio::sync::Mutex::new(Flow {
+                stream: Streaming::start("127.0.0.1:9".parse().unwrap(), input),
+                input: None,
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_direct_stream_offers_stop_and_nothing_else() {
+        let remote = playing(stream::pending());
+        assert_eq!(remote.controls(), Some(Controls::NONE));
+        for command in [
+            Command::Play,
+            Command::Pause,
+            Command::Volume(30),
+            Command::StepVolume(1),
+            Command::ToggleMute,
+        ] {
+            assert_eq!(
+                remote.command(command).await,
+                Err(Error::Unsupported),
+                "{command:?}"
+            );
+        }
+        // A stream still starting is not yet playing, and Stop is confirmed.
+        assert_eq!(remote.state().await, Ok(RemoteState::Loading));
+        assert_eq!(remote.command(Command::Stop).await, Ok(()));
+        assert_eq!(remote.command(Command::Stop).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn a_direct_stream_the_tv_cannot_play_reports_it_unavailable_and_still_stops() {
+        let remote = playing(stream::iter([Arc::from(&b"not a transport stream"[..])]));
+        assert!(!remote.flow.lock().await.stream.ready().await);
+        assert_eq!(remote.state().await, Err(Error::Unavailable));
+        remote.retire().await;
+        assert_eq!(remote.stop_checked().await, Ok(()));
+    }
+}

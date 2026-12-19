@@ -166,7 +166,27 @@ pub(crate) fn run_seeded_async(
     opts: SeedOptions,
     setup: impl FnOnce(SeededEnv) -> BoxFuture<()> + Send + 'static,
 ) {
+    run_seeded_async_on(opts, None, setup);
+}
+
+/// Makes a runtime's network from the one it would have had.
+pub(crate) type NetworkWrap = Box<
+    dyn FnOnce(
+            std::sync::Arc<dyn iptv_runtime::network::Network>,
+        ) -> std::sync::Arc<dyn iptv_runtime::network::Network>
+        + Send,
+>;
+
+/// [`run_seeded_async`] on a runtime whose network is `wrap` of its own (the
+/// seeding import still uses the real one), for a test that must see which
+/// requests the code under test makes.
+pub(crate) fn run_seeded_async_on(
+    opts: SeedOptions,
+    network: Option<NetworkWrap>,
+    setup: impl FnOnce(SeededEnv) -> BoxFuture<()> + Send + 'static,
+) {
     static LOCK: Mutex<()> = Mutex::new(());
+    static NETWORK: Mutex<Option<NetworkWrap>> = Mutex::new(None);
     static SETUP: Mutex<Option<SeededSetup>> = Mutex::new(None);
     static OPTS: Mutex<SeedOptions> = Mutex::new(SeedOptions {
         external_player_group: false,
@@ -190,10 +210,13 @@ pub(crate) fn run_seeded_async(
             };
             let opts = *lock(&OPTS);
             let dir = tempfile::tempdir().unwrap();
-            let runtime = Rc::new(iptv_runtime::Runtime::new(iptv_runtime::Ports::new(
-                dir.path().to_path_buf(),
-                |_| Ok(DatabaseKey::from_bytes(SEEDED_DB_KEY)),
-            )));
+            let mut ports = iptv_runtime::Ports::new(dir.path().to_path_buf(), |_| {
+                Ok(DatabaseKey::from_bytes(SEEDED_DB_KEY))
+            });
+            if let Some(wrap) = lock(&NETWORK).take() {
+                ports.network = wrap(ports.network.clone());
+            }
+            let runtime = Rc::new(iptv_runtime::Runtime::new(ports));
             runtime.bind_tasks(
                 |task| {
                     drop(spawn(task));
@@ -258,6 +281,7 @@ pub(crate) fn run_seeded_async(
 
     let _guard = lock(&LOCK);
     *lock(&SETUP) = Some(Box::new(setup));
+    *lock(&NETWORK) = network;
     *lock(&OPTS) = opts;
     *lock(&PANIC) = None;
 

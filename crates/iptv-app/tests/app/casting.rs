@@ -2362,6 +2362,40 @@ fn chromecast_falls_back_when_the_provider_load_fails_after_buffering() {
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
+fn chromecast_falls_back_when_the_tv_rejects_the_provider_load() {
+    use iptv_cast::test_support::{Event, Load, Receiver};
+
+    let Some(home) = isolated!() else { return };
+    let runtime = cast_fixture_runtime();
+    let (cert, key) = cast_fixture_keys();
+    // The TV answers the provider LOAD with LOAD_FAILED, before it buffers
+    // anything, and then takes the relay LOAD the app tries next.
+    let receiver = runtime.block_on(Receiver::start_sequence(
+        vec![Load::Refuse, Load::ExpectRelay],
+        cert,
+        key,
+    ));
+    let mut fixture =
+        open_provider_cast(home, &receiver, true, "http://generated.example.test/list");
+    step(fixture.app.wait_outside(
+        "relay LOAD after the rejected provider LOAD",
+        Duration::from_secs(15),
+        || {
+            receiver
+                .events()
+                .iter()
+                .filter(|event| **event == Event::Load)
+                .count()
+                == 2
+                && !iptv_app::cast_busy()
+                && iptv_app::player_has_source(0)
+        },
+    ));
+    runtime.block_on(receiver.finish()).unwrap();
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[test]
 fn chromecast_provider_opt_out_uses_a_patina_transport() {
     let Some(home) = isolated!() else { return };
     test_chromecast_keeps_provider_url_on_sender(home, false, "http://generated.example.test/list");

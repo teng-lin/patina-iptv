@@ -81,6 +81,7 @@ const STORE_ADAPTER_USERS: &[&str] = &[
 /// Test-only adapter references do not widen the shipped runtime surface.
 const STORE_ADAPTER_TEST_USERS: &[&str] = &[
     "backup/tests.rs",
+    "backup/tests/recovery.rs",
     "backup/tivimate.rs",
     "favorites.rs",
     "guide_checks/retry.rs",

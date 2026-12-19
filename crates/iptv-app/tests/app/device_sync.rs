@@ -22,6 +22,11 @@ use iptv_sync::{SyncScope, SyncState, SyncTicket};
 use nsh_core::{EventKind, EventPayload, Size, element::Root, prelude::*};
 use nsh_engine::EngineConfig;
 
+/// The bound of a wait. The harness's waits scale it themselves
+/// (`wait_for_within`, `wait_until`, `wait_outside`); a peer's connect timeout
+/// is scaled where it is passed (`scaled_duration`). A peer's
+/// `session.serve(..)` time is its session's lifetime, not a wait: the test
+/// waits on the peer's result through `finished`, which scales.
 const WAIT: Duration = Duration::from_secs(20);
 
 /// Runs the other device on its own thread; its result arrives when done.
@@ -125,7 +130,8 @@ fn a_device_that_scans_the_shared_code_gets_the_library_with_no_further_press() 
         let source = ImportSource::Ticket(SyncTicket::decode(&code).unwrap());
         let cancel = SyncCancel::new();
         let mode = TransportMode::LoopbackOnly;
-        let import = import(mode, &source, "Phone", WAIT, cancel, |_| {
+        let connect = crate::isolated::scaled_duration(WAIT);
+        let import = import(mode, &source, "Phone", connect, cancel, |_| {
             panic!("a scanned code asks for no number")
         });
         let import = import.await.unwrap();
@@ -152,7 +158,8 @@ fn a_nearby_device_gets_the_library_after_one_approval_against_the_same_number()
         let source = ImportSource::Nearby(found);
         let cancel = SyncCancel::new();
         let mode = TransportMode::LoopbackOnly;
-        let import = import(mode, &source, "Living Room", WAIT, cancel, move |code| {
+        let connect = crate::isolated::scaled_duration(WAIT);
+        let import = import(mode, &source, "Living Room", connect, cancel, move |code| {
             show.send(code).unwrap();
         });
         let import = import.await.unwrap();
@@ -466,4 +473,499 @@ fn a_pasted_text_that_is_no_code_says_so_and_closing_returns_to_the_welcome_page
     step(app.press("text:Close"));
     step(app.wait_for_gone("id:device-sync-screen", WAIT));
     assert!(app.screen().matches("id:wizard-welcome").unwrap());
+}
+
+// ---- Library setup: the guide choices and a VPN profile, sent to a device
+// that shows its code (`stores::device_sync::live`'s `send` and `review`).
+
+/// A new device on its welcome page, importing, findable on `network`: the
+/// number it shows for a nearby sender.
+fn importing(
+    here: &str,
+    network: &str,
+    env: &[(&str, &str)],
+) -> Option<(crate::isolated::Home, Headless, String)> {
+    importing_with(here, network, env, |_| {})
+}
+
+/// [`importing`], with `prepare` changing the data directory before the
+/// app starts.
+fn importing_with(
+    here: &str,
+    network: &str,
+    env: &[(&str, &str)],
+    prepare: impl FnOnce(&std::path::Path),
+) -> Option<(crate::isolated::Home, Headless, String)> {
+    let mut overrides = vec![
+        ("IPTV_TEST_SYNC_NETWORK", network),
+        ("IPTV_TEST_DEVICE_SIGNALS", "1"),
+    ];
+    overrides.extend_from_slice(env);
+    let home = crate::isolated::run_with_env(here, &overrides)?;
+    let data = crate::isolated::data_dir(home.path());
+    std::fs::create_dir_all(&data).unwrap();
+    prepare(&data);
+    let mut app = first_run("desktop", (1280.0, 720.0));
+    // The setup question is the test's to answer.
+    app.answer_dialogs_myself();
+    step(app.wait_for_within("id:sync-number", WAIT));
+    let id = node(&app, "sync-number");
+    let shown = app.screen().layout_nodes().into_iter().find(|n| n.id == id);
+    let text = shown.and_then(|n| n.text).unwrap().text.text.clone();
+    let number: String = text.chars().filter(char::is_ascii_digit).collect();
+    Some((home, app, number))
+}
+
+/// Another device ("Study PC") that finds the importing device on `network`
+/// and sends it `setup` with `state`, against `number`. Its result: the
+/// receiving device's name, or why it failed.
+fn send_setup(
+    network: &'static str,
+    number: String,
+    state: SyncState,
+    scope: SyncScope,
+    setup: iptv_sync::DeviceSetup,
+) -> Receiver<Result<String, String>> {
+    peer(async move || {
+        let mut nearby = browse(&NearbyNetwork::loopback(network), SyncCancel::new()).unwrap();
+        let found = nearby.wait_for(|found| !found.is_empty()).await.unwrap()[0].clone();
+        let target = iptv_sync::transport::SendTarget::Nearby {
+            device: found,
+            number,
+        };
+        let transfer = iptv_sync::transport::Transfer {
+            state,
+            setup: Some(setup),
+        };
+        let mode = TransportMode::LoopbackOnly;
+        let sent = iptv_sync::transport::send(
+            mode,
+            &target,
+            transfer,
+            scope,
+            "Study PC",
+            crate::isolated::scaled_duration(WAIT),
+            SyncCancel::new(),
+        );
+        sent.await
+            .map(|shared| shared.device_name)
+            .map_err(|err| err.to_string())
+    })
+}
+
+const NOTHING: SyncScope = SyncScope {
+    playlists: false,
+    favorites_and_organization: false,
+    watch_history: false,
+};
+
+/// The setup question, once asked: its message.
+fn setup_question(app: &mut Headless) -> String {
+    step(app.wait_until("the setup question", WAIT, |screen| {
+        !screen.dialogs().is_empty()
+    }));
+    let dialog = app.pending_dialog().unwrap();
+    assert_eq!(dialog.title.as_deref(), Some("Library setup"));
+    dialog.message.clone().unwrap_or_default()
+}
+
+/// Answers the setup question with its button `button`.
+fn answer(app: &mut Headless, button: &str) {
+    step(app.answer_dialog(nsh_testing::DialogAnswer::Press(button.to_owned())));
+}
+
+/// Favorites and all channels off, recent channels on.
+fn guide_setup() -> iptv_sync::DeviceSetup {
+    iptv_sync::DeviceSetup {
+        guide: Some(iptv_sync::GuideChoices {
+            favorites: false,
+            recent: true,
+            all_channels: false,
+        }),
+        profile: None,
+    }
+}
+
+/// The importing device's stored guide choices: favorites, recent, all channels.
+/// No settings file yet means the defaults; any other failed read fails the
+/// test, so that "nothing changed" never stands for "nothing was read".
+fn stored_guide(home: &crate::isolated::Home) -> [bool; 3] {
+    let path = crate::isolated::data_dir(home.path()).join("settings.json");
+    let settings = match std::fs::read_to_string(&path) {
+        Ok(text) => iptv_settings::Settings::from_json(&text).unwrap().0,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => iptv_settings::Settings::new(),
+        Err(err) => panic!("cannot read {path:?}: {err}"),
+    };
+    [
+        "channels.show_favorites",
+        "channels.show_recent",
+        "channels.show_all_channels",
+    ]
+    .map(|key| match settings.get(key).unwrap() {
+        iptv_settings::Value::Bool(on) => on,
+        other => panic!("{key} is {other:?}"),
+    })
+}
+
+#[test]
+fn a_received_guide_setup_lists_each_choice_and_applies_them_once_continued() {
+    fn here() {}
+    let Some((home, mut app, number)) =
+        importing(std::any::type_name_of_val(&here), "st-guide", &[])
+    else {
+        return;
+    };
+    assert_eq!(stored_guide(&home), [true, true, true], "the defaults");
+    let sent = send_setup(
+        "st-guide",
+        number,
+        SyncState::empty(),
+        NOTHING,
+        guide_setup(),
+    );
+    let question = setup_question(&mut app);
+    assert_eq!(
+        question,
+        "Guide settings\nFavorites · Off\nRecent channels · On\nAll channels · Off"
+    );
+    assert_eq!(
+        stored_guide(&home),
+        [true, true, true],
+        "nothing before Continue"
+    );
+    answer(&mut app, "Continue");
+    let outcome = finished(&mut app, "the sender", &sent);
+    assert!(
+        outcome.is_ok(),
+        "the sender is told it arrived: {outcome:?}"
+    );
+    assert_eq!(stored_guide(&home), [false, true, false]);
+}
+
+#[test]
+fn a_declined_setup_changes_nothing_and_tells_the_sender() {
+    fn here() {}
+    let Some((home, mut app, number)) = importing(std::any::type_name_of_val(&here), "st-no", &[])
+    else {
+        return;
+    };
+    let sent = send_setup("st-no", number, SyncState::empty(), NOTHING, guide_setup());
+    let question = setup_question(&mut app);
+    assert!(question.starts_with("Guide settings"), "{question}");
+    answer(&mut app, "Cancel");
+    let outcome = finished(&mut app, "the sender", &sent);
+    assert!(
+        outcome.is_err(),
+        "the sender hears it was declined: {outcome:?}"
+    );
+    assert_eq!(stored_guide(&home), [true, true, true]);
+}
+
+#[test]
+fn a_received_profile_that_is_no_vpn_profile_is_refused_without_a_question() {
+    fn here() {}
+    let Some((home, mut app, number)) = importing(std::any::type_name_of_val(&here), "st-bad", &[])
+    else {
+        return;
+    };
+    let setup = iptv_sync::DeviceSetup {
+        profile: Some("[Interface]\nnot a profile".to_owned()),
+        ..guide_setup()
+    };
+    let sent = send_setup("st-bad", number, SyncState::empty(), NOTHING, setup);
+    step(app.wait_for_within("text:Invalid or unsupported VPN profile.", WAIT));
+    assert!(app.screen().dialogs().is_empty(), "no question");
+    let outcome = finished(&mut app, "the sender", &sent);
+    assert!(outcome.is_err(), "the sender is told: {outcome:?}");
+    assert_eq!(
+        stored_guide(&home),
+        [true, true, true],
+        "the guide choices with it are not applied"
+    );
+}
+
+/// A synthetic WireGuard profile, with its private key.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn wireguard() -> (String, String) {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let private = STANDARD.encode([3; 32]);
+    let raw = format!(
+        "[Interface]\nPrivateKey={private}\nDNS=10.0.0.1\nAddress=10.0.0.2/32\n[Peer]\nPublicKey={}\nAllowedIPs=0.0.0.0/0\nEndpoint=192.0.2.1:51820",
+        STANDARD.encode([4; 32])
+    );
+    (raw, private)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_received_vpn_profile_is_saved_sealed_after_continue_and_the_vpn_stays_off() {
+    fn here() {}
+    let Some((home, mut app, number)) = importing(
+        std::any::type_name_of_val(&here),
+        "st-vpn",
+        &[("PATINA_TEST_VPN", "1")],
+    ) else {
+        return;
+    };
+    let mut store = Store::open(home.path().join("other-device.sqlite")).unwrap();
+    add_linked(
+        &mut store,
+        "Study playlist",
+        "https://synthetic.invalid/study.m3u",
+    );
+    let state = store.export_sync_state(SyncScope::ALL).unwrap();
+    let (raw, private) = wireguard();
+    let setup = iptv_sync::DeviceSetup {
+        guide: None,
+        profile: Some(raw),
+    };
+    let sent = send_setup("st-vpn", number, state, SyncScope::ALL, setup);
+    let question = setup_question(&mut app);
+    assert_eq!(
+        question,
+        "Playlists · 1\nSave this WireGuard profile on this device? The VPN will stay off.\n\
+         Playlists may refresh before you turn on the VPN."
+    );
+    let path = crate::isolated::data_dir(home.path()).join("wireguard.v1");
+    assert!(!path.exists(), "nothing stored before Continue");
+    answer(&mut app, "Continue");
+    step(app.wait_for_within("text:Profile saved. VPN is off.", WAIT));
+    let outcome = finished(&mut app, "the sender", &sent);
+    assert!(outcome.is_ok(), "{outcome:?}");
+    let sealed = std::fs::read(&path).unwrap();
+    assert!(
+        !sealed
+            .windows(private.len())
+            .any(|w| w == private.as_bytes())
+    );
+    // The VPN is on exactly when this device keeps its marker
+    // (`iptv_runtime::storage::VPN_ENABLED`).
+    let marker = crate::isolated::data_dir(home.path()).join(iptv_runtime::storage::VPN_ENABLED);
+    assert!(!marker.exists(), "the VPN stays off");
+}
+
+/// Waits until the toast says `words` (the bubble is the text itself; the
+/// screen may say the same words elsewhere).
+#[track_caller]
+fn toast_says(app: &mut Headless, words: &str) {
+    step(
+        app.wait_until(&format!("the toast {words:?}"), WAIT, |screen| {
+            screen.layout_nodes().iter().any(|n| {
+                n.test_id.as_deref() == Some("toast-bubble")
+                    && n.text.as_ref().is_some_and(|t| t.text.text == words)
+            })
+        }),
+    );
+}
+
+/// The app sharing, with "Guide settings" chosen too: a code is asked for.
+fn sharing_a_setup(here: &str, network: &str) -> Option<personalization::Fixture> {
+    let mut fixture = share(here, network, "desktop")?;
+    step(fixture.app.press("text:Guide settings"));
+    step(
+        fixture
+            .app
+            .wait_for("text:Scan the TV code or choose a nearby device."),
+    );
+    Some(fixture)
+}
+
+#[test]
+fn a_pasted_text_that_is_no_code_while_sending_a_setup_says_so() {
+    fn here() {}
+    let Some(mut fixture) = sharing_a_setup(std::any::type_name_of_val(&here), "st-paste") else {
+        return;
+    };
+    let app = &mut fixture.app;
+    app.set_clipboard(Some("not a code".to_owned()));
+    step(app.press("id:sync-paste-code"));
+    toast_says(
+        app,
+        "That is not a Patina code. Copy it again on the other device.",
+    );
+}
+
+#[test]
+fn a_pasted_code_of_a_device_that_shares_says_to_choose_import_there() {
+    fn here() {}
+    let Some(mut fixture) = share(std::any::type_name_of_val(&here), "st-dir", "desktop") else {
+        return;
+    };
+    let app = &mut fixture.app;
+    // This device's own code is one for importing from it.
+    step(app.press("id:sync-send-code"));
+    step(app.wait_for("id:sync-send-code >> text:Copied"));
+    step(app.press("text:Guide settings"));
+    step(app.wait_for("text:Scan the TV code or choose a nearby device."));
+    step(app.press("id:sync-paste-code"));
+    toast_says(
+        app,
+        "On the other device, open Patina and choose Import from another device.",
+    );
+}
+
+/// What a receiving device got: the library, the setup's guide choices
+/// (favorites, recent, all channels) and its VPN profile.
+type Received = (SyncState, Option<[bool; 3]>, Option<String>);
+
+/// Another device ("Bedroom TV") importing; its code or number arrives on
+/// `shown`, and what it received on the result.
+fn receiver(
+    network: Option<&'static str>,
+    show_number: bool,
+) -> (Receiver<String>, Receiver<Received>) {
+    let (show, shown) = channel();
+    let received = peer(async move || {
+        let (events, _admitted) = tokio::sync::mpsc::unbounded_channel();
+        let mode = TransportMode::LoopbackOnly;
+        let session = ReceiveSession::start(mode, "Bedroom TV", events)
+            .await
+            .unwrap();
+        let _announced = network.map(|tag| {
+            let (device, port) = session.announcement().unwrap();
+            Announcement::start(&NearbyNetwork::loopback(tag), &device, port).unwrap()
+        });
+        let code = if show_number {
+            session.number().to_owned()
+        } else {
+            session.ticket().encode()
+        };
+        show.send(code).unwrap();
+        let import = session.serve(Duration::from_secs(120), SyncCancel::new());
+        let mut import = import.await.unwrap();
+        let state = import.state.clone();
+        let setup = import.setup.take();
+        let guide = setup.as_ref().and_then(|setup| {
+            setup
+                .guide
+                .as_ref()
+                .map(|g| [g.favorites, g.recent, g.all_channels])
+        });
+        let profile = setup.as_ref().and_then(|setup| setup.profile.clone());
+        import.finish(true).await;
+        (state, guide, profile)
+    });
+    (shown, received)
+}
+
+#[test]
+fn a_device_whose_code_is_pasted_gets_the_library_with_this_devices_guide_choices() {
+    fn here() {}
+    let Some(mut fixture) = sharing_a_setup(std::any::type_name_of_val(&here), "st-code") else {
+        return;
+    };
+    let app = &mut fixture.app;
+    let (shown, received) = receiver(None, false);
+    let code = finished(app, "the TV's code", &shown);
+    app.set_clipboard(Some(code));
+    step(app.press("id:sync-paste-code"));
+    step(app.wait_for_within("text:Bedroom TV has your library", WAIT));
+    let (state, guide, profile) = finished(app, "the TV's import", &received);
+    assert_study_library(&state);
+    assert_eq!(
+        guide,
+        Some([true, true, true]),
+        "this device's guide choices"
+    );
+    assert_eq!(profile, None, "no VPN profile was chosen");
+}
+
+#[test]
+fn a_nearby_device_picked_by_its_number_gets_the_guide_choices_too() {
+    fn here() {}
+    let Some(mut fixture) = sharing_a_setup(std::any::type_name_of_val(&here), "st-near") else {
+        return;
+    };
+    let app = &mut fixture.app;
+    let (shown, received) = receiver(Some("st-near"), true);
+    step(app.wait_for_within("id:sync-nearby-device >> text:Bedroom TV", WAIT));
+    step(app.press("id:sync-nearby-device"));
+    step(app.wait_for("text:Enter the number on Bedroom TV"));
+    let number = finished(app, "the number on the TV", &shown);
+    for digit in number.chars() {
+        step(app.press_key(&digit.to_string()));
+    }
+    step(app.wait_for_within("text:Bedroom TV has your library", WAIT));
+    let (state, guide, profile) = finished(app, "the TV's import", &received);
+    assert_study_library(&state);
+    assert_eq!(
+        guide,
+        Some([true, true, true]),
+        "this device's guide choices"
+    );
+    assert_eq!(profile, None, "no VPN profile was chosen");
+}
+
+/// Sending a VPN profile: the user picks its file, and it goes, with its
+/// credentials, only after the question that names the device.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_picked_vpn_profile_goes_with_its_credentials_once_the_question_naming_the_device_is_answered()
+{
+    use nsh_core::{ImageData, picker::PickedFile};
+    fn here() {}
+    let Some(mut fixture) = share(std::any::type_name_of_val(&here), "st-pro", "desktop") else {
+        return;
+    };
+    let app = &mut fixture.app;
+    let (raw, private) = wireguard();
+    app.on_pick(move |_| {
+        vec![PickedFile::new(
+            "synthetic.conf",
+            "text/plain",
+            ImageData::new(raw.clone().into_bytes()),
+        )]
+    });
+    app.answer_dialogs_myself();
+    step(app.press("text:VPN profile"));
+    step(app.wait_for("text:Scan the TV code or choose a nearby device."));
+    let (shown, received) = receiver(None, false);
+    let code = finished(app, "the TV's code", &shown);
+    app.set_clipboard(Some(code));
+    step(app.press("id:sync-paste-code"));
+    let question = setup_question(app);
+    assert_eq!(
+        question,
+        "Send this WireGuard profile and its credentials to Bedroom TV?"
+    );
+    answer(app, "Continue");
+    step(app.wait_for_within("text:Bedroom TV has your library", WAIT));
+    let (state, guide, profile) = finished(app, "the TV's import", &received);
+    assert_study_library(&state);
+    assert_eq!(guide, None, "the guide choices were not chosen");
+    let profile = profile.expect("the profile went along");
+    assert!(profile.contains(&private), "with its credentials");
+}
+
+/// A device that already holds a VPN profile, even one it cannot read, is not
+/// asked to replace it: the setup is refused before any question.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_received_vpn_profile_is_refused_while_this_device_holds_one() {
+    fn here() {}
+    let Some((home, mut app, number)) = importing_with(
+        std::any::type_name_of_val(&here),
+        "st-has",
+        &[("PATINA_TEST_VPN", "1")],
+        |data| std::fs::write(data.join("wireguard.v1"), b"held").unwrap(),
+    ) else {
+        return;
+    };
+    let (raw, _) = wireguard();
+    let setup = iptv_sync::DeviceSetup {
+        profile: Some(raw),
+        ..guide_setup()
+    };
+    let sent = send_setup("st-has", number, SyncState::empty(), NOTHING, setup);
+    step(app.wait_for_within("text:Delete the existing VPN profile first.", WAIT));
+    assert!(app.screen().dialogs().is_empty(), "no question");
+    let outcome = finished(&mut app, "the sender", &sent);
+    assert!(outcome.is_err(), "the sender is told: {outcome:?}");
+    assert_eq!(stored_guide(&home), [true, true, true]);
+    let path = crate::isolated::data_dir(home.path()).join("wireguard.v1");
+    assert_eq!(
+        std::fs::read(path).unwrap(),
+        b"held",
+        "the held profile stays"
+    );
 }
