@@ -1837,20 +1837,26 @@ mod tests {
         )));
         service.epochs.begin();
         let connection = Arc::downgrade(&service.writer_connection());
-        // The job's close is released only when the writer lane is dropped.
+        let (entered, started) = std::sync::mpsc::channel();
         let (release, released) = std::sync::mpsc::channel();
-        crate::native::execution::on_lane_closing("iptv-store", release);
-        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let carried = crate::native::execution::tests::SlowClose {
+            entered,
             release: released,
-            closed,
+            closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         service
             .writer
             .queue(Box::new(move |_| drop(carried)))
             .unwrap();
-        drop(service);
-        assert!(connection.upgrade().is_none(), "closed after the service");
+        assert!(
+            crate::native::execution::tests::dropped_with_its_job_held(
+                service,
+                started,
+                release,
+                move || connection.upgrade().is_none(),
+            ),
+            "closed after the service"
+        );
     }
 
     #[test]
