@@ -2716,7 +2716,9 @@ mod ledger_tests {
         // The reader's connection is made through the writer: open it first.
         services.block_on(services.read(|_| Ok(()))).unwrap();
         let gate = services.hold_writer();
-        assert!(gate.wait_entered(std::time::Duration::from_secs(20)));
+        assert!(gate.wait_entered(iptv_net::testing::scaled_duration(
+            std::time::Duration::from_secs(20)
+        )));
         let write_line = line!() + 1;
         let write = services.call(|_| Ok(1_u32));
         assert_eq!(held("store.write", write_line), 0, "queued behind the hold");
