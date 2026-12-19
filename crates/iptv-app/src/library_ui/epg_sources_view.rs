@@ -129,12 +129,14 @@ fn list(store: EpgSourcesStore, kit: Kit, touch: TouchHook, size: Scale) -> impl
             rows.scroll_to_index(i as u32, percentage(0.5), px(0.0), false);
         }
     });
+    // Rows are keyed by what they show, so a row keeps its node while the
+    // list is read again (a source added or gone moves the rows after it):
+    // a press on the node that showed "Update the guide now" reaches that
+    // row's press, which reads the item at the row's place now (A-48).
     nsh_core::element::list(count, move |at| {
-        dynamic(move || {
-            let index = at.index();
-            untracked(move || row(store, kit, touch, size, index, focused_index))
-        })
+        untracked(move || row(store, kit, touch, size, at, focused_index))
     })
+    .key_at(move |i| row_key(store.item_at(i).map(|(item, _)| item)))
     .test_id("guide-data-list")
     .accessibility_elements_hidden(move || contents_hidden(store))
     .estimated_item_size(list_rows::pitch(size, ROW_THREE))
@@ -167,40 +169,48 @@ fn update_status_text(store: EpgSourcesStore, status: GuideStatusFact, now: i64)
     }
 }
 
+/// A row's identity in the list: what it shows (a source by its feed).
+fn row_key(item: Option<Item>) -> (u8, u32) {
+    match item {
+        Some(Item::Source(feed)) => (0, feed.0),
+        Some(Item::Add) => (1, 0),
+        Some(Item::Reuse) => (2, 0),
+        Some(Item::Update) => (3, 0),
+        Some(Item::Inspect) => (4, 0),
+        Some(Item::Clear) => (5, 0),
+        None => (u8::MAX, 0),
+    }
+}
+
 fn row(
     store: EpgSourcesStore,
     kit: Kit,
     touch: TouchHook,
     size: Scale,
-    index: usize,
+    at: Position,
     focused_index: Memo<Option<usize>>,
 ) -> impl IntoElement {
-    let item_and_line = move || store.item_at(index);
-    // What this row last showed. A press acts on that, not on the row that
-    // has moved into this place since (the list is read again after it opens).
-    let drawn = std::rc::Rc::new(std::cell::Cell::new(None));
-    let drawing = std::rc::Rc::clone(&drawn);
-    let title = move || {
-        let shown = item_and_line();
-        drawing.set(shown.as_ref().map(|(item, _)| *item));
-        match shown {
-            Some((_, Some(l))) => format!("{}.  {}", index + 1, words::title(&l.source)),
-            Some((Item::Add, None)) => tr("+ Add a guide source").to_owned(),
-            Some((Item::Reuse, None)) => tr("+ Use an existing guide source").to_owned(),
-            Some((Item::Update, None)) => {
-                if store
-                    .view()
-                    .is_some_and(|v| matches!(v.update_status, GuideStatusFact::Failed { .. }))
-                {
-                    tr("Retry").to_owned()
-                } else {
-                    tr("Update the guide now").to_owned()
-                }
+    // The row's place follows its item (the list is keyed by item), so
+    // reading the item at the place gives what this row shows.
+    let index = move || at.index();
+    let item_and_line = move || store.item_at(index());
+    let title = move || match item_and_line() {
+        Some((_, Some(l))) => format!("{}.  {}", index() + 1, words::title(&l.source)),
+        Some((Item::Add, None)) => tr("+ Add a guide source").to_owned(),
+        Some((Item::Reuse, None)) => tr("+ Use an existing guide source").to_owned(),
+        Some((Item::Update, None)) => {
+            if store
+                .view()
+                .is_some_and(|v| matches!(v.update_status, GuideStatusFact::Failed { .. }))
+            {
+                tr("Retry").to_owned()
+            } else {
+                tr("Update the guide now").to_owned()
             }
-            Some((Item::Clear, None)) => tr("Delete stored guide data").to_owned(),
-            Some((Item::Inspect, None)) => tr("Inspect guide coverage").to_owned(),
-            _ => String::new(),
         }
+        Some((Item::Clear, None)) => tr("Delete stored guide data").to_owned(),
+        Some((Item::Inspect, None)) => tr("Inspect guide coverage").to_owned(),
+        _ => String::new(),
     };
     let summary = move || match item_and_line() {
         Some((_, Some(l))) => words::origin(&l.source),
@@ -236,10 +246,11 @@ fn row(
         Some((_, Some(l))) => l.source.enabled,
         _ => true,
     };
-    let mark = move || mark(kit, focused_index.get() == Some(index));
+    let mark = move || mark(kit, focused_index.get() == Some(index()));
     let is_source = move || matches!(item_and_line(), Some((_, Some(_))));
     let is_on = move || matches!(item_and_line(), Some((_, Some(l))) if l.source.enabled);
     list_rows::row(size, ROW_THREE, mark)
+        .test_id("guide-source-row")
         .role(move || {
             if is_source() {
                 AccessibilityRole::Switch
@@ -265,7 +276,7 @@ fn row(
         .gap(move || size.px(14.0))
         .on_press(move || {
             touch.notify();
-            if let Some(shown) = drawn.get() {
+            if let Some((shown, _)) = untracked(item_and_line) {
                 store.tap_item(shown);
             }
         })
@@ -667,4 +678,174 @@ fn edit_sheet(store: EpgSourcesStore, kit: Kit, touch: TouchHook, size: Scale) -
                 move || store.commit_edit(),
             )),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kit::facts::{InputFacts, ThemeFacts};
+    use crate::stores::epg_sources::{EpgSourcesHooks, EpgSourcesStore};
+    use crate::stores::fakes::epg_sources::{FakeEpgSourcesPort, FakeEpgSourcesState};
+    use crate::stores::ports::{BoxFuture, KeyboardPort, NoticePort, StoreNotice, TaskPort};
+    use iptv_library::{SourceId, SourceLine};
+    use nsh_core::{EventKind, EventPayload};
+    use std::rc::Rc;
+
+    struct ReadyTasks;
+    impl TaskPort for ReadyTasks {
+        fn spawn(&self, mut task: BoxFuture<()>) {
+            let waker = std::task::Waker::noop();
+            let _ = task
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(waker));
+        }
+    }
+    struct Quiet;
+    impl NoticePort for Quiet {
+        fn notify(&self, _notice: StoreNotice) {}
+    }
+    impl KeyboardPort for Quiet {
+        fn dismiss_keyboard(&self) {}
+    }
+
+    fn line(feed: u32) -> SourceLine {
+        SourceLine {
+            source: iptv_library::GuideSource {
+                feed: FeedId(feed),
+                provider_index: None,
+                url: iptv_providers::SecretUrl::new("http://guide.example.test/e.xml"),
+                name: None,
+                enabled: true,
+                shift_minutes: 0,
+            },
+            result: None,
+        }
+    }
+
+    /// The Guide sources screen on a fake store with one source, a button
+    /// that reads the stored sources again after the source went, and a
+    /// button that writes what the presses did.
+    #[component]
+    fn ReloadFixture() -> impl IntoElement {
+        let state = Rc::new(FakeEpgSourcesState::default());
+        state.lines.borrow_mut().push(line(1));
+        let inspected = Rc::clone(&state);
+        let store = EpgSourcesStore::new(
+            FakeEpgSourcesPort {
+                state: Rc::clone(&state),
+            },
+            ReadyTasks,
+            Quiet,
+            Quiet,
+            EpgSourcesHooks {
+                open_inspect: Rc::new(move |playlist| {
+                    inspected.inspected.borrow_mut().push(playlist)
+                }),
+                ..Default::default()
+            },
+        );
+        store.open(SourceId(7));
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Pointer)),
+        );
+        let outcome = signal(String::new());
+        let removing = Rc::clone(&state);
+        let checked = Rc::clone(&state);
+        view()
+            .w(px(1280.))
+            .h(px(720.))
+            .child(text("Reload").on_press(move || {
+                removing.lines.borrow_mut().clear();
+                store.reload();
+            }))
+            .child(text("Check").on_press(move || {
+                let updates = checked
+                    .calls
+                    .borrow()
+                    .iter()
+                    .filter(|call| call.starts_with("update_source"))
+                    .count();
+                let opened = checked.inspected.borrow().len();
+                outcome.set(format!("updates {updates} inspected {opened}"));
+            }))
+            .child(text(move || outcome.get()))
+            .child(layer(store, kit, TouchHook::new(|| {}), || false))
+    }
+
+    /// Presses the fixture's button `label` (under the full-screen layer,
+    /// so by its node).
+    fn press_button(app: &mut crate::test_support::headless::Headless, label: &str) {
+        let button = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|n| n.text.as_ref().is_some_and(|t| t.text.text == label))
+            .unwrap()
+            .id;
+        app.engine()
+            .control()
+            .dispatch_event(button, EventKind::Press, EventPayload::None);
+        app.settle();
+    }
+
+    /// A48: the viewer sees "Update the guide now" and presses it, but the
+    /// stored sources are read again first (the only source went), so every
+    /// row moves up one place. The press on the node that showed "Update the
+    /// guide now" runs the update and opens nothing else.
+    #[test]
+    fn a_press_on_a_row_that_moved_acts_on_what_it_showed() {
+        let config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<ReloadFixture>());
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        app.wait_for("text:Update the guide now").unwrap();
+        let nodes = app.screen().layout_nodes();
+        let mut pressed = nodes
+            .iter()
+            .find(|n| {
+                n.text
+                    .as_ref()
+                    .is_some_and(|t| t.text.text == "Update the guide now")
+            })
+            .unwrap()
+            .id;
+        while nodes
+            .iter()
+            .find(|n| n.id == pressed)
+            .unwrap()
+            .test_id
+            .as_deref()
+            != Some("guide-source-row")
+        {
+            pressed = nodes.iter().find(|n| n.id == pressed).unwrap().parent;
+        }
+        let rows = |screen: &nsh_testing::Screen| {
+            screen
+                .layout_nodes()
+                .iter()
+                .filter(|n| !n.hidden && n.test_id.as_deref() == Some("guide-source-row"))
+                .count()
+        };
+        assert_eq!(
+            rows(app.screen()),
+            5,
+            "the source, then Add, Update, Inspect, Clear"
+        );
+        press_button(&mut app, "Reload");
+        // The source went: four rows, each one place up.
+        app.wait_until("the list read again", nsh_testing::WAIT, |screen| {
+            rows(screen) == 4
+        })
+        .unwrap();
+        app.engine()
+            .control()
+            .dispatch_event(pressed, EventKind::Press, EventPayload::None);
+        app.settle();
+        press_button(&mut app, "Check");
+        app.wait_for("text:/^updates /").unwrap();
+        assert!(
+            app.screen().shows("updates 1 inspected 0"),
+            "no other row opened, and the pressed row ran: {:?}",
+            app.screen().texts()
+        );
+    }
 }

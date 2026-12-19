@@ -698,13 +698,14 @@ mod tests {
         }
     }
 
-    /// The viewer sees "Update the guide now" as the third row (one source,
-    /// then Add) and presses it. The stored sources are read again first
-    /// (the source is gone), which moves every row up one place: the third
-    /// row is now "Inspect guide coverage". The press names the row it was
-    /// made on, so it runs the update and opens nothing.
+    /// `tap_item` acts on the item it names, wherever the list now has it:
+    /// "Update the guide now" was the third row (one source, then Add); the
+    /// stored sources are read again (the source is gone) and the third row
+    /// is "Inspect guide coverage". Naming Update runs the update and opens
+    /// nothing. (The view's press is checked through the view:
+    /// `library_ui::epg_sources_view::tests`.)
     #[test]
-    fn a_press_after_the_list_reloads_acts_on_the_row_the_viewer_pressed() {
+    fn tap_item_acts_on_the_item_it_names_after_the_list_moves() {
         let rt = nsh_core::element::Runtime::default();
         let _entered = rt.enter();
         let state = Rc::new(RefCell::new(FakeState::default()));
