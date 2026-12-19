@@ -1507,7 +1507,10 @@ opens a player window beside the main one; each has its own sound.
 - **Now:** when an episode ends without autoplay the window closes, since
   it cannot show the series details that open with the next episode chosen.
   On Android the app goes to the background and shows them when the viewer
-  returns to it; on the iPad they are on screen at once.
+  returns to it; on the iPad they are on screen at once while Patina is in
+  front. If the viewer has left Patina, closing the window does not bring it
+  forward: the stream stops as the background stops it, and the details are
+  there when the viewer returns.
 
 ## Closing
 
