@@ -10,7 +10,7 @@ use std::{cell::Cell, rc::Rc};
 use iptv_core::parental::Target;
 use iptv_core::playback::PlaySource;
 use iptv_core::vod::{
-    Card, Category, Details, DiscoveryQuery, Episode, Key, Kind, Playing, Shelf, Sort,
+    Card, Category, Details, DiscoveryQuery, Episode, Key, Kind, Playing, Query, Shelf, Sort,
 };
 use iptv_nav::Action;
 use iptv_presentation::vod::{
@@ -267,6 +267,26 @@ struct ProgressRefresh {
     deferred: Option<u64>,
 }
 
+/// A page read the store has decided to make.
+#[derive(Clone)]
+struct Read {
+    append: bool,
+    list: u64,
+    query: Query,
+    shelf: Option<Shelf>,
+    generation: u64,
+    offset: u32,
+    anchor: Option<Key>,
+    through: u32,
+}
+
+/// The replacing reads: at most one runs, and the newest waits behind it.
+#[derive(Default)]
+struct Reads {
+    inflight: bool,
+    waiting: Option<Read>,
+}
+
 fn publish_list(screen: &mut Screen, generation: u64, list: ListPage, append: bool) {
     let ListPage { page, filters } = list;
     if let Some((sources, categories)) = filters {
@@ -302,6 +322,7 @@ pub(crate) struct VodStore {
     screen: Signal<Screen>,
     deps: Stored<Rc<Deps>>,
     progress_refresh: Stored<ProgressRefresh>,
+    reads: Stored<Reads>,
     episode_end_generation: Stored<u64>,
     trailer_open: Signal<Option<TrailerOpen>>,
 }
@@ -316,6 +337,7 @@ impl VodStore {
             owner: Owner::current(),
             screen: signal(Screen::default()),
             progress_refresh: stored(ProgressRefresh::default()),
+            reads: stored(Reads::default()),
             episode_end_generation: stored(0),
             trailer_open: signal(None),
             deps: stored(Rc::new(Deps {
@@ -1075,9 +1097,68 @@ impl VodStore {
                 through,
             )
         });
+        let read = Read {
+            append,
+            list,
+            query,
+            shelf,
+            generation,
+            offset,
+            anchor,
+            through,
+        };
+        if append || read.shelf.is_some() {
+            self.spawn_read(deps, read, false);
+            return;
+        }
+        // One replacing catalog read at a time: a newer one waits for the
+        // one in flight, replacing any read already waiting, so moving
+        // through the categories never queues a read per step. Shelves and
+        // paging start at once.
+        let start = self.reads.with(|reads| {
+            if reads.inflight {
+                reads.waiting = Some(read.clone());
+                false
+            } else {
+                reads.inflight = true;
+                true
+            }
+        });
+        if start {
+            self.spawn_read(deps, read, true);
+        }
+    }
+
+    /// Ends the tracked read and starts the newest one that waited for it.
+    fn finish_read(self, deps: &Rc<Deps>) {
+        let next = self.reads.with(|reads| {
+            reads.waiting.take().or_else(|| {
+                reads.inflight = false;
+                None
+            })
+        });
+        if let Some(next) = next {
+            self.spawn_read(Rc::clone(deps), next, true);
+        }
+    }
+
+    fn spawn_read(self, deps: Rc<Deps>, read: Read, tracked: bool) {
+        let Read {
+            append,
+            list,
+            query,
+            shelf,
+            generation,
+            offset,
+            anchor,
+            through,
+        } = read;
         let tasks = Rc::clone(&deps.tasks);
         tasks.spawn(Box::pin(async move {
             if !self.accepts_reply(generation) {
+                if tracked && self.is_live() {
+                    self.finish_read(&deps);
+                }
                 return;
             }
             let request = match (shelf, anchor) {
@@ -1121,6 +1202,9 @@ impl VodStore {
                     ),
                 }
             });
+            if tracked {
+                self.finish_read(&deps);
+            }
             if let Some(queued) = queued {
                 queued.await;
                 self.refresh_progress(list, &*deps.port).await;
@@ -1731,10 +1815,18 @@ impl VodStore {
             self.back();
             return;
         }
-        if self.screen.with_untracked(|s| s.busy) {
+        let control = self.screen.with_untracked(|s| s.control);
+        // A load never holds up the category pane: its replies are keyed by
+        // generation, so the newest move wins and a held key keeps moving.
+        let browsing_categories = matches!(action, Action::MoveUp | Action::MoveDown)
+            && self.screen.with_untracked(|s| {
+                matches!(s.control, Control::Category | Control::Continue)
+                    && !s.is_shelf()
+                    && s.details.is_none()
+            });
+        if !browsing_categories && self.screen.with_untracked(|s| s.busy) {
             return;
         }
-        let control = self.screen.with_untracked(|s| s.control);
         if self
             .screen
             .with_untracked(|s| !s.is_shelf() && s.details.is_none())
@@ -3196,6 +3288,62 @@ mod tests {
         let asked = state.borrow().list_reply.is_none();
         owner.dispose();
         asked
+    }
+
+    fn category(id: &str) -> iptv_core::vod::Category {
+        iptv_core::vod::Category {
+            source: 1,
+            id: id.into(),
+            name: id.into(),
+            adult: false,
+        }
+    }
+
+    #[test]
+    fn category_moves_are_not_held_up_by_a_pending_load() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let queue = Rc::new(TestQueue::default());
+        let state = Rc::new(RefCell::new(FakeVodState {
+            cards: vec![card("a")],
+            categories: vec![category("a"), category("b"), category("c")],
+            ..Default::default()
+        }));
+        let (owner, store) = create_root(|| {
+            VodStore::new(
+                FakeVodPort(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                VodHooks::default(),
+            )
+        });
+        store.open(Kind::Movie);
+        queue.pump();
+        store.screen.update(|s| s.control = Control::Category);
+        state.borrow_mut().catalog_asked.clear();
+        let (release, held) = futures_channel::oneshot::channel();
+        state.borrow_mut().list_reply = Some(held);
+
+        // All, then a, b, c: the list is still held on the first read.
+        for _ in 0..3 {
+            store.key(Action::MoveDown);
+            queue.pump();
+        }
+        assert_eq!(
+            store.catalog().chosen_category_index,
+            4,
+            "focus moved on while the first category was still loading"
+        );
+        assert!(store.chrome().busy);
+
+        release.send(()).unwrap();
+        queue.pump();
+        assert!(!store.chrome().busy);
+        assert_eq!(store.catalog().active_category_name.as_deref(), Some("c"));
+        // The skipped category is never read: one read in flight, then the
+        // newest.
+        let one = |id: &str| Some((1, id.to_string()));
+        assert_eq!(state.borrow().catalog_asked, vec![one("a"), one("c")]);
+        owner.dispose();
     }
 
     #[test]

@@ -175,6 +175,7 @@ fake-store	stores/vod.rs	tests::a_late_catalog_reply_cannot_replace_the_newly_op
 fake-store	stores/vod.rs	tests::a_title_pin_request_names_the_titles_own_kind
 fake-store	stores/vod.rs	tests::blocking_details_refreshes_the_list_after_queued_progress_commits
 fake-store	stores/vod.rs	tests::blocking_details_reloads_continue_watching_after_playback
+fake-store	stores/vod.rs	tests::category_moves_are_not_held_up_by_a_pending_load
 fake-store	stores/vod.rs	tests::details_retry_preflight_cannot_launch_after_its_screen_loses_ownership
 fake-store	stores/vod.rs	tests::episode_tap_follows_the_rendered_key_only_in_its_original_series_and_playlist
 fake-store	stores/vod.rs	tests::failed_details_leave_the_visible_catalog_refreshed
