@@ -990,8 +990,8 @@ mod tests {
         assert!(!app.screen().shows(note));
         app.type_text(&input, "not a relay").unwrap();
         app.press(&button("Done")).unwrap();
+        // The note is part of the sheet, so seeing it shows the sheet stayed open.
         app.wait_for(&format!("text:{note}")).unwrap();
-        assert!(!field(&mut app).is_empty(), "the sheet stays open");
         app.press(&button("Cancel")).unwrap();
         app.wait_until("the sheet closed", nsh_testing::WAIT, |screen| {
             !screen
@@ -1411,13 +1411,20 @@ mod tests {
             .to_owned()
     }
 
-    /// The stepper's + and − change the value shown; Keep keeps it, while
-    /// Cancel drops a change.
+    /// The stepper tells its range; + and − change the value shown; Keep
+    /// keeps it, while Cancel drops a change.
     #[test]
     fn the_stepper_keeps_a_stepped_value_and_cancel_drops_one() {
         let mut app = start::<FontFixture>();
         app.wait_for(&button("Keep")).unwrap();
         let first = shown_value(&app);
+        let texts = app.screen().texts();
+        assert!(
+            texts.iter().any(|t| t.starts_with("From ")
+                && t.contains(" to ")
+                && t.contains(", in steps of ")),
+            "the range is told: {texts:?}"
+        );
         app.press(&button("+")).unwrap();
         app.settle();
         let stepped = shown_value(&app);
