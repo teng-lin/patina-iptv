@@ -17,6 +17,24 @@ pub fn read(owner: Owner) -> Arc<Settings> {
     settings::get()
 }
 
+/// How far each desktop player reads ahead: `playback.desktop_buffer` in the
+/// player's own terms, so the player never reads settings and the settings
+/// never name the player.
+pub(crate) fn bind_player_buffer(ui: Owner) -> Signal<iptv_player_mpv::BufferSize> {
+    let buffer = signal(iptv_player_mpv::BufferSize::default());
+    effect(move || buffer.set(player_buffer(&read(ui))));
+    buffer
+}
+
+fn player_buffer(settings: &Settings) -> iptv_player_mpv::BufferSize {
+    use iptv_player_mpv::BufferSize;
+    match settings.choice(keys::DESKTOP_BUFFER, &Target::Global) {
+        "low_memory" => BufferSize::LowMemory,
+        "large" => BufferSize::Large,
+        _ => BufferSize::Standard,
+    }
+}
+
 /// Refreshes UI observers after a settings-dependent screen action.
 pub(crate) fn refresh(owner: Owner) {
     crate::root::shared::apply(owner, crate::root::shared::SharedCommand::BumpSettings);
@@ -105,6 +123,32 @@ fn timeouts_of(s: &Settings, recommended: Recommended, form: FormFactor) -> Time
 mod tests {
     use super::*;
     use iptv_settings::Value;
+
+    /// Each choice the catalog offers is its own size, and the untouched
+    /// default is the size the player has always used.
+    #[test]
+    fn every_buffer_choice_is_a_distinct_player_size() {
+        use iptv_player_mpv::BufferSize;
+        assert_eq!(player_buffer(&Settings::new()), BufferSize::Standard);
+        let sizes: Vec<_> = iptv_settings::catalog::choices::PLAYER_BUFFER
+            .variants
+            .iter()
+            .map(|variant| {
+                let mut s = Settings::new();
+                s.set("playback.desktop_buffer", Value::choice(variant))
+                    .unwrap();
+                player_buffer(&s)
+            })
+            .collect();
+        assert_eq!(
+            sizes,
+            [
+                BufferSize::LowMemory,
+                BufferSize::Standard,
+                BufferSize::Large
+            ]
+        );
+    }
 
     #[test]
     fn play_bar_visibility_starts_at_the_catalog_defaults() {

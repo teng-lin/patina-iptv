@@ -25,6 +25,30 @@ pub const PLAYBACK_DIAGNOSTICS_PROP: &str = "playbackDiagnostics";
 /// Desktop only. Opted-in main surface in a fullscreen playback scene.
 pub const MATCH_REFRESH_PROP: &str = "matchRefresh";
 
+/// Desktop only. How much memory each player may spend on read-ahead
+/// ([`BufferSize`]); the next load uses it, a stream already playing keeps
+/// the buffer it started with.
+pub const BUFFER_SIZE_PROP: &str = "bufferSize";
+
+/// How far the desktop player reads ahead and how much it keeps behind.
+/// Larger rides out network hiccups and seeks near the playhead without a
+/// new request; smaller holds less memory per player (multiview runs up to
+/// four). The numbers live in the player (`mpv::map::load_options`), so
+/// the settings and the app only choose a name.
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum BufferSize {
+    /// Half the standard read-ahead, for small machines and multiview.
+    LowMemory,
+    /// What the player has always done.
+    #[default]
+    Standard,
+    /// Twice the standard read-ahead, for unreliable networks.
+    Large,
+}
+
 /// Whether desktop fullscreen playback can start a new mode change.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
