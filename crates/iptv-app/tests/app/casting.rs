@@ -356,10 +356,12 @@ fn start_generated_tv(home: crate::isolated::Home, fake: &FakeCast) -> personali
         .set("guide.after_choosing", Value::choice("stay"))
         .unwrap();
     settings.set("guide.switch_delay", Value::ms(0)).unwrap();
+    // One stream at once: the cast holds the account's only connection (an
+    // `.m3u` has no limit, #1278).
     settings
         .set("playlists.max_connections", Value::Int(1))
         .unwrap();
-    let mut fixture = personalization::start(home, settings);
+    let mut fixture = personalization::start_account(home, settings);
     let app = &mut fixture.app;
     choose_fullscreen(app);
     fixture
@@ -1701,10 +1703,12 @@ fn start_with_airplay_beside_cast(
         .set("guide.after_choosing", Value::choice("stay"))
         .unwrap();
     settings.set("guide.switch_delay", Value::ms(0)).unwrap();
+    // The one-stream rule: an account playlist's only connection (an `.m3u`
+    // has no limit, #1278).
     settings
         .set("playlists.max_connections", Value::Int(1))
         .unwrap();
-    let mut fixture = personalization::start(home, settings);
+    let mut fixture = personalization::start_account(home, settings);
     choose_fullscreen(&mut fixture.app);
     fixture
 }

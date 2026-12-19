@@ -1549,6 +1549,7 @@ async fn a_first_segment_failing_after_its_first_packets_falls_back_on_retry() {
     server.abort();
 }
 
+/// Limit one binds an account playlist (an `.m3u` has no limit, #1278).
 #[tokio::test]
 async fn recovery_release_replaces_stalled_sole_viewer_input_within_limit_one() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1628,7 +1629,7 @@ async fn recovery_release_replaces_stalled_sole_viewer_input_within_limit_one() 
     std::fs::write(dir.path().join("settings.json"), settings.to_json_string()).unwrap();
     let owner = owner(dir.path());
     crate::settings::load(&owner);
-    let request = seed(&owner, &url).await;
+    let request = seed_account(&owner, &url).await;
     let first = open(&owner, &request).await;
     let _p1 = player(&first).await;
     assert_eq!(requests.load(Ordering::SeqCst), 1);
@@ -1662,6 +1663,7 @@ async fn recovery_release_replaces_stalled_sole_viewer_input_within_limit_one() 
     server.abort();
 }
 
+/// Limit one binds an account playlist (an `.m3u` has no limit, #1278).
 #[tokio::test]
 async fn shared_recording_survives_trickle_stall_and_reconnects_in_place_within_limit_one() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1752,7 +1754,7 @@ async fn shared_recording_survives_trickle_stall_and_reconnects_in_place_within_
     std::fs::write(dir.path().join("settings.json"), settings.to_json_string()).unwrap();
     let owner = owner(dir.path());
     crate::settings::load(&owner);
-    let request = seed(&owner, &url).await;
+    let request = seed_account(&owner, &url).await;
     let first = open(&owner, &request).await;
     let _p1 = player(&first).await;
     let id = record_now(&owner, request.clone()).await;
@@ -1798,6 +1800,7 @@ async fn shared_recording_survives_trickle_stall_and_reconnects_in_place_within_
     server.abort();
 }
 
+/// Limit one binds an account playlist (an `.m3u` has no limit, #1278).
 #[tokio::test]
 async fn multiview_tile_sharing_keeps_input_alive_while_surface_zero_recovers() {
     let fixture = Fixture::start().await;
@@ -1809,7 +1812,7 @@ async fn multiview_tile_sharing_keeps_input_alive_while_surface_zero_recovers() 
     std::fs::write(dir.path().join("settings.json"), settings.to_json_string()).unwrap();
     let owner = owner(dir.path());
     crate::settings::load(&owner);
-    let request = seed(&owner, &fixture.url).await;
+    let request = seed_account(&owner, &fixture.url).await;
 
     let first = open(&owner, &request).await;
     let _p0 = player(&first).await;
@@ -1840,6 +1843,7 @@ async fn multiview_tile_sharing_keeps_input_alive_while_surface_zero_recovers() 
     assert!(owner.drain_services());
 }
 
+/// Limit one binds an account playlist (an `.m3u` has no limit, #1278).
 #[tokio::test]
 async fn seeded_runtime_shared_recording_and_recovery_soak() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1929,7 +1933,7 @@ async fn seeded_runtime_shared_recording_and_recovery_soak() {
     std::fs::write(dir.path().join("settings.json"), settings.to_json_string()).unwrap();
     let owner = owner(dir.path());
     crate::settings::load(&owner);
-    let request = seed(&owner, &url).await;
+    let request = seed_account(&owner, &url).await;
 
     // 1. Sole viewer recovery replaces the input cleanly within limit 1.
     let first = open(&owner, &request).await;

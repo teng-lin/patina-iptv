@@ -394,13 +394,15 @@ pub(super) async fn seed(owner: &Runtime, url: &str) -> Request {
         .unwrap()
 }
 
+/// The spare connection is one an account's provider reports (an `.m3u`
+/// has no limit, #1278).
 #[tokio::test]
 async fn record_now_uses_the_reported_spare_connection_and_preserves_viewing() {
     let directory = tempfile::tempdir().unwrap();
     let owner = owner(&directory.path().join("generated-app"));
     automatic_streams(&owner);
     let media = server();
-    let mut request = seed(&owner, &media.url).await;
+    let mut request = seed_account(&owner, &media.url).await;
     owner
         .recordings
         .shared()
@@ -2129,13 +2131,14 @@ async fn a_raised_allowance_admits_the_next_stream_at_once() {
     );
 }
 
+/// The reported streams are an account's (an `.m3u` has no limit, #1278).
 #[tokio::test]
 async fn account_streams_updates_catalog_and_recording_admission_before_the_event_sink() {
     let directory = tempfile::tempdir().unwrap();
     let owner = Rc::new(owner(&directory.path().join("generated-app")));
     automatic_streams(&owner);
     let media = server();
-    let request = seed(&owner, &media.url).await;
+    let request = seed_account(&owner, &media.url).await;
     let source = SourceId(request.source);
     crate::stored::note_shown(&owner, Some(source));
     refresh_accounts(&owner.services(), owner.recordings.shared())

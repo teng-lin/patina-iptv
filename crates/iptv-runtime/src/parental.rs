@@ -1949,9 +1949,15 @@ mod source_tests {
             |_| Ok(iptv_store_sqlite::DatabaseKey::from_bytes([0x66; 32])),
         )));
         owner.start_services();
+        // An account playlist: the test fills its streams at once, and an
+        // `.m3u` has no limit (#1278).
         let source_id = owner
             .services()
-            .call(|store| store.add_source(&source("generated-admit")))
+            .call(|store| {
+                let id = store.add_source(&source("generated-admit"))?;
+                iptv_store_sqlite::testing::as_account_playlist(store, id)?;
+                Ok(id)
+            })
             .await
             .unwrap();
         owner
@@ -2037,6 +2043,8 @@ mod source_tests {
         owner
             .set_setting("playlists.max_connections", iptv_settings::Value::Int(1))
             .unwrap();
+        // In force: not just the cautious default of a playlist not loaded yet.
+        owner.apply_stream_limits().await;
         let grant_b_full = owner
             .parental_verify_pin(chan_b.clone(), Pin::parse("2468").unwrap())
             .await
@@ -2257,9 +2265,15 @@ mod source_tests {
     // Step B0, Sports side of the lease (found by the non-author review of
     // #1121): a refused Sports reservation leaves no lease, whether the PIN
     // check or the stream limit refused it.
+    // The streams are an account playlist's (an `.m3u` has no limit, #1278).
     #[tokio::test(flavor = "current_thread")]
     async fn a_refused_sports_reservation_leaves_no_lease_for_a_locked_channel_or_full_streams() {
         let (owner, _dir, source_id, blocked, _free) = admission_fixture(0x69).await;
+        owner
+            .services()
+            .call(move |store| iptv_store_sqlite::testing::as_account_playlist(store, source_id))
+            .await
+            .unwrap();
         assert_eq!(
             reserve_only(&owner, 0, source_id, "chan-a", ViewingKind::Live, None),
             ViewingAdmission::ParentalRequired(blocked)
@@ -2274,6 +2288,8 @@ mod source_tests {
         owner
             .set_setting("playlists.max_connections", iptv_settings::Value::Int(1))
             .unwrap();
+        // In force: not just the cautious default of a playlist not loaded yet.
+        owner.apply_stream_limits().await;
         assert_eq!(
             reserve_only(&owner, 0, source_id, "chan-free", ViewingKind::Live, None),
             ViewingAdmission::CapacityFull

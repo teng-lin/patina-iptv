@@ -64,6 +64,19 @@ pub fn start(home: Home, settings: Settings) -> Fixture {
     start_with_setup(home, settings, |_| {})
 }
 
+/// [`start`] with the playlist an account one ([`as_catalog_playlist`]):
+/// Settings' streams at once binds it, where an `.m3u` has no limit (#1278).
+/// For a scenario whose premise is a connection limit.
+pub fn start_account(home: Home, settings: Settings) -> Fixture {
+    focus_guide(launch_prepared(
+        home,
+        settings,
+        as_catalog_playlist,
+        |_| {},
+        |_| {},
+    ))
+}
+
 /// Install observation before the app's initial batches are applied.
 pub fn start_with_setup(
     home: Home,

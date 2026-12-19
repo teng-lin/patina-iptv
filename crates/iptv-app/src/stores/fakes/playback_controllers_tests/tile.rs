@@ -81,12 +81,14 @@ fn a_window_for_a_guide_blocked_channel_starts_nothing() {
     });
 }
 
+/// A Cast claim takes an account playlist's one stream (an `.m3u` has no
+/// limit, #1278).
 #[test]
 fn a_window_over_the_connection_limit_starts_nothing() {
     if !crate::host::PLAYER_POPUPS {
         return;
     }
-    run_seeded_async(SeedOptions::default(), |env| {
+    run_seeded_async(SeedOptions::account(), |env| {
         Box::pin(async move {
             env.runtime
                 .set_setting("playlists.max_connections", iptv_settings::Value::Int(1))
