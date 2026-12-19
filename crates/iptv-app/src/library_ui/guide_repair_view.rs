@@ -30,6 +30,15 @@ fn target(value: &model::Target) -> String {
     }
 }
 
+/// A change as "before → after", or the one side an added or removed guide
+/// source has; nothing when it has neither.
+fn sides(before: Option<String>, after: Option<String>) -> Option<String> {
+    match (before, after) {
+        (Some(before), Some(after)) => Some(format!("{before} → {after}")),
+        (one, other) => one.or(other),
+    }
+}
+
 fn choice(value: &Choice) -> String {
     match value {
         Choice::Automatic => tr("Automatic").into(),
@@ -224,23 +233,26 @@ fn feeds(store: GuideRepairStore, size: Scale) -> impl IntoElement {
                                 .map(|f| {
                                     let switch =
                                         |enabled| if enabled { tr("On") } else { tr("Off") };
-                                    format!(
-                                        "{} → {} · {} → {} · #{} → #{}",
-                                        f.before_enabled.map(switch).unwrap_or(tr("Add")),
-                                        f.after_enabled.map(switch).unwrap_or(tr("Remove")),
-                                        f.before_shift_minutes
-                                            .map(|n| n.to_string())
-                                            .unwrap_or_default(),
-                                        f.after_shift_minutes
-                                            .map(|n| n.to_string())
-                                            .unwrap_or_default(),
-                                        f.before_position
-                                            .map(|n| (n + 1).to_string())
-                                            .unwrap_or_default(),
-                                        f.after_position
-                                            .map(|n| (n + 1).to_string())
-                                            .unwrap_or_default()
-                                    )
+                                    let position = |n: u32| format!("#{}", n + 1);
+                                    [
+                                        Some(format!(
+                                            "{} → {}",
+                                            f.before_enabled.map(switch).unwrap_or(tr("Add")),
+                                            f.after_enabled.map(switch).unwrap_or(tr("Remove")),
+                                        )),
+                                        sides(
+                                            f.before_shift_minutes.map(|n| n.to_string()),
+                                            f.after_shift_minutes.map(|n| n.to_string()),
+                                        ),
+                                        sides(
+                                            f.before_position.map(position),
+                                            f.after_position.map(position),
+                                        ),
+                                    ]
+                                    .into_iter()
+                                    .flatten()
+                                    .collect::<Vec<_>>()
+                                    .join(" · ")
                                 })
                                 .unwrap_or_default()
                         }))
@@ -784,16 +796,30 @@ mod tests {
                 added: false,
                 removed: false,
             },
+            // As the runtime previews an added source: no before side.
             model::FeedPreview {
                 feed: None,
                 name: "Generated Feed".into(),
                 before_position: None,
-                after_position: None,
+                after_position: Some(2),
                 before_enabled: None,
-                after_enabled: None,
+                after_enabled: Some(true),
                 before_shift_minutes: None,
-                after_shift_minutes: None,
+                after_shift_minutes: Some(30),
                 added: true,
+                removed: false,
+            },
+            // As it previews a removed source: no after side.
+            model::FeedPreview {
+                feed: Some(FeedId(5)),
+                name: "Generated Removed".into(),
+                before_position: Some(0),
+                after_position: None,
+                before_enabled: Some(true),
+                after_enabled: None,
+                before_shift_minutes: Some(0),
+                after_shift_minutes: None,
+                added: false,
                 removed: true,
             },
         ];
@@ -824,7 +850,8 @@ mod tests {
     }
 
     /// The preview counts the changes, lists each guide source change with
-    /// one-based positions (an unnamed source by its kind), lists the other
+    /// one-based positions (an unnamed source by its kind, and an added or
+    /// removed one without the side it lacks), lists the other
     /// channels affected (or says their availability is unverified), warns
     /// when the preview may be incomplete, and reads "before" from the plan.
     #[test]
@@ -845,7 +872,15 @@ mod tests {
         );
         assert!(screen.shows("On → Off · 0 → 30 · #1 → #3"), "{texts:?}");
         assert!(screen.shows("Generated Feed"));
-        assert!(screen.shows("Add → Remove ·  →  · # → #"), "{texts:?}");
+        assert!(
+            screen.shows("Add → On · 30 · #3"),
+            "an added source has no before side: {texts:?}"
+        );
+        assert!(screen.shows("Generated Removed"));
+        assert!(
+            screen.shows("On → Remove · 0 · #1"),
+            "a removed source has no after side: {texts:?}"
+        );
         assert!(screen.shows("Generated Neighbour"));
         assert!(
             screen.shows("No guide data → generated.neighbour"),
