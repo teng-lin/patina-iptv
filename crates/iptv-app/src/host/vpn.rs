@@ -6,8 +6,7 @@ use zeroize::Zeroizing;
 pub(crate) const PROFILE_SHARING: bool = cfg!(any(
     target_os = "android",
     target_os = "linux",
-    target_os = "macos",
-    windows
+    target_os = "macos"
 ));
 pub(crate) const DEFAULT_DNS: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(1, 1, 1, 1));
 
@@ -30,12 +29,7 @@ pub(crate) struct CachedNode {
     pub label: String,
     pub protocol: &'static str,
     #[cfg_attr(
-        not(any(
-            target_os = "android",
-            target_os = "linux",
-            target_os = "macos",
-            windows
-        )),
+        not(any(target_os = "android", target_os = "linux", target_os = "macos")),
         expect(dead_code)
     )]
     pub body: Zeroizing<String>,
@@ -115,12 +109,7 @@ pub(crate) enum Operation {
     Inspect,
     Import(Zeroizing<Vec<u8>>),
     ImportReplace(Zeroizing<Vec<u8>>),
-    #[cfg(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    ))]
+    #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
     Reserved(super::credential_key::vpn::Reservation),
     SaveCached {
         url: Option<SecretUrl>,
@@ -137,12 +126,7 @@ pub(crate) enum Operation {
 
 // Hosts without profile storage expose the same dialog contract but return None.
 #[cfg_attr(
-    not(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    )),
+    not(any(target_os = "android", target_os = "linux", target_os = "macos")),
     expect(dead_code)
 )]
 #[derive(PartialEq, Eq, Debug)]
@@ -159,12 +143,7 @@ pub(crate) async fn reserve_import(
     runtime: &Runtime,
     raw: Zeroizing<Vec<u8>>,
 ) -> Option<Operation> {
-    #[cfg(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    ))]
+    #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
     {
         if !allowed(runtime, false, false) {
             return None;
@@ -175,24 +154,14 @@ pub(crate) async fn reserve_import(
         .await
         .map(Operation::Reserved)
     }
-    #[cfg(not(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    )))]
+    #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
     {
         let _ = (runtime, raw);
         None
     }
 }
 
-#[cfg(any(
-    target_os = "android",
-    target_os = "linux",
-    target_os = "macos",
-    windows
-))]
+#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 async fn profile_task<T: Send + 'static>(
     runtime: &Runtime,
     task: impl FnOnce(&std::path::Path) -> Result<T, super::credential_key::vpn::Unavailable>
@@ -227,12 +196,7 @@ fn allowed(runtime: &Runtime, recovery: bool, allow_while_enabled: bool) -> bool
 }
 
 pub(crate) async fn inspect_summary(runtime: &Runtime) -> VpnSummary {
-    #[cfg(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    ))]
+    #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
     {
         profile_task(runtime, super::credential_key::vpn::summary)
             .await
@@ -241,12 +205,7 @@ pub(crate) async fn inspect_summary(runtime: &Runtime) -> VpnSummary {
                 ..Default::default()
             })
     }
-    #[cfg(not(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    )))]
+    #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
     {
         let _ = runtime;
         VpnSummary::default()
@@ -270,21 +229,11 @@ pub(crate) async fn operation(runtime: &Runtime, op: Operation) -> Option<Status
     ) {
         return None;
     }
-    #[cfg(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    ))]
+    #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
     {
         profile_task(runtime, move |dir| super::credential_key::vpn::run(dir, op)).await
     }
-    #[cfg(not(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    )))]
+    #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
     {
         match op {
             Operation::Import(raw) | Operation::ImportReplace(raw) => drop(raw),
@@ -315,12 +264,7 @@ pub(crate) async fn set_enabled(runtime: &Runtime, enabled: bool) -> VpnState {
     {
         return VpnState::Unavailable;
     }
-    #[cfg(any(
-        target_os = "linux",
-        target_os = "android",
-        target_os = "macos",
-        windows
-    ))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
     {
         let activation = enabled
             .then(super::credential_key::vpn::control::activating)
@@ -344,12 +288,7 @@ pub(crate) async fn set_enabled(runtime: &Runtime, enabled: bool) -> VpnState {
             .await
             .unwrap_or_default()
     }
-    #[cfg(not(any(
-        target_os = "linux",
-        target_os = "android",
-        target_os = "macos",
-        windows
-    )))]
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
     {
         let _ = enabled;
         VpnState::Unavailable
@@ -357,42 +296,22 @@ pub(crate) async fn set_enabled(runtime: &Runtime, enabled: bool) -> VpnState {
 }
 
 pub(crate) fn changes() -> Option<tokio::sync::watch::Receiver<VpnState>> {
-    #[cfg(any(
-        target_os = "linux",
-        target_os = "android",
-        target_os = "macos",
-        windows
-    ))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
     {
         super::credential_key::vpn::control::changes()
     }
-    #[cfg(not(any(
-        target_os = "linux",
-        target_os = "android",
-        target_os = "macos",
-        windows
-    )))]
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
     {
         None
     }
 }
 
 pub(crate) fn shareable(raw: &[u8]) -> Option<String> {
-    #[cfg(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    ))]
+    #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
     {
         iptv_net::vpn_profile::Profile::shareable(raw)
     }
-    #[cfg(not(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    )))]
+    #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
     {
         let _ = raw;
         None
@@ -400,21 +319,11 @@ pub(crate) fn shareable(raw: &[u8]) -> Option<String> {
 }
 
 pub(crate) fn protocol(raw: &[u8]) -> Option<&'static str> {
-    #[cfg(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    ))]
+    #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
     {
         Some(iptv_net::vpn_profile::Profile::parse(raw).ok()?.protocol())
     }
-    #[cfg(not(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    )))]
+    #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
     {
         let _ = raw;
         None
@@ -430,12 +339,7 @@ impl std::fmt::Debug for SecretUrl {
     }
 }
 
-#[cfg(any(
-    target_os = "android",
-    target_os = "linux",
-    target_os = "macos",
-    windows
-))]
+#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 pub(crate) async fn download(runtime: &Runtime, url: &SecretUrl) -> Option<Zeroizing<Vec<u8>>> {
     use iptv_import::Fetch;
     use iptv_net::{subscription::MAX_FEED, vpn_profile::subscription_url};
@@ -466,12 +370,7 @@ pub(crate) async fn download(runtime: &Runtime, url: &SecretUrl) -> Option<Zeroi
         .flatten()
 }
 
-#[cfg(not(any(
-    target_os = "android",
-    target_os = "linux",
-    target_os = "macos",
-    windows
-)))]
+#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
 pub(crate) async fn download(_: &Runtime, _: &SecretUrl) -> Option<Zeroizing<Vec<u8>>> {
     None
 }
@@ -484,32 +383,17 @@ pub(crate) struct Servers {
 pub(crate) struct Server {
     pub label: String,
     pub protocol: &'static str,
-    #[cfg(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    ))]
+    #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
     node: iptv_net::subscription::Node,
 }
 
 impl Server {
     pub fn profile(&self, dns: std::net::IpAddr) -> Option<Zeroizing<Vec<u8>>> {
-        #[cfg(any(
-            target_os = "android",
-            target_os = "linux",
-            target_os = "macos",
-            windows
-        ))]
+        #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
         {
             self.node.profile(dns)
         }
-        #[cfg(not(any(
-            target_os = "android",
-            target_os = "linux",
-            target_os = "macos",
-            windows
-        )))]
+        #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
         {
             let _ = dns;
             None
@@ -517,12 +401,7 @@ impl Server {
     }
 
     pub fn into_cached(self) -> Option<CachedNode> {
-        #[cfg(any(
-            target_os = "android",
-            target_os = "linux",
-            target_os = "macos",
-            windows
-        ))]
+        #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
         {
             Some(CachedNode {
                 label: self.label,
@@ -530,12 +409,7 @@ impl Server {
                 body: Zeroizing::new(self.node.cached_body().to_owned()),
             })
         }
-        #[cfg(not(any(
-            target_os = "android",
-            target_os = "linux",
-            target_os = "macos",
-            windows
-        )))]
+        #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
         {
             None
         }
@@ -546,12 +420,7 @@ pub(crate) async fn servers_with_stats(
     runtime: &Runtime,
     raw: Zeroizing<Vec<u8>>,
 ) -> Option<Servers> {
-    #[cfg(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    ))]
+    #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
     {
         let feed = runtime
             .spawn_network(async move {
@@ -578,12 +447,7 @@ pub(crate) async fn servers_with_stats(
                 .collect(),
         })
     }
-    #[cfg(not(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    )))]
+    #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
     {
         let _ = (runtime, raw);
         None
@@ -597,24 +461,14 @@ pub(crate) async fn servers(runtime: &Runtime, raw: Zeroizing<Vec<u8>>) -> Optio
 }
 
 pub(crate) async fn pick() -> Option<Zeroizing<Vec<u8>>> {
-    #[cfg(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    ))]
+    #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
     {
         use iptv_net::subscription::MAX_FEED;
         let request = nsh_core::picker::FilePickRequest::new(false, 1).max_size(MAX_FEED as u64);
         let files = nsh_core::element::pick_files(request).await;
         Some(Zeroizing::new(files.first()?.data.bytes().to_vec()))
     }
-    #[cfg(not(any(
-        target_os = "android",
-        target_os = "linux",
-        target_os = "macos",
-        windows
-    )))]
+    #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
     {
         None
     }

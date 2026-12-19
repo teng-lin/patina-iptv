@@ -236,6 +236,50 @@ class ReleaseRecipe(unittest.TestCase):
         self.assertIn("x/Cargo.toml", " ".join(drift_of("cargo build --manifest-path=x/Cargo.toml")))
         self.assertEqual(drift_of('cargo build -p iptv-tunnel --target="$target"'), [])
 
+    def test_a_separator_without_spaces_or_a_shell_keyword_still_splits(self):
+        # The reviewer's line: `--all-features;` was never matched by a split on ` ; `.
+        line = "if cargo build -p iptv-tunnel --release; then cargo build -p iptv-tunnel --all-features; fi"
+        found = drift_of(line)
+        self.assertTrue(any("--all-features" in problem for problem in found), found)
+        for chain in ("cargo build -p iptv-app;cargo build -p iptv-app --features work-ledger",
+                      "cargo build -p iptv-app&&cargo build -p iptv-app --features work-ledger",
+                      "true||cargo build -p iptv-app --features work-ledger",
+                      "echo x|cargo build -p iptv-app --features work-ledger",
+                      "echo hi && cargo build -p iptv-app --features work-ledger",
+                      "if true; then cargo build -p iptv-app --features work-ledger; fi",
+                      "if true then cargo build -p iptv-app --features work-ledger",
+                      "for t in a b; do cargo build -p iptv-app --features work-ledger; done",
+                      "for t in a b do cargo build -p iptv-app --features work-ledger",
+                      "if true; then :; else cargo build -p iptv-app --features work-ledger; fi",
+                      "cargo build -p iptv-app & cargo build -p iptv-app --features work-ledger"):
+            self.assertTrue(any("test-only feature" in problem for problem in drift_of(chain) or []), chain)
+        # A separator in quotes or after a backslash, and a redirection, split nothing.
+        self.assertEqual(shipped.split_chain('echo "a;b" && cargo build 2>&1 | tee x'),
+                         ['echo "a;b" ', ' cargo build 2>&1 ', ' tee x'])
+        self.assertEqual(shipped.split_chain("cargo build -p iptv-app &> log"), ["cargo build -p iptv-app &> log"])
+        self.assertEqual(shipped.split_chain(r"cargo build -p a\;b"), [r"cargo build -p a\;b"])
+        self.assertEqual(shipped.split_chain("cargo build --do-it -p x"), ["cargo build --do-it -p x"])
+        self.assertEqual(drift_of("cargo build -p iptv-tunnel;cargo build -p iptv-tunnel"), [])
+
+    def test_the_equals_spelling_of_package_is_read(self):
+        # Cargo takes `-p=name` and `--package=name` as it takes `-p name`.
+        for spelling in ("-p=iptv-tui", "--package=iptv-tui", "-p iptv-tui", "--package iptv-tui"):
+            self.assertIn("iptv-tui", " ".join(drift_of(f"cargo build {spelling}") or []), spelling)
+        self.assertEqual(shipped.parse("x:1", "cargo build -p=iptv-tunnel").packages, ["iptv-tunnel"])
+        self.assertEqual(shipped.parse("x:1", "cargo build --package=iptv-tunnel").packages, ["iptv-tunnel"])
+        self.assertIn("test-only feature", " ".join(drift_of("cargo build -p=iptv-app -F=work-ledger")))
+
+    def test_a_powershell_variable_is_matched_whatever_its_case(self):
+        base = "$buildArgs = @('build', '--locked', '-p', 'iptv-app')\n"
+        for added in ("$BuildArgs += '--features', 'work-ledger'", "$BUILDARGS += '--all-features'",
+                      "$buildargs += '--features=iptv-runtime/test-support'"):
+            found = drift_of("& cargo @buildArgs", text=base + added + "\n")
+            self.assertTrue(found, added)
+        # And the call may use another case than the assignment.
+        found = drift_of("& cargo @BUILDARGS", text=base + "$buildArgs += '--all-features'\n")
+        self.assertTrue(found)
+        self.assertEqual(drift_of("& cargo @BuildArgs", text=base + "$BuildArgs += '--release'\n"), [])
+
     def test_a_release_action_is_read_from_action_yaml_and_a_missing_one_fails(self):
         for metadata, expected in (("action.yaml", "test-only feature"), (None, "no action.yml or action.yaml")):
             with self.subTest(metadata=metadata), tempfile.TemporaryDirectory() as directory:

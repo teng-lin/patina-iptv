@@ -31,8 +31,19 @@ async fn player_status(relay: &PlaybackRelay) -> u16 {
     line.split_whitespace().nth(1).unwrap().parse().unwrap()
 }
 
+// A tokio listener on a clone of `server`. On Unix the clone is a dup()
+// that shares the original's nonblocking flag; on Windows it is a new
+// socket handle (WSADuplicateSocketW) in blocking mode, and tokio cannot
+// tell. A blocking clone stalls the runtime's only thread in accept(), so
+// set the mode on the clone itself.
+fn async_listener(server: &TcpListener) -> tokio::net::TcpListener {
+    let clone = server.try_clone().unwrap();
+    clone.set_nonblocking(true).unwrap();
+    tokio::net::TcpListener::from_std(clone).unwrap()
+}
+
 async fn blocked_media(server: &TcpListener, url: &str, stale: &PlaybackRelay, path: &Path) {
-    let listener = tokio::net::TcpListener::from_std(server.try_clone().unwrap()).unwrap();
+    let listener = async_listener(server);
     // Permit private addresses so public-only validation cannot make
     // this pass when the provider connection bypasses the route.
     let policy = crate::host::transport::policy(false);
@@ -57,6 +68,81 @@ async fn blocked_media(server: &TcpListener, url: &str, stale: &PlaybackRelay, p
     );
 }
 
+// The isolated child prints each stage to stderr (it runs with
+// --nocapture), so a hang shows the last stage reached.
+fn stage(name: &str) {
+    eprintln!("route_loss_and_locked_restart: {name}");
+}
+
+// The child runs in a few seconds. Bound the wait so a hang fails with the
+// child's output instead of running into the CI job's timeout; the bound
+// only limits a failing run. Output is read in chunks on threads, so what
+// a hung child (or a helper still holding its pipes) printed is kept, and
+// no join can block after the kill.
+fn wait_for_child(mut child: std::process::Child) -> std::process::Output {
+    use iptv_net::testing::scaled_duration;
+    use std::io::Read;
+    use std::sync::mpsc;
+
+    let (tx, rx) = mpsc::channel::<(usize, Option<Vec<u8>>)>();
+    let pipes: [Option<Box<dyn Read + Send>>; 2] = [
+        child
+            .stdout
+            .take()
+            .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+    ];
+    for (index, pipe) in pipes.into_iter().enumerate() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            if let Some(mut pipe) = pipe {
+                let mut chunk = [0; 4096];
+                while let Ok(read @ 1..) = pipe.read(&mut chunk) {
+                    if tx.send((index, Some(chunk[..read].to_vec()))).is_err() {
+                        return;
+                    }
+                }
+            }
+            let _ = tx.send((index, None));
+        });
+    }
+    drop(tx);
+    let mut output = [Vec::new(), Vec::new()];
+    let mut open = 2;
+    let mut collect = |budget: std::time::Duration, output: &mut [Vec<u8>; 2]| {
+        let deadline = std::time::Instant::now() + budget;
+        while open > 0 {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(left) {
+                Ok((index, Some(chunk))) => output[index].extend(chunk),
+                Ok((_, None)) => open -= 1,
+                Err(_) => break,
+            }
+        }
+        open
+    };
+    if collect(scaled_duration(Duration::from_secs(120)), &mut output) > 0 {
+        let _ = child.kill();
+        let _ = child.wait();
+        let still_open = collect(scaled_duration(Duration::from_secs(5)), &mut output);
+        panic!(
+            "the isolated child did not finish in its 120 s budget \
+             ({still_open} pipe(s) still open after the kill)\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output[0]),
+            String::from_utf8_lossy(&output[1])
+        );
+    }
+    let [stdout, stderr] = output;
+    std::process::Output {
+        status: child.wait().unwrap(),
+        stdout,
+        stderr,
+    }
+}
+
 #[test]
 fn route_loss_and_locked_restart() {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -73,10 +159,14 @@ fn route_loss_and_locked_restart() {
                     "{}::route_loss_and_locked_restart",
                     module_path!().split_once("::").unwrap().1
                 ),
+                "--nocapture",
             ])
             .env(CHILD, "1")
-            .output()
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .unwrap();
+        let result = wait_for_child(result);
         assert!(
             result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
             "{result:?}"
@@ -86,6 +176,7 @@ fn route_loss_and_locked_restart() {
     let parent = tempfile::tempdir().unwrap();
     let dir = tempfile::tempdir_in(parent.path()).unwrap();
     let control = Control::start(dir.path().to_owned());
+    stage("control started");
     assert_eq!(control.state(), VpnState::MissingProfile);
     assert_eq!(control.set_enabled(true), VpnState::MissingProfile);
     fs::write(dir.path().join(FILE), b"unreadable").unwrap();
@@ -101,8 +192,9 @@ fn route_loss_and_locked_restart() {
     let stale =
         PlaybackRelay::start_with_policy(&url, &[], crate::host::transport::policy(false)).unwrap();
     server.set_nonblocking(true).unwrap();
+    stage("enable with the provider listener");
     runtime.block_on(async {
-        let listener = tokio::net::TcpListener::from_std(server.try_clone().unwrap()).unwrap();
+        let listener = async_listener(&server);
         // Observe the exact request and shutdown of its keep-alive
         // socket. A lost request must not strand a blocking accept.
         let mut media = [0x5a; 188 * 8];
@@ -148,11 +240,13 @@ fn route_loss_and_locked_restart() {
         .await
         .unwrap();
     });
+    stage("enabled; fetches must fail");
     assert!(requested(dir.path()));
     assert!(get(&old).is_err());
     assert!(get(&client()).is_err());
     assert!(super::super::run(dir.path(), crate::host::vpn::Operation::Delete).is_err());
     let mut status = control.status.clone();
+    stage("waiting for the blocked status");
     runtime.block_on(async {
         tokio::time::timeout(
             Duration::from_secs(5),
@@ -162,12 +256,14 @@ fn route_loss_and_locked_restart() {
         .unwrap()
         .unwrap();
     });
+    stage("blocked media, first");
     runtime.block_on(blocked_media(
         &server,
         &url,
         &stale,
         &dir.path().join("enabled.ts"),
     ));
+    stage("restart");
     drop(control);
     runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -182,6 +278,7 @@ fn route_loss_and_locked_restart() {
     for name in [MARKER, FILE] {
         fs::rename(dir.path().join(name), previous.join(name)).unwrap();
     }
+    stage("restored control");
     let restored = Control::start(dir.path().to_owned());
     assert!(restored.state().enabled());
     assert!(get(&client()).is_err());
@@ -193,6 +290,7 @@ fn route_loss_and_locked_restart() {
     ));
     // A disable must not open a direct listener while startup would still
     // find the old marker and re-enable protection on the next run.
+    stage("disable while restore pending");
     assert_eq!(restored.set_enabled(false), VpnState::Blocked);
     assert!(requested(dir.path()));
     runtime.block_on(blocked_media(
@@ -212,6 +310,7 @@ fn route_loss_and_locked_restart() {
 
     // A concurrent profile operation prevents activation. Persist the
     // intent even while the lock is busy so a restart stays protected.
+    stage("profile lock held");
     let lock = super::super::profile_lock(dir.path()).unwrap();
     assert_eq!(restored.set_enabled(true), VpnState::Blocked);
     assert!(requested(dir.path()));
@@ -224,6 +323,7 @@ fn route_loss_and_locked_restart() {
     drop(lock);
     assert_eq!(restored.set_enabled(false), VpnState::Off);
     assert!(!requested(dir.path()));
+    stage("transfer reservation");
     verify_transfer_reservation();
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(peer) = std::env::var_os("PATINA_TEST_PEER") {

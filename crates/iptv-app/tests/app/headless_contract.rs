@@ -1770,7 +1770,7 @@ fn provoke_every_failure() {
     // An action that fails at once (row 2) names the failed press (row 1).
     failed("press_now", app.press_now("id:missing"), 1);
     if hold {
-        let name = format!("test.hold@{}:{line} (1)", file!());
+        let name = format!("test.hold@{}:{line} (1)", file!().replace('\\', "/"));
         std::fs::write(format!("{out}.token"), name).unwrap();
     }
     drop(held);
@@ -2004,7 +2004,7 @@ fn a_nested_failure_carries_the_context_once() {
         assert_eq!(err.matches(failure_context::MARK).count(), 1, "{err}");
         assert_eq!(
             in_flight_of(&err),
-            format!("test.hold@{}:{line} (1)", file!()),
+            format!("test.hold@{}:{line} (1)", file!().replace('\\', "/")),
             "{err}"
         );
         assert!(err.ends_with("; previous step: none]"), "{err}");

@@ -68,6 +68,16 @@ RESULT = re.compile(r"^test result: (?P<status>\w+)\. (?P<passed>\d+) passed; (?
 SUFFIX = re.compile(r"\[in flight: (?P<in_flight>.*?); previous step: (?P<previous>.*?)\]")
 PREVIOUS = re.compile(r"^(?P<action>\S+) ended (?P<exit>\S+) \((?P<basis>.+)\)$")
 CRASH = re.compile(r"process didn't exit successfully: `(?P<what>.*?)` \((?P<how>.*?)\)")
+# What cargo reports the same way when the *build* fails: a compiler, a linker or a build script. That is a
+# broken harness (no tests ran), not a test process that crashed.
+BUILD_TOOL = re.compile(r"^(?:\S*/)?(?:rustc|cc|c\+\+|gcc|g\+\+|clang(?:\+\+)?|ld|lld|link|rust-lld|ar)(?:\.exe)?(?:\s|$)"
+                        r"|/build/[^/\s]+/build-script-\S+")
+
+
+def test_process_crash(text):
+    """The crash cargo reports in `text` for a process that ran tests, else None (a failed build is not one)."""
+    crash = CRASH.search(text)
+    return crash if crash and not BUILD_TOOL.search(crash.group("what")) else None
 
 
 def binary_id(what):
@@ -240,7 +250,7 @@ def parse_log(text, direct=None):
                                  "child": False, "child_summary": None, "line": start + at + 1,
                                  "cause": "unknown", **parse_suffix("")})
         for line in block:
-            crash = CRASH.search(line)
+            crash = test_process_crash(line)
             if crash:
                 failures.append({"binary": binary, "binary_id": identity, "test": f"({binary} process crashed)", "location": "",
                                  "message": crash.group(0), "child": False, "child_summary": None,
@@ -628,7 +638,7 @@ def main(argv=None):
                     failures, results_of_run = parse_log(text, direct)
                     identities = binaries_run(text, direct)
                     ran = sum(result["passed"] + result["failed"] for result in results_of_run)
-                    crashed = any(CRASH.search(failure["message"]) for failure in failures)
+                    crashed = any(test_process_crash(failure["message"]) for failure in failures)
                     errors = []
                     if hung:
                         # A hang is a flake: data, with the tests that were running named.
