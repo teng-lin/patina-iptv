@@ -18,52 +18,25 @@ use zeroize::Zeroizing;
 
 const CONTEXT: &[u8] = b"patina/device/wireguard/v1";
 
-/// Never follow a final symlink (on Windows, any reparse point) and never
-/// block opening a FIFO. Profile files are plain files in the app directory.
+/// Never follow a final symlink and never block opening a FIFO. Profile
+/// files are plain files in the app directory.
 fn guarded(options: &mut OpenOptions) -> &mut OpenOptions {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // FILE_FLAG_OPEN_REPARSE_POINT: open the link itself, not its target.
-        options.custom_flags(0x0020_0000)
-    }
+    use std::os::unix::fs::OpenOptionsExt;
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
 }
 
-/// Owner-only creation. Windows files inherit the user-profile directory's ACL.
+/// Owner-only creation.
 fn owner_only(options: &mut OpenOptions) -> &mut OpenOptions {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600)
-    }
-    #[cfg(windows)]
-    options
+    use std::os::unix::fs::OpenOptionsExt;
+    options.mode(0o600)
 }
 
 /// Whether `held` is still the file at `path`, without following a link there.
 pub(super) fn is_same_file(held: &File, path: &Path) -> Result<bool> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let held = held.metadata().map_err(|_| Unavailable)?;
-        let current = fs::symlink_metadata(path).map_err(|_| Unavailable)?;
-        Ok((held.dev(), held.ino()) == (current.dev(), current.ino()))
-    }
-    #[cfg(windows)]
-    {
-        let current = guarded(OpenOptions::new().read(true))
-            .open(path)
-            .map_err(|_| Unavailable)?;
-        let held = same_file::Handle::from_file(held.try_clone().map_err(|_| Unavailable)?)
-            .map_err(|_| Unavailable)?;
-        let current = same_file::Handle::from_file(current).map_err(|_| Unavailable)?;
-        Ok(held == current)
-    }
+    use std::os::unix::fs::MetadataExt;
+    let held = held.metadata().map_err(|_| Unavailable)?;
+    let current = fs::symlink_metadata(path).map_err(|_| Unavailable)?;
+    Ok((held.dev(), held.ino()) == (current.dev(), current.ino()))
 }
 use iptv_runtime::storage::{VPN_PROFILE as FILE, with_directory_replacement};
 const SALT: usize = 32;
@@ -90,7 +63,7 @@ fn root_secret() -> Result<Zeroizing<Vec<u8>>> {
             .ok_or(Unavailable)
     }
     #[cfg(all(
-        any(target_os = "linux", target_os = "macos", windows),
+        any(target_os = "linux", target_os = "macos"),
         not(feature = "test-support")
     ))]
     {
@@ -99,13 +72,13 @@ fn root_secret() -> Result<Zeroizing<Vec<u8>>> {
     }
 }
 
-/// The catalog key from the platform credential store (Secret Service, the
-/// macOS Keychain or Windows Credential Manager), or nothing. Only a key the
-/// catalog itself would accept roots the profile key.
+/// The catalog key from the platform credential store (Secret Service or
+/// the macOS Keychain), or nothing. Only a key the catalog itself would
+/// accept roots the profile key.
 #[cfg(any(
     test,
     all(
-        any(target_os = "linux", target_os = "macos", windows),
+        any(target_os = "linux", target_os = "macos"),
         not(feature = "test-support")
     )
 ))]
@@ -325,13 +298,6 @@ fn publish(dir: &Path, root: &[u8], raw: &[u8], replace: bool) -> Result<()> {
     load(dir, root).map(drop)
 }
 
-// NTFS cannot open a directory like a file, and has no directory fsync.
-#[cfg(windows)]
-fn sync(_: &Path) -> Result<()> {
-    Ok(())
-}
-
-#[cfg(not(windows))]
 fn sync(dir: &Path) -> Result<()> {
     File::open(dir)
         .and_then(|d| d.sync_all())

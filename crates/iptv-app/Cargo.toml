@@ -84,12 +84,15 @@ jni = "0.21"
 # localtime_r for the device's UTC offset (time.rs).
 libc = "0.2"
 
-[target.'cfg(any(target_os = "android", target_os = "linux", target_os = "macos", windows))'.dependencies]
 # The app-only VPN: the packaged engine loader and the encrypted profile.
+# Not on Windows: its engine was never verified on a Windows machine.
+[target.'cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))'.dependencies]
 libloading = "0.8"
 iptv-net = { workspace = true, features = ["vpn"] }
 ring = "0.17"
 tempfile.workspace = true
+
+[target.'cfg(any(target_os = "android", target_os = "linux", target_os = "macos", windows))'.dependencies]
 iptv-cast = { workspace = true, features = ["googlecast-streaming"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -125,6 +128,11 @@ nsh-engine.workspace = true
 nsh-testing.workspace = true
 tempfile.workspace = true
 
+# The VPN tests' bounded child wait scales by IPTV_TEST_WAIT_SCALE
+# (iptv_net::testing), like every other non-app wait.
+[target.'cfg(any(target_os = "android", target_os = "linux", target_os = "macos", windows))'.dev-dependencies]
+iptv-net = { workspace = true, features = ["vpn", "test-support"] }
+
 [lints]
 workspace = true
 
@@ -142,8 +150,6 @@ keyring = { version = "3.6.3", default-features = false, features = ["apple-nati
 nsh-platform-windows = { workspace = true, features = ["svg", "webp"] }
 keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-# Identity of the profile lock file (vpn.rs), which std cannot read on stable Windows.
-same-file = "1"
 
 [build-dependencies]
 cc = "1"
