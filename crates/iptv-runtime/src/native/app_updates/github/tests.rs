@@ -358,13 +358,18 @@ async fn reports_network_rate_limit_timeout_and_invalid_responses_as_errors() {
         assert_eq!(get(&endpoint, installed("0.1.9")).await, Err(expected));
         received(worker).await;
     }
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://{}/releases", listener.local_addr().unwrap());
-    drop(listener);
-    assert_eq!(
-        get(&endpoint, installed("0.1.9")).await,
-        Err(CheckError::Network)
-    );
+    // Hold the refused port while the request fails: freeing a bound
+    // listener's port would let a parallel test's listener take it. The
+    // block ends the hold (on macOS the endpoint holds nothing, so an
+    // explicit `drop` would be clippy's drop_non_drop there).
+    {
+        let refused = iptv_net::testing::refused_endpoint();
+        let endpoint = format!("http://{}/releases", refused.local_addr().unwrap());
+        assert_eq!(
+            get(&endpoint, installed("0.1.9")).await,
+            Err(CheckError::Network)
+        );
+    }
 
     for deadline in [Duration::ZERO, Duration::from_millis(20)] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

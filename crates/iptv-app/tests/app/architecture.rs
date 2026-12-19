@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 mod action_waits;
 mod back_layers;
 mod counts;
+mod crate_stability;
 mod decisions;
 mod files;
 mod host;

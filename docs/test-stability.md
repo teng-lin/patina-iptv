@@ -354,6 +354,90 @@ in the [audit evidence](test-stability-audit.md#follow-up-evidence).
   names its owning functions and why it is safe. The list only shrinks:
   `IPTV_ARCHITECTURE_BLESS=1` removes rows and never adds one.
 
+## Non-app tests (the other crates)
+
+The unit and integration tests of `iptv-net`, `iptv-runtime`, `iptv-cast`,
+`iptv-sync`, `iptv-tunnel`, `iptv-player-mpv`, `iptv-store-sqlite`, `iptv-tui`,
+`iptv-epg`, `iptv-import` and the `iptv-app` unit tests have no harness that
+scales or pauses time for them. Categories 6, 7 and 8 apply to them directly.
+
+**The clock rule: a time bound in a non-app test is either exact on a paused
+clock or scaled.**
+
+- On a paused Tokio clock (`start_paused = true`, or `tokio::time::pause()`), a
+  sleep or a deadline is virtual and exact: assert `assert_eq!(elapsed, …)`.
+  Keep real sockets and `spawn_blocking` out of a paused test; use an
+  in-memory transport (`iptv-net`'s `test_transport`) or run on the real clock.
+- On the real clock, take every budget through `iptv_net::testing`:
+  `scaled_duration(d)` multiplies by `IPTV_TEST_WAIT_SCALE` (CI sets 2 on
+  macOS and Windows), and `eventually(what, budget, cond)` waits for a
+  condition with a scaled budget and panics naming `what` when it runs out.
+  Never write a sleep-poll loop, a bare `Instant::now() + Duration::…`, or a
+  real-time upper bound (`assert!(elapsed < …)`).
+- A refused port is a held one: `iptv_net::testing::refused_endpoint()` keeps
+  the port reserved (and `127.0.0.1:0` on macOS) until it is dropped. Never
+  bind a listener, read its address and drop it, and then expect a refusal:
+  a parallel test's `127.0.0.1:0` bind can take the port in between.
+
+`iptv_net::testing` is behind `iptv-net`'s `test-support` feature (add
+`iptv-net = { workspace = true, features = ["test-support"] }` as a
+dev-dependency). `iptv-test-headless` reads the same variable with the same
+rules.
+
+A shrink-only ratchet keeps new cases out:
+[test-stability-crates.tsv](../crates/iptv-app/tests/app/architecture-data/test-stability-crates.tsv)
+counts, per `file::fn rule`, the existing cases in these crates' test code.
+The check is
+[crate_stability.rs](../crates/iptv-app/tests/app/architecture/crate_stability.rs).
+
+What it scans, exactly:
+
+- **Files:** every `.rs` file under `src/` and `tests/` of `iptv-net`,
+  `iptv-runtime`, `iptv-cast`, `iptv-sync`, `iptv-tunnel`, `iptv-player-mpv`,
+  `iptv-store-sqlite`, `iptv-tui`, `iptv-epg` and `iptv-import`, plus
+  `iptv-app/src` and `iptv-app/tests/*.rs` (not `iptv-app/tests/app/`, which
+  has the scenario ratchet above).
+- **Test files, scanned whole:** a file with a path component (directory or
+  file name) that is `test`, `tests`, `fakes`, `test_support`, `*_tests`,
+  `*_test` or `test_*`; any file under `tests/`; and the file or directory
+  that a test-only `#[cfg(test)] mod x;` declaration names (`x.rs`,
+  `x/mod.rs` and what is under `x/`).
+- **Other files:** only the block of each test-only inline module
+  (`#[cfg(test)] mod x { … }`, from its `{` to its matching `}`). Production
+  code before or after the module is not counted, and an out-of-line
+  declaration starts no region.
+- **Test-only gates:** `test`, `all(…)` with a test-only argument (so
+  `all(test, not(target_family = "wasm"))` counts), and `any(…)` whose every
+  argument is test-only. `any(target_os = "android", test)` and `not(test)` do
+  not. A `#[cfg(test)]` on a function, `impl` or `use` is not a module and
+  starts no region.
+- **What it cannot see:** it reads tokens and does not follow calls. A paused
+  test that calls a helper doing real I/O (a socket opened in a fixture
+  function) looks like an in-memory test and is not counted as `paused-real-io`
+  unless it names a socket type, `spawn_blocking`, or a helper listed in
+  `REAL_IO_HELPERS` (today `pace_socket_clock`; the three live tests that use
+  it are rows). A bare `sleep(` on a paused clock is counted only when the file
+  imports `sleep` from `std::thread`; an alias or a path written another way
+  escapes it. Reviewers still check what a paused test calls.
+
+| Rule | Counts | What to use |
+| --- | --- | --- |
+| `sleep` | `thread::sleep`, a `sleep(` imported from `std::thread`, or any other free `sleep(` outside a paused-clock test | `eventually`, a latch, or a paused clock |
+| `unscaled-deadline` | `Instant::now() + Duration::…`, `timeout(Duration::from_…)` outside a paused-clock test | `scaled_duration`, `eventually` |
+| `elapsed-bound` | an `assert!` that bounds `elapsed()` or `duration_since` from above, outside a paused-clock test | a paused clock and an exact `assert_eq!`, or a count |
+| `paused-real-io` | a paused-clock test naming `TcpListener`, `UdpSocket`, `TcpStream`, `spawn_blocking` or `pace_socket_clock` | an in-memory transport, or the real clock |
+| `port-rebind` | a bound listener's address read, then the listener dropped | `refused_endpoint()` |
+| `notify-waiters` | `.notify_waiters()` in test code | a `watch` channel |
+
+Do not convert an existing case just to shrink the list in an unrelated
+change; convert it with its file's tests. After removing cases, run
+
+```bash
+IPTV_ARCHITECTURE_BLESS=1 cargo test --locked -p iptv-app --features test-support --test app -- architecture::crate_stability::crate_test_stability_exceptions_only_shrink
+```
+
+It refuses new rows and increases, like the scenario ratchet.
+
 ## Automated Guardrails & Verification
 
 The Linux validation plan runs the app architecture tests. Run just the
