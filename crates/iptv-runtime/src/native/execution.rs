@@ -37,6 +37,7 @@ impl Execution for NativeExecution {
         let (sender, receiver) = mpsc::channel::<Job>();
         let queue = Arc::new(work_ledger::Queue::new());
         let served = queue.clone();
+        let (ended, ends) = mpsc::channel::<()>();
         let thread = std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
@@ -44,11 +45,18 @@ impl Execution for NativeExecution {
                 while let Ok(job) = receiver.recv() {
                     job();
                 }
+                // Jobs still queued are dropped with their captures before
+                // the end is announced.
+                drop(receiver);
+                let _ = ended.send(());
             })?;
         Ok(Box::new(ThreadLane {
             sender,
             thread: thread.thread().id(),
+            #[cfg(test)]
+            name,
             queue,
+            stopped: Mutex::new(Some((thread, ends))),
         }))
     }
 
@@ -66,8 +74,67 @@ impl Execution for NativeExecution {
 pub(crate) struct ThreadLane {
     sender: mpsc::Sender<Job>,
     thread: ThreadId,
+    #[cfg(test)]
+    name: &'static str,
     /// The lane's queue in the work ledger: one thread serves it.
     queue: Arc<work_ledger::Queue>,
+    /// The lane's thread and the announcement of its end, awaited when the
+    /// lane is dropped (see [`LANE_END_BOUND`]).
+    stopped: Mutex<Option<(std::thread::JoinHandle<()>, mpsc::Receiver<()>)>>,
+}
+
+/// How long dropping a lane waits for its thread: to run what is queued and
+/// drop it, with the connections and owners it carries. A job that never
+/// returns cannot hold the owner's teardown longer than this.
+pub(crate) const LANE_END_BOUND: Duration = Duration::from_secs(10);
+
+/// Test hook: `release` is sent when a lane named `name` starts to close on
+/// this thread (the test's own, so tests do not see each other's lanes).
+#[cfg(test)]
+pub(crate) fn on_lane_closing(name: &'static str, release: mpsc::Sender<()>) {
+    CLOSING.with(|closing| closing.borrow_mut().push((name, release)));
+}
+
+#[cfg(test)]
+thread_local! {
+    static CLOSING: std::cell::RefCell<Vec<(&'static str, mpsc::Sender<()>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl Drop for ThreadLane {
+    /// Ends the lane and waits for its thread, so nothing a job carried (a
+    /// store connection) is dropped on a detached thread after the owner is
+    /// gone, e.g. while the process exits. The thread runs the jobs already
+    /// queued first. A lane dropped on its own thread (the last owner was a
+    /// job's) cannot wait for itself and leaves it running.
+    fn drop(&mut self) {
+        let (closed, _) = mpsc::channel();
+        drop(std::mem::replace(&mut self.sender, closed));
+        #[cfg(test)]
+        CLOSING.with(|closing| {
+            for (name, release) in closing.borrow().iter() {
+                if *name == self.name {
+                    let _ = release.send(());
+                }
+            }
+        });
+        let stopped = self
+            .stopped
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let Some((thread, ends)) = stopped else {
+            return;
+        };
+        if self.thread == std::thread::current().id() {
+            return;
+        }
+        if ends.recv_timeout(LANE_END_BOUND).is_ok() {
+            let _ = thread.join();
+        } else {
+            log::error!("iptv lane: a job did not end within the drop bound");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -80,7 +147,10 @@ impl ThreadLane {
         Self {
             sender,
             thread,
+            #[cfg(test)]
+            name: "",
             queue: Arc::new(work_ledger::Queue::new()),
+            stopped: Mutex::new(None),
         }
     }
 }
@@ -386,8 +456,43 @@ impl Tasks for TokioTasks {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::TokioTasks;
+
+    /// What a job carried: its close waits for `release`, as a SQLite
+    /// connection's can, and says when it is done.
+    pub(crate) struct SlowClose {
+        pub(crate) release: std::sync::mpsc::Receiver<()>,
+        pub(crate) closed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+    impl Drop for SlowClose {
+        fn drop(&mut self) {
+            let _ = self.release.recv();
+            self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// #1283: a lane's thread was detached, so what a job carried could be
+    /// dropped on it after its owner was gone, even while the process exits.
+    /// The job's close is released only once the lane is being dropped
+    /// ([`super::on_lane_closing`]), so a drop that does not wait for the
+    /// thread returns before it, and the flag is still unset.
+    #[test]
+    fn dropping_a_lane_waits_until_its_jobs_have_dropped_what_they_carry() {
+        use crate::execution::Execution;
+        use std::sync::{Arc, atomic::AtomicBool, atomic::Ordering, mpsc};
+        let (release, released) = mpsc::channel();
+        super::on_lane_closing("iptv-test-lane", release);
+        let closed = Arc::new(AtomicBool::new(false));
+        let carried = SlowClose {
+            release: released,
+            closed: closed.clone(),
+        };
+        let lane = super::NativeExecution.lane("iptv-test-lane").unwrap();
+        assert!(lane.push(Box::new(move || drop(carried))));
+        drop(lane);
+        assert!(closed.load(Ordering::SeqCst), "dropped after the lane was");
+    }
 
     /// How many `lane.run` tokens started on `line` of this file are held.
     #[cfg(feature = "work-ledger")]

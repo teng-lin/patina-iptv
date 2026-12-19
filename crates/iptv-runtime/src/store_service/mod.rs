@@ -1255,7 +1255,11 @@ impl Services {
             self.service.writer.mark_queued(&token);
             self.service.writer.queue(Box::new(move |connection| {
                 let _running = token.running();
-                let _ = sender.send((job(&owner, epoch, connection), token));
+                let reply = job(&owner, epoch, connection);
+                // The reply may be the caller's last wait: release the owner first,
+                // so its teardown is not left to this thread afterwards.
+                drop(owner);
+                let _ = sender.send((reply, token));
             }))
         });
         async move {
@@ -1329,7 +1333,9 @@ impl Services {
                 if matches!(policy, OpenPolicy::Retry) && owner.epochs.permits(epoch) {
                     connection.retry_open_at = None;
                 }
-                let _ = sender.send((owner.read(epoch, connection, operation), token));
+                let reply = owner.read(epoch, connection, operation);
+                drop(owner);
+                let _ = sender.send((reply, token));
             }))?;
             #[cfg(feature = "test-support")]
             self.service.reads.fetch_add(1, Ordering::Relaxed);
@@ -1381,6 +1387,7 @@ impl Services {
                     || owner.open_analysis(epoch),
                     operation,
                 );
+                drop(owner);
                 let _ = sender.send((reply, token));
             }))
         });
@@ -1815,6 +1822,36 @@ impl Services {
 mod tests {
     use super::{Connection, Service};
     use std::sync::Arc;
+
+    /// #1283: a lane's job still held the connection when its owner was
+    /// dropped, and the lane's detached thread closed it afterwards, as the
+    /// process could be exiting. Dropping the service now waits for the
+    /// lane threads, so every connection is closed when it returns. Tests
+    /// that drop a `Service` without a shutdown get the same protection.
+    #[test]
+    fn dropping_the_service_closes_the_connection_a_lane_still_carried() {
+        let directory = tempfile::tempdir().unwrap();
+        let service = Arc::new(Service::new(crate::Ports::new(
+            directory.path().to_owned(),
+            |_| Ok(iptv_store_sqlite::DatabaseKey::from_bytes([7; 32])),
+        )));
+        service.epochs.begin();
+        let connection = Arc::downgrade(&service.writer_connection());
+        // The job's close is released only when the writer lane is dropped.
+        let (release, released) = std::sync::mpsc::channel();
+        crate::native::execution::on_lane_closing("iptv-store", release);
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let carried = crate::native::execution::tests::SlowClose {
+            release: released,
+            closed,
+        };
+        service
+            .writer
+            .queue(Box::new(move |_| drop(carried)))
+            .unwrap();
+        drop(service);
+        assert!(connection.upgrade().is_none(), "closed after the service");
+    }
 
     #[test]
     fn cooperative_import_cancel_leaves_queue_before_its_turn() {
