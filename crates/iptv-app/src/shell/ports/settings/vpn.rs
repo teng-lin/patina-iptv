@@ -282,7 +282,9 @@ pub(crate) async fn set_enabled_with_cast_prompt(runtime: &Runtime, enabled: boo
 mod tests {
     use super::*;
     use crate::kit::toast::shown_for_test;
-    use crate::stores::fakes::playback_controllers_tests::seeded::{SeedOptions, run_seeded_async};
+    use crate::stores::fakes::playback_controllers_tests::seeded::{
+        NetworkWrap, SeedOptions, run_seeded_async_on,
+    };
     use base64::{
         Engine, engine::general_purpose::STANDARD,
         engine::general_purpose::URL_SAFE_NO_PAD as STANDARD_NO_PAD_URL,
@@ -294,12 +296,20 @@ mod tests {
     /// executor and a real runtime on a temporary directory) with a notice
     /// line to read back what the port told the viewer.
     fn run(body: impl FnOnce(Rc<Runtime>) -> crate::stores::ports::BoxFuture<()> + Send + 'static) {
+        run_on(None, body);
+    }
+
+    /// [`run`] with `network` wrapped round the runtime's own, to see its requests.
+    fn run_on(
+        network: Option<NetworkWrap>,
+        body: impl FnOnce(Rc<Runtime>) -> crate::stores::ports::BoxFuture<()> + Send + 'static,
+    ) {
         // The VPN is off where the host keeps no profile (Windows, the web).
         if !(crate::host::LINUX || crate::host::MACOS) {
             return;
         }
         crate::host::credential_key::install_test_key([7; 32]);
-        run_seeded_async(SeedOptions::default(), move |env| {
+        run_seeded_async_on(SeedOptions::default(), network, move |env| {
             Box::pin(async move {
                 let (_owner, ()) = create_root(crate::kit::toast::provide_for_test);
                 body(env.runtime).await;
@@ -349,10 +359,63 @@ mod tests {
         inspect_summary(runtime).await.server_label
     }
 
+    /// The runtime's own network until [`Self::arm`], then one that counts the
+    /// clients asked of it and gives none: no request leaves the test.
+    struct CountingNetwork {
+        inner: std::sync::Arc<dyn iptv_runtime::network::Network>,
+        armed: std::sync::atomic::AtomicBool,
+        requests: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CountingNetwork {
+        fn arm(&self) {
+            self.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        fn requests(&self) -> usize {
+            self.requests.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl iptv_runtime::network::Network for CountingNetwork {
+        fn vpn(&self) -> Option<&dyn iptv_core::vpn::VpnControl> {
+            self.inner.vpn()
+        }
+
+        fn client(
+            &self,
+            config: &iptv_runtime::network::NetworkConfig,
+        ) -> Result<iptv_runtime::network::Client, iptv_import::FetchError> {
+            if !self.armed.load(std::sync::atomic::Ordering::SeqCst) {
+                return self.inner.client(config);
+            }
+            self.requests
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(iptv_import::FetchError::new(
+                iptv_import::FetchErrorKind::Connect,
+                "synthetic network",
+            ))
+        }
+    }
+
     #[test]
     fn pasted_text_is_judged_before_anything_is_fetched() {
-        run(|runtime| {
+        let counted: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<CountingNetwork>>> =
+            Default::default();
+        let wrapped = std::sync::Arc::clone(&counted);
+        let wrap: NetworkWrap = Box::new(move |inner| {
+            let network = std::sync::Arc::new(CountingNetwork {
+                inner,
+                armed: false.into(),
+                requests: 0.into(),
+            });
+            let _ = wrapped.set(std::sync::Arc::clone(&network));
+            network
+        });
+        run_on(Some(wrap), move |runtime| {
             Box::pin(async move {
+                let counted = counted.get().expect("the runtime was built on it").clone();
+                counted.arm();
                 assert_eq!(
                     failed(import_text(&runtime, " \n\t".into()).await),
                     "Paste a VPN link or config first."
@@ -365,7 +428,7 @@ mod tests {
                     failed(import_text(&runtime, "not a vpn link".into()).await)
                         .starts_with("Could not read a valid VPN link or config.")
                 );
-                // A link with credentials is never fetched.
+                // A link with credentials is refused without a request.
                 assert!(
                     failed(
                         import_text(&runtime, "https://user:pw@feed.example.test/list".into())
@@ -373,6 +436,13 @@ mod tests {
                     )
                     .starts_with("Could not download that VPN link.")
                 );
+                assert_eq!(counted.requests(), 0, "nothing was fetched");
+                // The count sees a fetch: a link without credentials is tried.
+                assert!(
+                    failed(import_text(&runtime, "https://feed.example.test/list".into()).await)
+                        .starts_with("Could not download that VPN link.")
+                );
+                assert_eq!(counted.requests(), 1, "an ordinary link is fetched");
             })
         });
     }
