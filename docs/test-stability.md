@@ -121,8 +121,9 @@ in the [audit evidence](test-stability-audit.md#follow-up-evidence).
 ### A connection limit needs an account playlist
 
 An `.m3u` playlist has no streams-at-once limit, whatever Settings says
-(#1278). Only an account playlist (Xtream Codes, Stalker, Emby) is bound
-by Settings' number, its provider's allowance or the fallback of two. A
+(#1278). Only an account playlist (Xtream Codes, Stalker, or an Emby
+playlist once its sign-in has resolved) is bound by Settings' number, its
+provider's allowance or the fallback of two. A
 test whose premise is a limit (a refusal, a claim that takes the last
 connection, "within limit one") must run on an account playlist. On an
 `.m3u` it fails, or passes only by accident: for example through the
