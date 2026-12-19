@@ -304,6 +304,10 @@ in the [audit evidence](test-stability-audit.md#follow-up-evidence).
   into a `-nobrowse` private mount and releases it through
   `verify-macos-dmg.py`, which names the processes holding the volume. To see
   the old failure, hold a file under `/Volumes/<name>` during the create.
+- `tools/ci/script-stability.py` fails a new `-srcfolder` create, an attach
+  or mount in a script that never releases through `verify-macos-dmg.py
+  --detach`, and a loop around `hdiutil`, `mount` or `umount` (see Automated
+  Guardrails).
 
 ---
 
@@ -426,11 +430,17 @@ What it scans, exactly:
   it are rows). A bare `sleep(` on a paused clock is counted only when the file
   imports `sleep` from `std::thread`; an alias or a path written another way
   escapes it. Reviewers still check what a paused test calls.
+  Real-time limits held in a named constant or a variable (`Instant::now() +
+  limit`, a fixture's `LIMIT`, a production constant reused as a test bound),
+  a stopwatch whose assertion does not say `elapsed`, and blocking waits under
+  other names (`wait(…)`, `run(limit)`) escape `unscaled-deadline` and
+  `unscaled-wait` alike.
 
 | Rule | Counts | What to use |
 | --- | --- | --- |
 | `sleep` | `thread::sleep`, a `sleep(` imported from `std::thread`, or any other free `sleep(` outside a paused-clock test | `eventually`, a latch, or a paused clock |
 | `unscaled-deadline` | `Instant::now() + Duration::…`, `timeout(Duration::from_…)` outside a paused-clock test | `scaled_duration`, `eventually` |
+| `unscaled-wait` | `.recv_timeout(`, `.wait_entered(`, `.flush_files(` or `.flush(` given a literal `Duration::from_…`, paused clock or not (they block on std primitives) | `scaled_duration`, or wait on the result |
 | `elapsed-bound` | an `assert!` that bounds `elapsed()` or `duration_since` from above, outside a paused-clock test | a paused clock and an exact `assert_eq!`, or a count |
 | `paused-real-io` | a paused-clock test naming `TcpListener`, `UdpSocket`, `TcpStream`, `spawn_blocking` or `pace_socket_clock` | an in-memory transport, or the real clock |
 | `port-rebind` | a bound listener's address read, then the listener dropped | `refused_endpoint()` |
@@ -498,6 +508,18 @@ them. Reviewers still need to verify that the target changed after the action,
 the wait observes the right state, and a timeout increase or retry does not
 hide a race. For flake fixes, include the category and fail-before/pass-after
 evidence in the PR.
+
+Scripts have their own check, [script-stability.py](../tools/ci/script-stability.py),
+run by the helpers job through `tools/ci/test-script-stability.py`. In the
+Python CI tool tests (`tools/ci/test-*.py`) it fails a `time.sleep` followed
+directly by an assertion, a git command reading an old revision of the real
+repository (the helpers checkout is blobless and fetches it over the network,
+#1240), `gh`, `curl` or a networked git command without a `timeout`, and a
+`.wait()` or `.communicate()` without a `timeout` on a process not just
+killed. In packaging scripts it enforces the category 10 rules. Its
+shrink-only list is [script-stability.tsv](../tools/ci/script-stability.tsv);
+`python3 tools/ci/script-stability.py` prints the findings. It reads calls
+where they are written: a helper that sleeps or runs git for a test escapes it.
 
 ### Measuring the flake rate
 
