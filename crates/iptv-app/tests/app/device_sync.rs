@@ -385,7 +385,8 @@ fn data_changes_while_the_imported_playlist_loads_leave_the_wizard_open() {
     step(app.wait_for_within("id:sync-loading", WAIT));
     assert!(app.screen().matches("id:device-sync-screen").unwrap());
     assert!(app.screen().matches("id:wizard-welcome").unwrap());
-    assert!(!app.screen().matches("text:Channel 1").unwrap());
+    // The playlist's channels are not out yet.
+    assert!(!app.screen().matches("text:Shared One").unwrap());
     // Only the import's own completion closes it.
     drop(answer);
     lands_in_the_guide(&mut app);
