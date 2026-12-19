@@ -38,8 +38,7 @@ crates/iptv-app/tests/native_player.rs	TIMING_REPORTS	native_gtk_player_shares_p
 crates/iptv-app/tests/native_player.rs	URL	generated_environment	isolated: the four ignored tests each re-run themselves in a child process through isolated_native, so these live in that child only
 crates/iptv-app/tests/native_player.rs	X11_PIP_HINTS	native_gtk_player_shares_pip_frames_and_recreates_only_after_context_loss	isolated: the four ignored tests each re-run themselves in a child process through isolated_native, so these live in that child only
 crates/iptv-net/src/playback.rs	INLINE_RELAY_RUNTIME	use_inline_relay_runtime	thread-local flag set by a guard that clears it on drop, read by relays started on the same test thread
-crates/iptv-net/src/playback.rs	ON_WORKER_START	relay_with_worker_setup,use_relay_port	thread-local one-shot consumed by the relay the same test thread starts next
-crates/iptv-net/src/playback.rs	RELAY_PORT	use_relay_port	thread-local port set by a guard that clears it on drop, read by relays started on the same test thread
+crates/iptv-net/src/playback.rs	ON_WORKER_START	relay_with_worker_setup	thread-local one-shot consumed by the relay the same test thread starts next
 crates/iptv-net/src/playback.rs	TEST_KEY_REQUESTS	key_requests_for,serve	keyed per relay origin: each test serves on its own ephemeral port, so counts never mix
 crates/iptv-net/src/recording/writer.rs	NEXT	path	unique-name counter: fetch_add gives every test its own path
 crates/iptv-net/src/test_transport.rs	LISTENERS	bind	thread-local: bind asserts a current-thread runtime, so the listeners belong to the one test thread
