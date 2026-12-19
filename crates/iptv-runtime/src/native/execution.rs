@@ -91,7 +91,7 @@ impl Lane for ThreadLane {
         // behind anyone's back: no token (`push` would take one). A caller
         // that stops waiting at `limit` leaves the job queued or running;
         // from then on it holds a token until it ends or is dropped unrun.
-        let overdue = Overdue::default();
+        let overdue = Overdue::new();
         let ended = Ended(overdue.clone());
         let queued = self.sender.send(Box::new(move || {
             let _ended = ended;
@@ -135,6 +135,10 @@ enum Wait {
 
 #[cfg(feature = "work-ledger")]
 impl Overdue {
+    fn new() -> Self {
+        Self::default()
+    }
+
     fn wait(&self) -> std::sync::MutexGuard<'_, Wait> {
         self.0
             .lock()
@@ -163,6 +167,12 @@ struct Overdue;
 
 #[cfg(not(feature = "work-ledger"))]
 impl Overdue {
+    // The same call with the feature on and off: `Overdue::default()` on a
+    // unit struct is a clippy error here.
+    fn new() -> Self {
+        Overdue
+    }
+
     fn stop_waiting(&self) {}
 
     fn end(&self) {}
