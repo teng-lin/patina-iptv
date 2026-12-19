@@ -144,3 +144,57 @@ async fn the_main_players_tune_of_an_m3u_channel_is_admitted_beside_the_account(
     );
     assert!(owner.drain_services());
 }
+
+/// A recording, a Cast session and the external player each hold a stream of
+/// the account playlist A (limit 2, one viewer beside the claim, so A is
+/// full): none counts against the `.m3u` B, and each still counts against A.
+#[tokio::test]
+async fn claims_on_one_playlist_do_not_count_against_the_other() {
+    for claim in ["recording", "cast", "external player"] {
+        let directory = tempfile::tempdir().unwrap();
+        let (owner, a, b) = two_playlists(directory.path()).await;
+        assert!(owner.reserve_live_viewing(1, a, "generated-one"));
+        let _held = match claim {
+            "recording" => {
+                let mut recording = owner.recordings.shared().lock().lease(a.0);
+                recording.pending = Some(900);
+                owner
+                    .recordings
+                    .shared()
+                    .lock()
+                    .active
+                    .insert(JobId(1), (recording, CancelToken::new()));
+                None
+            }
+            "cast" => Some(owner.reserve_cast_viewing(a).expect("cast of A")),
+            _ => Some(owner.reserve_external_viewing(a).expect("external of A")),
+        };
+        assert!(
+            !owner.live_viewing_fits(None, a, "generated-two"),
+            "{claim}: still counts against A"
+        );
+        assert!(
+            owner.live_viewing_fits(None, b, "generated-list"),
+            "{claim}: does not count against the list"
+        );
+        assert!(
+            owner.reserve_live_viewing(2, b, "generated-list"),
+            "{claim}: the list plays beside it"
+        );
+        assert!(owner.drain_services());
+    }
+}
+
+/// The value the multiview offer and warning read: an `.m3u` is unlimited
+/// whatever Settings says, and the account playlist is capped.
+#[tokio::test]
+async fn streams_at_once_is_unlimited_for_an_m3u_playlist() {
+    let directory = tempfile::tempdir().unwrap();
+    let (owner, a, b) = two_playlists(directory.path()).await;
+    assert_eq!(owner.streams_at_once(b), u32::MAX);
+    assert_eq!(owner.streams_at_once(a), 2);
+    super::tests::set_streams_at_once(&owner, 1);
+    assert_eq!(owner.streams_at_once(b), u32::MAX, "not Settings' number");
+    assert_eq!(owner.streams_at_once(a), 1);
+    assert!(owner.drain_services());
+}

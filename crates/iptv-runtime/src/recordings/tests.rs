@@ -19,7 +19,8 @@ fn an_idle_unknown_playlist_does_not_lower_a_known_accounts_allowance() {
     data.provider_limits.insert(1, 2);
     data.limits.insert(1, 2);
     data.accounts.insert(2, Account::Unknown);
-    data.limits.insert(2, 1);
+    // What production gives a playlist without an account: no limit.
+    data.limits.insert(2, u32::MAX);
     data.viewers.insert(0, data.lease(1));
     assert!(
         data.capacity(1, None),
@@ -39,7 +40,7 @@ fn an_idle_unknown_playlist_does_not_lower_a_known_accounts_allowance() {
 }
 
 #[test]
-fn registered_unknown_inputs_keep_their_own_playlists_slot_without_a_viewer() {
+fn registered_inputs_keep_their_own_playlists_slot_and_no_other_without_a_viewer() {
     for closing in [false, true] {
         let mut data = Data::default();
         data.accounts.insert(
@@ -48,14 +49,18 @@ fn registered_unknown_inputs_keep_their_own_playlists_slot_without_a_viewer() {
         );
         data.provider_limits.insert(1, 2);
         data.limits.insert(1, 2);
-        data.accounts.insert(2, Account::Unknown);
+        data.accounts.insert(
+            2,
+            Account::Xtream("https://example.test".into(), "other".into()),
+        );
+        data.provider_limits.insert(2, 1);
         data.limits.insert(2, 1);
         let mut lease = data.lease(2);
         lease.pending = Some(7);
         data.inputs.insert(7, shared::Registered { lease, closing });
         assert!(
             data.capacity(1, None),
-            "the account's streams are not counted with the list's (#1278)"
+            "another playlist's streams are not counted with this one's (#1278)"
         );
         assert!(
             !data.capacity(2, None),
@@ -70,7 +75,7 @@ fn registered_unknown_inputs_keep_their_own_playlists_slot_without_a_viewer() {
 }
 
 #[test]
-fn an_idle_known_account_does_not_lower_an_unknown_playlists_configured_limit() {
+fn an_idle_known_account_does_not_lower_a_playlist_without_an_account() {
     let mut data = Data::default();
     data.accounts.insert(
         1,
@@ -79,7 +84,7 @@ fn an_idle_known_account_does_not_lower_an_unknown_playlists_configured_limit() 
     data.provider_limits.insert(1, 1);
     data.limits.insert(1, 1);
     data.accounts.insert(2, Account::Unknown);
-    data.limits.insert(2, 2);
+    data.limits.insert(2, u32::MAX);
     data.viewers.insert(0, data.lease(2));
     assert!(
         data.capacity(2, None),
@@ -95,7 +100,10 @@ fn an_idle_known_account_does_not_lower_an_unknown_playlists_configured_limit() 
 #[test]
 fn a_claim_is_in_the_way_only_when_the_viewer_fits_without_it() {
     let mut data = Data::default();
-    data.accounts.insert(1, Account::Unknown);
+    data.accounts.insert(
+        1,
+        Account::Xtream("https://example.test".into(), "generated".into()),
+    );
     data.limits.insert(1, 2);
     data.viewers.insert(0, data.lease(1));
     data.cast_viewers.insert(1, data.lease(1));
@@ -141,7 +149,10 @@ fn a_reported_connection_allowance_is_not_masked_by_the_default() {
     assert_eq!(connection_limit(&settings, None, false), u32::MAX);
     // A manual value cannot override the provider's lower hard limit.
     let mut data = Data::default();
-    data.accounts.insert(1, Account::Unknown);
+    data.accounts.insert(
+        1,
+        Account::Xtream("https://example.test".into(), "generated".into()),
+    );
     data.provider_limits.insert(1, 1);
     data.limits.insert(1, 3);
     data.viewers.insert(0, data.lease(1));
@@ -1204,7 +1215,7 @@ async fn restart_resumes_future_windows_and_never_claims_interrupted_media_is_co
 }
 
 #[test]
-fn duplicate_accounts_share_connections_and_unknown_limits_are_conservative() {
+fn duplicate_accounts_share_connections_and_a_playlist_without_an_account_counts_alone() {
     let mut data = Data::default();
     data.accounts.insert(
         1,
@@ -1225,15 +1236,20 @@ fn duplicate_accounts_share_connections_and_unknown_limits_are_conservative() {
     data.provider_limits.insert(2, 1);
     assert!(!data.capacity(1, Some(0)));
     data.accounts.insert(3, Account::Unknown);
+    data.limits.insert(3, u32::MAX);
     assert!(
         data.capacity(3, None),
-        "a playlist without an account counts only its own streams (#1278)"
+        "another account's streams do not count against a playlist without one (#1278)"
     );
     data.active.clear();
     data.viewers.clear();
-    assert!(data.capacity(3, None));
     data.viewers.insert(1, data.lease(3));
-    assert!(!data.capacity(3, None));
+    data.viewers.insert(2, data.lease(3));
+    assert!(data.capacity(3, None), "it has no limit of its own");
+    assert!(
+        data.capacity(1, None),
+        "and its streams are not the account's"
+    );
 }
 
 #[tokio::test]
@@ -1526,7 +1542,10 @@ fn mobile_handoff_reserves_all_returning_surfaces_before_any_reconnect() {
     let state = host::acquire(&ports);
     {
         let mut data = state.lock();
-        data.accounts.insert(1, Account::Unknown);
+        data.accounts.insert(
+            1,
+            Account::Xtream("https://example.test".into(), "generated".into()),
+        );
         data.limits.insert(1, 2);
         let lease = data.lease(1);
         data.viewers.insert(0, lease.clone());

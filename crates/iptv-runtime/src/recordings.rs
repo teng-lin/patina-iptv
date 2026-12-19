@@ -374,8 +374,9 @@ impl Data {
             limit = limit.min(lease.limit);
         }
         for (id, account) in &self.accounts {
-            // Unknown M3U association matters while it owns a connection. An
-            // idle playlist cannot establish an alias or lower another account's
+            // A playlist joins another's budget only by an equal account (or by
+            // being the same playlist); one without an account never does
+            // (#1278). An idle playlist cannot lower another account's
             // allowance just by being present in the library.
             let known =
                 !matches!(account, Account::Unknown) && !matches!(wanted.account, Account::Unknown);
