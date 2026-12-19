@@ -140,7 +140,9 @@ impl Fixture {
         let waker = Arc::new(Unpark(std::thread::current())).into();
         let mut cx = Context::from_waker(&waker);
         let mut future = std::pin::pin!(future);
-        let end = Instant::now() + Duration::from_secs(10);
+        // A real-time bound on a failed test only, scaled like every other
+        // non-app budget (docs/test-stability.md, "Non-app tests").
+        let end = Instant::now() + iptv_net::testing::scaled_duration(Duration::from_secs(10));
         loop {
             if let Poll::Ready(value) = future.as_mut().poll(&mut cx) {
                 return value;
@@ -156,7 +158,7 @@ impl Fixture {
             }
             assert!(
                 Instant::now() < end,
-                "synthetic host future exceeded ten seconds"
+                "synthetic host future exceeded its scaled ten-second budget"
             );
             std::thread::park_timeout(Duration::from_millis(2));
         }
