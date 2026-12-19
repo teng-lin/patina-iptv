@@ -1100,7 +1100,7 @@ impl Schedule for EpgSchedule {
             oldest => self.minute(oldest),
         };
         let end = self.data_end.map_or(now + iptv_core::guide::HORIZON, |t| {
-            self.minute(t) + PAST_END
+            self.minute(t).saturating_add(PAST_END)
         });
         let end = end.max(now + iptv_core::guide::VISIBLE);
         let (min_offset, max_offset) = self
@@ -1108,7 +1108,10 @@ impl Schedule for EpgSchedule {
             .borrow()
             .as_ref()
             .map_or((0, 0), |state| state.offset_bounds);
-        ((first + min_offset).min(now), end + max_offset)
+        (
+            first.saturating_add(min_offset).min(now),
+            end.saturating_add(max_offset),
+        )
     }
 
     fn listing_start(&self, channel: usize) -> Option<i32> {
@@ -1121,7 +1124,10 @@ impl Schedule for EpgSchedule {
                 .and_then(|schedule| schedule.get(0))
                 .map(|program| program.start())
         };
-        start.map(|start| self.minute(start) + self.epg_offset_minutes(channel))
+        start.map(|start| {
+            self.minute(start)
+                .saturating_add(self.epg_offset_minutes(channel))
+        })
     }
 
     fn channel_count(&self) -> usize {
@@ -1176,22 +1182,25 @@ impl Schedule for EpgSchedule {
             .or_else(|| self.held_across(key, t));
         // Its day is loading: the hour slot.
         let (start, end) = found.unwrap_or_else(|| self.loading_slot(key, t));
-        let (start, end) = (self.minute(start) + offset, self.minute(end) + offset);
+        let (start, end) = (
+            self.minute(start).saturating_add(offset),
+            self.minute(end).saturating_add(offset),
+        );
         // Sub-minute programs still get a one-minute cell.
         Program {
             start,
-            end: end.max(start + 1),
+            end: end.max(start.saturating_add(1)),
         }
     }
 
     fn programs_between(&self, channel: usize, from: i32, minutes: i32) -> Vec<Program> {
-        let to = from + minutes;
+        let to = from.saturating_add(minutes);
         let mut out = Vec::new();
         let mut at = from;
         while at < to {
             let p = self.program_at(channel, at);
             out.push(p);
-            at = p.end.max(at + 1);
+            at = p.end.max(at.saturating_add(1));
         }
         out
     }
@@ -1405,7 +1414,9 @@ impl Schedule for EpgSchedule {
 
     fn listing(&self, channel: usize, program: Program) -> Option<Listing> {
         self.listing_at(channel, self.probe(channel, program), |p| {
-            self.minute(p.start()) + self.epg_offset_minutes(channel) == program.start
+            self.minute(p.start())
+                .saturating_add(self.epg_offset_minutes(channel))
+                == program.start
         })
     }
 }
