@@ -113,6 +113,12 @@ pub(crate) fn bind_back(ui: nsh_core::prelude::Owner) {
                 }
                 _ => false,
             };
+        // The Sports hub's left panel is the hub's rail: Back from it is the
+        // guide rail's.
+        let rail_root = rail_root
+            || (top == Some(Overlay::Sports)
+                && !desktop::fullscreen()
+                && crate::root::sports::in_panel(ui));
         let double_back = rail_root
             && exit_confirmation::enabled(ui)
             && lifecycle() == nsh_core::platform::Lifecycle::Active
@@ -285,13 +291,16 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
                 true
             }
             _ if top == Some(Overlay::Sports) => {
-                if let Some(store) = crate::root::sports::store(ui)
-                    && !(crate::root::sports::watch_notice_allowed(ui)
-                        && crate::kit::toast::sports_key(iptv_nav::Action::Back))
-                {
-                    store.back();
+                // Back from the hub's panel is Back from the guide's rail.
+                match crate::root::sports::store(ui) {
+                    Some(store)
+                        if !(crate::root::sports::watch_notice_allowed(ui)
+                            && crate::kit::toast::sports_key(iptv_nav::Action::Back)) =>
+                    {
+                        store.back()
+                    }
+                    _ => true,
                 }
-                true
             }
             _ if top == Some(Overlay::Search) => {
                 crate::root::search::apply(ui, iptv_presentation::search::SearchAction::Back);

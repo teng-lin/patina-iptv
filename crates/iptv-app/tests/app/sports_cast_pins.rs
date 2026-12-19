@@ -277,13 +277,7 @@ fn open_hub(app: &mut Headless) {
 /// Back until the hub is gone: the first Back can close a panel the refused
 /// start left open; bounded.
 fn close_hub(app: &mut Headless) {
-    for _ in 0..3 {
-        step(app.back());
-        if !app.screen().matches("id:sports-screen").unwrap() {
-            return;
-        }
-    }
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
 }
 
 /// Opens the hub and returns once the current game's row is focused.

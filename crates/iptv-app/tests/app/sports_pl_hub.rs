@@ -509,8 +509,7 @@ fn a_canceled_startup_fixture_warmup_does_not_restart_on_hub_close() {
         || premier_league_fixture_requests() >= 2,
     ));
     assert_eq!(premier_league_fixture_requests(), 2);
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     let unexpected = app.wait_outside(
         "a duplicate startup request",
         Duration::from_secs(1),
