@@ -247,10 +247,7 @@ mod tests {
             let multiview = crate::root::multiview::build_multiview_store(ui);
             multiview.command(MultiviewCommand::Open {
                 channel: 0,
-                limits: Limits {
-                    decoders: 4,
-                    connections: None,
-                },
+                limits: Limits { decoders: 4 },
                 windows: Vec::new(),
             });
             let pip = crate::root::pip::build_pip_store(ui, true);

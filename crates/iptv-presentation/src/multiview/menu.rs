@@ -164,8 +164,7 @@ impl<C: Clone + PartialEq> Multiview<C> {
     }
 
     /// Adds a channel picked from the channel list (the menu's Add screen,
-    /// the pointer's toolbar, opening): asks first past the account's
-    /// limit. Nothing while no other tile fits.
+    /// the pointer's toolbar, opening). Nothing while no other tile fits.
     pub fn add(&mut self) -> Outcome<C> {
         self.start_add(false)
     }
@@ -179,14 +178,6 @@ impl<C: Clone + PartialEq> Multiview<C> {
     fn start_add(&mut self, search: bool) -> Outcome<C> {
         self.dialog = None;
         if !self.can_add() {
-            return Outcome::Stay;
-        }
-        if let Some(allowed) = self.over_connections() {
-            self.dialog = Some(Dialog::Warning {
-                allowed,
-                focus: 0,
-                search,
-            });
             return Outcome::Stay;
         }
         self.pick = Some(Pick::Add);

@@ -186,10 +186,7 @@ mod sports_tests {
                     owner,
                     MultiviewCommand::Open {
                         channel: 0,
-                        limits: Limits {
-                            decoders: 3,
-                            connections: None,
-                        },
+                        limits: Limits { decoders: 3 },
                         windows: vec![1],
                     },
                 )
@@ -329,14 +326,7 @@ mod sports_tests {
                 .with(windows)
                 .provide();
 
-            let mut first = State::open(
-                10,
-                Limits {
-                    decoders: 4,
-                    connections: None,
-                },
-            )
-            .beside([1]);
+            let mut first = State::open(10, Limits { decoders: 4 }).beside([1]);
             first.set_paused(0, true);
             assert_eq!(first.add_verified(11), Some(2));
             assert!(commit_sports_state(owner, first));
@@ -387,14 +377,7 @@ mod sports_tests {
                 .with(build_multiview_store(owner))
                 .with(windows)
                 .provide();
-            let mut grid = State::open(
-                10,
-                Limits {
-                    decoders: 4,
-                    connections: None,
-                },
-            )
-            .beside([1]);
+            let mut grid = State::open(10, Limits { decoders: 4 }).beside([1]);
             assert_eq!(grid.add_verified(11), Some(2));
             assert!(commit_sports_state(owner, grid));
             windows.admit_auxiliary("window".to_owned(), |_| true);
@@ -441,14 +424,7 @@ mod sports_tests {
                 .with(build_multiview_store(owner))
                 .with(windows)
                 .provide();
-            let mut grid = State::open(
-                10,
-                Limits {
-                    decoders: 4,
-                    connections: None,
-                },
-            )
-            .beside([1]);
+            let mut grid = State::open(10, Limits { decoders: 4 }).beside([1]);
             assert_eq!(grid.add_verified(11), Some(2));
             assert!(commit_sports_state(owner, grid));
             windows.admit_auxiliary("window".to_owned(), |_| true);
@@ -513,14 +489,7 @@ mod sports_tests {
                 .with(build_multiview_store(owner))
                 .with(windows)
                 .provide();
-            let mut grid = State::open(
-                10,
-                Limits {
-                    decoders: 4,
-                    connections: None,
-                },
-            )
-            .beside([1]);
+            let mut grid = State::open(10, Limits { decoders: 4 }).beside([1]);
             assert_eq!(grid.add_verified(11), Some(2));
             assert!(commit_sports_state(owner, grid));
             let second = Player::Tile(state_untracked(owner).unwrap().tiles()[1].id());
@@ -576,14 +545,7 @@ mod sports_tests {
                 .with(build_multiview_store(owner))
                 .with(windows)
                 .provide();
-            let mut grid = State::open(
-                10,
-                Limits {
-                    decoders: 4,
-                    connections: None,
-                },
-            )
-            .beside([1]);
+            let mut grid = State::open(10, Limits { decoders: 4 }).beside([1]);
             assert_eq!(grid.add_verified(11), Some(2));
             assert!(commit_sports_state(owner, grid));
             let second = Player::Tile(state_untracked(owner).unwrap().tiles()[1].id());
@@ -637,14 +599,7 @@ mod sports_tests {
                 .with(build_multiview_store(owner))
                 .with(windows)
                 .provide();
-            let mut grid = State::open(
-                10,
-                Limits {
-                    decoders: 4,
-                    connections: None,
-                },
-            )
-            .beside([1]);
+            let mut grid = State::open(10, Limits { decoders: 4 }).beside([1]);
             assert_eq!(grid.add_verified(11), Some(2));
             assert!(commit_sports_state(owner, grid));
             windows.admit_auxiliary("window".to_owned(), |_| true);

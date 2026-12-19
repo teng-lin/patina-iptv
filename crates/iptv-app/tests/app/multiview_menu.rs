@@ -960,7 +960,10 @@ fn account_streams(home: &crate::isolated::Home, scenario: AccountScenario) {
             })
             .unwrap();
         let playlist = if native_primary {
-            format!("#EXTM3U\n#EXTINF:-1,Native Channel\n{NATIVE_STREAM}\n")
+            format!(
+                "#EXTM3U\n#EXTINF:-1,Native Channel\n{NATIVE_STREAM}\n\
+                 #EXTINF:-1,Native Channel Two\n{NATIVE_STREAM}-2\n"
+            )
         } else {
             "#EXTM3U\n#EXTINF:-1,Idle generated channel\nhttps://example.test/idle.ts\n".into()
         };
@@ -1070,11 +1073,20 @@ fn account_streams(home: &crate::isolated::Home, scenario: AccountScenario) {
     step(app.wait_for("label:Multiview"));
     step(app.press("label:Multiview"));
     if limited {
-        // At one stream, multiview adds none (#482): the warning says so
-        // and points to Settings; nothing opens, and no card retries.
+        // Add opens the picker even when the playing account is at its limit;
+        // choosing another channel from that same account refuses it (#1278)
+        // with the warning and points to Settings; nothing opens, and no card
+        // retries.
+        step(app.wait_for("id:multiview-picker"));
+        let pick = if native_primary {
+            "id:multiview-picker >> text:/Native Channel Two$/"
+        } else {
+            "id:multiview-picker >> text:/Test Channel Two$/"
+        };
+        step(app.wait_for(pick));
+        step(app.press(pick));
         step(app.wait_for("text:Your account allows 1 stream at once"));
         step(app.wait_for("text:To watch more at once, raise Streams at once in Settings."));
-        assert!(!app.screen().matches("id:multiview-picker").unwrap());
         for _ in 0..3 {
             step(app.run_for(Duration::from_secs(1)));
             step(app.wait(Duration::from_millis(20)));
@@ -1124,4 +1136,150 @@ fn account_streams(home: &crate::isolated::Home, scenario: AccountScenario) {
             .matches("text:This channel has no stream address.")
             .unwrap()
     );
+}
+
+/// Seeds an account playlist (3 channels, allowance 2) alongside an `.m3u`
+/// playlist (1 channel) and opens a 2-tile multiview grid on the account.
+fn open_full_account_grid(home: &crate::isolated::Home) -> Headless {
+    use iptv_providers::model::{M3uSourceConfig, Source, SourceConfig};
+    crate::browse_fixture::two_step_preview(home.path());
+    let mut store = crate::isolated::open_database(home.data_dir().join("iptv.sqlite")).unwrap();
+    let account = store
+        .add_source(&Source {
+            name: "Account".into(),
+            config: SourceConfig::M3u(M3uSourceConfig {
+                location: iptv_providers::SecretUrl::new("https://example.test/account.m3u"),
+                user_agent: None,
+                referrer: None,
+                origin: None,
+            }),
+        })
+        .unwrap();
+    let parsed_account = iptv_providers::m3u::parse_m3u(
+        "#EXTM3U\n\
+         #EXTINF:-1 group-title=\"News\",Account One\nhttp://stream.example.test/a1.m3u8\n\
+         #EXTINF:-1 group-title=\"News\",Account Two\nhttp://stream.example.test/a2.m3u8\n\
+         #EXTINF:-1 group-title=\"News\",Account Three\nhttp://stream.example.test/a3.m3u8\n",
+    );
+    store
+        .replace_catalog(
+            account,
+            &parsed_account.groups,
+            &parsed_account.channels.items,
+            &[],
+            &[],
+        )
+        .unwrap();
+    store
+        .set_source_policy(
+            account,
+            iptv_store_sqlite::SourcePolicy {
+                refresh_on_start: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    iptv_store_sqlite::testing::as_account_playlist(&mut store, account).unwrap();
+
+    let m3u = store
+        .add_source(&Source {
+            name: "Local M3U".into(),
+            config: SourceConfig::M3u(M3uSourceConfig {
+                location: iptv_providers::SecretUrl::new("https://example.test/local.m3u"),
+                user_agent: None,
+                referrer: None,
+                origin: None,
+            }),
+        })
+        .unwrap();
+    let parsed_m3u = iptv_providers::m3u::parse_m3u(
+        "#EXTM3U\n\
+         #EXTINF:-1 group-title=\"Free\",Free Channel\nhttp://stream.example.test/free.m3u8\n",
+    );
+    store
+        .replace_catalog(
+            m3u,
+            &parsed_m3u.groups,
+            &parsed_m3u.channels.items,
+            &[],
+            &[],
+        )
+        .unwrap();
+    store
+        .set_source_policy(
+            m3u,
+            iptv_store_sqlite::SourcePolicy {
+                refresh_on_start: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store.set_active_source(account).unwrap();
+    drop(store);
+
+    let mut app = Headless::start_controlled(EngineConfig {
+        viewport: Size::new(px(1280.0), px(720.0)),
+        ..EngineConfig::new(Root::of::<iptv_app::App>())
+    })
+    .unwrap();
+    let step = |result: Result<(), String>| result.unwrap_or_else(|error| panic!("{error}"));
+    let first = "id:guide-row >> text:/^Account One$/";
+    step(app.wait_for(first));
+    step(app.press(first));
+    step(app.wait_outside("first account stream", IMPORT, || {
+        iptv_app::player_has_source(0)
+    }));
+    step(app.press(first));
+    step(app.wait_for("label:Video"));
+    step(app.press("label:Video"));
+    step(app.wait_for("label:Multiview"));
+    step(app.press("label:Multiview"));
+    step(app.wait_for("id:multiview-picker"));
+    step(app.press("id:multiview-picker >> text:/Account Two$/"));
+    step(app.wait_for_gone("id:multiview-picker", Duration::from_secs(2)));
+    step(app.wait_outside("second account stream", IMPORT, || {
+        iptv_app::player_has_source(0) && iptv_app::player_has_source(1)
+    }));
+    assert_eq!(tiles(&app), 2);
+    app
+}
+
+#[test]
+fn a_full_account_grid_opens_the_picker_and_adds_an_m3u_channel() {
+    let Some(home) = isolated!() else { return };
+    let mut app = open_full_account_grid(&home);
+    let step = |result: Result<(), String>| result.unwrap_or_else(|error| panic!("{error}"));
+
+    // Account has 2 tiles open (its limit): Add still opens the picker (#1278).
+    step(app.press(&format!("{TILE} >> nth=1")));
+    step(app.wait_for(&format!("{MENU} >> text:Add screen")));
+    step(app.press(&format!("{MENU} >> text:Add screen")));
+    step(app.wait_for("id:multiview-picker"));
+    step(app.wait_for("id:multiview-picker >> text:/Free Channel$/"));
+    step(app.press("id:multiview-picker >> text:/Free Channel$/"));
+    step(app.wait_for_gone("id:multiview-picker", Duration::from_secs(2)));
+    step(app.wait_outside("third m3u stream", IMPORT, || {
+        iptv_app::player_has_source(2)
+    }));
+    assert_eq!(tiles(&app), 3);
+}
+
+#[test]
+fn a_full_account_grid_refuses_a_third_account_channel_with_the_warning() {
+    let Some(home) = isolated!() else { return };
+    let mut app = open_full_account_grid(&home);
+    let step = |result: Result<(), String>| result.unwrap_or_else(|error| panic!("{error}"));
+
+    // Account has 2 tiles open (its limit): Add opens the picker, and picking a
+    // third channel from that same account is refused with the warning (#1278).
+    step(app.press(&format!("{TILE} >> nth=1")));
+    step(app.wait_for(&format!("{MENU} >> text:Add screen")));
+    step(app.press(&format!("{MENU} >> text:Add screen")));
+    step(app.wait_for("id:multiview-picker"));
+    step(app.wait_for("id:multiview-picker >> text:/Account Three$/"));
+    step(app.press("id:multiview-picker >> text:/Account Three$/"));
+    step(app.wait_for("text:Your account allows 2 streams at once"));
+    step(app.wait_for("text:To watch more at once, raise Streams at once in Settings."));
+    assert!(!iptv_app::player_has_source(2));
+    assert_eq!(tiles(&app), 2);
 }

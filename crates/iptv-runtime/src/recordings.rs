@@ -724,7 +724,7 @@ impl Runtime {
     /// (`limit`): admission counts with it from now on, not from the next
     /// periodic [`Runtime::sync_recording_contexts`].
     pub(crate) fn account_streams_reported(&self, limit: Option<u32>) {
-        let (Some(source), Some(limit)) = (self.catalog.shown_source(), limit) else {
+        let Some(source) = self.catalog.shown_source() else {
             return;
         };
         if self.recordings.is_detached() {
@@ -732,10 +732,21 @@ impl Runtime {
         }
         let settings = self.services().settings();
         let mut data = self.recordings.shared().lock();
-        data.provider_limits.insert(source.0, limit);
+        match limit {
+            Some(limit) => {
+                data.provider_limits.insert(source.0, limit);
+            }
+            None => {
+                data.provider_limits.remove(&source.0);
+            }
+        }
         if data.limits.contains_key(&source.0) {
+            let has_account = data
+                .accounts
+                .get(&source.0)
+                .is_none_or(|account| !matches!(account, Account::Unknown));
             data.limits
-                .insert(source.0, connection_limit(&settings, Some(limit), true));
+                .insert(source.0, connection_limit(&settings, limit, has_account));
         }
     }
 
@@ -1492,9 +1503,9 @@ impl Runtime {
 /// Applies the current streams-at-once setting to the admission limits now,
 /// where a settings change does it on a spawned task: for tests that must
 /// not race that task.
-#[cfg(all(test, feature = "native"))]
+#[cfg(all(any(test, feature = "test-support"), feature = "native"))]
 impl Runtime {
-    pub(crate) async fn apply_stream_limits(&self) {
+    pub async fn apply_stream_limits(&self) {
         refresh_accounts(&self.services(), self.recordings.shared())
             .await
             .unwrap();

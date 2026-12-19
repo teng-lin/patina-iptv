@@ -267,10 +267,7 @@ mod tests {
             ));
             multiview.command(MultiviewCommand::Open {
                 channel: 0,
-                limits: Limits {
-                    decoders: 4,
-                    connections: None,
-                },
+                limits: Limits { decoders: 4 },
                 windows: Vec::new(),
             });
             let step = multiview
@@ -390,10 +387,7 @@ mod tests {
             ));
             multiview.command(MultiviewCommand::Open {
                 channel: 0,
-                limits: Limits {
-                    decoders: 4,
-                    connections: None,
-                },
+                limits: Limits { decoders: 4 },
                 windows: Vec::new(),
             });
             let surfaces = [false; crate::playback::player::SURFACES];
@@ -499,10 +493,7 @@ mod tests {
             ));
             multiview.command(MultiviewCommand::Open {
                 channel: 0,
-                limits: Limits {
-                    decoders: 4,
-                    connections: None,
-                },
+                limits: Limits { decoders: 4 },
                 windows: Vec::new(),
             });
             let surfaces = [false; crate::playback::player::SURFACES];

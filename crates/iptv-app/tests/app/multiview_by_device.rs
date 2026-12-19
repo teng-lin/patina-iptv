@@ -516,3 +516,89 @@ fn a_decoder_budget_drop_collapses_four_tiles_even_while_multiview_stays_offered
     bar(app);
     step(app.wait_for(BAR_MULTIVIEW));
 }
+
+#[test]
+fn settings_streams_at_once_one_still_offers_multiview_for_an_m3u_playlist() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_DEVICE_SIGNALS", "1")],
+    ) else {
+        return;
+    };
+    use iptv_providers::model::{M3uSourceConfig, Source, SourceConfig};
+    crate::browse_fixture::two_step_preview(home.path());
+    let settings_path = home.data_dir().join("settings.json");
+    let (mut settings, _) =
+        iptv_settings::Settings::from_json(&std::fs::read_to_string(&settings_path).unwrap())
+            .unwrap();
+    settings
+        .set("playlists.max_connections", iptv_settings::Value::Int(1))
+        .unwrap();
+    std::fs::write(&settings_path, settings.to_json_string()).unwrap();
+
+    let mut store = crate::isolated::open_database(home.data_dir().join("iptv.sqlite")).unwrap();
+    let m3u = store
+        .add_source(&Source {
+            name: "Local M3U".into(),
+            config: SourceConfig::M3u(M3uSourceConfig {
+                location: iptv_providers::SecretUrl::new("https://example.test/local.m3u"),
+                user_agent: None,
+                referrer: None,
+                origin: None,
+            }),
+        })
+        .unwrap();
+    let parsed = iptv_providers::m3u::parse_m3u(
+        "#EXTM3U\n\
+         #EXTINF:-1 group-title=\"Free\",Free One\nhttp://stream.example.test/f1.m3u8\n\
+         #EXTINF:-1 group-title=\"Free\",Free Two\nhttp://stream.example.test/f2.m3u8\n",
+    );
+    store
+        .replace_catalog(m3u, &parsed.groups, &parsed.channels.items, &[], &[])
+        .unwrap();
+    store
+        .set_source_policy(
+            m3u,
+            iptv_store_sqlite::SourcePolicy {
+                refresh_on_start: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store.set_active_source(m3u).unwrap();
+    drop(store);
+
+    let mut app = Headless::start_controlled(nsh_engine::EngineConfig {
+        viewport: Size::new(px(1280.0), px(720.0)),
+        ..nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
+    })
+    .unwrap();
+    let first = "id:guide-row >> text:/^Free One$/";
+    step(app.wait_for(first));
+    report(&mut app, "tv", false, true);
+    resize(&mut app, (1280.0, 720.0));
+    step(app.press(first));
+    step(
+        app.wait_outside("m3u stream playing", Duration::from_secs(5), || {
+            iptv_app::player_has_source(0)
+        }),
+    );
+    step(app.press(first));
+    step(app.wait_for("label:Video"));
+
+    // Settings -> Streams at once = 1 caps account playlists only: an `.m3u`
+    // playlist still offers Multiview on TV and opens its picker (#1278).
+    step(app.press("label:Video"));
+    step(app.wait_for(BAR_MULTIVIEW));
+    assert_eq!(
+        app.screen()
+            .accessibility_description(BAR_MULTIVIEW)
+            .unwrap()
+            .as_deref(),
+        None,
+        "multiview must not be disabled for an .m3u playlist"
+    );
+    step(app.press(BAR_MULTIVIEW));
+    step(app.wait_for(PICKER));
+}

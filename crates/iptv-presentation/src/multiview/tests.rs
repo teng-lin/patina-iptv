@@ -1,13 +1,7 @@
 use super::*;
 
-const DESKTOP: Limits = Limits {
-    decoders: 4,
-    connections: None,
-};
-const BOX: Limits = Limits {
-    decoders: 2,
-    connections: None,
-};
+const DESKTOP: Limits = Limits { decoders: 4 };
+const BOX: Limits = Limits { decoders: 2 };
 /// A 2560×1600 tablet.
 const TABLET: f32 = 1.6;
 
@@ -246,13 +240,7 @@ fn the_device_caps_the_tiles() {
     assert!(!items(&mv).contains(&TileAction::Add), "no Add at the cap");
     assert!(!items(&mv).contains(&TileAction::SearchAdd));
     // A cap of one: the tile alone, nothing to add.
-    let mut single = Multiview::open(
-        1u32,
-        Limits {
-            decoders: 0,
-            connections: None,
-        },
-    );
+    let mut single = Multiview::open(1u32, Limits { decoders: 0 });
     assert_eq!(single.limits().decoders, 1);
     assert_eq!(single.add(), Outcome::Stay);
 }
@@ -536,17 +524,16 @@ fn the_hint_goes_with_a_key() {
 }
 
 #[test]
-fn the_connection_limit_warns_before_adding() {
-    let limits = Limits {
-        decoders: 4,
-        connections: Some(2),
-    };
-    let mut mv = Multiview::open(10, limits);
-    assert_eq!(mv.over_connections(), None);
+fn the_connection_limit_warns_for_the_chosen_channels_playlist() {
+    let mut mv = Multiview::open(10, DESKTOP);
     add(&mut mv, 11);
-    assert_eq!(mv.over_connections(), Some(2));
-    // The third stream: the warning instead, its only choice OK (#482).
-    assert_eq!(mv.add(), Outcome::Stay);
+    // Two tiles of one playlist that allows two: the picker still opens,
+    // since the next channel may come from a playlist with room (#1278).
+    assert_eq!(mv.add(), Outcome::PickChannel);
+    assert_eq!(mv.pick(), Some(Pick::Add));
+    // A channel of the full playlist: the warning instead, its only choice
+    // OK (#482); nothing is added.
+    assert_eq!(mv.picked_with_warning(12, Some(2)), Outcome::Stay);
     assert_eq!(
         mv.dialog(),
         Some(&Dialog::Warning {
@@ -555,33 +542,23 @@ fn the_connection_limit_warns_before_adding() {
             search: false,
         })
     );
+    assert!(mv.pick().is_none());
     mv.key(Key::Left, ok);
     assert_eq!(mv.key(Key::Ok, ok), Outcome::Stay, "OK");
     assert!(mv.dialog().is_none());
     assert_eq!(mv.tiles().len(), 2);
-    assert!(mv.pick().is_none());
-    // Again from the menu's Add: the same, nothing picked.
-    mv.key(Key::Ok, ok);
-    assert_eq!(mv.choose(0), Outcome::Stay);
-    assert!(matches!(mv.dialog(), Some(Dialog::Warning { .. })));
-    assert_eq!(mv.choose(0), Outcome::Stay);
-    assert_eq!(mv.tiles().len(), 2);
-    assert_eq!(mv.add(), Outcome::Stay, "it asks every time");
-    mv.key(Key::Back, ok);
+    // A channel of another playlist, with room: added.
+    assert_eq!(mv.add(), Outcome::PickChannel);
+    mv.picked_with_warning(13, None);
+    assert_eq!(surfaces(&mv), vec![(0, 10), (1, 11), (2, 13)]);
     // Replacing opens no new stream: no warning.
-    let mut at_limit = Multiview::open(
-        1u32,
-        Limits {
-            decoders: 4,
-            connections: Some(1),
-        },
-    );
-    at_limit.key(Key::Ok, ok);
-    let replace = items(&at_limit)
+    let mut single = Multiview::open(1u32, Limits { decoders: 4 });
+    single.key(Key::Ok, ok);
+    let replace = items(&single)
         .iter()
         .position(|a| *a == TileAction::Replace);
-    assert_eq!(at_limit.choose(replace.unwrap()), Outcome::PickChannel);
-    assert_eq!(at_limit.pick(), Some(Pick::Replace(0)));
+    assert_eq!(single.choose(replace.unwrap()), Outcome::PickChannel);
+    assert_eq!(single.pick(), Some(Pick::Replace(0)));
 }
 
 #[test]
@@ -616,25 +593,11 @@ fn search_and_add_picks_a_new_tile_from_search() {
     mv.cancel_pick();
     assert_eq!(mv.picked(12), Outcome::Stay);
     assert_eq!(mv.tiles().len(), 2);
-    // Past the account's limit it warns instead of opening the search.
-    let mut limited = Multiview::open(
-        1u32,
-        Limits {
-            decoders: 4,
-            connections: Some(1),
-        },
-    );
-    assert_eq!(limited.search_add(), Outcome::Stay);
-    assert_eq!(
-        limited.dialog(),
-        Some(&Dialog::Warning {
-            allowed: 1,
-            focus: 0,
-            search: true,
-        })
-    );
-    assert_eq!(limited.choose(0), Outcome::Stay);
-    assert_eq!(limited.pick(), None);
+    // With one tile the search opens too: its playlist's limit is checked on
+    // the channel chosen (#1278).
+    let mut single = Multiview::open(1u32, Limits { decoders: 4 });
+    assert_eq!(single.search_add(), Outcome::SearchChannel);
+    assert_eq!(single.pick(), Some(Pick::Add));
     // At the device's cap: nothing to search for.
     let mut full = Multiview::open(1u32, BOX);
     add(&mut full, 2);
