@@ -120,7 +120,9 @@ VALUE_OPTIONS = ("-p", "--package", "--manifest-path", "--target", "--features",
                  "--profile", "-j", "--jobs", "--config", "--color", "--git", "--branch", "--tag", "--rev",
                  "--path", "--registry", "--index", *GLOBAL_VALUE_OPTIONS)
 # A command quoted in a message, not run.
-MESSAGE = re.compile(r'^\s*(?:echo|Write-Host|Write-Output|record_missing|printf)\b|"Run: ')
+# It is read per command of a chain: `echo hi && cargo build --all-features` builds.
+MESSAGE = re.compile(r'^\s*(?:echo|Write-Host|Write-Output|record_missing|printf)\b')
+MESSAGE_ANYWHERE = re.compile(r'"Run: ')
 SCRIPT = re.compile(r'((?:tools|hosts)/[\w./-]+\.(?:sh|ps1))')
 CALLED_WORKFLOW = re.compile(r'uses:\s*\./(\.github/workflows/[\w.-]+\.ya?ml)')
 ACTION = re.compile(r'uses:\s*\./(\.github/actions/[\w-]+)')
@@ -171,7 +173,8 @@ def _array(text, name):
     assignment holds anything else (a double-quoted string, a variable): it cannot be read whole."""
     values = []
     for line in text.splitlines():
-        assigned = re.search(rf"\${name}\s*\+?=\s*(.*)", line)
+        # PowerShell variable names are case-insensitive: `$BuildArgs` is `$buildArgs`.
+        assigned = re.search(rf"\${name}\s*\+?=\s*(.*)", line, re.IGNORECASE)
         if assigned:
             if re.sub(r"'[^']*'", "", assigned[1]).strip(" \t@(),{};"):
                 return None
@@ -179,8 +182,52 @@ def _array(text, name):
     return values
 
 
+# Shell words that start a new command inside a chain (`if a; then b; fi`).
+CHAIN_WORDS = ("then", "do", "else", "elif")
+
+
+def split_chain(line):
+    """The commands a line chains: `;`, `&&`, `||`, `|`, a background `&` and the words of
+    `if`/`for`/`while` (`then`, `do`, `else`, `elif`) split it, with or without spaces around
+    them (`a --all-features; fi`). A separator inside quotes or after a backslash does not, and
+    neither does the `&` of a redirection (`2>&1`, `&>`). The pieces keep their original text."""
+    pieces, start, quote, at = [], 0, None, 0
+    while at < len(line):
+        char = line[at]
+        cut = 0  # the length of the separator that ends a piece at `at`
+        if quote:
+            if char == "\\" and quote == '"':
+                at += 1
+            elif char == quote:
+                quote = None
+        elif char == "\\":
+            at += 1
+        elif char in "'\"":
+            quote = char
+        elif char in ";|&":
+            both = line[at:at + 2]
+            if both in ("&&", "||"):
+                cut = 2
+            elif char == "&" and (line[at - 1:at] in (">", "<") or line[at + 1:at + 2] == ">"):
+                cut = 0  # `2>&1`, `&>file`
+            else:
+                cut = 1
+        elif char.isalpha() and (at == 0 or line[at - 1].isspace()):
+            word = re.match(r"[A-Za-z]+", line[at:])[0]
+            if word in CHAIN_WORDS and (at + len(word) == len(line) or line[at + len(word)].isspace()):
+                pieces.append(line[start:at])
+                start = at + len(word)
+                at = start - 1
+        at += cut or 1
+        if cut:
+            pieces.append(line[start:at - cut])
+            start = at
+    pieces.append(line[start:])
+    return [piece for piece in pieces if piece.strip()]
+
+
 def _tokens(segment):
-    segment = re.split(r"\s(?:&&|\|\||;|\|)\s|\)\s*$|\s\d?>&-", segment)[0]
+    segment = re.split(r"\)\s*$|\s\d?>&-", segment)[0]
     try:
         return shlex.split(segment)
     except ValueError:
@@ -220,7 +267,7 @@ def _command(where, line, text):
 
 
 # Options cargo also takes attached: `-Fx`, `-px`, `--target=x`.
-ATTACHED = re.compile(r"(?P<option>--(?:package|manifest-path|target|features)=|-[Fp](?=[^=\s]))(?P<value>.*)")
+ATTACHED = re.compile(r"(?P<option>--(?:package|manifest-path|target|features)=|-[Fp]=|-[Fp](?=[^=\s]))(?P<value>.*)")
 
 
 def parse(where, line, text=""):
@@ -229,10 +276,10 @@ def parse(where, line, text=""):
     A line that chains commands (`&&`, `||`, `;`, `|`) has each one read; their packages,
     flags and targets are put together so `drift` sees every one.
     """
-    if MESSAGE.search(line):
+    if MESSAGE_ANYWHERE.search(line):
         return None
-    found = [command for segment in re.split(r"\s(?:&&|\|\||;|\|)\s", line)
-             if (command := _parse_one(where, segment, text))]
+    found = [command for segment in split_chain(line)
+             if not MESSAGE.search(segment) and (command := _parse_one(where, segment, text))]
     if len(found) <= 1:
         return found[0] if found else None
     merged = Command(where, line.strip())

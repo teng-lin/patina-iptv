@@ -185,6 +185,7 @@ root/live_tune.rs	tune_scoped	builder-or-workflow	-
 root/live_tune.rs	tune_with_grant	forwarder	-
 root/live_tune/listener.rs	TuneListener::register	builder-or-workflow	-
 root/live_tune/listener.rs	drop_work	builder-or-workflow	-
+root/live_tune/listener.rs	guide_start	builder-or-workflow	-
 root/live_tune/listener.rs	outcome	builder-or-workflow	-
 root/live_tune/listener.rs	selection_bound	builder-or-workflow	-
 root/live_tune/listener.rs	selection_continued	builder-or-workflow	-
@@ -508,7 +509,9 @@ root/sports.rs	explore	builder-or-workflow	-
 root/sports.rs	exploring	entry-point	-
 root/sports.rs	fixture_explore_offered	builder-or-workflow	-
 root/sports.rs	follow_main_window	builder-or-workflow	-
+root/sports.rs	in_panel	builder-or-workflow	-
 root/sports.rs	install	builder-or-workflow	-
+root/sports.rs	live_tv_chosen	builder-or-workflow	-
 root/sports.rs	main_window	builder-or-workflow	-
 root/sports.rs	mappings_changed	builder-or-workflow	-
 root/sports.rs	offered	builder-or-workflow	-
@@ -559,6 +562,7 @@ root/sports_watch.rs	details_event	builder-or-workflow	-
 root/sports_watch.rs	game_panel_hides_results	builder-or-workflow	-
 root/sports_watch.rs	hide	forwarder	-
 root/sports_watch.rs	hub_game	builder-or-workflow	-
+root/sports_watch.rs	hub_owns_video	forwarder	-
 root/sports_watch.rs	is_confirmed	builder-or-workflow	-
 root/sports_watch.rs	key	builder-or-workflow	-
 root/sports_watch.rs	kickoff	builder-or-workflow	-
@@ -575,6 +579,8 @@ root/sports_watch.rs	protected_replay_event	builder-or-workflow	-
 root/sports_watch.rs	provide	builder-or-workflow	-
 root/sports_watch.rs	question	builder-or-workflow	-
 root/sports_watch.rs	rebind_replay	forwarder	-
+root/sports_watch.rs	release	forwarder	-
+root/sports_watch.rs	release_to_live_tv	builder-or-workflow	-
 root/sports_watch.rs	replay_labels	builder-or-workflow	-
 root/sports_watch.rs	replay_playing_here	builder-or-workflow	-
 root/sports_watch.rs	replay_protects_scores	forwarder	-

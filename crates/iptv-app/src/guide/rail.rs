@@ -62,13 +62,10 @@ fn item_view(
             && focus.pane == Pane::Rail
             && focus.rail == item
     };
-    let selected = move || {
-        if sports_focused(store) {
-            item == RailItem::Sports
-        } else {
-            item == RailItem::Tv
-        }
-    };
+    // This rail sits beside the Live TV guide, so Live TV is the section it
+    // marks: the cursor may rest on Sports, but Sports is selected only by
+    // choosing it, which shows the hub with its own panel (#1231).
+    let selected = move || item == RailItem::Tv;
     item_button(
         kit,
         touch,

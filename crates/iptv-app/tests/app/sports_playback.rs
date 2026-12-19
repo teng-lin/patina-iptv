@@ -525,8 +525,7 @@ fn an_ordinary_guide_replay_returns_to_the_guide_after_the_same_sports_replay() 
     step(app.back());
     step(app.back());
     wait_text(app, "sports-focused-event", CURRENT_GAME);
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
 
     // Open the very same airing through Live TV's programme menu.
     step(app.press_key("home"));
@@ -626,8 +625,7 @@ fn the_sports_hub_asks_the_host_for_landscape_only_while_it_is_open() {
         "the hub asks again over the preview",
         &[true, false, true],
     );
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     requested(
         app,
         "closing the hub gives the orientation back",
@@ -709,17 +707,14 @@ fn portrait_tap_plays_a_game_and_more_options_leaves_the_preview_in_place() {
     assert!(app.screen().accessibility_state(game).unwrap().selected);
     assert_eq!(crate::vod_library::player(app), surface);
 
+    // The corner Back goes to the hub's left panel: its page stays, Sports is
+    // selected, and the button, which could do nothing from there, is gone.
+    assert!(app.screen().matches("id:sports-corner-back").unwrap());
     step(app.press("id:sports-corner-back"));
-    step(app.wait_for_gone("id:sports-screen", WAIT));
-    let sports = "id:navigation-rail >> role:tab[Sports hub]";
-    step(app.wait_for(sports));
+    step(app.wait_for_gone("id:sports-corner-back", WAIT));
+    let sports = "id:sports-navigation-rail >> role:tab[Sports hub]";
     assert!(app.screen().accessibility_state(sports).unwrap().selected);
-    assert!(
-        !app.screen()
-            .accessibility_state("id:navigation-rail >> role:tab[Live TV]")
-            .unwrap()
-            .selected
-    );
+    assert!(app.screen().matches("id:sports-screen").unwrap());
     assert_eq!(crate::vod_library::player(app), surface);
     step(app.press_key("enter"));
     step(app.wait_for(game));
@@ -875,12 +870,16 @@ fn back_cancels_an_explicit_sports_choice_during_the_switch_delay() {
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.press_key("enter"));
+    // Back cancels the pending start (and takes the hub to its panel); the
+    // viewer then leaves the hub by choosing Live TV.
     step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
-    step(app.run_for(DELAY));
+    // Past the switch delay (DELAY, set in `launch`) on the paused clock, so a
+    // start that Back failed to cancel would have fired by now.
+    step(app.run_for(DELAY * 2));
     assert_eq!(iptv_app::main_tune_requests(), requests);
     assert_eq!(iptv_app::player_opens(0), opens);
     assert!(iptv_app::player_has_source(0));
+    crate::sports_ui::leave_the_hub(app);
 
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
@@ -925,8 +924,7 @@ fn pending_transport_never_changes_the_playing_channel_before_publication() {
     assert!(iptv_app::player_has_source(0));
     assert_eq!(iptv_app::player_opens(0), opens);
 
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     step(app.wait_for("id:guide-header-details >> text:Generated live"));
     drop(preparation);
     step(
@@ -1304,8 +1302,7 @@ fn watch_live_promotes_a_verified_preview_after_reopening_sports() {
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
 
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     // The fixture was fetched 20 seconds into the minute. Advance past
@@ -1431,8 +1428,7 @@ fn watch_live_can_restart_after_canceling_preparation_and_reopening_sports() {
             preparation.wait_entered(Duration::ZERO)
         }),
     );
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", MATCH);
     drop(preparation);
@@ -1453,8 +1449,7 @@ fn watch_live_can_restart_after_canceling_preparation_and_reopening_sports() {
     wait_text(app, "sports-focused-event", MATCH);
     step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
 
-    step(app.back());
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", MATCH);
     // The fixture was fetched 20 seconds into the minute. Advance past
@@ -2039,8 +2034,7 @@ fn a_hub_opened_over_a_search_covers_it_and_the_search_returns_when_it_closes() 
     let id = format!("patina-sports-{}", saved.key.0);
     step(app.press_key("escape"));
     step(app.wait_for_gone("id:menu-title", WAIT));
-    step(app.press("id:sports-corner-back"));
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
 
     open_rail_item(app, "Search");
     step(app.wait_for("id:search-field"));
@@ -2064,8 +2058,15 @@ fn a_hub_opened_over_a_search_covers_it_and_the_search_returns_when_it_closes() 
 
     step(app.press_key("escape"));
     step(app.wait_for_gone("id:menu-title", WAIT));
-    step(app.press("id:sports-corner-back"));
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    // A hub opened over a search is a layer on it: Back returns to the search,
+    // also with the focus in the hub's panel, where the Back prediction must
+    // agree with the action (the platform's Back is handled, not left).
+    step(app.press("id:sports-navigation-rail >> role:tab[Sports hub]"));
+    step(app.press_key("left"));
+    assert!(
+        crate::back_prediction::back_or_prove_it_leaves(app, "a hub over a search, in its panel"),
+        "Back from the hub's panel returns to the search"
+    );
     step(app.wait_for("id:search-screen"));
     step(app.wait_for("id:search-screen >> role:button[/Northport/]"));
 }
@@ -2348,8 +2349,7 @@ fn hiding_and_restoring_a_team_updates_the_saved_sports_layout() {
         }),
     );
 
-    step(app.press("id:sports-corner-back"));
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    crate::sports_ui::leave_the_hub(app);
     open_rail_item(app, "Sports hub");
     step(app.press(league));
     step(app.wait_for(opponent));
@@ -2506,8 +2506,7 @@ fn record_verified_game(test: &str, fullscreen: bool, guide_at_write: GuideAtWri
         step(app.press(action));
         step(app.wait_outside("parental result pending", WAIT, || reply.is_entered()));
         step(app.wait_for_gone(action, WAIT));
-        step(app.press("id:sports-corner-back"));
-        step(app.wait_for_gone("id:sports-screen", WAIT));
+        crate::sports_ui::leave_the_hub(app);
         let discarded =
             iptv_runtime::boundary_delay::hold_next("store_results", "parental_check_discarded");
         reply.release();

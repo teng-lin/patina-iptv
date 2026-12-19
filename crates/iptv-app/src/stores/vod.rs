@@ -216,6 +216,9 @@ pub(crate) struct VodHooks {
     pub(crate) play_vod: Rc<dyn Fn(Playing, PlaySource, bool)>,
     pub(crate) stop_playback: Rc<dyn Fn()>,
     pub(crate) open_sports: Rc<dyn Fn()>,
+    /// Live TV chosen in this browser's rail: the Sports hub, when this was
+    /// opened over it, goes too (#1231).
+    pub(crate) open_live: Rc<dyn Fn()>,
     pub(crate) sports_offered: Rc<dyn Fn() -> bool>,
     pub(crate) open_recordings: Rc<dyn Fn()>,
     pub(crate) open_add_playlist: Rc<dyn Fn()>,
@@ -242,6 +245,7 @@ impl Default for VodHooks {
             play_vod: Rc::new(|_, _, _| {}),
             stop_playback: Rc::new(|| {}),
             open_sports: Rc::new(|| {}),
+            open_live: Rc::new(|| {}),
             sports_offered: Rc::new(|| false),
             open_recordings: Rc::new(|| {}),
             open_add_playlist: Rc::new(|| {}),
@@ -871,7 +875,10 @@ impl VodStore {
             return;
         };
         match self.screen.with_untracked(|s| s.destination) {
-            Destination::Live => self.close(),
+            Destination::Live => {
+                self.close();
+                (deps.hooks.open_live)();
+            }
             Destination::Sports => {
                 if (deps.hooks.sports_offered)() {
                     self.close();

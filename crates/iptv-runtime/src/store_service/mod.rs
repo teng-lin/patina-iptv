@@ -2689,6 +2689,7 @@ mod ledger_tests {
         assert_eq!(held("store.write", line), 0, "delivered");
     }
 
+    #[cfg(feature = "test-support")]
     fn parked(operation: &str, line: u32) -> usize {
         let name = format!("{operation}@crates/iptv-runtime/src/store_service/mod.rs:{line}");
         iptv_import::work_ledger::parked_names()
@@ -2701,6 +2702,8 @@ mod ledger_tests {
     /// The writer is held on purpose (`hold_writer`): a write queued behind
     /// it is parked, as nothing can run it, but a read is not. The reader
     /// lane has a thread of its own, so the read runs and is waited for.
+    /// `hold_writer` exists only with `test-support`, so does this test.
+    #[cfg(feature = "test-support")]
     #[test]
     fn a_read_beside_a_held_writer_is_held_and_a_write_behind_it_is_parked() {
         let directory = tempfile::tempdir().unwrap();
