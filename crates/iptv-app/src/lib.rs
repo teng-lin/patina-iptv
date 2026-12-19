@@ -194,6 +194,14 @@ pub fn hold_analysis() -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sende
         .expect("hold_analysis needs a started app")
 }
 
+/// The next `count` Sports guide reads pass their cutoff at once (headless tests).
+#[cfg(feature = "test-support")]
+pub fn expire_next_sports_reads(count: u32) {
+    host::host_handle()
+        .expect("expire_next_sports_reads needs a started app")
+        .expire_next_sports_reads(count);
+}
+
 /// Count of protected tile PIN prompts deferred while the main gate was busy.
 #[cfg(feature = "test-support")]
 pub fn deferred_tile_prompts() -> u64 {

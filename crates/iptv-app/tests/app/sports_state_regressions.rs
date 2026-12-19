@@ -2508,25 +2508,16 @@ fn opening_game_details_restores_a_connecting_channel_after_staged_selection() {
     assert_live_plays(fixture, &["Local A"]);
 }
 
-/// #1273 item 3. The hub knows the game's channel. A later guide read passes
-/// its cutoff (half the 3 s query deadline) because the analysis lane is busy:
-/// the viewer reopens the hub, and the read answers "timed out" about three
-/// seconds later. The channel the hub knew must stay, and OK must play it. The
-/// scenario keeps the real deadline (`IPTV_TEST_QUERY_DEADLINE=real`) and holds
-/// the lane, so the read expires because the lane is held, not because of the
-/// machine's speed.
-#[test]
-fn a_slow_guide_read_keeps_the_known_channel_and_ok_plays_it() {
-    fn here() {}
-    let Some(home) = crate::isolated::run_with_env(
-        std::any::type_name_of_val(&here),
-        &[
-            ("PATINA_SPORTS_HUB", "1"),
-            ("IPTV_TEST_QUERY_DEADLINE", "real"),
-        ],
-    ) else {
-        return;
-    };
+/// #1273 item 3. The hub knows the game's channel, then the viewer reopens it
+/// and `expired` guide reads in a row pass their cutoff. The test triggers
+/// that itself (`expire_next_sports_reads`): no real time passes and no lane
+/// is held. It waits for the answers the hub takes (the publish counter), the
+/// first read's and the background re-read's. Returns the channel line the hub
+/// showed before and after, and the app.
+fn reopen_with_expired_reads(
+    home: crate::isolated::Home,
+    expired: u32,
+) -> (Fixture, String, String) {
     let server = streams();
     let mut fixture = launch(&server, home, false, &[]);
     let app: &mut Headless = &mut fixture.app;
@@ -2545,36 +2536,55 @@ fn a_slow_guide_read_keeps_the_known_channel_and_ok_plays_it() {
             watch_state(screen).is_some_and(|state| state.starts_with("Local B"))
         }),
     );
-    let known = watch_state(app.screen());
+    let known = watch_state(app.screen()).expect("the channel line");
     crate::sports_ui::leave_the_hub(app);
 
-    // The next read waits behind the held lane. Its deadline is checked when
-    // the lane lets it run, so the real time it has waited makes it slow: let
-    // that time pass (the deadline plus a margin), then free the lane.
-    let release = crate::sports_playback::hold_analysis(app);
     let before = iptv_app::sports_hub_publishes();
+    iptv_app::expire_next_sports_reads(expired);
     open_rail_item(app, "Sports hub");
-    let slow = iptv_runtime::inspection::QUERY_DEADLINE + Duration::from_millis(500);
-    let queued = std::time::Instant::now();
-    step(
-        app.wait_outside("the queued read is past its deadline", WAIT, || {
-            queued.elapsed() >= slow
-        }),
-    );
-    drop(release);
-    step(
-        app.wait_outside("the slow guide read gave its answer", WAIT, || {
-            iptv_app::sports_hub_publishes() > before
-        }),
-    );
+    // The read's answer and the background re-read's answer.
+    step(app.wait_outside("both reads gave their answer", WAIT, || {
+        iptv_app::sports_hub_publishes() >= before + 2
+    }));
     wait_text(app, "sports-focused-event", CURRENT_GAME);
-    let state = watch_state(app.screen());
+    let after = watch_state(app.screen()).expect("the channel line");
+    (fixture, known, after)
+}
+
+fn slow_read_home(here: &str) -> Option<crate::isolated::Home> {
+    crate::isolated::run_with_env(here, &[("PATINA_SPORTS_HUB", "1")])
+}
+
+/// The first read passes its cutoff, the background re-read answers: the
+/// channel stays, and OK plays it.
+#[test]
+fn a_slow_guide_read_keeps_the_known_channel_and_ok_plays_it() {
+    fn here() {}
+    let Some(home) = slow_read_home(std::any::type_name_of_val(&here)) else {
+        return;
+    };
+    let (mut fixture, known, after) = reopen_with_expired_reads(home, 1);
     assert_eq!(
-        state, known,
+        after, known,
         "the channel the hub knew changed or was cleared"
     );
+    let app: &mut Headless = &mut fixture.app;
     let opens = iptv_app::player_opens(0);
     select(app);
     wait_open(app, opens);
     assert_live_plays(fixture, &["Local B"]);
+}
+
+/// The background re-read passes its cutoff too: the kept channel loses its
+/// authority, as it always did when a read failed, instead of staying "On your
+/// channels" for as long as reads keep failing.
+#[test]
+fn a_second_slow_read_marks_the_kept_channel_stale() {
+    fn here() {}
+    let Some(home) = slow_read_home(std::any::type_name_of_val(&here)) else {
+        return;
+    };
+    let (_fixture, known, after) = reopen_with_expired_reads(home, 2);
+    assert!(known.ends_with("On your channels"), "control: {known:?}");
+    assert_eq!(after, "Local B · Airing needs verification");
 }

@@ -1198,16 +1198,29 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 if token.is_canceled() || !ui.is_live() {
                     return false;
                 }
-                // A read that passed its cutoff says nothing about the
-                // viewer's channels. Keep the options the last read gave
-                // (newest answer wins: a later read replaces them, and a
-                // read of an older request is canceled before it lands).
+                // A read that did not finish (it passed its cutoff, or the
+                // store was busy or failed) says nothing about the viewer's
+                // channels, whether it comes back as an error or as a
+                // snapshot that carries only the fixtures. The first such
+                // read keeps the options the last read gave, and the hub
+                // re-reads in the background (newest answer wins: a later
+                // read replaces them, and a read of an older request is
+                // canceled before it lands). If the re-read does not finish
+                // either, the options lose their authority as they always
+                // did (stale), so they never outlive a change they have not
+                // been checked against.
                 let slow = match &result {
                     Ok(snapshot) => snapshot.guide_read_failed(),
-                    Err(error) => *error == iptv_runtime::inspection::InspectionError::Deadline,
+                    Err(error) => matches!(
+                        error,
+                        iptv_runtime::inspection::InspectionError::Deadline
+                            | iptv_runtime::inspection::InspectionError::Busy
+                            | iptv_runtime::inspection::InspectionError::Storage
+                    ),
                 };
-                let keep = slow && untracked(|| !store.snapshot().options.is_empty());
-                if slow && !keep && !last {
+                let known = untracked(|| !store.snapshot().options.is_empty());
+                let keep = slow && !last && known;
+                if slow && !last && !known {
                     // No options yet: stay on "reading" until the re-read
                     // answers, rather than saying "Not on your channels".
                     return true;

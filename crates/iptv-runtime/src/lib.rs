@@ -596,6 +596,16 @@ impl HostHandle {
         })
     }
 
+    /// The next `count` Sports guide reads run out of time before they start:
+    /// each answers as a read that passed its cutoff. An explicit event for a
+    /// test, with no real time and no held lane.
+    #[cfg(feature = "test-support")]
+    pub fn expire_next_sports_reads(&self, count: u32) {
+        if let Some(service) = self.0.upgrade() {
+            service.hooks.expire_next_reads(count);
+        }
+    }
+
     /// Queue a test barrier ahead of the next analysis request.
     #[cfg(feature = "test-support")]
     pub fn hold_analysis(

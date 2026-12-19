@@ -211,6 +211,8 @@ pub(crate) struct Hooks {
     /// parking for each hold.
     parked_reports: Mutex<work_ledger::Parking>,
     pub(crate) wizard_reports_delivered: std::sync::atomic::AtomicUsize,
+    /// How many of the next Sports guide reads get no time at all.
+    expired_reads: std::sync::atomic::AtomicU32,
     released: Condvar,
     publication: Mutex<Option<Arc<crate::testing::GateState>>>,
     source_preparation: Mutex<Option<Arc<crate::testing::GateState>>>,
@@ -221,6 +223,20 @@ pub(crate) struct Hooks {
 }
 #[cfg(feature = "test-support")]
 impl Hooks {
+    pub(crate) fn expire_next_reads(&self, count: u32) {
+        self.expired_reads
+            .store(count, std::sync::atomic::Ordering::SeqCst);
+    }
+    /// Whether this read is one of those that get no time.
+    pub(crate) fn take_read_expiry(&self) -> bool {
+        self.expired_reads
+            .try_update(
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+                |left| left.checked_sub(1),
+            )
+            .is_ok()
+    }
     pub(crate) fn hold_source_preparation(&self) -> crate::TestGate {
         let gate = crate::TestGate::new();
         *self.source_preparation.lock().unwrap() = Some(gate.0.clone());

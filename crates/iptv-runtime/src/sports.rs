@@ -798,6 +798,15 @@ impl Runtime {
         let authorization = self.parental_snapshot();
         let ledger_authorization = authorization.clone();
         let include_fixtures = self.sports_fixtures_enabled();
+        #[cfg(feature = "test-support")]
+        let control = if self.services().service().hooks.take_read_expiry() {
+            InspectionControl {
+                timeout: std::time::Duration::ZERO,
+                ..control
+            }
+        } else {
+            control
+        };
         let ledger_control = control.clone();
         let budget =
             crate::inspection::query_budget(control.timeout.min(crate::inspection::QUERY_DEADLINE));

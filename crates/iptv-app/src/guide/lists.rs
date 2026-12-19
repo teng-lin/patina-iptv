@@ -388,9 +388,23 @@ pub(crate) fn refresh_game_guide(
     {
         // The rebuild keeps what the viewer has open while its game is still
         // in the snapshot; a game that is gone closes it.
-        let present = snapshot.events.iter().any(|event| &event.key == key);
-        rebuild_in(ui, true, None, false, Some(updated), present);
+        rebuild_in(
+            ui,
+            true,
+            None,
+            false,
+            Some(updated),
+            game_in_snapshot(snapshot, key),
+        );
     }
+}
+
+/// Whether the snapshot still lists the game a game guide was built for.
+fn game_in_snapshot(
+    snapshot: &iptv_runtime::sports::SportsSnapshot,
+    key: &iptv_core::sports::EventKey,
+) -> bool {
+    snapshot.events.iter().any(|event| &event.key == key)
 }
 
 pub(crate) fn leave_game_guide(ui: Owner) {
@@ -1401,5 +1415,40 @@ mod identity_tests {
                 Some("b")
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod game_guide_tests {
+    use super::game_in_snapshot;
+    use iptv_core::sports::{Event, EventKey, EventStatus, LeagueKey};
+
+    fn event(key: &str) -> Event {
+        Event {
+            key: EventKey(key.into()),
+            league: LeagueKey("fixture".into()),
+            participants: vec![],
+            interval: None,
+            status: EventStatus::Live,
+            scores: None,
+        }
+    }
+
+    /// #1273 item 2: a rebuild keeps the viewer's column only for a game the
+    /// snapshot still lists.
+    #[test]
+    fn a_game_guide_keeps_its_column_only_for_a_game_the_snapshot_lists() {
+        let mut snapshot = iptv_runtime::sports::SportsSnapshot::default();
+        snapshot.events.push(event("generated-a"));
+        assert!(game_in_snapshot(&snapshot, &EventKey("generated-a".into())));
+        assert!(!game_in_snapshot(
+            &snapshot,
+            &EventKey("generated-b".into())
+        ));
+        snapshot.events.clear();
+        assert!(!game_in_snapshot(
+            &snapshot,
+            &EventKey("generated-a".into())
+        ));
     }
 }
