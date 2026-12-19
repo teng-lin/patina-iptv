@@ -168,6 +168,25 @@ fn services_by_root() -> &'static Mutex<std::collections::HashMap<std::path::Pat
     BY_ROOT.get_or_init(Mutex::default)
 }
 
+/// The lanes of every open store in this process (each owner registered
+/// under its database root), for the scenario harness's failure context: a
+/// failed wait says what the store was doing. Test builds only. The owners
+/// are collected under the registry's lock and read after it is released, so
+/// the last reference to an owner is never dropped while the lock is held.
+#[cfg(feature = "test-support")]
+pub fn open_store_lanes() -> Vec<StoreQueueStats> {
+    let owners: Vec<Arc<Service>> = services_by_root()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .flat_map(|root| root.owners.iter().filter_map(std::sync::Weak::upgrade))
+        .collect();
+    owners
+        .iter()
+        .flat_map(|service| service.queue_stats())
+        .collect()
+}
+
 /// One connection's worker: a lane of the owner's execution port (natively
 /// a thread) that runs jobs in order, each with the connection.
 struct Lane {

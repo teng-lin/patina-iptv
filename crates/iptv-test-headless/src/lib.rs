@@ -588,7 +588,8 @@ impl Headless {
     }
 
     /// `result` with [`failure_context`] added to its error: the work in
-    /// flight now and how the last action ended. Nothing on success.
+    /// flight now, what the store's lanes have waiting, and how the last
+    /// action ended. Nothing on success.
     fn with_failure_context<T>(&mut self, result: Result<T, String>) -> Result<T, String> {
         result.map_err(|err| self.add_failure_context(err, true))
     }
@@ -604,7 +605,12 @@ impl Headless {
             Some(audit) => audit.previous_step(pending),
             None => failure_context::Previous::AuditOff,
         };
-        failure_context::append(err, audit::in_flight().as_deref(), previous)
+        failure_context::append(
+            err,
+            audit::in_flight().as_deref(),
+            failure_context::store_lanes().as_deref(),
+            previous,
+        )
     }
 
     /// A hold was released since the scenario last settled (a server's
