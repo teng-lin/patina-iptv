@@ -45,6 +45,43 @@ pub trait AppHeadlessExt {
     /// Closes the settings after any playlist task has finished.
     fn close_settings(&mut self) -> Result<(), String>;
 
+    /// Presses `selector`, going Back first while the screen hides it, at
+    /// most `max_backs` times: the one approved way to "press it, or Back
+    /// and try again" (docs/test-stability.md category 4; the architecture
+    /// check `press_probes` rejects hand-written probe-and-Back code).
+    ///
+    /// Each round presses the target once ([`Headless::press_now`]). Back
+    /// follows only when nothing on screen can take the press (a panel
+    /// folded it away or hides it, or it is disabled) or another view covers
+    /// it; any other failure (ambiguous) is returned as it is. After each Back it waits, within the scaled
+    /// [`nsh_testing::WAIT`], for the screen to answer it — the covering
+    /// view moves or goes, or the screen's layout or text changes — so the
+    /// next probe never reads a screen Back left unchanged. A screen can
+    /// answer a Back while a transition is still under way (the hub gone,
+    /// a full-screen video still being handed over), so a probe that finds
+    /// the cover it backed under still there presses no Back: it waits,
+    /// within the same bound, for that cover itself to move or go, and
+    /// probes again. A cover that does neither fails rather than being
+    /// backed past. A Back the screen never answers fails, and so does a
+    /// target still hidden after `max_backs`, naming what hides it.
+    /// NSH reports a cover only by refusing a press, so the probe presses
+    /// the target when it is reachable. Call it once the screen before the
+    /// first Back has settled: its first probe does not wait.
+    fn back_until_pressed(&mut self, selector: &str, max_backs: usize) -> Result<(), String>;
+
+    /// Goes Back until `done` holds for the screen, at most `max_backs`
+    /// times, waiting after each Back for the screen to answer it as
+    /// [`Self::back_until_pressed`] does: the approved form of "Back until
+    /// the guide shows again" loops. `what` names the state for the error.
+    /// `done` is read on the screen as each wait leaves it, so it should
+    /// name the end state itself (the preview's width), not a container.
+    fn back_until(
+        &mut self,
+        what: &str,
+        max_backs: usize,
+        done: impl Fn(&nsh_testing::Screen) -> bool,
+    ) -> Result<(), String>;
+
     /// Presses a play-bar action directly or via the More chooser.
     fn play_bar_option(&mut self, name: &str) -> Result<(), String>;
 
@@ -289,6 +326,88 @@ impl AppHeadlessExt for Headless {
             }
         }
         self.wait_for_gone("id:settings-screen", Duration::from_secs(5))
+    }
+
+    fn back_until_pressed(&mut self, selector: &str, max_backs: usize) -> Result<(), String> {
+        let mut backs = 0;
+        // What hid the target when the last Back was pressed.
+        let mut backed_under = String::new();
+        loop {
+            let (cover, error) = if self.screen().press_target(selector)?.is_some() {
+                let error = match self.press_now(selector) {
+                    Ok(()) => return Ok(()),
+                    Err(error) => error,
+                };
+                match covering_view(&error) {
+                    Some(cover) => (format!("covered by {cover}"), error),
+                    None => return Err(error),
+                }
+            } else {
+                ("not pressable on screen".to_owned(), String::new())
+            };
+            if backs > 0 && cover == backed_under && cover.starts_with("covered by ") {
+                // The Back was answered, but the view it was pressed under
+                // still covers the target: a transition still under way, not
+                // a cue for another Back. Wait for the cover itself.
+                let Some(still) = cover_layout(self.screen(), &cover) else {
+                    return Err(format!(
+                        "`{selector}` is still {cover} after Back {backs}, and that cover \
+                         cannot be found on screen to wait on: {error}"
+                    ));
+                };
+                self.wait_until(
+                    &format!(
+                        "{} over `{selector}` to move or go after Back {backs}",
+                        &cover["covered by ".len()..]
+                    ),
+                    nsh_testing::WAIT,
+                    |screen| cover_layout(screen, &cover) != Some(still),
+                )?;
+                continue;
+            }
+            if backs == max_backs {
+                return Err(format!(
+                    "`{selector}` is still {cover} after {backs} Back presses \
+                     (back_until_pressed allows {max_backs}){}{error}",
+                    if error.is_empty() { "" } else { ": " }
+                ));
+            }
+            let before = ScreenState::of(self.screen(), &cover);
+            self.back()?;
+            backs += 1;
+            backed_under.clone_from(&cover);
+            self.wait_until(
+                &format!("Back {backs} to change the screen while `{selector}` is {cover}"),
+                nsh_testing::WAIT,
+                |screen| ScreenState::of(screen, &cover) != before,
+            )?;
+        }
+    }
+
+    fn back_until(
+        &mut self,
+        what: &str,
+        max_backs: usize,
+        done: impl Fn(&nsh_testing::Screen) -> bool,
+    ) -> Result<(), String> {
+        for backs in 0..=max_backs {
+            if done(self.screen()) {
+                return Ok(());
+            }
+            if backs == max_backs {
+                break;
+            }
+            let before = ScreenState::of(self.screen(), "");
+            self.back()?;
+            self.wait_until(
+                &format!("Back {} to change the screen before {what}", backs + 1),
+                nsh_testing::WAIT,
+                |screen| ScreenState::of(screen, "") != before,
+            )?;
+        }
+        Err(format!(
+            "{what} never showed after {max_backs} Back presses (back_until allows {max_backs})"
+        ))
     }
 
     fn play_bar_option(&mut self, name: &str) -> Result<(), String> {
@@ -577,5 +696,62 @@ mod panic_guard_tests {
             msg.contains("outer test failure"),
             "expected outer panic to remain intact: {msg}"
         );
+    }
+}
+
+/// What covers the target of a press NSH refused as covered: the selector in
+/// "`<target>` is covered: a press there reaches `<cover>`" (`id:…`, a text,
+/// or `view:<n>`), or its plain description (what draws over a scroll
+/// view's edge). `None` for any other failure.
+fn covering_view(error: &str) -> Option<String> {
+    let (_, cover) = error.split_once("` is covered: a press there reaches ")?;
+    let cover = cover.split("; ").next().unwrap_or(cover);
+    Some(cover.trim().to_owned())
+}
+
+/// What [`AppHeadlessExt::back_until_pressed`] waits on to change after a
+/// Back: the covering view's layout, when its selector names one view, and
+/// every view's place, visibility and text.
+#[derive(PartialEq)]
+struct ScreenState {
+    /// The cover's bounds, whether it is hidden, whether it is clipped.
+    cover: Option<(Area, bool, bool)>,
+    /// Each view: its id, `testID`, bounds, and whether it is hidden.
+    views: Vec<(nsh_core::NodeId, Option<std::sync::Arc<str>>, Area, bool)>,
+    texts: Vec<String>,
+}
+
+type Area = nsh_core::geometry::Bounds<nsh_core::geometry::Points>;
+
+/// The layout of the view `cover` ("covered by `<selector>`") names: its
+/// bounds, whether it is hidden, whether it is clipped; `None` when it is
+/// gone, or `cover` names none.
+fn cover_layout(screen: &nsh_testing::Screen, cover: &str) -> Option<(Area, bool, bool)> {
+    let selector = cover
+        .strip_prefix("covered by `")
+        .and_then(|c| c.strip_suffix('`'))?;
+    let selector = if selector.starts_with("id:") || selector.starts_with("view:") {
+        selector.to_owned()
+    } else {
+        format!("text:{selector}")
+    };
+    let layout = screen.layout(&selector).ok().flatten()?;
+    Some((layout.bounds, layout.hidden, layout.clipped))
+}
+
+impl ScreenState {
+    fn of(screen: &nsh_testing::Screen, cover: &str) -> Self {
+        let cover = cover_layout(screen, cover);
+        let views = screen
+            .layout_nodes()
+            .into_iter()
+            .map(|node| (node.id, node.test_id, node.bounds, node.hidden))
+            .collect();
+        let texts = screen.texts().into_iter().map(str::to_owned).collect();
+        Self {
+            cover,
+            views,
+            texts,
+        }
     }
 }

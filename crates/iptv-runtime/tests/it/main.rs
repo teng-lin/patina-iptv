@@ -27,6 +27,7 @@ mod ownership;
 mod parental_access;
 mod parental_recovery;
 mod persistence_safety;
+mod progress_frame;
 mod read_lane_contention;
 mod relative_organization_moves;
 mod shell_boundary;

@@ -1599,6 +1599,113 @@ fn settle_audit_sends_the_engine_nothing_unless_probing() {
 }
 
 // ---------------------------------------------------------------------------
+// The approved Back helper (`AppHeadlessExt::back_until_pressed`) against a
+// cover that outlives the Back that answers it, as a full-screen video still
+// being handed over did in #1236's CI run (docs/test-stability.md category 4).
+// ---------------------------------------------------------------------------
+
+/// How long [`CoverApp`]'s cover stays after the first Back: longer than a
+/// step's settle waits for a timer (100 ms), so the Back's own step ends with
+/// the cover still up, as a hand-over that takes a moment does.
+const COVER_BEAT: Duration = Duration::from_secs(1);
+
+/// A target under a full-screen cover. The first Back is answered at once
+/// (the page text changes) and lifts the cover [`COVER_BEAT`] later; any
+/// further Back overshoots: it leaves the page, which disables the target.
+#[component]
+fn CoverApp() -> impl IntoElement {
+    let backs = signal(0_u32);
+    let covered = signal(true);
+    let pressed = signal(false);
+    let (first_back, lift) = oneshot::channel::<()>();
+    let first_back = RefCell::new(Some(first_back));
+    let _lift = spawn(async move {
+        if lift.await.is_ok() {
+            let _timer = set_timeout(COVER_BEAT, move || covered.set(false));
+        }
+    });
+    on_back_press(move || {
+        backs.update(|n| *n += 1);
+        if let Some(first) = first_back.borrow_mut().take() {
+            let _ = first.send(());
+        }
+        true
+    });
+    view()
+        .w(px(400.0))
+        .h(px(300.0))
+        .child(text(move || match backs.get() {
+            0 => "Page open".to_owned(),
+            1 => "Page closing".to_owned(),
+            n => format!("Page left after {n} Backs"),
+        }))
+        .child(
+            view()
+                .test_id("target")
+                .disabled(move || backs.get() > 1)
+                .on_press(move || pressed.set(true))
+                .child(text(move || {
+                    if pressed.get() {
+                        "Target pressed"
+                    } else {
+                        "Target"
+                    }
+                })),
+        )
+        .child(when(
+            move || covered.get(),
+            || {
+                view()
+                    .test_id("cover")
+                    .absolute()
+                    .inset_0()
+                    .on_press(|| {})
+                    .child(text("Cover"))
+            },
+        ))
+}
+
+/// The first Back is answered while its cover stays up one beat: the helper
+/// waits for the cover to go instead of pressing Back again (which would
+/// leave the page), then presses the target with that one Back of the three
+/// it allows. On the system's clock: the beat is the app's own timer, which
+/// a paused clock would never let run while the helper waits in real time.
+#[test]
+fn back_until_pressed_waits_for_a_cover_that_outlives_its_back() {
+    let mut app = Headless::start(EngineConfig::new(Root::of::<CoverApp>())).unwrap();
+    app.wait_for("id:cover").unwrap();
+    let result = app.back_until_pressed("id:target", 3);
+    assert!(
+        app.shows("Page closing"),
+        "Back was pressed past the cover it was waiting on: {:?} ({result:?})",
+        app.screen().texts()
+    );
+    result.unwrap();
+    app.wait_for("text:Target pressed").unwrap();
+}
+
+/// A target under a cover with no Back allowed fails at once, naming the
+/// cover NSH reports and its own refusal.
+#[test]
+fn back_until_pressed_names_the_cover_when_no_back_is_allowed() {
+    let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<CoverApp>())).unwrap();
+    app.wait_for("id:cover").unwrap();
+    let error = app.back_until_pressed("id:target", 0).unwrap_err();
+    assert!(
+        error.starts_with(
+            "`id:target` is still covered by `id:cover` after 0 Back presses \
+             (back_until_pressed allows 0): "
+        ),
+        "{error}"
+    );
+    assert!(
+        error.contains("`id:target` is covered: a press there reaches `id:cover`"),
+        "{error}"
+    );
+    assert!(app.shows("Page open"), "{:?}", app.screen().texts());
+}
+
+// ---------------------------------------------------------------------------
 // Failure context: every failing wait and action names the off-engine work in
 // flight and how the previous step ended (`iptv_test_headless::failure_context`).
 // ---------------------------------------------------------------------------
@@ -1808,22 +1915,45 @@ fn failure_context_phrases() {
         exit: Exit::Quiet,
         basis: "probe_busy",
     };
+    let lane = |lane, pending, oldest_ms| iptv_runtime::StoreQueueStats {
+        lane,
+        pending,
+        oldest_age: Duration::from_millis(oldest_ms),
+        max_wait: Duration::ZERO,
+        skipped_reads: 0,
+    };
+    let idle = [lane("writer", 0, 0), lane("reader", 0, 0)];
+    // Two stores open at once: their writers add up, the oldest wins.
+    let busy = [
+        lane("writer", 2, 11_600),
+        lane("reader", 0, 0),
+        lane("writer", 1, 300),
+        lane("analysis", 1, 40),
+    ];
     assert_eq!(
-        failure_context::format(Some(&held), ended),
-        " [in flight: a@x.rs:1 (2), b (1); previous step: press ended quiet (probe_busy)]"
+        failure_context::format(Some(&held), Some(&busy), ended),
+        " [in flight: a@x.rs:1 (2), b (1); store: writer 3 queued (oldest 11.6 s), \
+         analysis 1 queued (oldest 0.0 s); previous step: press ended quiet (probe_busy)]"
     );
     assert_eq!(
-        failure_context::format(Some(&[]), Previous::NoStep),
-        " [in flight: none; previous step: none]"
+        failure_context::format(Some(&[]), Some(&idle), Previous::NoStep),
+        " [in flight: none; store: nothing queued; previous step: none]"
     );
     assert_eq!(
-        failure_context::format(None, Previous::AuditOff),
-        " [in flight: ledger off; previous step: settle audit off]"
+        failure_context::format(Some(&[]), Some(&[]), Previous::NoStep),
+        " [in flight: none; store: none open; previous step: none]"
     );
-    let once = failure_context::append("boom".into(), None, Previous::NoStep);
-    assert_eq!(once, "boom [in flight: ledger off; previous step: none]");
     assert_eq!(
-        failure_context::append(once.clone(), Some(&held), ended),
+        failure_context::format(None, None, Previous::AuditOff),
+        " [in flight: ledger off; store: off; previous step: settle audit off]"
+    );
+    let once = failure_context::append("boom".into(), None, None, Previous::NoStep);
+    assert_eq!(
+        once,
+        "boom [in flight: ledger off; store: off; previous step: none]"
+    );
+    assert_eq!(
+        failure_context::append(once.clone(), Some(&held), Some(&busy), ended),
         once
     );
 }
@@ -2026,4 +2156,98 @@ fn a_work_ledger_record_that_cannot_open_never_stops_the_app() {
         b"synthetic",
         "nothing was written over the file"
     );
+}
+
+/// The store part of a failure's context, exactly.
+fn store_of(err: &str) -> &str {
+    let start = err
+        .find("; store: ")
+        .unwrap_or_else(|| panic!("no store lanes in the failure: {err}"))
+        + "; store: ".len();
+    let len = err[start..].find("; previous step: ").unwrap();
+    &err[start..start + len]
+}
+
+/// A slow store lane reads as what it is (plan F3; B-08 read 13 queued
+/// fsyncs as a slow mount four times): with the writer lane held past a
+/// wait and a favourite's write queued behind it, the failed wait names the
+/// writer lane and how long its oldest job has waited, at least the wait.
+#[test]
+fn failure_names_the_store_lane_and_its_oldest_wait() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = crate::personalization::start(home, iptv_settings::Settings::default());
+    let app = &mut fixture.app;
+    let writer = iptv_app::hold_writer();
+    assert!(writer.wait_entered(crate::isolated::scaled_duration(Duration::from_secs(5))));
+    crate::personalization::open_program_menu(app);
+    // Local A starts as a favourite; either wording queues the same write.
+    app.press("id:menu-panel >> text:/^(Add to|Remove from) favorites$/")
+        .unwrap();
+    app.wait_outside(
+        "the favourite's write queued behind the held writer",
+        Duration::from_secs(5),
+        || {
+            iptv_runtime::open_store_lanes()
+                .iter()
+                .any(|lane| lane.lane == "writer" && lane.pending > 0)
+        },
+    )
+    .unwrap();
+    // This wait is meant to fail: its bound is the age the job must exceed.
+    let short = Duration::from_millis(300);
+    let err = app.wait_for_within("id:never", short).unwrap_err();
+    // Lanes are listed in no promised order: find the writer's entry.
+    let (pending, oldest) = store_of(&err)
+        .split(", ")
+        .find_map(|lane| {
+            let (pending, rest) = lane
+                .strip_prefix("writer ")?
+                .split_once(" queued (oldest ")?;
+            Some((pending, rest.strip_suffix(" s)")?))
+        })
+        .unwrap_or_else(|| panic!("the writer lane is not named: {err}"));
+    assert!(pending.parse::<usize>().unwrap() >= 1, "{err}");
+    assert!(
+        oldest.parse::<f64>().unwrap() >= short.as_secs_f64(),
+        "the oldest job has waited at least the failed wait: {err}"
+    );
+    drop(writer);
+}
+
+/// A lane busy with one long job and nothing behind it is not idle: the
+/// failed wait's store part says nothing is queued, never `idle`, while the
+/// held writer runs.
+#[test]
+fn failure_does_not_call_a_busy_writer_idle() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = crate::personalization::start(home, iptv_settings::Settings::default());
+    let app = &mut fixture.app;
+    // The app's startup still reads and writes the store (the guide window,
+    // the stored source's load): hold the writer only once that work has
+    // ended, or it queues behind the hold and the lane is not empty.
+    app.wait_outside(
+        "the startup's store work to end",
+        Duration::from_secs(10),
+        || iptv_import::work_ledger::held() == 0,
+    )
+    .unwrap();
+    let writer = iptv_app::hold_writer();
+    assert!(writer.wait_entered(crate::isolated::scaled_duration(Duration::from_secs(5))));
+    assert!(
+        iptv_runtime::open_store_lanes()
+            .iter()
+            .all(|lane| lane.pending == 0),
+        "nothing is queued behind the held writer"
+    );
+    // This wait is meant to fail.
+    let err = app
+        .wait_for_within("id:never", Duration::from_millis(300))
+        .unwrap_err();
+    let store = store_of(&err);
+    assert!(
+        !store.contains("idle"),
+        "the held writer is called idle: {err}"
+    );
+    assert_eq!(store, "nothing queued", "{err}");
+    drop(writer);
 }

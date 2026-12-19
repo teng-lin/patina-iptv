@@ -52,10 +52,12 @@ use std::time::{Duration, Instant};
 pub const IMPORT: Duration = Duration::from_secs(20);
 
 /// The app time an import's progress loop sleeps between two reports
-/// (`iptv_runtime`'s `PROGRESS_FRAME`). What the loop does once the import
-/// ends (show the playlist, stop playback, keep a guide check) waits behind
-/// it: wait for that with [`Headless::run_until`] or
-/// [`Headless::wait_for_import`].
+/// (`iptv_runtime`'s `PROGRESS_FRAME`). Only a further progress report waits
+/// it out: the import's result, and what the loop does once the import ends
+/// (show the playlist, stop playback, keep a guide check), are handled at
+/// once, so a real-time wait at a held clock sees them. Progress shown while
+/// an import runs still needs app time: wait for it with
+/// [`Headless::run_until`] or [`Headless::wait_for_import`].
 pub const PROGRESS_FRAME: Duration = Duration::from_millis(100);
 
 /// Parses a wait scale factor from an environment variable value or raw string.
@@ -588,7 +590,8 @@ impl Headless {
     }
 
     /// `result` with [`failure_context`] added to its error: the work in
-    /// flight now and how the last action ended. Nothing on success.
+    /// flight now, what the store's lanes have waiting, and how the last
+    /// action ended. Nothing on success.
     fn with_failure_context<T>(&mut self, result: Result<T, String>) -> Result<T, String> {
         result.map_err(|err| self.add_failure_context(err, true))
     }
@@ -604,7 +607,12 @@ impl Headless {
             Some(audit) => audit.previous_step(pending),
             None => failure_context::Previous::AuditOff,
         };
-        failure_context::append(err, audit::in_flight().as_deref(), previous)
+        failure_context::append(
+            err,
+            audit::in_flight().as_deref(),
+            failure_context::store_lanes().as_deref(),
+            previous,
+        )
     }
 
     /// A hold was released since the scenario last settled (a server's

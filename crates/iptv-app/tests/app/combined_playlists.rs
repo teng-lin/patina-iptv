@@ -661,7 +661,7 @@ fn an_untouched_combined_guide_stays_at_the_top_as_an_earlier_playlist_loads() {
     let Some(home) = isolated!() else { return };
     let (mut app, release) = second_playlist_first(&home);
     release_playlist(&release);
-    step(app.wait_for_import("id:guide-row >> text:Only Alpha"));
+    step(app.wait_for_within("id:guide-row >> text:Only Alpha", crate::headless::IMPORT));
     step(app.wait_for("id:guide-header-details >> text:Alpha · News"));
     step(app.wait_for("id:guide-header-details >> text:Only Alpha"));
 }
@@ -677,7 +677,7 @@ fn a_chosen_combined_guide_row_is_followed_as_an_earlier_playlist_loads() {
     step(app.press_key("up"));
     step(app.wait_for("id:guide-header-details >> text:Shared"));
     release_playlist(&release);
-    step(app.wait_for_import("id:guide-row >> text:Only Alpha"));
+    step(app.wait_for_within("id:guide-row >> text:Only Alpha", crate::headless::IMPORT));
     step(app.wait_for("id:guide-header-details >> text:Shared"));
     step(app.wait_for("id:guide-header-details >> text:Beta · News"));
 }

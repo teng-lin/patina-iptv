@@ -18,6 +18,7 @@ mod lex;
 mod limits;
 mod lists;
 mod paths;
+mod press_probes;
 mod round_two;
 mod seams;
 mod shared_test_hooks;

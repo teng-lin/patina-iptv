@@ -1052,8 +1052,9 @@ fn manual_guide_updates_keep_the_backoff_when_work_ends_under_an_older_generatio
     // failed update. Wait for the action that belongs to that result.
     let retry = "id:guide-sources-screen >> text:Retry";
     let source = s.source;
-    // The back-off is no UI state: look again every 50 ms, the clock fixed
-    // but for the import's progress frames.
+    // The back-off is no UI state: look again at every step of `run_until`,
+    // which moves the clock one progress frame (100 ms) per look. The
+    // import's result itself never waits for a frame.
     step(s.app.run_until(
         "the failed download set its back-off and showed Retry",
         IMPORT,

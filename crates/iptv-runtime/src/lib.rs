@@ -74,6 +74,8 @@ pub mod boundary_delay;
 #[cfg(feature = "test-support")]
 mod testing;
 #[cfg(feature = "test-support")]
+pub use store_service::open_store_lanes;
+#[cfg(feature = "test-support")]
 pub use testing::TestGate;
 
 /// Shell observations needed to prioritize reads and avoid replacing active playback.

@@ -41,6 +41,7 @@ pub(crate) enum StoreNotice {
     ImportsUnavailable,
     GuideChangesSaveFailed,
     FinishCurrentGuideChangesFirst,
+    WaitForTheGuideChangesStep,
     ChangeSaveFailed,
     ListReloadFailed,
     ChannelBlockedByGroup,

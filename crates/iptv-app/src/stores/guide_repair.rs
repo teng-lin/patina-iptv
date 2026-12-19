@@ -486,6 +486,14 @@ impl GuideRepairStore {
 
     pub(crate) fn activate(&self, row: Row) {
         if self.state(|s| s.busy).unwrap_or(true) && row != Row::Back {
+            // A step is running (the screen says "Loading…") and the rows
+            // shown are the last step's: a press is answered, not dropped.
+            // Waiting would apply a row the viewer chose before the step's
+            // result changed it. A closed screen has no viewer to tell.
+            if self.is_open() {
+                self.notices()
+                    .notify(StoreNotice::WaitForTheGuideChangesStep);
+            }
             return;
         }
         self.update(|s| s.focus_row(row.clone()));
@@ -1247,6 +1255,48 @@ mod tests {
             undo_valid();
             state.drain();
             assert_eq!(*state.undo_calls.borrow(), [commit_b.id]);
+        });
+    }
+
+    /// A second Preview is made while the first preview's Apply row is still
+    /// shown. An Apply pressed meanwhile is not the viewer's choice of the new
+    /// preview, and not dropped either: the screen says to wait, applies
+    /// nothing, and once the preview is made Apply asks for the PIN.
+    #[test]
+    fn an_apply_pressed_while_a_preview_is_made_is_refused_with_a_reason() {
+        with_store(|store, state| {
+            store.add(channel(1, "channel-a"), model::Target::Automatic, WINDOW);
+            state.drain();
+            state.preview_result.replace(Some(plan("first")));
+            store.activate(Row::Preview);
+            state.drain();
+            state.pin_required.set(true);
+
+            let (complete, pending) = futures_channel::oneshot::channel();
+            state.preview_reply.replace(Some(pending));
+            store.activate(Row::Preview);
+            let mut task = state.tasks.borrow_mut().pop().expect("preview task");
+            let mut context = Context::from_waker(Waker::noop());
+            assert_eq!(task.as_mut().poll(&mut context), Poll::Pending);
+
+            store.activate(Row::Apply);
+            assert_eq!(
+                *state.notices.borrow(),
+                [StoreNotice::WaitForTheGuideChangesStep],
+                "the press is answered"
+            );
+            assert!(state.pending_pin.borrow().is_none(), "nothing applied yet");
+            assert!(state.apply_calls.borrow().is_empty());
+
+            complete
+                .send(Ok(plan("second")))
+                .expect("preview is pending");
+            assert_eq!(task.as_mut().poll(&mut context), Poll::Ready(()));
+            store.activate(Row::Apply);
+            assert!(
+                state.pending_pin.borrow().is_some(),
+                "Apply asks for the PIN"
+            );
         });
     }
 }
