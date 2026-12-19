@@ -238,6 +238,18 @@ fn crate_stability_counts(
                     count(i, "elapsed-bound");
                 }
             }
+            // A blocking wait bounded by a literal real-time limit: these block
+            // on std primitives, so a paused Tokio clock does not make them
+            // virtual. (Z4 delta audit: they escaped the deadline rule.)
+            // `park_timeout` is left out: its literal is a poll interval.
+            [
+                ".",
+                "recv_timeout" | "wait_entered" | "flush_files" | "flush",
+                "(",
+                argument @ ..,
+            ] if literal_duration(argument) => {
+                count(i, "unscaled-wait");
+            }
             [".", "notify_waiters", "(", ..] => count(i, "notify-waiters"),
             ["drop", "(", name, ")", ..] if i == 0 || tokens[i - 1] != "." => {
                 // A bound listener's port, read and then freed: the next
@@ -279,6 +291,15 @@ fn crate_stability_counts(
         }
     }
     counts
+}
+
+/// Whether `tokens` start with a literal `Duration::from_…` (or `ZERO`/`MAX`),
+/// spelled with or without `std::time::`.
+fn literal_duration(tokens: &[&str]) -> bool {
+    let rest = tokens
+        .strip_prefix(&["std", "::", "time", "::"][..])
+        .unwrap_or(tokens);
+    matches!(rest, ["Duration", "::", name, ..] if name.starts_with("from_"))
 }
 
 /// What one source file's test code counts: the whole file when it is a test
@@ -441,6 +462,39 @@ fn unscaled_deadline_fires_on_a_real_deadline_and_skips_scaled_and_paused_ones()
     assert_eq!(
         counts_of(source, "c/src/x.rs"),
         keyed(&[("c/src/x.rs::real unscaled-deadline", 4)])
+    );
+}
+
+#[test]
+fn unscaled_wait_fires_on_literal_blocking_limits_even_on_a_paused_clock() {
+    let source = r#"
+        #[cfg(test)]
+        mod tests {
+            fn real() {
+                rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert!(gate.wait_entered(std::time::Duration::from_secs(5)));
+                assert!(owner.flush_files(std::time::Duration::from_secs(2)));
+                assert!(files.flush(Duration::from_secs(20)));
+            }
+            fn scaled() {
+                rx.recv_timeout(scaled_duration(Duration::from_secs(5))).unwrap();
+                rx.recv_timeout(limit).unwrap();
+                writer.flush().unwrap();
+                gate.wait_entered(WAIT);
+                std::thread::park_timeout(Duration::from_millis(5));
+            }
+            #[tokio::test(start_paused = true)]
+            async fn paused() {
+                rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+        }
+    "#;
+    assert_eq!(
+        counts_of(source, "c/src/x.rs"),
+        keyed(&[
+            ("c/src/x.rs::paused unscaled-wait", 1),
+            ("c/src/x.rs::real unscaled-wait", 4),
+        ])
     );
 }
 
