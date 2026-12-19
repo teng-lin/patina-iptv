@@ -128,6 +128,11 @@ nsh-engine.workspace = true
 nsh-testing.workspace = true
 tempfile.workspace = true
 
+# The VPN tests' bounded child wait scales by IPTV_TEST_WAIT_SCALE
+# (iptv_net::testing), like every other non-app wait.
+[target.'cfg(any(target_os = "android", target_os = "linux", target_os = "macos", windows))'.dev-dependencies]
+iptv-net = { workspace = true, features = ["vpn", "test-support"] }
+
 [lints]
 workspace = true
 
