@@ -349,8 +349,22 @@ impl Runtime {
         await_progress: bool,
     ) -> impl Future<Output = Result<CatalogResult, Error>> + '_ {
         let token = self.vod.begin_catalog();
+        self.vod_catalog_pages_with_token(query, offset, at_least, await_progress, token)
+    }
+
+    fn vod_catalog_pages_with_token(
+        &self,
+        query: Query,
+        offset: u32,
+        at_least: u32,
+        await_progress: bool,
+        token: CancelToken,
+    ) -> impl Future<Output = Result<CatalogResult, Error>> + '_ {
         let services = self.services();
         async move {
+            if token.is_canceled() {
+                return Err(unavailable());
+            }
             if await_progress && query.continue_watching {
                 self.vod.wait_for_progress(None, Some(&token)).await?;
             }
@@ -397,60 +411,76 @@ impl Runtime {
 
     /// Read a catalog or shelf page independently of queued saves when
     /// `await_progress` is false. The caller can then refresh after the save.
-    pub async fn vod_list(
+    pub fn vod_list(
         &self,
         request: ListQuery,
         await_progress: bool,
-    ) -> Result<ListPage, Error> {
-        let page = match request {
-            ListQuery::Catalog {
-                query,
-                offset,
-                at_least,
-            } => {
-                let (cards, more, sources, categories) = self
-                    .vod_catalog_pages(query, offset, at_least.max(1), await_progress)
-                    .await?;
-                return Ok(ListPage {
-                    page: DiscoveryPage {
-                        cards,
-                        more,
-                        start: offset,
-                    },
-                    filters: Some((sources, categories)),
-                });
-            }
-            ListQuery::Discovery(query) => {
-                self.vod_discovery_with_progress(query, await_progress)
-                    .await?
-            }
-            ListQuery::Around { shelf, key } => {
-                self.vod_discovery_around_with_progress(shelf, key, await_progress)
-                    .await?
-            }
-            ListQuery::DiscoveryWindow {
-                shelf,
-                anchor,
-                start,
-                loaded,
-            } => {
-                let cancel = self.vod.begin_discovery();
-                if await_progress && shelf == Shelf::ContinueWatching {
-                    self.vod.wait_for_progress(None, Some(&cancel)).await?;
-                }
-                let mut page = self
-                    .services()
-                    .vod()
-                    .discovery_window(shelf, anchor, start, loaded, cancel)
-                    .await?;
-                self.vod_redact_protected(&mut page.cards).await?;
-                page
-            }
+    ) -> impl Future<Output = Result<ListPage, Error>> + '_ {
+        let token = match &request {
+            ListQuery::Catalog { .. } => self.vod.begin_catalog(),
+            ListQuery::Discovery(_)
+            | ListQuery::Around { .. }
+            | ListQuery::DiscoveryWindow { .. } => self.vod.begin_discovery(),
         };
-        Ok(ListPage {
-            page,
-            filters: None,
-        })
+        let services = self.services();
+        async move {
+            if token.is_canceled() {
+                return Err(unavailable());
+            }
+            let page = match request {
+                ListQuery::Catalog {
+                    query,
+                    offset,
+                    at_least,
+                } => {
+                    let (cards, more, sources, categories) = self
+                        .vod_catalog_pages_with_token(
+                            query,
+                            offset,
+                            at_least.max(1),
+                            await_progress,
+                            token,
+                        )
+                        .await?;
+                    return Ok(ListPage {
+                        page: DiscoveryPage {
+                            cards,
+                            more,
+                            start: offset,
+                        },
+                        filters: Some((sources, categories)),
+                    });
+                }
+                ListQuery::Discovery(query) => {
+                    self.vod_discovery_with_token(query, await_progress, token)
+                        .await?
+                }
+                ListQuery::Around { shelf, key } => {
+                    self.vod_discovery_around_with_token(shelf, key, await_progress, token)
+                        .await?
+                }
+                ListQuery::DiscoveryWindow {
+                    shelf,
+                    anchor,
+                    start,
+                    loaded,
+                } => {
+                    if await_progress && shelf == Shelf::ContinueWatching {
+                        self.vod.wait_for_progress(None, Some(&token)).await?;
+                    }
+                    let mut page = services
+                        .vod()
+                        .discovery_window(shelf, anchor, start, loaded, token)
+                        .await?;
+                    self.vod_redact_protected(&mut page.cards).await?;
+                    page
+                }
+            };
+            Ok(ListPage {
+                page,
+                filters: None,
+            })
+        }
     }
 
     /// One bounded page of a cross-source discovery shelf (Continue
@@ -480,8 +510,20 @@ impl Runtime {
         await_progress: bool,
     ) -> impl Future<Output = Result<DiscoveryPage, Error>> + '_ {
         let token = self.vod.begin_discovery();
+        self.vod_discovery_with_token(query, await_progress, token)
+    }
+
+    fn vod_discovery_with_token(
+        &self,
+        query: DiscoveryQuery,
+        await_progress: bool,
+        token: CancelToken,
+    ) -> impl Future<Output = Result<DiscoveryPage, Error>> + '_ {
         let services = self.services();
         async move {
+            if token.is_canceled() {
+                return Err(unavailable());
+            }
             if await_progress && query.shelf == Shelf::ContinueWatching {
                 self.vod.wait_for_progress(None, Some(&token)).await?;
             }
@@ -512,8 +554,21 @@ impl Runtime {
         await_progress: bool,
     ) -> impl Future<Output = Result<DiscoveryPage, Error>> + '_ {
         let token = self.vod.begin_discovery();
+        self.vod_discovery_around_with_token(shelf, key, await_progress, token)
+    }
+
+    fn vod_discovery_around_with_token(
+        &self,
+        shelf: Shelf,
+        key: Key,
+        await_progress: bool,
+        token: CancelToken,
+    ) -> impl Future<Output = Result<DiscoveryPage, Error>> + '_ {
         let services = self.services();
         async move {
+            if token.is_canceled() {
+                return Err(unavailable());
+            }
             if await_progress && shelf == Shelf::ContinueWatching {
                 self.vod.wait_for_progress(None, Some(&token)).await?;
             }
@@ -2178,6 +2233,93 @@ mod tests {
         );
         let (cards, _, _, _) = owner.services().block_on(newest).unwrap();
         assert_eq!(cards.len(), 2);
+
+        assert!(owner.drain_services());
+    }
+    #[test]
+    fn vod_list_cancels_stale_read_before_first_poll() {
+        use iptv_providers::{
+            HttpResponse, SecretUrl,
+            model::{M3uSourceConfig, Source},
+        };
+        use std::rc::Rc;
+
+        let directory = tempfile::tempdir().unwrap();
+        let database_key = crate::model::DatabaseKey::from_bytes([0x75; 32]);
+        let mut store = iptv_store_sqlite::Store::open_encrypted(
+            directory.path().join("iptv.sqlite"),
+            &database_key,
+        )
+        .unwrap();
+        let source = store
+            .add_source(&Source {
+                name: "Generated catalog playlist".into(),
+                config: SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new("https://example.test/generated-list.m3u"),
+                    user_agent: None,
+                    referrer: None,
+                    origin: None,
+                }),
+            })
+            .unwrap();
+        let movies = iptv_providers::xtream::parse_vod_streams(&HttpResponse::ok(
+            r#"[{"stream_id":1,"name":"Generated alpha"},{"stream_id":2,"name":"Generated beta"}]"#,
+        ))
+        .unwrap();
+        store
+            .replace_catalog(source, &[], &[], &movies.items, &[])
+            .unwrap();
+        drop(store);
+
+        let owner = Rc::new(Runtime::new(crate::Ports::new(
+            directory.path().to_owned(),
+            move |_| Ok(database_key.clone()),
+        )));
+        owner.bind_tasks(drop, |_| Box::pin(std::future::pending()));
+        owner.start_services();
+        crate::settings::load(&owner);
+
+        let catalog_query = || ListQuery::Catalog {
+            query: Query::default(),
+            offset: 0,
+            at_least: 1,
+        };
+
+        // Explicit cancel before first poll must cancel the unpolled vod_list.
+        let pending = owner.vod_list(catalog_query(), false);
+        owner.vod_catalog_cancel();
+        assert!(
+            owner.services().block_on(pending).is_err(),
+            "vod_list canceled before first poll must not run"
+        );
+
+        // A newer vod_list created before the earlier one is polled must cancel
+        // the stale read and still succeed itself.
+        let stale = owner.vod_list(catalog_query(), false);
+        let newest = owner.vod_list(catalog_query(), false);
+        assert!(
+            owner.services().block_on(stale).is_err(),
+            "stale unpolled vod_list must be canceled by a newer vod_list"
+        );
+        let page = owner.services().block_on(newest).unwrap();
+        assert_eq!(page.page.cards.len(), 2);
+
+        // Discovery vod_list also registers its cancel token at call time.
+        let discovery = ListQuery::Discovery(DiscoveryQuery::first(Shelf::RecentlyAdded));
+        let pending_discovery = owner.vod_list(discovery.clone(), false);
+        owner.vod_discovery_cancel();
+        assert!(
+            owner.services().block_on(pending_discovery).is_err(),
+            "discovery vod_list canceled before first poll must not run"
+        );
+        let stale_discovery = owner.vod_list(discovery.clone(), false);
+        let newest_discovery = owner.vod_list(discovery, false);
+        assert!(
+            owner.services().block_on(stale_discovery).is_err(),
+            "stale unpolled discovery vod_list must be canceled by a newer one"
+        );
+        let discovery_page = owner.services().block_on(newest_discovery).unwrap();
+        assert_eq!(discovery_page.page.cards.len(), 2);
 
         assert!(owner.drain_services());
     }

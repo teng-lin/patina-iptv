@@ -3363,6 +3363,137 @@ mod tests {
     }
 
     #[test]
+    fn closing_vod_cancels_the_in_flight_catalog_read() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let queue = Rc::new(TestQueue::default());
+        let (release, held) = futures_channel::oneshot::channel();
+        let state = Rc::new(RefCell::new(FakeVodState {
+            cards: vec![card("a")],
+            list_reply: Some(held),
+            ..Default::default()
+        }));
+        let (owner, store) = create_root(|| {
+            VodStore::new(
+                FakeVodPort(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                VodHooks::default(),
+            )
+        });
+
+        store.open(Kind::Movie);
+        queue.pump();
+        assert!(store.chrome().busy);
+        assert_eq!(state.borrow().catalog_cancels, 0);
+
+        store.close();
+        assert!(!store.is_open());
+        assert_eq!(
+            state.borrow().catalog_cancels,
+            1,
+            "closing VOD cancels the in-flight catalog read"
+        );
+
+        release.send(()).unwrap();
+        queue.pump();
+        assert!(!store.is_open());
+        owner.dispose();
+    }
+
+    #[test]
+    fn back_closing_vod_cancels_the_in_flight_catalog_read() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let queue = Rc::new(TestQueue::default());
+        let (release, held) = futures_channel::oneshot::channel();
+        let state = Rc::new(RefCell::new(FakeVodState {
+            cards: vec![card("a")],
+            list_reply: Some(held),
+            ..Default::default()
+        }));
+        let (owner, store) = create_root(|| {
+            VodStore::new(
+                FakeVodPort(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                VodHooks::default(),
+            )
+        });
+
+        store.open(Kind::Movie);
+        queue.pump();
+        assert!(store.chrome().busy);
+        assert_eq!(state.borrow().catalog_cancels, 0);
+
+        store.screen.update(|s| {
+            s.categories_open = true;
+            s.control = Control::Navigation;
+        });
+        assert!(store.back());
+        assert!(!store.is_open());
+        assert_eq!(
+            state.borrow().catalog_cancels,
+            1,
+            "Back closing VOD cancels the in-flight catalog read"
+        );
+
+        release.send(()).unwrap();
+        queue.pump();
+        assert!(!store.is_open());
+        owner.dispose();
+    }
+
+    #[test]
+    fn starting_playback_cancels_the_in_flight_catalog_read() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let queue = Rc::new(TestQueue::default());
+        let first = card("a");
+        let (list_release, list_held) = futures_channel::oneshot::channel();
+        let (play_release, play_held) = futures_channel::oneshot::channel();
+        let state = Rc::new(RefCell::new(FakeVodState {
+            cards: vec![first.clone()],
+            list_reply: Some(list_held),
+            play_reply: Some(play_held),
+            ..Default::default()
+        }));
+        let (owner, store) = create_root(|| {
+            VodStore::new(
+                FakeVodPort(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                VodHooks::default(),
+            )
+        });
+
+        store.open(Kind::Movie);
+        queue.pump();
+        assert!(store.chrome().busy);
+        assert_eq!(state.borrow().catalog_cancels, 0);
+
+        store.select(first.key);
+        queue.pump();
+        assert!(store.chrome().has_details);
+        assert_eq!(state.borrow().catalog_cancels, 0);
+
+        store.play(false);
+        queue.pump();
+        assert_eq!(state.borrow().catalog_cancels, 0);
+
+        play_release.send(()).unwrap();
+        queue.pump();
+        assert!(!store.is_open());
+        assert_eq!(
+            state.borrow().catalog_cancels,
+            1,
+            "handing off to the player cancels the in-flight catalog read"
+        );
+
+        list_release.send(()).unwrap();
+        queue.pump();
+        assert!(!store.is_open());
+        owner.dispose();
+    }
+
+    #[test]
     fn down_on_the_last_row_of_the_poster_grid_loads_more() {
         // Two columns, asked after the move: from the second card on, the
         // focus ends with no loaded card below it.
