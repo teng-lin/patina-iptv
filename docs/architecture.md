@@ -182,8 +182,12 @@ macro.
 
 ### Review lines for new code in `iptv-app`
 
-Four questions for a reviewer, asked of new code only. They do not call for
-rewriting what exists.
+Ten questions for a reviewer, asked of new code only. They do not call for
+rewriting what exists. Lines 5 to 10 come from the flaky-test breakdown of
+2026-12-18: production bugs that made the same guess about timing that a
+flaky test makes. They have no mechanical guard: a scan for line 5 was
+piloted and dropped, because it flagged 158 units on master and could not
+tell the bug's shape from its fixed form.
 
 1. **Facts by question, commands through an owner.** A feature asks another
    feature for facts by a named question. It commands across features only
@@ -200,6 +204,23 @@ rewriting what exists.
 4. **Workflow state lives in a store.** New workflow state goes in a store
    with named questions, not in `root/` or `playback/`. Otherwise the tune
    and Sports pattern grows back.
+5. **Late code does not move the viewer.** Code that runs later (after a
+   reply, a timer or a data change) may change data. It moves the focus,
+   scrolls, inserts rows under the cursor or closes a layer only if it
+   answers the request that the viewer's still-waiting action issued, or
+   what the layer shows no longer exists.
+6. **A busy store says what each input does.** While a store is busy, each
+   input it receives is acted on, held as the latest, made to wait, or
+   refused with a reason. It is never dropped silently and never applied
+   twice.
+7. **"Not read yet" is not "empty".** They are different values, and a read
+   that follows the app's own write sees that write.
+8. **Commands name their target by identity,** never by row position.
+9. **The newest answer wins.** A reply is applied only if it is still the
+   newest answer to its question. When a reply is discarded, nothing on
+   screen is left waiting for it.
+10. **"Done" follows the release.** An operation reports done only after the
+    resource it held is released.
 
 A path removed from a tree stays removed with a zero-check from
 [seams](../crates/iptv-app/tests/app/architecture/seams.rs). It takes the
