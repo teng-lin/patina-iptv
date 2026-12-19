@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """No release build turns on a test-only feature.
 
-The work ledger (`iptv_import::work_ledger`) hooks production code, gated on
-the `work-ledger` feature, which only test builds enable (through each
-crate's `test-support`). This check has two parts.
+Two test-only features change production code, and only test builds enable
+them (through each crate's `test-support`): the work ledger
+(`iptv_import::work_ledger`, feature `work-ledger`) hooks it, and
+`iptv-runtime`'s `test-pin-cost` hashes parental PINs at 1,000 PBKDF2 rounds
+instead of the shipped 210,000. This check has two parts.
 
 1. The release recipe. It reads `.github/workflows/release.yml`, the
    workflows it calls (except the validation gate, `TEST_GATES`), their
@@ -30,7 +32,8 @@ crate's `test-support`). This check has two parts.
    build scripts make outside the release workflows, are queried as well.
 
 Each run also queries a test build (the app with `test-support`) the same
-way and requires the ledger there, so a query that went blind fails too.
+way and requires both features there (`CONTROL_REQUIRES`), so a query that
+went blind to either fails too.
 The parsing is tested by tools/ci/test-shipped-features.py.
 """
 from dataclasses import dataclass, field
@@ -43,7 +46,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 # Test-only features no release build may turn on; extend as new ones appear.
-FORBIDDEN_FEATURES = ("work-ledger", "test-support")
+FORBIDDEN_FEATURES = ("work-ledger", "test-pin-cost", "test-support")
 FORBIDDEN_PACKAGES = ("iptv-test-headless",)
 
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
@@ -350,6 +353,8 @@ def builds(root=ROOT):
 # A test build: the positive control.
 CONTROL = ("iptv-app with test-support", ["-p", "iptv-app", "--target", SHIPPED["iptv-app"][0],
                                           "--features", "iptv-app/test-support"])
+# What the control must show, so the query can see each forbidden feature.
+CONTROL_REQUIRES = (("iptv-import", "work-ledger"), ("iptv-runtime", "test-pin-cost"))
 
 FEATURE_NODE = re.compile(r'^(\S+) feature "([^"]+)"')
 
@@ -403,11 +408,12 @@ def check(root=ROOT, runner=subprocess.run, out=sys.stdout):
     print(f"ok: {len(commands)} build commands in the release recipe are covered", file=out)
     name, arguments = CONTROL
     control = enabled(tree(arguments, root, runner))
-    if "work-ledger" not in control.get("iptv-import", set()):
-        print(f"error: the query found no iptv-import/work-ledger in a test build ({name}); "
-              "it cannot see the ledger, so it proves nothing", file=out)
-        return 1
-    print(f"ok: the query sees iptv-import/work-ledger in a test build ({name})", file=out)
+    for package, feature in CONTROL_REQUIRES:
+        if feature not in control.get(package, set()):
+            print(f"error: the query found no {package}/{feature} in a test build ({name}); "
+                  "it cannot see that feature, so it proves nothing", file=out)
+            return 1
+        print(f"ok: the query sees {package}/{feature} in a test build ({name})", file=out)
     failed = 0
     for name, arguments in builds(root):
         found = problems(enabled(tree(arguments, root, runner)))
@@ -417,7 +423,7 @@ def check(root=ROOT, runner=subprocess.run, out=sys.stdout):
         else:
             print(f"ok: {name}", file=out)
     if failed:
-        print("A shipped build must never enable the work ledger or test support; find the "
+        print("A shipped build must never enable the work ledger, the PIN test cost or test support; find the "
               "normal dependency that turns it on with `cargo tree -e features -i <crate>`.",
               file=out)
     return failed

@@ -568,16 +568,7 @@ fn favorite_actions_run_once_per_remote_hold_for_default_and_custom_keys() {
 fn protect_local_c(path: &Path, source: iptv_store_sqlite::SourceId) {
     let mut store = crate::isolated::open_database(path).unwrap();
     store
-        .set_parental_credential(&iptv_store_sqlite::parental::ParentalCredential {
-            salt: [0x63; 16],
-            verifier: [
-                108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236, 123, 169,
-                134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
-            ],
-            recovery_verifier: [0; 32],
-            failures: 0,
-            retry_after: 0,
-        })
+        .set_parental_credential(&crate::parental::pin_2468())
         .unwrap();
     let m = iptv_providers::m3u::parse_m3u(personalization::M3U);
     store
@@ -1273,7 +1264,6 @@ fn the_recently_watched_strip_follows_channel_numbers() {
 /// stays; with the PIN, it empties (#770).
 #[test]
 fn the_strips_clear_asks_for_the_settings_pin() {
-    use iptv_store_sqlite::parental::ParentalCredential;
     const CHANNEL: &str = "id:recent-strip-channel";
     let Some(home) = tv_isolated!() else { return };
     let (mut fixture, lifetime, _) = tv_with(
@@ -1290,16 +1280,7 @@ fn the_strips_clear_asks_for_the_settings_pin() {
             // The PIN 2468 (`parental::aggregate_playlist_reorder_requires_the_settings_pin`).
             crate::isolated::open_database(path)
                 .unwrap()
-                .set_parental_credential(&ParentalCredential {
-                    salt: [0x63; 16],
-                    verifier: [
-                        108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236,
-                        123, 169, 134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
-                    ],
-                    recovery_verifier: [0; 32],
-                    failures: 0,
-                    retry_after: 0,
-                })
+                .set_parental_credential(&crate::parental::pin_2468())
                 .unwrap();
         },
     );

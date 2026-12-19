@@ -1222,16 +1222,7 @@ fn saving_a_playlist_order_draft_rechecks_settings_access() {
     let zulu = seed(&mut store, home.path(), "Zulu");
     store.set_all_playlists(true).unwrap();
     store
-        .set_parental_credential(&iptv_store_sqlite::parental::ParentalCredential {
-            salt: [0x63; 16],
-            verifier: [
-                108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236, 123, 169,
-                134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
-            ],
-            recovery_verifier: [0; 32],
-            failures: 0,
-            retry_after: 0,
-        })
+        .set_parental_credential(&crate::parental::pin_2468())
         .unwrap();
     drop(store);
     let mut settings = Settings::new();

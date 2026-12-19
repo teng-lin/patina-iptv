@@ -38,10 +38,48 @@ pub(crate) struct TargetAccessSnapshot {
     pub guide_blocked: bool,
 }
 
-fn hash(secret: &[u8], salt: &[u8]) -> [u8; 32] {
-    let mut out = [0; 32];
-    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(secret, salt, 210_000, &mut out);
-    out
+/// The PBKDF2-SHA256 cost of the PIN and recovery-code verifiers. Every hash
+/// goes through [`pin_hash::COST`]; the module's private field means no caller
+/// can hash at a cost of its own, so the checks below see the cost callers use.
+mod pin_hash {
+    #[derive(Clone, Copy)]
+    pub(super) struct Cost(u32);
+
+    impl Cost {
+        pub(super) fn hash(self, secret: &[u8], salt: &[u8]) -> [u8; 32] {
+            let mut out = [0; 32];
+            pbkdf2::pbkdf2_hmac::<sha2::Sha256>(secret, salt, self.0, &mut out);
+            out
+        }
+
+        #[cfg(test)]
+        pub(super) const fn iterations(self) -> u32 {
+            self.0
+        }
+    }
+
+    /// The cost in every shipped build. A stored verifier records no cost, so
+    /// changing this locks out every PIN already set.
+    #[cfg_attr(
+        all(feature = "test-pin-cost", not(test)),
+        expect(dead_code, reason = "a test-support build hashes at the test cost")
+    )]
+    pub(super) const SHIPPED: Cost = Cost(210_000);
+
+    /// The cost in test builds only: unit tests (`cfg(test)`) and the
+    /// `test-pin-cost` feature, which `test-support` turns on and no shipped
+    /// build can (`tools/ci/shipped-features.py`). In a debug build under load
+    /// the real cost took 6–33 s per hash (docs/test-stability.md category 6);
+    /// 1,000 rounds still run the whole PBKDF2 loop, in about 3 ms.
+    #[cfg(any(test, feature = "test-pin-cost"))]
+    pub(super) const COST: Cost = Cost(1_000);
+    #[cfg(not(any(test, feature = "test-pin-cost")))]
+    pub(super) const COST: Cost = SHIPPED;
+
+    // Every build without the test cost (all shipped ones) hashes at the real
+    // cost: this reads the cost every caller hashes with.
+    #[cfg(not(any(test, feature = "test-pin-cost")))]
+    const _: () = assert!(COST.0 == 210_000);
 }
 
 fn verify(store: &mut Store, secret: &[u8], recovery: bool, now: i64) -> Result<(), Error> {
@@ -52,7 +90,7 @@ fn verify(store: &mut Store, secret: &[u8], recovery: bool, now: i64) -> Result<
     if record.retry_after > now {
         return Err(Error::RetryAfter((record.retry_after - now) as u64));
     }
-    let digest = Zeroizing::new(hash(secret, &record.salt));
+    let digest = Zeroizing::new(pin_hash::COST.hash(secret, &record.salt));
     let expected = if recovery {
         &record.recovery_verifier
     } else {
@@ -99,8 +137,8 @@ fn replace_pin(
     );
     let record = ParentalCredential {
         salt,
-        verifier: hash(new.bytes(), &salt),
-        recovery_verifier: hash(code.as_bytes(), &salt),
+        verifier: pin_hash::COST.hash(new.bytes(), &salt),
+        recovery_verifier: pin_hash::COST.hash(code.as_bytes(), &salt),
         failures: 0,
         retry_after: 0,
     };
@@ -426,4 +464,37 @@ impl ParentalRepo {
 
 fn settings_locked() -> StoreError {
     StoreError::Unavailable(SETTINGS_LOCKED_REASON)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The synthetic PIN 2468 with salt 0x63 at the shipped cost: the bytes a
+    /// production build stores (vector from Python's `hashlib.pbkdf2_hmac`).
+    #[test]
+    fn the_shipped_pin_hash_is_pbkdf2_sha256_at_210000_iterations() {
+        assert_eq!(pin_hash::SHIPPED.iterations(), 210_000);
+        assert_eq!(
+            pin_hash::SHIPPED.hash(b"2468", &[0x63; 16]),
+            [
+                108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236, 123, 169,
+                134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
+            ]
+        );
+    }
+
+    /// The same PIN at the test cost: the verifier the app scenarios seed
+    /// (`tests/app/parental.rs`, `pin_2468`).
+    #[test]
+    fn test_builds_hash_at_1000_iterations() {
+        assert_eq!(pin_hash::COST.iterations(), 1_000);
+        assert_eq!(
+            pin_hash::COST.hash(b"2468", &[0x63; 16]),
+            [
+                120, 241, 46, 40, 84, 55, 24, 86, 77, 157, 82, 97, 193, 26, 63, 9, 41, 97, 145, 11,
+                62, 176, 229, 114, 236, 187, 116, 138, 103, 185, 16, 195,
+            ]
+        );
+    }
 }
