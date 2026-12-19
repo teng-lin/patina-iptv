@@ -361,6 +361,44 @@ fn a_new_phone_that_sees_the_code_lands_in_the_guide_with_no_further_press() {
     assert!(other.number.try_recv().is_err(), "nobody had to approve");
 }
 
+/// The setup wizard closes when the imported library has something to show,
+/// not when the app's data changes. The import's own data changes (its
+/// playlist stored, the catalog switched to it, its refresh connecting) all
+/// happen while the provider is still answering: through them the wizard and
+/// the Import screen stay, and only the provider's answer lands in the guide.
+/// (#1273 item 4: not reproducible, this pins the rule.)
+#[test]
+fn data_changes_while_the_imported_playlist_loads_leave_the_wizard_open() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_DEVICE_SIGNALS", "1")],
+    ) else {
+        return;
+    };
+    let (ask, asked) = channel();
+    let (answer, told) = channel::<()>();
+    let told = std::sync::Mutex::new(told);
+    let other = sharer(home.path(), None, move || {
+        let _ = ask.send(());
+        let _ = told.lock().unwrap().recv();
+        Some(STUDY)
+    });
+    let mut app = first_run("phone", (792.0, 360.0));
+    see_code(&mut app, &other.code);
+    // The provider is being asked: the refresh is running, nothing to watch.
+    finished(&mut app, "the provider to be asked", &asked);
+    finished(&mut app, "the other device to be done", &other.shared);
+    step(app.wait_for_within("id:sync-loading", WAIT));
+    assert!(app.screen().matches("id:device-sync-screen").unwrap());
+    assert!(app.screen().matches("id:wizard-welcome").unwrap());
+    // The playlist's channels are not out yet.
+    assert!(!app.screen().matches("text:Shared One").unwrap());
+    // Only the import's own completion closes it.
+    drop(answer);
+    lands_in_the_guide(&mut app);
+}
+
 #[test]
 fn a_first_library_whose_provider_fails_opens_the_playlists_and_no_placeholder() {
     fn here() {}
