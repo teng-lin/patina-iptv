@@ -203,3 +203,79 @@ fn replace_250k_program_guide() {
         sliced.as_secs_f64() * 1000.0
     );
 }
+
+/// One category's catalog read on a large synthetic Xtream library, split
+/// into the pieces `Runtime::vod_catalog_pages` runs.
+#[test]
+#[ignore = "benchmark: run with --release -- --ignored --nocapture"]
+fn read_one_vod_category_of_a_large_library() {
+    use iptv_core::vod::{Kind, Query};
+    use iptv_providers::model::{ContentKind, Group, SourceKind, StreamLocator, VodItem};
+    use iptv_providers::{ContentId, GroupId};
+
+    const MOVIES: usize = 60_000;
+    const CATEGORIES: usize = 400;
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Store::open(dir.path().join("bench.db")).unwrap();
+    let src = s.add_source(&xtream_source("Bench")).unwrap();
+    let groups: Vec<Group> = (0..CATEGORIES)
+        .map(|i| Group {
+            id: GroupId::from_provider(SourceKind::Xtream, ContentKind::Movie, &i.to_string()),
+            name: format!("Category {i:03}"),
+            kind: ContentKind::Movie,
+            provider_id: Some(i.to_string()),
+            adult: false,
+        })
+        .collect();
+    let vod: Vec<VodItem> = (0..MOVIES)
+        .map(|i| VodItem {
+            id: ContentId::from_provider(SourceKind::Xtream, ContentKind::Movie, &i.to_string()),
+            provider_id: Some(i.to_string()),
+            name: format!("Movie {:05}", (i * 7919) % MOVIES),
+            groups: vec![groups[i % CATEGORIES].id.clone()],
+            poster: Some(format!("http://img.example.net/{i}.jpg")),
+            plot: Some("A synthetic plot.".into()),
+            year: Some(1990 + (i % 35) as u16),
+            rating_x10: Some(50 + (i % 40) as u16),
+            added: Some(1_600_000_000 + i as i64),
+            duration_secs: Some(5400),
+            stream: StreamLocator::Xtream {
+                stream_id: i as u64,
+                container_extension: Some("mkv".into()),
+            },
+            is_series: false,
+            episode_numbers: Vec::new(),
+        })
+        .collect();
+    timed("replace_catalog (60k movies, 400 categories)", || {
+        s.replace_catalog(src, &groups, &[], &vod, &[]).unwrap()
+    });
+    let all = Query {
+        kind: Kind::Movie,
+        ..Default::default()
+    };
+    let one = Query {
+        category: Some((src.0, groups[7].id.as_str().to_string())),
+        ..all.clone()
+    };
+    timed("vod_page first 80 (all)", || {
+        s.vod_page(&all, 0, 80).unwrap()
+    });
+    let (page, took) = timed("vod_page first 80 (one category)", || {
+        s.vod_page(&one, 0, 80).unwrap()
+    });
+    assert_eq!(page.0.len(), 80.min(MOVIES / CATEGORIES));
+    timed("vod_sources", || s.vod_sources().unwrap());
+    timed("vod_categories", || s.vod_categories(&one).unwrap());
+    timed("vod_read_snapshot (page+sources+categories)", || {
+        s.vod_read_snapshot(|s| {
+            Ok((
+                s.vod_page(&one, 0, 80)?,
+                s.vod_sources()?,
+                s.vod_categories(&one)?,
+            ))
+        })
+        .unwrap()
+    });
+    println!("one category page: {took:?}");
+}

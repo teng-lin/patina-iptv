@@ -316,6 +316,16 @@ v.is_series=1))) ORDER BY g.name COLLATE NOCASE,g.source_id,g.id LIMIT 2000")?;
             iptv_core::vod::Sort::Year => "v.year DESC,v.name COLLATE NOCASE",
             iptv_core::vod::Sort::Rating => "v.rating DESC,v.name COLLATE NOCASE",
         };
+        // A category is read from its membership rows, so the read starts at
+        // the category's own items. Without this, SQLite scans, tests and
+        // sorts the whole library for every category. The group test above
+        // still decides membership.
+        let members = if query.category.is_some() {
+            "AND v.id IN (SELECT vod_id FROM vod_groups WHERE source_id=?3 AND group_id=?4 \
+UNION ALL SELECT series_id FROM series_groups WHERE source_id=?3 AND group_id=?4)"
+        } else {
+            ""
+        };
         let sql = format!(
             concat!(
                 catalog_items!(),
@@ -327,12 +337,13 @@ w.content_id=v.id",
                 last_episode!(),
                 " WHERE COALESCE(p.enabled,1)=1 AND {identity} AND v.kind=?1 AND (?2 IS NULL OR \
 v.source_id=?2) AND (?3 IS NULL OR (v.source_id=?3 AND EXISTS(SELECT 1 FROM json_each(v.group_ids) \
-x WHERE x.value=?4))) AND instr(lower(v.name),lower(?5))>0 AND (?6=0 OR (",
+x WHERE x.value=?4))) {members} AND instr(lower(v.name),lower(?5))>0 AND (?6=0 OR (",
                 // The same rule as the Continue watching shelf.
                 unfinished!("w", "5000"),
                 ")) ORDER BY {order},v.source_id,v.id LIMIT ?7 OFFSET ?8"
             ),
             identity = identity,
+            members = members,
             order = order
         );
         let mut s = self.conn.prepare(&sql)?;
