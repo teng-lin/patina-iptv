@@ -8,20 +8,18 @@
 //! B5 removed it. Part 2 pins the two phases themselves.
 
 use super::*;
-use iptv_providers::model::{Source, SourceConfig};
+use iptv_providers::model::{M3uSourceConfig, Source, SourceConfig};
 
 const PIN: &str = "2468";
 
 fn source(path: &str) -> Source {
     Source {
         name: "Generated source".into(),
-        // An account playlist: Settings' number caps it (an M3U one is not
-        // limited).
-        config: SourceConfig::Xtream(iptv_providers::model::XtreamCredentials {
-            server_url: format!("https://example.invalid/{path}"),
-            username: iptv_providers::Secret::new("generated-viewer"),
-            password: iptv_providers::Secret::new("generated-secret"),
+        config: SourceConfig::M3u(M3uSourceConfig {
+            location: iptv_providers::SecretUrl::new(format!("https://example.invalid/{path}.m3u")),
             user_agent: None,
+            referrer: None,
+            origin: None,
         }),
     }
 }
@@ -46,7 +44,13 @@ async fn rig(window: &str) -> Rig {
     owner.start_services();
     let id = owner
         .services()
-        .call(|store| store.add_source(&source("generated-viewing")))
+        .call(|store| {
+            let id = store.add_source(&source("generated-viewing"))?;
+            // An account playlist: Settings' number caps it, where an `.m3u`
+            // has no limit (#1278).
+            iptv_store_sqlite::testing::as_account_playlist(store, id)?;
+            Ok(id)
+        })
         .await
         .unwrap();
     owner
