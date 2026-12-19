@@ -66,6 +66,7 @@ fake-store	stores/device_sync.rs	tests::the_code_goes_out_through_the_share_shee
 fake-store	stores/device_sync.rs	tests::the_remote_rests_on_the_first_device_and_stays_on_the_one_chosen
 fake-store	stores/device_sync.rs	tests::the_sixth_digit_of_a_waiting_devices_number_sends
 fake-store	stores/device_sync.rs	tests::without_a_camera_import_shows_a_code_and_does_again_after_giving_up
+fake-store	stores/epg_sources.rs	tests::a_press_after_the_list_reloads_acts_on_the_row_the_viewer_pressed
 fake-store	stores/epg_sources.rs	tests::open_refreshes_status_and_close_retires_gate_and_closes_parental
 fake-store	stores/epg_sources.rs	tests::the_log_never_names_sources_or_links
 fake-store	stores/favorites_editor.rs	tests::open_toggle_add_all_and_confirm_clear

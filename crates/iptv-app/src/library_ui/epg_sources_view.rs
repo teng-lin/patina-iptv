@@ -176,23 +176,31 @@ fn row(
     focused_index: Memo<Option<usize>>,
 ) -> impl IntoElement {
     let item_and_line = move || store.item_at(index);
-    let title = move || match item_and_line() {
-        Some((_, Some(l))) => format!("{}.  {}", index + 1, words::title(&l.source)),
-        Some((Item::Add, None)) => tr("+ Add a guide source").to_owned(),
-        Some((Item::Reuse, None)) => tr("+ Use an existing guide source").to_owned(),
-        Some((Item::Update, None)) => {
-            if store
-                .view()
-                .is_some_and(|v| matches!(v.update_status, GuideStatusFact::Failed { .. }))
-            {
-                tr("Retry").to_owned()
-            } else {
-                tr("Update the guide now").to_owned()
+    // What this row last showed. A press acts on that, not on the row that
+    // has moved into this place since (the list is read again after it opens).
+    let drawn = std::rc::Rc::new(std::cell::Cell::new(None));
+    let drawing = std::rc::Rc::clone(&drawn);
+    let title = move || {
+        let shown = item_and_line();
+        drawing.set(shown.as_ref().map(|(item, _)| *item));
+        match shown {
+            Some((_, Some(l))) => format!("{}.  {}", index + 1, words::title(&l.source)),
+            Some((Item::Add, None)) => tr("+ Add a guide source").to_owned(),
+            Some((Item::Reuse, None)) => tr("+ Use an existing guide source").to_owned(),
+            Some((Item::Update, None)) => {
+                if store
+                    .view()
+                    .is_some_and(|v| matches!(v.update_status, GuideStatusFact::Failed { .. }))
+                {
+                    tr("Retry").to_owned()
+                } else {
+                    tr("Update the guide now").to_owned()
+                }
             }
+            Some((Item::Clear, None)) => tr("Delete stored guide data").to_owned(),
+            Some((Item::Inspect, None)) => tr("Inspect guide coverage").to_owned(),
+            _ => String::new(),
         }
-        Some((Item::Clear, None)) => tr("Delete stored guide data").to_owned(),
-        Some((Item::Inspect, None)) => tr("Inspect guide coverage").to_owned(),
-        _ => String::new(),
     };
     let summary = move || match item_and_line() {
         Some((_, Some(l))) => words::origin(&l.source),
@@ -257,7 +265,9 @@ fn row(
         .gap(move || size.px(14.0))
         .on_press(move || {
             touch.notify();
-            store.tap_item(index);
+            if let Some(shown) = drawn.get() {
+                store.tap_item(shown);
+            }
         })
         .child(
             view()
