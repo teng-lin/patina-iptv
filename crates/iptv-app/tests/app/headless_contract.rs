@@ -1915,22 +1915,45 @@ fn failure_context_phrases() {
         exit: Exit::Quiet,
         basis: "probe_busy",
     };
+    let lane = |lane, pending, oldest_ms| iptv_runtime::StoreQueueStats {
+        lane,
+        pending,
+        oldest_age: Duration::from_millis(oldest_ms),
+        max_wait: Duration::ZERO,
+        skipped_reads: 0,
+    };
+    let idle = [lane("writer", 0, 0), lane("reader", 0, 0)];
+    // Two stores open at once: their writers add up, the oldest wins.
+    let busy = [
+        lane("writer", 2, 11_600),
+        lane("reader", 0, 0),
+        lane("writer", 1, 300),
+        lane("analysis", 1, 40),
+    ];
     assert_eq!(
-        failure_context::format(Some(&held), ended),
-        " [in flight: a@x.rs:1 (2), b (1); previous step: press ended quiet (probe_busy)]"
+        failure_context::format(Some(&held), Some(&busy), ended),
+        " [in flight: a@x.rs:1 (2), b (1); store: writer 3 queued (oldest 11.6 s), \
+         analysis 1 queued (oldest 0.0 s); previous step: press ended quiet (probe_busy)]"
     );
     assert_eq!(
-        failure_context::format(Some(&[]), Previous::NoStep),
-        " [in flight: none; previous step: none]"
+        failure_context::format(Some(&[]), Some(&idle), Previous::NoStep),
+        " [in flight: none; store: nothing queued; previous step: none]"
     );
     assert_eq!(
-        failure_context::format(None, Previous::AuditOff),
-        " [in flight: ledger off; previous step: settle audit off]"
+        failure_context::format(Some(&[]), Some(&[]), Previous::NoStep),
+        " [in flight: none; store: none open; previous step: none]"
     );
-    let once = failure_context::append("boom".into(), None, Previous::NoStep);
-    assert_eq!(once, "boom [in flight: ledger off; previous step: none]");
     assert_eq!(
-        failure_context::append(once.clone(), Some(&held), ended),
+        failure_context::format(None, None, Previous::AuditOff),
+        " [in flight: ledger off; store: off; previous step: settle audit off]"
+    );
+    let once = failure_context::append("boom".into(), None, None, Previous::NoStep);
+    assert_eq!(
+        once,
+        "boom [in flight: ledger off; store: off; previous step: none]"
+    );
+    assert_eq!(
+        failure_context::append(once.clone(), Some(&held), Some(&busy), ended),
         once
     );
 }
@@ -2133,4 +2156,98 @@ fn a_work_ledger_record_that_cannot_open_never_stops_the_app() {
         b"synthetic",
         "nothing was written over the file"
     );
+}
+
+/// The store part of a failure's context, exactly.
+fn store_of(err: &str) -> &str {
+    let start = err
+        .find("; store: ")
+        .unwrap_or_else(|| panic!("no store lanes in the failure: {err}"))
+        + "; store: ".len();
+    let len = err[start..].find("; previous step: ").unwrap();
+    &err[start..start + len]
+}
+
+/// A slow store lane reads as what it is (plan F3; B-08 read 13 queued
+/// fsyncs as a slow mount four times): with the writer lane held past a
+/// wait and a favourite's write queued behind it, the failed wait names the
+/// writer lane and how long its oldest job has waited, at least the wait.
+#[test]
+fn failure_names_the_store_lane_and_its_oldest_wait() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = crate::personalization::start(home, iptv_settings::Settings::default());
+    let app = &mut fixture.app;
+    let writer = iptv_app::hold_writer();
+    assert!(writer.wait_entered(crate::isolated::scaled_duration(Duration::from_secs(5))));
+    crate::personalization::open_program_menu(app);
+    // Local A starts as a favourite; either wording queues the same write.
+    app.press("id:menu-panel >> text:/^(Add to|Remove from) favorites$/")
+        .unwrap();
+    app.wait_outside(
+        "the favourite's write queued behind the held writer",
+        Duration::from_secs(5),
+        || {
+            iptv_runtime::open_store_lanes()
+                .iter()
+                .any(|lane| lane.lane == "writer" && lane.pending > 0)
+        },
+    )
+    .unwrap();
+    // This wait is meant to fail: its bound is the age the job must exceed.
+    let short = Duration::from_millis(300);
+    let err = app.wait_for_within("id:never", short).unwrap_err();
+    // Lanes are listed in no promised order: find the writer's entry.
+    let (pending, oldest) = store_of(&err)
+        .split(", ")
+        .find_map(|lane| {
+            let (pending, rest) = lane
+                .strip_prefix("writer ")?
+                .split_once(" queued (oldest ")?;
+            Some((pending, rest.strip_suffix(" s)")?))
+        })
+        .unwrap_or_else(|| panic!("the writer lane is not named: {err}"));
+    assert!(pending.parse::<usize>().unwrap() >= 1, "{err}");
+    assert!(
+        oldest.parse::<f64>().unwrap() >= short.as_secs_f64(),
+        "the oldest job has waited at least the failed wait: {err}"
+    );
+    drop(writer);
+}
+
+/// A lane busy with one long job and nothing behind it is not idle: the
+/// failed wait's store part says nothing is queued, never `idle`, while the
+/// held writer runs.
+#[test]
+fn failure_does_not_call_a_busy_writer_idle() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = crate::personalization::start(home, iptv_settings::Settings::default());
+    let app = &mut fixture.app;
+    // The app's startup still reads and writes the store (the guide window,
+    // the stored source's load): hold the writer only once that work has
+    // ended, or it queues behind the hold and the lane is not empty.
+    app.wait_outside(
+        "the startup's store work to end",
+        Duration::from_secs(10),
+        || iptv_import::work_ledger::held() == 0,
+    )
+    .unwrap();
+    let writer = iptv_app::hold_writer();
+    assert!(writer.wait_entered(crate::isolated::scaled_duration(Duration::from_secs(5))));
+    assert!(
+        iptv_runtime::open_store_lanes()
+            .iter()
+            .all(|lane| lane.pending == 0),
+        "nothing is queued behind the held writer"
+    );
+    // This wait is meant to fail.
+    let err = app
+        .wait_for_within("id:never", Duration::from_millis(300))
+        .unwrap_err();
+    let store = store_of(&err);
+    assert!(
+        !store.contains("idle"),
+        "the held writer is called idle: {err}"
+    );
+    assert_eq!(store, "nothing queued", "{err}");
+    drop(writer);
 }
