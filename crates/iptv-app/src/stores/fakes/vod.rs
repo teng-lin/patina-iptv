@@ -37,6 +37,9 @@ pub(crate) struct FakeVodState {
     pub(crate) parental_reply: Option<futures_channel::oneshot::Receiver<bool>>,
     pub(crate) trailer_reply: Option<futures_channel::oneshot::Receiver<()>>,
     pub(crate) cards: Vec<Card>,
+    /// The category each catalog read asked for, in order.
+    pub(crate) categories: Vec<iptv_core::vod::Category>,
+    pub(crate) catalog_asked: Vec<Option<(i64, String)>>,
 }
 
 #[derive(Clone)]
@@ -86,11 +89,16 @@ impl VodPort for FakeVodPort {
     }
     fn list(&self, query: ListQuery, _await_progress: bool) -> BoxFuture<Result<ListPage, ()>> {
         let mut state = self.0.borrow_mut();
+        if let ListQuery::Catalog { query, .. } = &query {
+            state.catalog_asked.push(query.category.clone());
+        }
         let fail = state.fail_catalog || std::mem::take(&mut state.fail_next_catalog);
         let (offset, limit, filters) = match query {
-            ListQuery::Catalog { offset, .. } => {
-                (offset, usize::MAX, Some((Vec::new(), Vec::new())))
-            }
+            ListQuery::Catalog { offset, .. } => (
+                offset,
+                usize::MAX,
+                Some((Vec::new(), state.categories.clone())),
+            ),
             ListQuery::Discovery(query) => (query.offset, query.bounded_limit() as usize, None),
             ListQuery::Around { key, .. } => {
                 let rank = state
