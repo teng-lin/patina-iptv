@@ -424,21 +424,15 @@ async fn shared_progressive_ts_rollover_keeps_playback_and_recording_alive() {
     assert!(owner.drain_services());
 }
 
-async fn xtream_account(owner: &Runtime, request: &Request, fixture: &Fixture, username: &str) {
+/// Makes `request`'s playlist part of the account `username`: playlists given
+/// one username share its streams at once.
+async fn xtream_account(owner: &Runtime, request: &Request, username: &str) {
     let source = SourceId(request.source);
-    let base = fixture.url.trim_end_matches("/generated.ts").to_owned();
     let username = username.to_owned();
     owner
         .services()
         .call(move |store| {
-            let mut stored = store.source(source)?.unwrap().source;
-            stored.config = SourceConfig::Xtream(iptv_providers::model::XtreamCredentials {
-                server_url: base,
-                username: iptv_providers::Secret::new(username),
-                password: iptv_providers::Secret::new("generated-secret"),
-                user_agent: None,
-            });
-            store.update_source(source, &stored)
+            iptv_store_sqlite::testing::as_playlist_of_account(store, source, &username)
         })
         .await
         .unwrap();
@@ -451,11 +445,11 @@ async fn pending_account_owner_stays_budgeted_when_its_surface_switches_accounts
     let dir = tempfile::tempdir().unwrap();
     let owner = owner(dir.path());
     let old = seed(&owner, &a.url).await;
-    xtream_account(&owner, &old, &a, "generated-a").await;
+    xtream_account(&owner, &old, "generated-a").await;
     let sibling = seed(&owner, &a.url).await;
-    xtream_account(&owner, &sibling, &a, "generated-a").await;
+    xtream_account(&owner, &sibling, "generated-a").await;
     let other = seed(&owner, &b.url).await;
-    xtream_account(&owner, &other, &b, "generated-b").await;
+    xtream_account(&owner, &other, "generated-b").await;
     refresh_accounts(&owner.services(), owner.recordings.shared())
         .await
         .unwrap();
@@ -510,14 +504,11 @@ async fn reused_incarnation_cannot_attach_the_old_incoming_at_the_same_url() {
     owner
         .services()
         .call(move |store| {
-            let mut source = store.source(source_id)?.unwrap().source;
-            source.config = SourceConfig::Xtream(iptv_providers::model::XtreamCredentials {
-                server_url: "https://example.test".into(),
-                username: iptv_providers::Secret::new("generated-replacement"),
-                password: iptv_providers::Secret::new("generated-secret"),
-                user_agent: None,
-            });
-            store.update_source(source_id, &source)
+            iptv_store_sqlite::testing::as_playlist_of_account(
+                store,
+                source_id,
+                "generated-replacement",
+            )
         })
         .await
         .unwrap();
@@ -856,9 +847,9 @@ async fn rejected_live_and_independent_zaps_preserve_current_pending_preparation
     let dir = tempfile::tempdir().unwrap();
     let owner = owner(dir.path());
     let recording = seed(&owner, &capture.url).await;
-    xtream_account(&owner, &recording, &capture, "generated-capture").await;
+    xtream_account(&owner, &recording, "generated-capture").await;
     let viewing = seed(&owner, &pending.url).await;
-    xtream_account(&owner, &viewing, &pending, "generated-viewing").await;
+    xtream_account(&owner, &viewing, "generated-viewing").await;
     refresh_accounts(&owner.services(), owner.recordings.shared())
         .await
         .unwrap();
@@ -904,7 +895,7 @@ async fn reserving_a_viewing_ends_the_surfaces_pending_preparation_and_bumps_its
     let dir = tempfile::tempdir().unwrap();
     let owner = owner(dir.path());
     let viewing = seed(&owner, &pending.url).await;
-    xtream_account(&owner, &viewing, &pending, "generated-viewing").await;
+    xtream_account(&owner, &viewing, "generated-viewing").await;
     refresh_accounts(&owner.services(), owner.recordings.shared())
         .await
         .unwrap();
@@ -1343,7 +1334,7 @@ async fn resolved_authority_cannot_be_rebound_to_an_edited_account_or_channel() 
             let dir = tempfile::tempdir().unwrap();
             let owner = owner(dir.path());
             let request = seed(&owner, &fixture.url).await;
-            xtream_account(&owner, &request, &fixture, "generated-account-a").await;
+            xtream_account(&owner, &request, "generated-account-a").await;
             refresh_accounts(&owner.services(), owner.recordings.shared())
                 .await
                 .unwrap();
@@ -1401,7 +1392,7 @@ async fn resolved_authority_cannot_be_rebound_to_an_edited_account_or_channel() 
                 None
             };
             if mutation == "account" {
-                xtream_account(&owner, &request, &fixture, "generated-account-b").await;
+                xtream_account(&owner, &request, "generated-account-b").await;
             } else {
                 owner
                     .services()
