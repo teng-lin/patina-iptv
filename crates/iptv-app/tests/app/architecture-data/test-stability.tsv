@@ -13,6 +13,7 @@ headless.rs::app_headless_fails_on_caught_shutdown_panic system-clock	1
 headless.rs::app_headless_isolates_caught_panics_between_two_apps system-clock	2
 headless.rs::assert_quiet idle	1
 headless_contract.rs::an_observer_set_up_after_the_start_sees_the_batches_the_start_applied system-clock	2
+headless_contract.rs::back_until_pressed_waits_for_a_cover_that_outlives_its_back system-clock	1
 headless_contract.rs::drag_on_paused_clock_advances_expected_gesture_time system-clock	1
 headless_contract.rs::long_press_on_long_press_only_target_dispatches_promptly system-clock	1
 headless_contract.rs::nsh_press_fails_immediately_on_missing_or_disabled_target system-clock	1

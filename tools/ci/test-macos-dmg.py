@@ -66,6 +66,9 @@ class Verification(unittest.TestCase):
                 self.assert_no_probe_open()
                 if "+f" in argv:
                     return subprocess.CompletedProcess(argv, 0, f"COMMAND PID NAME\ngenerated-reader 43 {argv[-1]}/file\n", "")
+                if any(argument.startswith("/dev/") for argument in argv):
+                    return subprocess.CompletedProcess(argv, 0, "COMMAND PID FD TYPE NAME\n"
+                                                       "generated-device-reader 44 3r BLK /dev/disk5s1\n", "")
                 return subprocess.CompletedProcess(argv, 0, "COMMAND PID NAME\ngenerated-holder 42 image\n", "")
             if argv[1:] == ["info", "-plist"]:
                 self.assert_no_probe_open()
@@ -225,6 +228,38 @@ class Verification(unittest.TestCase):
         # The diagnostics do not detach again.
         self.assertEqual(self.hdiutil_calls(), [["hdiutil", "detach", "/dev/disk5"]])
 
+    def test_a_failed_detach_names_the_process_holding_its_device_with_nothing_mounted(self):
+        # Dec 18's state: the image attached, no volume mounted, the detach busy (#1244).
+        self.devices = ["/dev/disk5", "/dev/disk5s1", "/dev/disk6", "/dev/disk6s1"]
+        with self.assertRaises(SystemExit) as failure:
+            self.run_main([self.image, "--detach"], {"detach": 16})
+        message = str(failure.exception)
+        self.assertIn("(no volume of the image is mounted)", message)
+        self.assertIn("generated-device-reader 44 3r BLK /dev/disk5s1", message)
+        self.assertIn(["lsof", "-nP", "--",
+                       "/dev/disk5", "/dev/rdisk5", "/dev/disk5s1", "/dev/rdisk5s1",
+                       "/dev/disk6", "/dev/rdisk6", "/dev/disk6s1", "/dev/rdisk6s1"], self.calls)
+        self.assertEqual(self.hdiutil_calls(), [["hdiutil", "detach", "/dev/disk5"]])
+
+    def test_holders_names_the_file_volume_and_device_holders_and_changes_nothing(self):
+        self.devices = ["/dev/disk5", "/dev/disk5s1"]
+        self.mount_point = "/generated/mount"
+        code, output, _ = self.run_main([self.image, "--holders"])
+        self.assertEqual(code, 0)
+        for holder in ("generated-holder 42", "generated-reader 43 /generated/mount/file",
+                       "generated-device-reader 44"):
+            self.assertIn(holder, output)
+        self.assertEqual(self.hdiutil_calls(), [])
+        self.assertEqual(self.devices, ["/dev/disk5", "/dev/disk5s1"])
+
+    def test_holders_of_an_image_that_is_gone_says_so(self):
+        Path(self.image).unlink()
+        code, output, _ = self.run_main([self.image, "--holders"])
+        self.assertEqual(code, 0)
+        self.assertIn("(the image file is absent)", output)
+        self.assertIn("(no device of the image is attached)", output)
+        self.assertNotIn("lsof", [argv[0] for argv in self.calls])
+
     def test_a_failed_verification_is_not_retried_or_attached(self):
         code, _, error = self.run_main([self.image, "--attach", "/generated/mount"], {"verify": 7})
         self.assertEqual(code, 7)
@@ -268,8 +303,11 @@ class Verification(unittest.TestCase):
         self.assertIn('dmg="${IPTV_DMG_PATH:-$PWD/dist/Patina-$VERSION-macos-arm64.dmg}"', script)
         self.assertIn('mkdir -p "$(dirname "$dmg")"', script)
         self.assertIn('hdiutil info >&2 || true', script)
-        self.assertIn('if [ -e "$dmg" ]; then', script)
-        self.assertIn('lsof -nP -- "$dmg" >&2 || true', script)
+        self.assertIn('CREATE_DMG_STAGE=$stage bash tools/ci/create-macos-dmg.sh', script)
+        # A failed create is diagnosed on the staging image too, which is only inspected.
+        self.assertIn('python3 tools/ci/verify-macos-dmg.py --holders "$stage/staging.dmg" >&2 || true', script)
+        self.assertIn('python3 tools/ci/verify-macos-dmg.py --holders "$dmg" >&2 || true', script)
+        self.assertNotIn('--detach "$stage', script)
 
 
 class CreateImage(unittest.TestCase):
@@ -293,10 +331,13 @@ if os.environ.get("FAIL_" + name.upper().replace("-", "_").replace(".", "_")) ==
     sys.exit(1)
 if name == "hdiutil" and sys.argv[1] == "convert":
     pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"generated")
+if name == "hdiutil" and "-nomount" in sys.argv:
+    print(os.environ.get("ATTACHED", "/dev/disk9          \\tGUID_partition_scheme          \\t\\n"
+                                     "/dev/disk9s1        \\tApple_APFS                     \\t"))
 """
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
-        for name in ("hdiutil", "ditto"):
+        for name in ("hdiutil", "ditto", "newfs_apfs"):
             (bin_dir / name).write_text(fake)
             (bin_dir / name).chmod(0o755)
         (ci / "verify-macos-dmg.py").write_text(fake)
@@ -309,8 +350,8 @@ if name == "hdiutil" and sys.argv[1] == "convert":
         self.temp.mkdir()
         self.env = dict(PATH=f"{bin_dir}:/usr/bin:/bin", CALLS=str(self.log), TMPDIR=str(self.temp))
 
-    def create(self, **failures):
-        env = dict(self.env, **{f"FAIL_{name}": str(call) for name, call in failures.items()})
+    def create(self, env=(), **failures):
+        env = dict(self.env, **dict(env), **{f"FAIL_{name}": str(call) for name, call in failures.items()})
         return subprocess.run(["bash", self.root / "repo/tools/ci/create-macos-dmg.sh",
                                self.source.parent, self.image, "Patina"],
                               env=env, capture_output=True, text=True, check=False)
@@ -320,17 +361,25 @@ if name == "hdiutil" and sys.argv[1] == "convert":
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
     def names(self):
-        return [call[0] if call[0] != "hdiutil" else f"hdiutil {call[1]}" for call in self.calls()]
+        named = {"hdiutil": lambda call: f"hdiutil {call[1]}" + (" -nomount" if "-nomount" in call else ""),
+                 "verify-macos-dmg.py": lambda call: f"verify {call[1]}"}
+        return [named.get(call[0], lambda call: call[0])(call) for call in self.calls()]
 
-    def test_the_copy_volume_is_mounted_nobrowse_privately_and_released_before_conversion(self):
+    SUCCESS = ["hdiutil create", "verify --detach", "hdiutil attach -nomount", "newfs_apfs", "verify --detach",
+               "hdiutil attach", "ditto", "verify --detach", "hdiutil convert"]
+
+    def test_create_attaches_nothing_and_the_format_and_copy_are_steps_of_their_own(self):
         result = self.create()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.names(), ["hdiutil create", "verify-macos-dmg.py", "hdiutil attach",
-                                        "ditto", "verify-macos-dmg.py", "hdiutil convert"])
-        create, _, attach, ditto, release, convert = self.calls()
+        self.assertEqual(self.names(), self.SUCCESS)
+        create, _, format_attach, newfs, _, attach, ditto, release, convert = self.calls()
+        # -srcfolder and -fs both make create attach, format and eject internally (#1244).
         self.assertNotIn("-srcfolder", create)
-        self.assertEqual(create[create.index("-fs") + 1], "APFS")
+        self.assertNotIn("-fs", create)
+        self.assertEqual(create[create.index("-partitionType") + 1], "Apple_APFS")
         staging = create[-1]
+        self.assertEqual(format_attach[1:], ["attach", "-nomount", "-noverify", "-noautoopen", staging])
+        self.assertEqual(newfs, ["newfs_apfs", "-v", "Patina", "/dev/disk9s1"])
         self.assertEqual(release, ["verify-macos-dmg.py", "--detach", staging])
         self.assertIn("-nobrowse", attach)
         self.assertIn("-noautoopen", attach)
@@ -341,27 +390,62 @@ if name == "hdiutil" and sys.argv[1] == "convert":
         self.assertTrue(self.image.exists())
         self.assertEqual(list(self.temp.iterdir()), [], "the stage was not removed")
 
-    def test_a_failed_release_stops_before_conversion_and_is_not_run_again(self):
-        result = self.create(VERIFY_MACOS_DMG_PY=2)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.names().count("verify-macos-dmg.py"), 2)
-        self.assertNotIn("hdiutil convert", self.names())
-        self.assertFalse(self.image.exists())
-        # The volume may still be mounted inside the stage: it is left alone.
-        self.assertIn("its image is still attached", result.stderr)
-        self.assertEqual(len(list(self.temp.iterdir())), 1)
+    def test_a_failed_release_names_the_holders_stops_before_conversion_and_is_not_run_again(self):
+        for release in (1, 2, 3):
+            with self.subTest(release=release):
+                self.log.unlink(missing_ok=True)
+                result = self.create(VERIFY_MACOS_DMG_PY=release)
+                self.assertNotEqual(result.returncode, 0)
+                releases = [i for i, name in enumerate(self.SUCCESS) if name == "verify --detach"]
+                # Up to the failed release, then the holders are named; nothing is released again.
+                self.assertEqual(self.names(), self.SUCCESS[:releases[release - 1] + 1] + ["verify --holders"])
+                self.assertFalse(self.image.exists())
+                # The volume may still be mounted inside the stage: it is left alone.
+                self.assertIn("its image is still attached", result.stderr)
+                stages = list(self.temp.iterdir())
+                self.assertEqual(len(stages), 1)
+                shutil.rmtree(stages[0])
 
-    def test_a_failed_copy_releases_the_image_once_and_fails(self):
-        result = self.create(DITTO=1)
+    def test_each_failed_step_names_the_holders_before_its_one_release(self):
+        cases = {
+            "HDIUTIL": (1, ["hdiutil create"]),
+            "NEWFS_APFS": (1, ["hdiutil create", "verify --detach", "hdiutil attach -nomount", "newfs_apfs"]),
+            "DITTO": (1, self.SUCCESS[:self.SUCCESS.index("ditto") + 1]),
+        }
+        for name, (call, steps) in cases.items():
+            with self.subTest(failing=name):
+                self.log.unlink(missing_ok=True)
+                result = self.create(**{name: call})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.names(), steps + ["verify --holders", "verify --detach"])
+                staging = self.calls()[0][-1]
+                self.assertEqual(self.calls()[-2], ["verify-macos-dmg.py", "--holders", staging])
+                self.assertFalse(self.image.exists())
+                self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_an_attach_without_one_apfs_partition_formats_nothing(self):
+        for attached in ("/dev/disk9\tGUID_partition_scheme\t", "/dev/disk9s1\tApple_APFS\t\n/dev/disk9s2\tApple_APFS\t"):
+            with self.subTest(attached=attached):
+                self.log.unlink(missing_ok=True)
+                result = self.create(env={"ATTACHED": attached})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("no single APFS partition attached", result.stderr)
+                self.assertNotIn("newfs_apfs", self.names())
+                self.assertEqual(self.names()[-2:], ["verify --holders", "verify --detach"])
+
+    def test_a_caller_given_stage_is_used_and_left_for_inspection_when_attached(self):
+        stage = self.root / "given-stage"
+        stage.mkdir()
+        result = self.create(env={"CREATE_DMG_STAGE": str(stage)}, VERIFY_MACOS_DMG_PY=3)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.names(), ["hdiutil create", "verify-macos-dmg.py", "hdiutil attach",
-                                        "ditto", "verify-macos-dmg.py"])
-        self.assertFalse(self.image.exists())
+        self.assertEqual(self.calls()[0][-1], str(stage / "staging.dmg"))
+        self.assertTrue(stage.exists())
         self.assertEqual(list(self.temp.iterdir()), [])
 
     def test_the_package_script_builds_through_the_helper(self):
         script = Path(__file__).with_name("package-macos.sh").read_text()
         self.assertIn('bash tools/ci/create-macos-dmg.sh target/dmg "$dmg" Patina || status=$?', script)
+        self.assertNotIn("-fs ", script)
         self.assertNotIn("-srcfolder", script)
 
 

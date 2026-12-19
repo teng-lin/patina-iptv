@@ -250,28 +250,20 @@ fn pick_generated_tv(app: &mut Headless) {
 /// Back out of full screen until the guide preview shows (the rail is then
 /// reachable); bounded.
 fn back_to_guide(app: &mut Headless) {
-    for _ in 0..4 {
-        if app.screen().layout_nodes().iter().any(|node| {
+    step(app.back_until("the guide preview", 3, |screen| {
+        screen.layout_nodes().iter().any(|node| {
             node.test_id.as_deref() == Some("video-player")
                 && !node.hidden
                 && (100.0..1900.0).contains(&node.bounds.size.width.0)
-        }) {
-            return;
-        }
-        step(app.back());
-    }
-    panic!("Back did not restore the guide preview");
+        })
+    }));
 }
 
+/// Presses the rail's Sports hub, going Back while the rail is covered (the
+/// guide folds it away behind the timeline while a channel previews), and
+/// waiting for each Back to land before looking again.
 fn open_hub(app: &mut Headless) {
-    let item = "id:navigation-rail >> label:Sports hub";
-    for _ in 0..5 {
-        if app.press(item).is_ok() {
-            return;
-        }
-        step(app.back());
-    }
-    step(app.press(item));
+    step(app.back_until_pressed("id:navigation-rail >> label:Sports hub", 5));
 }
 
 /// Back until the hub is gone: the first Back can close a panel the refused
@@ -356,6 +348,31 @@ fn a_sports_live_start_without_a_cast_target_opens_the_player() {
     let opens = iptv_app::player_opens(0);
     select(app);
     wait_open(app, opens);
+}
+
+/// The approved Back helper's own failure (docs/test-stability.md category
+/// 4): from the guide preview, where the rail is folded away, a target that
+/// never shows fails after the Backs it allows, naming it and the count; the
+/// rail's real item, which that Back unfolded, is then pressed with no more.
+#[test]
+fn back_until_pressed_names_a_target_that_never_shows_and_its_backs() {
+    let Some(home) = sports_home!() else { return };
+    let tv = GeneratedTv::default();
+    let (_server, mut fixture) = playing_local_a(home, &tv, None, false);
+    let app = &mut fixture.app;
+
+    back_to_guide(app);
+    let missing = "id:navigation-rail >> label:No such item";
+    let error = app.back_until_pressed(missing, 1).unwrap_err();
+    assert!(
+        error.contains(
+            "`id:navigation-rail >> label:No such item` is still not pressable on screen after \
+             1 Back presses (back_until_pressed allows 1)"
+        ),
+        "{error}"
+    );
+    step(app.back_until_pressed("id:navigation-rail >> label:Sports hub", 0));
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
 }
 
 /// A cast request in flight (the handoff is held open) refuses a Sports start

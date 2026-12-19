@@ -35,15 +35,52 @@ pub(super) fn wait_text(app: &mut Headless, id: &str, value: &str) {
 /// hub's Live TV press has closed its page.
 #[track_caller]
 pub(crate) fn leave_the_hub(app: &mut Headless) {
-    let live_tv = "id:sports-navigation-rail >> role:tab[Live TV]";
-    for _ in 0..6 {
-        if app.screen().matches("id:sports-screen").unwrap() && app.press_now(live_tv).is_ok() {
-            step(app.wait_for_gone("id:sports-screen", Duration::from_secs(5)));
-            return;
-        }
-        step(app.back());
+    step(try_leave_the_hub(app));
+}
+
+/// [`leave_the_hub`], failing with its own message, before any Back, when
+/// the hub is not open (Back there would act on the guide), and when the
+/// Backs that uncover its Live TV tab close the hub instead. The hub is open
+/// when it is on screen, or may be under playback it started (#1231): Back
+/// returns there from multiview or a full-screen game. With neither, the
+/// guide is the page.
+pub(crate) fn try_leave_the_hub(app: &mut Headless) -> Result<(), String> {
+    const HUB: &str = "id:sports-screen";
+    if !app.screen().matches(HUB)? && !playback_fills_the_screen(app.screen()) {
+        return Err(format!(
+            "leave_the_hub: the Sports hub is not open; on screen: {:?}",
+            app.screen().texts()
+        ));
     }
-    panic!("the Sports hub did not close");
+    let live_tv = "id:sports-navigation-rail >> role:tab[Live TV]";
+    if let Err(error) = app.back_until_pressed(live_tv, 5) {
+        if !app.screen().matches(HUB)? {
+            return Err(format!(
+                "leave_the_hub: Back closed the Sports hub before its Live TV tab \
+                 could be pressed: {error}"
+            ));
+        }
+        return Err(error);
+    }
+    app.wait_for_gone(HUB, Duration::from_secs(5))
+}
+
+/// Multiview's tiles, or a video as wide as the app: playback that Back
+/// leaves, which a hub may be under.
+fn playback_fills_the_screen(screen: &nsh_testing::Screen) -> bool {
+    let nodes = screen.layout_nodes();
+    let width = |id: &str| {
+        nodes
+            .iter()
+            .filter(|node| !node.hidden && node.test_id.as_deref() == Some(id))
+            .map(|node| node.bounds.size.width.0)
+            .collect::<Vec<_>>()
+    };
+    let app = width("app-ui").into_iter().fold(0.0_f32, f32::max);
+    !width("multiview-tile").is_empty()
+        || width("video-player")
+            .into_iter()
+            .any(|video| app > 0.0 && video >= app)
 }
 
 pub(super) fn wait_panel_title(app: &mut Headless, title: &str) {

@@ -32,19 +32,23 @@ def holders(image):
     return result.stdout.strip() or result.stderr.strip() or "(lsof names no process with the image open)"
 
 
-def volume_holders(image):
-    """The processes with files open on the image's mounted volumes, as lsof lists them.
-
-    A volume that cannot be unmounted is the usual reason for EBUSY (hdiutil(1),
-    #1244), and lsof on the image file names only DiskImages' own helper.
-    """
+def image_entities(image):
+    """The image's devices from hdiutil info, or None when hdiutil cannot list them."""
     result = run("hdiutil", "info", "-plist", text=False)
     if result.returncode:
+        return None
+    return [entity
+            for entry in plistlib.loads(result.stdout)["images"]
+            if entry.get("image-path") and Path(entry["image-path"]).resolve() == image
+            for entity in entry.get("system-entities", [])]
+
+
+def volume_holders(image):
+    """The processes with files open on the image's mounted volumes, as lsof lists them."""
+    entities = image_entities(image)
+    if entities is None:
         return "(hdiutil could not list attached images)"
-    mounts = [entity["mount-point"]
-              for entry in plistlib.loads(result.stdout)["images"]
-              if entry.get("image-path") and Path(entry["image-path"]).resolve() == image
-              for entity in entry.get("system-entities", []) if entity.get("mount-point")]
+    mounts = [entity["mount-point"] for entity in entities if entity.get("mount-point")]
     if not mounts:
         return "(no volume of the image is mounted)"
     listed = []
@@ -55,6 +59,33 @@ def volume_holders(image):
             return f"(lsof unavailable: {error})"
         listed.append(f"{mount}:\n{found.stdout.strip() or '(lsof names no process with a file open there)'}")
     return "\n".join(listed)
+
+
+def device_holders(image):
+    """The processes with the image's devices open, block or raw, as lsof lists them.
+
+    A holder of the device itself can keep an image busy with no volume mounted:
+    a reader of the partition made hdiutil create fail "Resource busy" and leave
+    the new image attached, unmounted, as on Dec 18 (#1244). Mounted-volume holders
+    and lsof on the image file (DiskImages' own helper) do not show it.
+    """
+    entities = image_entities(image)
+    if entities is None:
+        return "(hdiutil could not list attached images)"
+    devices = [entity["dev-entry"] for entity in entities if entity.get("dev-entry")]
+    if not devices:
+        return "(no device of the image is attached)"
+    nodes = [node for device in devices for node in (device, device.replace("/dev/disk", "/dev/rdisk", 1))]
+    try:
+        found = run("lsof", "-nP", "--", *nodes)
+    except OSError as error:
+        return f"(lsof unavailable: {error})"
+    return f"{' '.join(devices)}:\n{found.stdout.strip() or '(lsof names no process with a device open)'}"
+
+
+def diagnostics(image):
+    return (f"Open by:\n{holders(image)}\nOpen on its volumes:\n{volume_holders(image)}\n"
+            f"Open on its devices:\n{device_holders(image)}")
 
 
 def attached_devices(image):
@@ -86,12 +117,10 @@ def detach_image(image, deadline):
         result = hdiutil("detach", device)
         device_gone = result.returncode == errno.ENOENT or "No such file or directory" in result.stderr
         if result.returncode and not device_gone and device in attached_devices(image):
-            raise SystemExit(f"hdiutil could not detach {device} for {image}\nOpen by:\n{holders(image)}\n"
-                             f"Open on its volumes:\n{volume_holders(image)}")
+            raise SystemExit(f"hdiutil could not detach {device} for {image}\n{diagnostics(image)}")
     while remaining := attached_devices(image):
         if time.monotonic() >= deadline:
-            raise SystemExit(f"{image} stayed attached for {WAIT}s ({', '.join(remaining)})\nOpen by:\n{holders(image)}\n"
-                             f"Open on its volumes:\n{volume_holders(image)}")
+            raise SystemExit(f"{image} stayed attached for {WAIT}s ({', '.join(remaining)})\n{diagnostics(image)}")
         time.sleep(POLL)
 
 
@@ -144,11 +173,16 @@ def main(argv=None):
     operation.add_argument("--attach", metavar="MOUNTPOINT",
                            help="after verification, attach the image read-only at MOUNTPOINT")
     operation.add_argument("--detach", action="store_true", help="detach the image and wait for its backing lock to clear")
+    operation.add_argument("--holders", action="store_true",
+                           help="name what holds the image, its volumes and its devices; changes nothing")
     args = parser.parse_args(argv)
     image = args.image.resolve()
     deadline = time.monotonic() + WAIT
     if args.detach:
         release_image(image, deadline)
+        return 0
+    if args.holders:
+        print(f"{image}\n{diagnostics(image)}", flush=True)
         return 0
     # hdiutil create can return with its write-once image still registered. Waiting
     # on a lock alone cannot release an attachment that needs to be ejected.

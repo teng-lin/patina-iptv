@@ -177,16 +177,20 @@ in the [audit evidence](test-stability-audit.md#follow-up-evidence).
   // ...
   step(app.wait_for(PIN)); // controlled clock stays frozen while waiting in real time
   ```
-  For debounce/switch-delay waits, advance once (`app.run_for(Duration::from_millis(300))`), then wait at fixed app time with `app.wait_outside(...)`. For work that sleeps on app time (like an import progress loop), use `app.run_until(...)` or `app.wait_for_import(...)`.
-- **The reverse: a real-time wait for app-time work.** On a controlled clock, `wait_for` (or `wait_until`, `wait_outside`) for a result that is published only after app time passes (an import's progress loop, a debounce, a refresh publication) can never succeed, yet it can pass when the real-time work happens to win the race. When such a wait times out while an app timer is pending, its error says so right after the timeout:
+  For debounce/switch-delay waits, advance once (`app.run_for(Duration::from_millis(300))`), then wait at fixed app time with `app.wait_outside(...)`. For work that sleeps on app time (like an import's intermediate progress), use `app.run_until(...)` or `app.wait_for_import(...)`. An import's result (done, failed or canceled) never waits for a progress frame: the progress loop delays only further progress, so a real-time wait at a held clock sees the result.
+- **The reverse: a real-time wait for app-time work.** On a controlled clock, `wait_for` (or `wait_until`, `wait_outside`) for a result that is published only after app time passes (an import's intermediate progress, a debounce, a refresh publication) can never succeed, yet it can pass when the real-time work happens to win the race. When such a wait times out while an app timer is pending, its error says so right after the timeout:
   ```text
   `… >> text:Refreshed channel` showing never happened in 5000 ms; the app clock is paused and the next app timer is due in 100 ms of app time: if the awaited result needs app time, use run_until or wait_for_import (docs/test-stability.md category 3); on screen: […]
   ```
-  The note does not prove the timer was the cause: Patina nearly always has some app timer pending. If the awaited result needs app time, switch to `run_until` or `wait_for_import`. If it does not, the wait is short of real-time work instead. A due time of 100 ms is the import progress loop's `PROGRESS_FRAME`. Waits never end early on this: NSH cannot see Patina's Tokio, SQLite, or mock-server work, so a quiet screen with a pending timer can still be about to change.
+  The note does not prove the timer was the cause: Patina nearly always has some app timer pending. If the awaited result needs app time, switch to `run_until` or `wait_for_import`. If it does not, the wait is short of real-time work instead. A due time of 100 ms is the import progress loop's `PROGRESS_FRAME`, which delays only the next progress report, never the import's result. Waits never end early on this: NSH cannot see Patina's Tokio, SQLite, or mock-server work, so a quiet screen with a pending timer can still be about to change.
 - **Combined playlist refresh.** The All playlists grid can already show a
-  cached channel while a replacement account import waits for its next 100 ms
-  progress frame. In `combined_playlists.rs`, use `wait_for_import` for the
-  newly imported row. Keep the original request held until the replacement
+  cached channel while a replacement account import is still running. The
+  replacement's result once waited for the import's next 100 ms progress
+  frame (E-107); now a result never waits for a frame, so a real-time wait
+  at a held clock sees the newly imported row (`wait_for_within(…, IMPORT)`,
+  as the two earlier-playlist scenarios in `combined_playlists.rs` do).
+  `wait_for_import` still works where a test also needs progress or other
+  app timers. Keep the original request held until the replacement
   publishes so the test still proves that the app replaced the pending import.
 - **A picked playlist file is kept in the background.** The wizard shows the
   chosen file as `<name>, saving…` at once and `<name>` when its private copy
@@ -224,6 +228,28 @@ in the [audit evidence](test-stability-audit.md#follow-up-evidence).
 - **Symptom:** Waiting on a selector already visible before the action (`id:app-update-notice` sitting underneath a PIN modal) or snapshotting a counter (`let detour = opens(3)`) before an in-flight async transition completes.
 - **Preferred:** Wait for the previous overlay/control to disappear (`wait_for_gone("id:parental-layer >> text:Enter parental PIN", ...)`), or wait for the in-flight transition's post-condition before sampling the baseline.
 - **Historical examples:** `app_updates.rs`, `multiview_heard.rs`, and the Cast picker in `casting.rs` (the handoff clears before the picker closes on screen).
+- **Back without waiting for the last Back.** A helper that tries a press once (`press_now`, or `press(..).is_ok()`) and, when the target is hidden, presses Back a fixed number of times, or Back again right after Back, acts on a screen the app is still changing. In #1236's CI run, a full-screen video was still being handed over to Live TV, so the rail stayed covered (`` `id:navigation-rail >> label:Sports hub` is covered: a press there reaches `id:video` ``) and the next Back overshot. It passes locally and fails in CI.
+  - **Anti-pattern:**
+    ```rust
+    for _ in 0..3 {
+        if app.press_now(item).is_ok() {
+            break;
+        }
+        step(app.back());
+    }
+    ```
+  - **Preferred:** `app.back_until_pressed(item, max_backs)` (`AppHeadlessExt`, `tests/app/headless.rs`) to press a target the screen may hide. To go Back to a state, use `app.back_until(what, max_backs, |screen| …)`. Both helpers:
+    - press Back only while nothing on screen can take the press (folded away, hidden or disabled) or another view covers the target;
+    - after each Back, wait within the scaled `WAIT` for the screen to answer: the cover moves or goes, or the layout or text changes;
+    - fail with the target, what hides it, and the number of Backs.
+
+    Between two hand-written Backs, wait for what the first one closes (`wait_for_gone`).
+  - **Check:** `architecture::press_probes` reads `tests/app/**` and rejects three shapes:
+    - a Back in the failure branch of a press probe;
+    - a loop that leaves on a probe's success and presses Back;
+    - two Backs with no wait, input action or helper call between them, including a loop's wraparound.
+
+    Today's sites are rows in `architecture-data/press-probes.tsv`, which only shrinks. The module's doc comment says what the check cannot see.
 
 ### 5. State a test recorded itself, read without a wait (`iptv-app`)
 - **Symptom:** A batch observer (`app.observe`) or a fake records state (`tv.player` mounts, `source` props, cast events), and the test reads it right after an action, or after a wait on a neighboring fact. An observer records only when the test applies the app's batches. `player_opens(n)` and `player_has_source(n)` count on the engine thread before the batch with the new `source` reaches the observer. A fake that clears a flag and then records its event can be caught between the two.
@@ -298,13 +324,18 @@ in the [audit evidence](test-stability-audit.md#follow-up-evidence).
   Release failed lock probes before collecting diagnostics or polling.
 - Reproduce the lifecycle with a fake delaying deregistration and a native
   synthetic image held open by DiskImages.
-- Do not build a DMG with `hdiutil create -srcfolder`: it mounts the new
-  volume browsable at `/Volumes/<name>` and ejects it inside one command, so
-  any process holding that volume fails the build with `create failed -
-  Resource busy` and no holder named (#1244). `create-macos-dmg.sh` copies
-  into a `-nobrowse` private mount and releases it through
-  `verify-macos-dmg.py`, which names the processes holding the volume. To see
-  the old failure, hold a file under `/Volumes/<name>` during the create.
+- Do not let `hdiutil create` attach the image (`-srcfolder`, `-fs`): it
+  attaches, formats, mounts or ejects inside one command, and a failure there
+  (`create failed - Resource busy`, #1244) names no holder and can leave the
+  image attached. The cause of #1244 is unproven. A hypothesis that fits its
+  state (new image attached, nothing mounted, detach busy too) is a process
+  holding the image's device: a reader of the partition during a create with
+  `-fs` reproduces that state. `create-macos-dmg.sh` creates a blank image and
+  runs attach (`-nomount`), `newfs_apfs`, the `-nobrowse` copy mount and each
+  release as steps of its own. On a failure, `verify-macos-dmg.py --holders`
+  names what holds the image file, its volumes and its devices (`/dev/diskN*`
+  and `/dev/rdiskN*`) before anything is released. To see the old failure, hold
+  the partition open (`exec 3</dev/diskNs1`) during a `create -fs APFS`.
 - `tools/ci/script-stability.py` fails a new `-srcfolder` create, an attach
   or mount in a script that never releases through `verify-macos-dmg.py
   --detach`, and a loop around `hdiutil`, `mount` or `umount` (see Automated
