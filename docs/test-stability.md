@@ -297,6 +297,13 @@ in the [audit evidence](test-stability-audit.md#follow-up-evidence).
   Release failed lock probes before collecting diagnostics or polling.
 - Reproduce the lifecycle with a fake delaying deregistration and a native
   synthetic image held open by DiskImages.
+- Do not build a DMG with `hdiutil create -srcfolder`: it mounts the new
+  volume browsable at `/Volumes/<name>` and ejects it inside one command, so
+  any process holding that volume fails the build with `create failed -
+  Resource busy` and no holder named (#1244). `create-macos-dmg.sh` copies
+  into a `-nobrowse` private mount and releases it through
+  `verify-macos-dmg.py`, which names the processes holding the volume. To see
+  the old failure, hold a file under `/Volumes/<name>` during the create.
 
 ---
 
