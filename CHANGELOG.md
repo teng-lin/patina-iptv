@@ -5,6 +5,48 @@ All notable changes to Patina IPTV are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version
 is below 1.0, a minor release may change behavior.
 
+## [0.2.5-beta.5] - 2026-12-18
+
+The macOS and Windows downloads are preview builds.
+
+### Added
+
+- The app-only VPN (**Settings → VPN**, off by default) now works on macOS and
+  Windows as well as Android and Linux. <!-- #1208 -->
+- Every player has its own sound on or off: the main player, each multiview
+  tile and each desktop player window. Tiles get Sound on and Sound off in
+  their menu and a speaker badge you can press; new tiles and windows still
+  start with the sound off. <!-- #1201 -->
+- On desktop, **Settings → Advanced → Playback buffer** (Low memory, Standard,
+  Large) trades the player's memory use against riding out provider hiccups.
+  It applies to the next channel you open. <!-- #1243 -->
+
+### Fixed
+
+- Back from the Sports hub now stays on the hub's page, with Sports selected
+  in its own left panel, instead of showing the Live TV guide under Sports.
+  Choosing Live TV in any left panel shows the guide; choosing Sports again
+  returns to the hub as it was. A game started from the hub returns there
+  when you leave it, even after switching channels in the player. <!-- #1236 -->
+
+<!-- skipped:
+#1211 tests only
+#1212 tests only: diagnostics for a flaky test
+#1232 tests only: PIN hash cost in test builds
+#1234 tests only: test harness waits
+#1237 tests only
+#1238 tests and CI: test harness waits, shipped-build guards, flake-stress job
+#1239 tests only: clock rule for non-app tests
+#1240 CI: version-bump test fixture
+#1242 tests only
+#1245 tests and CI: review follow-up for #1238
+#1246 CI: macOS DMG packaging
+#1248 tests only
+#1250 tests only
+#1251 tests and CI: review follow-up for #1245
+#1254 docs only: architecture review lines
+-->
+
 ## [0.2.5-beta.4] - 2026-12-17
 
 The macOS and Windows downloads are preview builds.
@@ -1848,6 +1890,7 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
+[0.2.5-beta.5]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.4...v0.2.5-beta.5
 [0.2.5-beta.4]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.3...v0.2.5-beta.4
 [0.2.5-beta.3]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.2...v0.2.5-beta.3
 [0.2.5-beta.2]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.1...v0.2.5-beta.2
