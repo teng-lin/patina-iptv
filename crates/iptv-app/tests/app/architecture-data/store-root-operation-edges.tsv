@@ -1073,12 +1073,13 @@ root/sports.rs	root::sports_watch::abandon
 root/sports.rs	root::sports_watch::abandon_unstarted
 root/sports.rs	root::sports_watch::details_event
 root/sports.rs	root::sports_watch::game_panel_hides_results
-root/sports.rs	root::sports_watch::hub_game
+root/sports.rs	root::sports_watch::hub_owns_video
 root/sports.rs	root::sports_watch::is_confirmed
 root/sports.rs	root::sports_watch::leave_pending
 root/sports.rs	root::sports_watch::playing
 root/sports.rs	root::sports_watch::protected_replay_event
 root/sports.rs	root::sports_watch::provide
+root/sports.rs	root::sports_watch::release
 root/sports.rs	root::sports_watch::returns_to_hub
 root/sports.rs	root::sports_watch::score_privacy
 root/sports.rs	root::sports_watch::unconfirm
@@ -1249,6 +1250,7 @@ root/window_wiring.rs	root::sports_watch::holds
 root/window_wiring.rs	root::sports_watch::on_outcome
 root/window_wiring.rs	root::sports_watch::previous
 root/window_wiring.rs	root::sports_watch::rebind_replay
+root/window_wiring.rs	root::sports_watch::release_to_live_tv
 root/window_wiring.rs	root::sports_watch::reopen
 root/window_wiring.rs	stores::player::PlayerListener
 root/wizard.rs	stores::window::WindowSet
@@ -1384,6 +1386,7 @@ shell/app.rs	root::sports::exploring
 shell/app.rs	root::sports::fixture_explore_offered
 shell/app.rs	root::sports::follow_main_window
 shell/app.rs	root::sports::install
+shell/app.rs	root::sports::live_tv_chosen
 shell/app.rs	root::sports::offered
 shell/app.rs	root::sports::open
 shell/app.rs	root::sports::share_with
@@ -1478,6 +1481,7 @@ shell/back.rs	root::rate_match::back_from_prompt
 shell/back.rs	root::recordings::open
 shell/back.rs	root::search::apply
 shell/back.rs	root::settings_screen::back
+shell/back.rs	root::sports::in_panel
 shell/back.rs	root::sports::restore_preview
 shell/back.rs	root::sports::store
 shell/back.rs	root::sports::watch_notice_allowed

@@ -33,6 +33,8 @@ const OTHER_GUIDE_TITLE: &str = "Red Valley vs Summit";
 
 #[path = "sports_admission_pins.rs"]
 mod admission_pins;
+#[path = "sports_back_to_hub.rs"]
+mod back_to_hub;
 #[path = "sports_cast_pins.rs"]
 mod cast_pins;
 #[path = "sports_lineup.rs"]
@@ -239,12 +241,23 @@ fn back_in_the_sports_hub_leaves_only_where_go_back_has_nothing_to_do() {
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     step(app.wait_for("id:sports-screen"));
-    // The hub takes Back itself, then the guide under it does.
+    // Loaded before the first snapshot: the airings arrive asynchronously, and
+    // a snapshot taken while they load differs from one taken after
+    // (test-stability category 1: a mounted container is not a populated one).
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    wait_preferences(app);
+    // The hub takes Back itself, to its left panel, its page staying; from
+    // the panel Back is the guide rail's: the platform leaves.
     assert!(crate::back_prediction::back_or_prove_it_leaves(
         app,
         "the Sports hub"
     ));
-    step(app.wait_for_gone("id:sports-screen", WAIT));
+    assert!(app.screen().matches("id:sports-screen").unwrap());
+    assert!(!crate::back_prediction::back_or_prove_it_leaves(
+        app,
+        "the Sports hub's panel"
+    ));
+    assert!(app.screen().matches("id:sports-screen").unwrap());
 }
 
 #[test]
