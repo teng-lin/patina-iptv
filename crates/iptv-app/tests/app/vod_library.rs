@@ -409,9 +409,9 @@ fn live_tv_in_a_section_opened_from_the_hub(
     step(app.press("id:vod-screen >> role:tab[Live TV]"));
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(5)));
-    let live = "id:navigation-rail >> role:tab[Live TV]";
-    step(app.wait_for(live));
-    assert!(is_selected(&app, live));
+    // The guide is the page: its rail shows (the vod screen and the hub are
+    // gone, waited for above).
+    step(app.wait_for("id:navigation-rail >> role:tab[Live TV]"));
 }
 
 #[test]

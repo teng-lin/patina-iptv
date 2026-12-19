@@ -599,3 +599,42 @@ corner_back!(
     on_a_tablet_the_corner_back_is_not_a_dead_button,
     Device::Tablet
 );
+
+/// A game still starting in the hub (the player has not said `ready`) when the
+/// viewer chooses Live TV in the hub's panel: when `ready` arrives the video is
+/// Live TV's, so Back from full screen lands on the guide, not the hub. The
+/// late Started reply used to undo the release (#1231).
+#[test]
+fn a_late_ready_after_live_tv_is_chosen_does_not_give_the_video_back_to_the_hub() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = fixture(home, &server, |config| config.environment.idiom = Idiom::Tv);
+    let app = &mut fixture.app;
+    let before = iptv_app::player_opens(0);
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    wait_preferences(app);
+    select(app);
+    step(app.wait_outside("the game's source opens", WAIT, || {
+        iptv_app::player_opens(0) > before
+    }));
+    // No `ready` yet: the start is in flight.
+    step(app.wait_for("id:sports-preview"));
+    choose_in_the_panel(app, "Live TV");
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    step(app.wait_for("id:guide-preview"));
+    // The late Started reply.
+    crate::cov_data_player::send(app, "state", serde_json::json!({ "state": "ready" }));
+    step(app.run_for(DELAY));
+    assert!(
+        !hub_shown(app),
+        "the late ready does not bring the hub back"
+    );
+    step(app.press("id:guide-preview"));
+    step(app.run_for(DELAY));
+    assert!(
+        !leave_the_video(app, Leave::Back),
+        "after Live TV, a late ready must not make Back return to the hub"
+    );
+    step(app.wait_for("id:guide-preview"));
+}
