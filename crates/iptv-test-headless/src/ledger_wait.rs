@@ -14,22 +14,34 @@
 
 use std::time::Duration;
 
-/// The longest a step waits for its work to end, in real time. A bound of
-/// its own: it is not any step limit and `IPTV_TEST_WAIT_SCALE` does not
-/// scale it. It is checked between engine drives, which it does not
-/// interrupt: a drive that is under way adds its own nsh-testing bound
-/// (about 2 s to settle, up to 10 s for a clock move, which then fails with
-/// nsh's clock-stall error instead of the ledger's), so a step can end that
-/// much past it, still in bounded time.
+/// The longest a step waits for its work to end, in real time, before the
+/// wait scale: the bound is taken through `scaled_duration` like every other
+/// real-clock budget (10 s on Linux CI, 20 s where CI sets
+/// `IPTV_TEST_WAIT_SCALE=2`). It is checked between engine drives, which it
+/// does not interrupt: a drive that is under way adds its own nsh-testing
+/// bound (about 2 s to settle, up to 10 s for a clock move, which then fails
+/// with nsh's clock-stall error instead of the ledger's), so a step can end
+/// that much past it, still in bounded time.
 pub(super) const LIMIT: Duration = Duration::from_secs(10);
 
-/// `LIMIT`, or the shorter bound `IPTV_TEST_LEDGER_WAIT_LIMIT_MS` names (it
-/// can only lower the bound, so a contract test need not wait it out).
+/// The bound for the wait scale `scale`: `LIMIT` scaled, or the shorter bound
+/// `lowered_ms` names (`IPTV_TEST_LEDGER_WAIT_LIMIT_MS`). The override can
+/// only lower the unscaled `LIMIT`, so a contract test need not wait it out.
+fn bound(scale: u32, lowered_ms: Option<u64>) -> Duration {
+    match lowered_ms {
+        Some(ms) => LIMIT.min(Duration::from_millis(ms)),
+        None => crate::scale_duration_by(LIMIT, scale),
+    }
+}
+
+/// The bound this process's steps wait for work to end.
 pub(super) fn limit() -> Duration {
-    std::env::var("IPTV_TEST_LEDGER_WAIT_LIMIT_MS")
-        .ok()
-        .and_then(|ms| ms.parse::<u64>().ok())
-        .map_or(LIMIT, |ms| LIMIT.min(Duration::from_millis(ms)))
+    bound(
+        crate::wait_scale(),
+        std::env::var("IPTV_TEST_LEDGER_WAIT_LIMIT_MS")
+            .ok()
+            .and_then(|ms| ms.parse::<u64>().ok()),
+    )
 }
 
 /// How many times the wait has driven the engine to look for the work's end,
@@ -122,6 +134,23 @@ mod tests {
         for name in rows() {
             assert!(excluded_from_wait(name), "{name}");
             assert_eq!(mode(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_bound_follows_the_wait_scale_and_the_override_only_lowers_it() {
+        assert_eq!(bound(1, None), Duration::from_secs(10));
+        assert_eq!(bound(2, None), Duration::from_secs(20));
+        assert_eq!(bound(2, Some(300)), Duration::from_millis(300));
+        // Lowering never scales, and never raises past the unscaled limit.
+        assert_eq!(bound(2, Some(60_000)), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn the_process_bound_is_taken_through_scaled_duration() {
+        // At any scale the CI sets: without the override it is the scaled limit.
+        if std::env::var_os("IPTV_TEST_LEDGER_WAIT_LIMIT_MS").is_none() {
+            assert_eq!(limit(), crate::scaled_duration(LIMIT));
         }
     }
 

@@ -689,15 +689,17 @@ A scenario step waits for the off-engine work it started. Every scenario
 module waits; `crates/iptv-test-headless/ledger-wait-modules.tsv` lists the
 exclusions (a module, or one `module::test`, each with a reason), and
 `architecture::ledger_wait` lets that list only shrink
-(`IPTV_ARCHITECTURE_BLESS=1` removes rows, never adds one). After an action settles, the harness drives the engine
+(`IPTV_ARCHITECTURE_BLESS=1` removes rows, never adds one). After an action
+settles, the harness drives the engine
 until the ledger holds no token, then once more so the results that work
 posted are applied, and on until that applying starts no more work.
 
   - **A real signal, not a duration.** The wait ends when the last token ends.
-    Its bound (`ledger_wait::LIMIT`, 10 s of real time) is its own: it is
-    not a step limit, `IPTV_TEST_WAIT_SCALE` does not scale it, and
-    `IPTV_TEST_LEDGER_WAIT_LIMIT_MS` can only lower it. On expiry the step
-    fails and names the tokens still held.
+    Its bound (`ledger_wait::LIMIT`, 10 s of real time) goes through
+    `scaled_duration` like every other real-clock budget, so it is 10 s on
+    Linux CI and 20 s where CI sets `IPTV_TEST_WAIT_SCALE=2`.
+    `IPTV_TEST_LEDGER_WAIT_LIMIT_MS` can only lower it (and is not scaled).
+    On expiry the step fails and names the tokens still held.
   - **Only an isolated scenario waits** (the ledger is process-wide): one that
     names itself in `IPTV_TEST_SCENARIO`. Lib tests and shared-process tests
     never do.
