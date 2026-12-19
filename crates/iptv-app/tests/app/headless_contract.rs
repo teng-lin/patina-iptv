@@ -1830,7 +1830,7 @@ fn failure_context_phrases() {
     );
     assert_eq!(
         failure_context::format(Some(&[]), Some(&idle), Previous::NoStep),
-        " [in flight: none; store: idle; previous step: none]"
+        " [in flight: none; store: nothing queued; previous step: none]"
     );
     assert_eq!(
         failure_context::format(Some(&[]), Some(&[]), Previous::NoStep),
@@ -2089,16 +2089,49 @@ fn failure_names_the_store_lane_and_its_oldest_wait() {
     // This wait is meant to fail: its bound is the age the job must exceed.
     let short = Duration::from_millis(300);
     let err = app.wait_for_within("id:never", short).unwrap_err();
-    let store = store_of(&err);
-    let (pending, oldest) = store
-        .strip_prefix("writer ")
-        .and_then(|rest| rest.split_once(" queued (oldest "))
-        .and_then(|(pending, rest)| Some((pending, rest.split_once(" s)")?.0)))
-        .unwrap_or_else(|| panic!("the writer lane is not named first: {err}"));
+    // Lanes are listed in no promised order: find the writer's entry.
+    let (pending, oldest) = store_of(&err)
+        .split(", ")
+        .find_map(|lane| {
+            let (pending, rest) = lane
+                .strip_prefix("writer ")?
+                .split_once(" queued (oldest ")?;
+            Some((pending, rest.strip_suffix(" s)")?))
+        })
+        .unwrap_or_else(|| panic!("the writer lane is not named: {err}"));
     assert!(pending.parse::<usize>().unwrap() >= 1, "{err}");
     assert!(
         oldest.parse::<f64>().unwrap() >= short.as_secs_f64(),
         "the oldest job has waited at least the failed wait: {err}"
     );
+    drop(writer);
+}
+
+/// A lane busy with one long job and nothing behind it is not idle: the
+/// failed wait's store part says nothing is queued, never `idle`, while the
+/// held writer runs.
+#[test]
+fn failure_does_not_call_a_busy_writer_idle() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = crate::personalization::start(home, iptv_settings::Settings::default());
+    let app = &mut fixture.app;
+    let writer = iptv_app::hold_writer();
+    assert!(writer.wait_entered(crate::isolated::scaled_duration(Duration::from_secs(5))));
+    assert!(
+        iptv_runtime::open_store_lanes()
+            .iter()
+            .all(|lane| lane.pending == 0),
+        "nothing is queued behind the held writer"
+    );
+    // This wait is meant to fail.
+    let err = app
+        .wait_for_within("id:never", Duration::from_millis(300))
+        .unwrap_err();
+    let store = store_of(&err);
+    assert!(
+        !store.contains("idle"),
+        "the held writer is called idle: {err}"
+    );
+    assert_eq!(store, "nothing queued", "{err}");
     drop(writer);
 }

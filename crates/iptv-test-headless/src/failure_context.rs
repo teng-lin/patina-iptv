@@ -42,7 +42,7 @@ pub const PROBE_UNREAD: &str = "probe_unread";
 
 /// The context for a failure: `in_flight` is the ledger's names with their
 /// counts, or `None` when the ledger is compiled out; `store` is every open
-/// store's lanes ([`store_lanes`]), or `None` when they cannot be read.
+/// store's lanes (`store_lanes`), or `None` when they cannot be read.
 pub fn format(
     in_flight: Option<&[(String, usize)]>,
     store: Option<&[StoreQueueStats]>,
@@ -72,8 +72,9 @@ pub fn format(
 
 /// The store part: each lane with jobs waiting to start, by lane, with how
 /// many and how long the oldest has waited (summed and the oldest across
-/// stores open at once). A job running is not waiting: a lane held by one
-/// long job with nothing behind it reads idle.
+/// stores open at once). A job running is not waiting, and the lanes'
+/// counts do not say whether one runs: with nothing waiting it reads
+/// `nothing queued`, never idle (a writer held by one long job reads so).
 fn store_phrase(store: Option<&[StoreQueueStats]>) -> String {
     let lanes = match store {
         None => return "off".to_owned(),
@@ -91,7 +92,7 @@ fn store_phrase(store: Option<&[StoreQueueStats]>) -> String {
         }
     }
     if busy.is_empty() {
-        return "idle".to_owned();
+        return "nothing queued".to_owned();
     }
     busy.iter()
         .map(|(name, pending, oldest)| {
