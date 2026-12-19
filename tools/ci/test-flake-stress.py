@@ -276,8 +276,7 @@ class Commands(unittest.TestCase):
                 code = stress.main(["--runs", "1", "--load", str(one_worker()), "--out", out,
                                     "--suite", "x=/nonexistent/binary"])
             self.assertEqual(code, 2)
-            time.sleep(0.2)
-            self.assertEqual(_busy_children(), before)
+            self.assertEqual(_busy_children_become(before), before)
 
 
 def _gone(*patterns, within=10.0):
@@ -312,6 +311,19 @@ def _pgrep(pattern, parent=None):
 def _busy_children():
     """The busy loops that are children of this process."""
     return _pgrep("while True: pass", parent=os.getpid())
+
+
+def _busy_children_become(expected, within=10.0):
+    """Wait until the busy children are `expected` (bounded; polls instead of a fixed sleep).
+
+    Returns the children seen last, so the caller's assertion names the survivors.
+    """
+    deadline = time.monotonic() + within
+    seen = _busy_children()
+    while seen != expected and time.monotonic() < deadline:
+        time.sleep(0.05)
+        seen = _busy_children()
+    return seen
 
 
 FAKE_SUITE = textwrap.dedent("""\
