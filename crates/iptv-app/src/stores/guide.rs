@@ -104,6 +104,9 @@ pub(crate) enum GuideCommand {
         entry: usize,
         owed: bool,
         keep_scroll: bool,
+        /// A rebuild of the game guide the viewer has open, whose game is
+        /// still there: the columns the viewer opened stay open.
+        keep_columns: bool,
         row: Option<usize>,
         view: ListView,
     },
@@ -695,6 +698,7 @@ impl GuideStore {
                 entry,
                 owed,
                 keep_scroll,
+                keep_columns,
                 row,
                 view,
             } => batch(|| {
@@ -712,7 +716,9 @@ impl GuideStore {
                     if let Some(minute) = self.game_minute(&view) {
                         f.cursor = minute;
                         f.window = home_window(minute);
-                        f.close_columns();
+                        if !keep_columns {
+                            f.close_columns();
+                        }
                     }
                 });
                 if changed && !keep_scroll {
@@ -869,6 +875,70 @@ mod tests {
         store.command(GuideCommand::ClaimRow);
         assert_eq!(store.defaults().1, Opening::Settled);
         owner.dispose();
+    }
+
+    fn game_guide() -> Rc<GameGuide> {
+        use iptv_core::sports::{Event, EventKey, EventStatus, LeagueKey};
+        Rc::new(GameGuide {
+            event: Event {
+                key: EventKey("generated".into()),
+                league: LeagueKey("fixture".into()),
+                participants: vec![],
+                interval: None,
+                status: EventStatus::Live,
+                scores: None,
+            },
+            title: "Generated".into(),
+            at: 1_800_000_000,
+            notice: None,
+            options: vec![],
+        })
+    }
+
+    /// Opens the groups column of a game's guide (Tab), then rebuilds the
+    /// guide as a Sports snapshot a second later does. Returns the pane.
+    fn pane_after_game_guide_rebuild(keep_columns: bool) -> Pane {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (owner, store) = create_root(|| {
+            GuideStore::new(
+                Rc::new(ChannelList::new(0, Vec::new())),
+                GuideHooks::default(),
+            )
+        });
+        let replace = |keep_columns| {
+            let list = Rc::new(ChannelList::new(iptv_presentation::lists::ALL, vec![0, 1]));
+            store.command(GuideCommand::ReplaceList {
+                view: ListView::new(Rc::new(SyntheticSchedule), list.clone()),
+                list,
+                game_guide: Some(game_guide()),
+                entry: iptv_presentation::lists::ALL,
+                owed: false,
+                keep_scroll: false,
+                keep_columns,
+                row: Some(0),
+            });
+        };
+        replace(false);
+        store.command(GuideCommand::OpenGroups);
+        assert_eq!(store.focus().pane, Pane::Groups, "Tab opened the column");
+        replace(keep_columns);
+        let pane = store.focus().pane;
+        owner.dispose();
+        pane
+    }
+
+    /// #1273 item 2: the game is still there, so the rebuild leaves the
+    /// column the viewer opened.
+    #[test]
+    fn a_rebuild_of_a_game_guide_keeps_the_groups_column_when_its_game_is_there() {
+        assert_eq!(pane_after_game_guide_rebuild(true), Pane::Groups);
+    }
+
+    /// The game is gone from the snapshot: the rebuild closes the column.
+    #[test]
+    fn a_rebuild_of_a_game_guide_closes_the_groups_column_when_its_game_is_gone() {
+        assert_eq!(pane_after_game_guide_rebuild(false), Pane::Guide);
     }
 
     #[test]

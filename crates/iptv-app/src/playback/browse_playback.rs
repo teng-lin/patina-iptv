@@ -586,6 +586,7 @@ mod policy_tests {
                     entry: ALL,
                     owed: false,
                     keep_scroll: false,
+                    keep_columns: false,
                     row: Some(0),
                 });
             };

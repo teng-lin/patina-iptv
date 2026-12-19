@@ -706,3 +706,62 @@ fn a_channel_confirmed_from_the_guide_and_the_strip() {
     let confirmed = "id:recent-strip >> label:/Northport versus Lake City, Live, Local B, /";
     assert!(app.screen().matches(confirmed).unwrap());
 }
+
+/// #1273 item 2. In a game's guide, Tab opens the groups column. A Sports
+/// refresh (here the minute turning, which re-projects the guide from the
+/// latest snapshot) rebuilds the guide while its game is still there. The
+/// column the viewer opened must stay open. The engine's clock is the app's,
+/// so the test moves it and nothing else does.
+#[test]
+fn a_sports_refresh_keeps_the_groups_column_open_in_a_games_guide() {
+    use crate::AppHeadlessExt;
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "1"),
+            ("IPTV_TEST_USE_ENGINE_WALL_CLOCK", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let listed = two_live_games(crate::support::now(), true);
+    let unnamed = "NBA Basketball</title><category>Sports";
+    let guide = listed.replace("Northport vs Lake City</title><category>NBA", unnamed);
+    assert!(guide.contains(unnamed), "the generated guide changed");
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        guide,
+        |path, _| {
+            let file = path.parent().unwrap().join("settings.json");
+            let (mut settings, _) =
+                iptv_settings::Settings::from_json(&std::fs::read_to_string(&file).unwrap())
+                    .unwrap();
+            settings
+                .set("guide.espn_fixtures", iptv_settings::Value::Bool(true))
+                .unwrap();
+            std::fs::write(file, settings.to_json_string()).unwrap();
+        },
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    step(app.long_press("id:sports-timeline >> role:cell[/^Northport – Lake City ·/] >> nth=0"));
+    step(app.press("role:menuitem[/^Look for it: Basketball on your channels at /]"));
+    wait_text(app, "guide-game-title", CURRENT_GAME);
+
+    step(app.open_guide_groups());
+    let column = "id:navigation-rail";
+    step(app.wait_for(column));
+    // The snapshot the guide was built from is projected again a minute on.
+    step(app.fast_forward(std::time::Duration::from_secs(61)));
+    wait_text(app, "guide-game-title", CURRENT_GAME);
+    assert!(
+        app.screen().matches(column).unwrap(),
+        "the refresh closed the groups column the viewer opened"
+    );
+}
