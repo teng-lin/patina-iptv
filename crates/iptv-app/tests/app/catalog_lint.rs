@@ -98,6 +98,8 @@ const NOT_READ: &[&str] = &[
     "iptv-runtime/src/guide_checks/retry.rs",
     "iptv-runtime/src/guide_repair/tests.rs",
     "iptv-runtime/src/library/guide_work_supersession.rs",
+    // backup.rs declares `mod tests` only under #[cfg(all(test, feature = "native"))].
+    "iptv-runtime/src/backup/tests/",
 ];
 
 /// Calls whose literal is a message: it must be a catalog row.
