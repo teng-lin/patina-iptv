@@ -150,18 +150,8 @@ fn seed_series(
         id: series.items[0].id.to_string(),
     };
     if lock != Lock::None {
-        // Generated PIN 2468, salt 0x63, PBKDF2-SHA256/210000.
         store
-            .set_parental_credential(&iptv_store_sqlite::parental::ParentalCredential {
-                salt: [0x63; 16],
-                verifier: [
-                    108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236, 123,
-                    169, 134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
-                ],
-                recovery_verifier: [0; 32],
-                failures: 0,
-                retry_after: 0,
-            })
+            .set_parental_credential(&crate::parental::pin_2468())
             .unwrap();
         let locked = match lock {
             Lock::Series => series_key.clone(),

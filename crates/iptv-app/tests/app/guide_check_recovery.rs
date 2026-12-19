@@ -71,6 +71,10 @@ struct Served {
 struct Server {
     link: String,
     state: Arc<(Mutex<Served>, Condvar)>,
+    /// While held, the requests waiting for a reply are parked in the work
+    /// ledger (`work_ledger::hold_server`). Not shared with the server's
+    /// threads, so it ends with the last copy of the helper.
+    parked: Arc<Mutex<Option<iptv_import::work_ledger::ServerHold>>>,
 }
 
 impl Server {
@@ -117,12 +121,20 @@ impl Server {
                 });
             }
         });
-        Self { link, state }
+        Self {
+            link,
+            state,
+            parked: Arc::default(),
+        }
     }
 
     /// Requests from now on wait for [`Self::serve`].
     fn hold(&self) {
-        self.state.0.lock().unwrap().held = true;
+        let mut served = self.state.0.lock().unwrap();
+        served.held = true;
+        let target = iptv_import::work_ledger::server_target(&self.link)
+            .and_then(|target| target.split_once('/').map(|(server, _)| server.to_owned()));
+        *self.parked.lock().unwrap() = target.map(iptv_import::work_ledger::hold_server);
     }
 
     /// Answers the held requests and later ones with `body`.
@@ -130,6 +142,8 @@ impl Server {
         let mut served = self.state.0.lock().unwrap();
         served.body = body;
         served.held = false;
+        // Before the replies go: the waiting requests count again.
+        drop(self.parked.lock().unwrap().take());
         self.state.1.notify_all();
     }
 

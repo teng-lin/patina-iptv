@@ -1218,7 +1218,7 @@ mod tests {
             allow_https_downgrade: false,
             url,
             live,
-            options: super::super::map::load_options(live, false),
+            options: super::super::map::load_options(live, false, crate::BufferSize::Standard),
         }
     }
 
@@ -1385,7 +1385,7 @@ mod tests {
             allow_https_downgrade: false,
             url: format!("http://{origin_address}/list.m3u8"),
             live: false,
-            options: super::super::map::load_options(false, false),
+            options: super::super::map::load_options(false, false, crate::BufferSize::Standard),
         });
         let mut notes = notes_until(&worker, ended);
         wait_until("player to finish refusing the playlist", || {
@@ -1508,7 +1508,7 @@ mod tests {
                 allow_https_downgrade: false,
                 url: format!("http://{address}/{name}.wav"),
                 live: true,
-                options: super::super::map::load_options(true, false),
+                options: super::super::map::load_options(true, false, crate::BufferSize::Standard),
             });
             let notes = notes_until(worker, |note| matches!(note, Note::Restarted { .. }));
             assert!(
@@ -1722,7 +1722,11 @@ mod tests {
                     allow_https_downgrade: false,
                     url: format!("http://{}/synthetic", listener.local_addr().unwrap()),
                     live: false,
-                    options: super::super::map::load_options(false, false),
+                    options: super::super::map::load_options(
+                        false,
+                        false,
+                        crate::BufferSize::Standard,
+                    ),
                 },
                 &mut bridge,
                 &stats,
@@ -2211,7 +2215,7 @@ mod tests {
             allow_https_downgrade: false,
             url: format!("http://{address}/live.ts?token={secret_token}"),
             live: true,
-            options: super::super::map::load_options(true, false),
+            options: super::super::map::load_options(true, false, crate::BufferSize::Standard),
         });
         // Total duration is 3.0s (< MIN_BRIDGED = 5s) so the live entry drops
         // its spare and ends cleanly rather than looping on spare handoffs.

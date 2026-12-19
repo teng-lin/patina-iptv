@@ -205,6 +205,9 @@ impl NetClient {
     /// `async fn`: `#[track_caller]` does nothing on an `async fn`, and the
     /// ledger names the token by the line that called. The token is held
     /// from the call until the whole body is read (or the future is dropped).
+    /// While the request waits for a test server that withholds its reply on
+    /// purpose (`work_ledger::hold_server`), it is parked with the work it
+    /// runs in.
     #[cfg(feature = "work-ledger")]
     #[track_caller]
     pub fn fetch(
@@ -212,10 +215,8 @@ impl NetClient {
         request: HttpRequest,
     ) -> impl Future<Output = Result<HttpResponse, FetchError>> + '_ {
         let held = work_ledger::begin_here("net.fetch");
-        async move {
-            let _held = held;
-            self.fetch_body(request).await
-        }
+        let server = work_ledger::server_target(&request.url);
+        work_ledger::awaiting_server(held, server, self.fetch_body(request))
     }
 
     async fn fetch_body(&self, request: HttpRequest) -> Result<HttpResponse, FetchError> {
@@ -268,10 +269,8 @@ impl NetClient {
         request: HttpRequest,
     ) -> impl Future<Output = Result<StreamingResponse<NetBody>, FetchError>> + '_ {
         let held = work_ledger::begin_here("net.fetch_stream");
-        async move {
-            let _held = held;
-            self.stream_response(request).await
-        }
+        let server = work_ledger::server_target(&request.url);
+        work_ledger::awaiting_server(held, server, self.stream_response(request))
     }
 
     async fn stream_response(

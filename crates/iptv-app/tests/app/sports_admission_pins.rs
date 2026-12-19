@@ -14,7 +14,9 @@ use std::time::Duration;
 
 use super::*;
 
-const PIN_WAIT: Duration = Duration::from_secs(20);
+/// The PIN prompt leaves once the store has checked the PIN: a store round trip
+/// (the test cost makes the hash itself about 3 ms).
+const PIN_WAIT: Duration = Duration::from_secs(10);
 const SUMMIT: &str = "id:sports-game >> text:Red Valley – Summit";
 const LAKE_CITY: &str = "id:sports-timeline >> role:cell[/^Northport – Lake City/]";
 
