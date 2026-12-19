@@ -678,11 +678,13 @@ because of it. To see what was in flight at every scenario action:
     if `work-ledger`, a `test-support` feature or `iptv-test-headless`
     appears.
 
-### Ledger wait (opt-in per test module)
+### Ledger wait (on for every module; exclusions only shrink)
 
-A scenario step can wait for the off-engine work it started. A module opts in
-by name in `crates/iptv-test-headless/ledger-wait-modules.tsv` (pilot:
-`combined_playlists`). After an action settles, the harness drives the engine
+A scenario step waits for the off-engine work it started. Every scenario
+module waits; `crates/iptv-test-headless/ledger-wait-modules.tsv` lists the
+exclusions (a module, or one `module::test`, each with a reason), and
+`architecture::ledger_wait` lets that list only shrink
+(`IPTV_ARCHITECTURE_BLESS=1` removes rows, never adds one). After an action settles, the harness drives the engine
 until the ledger holds no token, then once more so the results that work
 posted are applied, and on until that applying starts no more work.
 
@@ -694,7 +696,9 @@ posted are applied, and on until that applying starts no more work.
   - **Only an isolated scenario waits** (the ledger is process-wide): one that
     names itself in `IPTV_TEST_SCENARIO`. Lib tests and shared-process tests
     never do.
-  - **A scenario that keeps work in flight on purpose is excluded** by a row
+  - **A scenario that keeps work in flight on purpose waits through
+    `Parking`** (a gate or a held server parks the work it holds, so the ledger
+    does not count it). One whose hold is not yet parked is excluded by a row
     naming it (`module::test`, with what it holds): a mock server that
     withholds a guide download, a second connection that locks the database, a
     stalled worker. Waiting there would skip the state the test asserts.
