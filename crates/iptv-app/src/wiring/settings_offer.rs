@@ -316,13 +316,13 @@ pub fn offer(device: Device, key: &str) -> Offer {
             | "vpn.device_transfer"
             | "vpn.remove"
     ) {
+        // Not on Windows: its engine was never verified on a Windows machine.
         if crate::host::is_tui_mode()
             || !matches!(
                 host.platform,
                 iptv_core::capabilities::Platform::Android
                     | iptv_core::capabilities::Platform::Linux
                     | iptv_core::capabilities::Platform::Macos
-                    | iptv_core::capabilities::Platform::Windows
             )
         {
             return Offer::Hidden;
@@ -530,15 +530,10 @@ mod tests {
     }
 
     #[test]
-    fn vpn_is_offered_on_android_linux_macos_and_windows() {
+    fn vpn_is_offered_on_android_linux_and_macos() {
         use iptv_core::capabilities::Platform;
         let mut device = devices()[0];
-        for platform in [
-            Platform::Android,
-            Platform::Linux,
-            Platform::Macos,
-            Platform::Windows,
-        ] {
+        for platform in [Platform::Android, Platform::Linux, Platform::Macos] {
             device.host.platform = platform;
             assert_eq!(offer(device, "general.vpn"), Offer::Active, "{platform:?}");
             assert_eq!(
@@ -550,16 +545,28 @@ mod tests {
             assert_eq!(offer(device, "vpn.remove"), Offer::Active, "{platform:?}");
         }
         // The QR scanner is for Android phones only, not desktops.
-        for platform in [Platform::Linux, Platform::Macos, Platform::Windows] {
+        for platform in [Platform::Linux, Platform::Macos] {
             device.host.platform = platform;
             assert_eq!(offer(device, "vpn.scan_qr"), Offer::Hidden, "{platform:?}");
         }
-        for platform in [Platform::Unknown, Platform::Ipad] {
+        // Windows has no VPN page or row: its engine is not built there.
+        for platform in [Platform::Unknown, Platform::Ipad, Platform::Windows] {
             device.host.platform = platform;
-            assert_eq!(offer(device, "general.vpn"), Offer::Hidden);
-            assert_eq!(offer(device, "vpn.enter_link"), Offer::Hidden);
-            assert_eq!(offer(device, "vpn.setup_phone"), Offer::Hidden);
-            assert_eq!(offer(device, "vpn.scan_qr"), Offer::Hidden);
+            for key in [
+                "general.vpn",
+                "vpn.server",
+                "vpn.update_servers",
+                "vpn.dns",
+                "vpn.setup_phone",
+                "vpn.scan_qr",
+                "vpn.paste",
+                "vpn.enter_link",
+                "vpn.import_file",
+                "vpn.device_transfer",
+                "vpn.remove",
+            ] {
+                assert_eq!(offer(device, key), Offer::Hidden, "{platform:?} {key}");
+            }
         }
     }
 

@@ -107,8 +107,10 @@ class Sbom(unittest.TestCase):
         manifest = tomllib.loads((Path(__file__).resolve().parents[2] / "crates/iptv-tunnel/Cargo.toml").read_text())
         engine = [cfg for cfg, table in manifest["target"].items() if "meow-proxy" in table.get("dependencies", {})]
         self.assertEqual(len(engine), 1)
-        for platform in ('target_os = "android"', 'target_os = "linux"', 'target_os = "macos"', "windows"):
+        for platform in ('target_os = "android"', 'target_os = "linux"', 'target_os = "macos"'):
             self.assertIn(platform, engine[0])
+        # Windows ships no engine (the app-only VPN is off there), so its graph has none.
+        self.assertNotIn("windows", engine[0])
 
     def test_merge_rust_rejects_malformed_tunnel_document(self):
         app = document()
