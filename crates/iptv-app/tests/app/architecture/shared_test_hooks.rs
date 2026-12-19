@@ -785,8 +785,8 @@ impl Isolators {
 /// How the call whose name is token `name` and whose arguments open at
 /// token `open` keeps the parent process out of the test: `Some(false)` when
 /// its `None` is returned (`?`, or the tail expression of the function, so
-/// the caller must act on it), `Some(true)` when the test leaves on it
-/// (`let Some(..) = call else { .. }`, `return call`). `None` for a call
+/// the caller must act on it; `return call` too), `Some(true)` when the
+/// test leaves on it (`let Some(..) = call else { .. }`, `if`, `match`). `None` for a call
 /// whose result is dropped (`let _ = call;`, `call;`) or only bound
 /// (`let home = call;`): it starts the child and then runs the test body in
 /// the parent as well, so it does not isolate the caller.
@@ -807,7 +807,9 @@ fn guarded(tokens: &[&str], name: usize, open: usize) -> Option<bool> {
     match tokens.get(end).copied() {
         Some("?" | "}") | None => Some(false),
         Some("else") if before == Some("=") => Some(true),
-        _ if matches!(before, Some("return" | "if" | "match")) => Some(true),
+        // `return call` hands the result to the caller, like a tail call.
+        _ if before == Some("return") => Some(false),
+        _ if matches!(before, Some("if" | "match")) => Some(true),
         _ => None,
     }
 }
@@ -1636,6 +1638,23 @@ mod scanner {
                       #[test]\nfn first() { check(\"a\", 1); }\n\
                       #[test]\nfn second() { check(\"b\", 2); }\n";
         assert!(shared(&[("crates/a/tests/app/x.rs", inside)]).is_empty());
+    }
+
+    /// #1235 review: `return call` forwards the isolation result as a tail
+    /// call does, so callers that drop it are not isolated.
+    #[test]
+    fn a_helper_that_returns_the_isolation_result_does_not_isolate_callers_that_drop_it() {
+        let helper = (
+            "crates/a/tests/app/a.rs",
+            "pub fn launch(name: &str) -> Option<Home> { return isolated::run(name); }\n",
+        );
+        let b = "static GATE: Mutex<Option<u8>> = Mutex::new(None);\n\
+                 #[test]\nfn first() { launch(\"a\"); *GATE.lock().unwrap() = Some(1); }\n\
+                 #[test]\nfn second() { launch(\"b\"); *GATE.lock().unwrap() = Some(2); }\n";
+        assert_eq!(
+            shared(&[helper, ("crates/a/tests/app/b.rs", b)]),
+            [("crates/a/tests/app/b.rs".to_owned(), "GATE".to_owned())]
+        );
     }
 
     #[test]

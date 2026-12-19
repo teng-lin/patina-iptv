@@ -540,6 +540,19 @@ impl MultiviewStore {
                         None
                     }
                 });
+                // A refused pick that leaves no tile on its surface hands no
+                // sound back from its removal: the restore below gives back
+                // what the pick took, and nothing else (#1201 review).
+                let before_removal = before_pick
+                    .as_ref()
+                    .filter(|_| previous.is_none())
+                    .and_then(|_| {
+                        let refused = self.session.with_untracked(|m| {
+                            m.as_ref()
+                                .and_then(|m| m.tile_on(surface).map(|index| m.tiles()[index].id()))
+                        })?;
+                        Some(((heard_now)(), refused))
+                    });
                 self.update_session(|m| {
                     if m.tile_on(surface).is_some() {
                         self.rolled_back
@@ -573,7 +586,13 @@ impl MultiviewStore {
                 // A refused pick gives back what the pick took.
                 if let Some(earlier) = before_pick {
                     let hooks = self.hooks();
-                    let mut heard = (hooks.heard)();
+                    let mut heard = match before_removal {
+                        Some((mut before, refused)) => {
+                            before.forget(Player::Tile(refused));
+                            before
+                        }
+                        None => (hooks.heard)(),
+                    };
                     let present = |p: Player| match p {
                         Player::Window(id) => (hooks.window_plays)(id),
                         Player::Tile(id) => self.session.with_untracked(|m| {
