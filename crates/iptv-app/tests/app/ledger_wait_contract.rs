@@ -1,8 +1,8 @@
-//! Contract tests for the harness's ledger wait: a step of an opted-in module
+//! Contract tests for the harness's ledger wait: a step of any scenario module
 //! waits for the off-engine work it started, and for nothing else
 //! (`crates/iptv-test-headless/src/ledger_wait.rs`).
 //!
-//! This module is itself listed in `ledger-wait-modules.tsv`. Each test runs
+//! Every module waits by default; this one is not excluded. Each test runs
 //! alone in its own process, because the ledger is process-wide.
 
 use std::time::Duration;

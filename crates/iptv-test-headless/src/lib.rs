@@ -301,8 +301,8 @@ pub struct Headless {
     audit: Option<audit::Audit>,
     /// The off-engine work in flight at each action (report-only).
     tokens: Option<audit::Tokens>,
-    /// How this scenario waits for the work its steps start, when its
-    /// module opted in (`ledger-wait-modules.tsv`).
+    /// How this scenario waits for the work its steps start; `None` when it or
+    /// its module is excluded (`ledger-wait-modules.tsv`).
     ledger_wait: Option<ledger_wait::Mode>,
     /// The holds released when this scenario last settled
     /// (`work_ledger::releases`): a release since then is waited for, as an

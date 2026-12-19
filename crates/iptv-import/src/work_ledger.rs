@@ -1121,6 +1121,34 @@ mod tests {
     }
 
     #[test]
+    fn a_job_that_inherits_the_running_work_parks_it_while_it_holds() {
+        let token = begin(Name::Op("test.inherited"));
+        let running = token.running();
+        // The task waits for a job it spawned: the job inherits what runs now.
+        let inherited = running_here();
+        drop(running);
+        assert_eq!(count("test.inherited"), 1, "no longer running here");
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _entered = inherited.enter();
+                    {
+                        let _hold = hold();
+                        assert_eq!(count("test.inherited"), 0, "the waiting task is parked");
+                    }
+                    assert_eq!(count("test.inherited"), 1, "it counts again after the hold");
+                })
+                .join()
+                .unwrap();
+            // Entering ended with the job: a later hold on that thread parks nothing.
+            let _hold = hold();
+            assert_eq!(count("test.inherited"), 1);
+        });
+        drop(token);
+        assert_eq!(count("test.inherited"), 0);
+    }
+
+    #[test]
     fn a_token_dropped_during_a_hold_is_not_released_twice() {
         let token = begin(Name::Op("test.dropped_in_hold"));
         let running = token.running();

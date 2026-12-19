@@ -702,7 +702,9 @@ posted are applied, and on until that applying starts no more work.
     naming it (`module::test`, with what it holds): a mock server that
     withholds a guide download, a second connection that locks the database, a
     stalled worker. Waiting there would skip the state the test asserts.
-    Add the row, never a longer bound.
+    Never lengthen the bound. The list only shrinks, so a new hold is parked
+    (`Parking`, `hold_server`) rather than excluded; a row is for a hold that
+    cannot be parked yet.
   - **The token ends when the result is delivered.** A store request
     (`store.read`, `store.write`, `store.analyze`) carries its token from the
     job to the awaiting caller, so it spans the reply and the
