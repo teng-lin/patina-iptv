@@ -346,6 +346,7 @@ fn ready_app(
             }),
             sports_offered: std::rc::Rc::new(move || crate::root::sports::offered(ui)),
             open_sports: std::rc::Rc::new(move || crate::root::sports::open(ui)),
+            open_live: std::rc::Rc::new(move || crate::root::sports::live_tv_chosen(ui)),
             open_recordings: std::rc::Rc::new(move || {
                 crate::root::recordings::open(ui);
             }),

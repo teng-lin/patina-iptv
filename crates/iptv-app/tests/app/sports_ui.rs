@@ -28,16 +28,40 @@ pub(super) fn wait_text(app: &mut Headless, id: &str, value: &str) {
 
 /// Leaves the hub the way the viewer does (#1231): choosing Live TV in the
 /// hub's left panel closes it. Back reaches the panel when a game's panel or
-/// the preview has the focus first.
+/// the preview has the focus first, and reveals the hub when full screen (a
+/// tile's multiview, a game's video) covers it while it stays open beneath:
+/// the hub's page being gone is then not the end, so each round looks at what
+/// shows now (test-stability category 4: act on the end state). Done when the
+/// hub is gone and, where the main rail shows, Live TV is selected in it.
+#[track_caller]
 pub(crate) fn leave_the_hub(app: &mut Headless) {
     let live_tv = "id:sports-navigation-rail >> role:tab[Live TV]";
-    for _ in 0..3 {
-        if app.press_now(live_tv).is_ok() {
-            break;
+    let main_live_tv = "id:navigation-rail >> role:tab[Live TV]";
+    for _ in 0..6 {
+        let (hub, guide) = {
+            let screen = app.screen();
+            (
+                screen.matches("id:sports-screen").unwrap(),
+                screen
+                    .accessibility_state(main_live_tv)
+                    .ok()
+                    .map(|state| state.selected),
+            )
+        };
+        if !hub && guide == Some(true) {
+            return;
         }
-        step(app.back());
+        if hub && app.press_now(live_tv).is_ok() {
+            step(app.wait_for_gone("id:sports-screen", Duration::from_secs(5)));
+            if guide.is_none() {
+                return;
+            }
+            step(app.wait_for(main_live_tv));
+        } else {
+            step(app.back());
+        }
     }
-    step(app.wait_for_gone("id:sports-screen", Duration::from_secs(5)));
+    panic!("the Sports hub did not close");
 }
 
 pub(super) fn wait_panel_title(app: &mut Headless, title: &str) {

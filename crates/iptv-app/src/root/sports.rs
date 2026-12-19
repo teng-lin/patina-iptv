@@ -252,6 +252,17 @@ pub(crate) fn open(ui: Owner) {
     open_hub(ui, true);
 }
 
+/// Live TV chosen in another section's rail (Movies, Shows, ...) that was
+/// opened over the hub: the hub goes with it and Live TV shows, as when it is
+/// chosen in the hub's own panel (#1231). Nothing happens without a hub.
+pub(crate) fn live_tv_chosen(ui: Owner) {
+    if let Some(store) = store(ui)
+        && untracked(|| store.is_open() && !store.exploring())
+    {
+        store.choose_destination(iptv_presentation::browse::RailItem::Tv);
+    }
+}
+
 fn open_hub(ui: Owner, focus_followed: bool) {
     if offered(ui)
         && let Some(store) = store(ui)

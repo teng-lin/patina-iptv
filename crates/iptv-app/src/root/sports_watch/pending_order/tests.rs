@@ -848,3 +848,43 @@ fn a_hub_choice_presents_through_the_playing_panel_then_adds_the_replay_banner()
         })
     });
 }
+
+/// A hub game still starting when the viewer chooses Live TV in the hub's
+/// panel (#1231): its reply, arriving later, must not hand the video back to
+/// the hub nor take the screen full. `release` is what the choice calls.
+#[test]
+fn a_start_in_flight_when_live_tv_is_chosen_commits_as_live_tvs() {
+    run_seeded_async(SeedOptions::default(), |env| {
+        Box::pin(async move {
+            let lane = lane(&env);
+            let ui = lane.fx.owner;
+            playing_channel_zero(&lane, &env);
+            guide_with_the_play_bar_up(ui);
+            let id = lane
+                .epoch
+                .begin(LiveHistoryTiming::OnFirstReady)
+                .expect("a tune id")
+                .id;
+            let mut chosen = selection(game("event-late", lane.ch0_id.clone()));
+            chosen.fullscreen = Some(Fullscreen::Direct);
+            registration(ui, chosen)(id);
+
+            release(ui);
+            // The late Started reply.
+            let watch = state(ui).expect("sports watch state");
+            let late = watch.take(id).expect("the start is still pending");
+            commit(ui, watch, id, late);
+
+            assert!(
+                !hub_owns_video(ui),
+                "the late reply must not give the video back to the hub"
+            );
+            assert_eq!(
+                crate::root::chrome::mode_untracked(ui),
+                ViewMode::Guide,
+                "the late reply must not take the screen full after the viewer left"
+            );
+            lane.fx.dispose();
+        })
+    });
+}

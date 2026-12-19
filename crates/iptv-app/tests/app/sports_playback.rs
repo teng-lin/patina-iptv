@@ -873,7 +873,9 @@ fn back_cancels_an_explicit_sports_choice_during_the_switch_delay() {
     // Back cancels the pending start (and takes the hub to its panel); the
     // viewer then leaves the hub by choosing Live TV.
     step(app.back());
-    step(app.run_for(DELAY));
+    // Past the switch delay (DELAY, set in `launch`) on the paused clock, so a
+    // start that Back failed to cancel would have fired by now.
+    step(app.run_for(DELAY * 2));
     assert_eq!(iptv_app::main_tune_requests(), requests);
     assert_eq!(iptv_app::player_opens(0), opens);
     assert!(iptv_app::player_has_source(0));

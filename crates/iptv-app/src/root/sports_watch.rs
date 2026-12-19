@@ -1131,6 +1131,16 @@ pub(crate) fn hub_owns_video(ui: Owner) -> bool {
 pub(crate) fn release(ui: Owner) {
     if let Some(watch) = state(ui) {
         watch.hub_owned.set(false);
+        // A game still starting when the viewer chose Live TV commits later,
+        // from its Started reply: that must not undo this release by handing
+        // the video back to the hub, nor take the screen full after the viewer
+        // left (`cancel_admission` keeps a start already in flight).
+        watch.pending.update(|slot| {
+            if let Some(pending) = slot {
+                pending.selection.game.from_hub = false;
+                pending.selection.fullscreen = None;
+            }
+        });
     }
 }
 

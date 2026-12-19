@@ -391,6 +391,89 @@ fn sports_stays_on_both_catalog_rails_and_right_reopens_it_from_live_tv() {
     assert_eq!(player(&app), surface);
 }
 
+/// Live TV chosen in any left panel shows the guide and releases the hub: a
+/// section opened over the hub from its panel has its own rail, and Live TV
+/// there closes both, not just the section (#1231).
+fn live_tv_in_a_section_opened_from_the_hub(
+    home: crate::isolated::Home,
+    idiom: nsh_core::platform::Idiom,
+    section: &str,
+) {
+    let (_server, _) = seed_discovery(&home);
+    let mut app = Headless::start_controlled(engine(idiom)).unwrap();
+    step(app.wait_for("id:guide-row >> text:Generated live"));
+    crate::browse_fixture::open_rail_item(&mut app, "Sports hub");
+    step(app.wait_for("id:sports-screen"));
+    step(app.press(&format!("id:sports-navigation-rail >> role:tab[{section}]")));
+    step(app.wait_for("id:vod-screen"));
+    step(app.press("id:vod-screen >> role:tab[Live TV]"));
+    step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
+    step(app.wait_for_gone("id:sports-screen", Duration::from_secs(5)));
+    let live = "id:navigation-rail >> role:tab[Live TV]";
+    step(app.wait_for(live));
+    assert!(is_selected(&app, live));
+}
+
+#[test]
+fn on_a_tv_live_tv_in_the_movies_rail_opened_from_the_hub_shows_the_guide() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "1"),
+        ],
+    ) else {
+        return;
+    };
+    live_tv_in_a_section_opened_from_the_hub(home, nsh_core::platform::Idiom::Tv, "Movies");
+}
+
+#[test]
+fn on_a_tv_live_tv_in_the_shows_rail_opened_from_the_hub_shows_the_guide() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "1"),
+        ],
+    ) else {
+        return;
+    };
+    live_tv_in_a_section_opened_from_the_hub(home, nsh_core::platform::Idiom::Tv, "Shows");
+}
+
+#[test]
+fn on_a_phone_live_tv_in_the_movies_rail_opened_from_the_hub_shows_the_guide() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "1"),
+        ],
+    ) else {
+        return;
+    };
+    live_tv_in_a_section_opened_from_the_hub(home, nsh_core::platform::Idiom::Phone, "Movies");
+}
+
+#[test]
+fn on_a_phone_live_tv_in_the_shows_rail_opened_from_the_hub_shows_the_guide() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "1"),
+        ],
+    ) else {
+        return;
+    };
+    live_tv_in_a_section_opened_from_the_hub(home, nsh_core::platform::Idiom::Phone, "Shows");
+}
+
 #[test]
 fn continue_watching_refreshes_without_reopening_after_a_queued_save() {
     let Some(home) = isolated!() else { return };

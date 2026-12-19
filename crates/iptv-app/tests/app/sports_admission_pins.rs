@@ -34,7 +34,10 @@ fn unlocked_c(home: crate::isolated::Home) -> (Server, Fixture) {
 }
 
 /// Presses the rail's Sports hub, going Back while the rail is covered (the
-/// guide folds it away behind the timeline while a channel previews).
+/// guide folds it away behind the timeline while a channel previews, and full
+/// screen or an open play-bar menu covers it). One Back is not always enough:
+/// each Back is followed by a look at the rail, and the helper gives up with a
+/// message after a few (test-stability category 4: act on the end state).
 fn open_hub(app: &mut Headless) {
     // A game started from the hub leaves the hub open under it: Back stops
     // there (#1231).
@@ -42,10 +45,13 @@ fn open_hub(app: &mut Headless) {
         return;
     }
     let item = "id:navigation-rail >> label:Sports hub";
-    if app.press_now(item).is_err() {
+    for _ in 0..4 {
+        if app.press_now(item).is_ok() {
+            return;
+        }
         step(app.back());
-        step(app.press(item));
     }
+    step(app.press(item));
 }
 
 /// Back out of full screen until the video is the guide's preview.
@@ -135,6 +141,17 @@ fn a_sports_start_on_a_tile_locks_a_protected_channel_again() {
             iptv_app::player_has_source(1)
         }),
     );
+    // The tile is mounted (the admitted start commits after its source is
+    // published and takes the screen full with both videos): leaving the hub
+    // before that races its commit (test-stability category 4).
+    step(app.wait_until("both tiles show", WAIT, |screen| {
+        screen
+            .layout_nodes()
+            .iter()
+            .filter(|node| node.test_id.as_deref() == Some("video-player") && !node.hidden)
+            .count()
+            == 2
+    }));
     crate::sports_ui::leave_the_hub(app);
 
     // A Sports tile applies "an unblocked channel played" like a Live TV tile
@@ -198,4 +215,22 @@ fn a_sports_replay_on_the_main_surface_retires_the_protected_channel_it_leaves()
     // A replay applies no "unblocked channel played"; only the content it
     // leaves (Local C) is retired.
     assert_summit_hidden(app);
+}
+
+/// The rail can be covered by more than one layer (here the play bar's menu
+/// over a full-screen video): `open_hub` backs out of each until it can press.
+#[test]
+fn open_hub_backs_out_of_every_layer_that_covers_the_rail() {
+    let Some(home) = sports_home!() else { return };
+    let (_server, mut fixture) = unlocked_c(home);
+    let app = &mut fixture.app;
+    crate::browse_fixture::choose_fullscreen(app);
+    step(app.press_key("m"));
+    assert!(
+        app.press_now("id:navigation-rail >> label:Sports hub")
+            .is_err(),
+        "the rail is covered by the full-screen video and its menu"
+    );
+    open_hub(app);
+    step(app.wait_for("id:sports-screen"));
 }
