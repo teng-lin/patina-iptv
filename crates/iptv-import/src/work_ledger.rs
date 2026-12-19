@@ -69,7 +69,12 @@ impl std::fmt::Display for Name {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Op(op) => out.write_str(op),
-            Self::Site(op, at) => write!(out, "{op}@{}:{}", at.file(), at.line()),
+            // One spelling on every host: `Location::file` uses the host's
+            // separator, backslashes on Windows, and names are matched as
+            // repository paths (`crates/...`).
+            Self::Site(op, at) => {
+                write!(out, "{op}@{}:{}", at.file().replace('\\', "/"), at.line())
+            }
         }
     }
 }
