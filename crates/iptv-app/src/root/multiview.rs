@@ -496,6 +496,70 @@ mod sports_tests {
         owner.dispose();
     }
 
+    /// #1201 review: a refused sound-following add leaves the grid as it was
+    /// before the pick. Listen to this on the second tile, then its Sound
+    /// off: nothing is heard. The refused tile's removal hands no sound to
+    /// the first tile, which the Listen to this had switched off.
+    #[test]
+    fn a_refused_add_leaves_a_silent_grid_silent() {
+        use iptv_presentation::heard::Player;
+
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = nsh_core::element::create_root(|| {
+            let owner = Owner::current();
+            let windows = crate::stores::player_windows::PlayerWindowsStore::new();
+            crate::stores::window::FixtureStores::default()
+                .with(build_multiview_store(owner))
+                .with(windows)
+                .provide();
+            let mut grid = State::open(
+                10,
+                Limits {
+                    decoders: 4,
+                    connections: None,
+                },
+            )
+            .beside([1]);
+            assert_eq!(grid.add_verified(11), Some(2));
+            assert!(commit_sports_state(owner, grid));
+            let second = Player::Tile(state_untracked(owner).unwrap().tiles()[1].id());
+            let mut heard = windows.heard();
+            heard.listen_only(second);
+            heard.set_on(second, false);
+            crate::root::player_windows::set_heard(owner, heard);
+            assert!(windows.heard().on().is_empty(), "the grid is silent");
+
+            let run = |action| step(owner, true, [false; MAX_SURFACES], action).unwrap();
+            run(MultiviewStep::Add);
+            run(MultiviewStep::Picked {
+                channel: 12,
+                exceeded: None,
+            });
+            let added = state_untracked(owner)
+                .unwrap()
+                .assignments()
+                .iter()
+                .position(|c| *c == Some(12))
+                .expect("the new tile");
+            assert_eq!(windows.heard().on().len(), 1, "the new tile took it");
+
+            command(
+                owner,
+                MultiviewCommand::RollbackSurface {
+                    surface: added,
+                    previous: None,
+                },
+            );
+            assert_eq!(
+                windows.heard().on(),
+                [],
+                "the refused add handed the sound to a tile that was off"
+            );
+        });
+        owner.dispose();
+    }
+
     /// #1199: a sound-following add that was admitted is not undone by a
     /// later refusal on another surface (a player window): only the new tile
     /// stays heard.

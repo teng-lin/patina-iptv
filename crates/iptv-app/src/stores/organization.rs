@@ -893,12 +893,21 @@ impl OrganizationStore {
             let Some(item) = s.editor.focused().cloned() else {
                 return;
             };
+            // An edge move changes nothing: no write (every list alike). The
+            // editor lists this playlist's favorites only, so the edge is the
+            // editor's: another playlist's favorite beside the row in the
+            // saved order does not make a move of it.
+            let Some(shown_at) = s.editor.items.iter().position(|i| i.id == item.id) else {
+                return;
+            };
+            if step.resolve(shown_at, s.editor.items.len()) == shown_at {
+                return;
+            }
             let keys = self.port().favorites_ordered_keys();
             let Some(at) = keys.iter().position(|key| key == &item.id) else {
                 return;
             };
             let to = step.resolve(at, keys.len());
-            // An edge move changes nothing: no write (every list alike).
             if to == at {
                 return;
             }
@@ -2309,6 +2318,43 @@ mod tests {
                     assert!(state.stored_edits.borrow().is_empty(), "{said}");
                     assert_eq!(store.state(|s| s.saving), Some(false), "{said}");
                 }
+            }
+        });
+    }
+
+    /// The Favorites editor lists this playlist's favorites only; the saved
+    /// order holds every playlist's. A row at the edge of what the editor
+    /// shows is an edge move: no write, though the saved order has another
+    /// playlist's favorite beside it (#1184, CodeRabbit).
+    #[test]
+    fn an_edge_row_of_the_favorites_editor_is_an_edge_with_another_playlists_favorite_beside_it() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (_root, ()) = create_root(|| {
+            // `z` is another playlist's favorite: the editor shows a to d.
+            let cases = [
+                (["z", "a", "b", "c", "d"], "a", Edit::Earlier),
+                (["z", "a", "b", "c", "d"], "a", Edit::First),
+                (["a", "b", "c", "d", "z"], "d", Edit::Later),
+                (["a", "b", "c", "d", "z"], "d", Edit::Last),
+            ];
+            for (saved, focus, edit) in cases {
+                let state = Rc::new(FakeState::default());
+                state.favorite_keys.replace(keys(&saved));
+                let store = open_rows(
+                    &state,
+                    Kind::Favorites,
+                    Sort::Manual,
+                    Blocks::default(),
+                    focus,
+                );
+                store.perform(edit);
+                state.drain();
+                assert!(
+                    state.moved_favorites.borrow().is_empty(),
+                    "{saved:?} {focus} {edit:?}"
+                );
+                assert_eq!(store.state(|s| s.saving), Some(false));
             }
         });
     }

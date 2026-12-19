@@ -63,10 +63,10 @@ mod tests {
                     "catch-up"
                 },
                 match group {
-                    TuneGroup::Current => "current",
-                    TuneGroup::Zap => "zap",
-                    TuneGroup::Continue => "continue",
-                    TuneGroup::Saved(_) => "saved",
+                    TuneGroup::Current => "current".to_owned(),
+                    TuneGroup::Zap => "zap".to_owned(),
+                    TuneGroup::Continue => "continue".to_owned(),
+                    TuneGroup::Saved(group) => format!("saved {group:?}"),
                 }
             ),
             TuneIntent::LastChannel => "last-channel".to_owned(),
@@ -112,10 +112,19 @@ mod tests {
                     false,
                 );
                 tune_channel(ui, 9, Playback::Live, TuneGroup::Current);
+                // Startup resume carries the group the record saved for it.
+                resume_channel(ui, 3, Some("Sports".into()));
+                resume_channel(ui, 4, None);
 
                 assert_eq!(
                     *seen.borrow(),
-                    ["go-live", "last-channel", "tune 9 live current"]
+                    [
+                        "go-live",
+                        "last-channel",
+                        "tune 9 live current",
+                        "tune 3 live saved Some(\"Sports\")",
+                        "tune 4 live saved None",
+                    ]
                 );
             })
         });

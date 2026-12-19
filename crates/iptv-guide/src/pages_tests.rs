@@ -313,3 +313,42 @@ fn an_unpaged_schedule_needs_no_page_for_full_width_times() {
     assert!(!held.ensure_loaded(NOW + 7200));
     assert_eq!(held.pending_page(NOW + 7200), None);
 }
+
+/// A listing near the year 9999 lies past what a guide minute (an `i32`)
+/// holds: the guide's bounds saturate instead of overflowing (a debug build
+/// panicked at `end + PAST_END`; #1128 review).
+#[test]
+fn a_listing_in_the_year_9999_does_not_overflow_the_guide_bounds() {
+    const YEAR_9999: i64 = 253_402_300_000;
+    let mut b = SourceBuilder::new(FeedId(1), 0, StoreOptions::default(), NOW);
+    b.push_data(
+        "a.test",
+        &ProgramData {
+            start: YEAR_9999,
+            stop: Some(YEAR_9999 + 3600),
+            title: "Far",
+            ..Default::default()
+        },
+    );
+    let mut store = GuideStore::new();
+    store.replace_source(b.finish());
+    let cand = EpgRef {
+        source: FeedId(1),
+        epg_id: "a.test".into(),
+        kind: MatchKind::TvgId,
+    };
+    store.set_matches([(ChannelKey::new("a"), vec![cand])].into_iter().collect());
+    let channel = GuideChannel {
+        key: ChannelKey::new("a"),
+        name: "Alpha".to_owned(),
+        number: 1,
+        catchup_days: 7,
+    };
+    let s = EpgSchedule::new(vec![("All".to_owned(), vec![channel])], store, NOW);
+    let now = minute_of(&s, NOW);
+    let (first, last) = s.browsable(now);
+    assert!(first <= now && last >= now, "{first} {last}");
+    assert_eq!(last, i32::MAX, "the end saturates");
+    let far = s.program_at(0, i32::MAX - 1);
+    assert!(far.end > far.start, "{far:?}");
+}

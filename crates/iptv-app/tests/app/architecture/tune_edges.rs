@@ -78,12 +78,11 @@ fn names_module(line: &str, module: &str) -> bool {
 /// that imports one of the Sports `modules`.
 fn sports_import(text: &str, modules: &[String]) -> Option<String> {
     for statement in text.split(';') {
-        // Indented too: a `use` inside a function or a module block.
-        let is_use = statement.lines().any(|line| {
-            ["use ", "pub use ", "pub(crate) use ", "pub(super) use "]
-                .iter()
-                .any(|head| line.trim_start().starts_with(head))
-        });
+        // Wherever the keyword stands: after `pub`, indented in a function or
+        // a module block, or inline after a brace (`fn f() { use .. as w`).
+        let is_use = statement
+            .match_indices("use ")
+            .any(|(at, _)| !statement[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'));
         if is_use
             && let Some(line) = statement
                 .lines()
@@ -144,6 +143,10 @@ fn a_grouped_or_multi_line_import_of_a_sports_module_is_found() {
     let modules = vec!["sports_tune".to_owned(), "sports_watch".to_owned()];
     let import = |text| sports_import(text, &modules);
     assert!(import("use crate::root::sports_tune;").is_some());
+    // An alias imported inline in a block, with nothing before the keyword on its line.
+    assert!(import("fn f() { use crate::root::sports_watch as w").is_some());
+    // A longer word that ends in `use` is no import.
+    assert!(import("fn f() { reuse crate::root::sports_watch(); }").is_none());
     // Indented: inside a function or a module block.
     assert!(import("fn a() {\n    use crate::root::sports_watch as w").is_some());
     assert!(import("mod m {\n    pub(crate) use crate::root::sports_tune::x;\n}").is_some());

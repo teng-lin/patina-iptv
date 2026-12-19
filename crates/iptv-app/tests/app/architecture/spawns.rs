@@ -108,16 +108,43 @@ fn imports<'a>(tokens: &[&'a str]) -> (Vec<std::ops::Range<usize>>, Vec<Import<'
 
 /// What a bare name imported from `std::thread`, `tokio` or `tokio::task`
 /// starts: `spawn`, `spawn_blocking`, `spawn_local` and `thread::Builder`.
+/// The whole path must match: `my::task::spawn` is a function of its own.
 fn spawning_import(path: &[&str]) -> bool {
-    let (Some(&last), Some(&parent)) = (path.last(), path.iter().rev().nth(1)) else {
-        return false;
-    };
     matches!(
-        (parent, last),
-        ("thread", "spawn" | "Builder" | "scope")
-            | ("tokio", "spawn")
-            | ("task", "spawn" | "spawn_blocking" | "spawn_local")
+        path,
+        ["std", "thread", "spawn" | "Builder" | "scope"]
+            | ["tokio", "spawn"]
+            | ["tokio", "task", "spawn" | "spawn_blocking" | "spawn_local"]
     )
+}
+
+/// Whether the tokens from `at` call what precedes them: `(`, or explicit
+/// generic arguments and then `(` (`spawn::<_, ()>(..)`). A function item
+/// named with its generics and not called (`let f = spawn::<_, ()>;`) is not.
+fn calls_at(tokens: &[&str], at: usize) -> bool {
+    match (tokens.get(at), tokens.get(at + 1)) {
+        (Some(&"("), _) => true,
+        (Some(&"::"), Some(&"<")) => {
+            let mut depth = 0usize;
+            for i in at + 1..tokens.len() {
+                match tokens[i] {
+                    "<" => depth += 1,
+                    // `->` inside the arguments (`Fn() -> T`) closes nothing.
+                    ">" if i > 0 && tokens[i - 1] == "-" => {}
+                    ">" => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return tokens.get(i + 1) == Some(&"(");
+                        }
+                    }
+                    ";" | "{" | "}" => return false,
+                    _ => {}
+                }
+            }
+            false
+        }
+        _ => false,
+    }
 }
 
 /// How many raw spawns `source` (shipped code, comments and test items
@@ -162,8 +189,9 @@ fn raw_spawns(source: &str) -> usize {
         // `fn`.
         if !matches!(previous, Some("." | "::" | "fn")) {
             let name = window[0];
-            let called = window[1] == "(" || (window[1] == "::" && window[2] == "new");
-            let spawning = matches!(name, "spawn_blocking" | "spawn_local") && window[1] == "("
+            let call = calls_at(&tokens, at + 1);
+            let called = call || (window[1] == "::" && window[2] == "new");
+            let spawning = matches!(name, "spawn_blocking" | "spawn_local") && call
                 || bound.contains(name) && called;
             count += usize::from(spawning);
         }
@@ -305,6 +333,23 @@ fn the_scanner_counts_what_it_claims_to() {
         0
     );
     assert_eq!(spawns("pub use std::thread::{spawn};"), 0);
+    // #1235 review: an imported spawn called with explicit generic
+    // arguments is one call; naming it with them and not calling is none.
+    assert_eq!(
+        spawns("use std::{thread::spawn}; fn a() { spawn::<_, ()>(|| ()); }"),
+        1
+    );
+    assert_eq!(
+        spawns("use std::thread::spawn; fn a() { let f = spawn::<fn() -> (), ()>; }"),
+        0
+    );
+    // #1235 review: only the real paths count; a local `task::spawn` or
+    // `thread::spawn` of another module is an ordinary function.
+    assert_eq!(spawns("use my::task::spawn as go; fn a() { go(job); }"), 0);
+    assert_eq!(
+        spawns("use crate::pool::thread::spawn; fn a() { spawn(job); }"),
+        0
+    );
     // An imported `spawn` is a raw spawn when it is called, however it is
     // imported and named; a method of that name is not.
     assert_eq!(
