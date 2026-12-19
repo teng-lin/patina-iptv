@@ -2115,6 +2115,15 @@ fn failure_does_not_call_a_busy_writer_idle() {
     let Some(home) = isolated!() else { return };
     let mut fixture = crate::personalization::start(home, iptv_settings::Settings::default());
     let app = &mut fixture.app;
+    // The app's startup still reads and writes the store (the guide window,
+    // the stored source's load): hold the writer only once that work has
+    // ended, or it queues behind the hold and the lane is not empty.
+    app.wait_outside(
+        "the startup's store work to end",
+        Duration::from_secs(10),
+        || iptv_import::work_ledger::held() == 0,
+    )
+    .unwrap();
     let writer = iptv_app::hold_writer();
     assert!(writer.wait_entered(crate::isolated::scaled_duration(Duration::from_secs(5))));
     assert!(

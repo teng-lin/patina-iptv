@@ -2,8 +2,9 @@
 //! flight at that moment (`iptv_import::work_ledger`, names and counts only),
 //! what the store's lanes have waiting (`iptv_runtime::open_store_lanes`:
 //! counts and the oldest job's age, no query or path), and how the previous
-//! step ended (the settle audit's classification of it, `settle_exit`). Public (and hidden) so the contract tests can check every
-//! phrase; nothing here touches an engine or the ledger.
+//! step ended (the settle audit's classification of it, `settle_exit`).
+//! Public (and hidden) so the contract tests can check every phrase; nothing
+//! here touches an engine or the ledger.
 //!
 //! Added only to errors, never to a passing step. Reading it sends the engine
 //! nothing: the previous step's exit is what the audit already recorded, and
