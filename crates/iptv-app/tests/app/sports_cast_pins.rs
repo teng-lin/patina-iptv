@@ -194,8 +194,10 @@ fn launched_with(
         &server,
         archive,
         guide,
-        |path, _| {
+        |path, id| {
             if let Some(connections) = connections {
+                // A full playlist is an account playlist: an `.m3u` has no limit.
+                crate::personalization::as_catalog_playlist(path, id);
                 let file = path.parent().unwrap().join("settings.json");
                 let (mut settings, _) =
                     iptv_settings::Settings::from_json(&std::fs::read_to_string(&file).unwrap())

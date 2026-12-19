@@ -209,8 +209,9 @@ The account's connection limit is reached when it allows one stream, the one
 already playing full screen; elsewhere a stream past the limit is not added:
 a warning says how many streams are allowed and points to **Streams at once**
 in Settings. The limit is that setting (**Automatic**: the provider's reported
-allowance, else two; or a number from 1 to 20), counted as playback admits
-streams, with recordings, player windows and a cast included. A phone's network change applies at once, and an unknown network report
+allowance, else two; or a number from 1 to 20) for a playlist with an account;
+an `.m3u` playlist has no limit. It is counted per playlist as playback admits
+streams, with that playlist's recordings, player windows and cast included. A phone's network change applies at once, and an unknown network report
 leaves the other limits in effect. When the window or the device stops offering multiview during a
 session (a tablet's window going to split screen, a phone turned upright), the
 session collapses to the tile being heard, which plays on full screen. When that

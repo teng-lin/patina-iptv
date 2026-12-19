@@ -896,6 +896,32 @@ fn collect_reusable_guide_sources(
     out
 }
 
+#[cfg(feature = "test-support")]
+impl super::Runtime {
+    /// Test support: makes stored playlist `source` an account (Xtream
+    /// Codes) playlist on the store's writer, keeping its channels, with the
+    /// helper every crate's tests share
+    /// ([`iptv_store_sqlite::testing::as_account_playlist`]). For a test whose
+    /// premise is a connection limit: an `.m3u` has none (#1278). The
+    /// playlist gets a new incarnation, so open it again before playing it.
+    /// Returns the playlist as it is stored now.
+    pub async fn make_account_playlist(
+        &self,
+        source: SourceId,
+    ) -> Result<iptv_providers::model::Source, crate::Error> {
+        Ok(self
+            .services()
+            .call(move |store| {
+                iptv_store_sqlite::testing::as_account_playlist(store, source)?;
+                store
+                    .source(source)?
+                    .ok_or(StoreError::SourceNotFound(source))
+            })
+            .await?
+            .source)
+    }
+}
+
 #[cfg(test)]
 mod reusable_tests {
     use super::*;

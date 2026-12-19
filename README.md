@@ -657,12 +657,14 @@ Interrupted recordings retain captured media and recover the remaining time
 when possible; gaps are reported. Reminders and network recording
 destinations remain outside this feature. Provider accounts need enough
 connections for watching plus recording. **Streams at once** (**Settings →
-Playlists**) is one value for every playlist: **Automatic** uses each
-provider's reported allowance, or two streams when the allowance is unknown,
-and a number from 1 to 20 caps every playlist. Known provider limits still
-apply. Watching and recording currently use separate upstream connections. Accounts identified
-as the same Xtream/portal account share their budget. M3U account associations
-are unknown and are counted conservatively against other streams.
+Playlists**) is one value for the playlists that have an account:
+**Automatic** uses each provider's reported allowance, or two streams when the
+allowance is unknown, and a number from 1 to 20 caps each of them. Known
+provider limits still apply. An `.m3u` playlist has no account and no limit:
+neither the number nor the fallback of two applies to it. Each playlist counts
+only its own streams, so another playlist's streams never use up its allowance.
+Watching and recording currently use separate upstream connections. Playlists
+identified as the same Xtream/portal account share their budget.
 
 Media is stored beside the catalog directory, in its `-recordings` sibling,
 with a limit of 8 GiB per recording, four simultaneous recorders and a

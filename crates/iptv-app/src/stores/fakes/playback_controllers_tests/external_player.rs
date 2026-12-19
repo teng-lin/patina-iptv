@@ -116,6 +116,7 @@ fn external_player_retired_active_session_cleared_by_enforce_and_cancel_pending(
     run_seeded_async(
         SeedOptions {
             external_player_group: true,
+            ..SeedOptions::default()
         },
         |env| {
             Box::pin(async move {
@@ -198,6 +199,7 @@ fn external_player_maybe_open_checks_group_membership_and_supersedes_ticket() {
     run_seeded_async(
         SeedOptions {
             external_player_group: true,
+            ..SeedOptions::default()
         },
         |env| {
             Box::pin(async move {
@@ -355,6 +357,7 @@ fn a_start_that_goes_ahead_hands_off_for_a_live_start_and_an_archive_choice() {
     run_seeded_async(
         SeedOptions {
             external_player_group: true,
+            ..SeedOptions::default()
         },
         |env| {
             Box::pin(async move {
@@ -376,6 +379,7 @@ fn a_channel_outside_the_group_is_consumed_for_an_archive_choice_and_plays_here_
     run_seeded_async(
         SeedOptions {
             external_player_group: true,
+            ..SeedOptions::default()
         },
         |env| {
             Box::pin(async move {
@@ -403,6 +407,7 @@ fn an_archive_choice_whose_list_is_gone_is_consumed_without_a_start() {
     run_seeded_async(
         SeedOptions {
             external_player_group: true,
+            ..SeedOptions::default()
         },
         |env| {
             Box::pin(async move {
@@ -531,6 +536,7 @@ fn survives(
     run_seeded_async(
         SeedOptions {
             external_player_group: true,
+            ..SeedOptions::default()
         },
         move |env| {
             Box::pin(async move {

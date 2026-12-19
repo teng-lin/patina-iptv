@@ -24,10 +24,48 @@ use crate::wiring::runtime_owner::with_runtime;
 
 pub(super) const SEEDED_DB_KEY: [u8; 32] = [0x59; 32];
 
-/// Options for seeding the synthetic 2-channel catch-up M3U playlist.
-#[derive(Clone, Copy, Default)]
+/// Options for seeding the synthetic 2-channel catch-up playlist.
+#[derive(Clone, Copy)]
 pub(crate) struct SeedOptions {
     pub(crate) external_player_group: bool,
+    pub(crate) playlist: SeedPlaylist,
+}
+
+impl SeedOptions {
+    /// The default, in a form the runners' static slots can start as.
+    const DEFAULT: Self = Self {
+        external_player_group: false,
+        playlist: SeedPlaylist::M3u,
+    };
+
+    /// The default with the channels in an account playlist
+    /// ([`SeedPlaylist::Account`]), for a test whose premise is the
+    /// playlist's connection limit: an `.m3u` has no limit (#1278).
+    pub(crate) const fn account() -> Self {
+        Self {
+            playlist: SeedPlaylist::Account,
+            ..Self::DEFAULT
+        }
+    }
+}
+
+impl Default for SeedOptions {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// The kind of playlist the seeded channels belong to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SeedPlaylist {
+    /// An `.m3u` (the default): no streams-at-once limit, whatever Settings
+    /// says (#1278).
+    M3u,
+    /// The same channels in an account (Xtream Codes) playlist
+    /// ([`iptv_runtime::Runtime::make_account_playlist`]): Settings' streams
+    /// at once, the provider's allowance or the fallback of two binds it.
+    /// Choose it whenever the premise is a connection limit.
+    Account,
 }
 
 /// Seeded source metadata handed into the test closure once the imported
@@ -70,39 +108,25 @@ async fn import_seeded_source(
             origin: None,
         }),
     };
-
-    let done = Rc::new(RefCell::new(false));
-    let waker: Rc<RefCell<Option<Waker>>> = Rc::new(RefCell::new(None));
-    let d = Rc::clone(&done);
-    let w = Rc::clone(&waker);
-    let job = Job {
-        source: source.clone(),
-        epg_url: None,
-        stored: None,
-        purpose: Purpose::Add,
-        edit: false,
-    };
-    let _cancel = iptv_runtime::data::start_import(rt, job, move |update| {
-        if let Update::Done(result) = update {
-            result.expect("synthetic M3U import");
-            *d.borrow_mut() = true;
-            if let Some(waker) = w.borrow_mut().take() {
-                waker.wake();
-            }
-        }
-    });
-    std::future::poll_fn(|cx| {
-        if *done.borrow() {
-            Poll::Ready(())
-        } else {
-            *waker.borrow_mut() = Some(cx.waker().clone());
-            Poll::Pending
-        }
-    })
+    run_import(
+        rt,
+        Job {
+            source: source.clone(),
+            epg_url: None,
+            stored: None,
+            purpose: Purpose::Add,
+            edit: false,
+        },
+        "synthetic M3U import",
+    )
     .await;
 
     let playlists = iptv_runtime::data::playlists(rt).expect("playlists");
     let source_id = playlists.first().expect("imported playlist").id;
+    let source = match opts.playlist {
+        SeedPlaylist::M3u => source,
+        SeedPlaylist::Account => reopen_as_account(rt, source_id).await,
+    };
     let group_id = rt.schedule().group_key(0);
 
     if opts.external_player_group {
@@ -143,6 +167,11 @@ async fn import_seeded_source(
 
     let authority =
         iptv_runtime::Runtime::playback_authority(&*rt.schedule(), 0).expect("seeded authority");
+    assert_eq!(
+        authority.config(),
+        &source.config,
+        "the seeded channels belong to the chosen kind of playlist"
+    );
     let stored = StoredSource {
         id: source_id,
         incarnation: authority.incarnation().to_owned(),
@@ -156,12 +185,65 @@ async fn import_seeded_source(
     (source_id, stored, group_id, alpha, beta)
 }
 
+/// Runs `job` and waits for it to finish; `what` names it if it fails.
+async fn run_import(rt: &Rc<iptv_runtime::Runtime>, job: Job, what: &'static str) {
+    let done = Rc::new(RefCell::new(false));
+    let waker: Rc<RefCell<Option<Waker>>> = Rc::new(RefCell::new(None));
+    let d = Rc::clone(&done);
+    let w = Rc::clone(&waker);
+    let _cancel = iptv_runtime::data::start_import(rt, job, move |update| {
+        if let Update::Done(result) = update {
+            result.expect(what);
+            *d.borrow_mut() = true;
+            if let Some(waker) = w.borrow_mut().take() {
+                waker.wake();
+            }
+        }
+    });
+    std::future::poll_fn(|cx| {
+        if *done.borrow() {
+            Poll::Ready(())
+        } else {
+            *waker.borrow_mut() = Some(cx.waker().clone());
+            Poll::Pending
+        }
+    })
+    .await;
+}
+
+/// Makes the imported playlist `source_id` an account playlist (the
+/// runtime's `make_account_playlist`, over the helper every crate's tests
+/// share) and opens it again from the store, as a switch to it does, so the
+/// schedule carries the account's configuration and incarnation. It was
+/// imported moments ago, so the reopen downloads nothing. Returns the
+/// account's source.
+async fn reopen_as_account(rt: &Rc<iptv_runtime::Runtime>, source_id: SourceId) -> Source {
+    let source = rt
+        .make_account_playlist(source_id)
+        .await
+        .expect("an account playlist");
+    run_import(
+        rt,
+        Job {
+            source: source.clone(),
+            epg_url: None,
+            stored: Some(source_id),
+            purpose: Purpose::Switch,
+            edit: false,
+        },
+        "the account playlist reopened",
+    )
+    .await;
+    source
+}
+
 type SeededSetup = Box<dyn FnOnce(SeededEnv) -> BoxFuture<()> + Send>;
 
 /// Runs an async closure inside controlled `Headless` (manual clock: only the
 /// `import_seeded_source` `PROGRESS_FRAME` ticks advance virtual time; once
 /// seeded, the post-import closure runs on a paused clock) with a seeded
-/// 2-channel catch-up M3U source loaded into `runtime.schedule()`.
+/// 2-channel catch-up playlist (`opts.playlist`: an `.m3u` by default) loaded
+/// into `runtime.schedule()`.
 pub(crate) fn run_seeded_async(
     opts: SeedOptions,
     setup: impl FnOnce(SeededEnv) -> BoxFuture<()> + Send + 'static,
@@ -188,9 +270,7 @@ pub(crate) fn run_seeded_async_on(
     static LOCK: Mutex<()> = Mutex::new(());
     static NETWORK: Mutex<Option<NetworkWrap>> = Mutex::new(None);
     static SETUP: Mutex<Option<SeededSetup>> = Mutex::new(None);
-    static OPTS: Mutex<SeedOptions> = Mutex::new(SeedOptions {
-        external_player_group: false,
-    });
+    static OPTS: Mutex<SeedOptions> = Mutex::new(SeedOptions::DEFAULT);
     static PANIC: Mutex<Option<Box<dyn Any + Send>>> = Mutex::new(None);
     static DIR: Mutex<Option<tempfile::TempDir>> = Mutex::new(None);
 
@@ -309,7 +389,8 @@ pub(crate) fn run_seeded_async_on(
 
 type SeededClockSetup = Box<dyn FnOnce(SeededEnv, Signal<&'static str>) + Send>;
 
-/// Runs a multi-step manual-clock scenario with a seeded 2-channel M3U source.
+/// Runs a multi-step manual-clock scenario with a seeded 2-channel playlist
+/// (`opts.playlist`: an `.m3u` by default).
 /// `setup` arms initial timers and sets `stage.set("armed")`; for each
 /// `(wait_label, advance)` in `steps`, the harness waits for `text:{wait_label}`
 /// and advances virtual time by `advance`, then waits for `text:done`.
@@ -320,9 +401,7 @@ pub(super) fn run_seeded_clock(
 ) {
     static LOCK: Mutex<()> = Mutex::new(());
     static SETUP: Mutex<Option<SeededClockSetup>> = Mutex::new(None);
-    static OPTS: Mutex<SeedOptions> = Mutex::new(SeedOptions {
-        external_player_group: false,
-    });
+    static OPTS: Mutex<SeedOptions> = Mutex::new(SeedOptions::DEFAULT);
     static PANIC: Mutex<Option<Box<dyn Any + Send>>> = Mutex::new(None);
     static DIR: Mutex<Option<tempfile::TempDir>> = Mutex::new(None);
 

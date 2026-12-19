@@ -266,18 +266,8 @@ impl Runtime {
     /// The streams at once `source` allows: Settings' number, or with
     /// Automatic its provider's reported allowance, else 2 (#482).
     pub fn streams_at_once(&self, source: SourceId) -> u32 {
-        let chosen = self.settings().int(
-            iptv_settings::keys::PLAYLISTS_MAX_CONNECTIONS,
-            &iptv_settings::Target::Global,
-        );
-        let reported = self.reported_streams(source).filter(|n| *n > 0);
-        if chosen > 0 {
-            // A provider's lower allowance still holds under a number.
-            let chosen = chosen.clamp(1, 20) as u32;
-            reported.map_or(chosen, |reported| reported.min(chosen))
-        } else {
-            reported.unwrap_or(2)
-        }
+        // Nothing counts streams here, and the source kind is not known.
+        crate::stream_limits::streams_at_once(&self.settings(), self.reported_streams(source), true)
     }
     pub(crate) fn stream_limit_changed(self: &std::rc::Rc<Self>) {}
     /// Nothing here counts streams: the player's own connection decides.

@@ -1,5 +1,5 @@
 use super::{
-    tests::{owner, seed, until},
+    tests::{owner, seed, seed_account, until},
     *,
 };
 use std::sync::atomic::AtomicUsize;
@@ -345,7 +345,7 @@ async fn changed_auth_context_cannot_spend_a_shared_capture_discount() {
     let fixture = Fixture::start().await;
     let dir = tempfile::tempdir().unwrap();
     let owner = owner(dir.path());
-    let request = seed(&owner, &fixture.url).await;
+    let request = seed_account(&owner, &fixture.url).await;
     let local = open(&owner, &request).await;
     let playback = player(&local).await;
     let id = record_now(&owner, request.clone()).await;
@@ -424,21 +424,15 @@ async fn shared_progressive_ts_rollover_keeps_playback_and_recording_alive() {
     assert!(owner.drain_services());
 }
 
-async fn xtream_account(owner: &Runtime, request: &Request, fixture: &Fixture, username: &str) {
+/// Makes `request`'s playlist part of the account `username`: playlists given
+/// one username share its streams at once.
+async fn xtream_account(owner: &Runtime, request: &Request, username: &str) {
     let source = SourceId(request.source);
-    let base = fixture.url.trim_end_matches("/generated.ts").to_owned();
     let username = username.to_owned();
     owner
         .services()
         .call(move |store| {
-            let mut stored = store.source(source)?.unwrap().source;
-            stored.config = SourceConfig::Xtream(iptv_providers::model::XtreamCredentials {
-                server_url: base,
-                username: iptv_providers::Secret::new(username),
-                password: iptv_providers::Secret::new("generated-secret"),
-                user_agent: None,
-            });
-            store.update_source(source, &stored)
+            iptv_store_sqlite::testing::as_playlist_of_account(store, source, &username)
         })
         .await
         .unwrap();
@@ -451,11 +445,11 @@ async fn pending_account_owner_stays_budgeted_when_its_surface_switches_accounts
     let dir = tempfile::tempdir().unwrap();
     let owner = owner(dir.path());
     let old = seed(&owner, &a.url).await;
-    xtream_account(&owner, &old, &a, "generated-a").await;
+    xtream_account(&owner, &old, "generated-a").await;
     let sibling = seed(&owner, &a.url).await;
-    xtream_account(&owner, &sibling, &a, "generated-a").await;
+    xtream_account(&owner, &sibling, "generated-a").await;
     let other = seed(&owner, &b.url).await;
-    xtream_account(&owner, &other, &b, "generated-b").await;
+    xtream_account(&owner, &other, "generated-b").await;
     refresh_accounts(&owner.services(), owner.recordings.shared())
         .await
         .unwrap();
@@ -502,7 +496,7 @@ async fn reused_incarnation_cannot_attach_the_old_incoming_at_the_same_url() {
     let fixture = Fixture::start().await;
     let dir = tempfile::tempdir().unwrap();
     let owner = owner(dir.path());
-    let request = seed(&owner, &fixture.url).await;
+    let request = seed_account(&owner, &fixture.url).await;
     let local = open(&owner, &request).await;
     let playback = player(&local).await;
     let id = record_now(&owner, request.clone()).await;
@@ -510,16 +504,11 @@ async fn reused_incarnation_cannot_attach_the_old_incoming_at_the_same_url() {
     owner
         .services()
         .call(move |store| {
-            let mut source = store.source(source_id)?.unwrap().source;
-            source.config = SourceConfig::M3u(iptv_providers::model::M3uSourceConfig {
-                location: iptv_providers::SecretUrl::new(
-                    "https://example.test/generated-replacement.m3u",
-                ),
-                user_agent: None,
-                referrer: None,
-                origin: None,
-            });
-            store.update_source(source_id, &source)
+            iptv_store_sqlite::testing::as_playlist_of_account(
+                store,
+                source_id,
+                "generated-replacement",
+            )
         })
         .await
         .unwrap();
@@ -551,7 +540,7 @@ async fn suspended_shared_viewer_retains_capture_budget_and_resumes_the_same_inp
     let fixture = Fixture::start().await;
     let dir = tempfile::tempdir().unwrap();
     let owner = background_owner(dir.path());
-    let request = seed(&owner, &fixture.url).await;
+    let request = seed_account(&owner, &fixture.url).await;
     let local = open(&owner, &request).await;
     let playback = player(&local).await;
     let id = record_now(&owner, request.clone()).await;
@@ -623,7 +612,7 @@ async fn adaptive_master_retires_probe_then_preserves_native_handoff_and_capture
     let fixture = Fixture::master().await;
     let dir = tempfile::tempdir().unwrap();
     let owner = owner(dir.path());
-    let mut request = seed(&owner, &fixture.url).await;
+    let mut request = seed_account(&owner, &fixture.url).await;
     let fallback = open(&owner, &request).await;
     assert_ne!(fallback.url, fixture.url);
     assert!(fallback.headers.is_empty());
@@ -858,9 +847,9 @@ async fn rejected_live_and_independent_zaps_preserve_current_pending_preparation
     let dir = tempfile::tempdir().unwrap();
     let owner = owner(dir.path());
     let recording = seed(&owner, &capture.url).await;
-    xtream_account(&owner, &recording, &capture, "generated-capture").await;
+    xtream_account(&owner, &recording, "generated-capture").await;
     let viewing = seed(&owner, &pending.url).await;
-    xtream_account(&owner, &viewing, &pending, "generated-viewing").await;
+    xtream_account(&owner, &viewing, "generated-viewing").await;
     refresh_accounts(&owner.services(), owner.recordings.shared())
         .await
         .unwrap();
@@ -906,7 +895,7 @@ async fn reserving_a_viewing_ends_the_surfaces_pending_preparation_and_bumps_its
     let dir = tempfile::tempdir().unwrap();
     let owner = owner(dir.path());
     let viewing = seed(&owner, &pending.url).await;
-    xtream_account(&owner, &viewing, &pending, "generated-viewing").await;
+    xtream_account(&owner, &viewing, "generated-viewing").await;
     refresh_accounts(&owner.services(), owner.recordings.shared())
         .await
         .unwrap();
@@ -1345,7 +1334,7 @@ async fn resolved_authority_cannot_be_rebound_to_an_edited_account_or_channel() 
             let dir = tempfile::tempdir().unwrap();
             let owner = owner(dir.path());
             let request = seed(&owner, &fixture.url).await;
-            xtream_account(&owner, &request, &fixture, "generated-account-a").await;
+            xtream_account(&owner, &request, "generated-account-a").await;
             refresh_accounts(&owner.services(), owner.recordings.shared())
                 .await
                 .unwrap();
@@ -1403,7 +1392,7 @@ async fn resolved_authority_cannot_be_rebound_to_an_edited_account_or_channel() 
                 None
             };
             if mutation == "account" {
-                xtream_account(&owner, &request, &fixture, "generated-account-b").await;
+                xtream_account(&owner, &request, "generated-account-b").await;
             } else {
                 owner
                     .services()
@@ -1560,6 +1549,7 @@ async fn a_first_segment_failing_after_its_first_packets_falls_back_on_retry() {
     server.abort();
 }
 
+/// Limit one binds an account playlist (an `.m3u` has no limit, #1278).
 #[tokio::test]
 async fn recovery_release_replaces_stalled_sole_viewer_input_within_limit_one() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1639,7 +1629,7 @@ async fn recovery_release_replaces_stalled_sole_viewer_input_within_limit_one() 
     std::fs::write(dir.path().join("settings.json"), settings.to_json_string()).unwrap();
     let owner = owner(dir.path());
     crate::settings::load(&owner);
-    let request = seed(&owner, &url).await;
+    let request = seed_account(&owner, &url).await;
     let first = open(&owner, &request).await;
     let _p1 = player(&first).await;
     assert_eq!(requests.load(Ordering::SeqCst), 1);
@@ -1673,6 +1663,7 @@ async fn recovery_release_replaces_stalled_sole_viewer_input_within_limit_one() 
     server.abort();
 }
 
+/// Limit one binds an account playlist (an `.m3u` has no limit, #1278).
 #[tokio::test]
 async fn shared_recording_survives_trickle_stall_and_reconnects_in_place_within_limit_one() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1763,7 +1754,7 @@ async fn shared_recording_survives_trickle_stall_and_reconnects_in_place_within_
     std::fs::write(dir.path().join("settings.json"), settings.to_json_string()).unwrap();
     let owner = owner(dir.path());
     crate::settings::load(&owner);
-    let request = seed(&owner, &url).await;
+    let request = seed_account(&owner, &url).await;
     let first = open(&owner, &request).await;
     let _p1 = player(&first).await;
     let id = record_now(&owner, request.clone()).await;
@@ -1809,6 +1800,7 @@ async fn shared_recording_survives_trickle_stall_and_reconnects_in_place_within_
     server.abort();
 }
 
+/// Limit one binds an account playlist (an `.m3u` has no limit, #1278).
 #[tokio::test]
 async fn multiview_tile_sharing_keeps_input_alive_while_surface_zero_recovers() {
     let fixture = Fixture::start().await;
@@ -1820,7 +1812,7 @@ async fn multiview_tile_sharing_keeps_input_alive_while_surface_zero_recovers() 
     std::fs::write(dir.path().join("settings.json"), settings.to_json_string()).unwrap();
     let owner = owner(dir.path());
     crate::settings::load(&owner);
-    let request = seed(&owner, &fixture.url).await;
+    let request = seed_account(&owner, &fixture.url).await;
 
     let first = open(&owner, &request).await;
     let _p0 = player(&first).await;
@@ -1851,6 +1843,7 @@ async fn multiview_tile_sharing_keeps_input_alive_while_surface_zero_recovers() 
     assert!(owner.drain_services());
 }
 
+/// Limit one binds an account playlist (an `.m3u` has no limit, #1278).
 #[tokio::test]
 async fn seeded_runtime_shared_recording_and_recovery_soak() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1940,7 +1933,7 @@ async fn seeded_runtime_shared_recording_and_recovery_soak() {
     std::fs::write(dir.path().join("settings.json"), settings.to_json_string()).unwrap();
     let owner = owner(dir.path());
     crate::settings::load(&owner);
-    let request = seed(&owner, &url).await;
+    let request = seed_account(&owner, &url).await;
 
     // 1. Sole viewer recovery replaces the input cleanly within limit 1.
     let first = open(&owner, &request).await;

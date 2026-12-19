@@ -107,6 +107,8 @@ mod source_settings;
 mod sources;
 mod sports_reminders;
 mod sync;
+#[cfg(feature = "test-support")]
+pub mod testing;
 #[cfg(not(target_family = "wasm"))]
 pub mod tivimate;
 mod vod;

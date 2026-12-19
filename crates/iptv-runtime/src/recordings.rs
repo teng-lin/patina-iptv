@@ -3,6 +3,8 @@
 mod completion;
 pub mod host;
 #[cfg(test)]
+mod per_playlist_tests;
+#[cfg(test)]
 mod recovery_tests;
 mod shared;
 #[cfg(test)]
@@ -119,7 +121,8 @@ enum Account {
     Xtream(String, String),
     Emby(String, String),
     Stalker(Vec<String>, String),
-    // M3U cannot establish account equivalence. Conservatively share a budget.
+    // An M3U playlist (or a sign-in not yet resolved) names no account: it has
+    // no connection limit and shares no budget with another playlist (#1278).
     Unknown,
 }
 fn account(config: &SourceConfig) -> Account {
@@ -157,9 +160,15 @@ impl Lease {
         self.input.as_ref().map(|input| input.id).or(self.pending)
     }
 }
-fn same_account(a: &Account, b: &Account) -> bool {
+/// Whether playlists `a_source` (`a`) and `b_source` (`b`) draw on one
+/// connection budget: a playlist's own streams always do, even after an edit
+/// changed its account, and a playlist without an account has no other.
+fn same_account(a_source: i64, a: &Account, b_source: i64, b: &Account) -> bool {
+    if a_source == b_source {
+        return true;
+    }
     match (a, b) {
-        (Account::Unknown, _) | (_, Account::Unknown) => true,
+        (Account::Unknown, _) | (_, Account::Unknown) => false,
         (Account::Stalker(a, mac_a), Account::Stalker(b, mac_b)) => {
             mac_a == mac_b && a.iter().any(|url| b.contains(url))
         }
@@ -298,7 +307,8 @@ impl Data {
         count_claims: bool,
     ) -> bool {
         let source = wanted.source;
-        let same = |lease: &Lease| same_account(&lease.account, &wanted.account);
+        let same =
+            |lease: &Lease| same_account(lease.source, &lease.account, source, &wanted.account);
         // A replacement may retire its sole old viewer owner before opening.
         // Other admissions still count that registry entry until closure joins.
         let superseded = replacing
@@ -364,12 +374,13 @@ impl Data {
             limit = limit.min(lease.limit);
         }
         for (id, account) in &self.accounts {
-            // Unknown M3U association matters while it owns a connection. An
-            // idle playlist cannot establish an alias or lower another account's
+            // A playlist joins another's budget only by an equal account (or by
+            // being the same playlist); one without an account never does
+            // (#1278). An idle playlist cannot lower another account's
             // allowance just by being present in the library.
             let known =
                 !matches!(account, Account::Unknown) && !matches!(wanted.account, Account::Unknown);
-            if same_account(account, &wanted.account)
+            if same_account(*id, account, source, &wanted.account)
                 && (*id == source || occupied.contains(id) || known)
             {
                 limit = limit
@@ -724,7 +735,7 @@ impl Runtime {
         data.provider_limits.insert(source.0, limit);
         if data.limits.contains_key(&source.0) {
             data.limits
-                .insert(source.0, connection_limit(&settings, Some(limit)));
+                .insert(source.0, connection_limit(&settings, Some(limit), true));
         }
     }
 
@@ -1532,7 +1543,11 @@ async fn refresh_accounts(
         {
             data.provider_limits.remove(&source.id.0);
         }
-        let limit = connection_limit(&settings, data.provider_limits.get(&source.id.0).copied());
+        let limit = connection_limit(
+            &settings,
+            data.provider_limits.get(&source.id.0).copied(),
+            !matches!(account, Account::Unknown),
+        );
         data.scopes.insert(
             source.id.0,
             (incarnation.clone(), source.source.config.clone()),
@@ -1551,25 +1566,9 @@ async fn refresh_accounts(
     Ok(())
 }
 
-/// The streams at once a playlist allows (#482): the number chosen in
-/// Settings, or with Automatic the allowance its provider reports, else
-/// [`DEFAULT_STREAMS`].
-pub(crate) fn connection_limit(settings: &iptv_settings::Settings, observed: Option<u32>) -> u32 {
-    let chosen = settings.int(
-        iptv_settings::keys::PLAYLISTS_MAX_CONNECTIONS,
-        &iptv_settings::Target::Global,
-    );
-    if chosen > 0 {
-        return chosen.clamp(1, 20) as u32;
-    }
-    observed
-        .filter(|limit| *limit > 0)
-        .unwrap_or(DEFAULT_STREAMS)
-}
-
-/// Automatic's streams at once for a provider that reports none (an M3U
-/// playlist, a portal): multiview's second tile, or a second window.
-pub(crate) const DEFAULT_STREAMS: u32 = 2;
+#[cfg(test)]
+pub(crate) use crate::stream_limits::DEFAULT_STREAMS;
+pub(crate) use crate::stream_limits::connection_limit;
 async fn transition(
     services: &Services,
     job: &Job,

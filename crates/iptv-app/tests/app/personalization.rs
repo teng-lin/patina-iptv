@@ -64,6 +64,19 @@ pub fn start(home: Home, settings: Settings) -> Fixture {
     start_with_setup(home, settings, |_| {})
 }
 
+/// [`start`] with the playlist an account one ([`as_catalog_playlist`]):
+/// Settings' streams at once binds it, where an `.m3u` has no limit (#1278).
+/// For a scenario whose premise is a connection limit.
+pub fn start_account(home: Home, settings: Settings) -> Fixture {
+    focus_guide(launch_prepared(
+        home,
+        settings,
+        as_catalog_playlist,
+        |_| {},
+        |_| {},
+    ))
+}
+
 /// Install observation before the app's initial batches are applied.
 pub fn start_with_setup(
     home: Home,
@@ -210,29 +223,16 @@ pub fn menu(app: &mut Headless, label: &str) {
     step(app.wait_for("text:Manage favorites…"));
     step(app.press(&format!("text:{label}")));
 }
-/// For [`launch_prepared`]: makes the stored playlist `source` an Xtream
-/// Codes one (at a closed local port, never refreshed), keeping its
-/// channels, so Movies and Shows are offered (an M3U playlist alone
-/// offers neither). With `playlists.include_vod` off its empty catalog
-/// points to the playlist's settings.
+/// For [`launch_prepared`]: makes the stored playlist `source` at `path` an
+/// account (Xtream Codes) one, keeping its channels
+/// ([`iptv_store_sqlite::testing::as_account_playlist`]). So Movies and Shows
+/// are offered (an M3U playlist alone offers neither), and Settings' streams
+/// at once binds it (an `.m3u` has no limit, #1278). With
+/// `playlists.include_vod` off its empty catalog points to the playlist's
+/// settings.
 pub fn as_catalog_playlist(path: &Path, source: SourceId) {
-    use iptv_providers::{Secret, model::XtreamCredentials};
     let mut store = crate::isolated::open_database(path).unwrap();
-    let name = store.source(source).unwrap().expect("stored").source.name;
-    store
-        .update_source(
-            source,
-            &Source {
-                name,
-                config: SourceConfig::Xtream(XtreamCredentials {
-                    server_url: "http://127.0.0.1:9".into(),
-                    username: Secret::new("generated-user"),
-                    password: Secret::new("generated-pass"),
-                    user_agent: None,
-                }),
-            },
-        )
-        .unwrap();
+    iptv_store_sqlite::testing::as_account_playlist(&mut store, source).unwrap();
 }
 #[track_caller]
 pub fn group(app: &mut Headless, name: &str) {

@@ -120,7 +120,8 @@ iptv-runtime = { workspace = true, features = ["test-support"] }
 # Syntax-only architecture inventory. This feature set is used by the test harness.
 syn = { version = "2", default-features = false, features = ["clone-impls", "full", "parsing", "visit"] }
 rcgen = { version = "0.13", default-features = false, features = ["ring"] }
-iptv-store-sqlite.workspace = true
+# The shared stored-playlist helpers: an account playlist (`testing`).
+iptv-store-sqlite = { workspace = true, features = ["test-support"] }
 iptv-test-headless = { workspace = true, features = ["boundary-audit"] }
 rusqlite.workspace = true
 # Headless runs of the app: what a press reaches (tests/app/pointer.rs).

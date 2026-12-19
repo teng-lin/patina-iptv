@@ -977,6 +977,11 @@ fn account_streams(home: &crate::isolated::Home, scenario: AccountScenario) {
                 },
             )
             .unwrap();
+        if native_primary {
+            // The playing provider is the one at one stream: an account
+            // playlist, since an `.m3u` has no limit (#1278).
+            iptv_store_sqlite::testing::as_account_playlist(&mut store, idle).unwrap();
+        }
     }
     let other_requests = if another_playlist {
         let (url, requests) = generated_account();

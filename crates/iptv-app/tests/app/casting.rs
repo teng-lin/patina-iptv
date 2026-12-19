@@ -356,10 +356,12 @@ fn start_generated_tv(home: crate::isolated::Home, fake: &FakeCast) -> personali
         .set("guide.after_choosing", Value::choice("stay"))
         .unwrap();
     settings.set("guide.switch_delay", Value::ms(0)).unwrap();
+    // One stream at once: the cast holds the account's only connection (an
+    // `.m3u` has no limit, #1278).
     settings
         .set("playlists.max_connections", Value::Int(1))
         .unwrap();
-    let mut fixture = personalization::start(home, settings);
+    let mut fixture = personalization::start_account(home, settings);
     let app = &mut fixture.app;
     choose_fullscreen(app);
     fixture
@@ -1701,10 +1703,12 @@ fn start_with_airplay_beside_cast(
         .set("guide.after_choosing", Value::choice("stay"))
         .unwrap();
     settings.set("guide.switch_delay", Value::ms(0)).unwrap();
+    // The one-stream rule: an account playlist's only connection (an `.m3u`
+    // has no limit, #1278).
     settings
         .set("playlists.max_connections", Value::Int(1))
         .unwrap();
-    let mut fixture = personalization::start(home, settings);
+    let mut fixture = personalization::start_account(home, settings);
     choose_fullscreen(&mut fixture.app);
     fixture
 }
@@ -2601,7 +2605,17 @@ fn start_with_apple_view_held(
     settings
         .set("playlists.max_connections", Value::Int(connections))
         .unwrap();
-    let mut fixture = personalization::start(home, settings);
+    // The scenarios' premise is a playlist with a limit: an account playlist
+    // (an `.m3u` has none, #1278).
+    let mut fixture = personalization::launch_prepared(
+        home,
+        settings,
+        personalization::as_catalog_playlist,
+        |_| {},
+        |_| {},
+    );
+    step(fixture.app.open_guide_groups());
+    step(fixture.app.press_key("right"));
     step(
         fixture
             .app
@@ -3936,9 +3950,9 @@ fn airplay_host_stays_main_owned_across_auxiliary_window_transitions() {
     assert!(!iptv_app::player_has_source(0));
 }
 
-/// Streams at once left Automatic (#482): an M3U playlist, which reports no
-/// allowance, gets two, so a New window plays its own channel beside the
-/// main window's.
+/// Streams at once left Automatic (#482): an account playlist, which reports
+/// no allowance, gets two (an `.m3u` has no limit, #1278), so a New window
+/// plays its own channel beside the main window's.
 #[test]
 fn a_new_window_plays_a_second_stream_at_the_default_streams_at_once() {
     let Some(home) = isolated!() else { return };

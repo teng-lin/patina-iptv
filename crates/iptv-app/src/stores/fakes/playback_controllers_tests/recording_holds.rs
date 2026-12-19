@@ -123,11 +123,12 @@ fn allow(runtime: &Rc<iptv_runtime::Runtime>, streams: i64) {
 
 /// A tile (surface 1) reopened after the playlist's allowance drops to one
 /// stream: beside a main stream, or beside a Cast `claim` alone. Returns what
-/// it failed or waits with.
+/// it failed or waits with. The playlist is an account one: an `.m3u` has no
+/// limit, #1278.
 fn tile_reopened(claim: bool) -> (ErrorKind, Option<Waiting>) {
     let out = Arc::new(std::sync::Mutex::new(None));
     let result = Arc::clone(&out);
-    run_seeded_async(SeedOptions::default(), move |env| {
+    run_seeded_async(SeedOptions::account(), move |env| {
         Box::pin(async move {
             show_the_playlist(&env).await;
             let fx = FixtureStores::new(Rc::clone(&env.runtime));
@@ -172,6 +173,8 @@ fn tile_reopened(claim: bool) -> (ErrorKind, Option<Waiting>) {
         .expect("the tile reopened")
 }
 
+/// Two viewers fill an account playlist's one stream (an `.m3u` has no
+/// limit, #1278).
 #[test]
 fn a_tile_refused_for_other_viewing_alone_blames_no_recording() {
     let (kind, waiting) = tile_reopened(false);
@@ -180,6 +183,8 @@ fn a_tile_refused_for_other_viewing_alone_blames_no_recording() {
     assert_eq!(failure_message(&kind, false, None), STREAMS);
 }
 
+/// A Cast claim takes an account playlist's one stream (an `.m3u` has no
+/// limit, #1278).
 #[test]
 fn a_tile_refused_while_a_claim_takes_its_place_waits_for_the_recording() {
     let (kind, waiting) = tile_reopened(true);
@@ -227,9 +232,11 @@ fn assert_waits_for_the_recording(fx: &FixtureStores) {
     }
 }
 
+/// The held connection is an account playlist's only one (an `.m3u` has no
+/// limit, #1278).
 #[test]
 fn a_live_channel_reopened_while_the_connection_is_held_waits_for_the_recording() {
-    run_seeded_async(SeedOptions::default(), |env| {
+    run_seeded_async(SeedOptions::account(), |env| {
         Box::pin(async move {
             show_the_playlist(&env).await;
             let fx = FixtureStores::new(Rc::clone(&env.runtime));
@@ -248,9 +255,11 @@ fn a_live_channel_reopened_while_the_connection_is_held_waits_for_the_recording(
     });
 }
 
+/// The held connection is an account playlist's only one (an `.m3u` has no
+/// limit, #1278).
 #[test]
 fn an_early_resume_reopened_while_the_connection_is_held_waits_for_the_recording() {
-    run_seeded_async(SeedOptions::default(), |env| {
+    run_seeded_async(SeedOptions::account(), |env| {
         Box::pin(async move {
             env.runtime
                 .save_last_channel(Some(env.source_id), &env.beta_key);
