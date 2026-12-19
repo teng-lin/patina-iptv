@@ -76,6 +76,10 @@ impl VodPort for LiveVodPort {
         )
     }
 
+    fn catalog_cancel(&self) {
+        self.runtime.vod_catalog_cancel();
+    }
+
     fn discovery_cancel(&self) {
         self.runtime.vod_discovery_cancel();
     }

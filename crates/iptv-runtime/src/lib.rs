@@ -323,8 +323,9 @@ impl Runtime {
         self.cancel_active_imports();
         self.store.close_pool();
         self.cancel_all_stream_resolutions();
-        // A Recently added sort still running must not hold the analysis
-        // lane's teardown barrier.
+        // A catalog or Recently added sort still running must not hold the
+        // analysis lane's teardown barrier.
+        self.vod.cancel_catalog();
         self.vod.cancel_discovery();
         self.sports_state().quiesce();
         self.lifecycle.shutdown_requested().set(true);
@@ -466,8 +467,10 @@ impl Runtime {
 impl Drop for Runtime {
     fn drop(&mut self) {
         self.sports_state().quiesce();
-        // An abandoned reply can leave its discovery query on the analysis lane.
-        // Cancel it before fallback draining waits for that lane's barrier.
+        // An abandoned reply can leave its catalog or discovery query on the
+        // analysis lane. Cancel both before fallback draining waits for that
+        // lane's barrier.
+        self.vod.cancel_catalog();
         self.vod.cancel_discovery();
         self.recordings.detach_ui();
         self.cancel_guide_checks();
