@@ -30,7 +30,7 @@ async fn two_playlists(directory: &Path) -> (Runtime, SourceId, SourceId) {
                 "Generated account",
                 "https://example.test/generated-account.m3u",
             ))?;
-            iptv_store_sqlite::testing::as_account_playlist(store, a)?;
+            super::tests::as_account_playlist(store, a)?;
             let b = store.add_source(&list(
                 "Generated list",
                 "https://example.test/generated.m3u",

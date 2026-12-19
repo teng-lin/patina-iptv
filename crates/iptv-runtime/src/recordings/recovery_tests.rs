@@ -23,7 +23,7 @@ pub(super) async fn fixture(root: &Path) -> (Runtime, Request) {
             })?;
             // An account playlist: Settings' number caps it, where an `.m3u`
             // has no limit (#1278).
-            iptv_store_sqlite::testing::as_account_playlist(store, source)?;
+            super::tests::as_account_playlist(store, source)?;
             let parsed = iptv_providers::m3u::parse_m3u(
                 "#EXTM3U\n#EXTINF:-1,Generated channel\nhttps://example.test/generated.ts\n",
             );
