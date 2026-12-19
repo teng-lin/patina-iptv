@@ -2507,3 +2507,74 @@ fn opening_game_details_restores_a_connecting_channel_after_staged_selection() {
     assert_eq!(iptv_app::player_opens(0), opens + 1);
     assert_live_plays(fixture, &["Local A"]);
 }
+
+/// #1273 item 3. The hub knows the game's channel. A later guide read passes
+/// its cutoff (half the 3 s query deadline) because the analysis lane is busy:
+/// the viewer reopens the hub, and the read answers "timed out" about three
+/// seconds later. The channel the hub knew must stay, and OK must play it. The
+/// scenario keeps the real deadline (`IPTV_TEST_QUERY_DEADLINE=real`) and holds
+/// the lane, so the read expires because the lane is held, not because of the
+/// machine's speed.
+#[test]
+fn a_slow_guide_read_keeps_the_known_channel_and_ok_plays_it() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("IPTV_TEST_QUERY_DEADLINE", "real"),
+        ],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &[]);
+    let app: &mut Headless = &mut fixture.app;
+    let watch_state = |screen: &nsh_testing::Screen| {
+        screen.layout_nodes().into_iter().find_map(|node| {
+            (!node.hidden && node.test_id.as_deref() == Some("sports-watch-state"))
+                .then(|| node.text.map(|text| text.text.text.clone()))
+                .flatten()
+        })
+    };
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    wait_preferences(app);
+    step(
+        app.wait_until("the hub names the game's channel", WAIT, |screen| {
+            watch_state(screen).is_some_and(|state| state.starts_with("Local B"))
+        }),
+    );
+    let known = watch_state(app.screen());
+    crate::sports_ui::leave_the_hub(app);
+
+    // The next read waits behind the held lane. Its deadline is checked when
+    // the lane lets it run, so the real time it has waited makes it slow: let
+    // that time pass (the deadline plus a margin), then free the lane.
+    let release = crate::sports_playback::hold_analysis(app);
+    let before = iptv_app::sports_hub_publishes();
+    open_rail_item(app, "Sports hub");
+    let slow = iptv_runtime::inspection::QUERY_DEADLINE + Duration::from_millis(500);
+    let queued = std::time::Instant::now();
+    step(
+        app.wait_outside("the queued read is past its deadline", WAIT, || {
+            queued.elapsed() >= slow
+        }),
+    );
+    drop(release);
+    step(
+        app.wait_outside("the slow guide read gave its answer", WAIT, || {
+            iptv_app::sports_hub_publishes() > before
+        }),
+    );
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    let state = watch_state(app.screen());
+    assert_eq!(
+        state, known,
+        "the channel the hub knew changed or was cleared"
+    );
+    let opens = iptv_app::player_opens(0);
+    select(app);
+    wait_open(app, opens);
+    assert_live_plays(fixture, &["Local B"]);
+}
