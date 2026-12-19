@@ -159,6 +159,16 @@ impl<K: Copy + PartialEq> Heard<K> {
         self.before.retain(|b| *b != back);
     }
 
+    /// `player` is gone without a trace: its sound, its place in the
+    /// handback history and its viewer's Sound off, with nothing handed back
+    /// (an add that was refused: [`Heard::restore`] then gives back what it
+    /// took).
+    pub fn forget(&mut self, player: K) {
+        self.on.retain(|p| *p != player);
+        self.before.retain(|b| *b != player);
+        self.off.retain(|o| *o != player);
+    }
+
     /// A step was undone (a tile added with the sound following it, then
     /// refused): every player that was on in `earlier` and for which
     /// `present` holds is on again, unless the viewer turned it off since.
