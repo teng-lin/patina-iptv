@@ -1,5 +1,5 @@
 use super::{
-    tests::{owner, seed, until},
+    tests::{owner, seed, seed_account, until},
     *,
 };
 use std::sync::atomic::AtomicUsize;
@@ -345,7 +345,7 @@ async fn changed_auth_context_cannot_spend_a_shared_capture_discount() {
     let fixture = Fixture::start().await;
     let dir = tempfile::tempdir().unwrap();
     let owner = owner(dir.path());
-    let request = seed(&owner, &fixture.url).await;
+    let request = seed_account(&owner, &fixture.url).await;
     let local = open(&owner, &request).await;
     let playback = player(&local).await;
     let id = record_now(&owner, request.clone()).await;
@@ -502,7 +502,7 @@ async fn reused_incarnation_cannot_attach_the_old_incoming_at_the_same_url() {
     let fixture = Fixture::start().await;
     let dir = tempfile::tempdir().unwrap();
     let owner = owner(dir.path());
-    let request = seed(&owner, &fixture.url).await;
+    let request = seed_account(&owner, &fixture.url).await;
     let local = open(&owner, &request).await;
     let playback = player(&local).await;
     let id = record_now(&owner, request.clone()).await;
@@ -511,13 +511,11 @@ async fn reused_incarnation_cannot_attach_the_old_incoming_at_the_same_url() {
         .services()
         .call(move |store| {
             let mut source = store.source(source_id)?.unwrap().source;
-            source.config = SourceConfig::M3u(iptv_providers::model::M3uSourceConfig {
-                location: iptv_providers::SecretUrl::new(
-                    "https://example.test/generated-replacement.m3u",
-                ),
+            source.config = SourceConfig::Xtream(iptv_providers::model::XtreamCredentials {
+                server_url: "https://example.test".into(),
+                username: iptv_providers::Secret::new("generated-replacement"),
+                password: iptv_providers::Secret::new("generated-secret"),
                 user_agent: None,
-                referrer: None,
-                origin: None,
             });
             store.update_source(source_id, &source)
         })
@@ -551,7 +549,7 @@ async fn suspended_shared_viewer_retains_capture_budget_and_resumes_the_same_inp
     let fixture = Fixture::start().await;
     let dir = tempfile::tempdir().unwrap();
     let owner = background_owner(dir.path());
-    let request = seed(&owner, &fixture.url).await;
+    let request = seed_account(&owner, &fixture.url).await;
     let local = open(&owner, &request).await;
     let playback = player(&local).await;
     let id = record_now(&owner, request.clone()).await;
@@ -623,7 +621,7 @@ async fn adaptive_master_retires_probe_then_preserves_native_handoff_and_capture
     let fixture = Fixture::master().await;
     let dir = tempfile::tempdir().unwrap();
     let owner = owner(dir.path());
-    let mut request = seed(&owner, &fixture.url).await;
+    let mut request = seed_account(&owner, &fixture.url).await;
     let fallback = open(&owner, &request).await;
     assert_ne!(fallback.url, fixture.url);
     assert!(fallback.headers.is_empty());

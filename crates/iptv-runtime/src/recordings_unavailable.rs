@@ -266,7 +266,8 @@ impl Runtime {
     /// The streams at once `source` allows: Settings' number, or with
     /// Automatic its provider's reported allowance, else 2 (#482).
     pub fn streams_at_once(&self, source: SourceId) -> u32 {
-        crate::stream_limits::streams_at_once(&self.settings(), self.reported_streams(source))
+        // Nothing counts streams here, and the source kind is not known.
+        crate::stream_limits::streams_at_once(&self.settings(), self.reported_streams(source), true)
     }
     pub(crate) fn stream_limit_changed(self: &std::rc::Rc<Self>) {}
     /// Nothing here counts streams: the player's own connection decides.

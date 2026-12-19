@@ -1,6 +1,5 @@
 //! A parked capture keeps its bytes even when its remaining window cannot run.
 use super::*;
-use iptv_providers::{SecretUrl, model::M3uSourceConfig};
 
 pub(super) async fn fixture(root: &Path) -> (Runtime, Request) {
     let owner = Runtime::new(crate::Ports::new(root.to_owned(), |_| {
@@ -13,11 +12,13 @@ pub(super) async fn fixture(root: &Path) -> (Runtime, Request) {
         .call(|store| {
             let source = store.add_source(&iptv_providers::model::Source {
                 name: "Generated recovery source".into(),
-                config: SourceConfig::M3u(M3uSourceConfig {
-                    location: SecretUrl::new("https://example.test/generated.m3u"),
+                // An account playlist: Settings' number caps it (an M3U one is
+                // not limited).
+                config: SourceConfig::Xtream(iptv_providers::model::XtreamCredentials {
+                    server_url: "https://example.test".into(),
+                    username: iptv_providers::Secret::new("generated-recovery"),
+                    password: iptv_providers::Secret::new("generated-secret"),
                     user_agent: None,
-                    referrer: None,
-                    origin: None,
                 }),
             })?;
             let parsed = iptv_providers::m3u::parse_m3u(

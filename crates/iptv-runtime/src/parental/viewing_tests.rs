@@ -8,21 +8,20 @@
 //! B5 removed it. Part 2 pins the two phases themselves.
 
 use super::*;
-use iptv_providers::{
-    SecretUrl,
-    model::{M3uSourceConfig, Source, SourceConfig},
-};
+use iptv_providers::model::{Source, SourceConfig};
 
 const PIN: &str = "2468";
 
 fn source(path: &str) -> Source {
     Source {
         name: "Generated source".into(),
-        config: SourceConfig::M3u(M3uSourceConfig {
-            location: SecretUrl::new(format!("https://example.invalid/{path}.m3u")),
+        // An account playlist: Settings' number caps it (an M3U one is not
+        // limited).
+        config: SourceConfig::Xtream(iptv_providers::model::XtreamCredentials {
+            server_url: format!("https://example.invalid/{path}"),
+            username: iptv_providers::Secret::new("generated-viewer"),
+            password: iptv_providers::Secret::new("generated-secret"),
             user_agent: None,
-            referrer: None,
-            origin: None,
         }),
     }
 }

@@ -591,19 +591,23 @@ impl Runtime {
     }
     /// The streams at once `source` allows now, as admission counts them:
     /// Settings' number, or with Automatic its provider's reported
-    /// allowance, else 2 (#482).
+    /// allowance, else 2 (#482); [`u32::MAX`] for a playlist without an
+    /// account (an M3U one), which has no limit (#1278).
     pub fn streams_at_once(&self, source: SourceId) -> u32 {
         // The guard ends with this statement: `reported_streams` takes the
         // same lock again.
-        let recorded = self
-            .recordings
-            .shared()
-            .lock()
-            .provider_limits
-            .get(&source.0)
-            .copied();
+        let (recorded, has_account) = {
+            let data = self.recordings.shared().lock();
+            (
+                data.provider_limits.get(&source.0).copied(),
+                // A source not loaded yet keeps the cautious default.
+                data.accounts
+                    .get(&source.0)
+                    .is_none_or(|account| !matches!(account, super::Account::Unknown)),
+            )
+        };
         let observed = recorded.or_else(|| self.reported_streams(source));
-        crate::stream_limits::streams_at_once(&self.services().settings(), observed)
+        crate::stream_limits::streams_at_once(&self.services().settings(), observed, has_account)
     }
     /// Settings' streams at once changed: every playlist's allowance
     /// follows at once, for recordings as for viewing.
@@ -965,12 +969,14 @@ impl Runtime {
                         }
                         data.source_incarnations
                             .insert(source_id.0, incarnation.clone());
+                        let account = account(&config);
                         let limit = connection_limit(
                             &work.settings(),
                             data.provider_limits.get(&source_id.0).copied(),
+                            !matches!(account, Account::Unknown),
                         );
                         data.limits.insert(source_id.0, limit);
-                        data.accounts.insert(source_id.0, account(&config));
+                        data.accounts.insert(source_id.0, account);
                         data.scopes
                             .insert(source_id.0, (incarnation.clone(), config.clone()));
                     }

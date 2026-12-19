@@ -33,13 +33,13 @@ fn an_idle_unknown_playlist_does_not_lower_a_known_accounts_allowance() {
     data.viewers.remove(&1);
     data.viewers.insert(1, data.lease(2));
     assert!(
-        !data.capacity(1, Some(0)),
-        "an active unknown-account stream still shares the conservative budget"
+        data.capacity(1, Some(0)),
+        "a playlist without an account has a budget of its own (#1278)"
     );
 }
 
 #[test]
-fn registered_unknown_inputs_keep_their_limit_without_a_viewer() {
+fn registered_unknown_inputs_keep_their_own_playlists_slot_without_a_viewer() {
     for closing in [false, true] {
         let mut data = Data::default();
         data.accounts.insert(
@@ -54,12 +54,16 @@ fn registered_unknown_inputs_keep_their_limit_without_a_viewer() {
         lease.pending = Some(7);
         data.inputs.insert(7, shared::Registered { lease, closing });
         assert!(
-            !data.capacity(1, None),
-            "a pending or closing input still owns its upstream slot"
+            data.capacity(1, None),
+            "the account's streams are not counted with the list's (#1278)"
+        );
+        assert!(
+            !data.capacity(2, None),
+            "a pending or closing input still owns its own playlist's slot"
         );
         data.inputs.clear();
         assert!(
-            data.capacity(1, None),
+            data.capacity(2, None),
             "capacity returns after acknowledged retirement"
         );
     }
@@ -83,8 +87,8 @@ fn an_idle_known_account_does_not_lower_an_unknown_playlists_configured_limit() 
     );
     data.viewers.insert(1, data.lease(1));
     assert!(
-        !data.capacity(2, Some(0)),
-        "an occupied known account still shares the conservative budget"
+        data.capacity(2, Some(0)),
+        "an occupied account is no part of an unknown playlist's budget (#1278)"
     );
 }
 
@@ -122,16 +126,19 @@ fn a_claim_is_in_the_way_only_when_the_viewer_fits_without_it() {
 fn a_reported_connection_allowance_is_not_masked_by_the_default() {
     let mut settings = iptv_settings::Settings::new();
     // Automatic: the provider's allowance, else two streams (#482).
-    assert_eq!(connection_limit(&settings, Some(3)), 3);
-    assert_eq!(connection_limit(&settings, None), 2);
-    assert_eq!(connection_limit(&settings, Some(0)), 2);
-    assert_eq!(connection_limit(&settings, Some(1)), 1);
+    assert_eq!(connection_limit(&settings, Some(3), true), 3);
+    assert_eq!(connection_limit(&settings, None, true), 2);
+    assert_eq!(connection_limit(&settings, Some(0), true), 2);
+    assert_eq!(connection_limit(&settings, Some(1), true), 1);
+    // A playlist without an account has no limit at all (#1278).
+    assert_eq!(connection_limit(&settings, None, false), u32::MAX);
     // A number in Settings applies to every playlist.
     settings
         .set("playlists.max_connections", iptv_settings::Value::Int(1))
         .unwrap();
-    assert_eq!(connection_limit(&settings, Some(3)), 1);
-    assert_eq!(connection_limit(&settings, None), 1);
+    assert_eq!(connection_limit(&settings, Some(3), true), 1);
+    assert_eq!(connection_limit(&settings, None, true), 1);
+    assert_eq!(connection_limit(&settings, None, false), u32::MAX);
     // A manual value cannot override the provider's lower hard limit.
     let mut data = Data::default();
     data.accounts.insert(1, Account::Unknown);
@@ -311,6 +318,11 @@ pub(super) fn automatic_streams(owner: &Runtime) {
     streams_at_once(owner, 0, true);
 }
 
+/// Streams at once set to `value` in Settings.
+pub(super) fn set_streams_at_once(owner: &Runtime, value: i64) {
+    streams_at_once(owner, value, true);
+}
+
 fn streams_at_once(owner: &Runtime, value: i64, replace: bool) {
     let path = owner.services().directory().join("settings.json");
     if replace || !path.exists() {
@@ -325,6 +337,27 @@ fn streams_at_once(owner: &Runtime, value: i64, replace: bool) {
         std::fs::write(&path, settings.to_json_string()).unwrap();
     }
     crate::settings::load(owner);
+}
+/// [`seed`] for a playlist with an account: Settings' number caps it, where
+/// an M3U playlist is not limited (#1278).
+pub(super) async fn seed_account(owner: &Runtime, url: &str) -> Request {
+    let request = seed(owner, url).await;
+    let source = SourceId(request.source);
+    owner
+        .services()
+        .call(move |store| {
+            let mut stored = store.source(source)?.unwrap().source;
+            stored.config = SourceConfig::Xtream(iptv_providers::model::XtreamCredentials {
+                server_url: "https://example.test".into(),
+                username: iptv_providers::Secret::new(format!("generated-{}", source.0)),
+                password: iptv_providers::Secret::new("generated-secret"),
+                user_agent: None,
+            });
+            store.update_source(source, &stored)
+        })
+        .await
+        .unwrap();
+    request
 }
 pub(super) async fn seed(owner: &Runtime, url: &str) -> Request {
     let url = url.to_owned();
@@ -740,7 +773,7 @@ async fn a_reused_playlist_id_does_not_inherit_an_old_connection_allowance() {
     let directory = tempfile::tempdir().unwrap();
     let owner = owner(&directory.path().join("generated-app"));
     automatic_streams(&owner);
-    let request = seed(&owner, "https://example.test/generated.ts").await;
+    let request = seed_account(&owner, "https://example.test/generated.ts").await;
     owner
         .recordings
         .shared()
@@ -757,7 +790,7 @@ async fn a_reused_playlist_id_does_not_inherit_an_old_connection_allowance() {
         .call(move |store| store.delete_source(source))
         .await
         .unwrap();
-    let replacement = seed(&owner, "https://example.test/generated.ts").await;
+    let replacement = seed_account(&owner, "https://example.test/generated.ts").await;
     assert_eq!(replacement.source, request.source);
     refresh_accounts(&owner.services(), owner.recordings.shared())
         .await
@@ -1193,8 +1226,8 @@ fn duplicate_accounts_share_connections_and_unknown_limits_are_conservative() {
     assert!(!data.capacity(1, Some(0)));
     data.accounts.insert(3, Account::Unknown);
     assert!(
-        !data.capacity(3, None),
-        "unknown account association is conservative"
+        data.capacity(3, None),
+        "a playlist without an account counts only its own streams (#1278)"
     );
     data.active.clear();
     data.viewers.clear();
@@ -1218,7 +1251,7 @@ async fn a_connection_conflict_fails_recording_without_stopping_the_viewer() {
     let owner = Runtime::new(ports);
     owner.start_services();
     one_stream(&owner);
-    let mut request = seed(&owner, "https://example.test/generated.ts").await;
+    let mut request = seed_account(&owner, "https://example.test/generated.ts").await;
     assert!(owner.reserve_viewing(0, SourceId(request.source)));
     request.start = now() + 2;
     request.end = now() + 20;
@@ -1630,7 +1663,7 @@ async fn a_surviving_ui_and_a_restarted_host_keep_one_recording_budget() {
     owner.start_services();
     one_stream(&owner);
     let media = server();
-    let mut request = seed(&owner, &media.url).await;
+    let mut request = seed_account(&owner, &media.url).await;
     owner.start_recordings();
     let ready_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     while !owner.recordings.shared().lock().ready {
@@ -2063,7 +2096,7 @@ async fn a_raised_allowance_admits_the_next_stream_at_once() {
     let owner = owner(&directory.path().join("generated-app"));
     automatic_streams(&owner);
     let media = server();
-    let request = seed(&owner, &media.url).await;
+    let request = seed_account(&owner, &media.url).await;
     let source = SourceId(request.source);
     crate::stored::note_shown(&owner, Some(source));
     refresh_accounts(&owner.services(), owner.recordings.shared())
