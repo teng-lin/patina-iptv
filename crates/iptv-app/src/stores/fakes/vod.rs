@@ -18,6 +18,7 @@ use crate::stores::{
 pub(crate) struct FakeVodState {
     pub(crate) sort: Sort,
     pub(crate) cancels: usize,
+    pub(crate) catalog_cancels: usize,
     pub(crate) closed_parental: usize,
     pub(crate) fail_catalog: bool,
     pub(crate) fail_next_catalog: bool,
@@ -53,6 +54,9 @@ impl VodPort for FakeVodPort {
     }
     fn autoplay_next_episode(&self) -> bool {
         self.0.borrow().autoplay
+    }
+    fn catalog_cancel(&self) {
+        self.0.borrow_mut().catalog_cancels += 1;
     }
     fn discovery_cancel(&self) {
         self.0.borrow_mut().cancels += 1;

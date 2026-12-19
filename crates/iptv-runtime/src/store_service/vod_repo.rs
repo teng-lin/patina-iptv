@@ -24,22 +24,27 @@ impl VodRepo {
         query: Query,
         offset: u32,
         at_least: u32,
+        cancel: CancelToken,
     ) -> Result<CatalogPages, StoreError> {
         const PAGE: u32 = 80;
         self.services
-            .read(move |s| {
-                s.vod_read_snapshot(|s| {
-                    let mut cards = Vec::new();
-                    let mut more = true;
-                    let mut read = 0;
-                    // `read` counts store rows consumed, as Load more does.
-                    while more && read < at_least {
-                        let (page, next) = s.vod_page(&query, offset.saturating_add(read), PAGE)?;
-                        read = read.saturating_add(u32::try_from(page.len()).unwrap_or(u32::MAX));
-                        more = next;
-                        cards.extend(page);
-                    }
-                    Ok((cards, more, s.vod_sources()?, s.vod_categories(&query)?))
+            .analyze(move |store| {
+                store.vod_cancelable(&cancel, |s| {
+                    s.vod_read_snapshot(|s| {
+                        let mut cards = Vec::new();
+                        let mut more = true;
+                        let mut read = 0;
+                        // `read` counts store rows consumed, as Load more does.
+                        while more && read < at_least {
+                            let (page, next) =
+                                s.vod_page(&query, offset.saturating_add(read), PAGE)?;
+                            read =
+                                read.saturating_add(u32::try_from(page.len()).unwrap_or(u32::MAX));
+                            more = next;
+                            cards.extend(page);
+                        }
+                        Ok((cards, more, s.vod_sources()?, s.vod_categories(&query)?))
+                    })
                 })
             })
             .await

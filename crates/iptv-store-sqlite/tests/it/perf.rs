@@ -277,5 +277,25 @@ fn read_one_vod_category_of_a_large_library() {
         })
         .unwrap()
     });
-    println!("one category page: {took:?}");
+    let targets: Vec<_> = page
+        .0
+        .iter()
+        .map(|card| iptv_core::parental::Target::vod(&card.key))
+        .collect();
+    let (_, redact) = timed("vod_redact_protected (80 targets)", || {
+        s.read_snapshot(|s| {
+            for target in &targets {
+                let mut parents = s.parental_ancestors(target)?;
+                parents.sort_unstable();
+                parents.dedup();
+                for candidate in std::iter::once(target).chain(parents.iter()) {
+                    let _ = s.parental_target_blocked(candidate)?;
+                }
+            }
+            let _ = s.parental_credential()?;
+            Ok(())
+        })
+        .unwrap()
+    });
+    println!("one category page: {took:?}, redact 80 cards: {redact:?}");
 }

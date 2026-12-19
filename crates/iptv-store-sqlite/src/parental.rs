@@ -39,6 +39,27 @@ pub(crate) fn kind(value: &str) -> Option<ContentKind> {
         _ => return None,
     })
 }
+const PARENTAL_TARGET_BLOCKED_SQL: &str = "SELECT EXISTS(SELECT 1 FROM parental_blocks WHERE source_id=?1 \
+     AND kind=?2 AND content_id=?3 AND blocked=1) \
+     OR (?2='live' AND EXISTS(SELECT 1 FROM channel_overlays \
+     WHERE source_id=?1 AND channel_id=?3 AND blocked=1)) \
+     OR (?2 IN ('group','vod_category') AND EXISTS(SELECT 1 FROM groups \
+     WHERE source_id=?1 AND id=?3 AND adult=1 \
+     AND CASE WHEN kind IN ('live','radio') THEN 'group' ELSE 'vod_category' END=?2) \
+     AND NOT EXISTS(SELECT 1 FROM parental_blocks WHERE source_id=?1 \
+     AND kind=?2 AND content_id=?3 AND blocked=0))";
+
+const LIVE_ANCESTOR_GROUPS_SQL: &str =
+    "SELECT group_ids FROM channels WHERE source_id=?1 AND id=?2";
+const LIVE_CUSTOM_ANCESTOR_GROUPS_SQL: &str = "SELECT 'custom:'||g.id \
+     FROM custom_groups g JOIN custom_group_members m ON m.group_id=g.id \
+     WHERE g.source_id=?1 AND m.channel_id=?2";
+const MOVIE_ANCESTOR_GROUPS_SQL: &str = "SELECT group_ids FROM vod WHERE source_id=?1 AND id=?2";
+const SERIES_ANCESTOR_GROUPS_SQL: &str =
+    "SELECT group_ids FROM series WHERE source_id=?1 AND id=?2";
+const EMBEDDED_SERIES_ANCESTOR_GROUPS_SQL: &str =
+    "SELECT group_ids FROM vod WHERE source_id=?1 AND id=?2 AND is_series=1";
+
 impl Store {
     pub fn parental_credential(&self) -> Result<Option<ParentalCredential>> {
         self.conn
@@ -125,21 +146,12 @@ impl Store {
     /// Each branch uses its source/content key; unrelated catalog memberships
     /// are never materialized for a playback authorization.
     pub fn parental_target_blocked(&self, target: &Target) -> Result<bool> {
-        self.conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM parental_blocks WHERE source_id=?1 \
-             AND kind=?2 AND content_id=?3 AND blocked=1) \
-             OR (?2='live' AND EXISTS(SELECT 1 FROM channel_overlays \
-             WHERE source_id=?1 AND channel_id=?3 AND blocked=1)) \
-             OR (?2 IN ('group','vod_category') AND EXISTS(SELECT 1 FROM groups \
-             WHERE source_id=?1 AND id=?3 AND adult=1 \
-             AND CASE WHEN kind IN ('live','radio') THEN 'group' ELSE 'vod_category' END=?2) \
-             AND NOT EXISTS(SELECT 1 FROM parental_blocks WHERE source_id=?1 \
-             AND kind=?2 AND content_id=?3 AND blocked=0))",
-                params![target.source, kind_slug(target.kind), target.id],
-                |row| row.get(0),
-            )
-            .map_err(Into::into)
+        let mut stmt = self.conn.prepare_cached(PARENTAL_TARGET_BLOCKED_SQL)?;
+        stmt.query_row(
+            params![target.source, kind_slug(target.kind), target.id],
+            |row| row.get(0),
+        )
+        .map_err(Into::into)
     }
     pub fn parental_custom_group_blocked(&self, group: crate::CustomGroupId) -> Result<bool> {
         Ok(self.conn.query_row(
@@ -265,53 +277,338 @@ impl Store {
         }
         Ok(result)
     }
+    /// Resolve parent group/category memberships by primary key on the item's
+    /// catalog table so a single target (or a page of cards) never scans
+    /// `vod_groups`, `series_groups`, or `channel_groups`.
     pub fn parental_ancestors(&self, target: &Target) -> Result<Vec<Target>> {
-        let table = match target.kind {
-            ContentKind::Live => "channel_groups",
-            ContentKind::Movie => "vod_groups",
-            ContentKind::Series => "series_groups",
+        let mut group_ids: Vec<String> = Vec::new();
+        let parent_kind = match target.kind {
+            ContentKind::Live => {
+                if let Some(json) = self
+                    .conn
+                    .prepare_cached(LIVE_ANCESTOR_GROUPS_SQL)?
+                    .query_row(params![target.source, target.id], |r| r.get::<_, String>(0))
+                    .optional()?
+                {
+                    for id in crate::codec::group_ids_from_json(&json)? {
+                        group_ids.push(id.as_str().to_owned());
+                    }
+                }
+                let mut custom = self.conn.prepare_cached(LIVE_CUSTOM_ANCESTOR_GROUPS_SQL)?;
+                for row in custom
+                    .query_map(params![target.source, target.id], |r| r.get::<_, String>(0))?
+                {
+                    group_ids.push(row?);
+                }
+                ContentKind::Group
+            }
+            ContentKind::Movie => {
+                if let Some(json) = self
+                    .conn
+                    .prepare_cached(MOVIE_ANCESTOR_GROUPS_SQL)?
+                    .query_row(params![target.source, target.id], |r| r.get::<_, String>(0))
+                    .optional()?
+                {
+                    for id in crate::codec::group_ids_from_json(&json)? {
+                        group_ids.push(id.as_str().to_owned());
+                    }
+                }
+                ContentKind::VodCategory
+            }
+            ContentKind::Series => {
+                for sql in [
+                    SERIES_ANCESTOR_GROUPS_SQL,
+                    EMBEDDED_SERIES_ANCESTOR_GROUPS_SQL,
+                ] {
+                    if let Some(json) = self
+                        .conn
+                        .prepare_cached(sql)?
+                        .query_row(params![target.source, target.id], |r| r.get::<_, String>(0))
+                        .optional()?
+                    {
+                        for id in crate::codec::group_ids_from_json(&json)? {
+                            group_ids.push(id.as_str().to_owned());
+                        }
+                    }
+                }
+                ContentKind::VodCategory
+            }
             _ => return Ok(Vec::new()),
         };
-        let column = match target.kind {
-            ContentKind::Live => "channel_id",
-            ContentKind::Movie => "vod_id",
-            _ => "series_id",
-        };
-        let parent_kind = if target.kind == ContentKind::Live {
-            ContentKind::Group
-        } else {
-            ContentKind::VodCategory
-        };
-        let sql = format!("SELECT group_id FROM {table} WHERE source_id=?1 AND {column}=?2");
-        let sql = if target.kind == ContentKind::Live {
-            format!(
-                "{sql} UNION SELECT 'custom:'||g.id \
-            FROM custom_groups g JOIN custom_group_members m ON m.group_id=g.id \
-            WHERE g.source_id=?1 AND m.channel_id=?2"
-            )
-        } else {
-            sql
-        };
-        let sql = if target.kind == ContentKind::Series {
-            format!(
-                "{sql} UNION SELECT vg.group_id \
-            FROM vod_groups vg JOIN vod v ON v.source_id=vg.source_id AND v.id=vg.vod_id \
-            WHERE vg.source_id=?1 AND vg.vod_id=?2 AND v.is_series=1"
-            )
-        } else {
-            sql
-        };
-        let mut query = self.conn.prepare(&sql)?;
-        let result = query
-            .query_map(params![target.source, target.id], |r| r.get::<_, String>(0))?
-            .map(|row| {
-                row.map(|id| Target {
-                    source: target.source,
-                    kind: parent_kind,
-                    id,
-                })
+        group_ids.sort_unstable();
+        group_ids.dedup();
+        Ok(group_ids
+            .into_iter()
+            .map(|id| Target {
+                source: target.source,
+                kind: parent_kind,
+                id,
             })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(result)
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iptv_providers::model::{
+        Channel, ContentKind as ProviderKind, Group, M3uSourceConfig, Series, Source, SourceConfig,
+        SourceKind, StreamLocator, VodItem,
+    };
+    use iptv_providers::{ContentId, GroupId, SecretUrl};
+
+    fn plan(store: &Store, sql: &str, args: impl rusqlite::Params) -> Vec<String> {
+        let mut stmt = store
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        stmt.query_map(args, |row| row.get::<_, String>(3))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn parental_ancestors_uses_primary_key_without_scanning_group_tables() {
+        let mut store = Store::open_in_memory().unwrap();
+        let source = store
+            .add_source(&Source {
+                name: "Generated parental source".into(),
+                config: SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new("https://example.test/generated.m3u"),
+                    user_agent: None,
+                    referrer: None,
+                    origin: None,
+                }),
+            })
+            .unwrap();
+        let live_group = GroupId::from_provider(SourceKind::Xtream, ProviderKind::Live, "1");
+        let movie_group_a = GroupId::from_provider(SourceKind::Xtream, ProviderKind::Movie, "10");
+        let movie_group_b = GroupId::from_provider(SourceKind::Xtream, ProviderKind::Movie, "11");
+        let series_group = GroupId::from_provider(SourceKind::Xtream, ProviderKind::Series, "20");
+        let groups = vec![
+            Group {
+                id: live_group.clone(),
+                name: "News".into(),
+                kind: ProviderKind::Live,
+                provider_id: Some("1".into()),
+                adult: false,
+            },
+            Group {
+                id: movie_group_a.clone(),
+                name: "Action".into(),
+                kind: ProviderKind::Movie,
+                provider_id: Some("10".into()),
+                adult: false,
+            },
+            Group {
+                id: movie_group_b.clone(),
+                name: "Drama".into(),
+                kind: ProviderKind::Movie,
+                provider_id: Some("11".into()),
+                adult: false,
+            },
+            Group {
+                id: series_group.clone(),
+                name: "Shows".into(),
+                kind: ProviderKind::Series,
+                provider_id: Some("20".into()),
+                adult: false,
+            },
+        ];
+        let channel_id = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Live, "100");
+        let movie_id = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Movie, "200");
+        let series_id = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Series, "300");
+        let embedded_id = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Movie, "400");
+        let channels = vec![Channel {
+            id: channel_id.clone(),
+            provider_id: Some("100".into()),
+            name: "Generated News".into(),
+            number: Some(1),
+            logo: None,
+            groups: vec![live_group.clone()],
+            stream: StreamLocator::Xtream {
+                stream_id: 100,
+                container_extension: None,
+            },
+            epg_id: None,
+            epg_name: None,
+            epg_shift_minutes: None,
+            catch_up: None,
+            radio: false,
+        }];
+        let vod = vec![
+            VodItem {
+                id: movie_id.clone(),
+                provider_id: Some("200".into()),
+                name: "Generated Film".into(),
+                groups: vec![movie_group_a.clone(), movie_group_b.clone()],
+                poster: None,
+                plot: None,
+                year: Some(2024),
+                rating_x10: None,
+                added: None,
+                duration_secs: None,
+                stream: StreamLocator::Xtream {
+                    stream_id: 200,
+                    container_extension: Some("mp4".into()),
+                },
+                is_series: false,
+                episode_numbers: Vec::new(),
+            },
+            VodItem {
+                id: embedded_id.clone(),
+                provider_id: Some("400".into()),
+                name: "Generated Embedded Show".into(),
+                groups: vec![movie_group_b.clone()],
+                poster: None,
+                plot: None,
+                year: Some(2024),
+                rating_x10: None,
+                added: None,
+                duration_secs: None,
+                stream: StreamLocator::Xtream {
+                    stream_id: 400,
+                    container_extension: Some("mp4".into()),
+                },
+                is_series: true,
+                episode_numbers: Vec::new(),
+            },
+        ];
+        let series = vec![Series {
+            id: series_id.clone(),
+            provider_id: Some("300".into()),
+            name: "Generated Show".into(),
+            groups: vec![series_group.clone()],
+            poster: None,
+            plot: None,
+            year: Some(2024),
+            rating_x10: None,
+            last_modified: None,
+        }];
+        store
+            .replace_catalog(source, &groups, &channels, &vod, &series)
+            .unwrap();
+        let custom = store.create_custom_group(source, "Favorites Mix").unwrap();
+        store.add_to_custom_group(custom, &channel_id).unwrap();
+
+        for (label, sql, id) in [
+            ("live", LIVE_ANCESTOR_GROUPS_SQL, channel_id.as_str()),
+            ("movie", MOVIE_ANCESTOR_GROUPS_SQL, movie_id.as_str()),
+            ("series", SERIES_ANCESTOR_GROUPS_SQL, series_id.as_str()),
+            (
+                "embedded_series",
+                EMBEDDED_SERIES_ANCESTOR_GROUPS_SQL,
+                embedded_id.as_str(),
+            ),
+        ] {
+            let lines = plan(&store, sql, params![source.0, id]);
+            assert!(
+                lines.iter().all(|line| !line.starts_with("SCAN ")),
+                "{label} ancestors must not scan: {lines:#?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.starts_with("SEARCH ")
+                        && line.contains("(source_id=? AND id=?)")),
+                "{label} ancestors must seek by (source_id, id): {lines:#?}"
+            );
+        }
+        let blocked_plan = plan(
+            &store,
+            PARENTAL_TARGET_BLOCKED_SQL,
+            params![source.0, "movie", movie_id.as_str()],
+        );
+        assert!(
+            blocked_plan
+                .iter()
+                .all(|line| !line.starts_with("SCAN ") || line == "SCAN CONSTANT ROW"),
+            "parental_target_blocked must not scan tables: {blocked_plan:#?}"
+        );
+
+        assert_eq!(
+            store
+                .parental_ancestors(&Target {
+                    source: source.0,
+                    kind: ContentKind::Movie,
+                    id: movie_id.as_str().to_owned(),
+                })
+                .unwrap(),
+            vec![
+                Target {
+                    source: source.0,
+                    kind: ContentKind::VodCategory,
+                    id: movie_group_a.as_str().to_owned(),
+                },
+                Target {
+                    source: source.0,
+                    kind: ContentKind::VodCategory,
+                    id: movie_group_b.as_str().to_owned(),
+                },
+            ]
+        );
+        assert_eq!(
+            store
+                .parental_ancestors(&Target {
+                    source: source.0,
+                    kind: ContentKind::Series,
+                    id: series_id.as_str().to_owned(),
+                })
+                .unwrap(),
+            vec![Target {
+                source: source.0,
+                kind: ContentKind::VodCategory,
+                id: series_group.as_str().to_owned(),
+            }]
+        );
+        assert_eq!(
+            store
+                .parental_ancestors(&Target {
+                    source: source.0,
+                    kind: ContentKind::Series,
+                    id: embedded_id.as_str().to_owned(),
+                })
+                .unwrap(),
+            vec![Target {
+                source: source.0,
+                kind: ContentKind::VodCategory,
+                id: movie_group_b.as_str().to_owned(),
+            }]
+        );
+        let live_ancestors = store
+            .parental_ancestors(&Target::live(source.0, channel_id.as_str()))
+            .unwrap();
+        assert_eq!(
+            live_ancestors,
+            vec![
+                Target {
+                    source: source.0,
+                    kind: ContentKind::Group,
+                    id: format!("custom:{}", custom.0),
+                },
+                Target {
+                    source: source.0,
+                    kind: ContentKind::Group,
+                    id: live_group.as_str().to_owned(),
+                },
+            ]
+        );
+        assert!(
+            store
+                .parental_ancestors(&Target {
+                    source: source.0,
+                    kind: ContentKind::Movie,
+                    id: "missing".into(),
+                })
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .parental_ancestors(&Target::settings())
+                .unwrap()
+                .is_empty()
+        );
     }
 }

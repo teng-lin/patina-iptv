@@ -79,6 +79,9 @@ pub(crate) struct State {
     series_reads: Mutex<BTreeMap<Key, Weak<()>>>,
     pending_episodes: Mutex<Vec<Weak<PendingEpisode>>>,
     sessions: Mutex<BTreeMap<i64, (SourceConfig, iptv_providers::stalker::StalkerSession)>>,
+    /// The catalog read in progress: one browser query is shown at a time, so
+    /// a newer read, closing the browser or closing the application cancels it.
+    catalog: Mutex<Option<CancelToken>>,
     /// The discovery read in progress: one shelf is shown at a time, so a
     /// newer read, a closed shelf or a closed application cancels it.
     discovery: Mutex<Option<CancelToken>>,
@@ -177,6 +180,29 @@ impl State {
         .await
     }
 
+    /// A token for a new catalog read, canceling the one before.
+    fn begin_catalog(&self) -> iptv_import::CancelToken {
+        let token = iptv_import::CancelToken::new();
+        if let Some(previous) = self
+            .catalog
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(token.clone())
+        {
+            previous.cancel();
+        }
+        token
+    }
+    pub(crate) fn cancel_catalog(&self) {
+        if let Some(token) = self
+            .catalog
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            token.cancel();
+        }
+    }
     /// A token for a new discovery read, canceling the one before.
     fn begin_discovery(&self) -> iptv_import::CancelToken {
         let token = iptv_import::CancelToken::new();
@@ -293,8 +319,12 @@ impl Runtime {
             context.update_stalker_session(session.clone());
         }
     }
-    pub async fn vod_catalog(&self, query: Query, offset: u32) -> Result<CatalogResult, Error> {
-        self.vod_catalog_pages(query, offset, 1, true).await
+    pub fn vod_catalog(
+        &self,
+        query: Query,
+        offset: u32,
+    ) -> impl Future<Output = Result<CatalogResult, Error>> + '_ {
+        self.vod_catalog_pages(query, offset, 1, true)
     }
 
     /// The catalog from its top, a page at a time until it holds at
@@ -303,31 +333,40 @@ impl Runtime {
     /// the viewer had loaded, so its focused title is found again by
     /// identity however many pages down it was. The pages come from one
     /// read snapshot, so a write between them cannot shift a title out.
-    pub async fn vod_catalog_through(
+    pub fn vod_catalog_through(
         &self,
         query: Query,
         through: u32,
-    ) -> Result<CatalogResult, Error> {
-        self.vod_catalog_pages(query, 0, through.max(1), true).await
+    ) -> impl Future<Output = Result<CatalogResult, Error>> + '_ {
+        self.vod_catalog_pages(query, 0, through.max(1), true)
     }
 
-    async fn vod_catalog_pages(
+    fn vod_catalog_pages(
         &self,
         query: Query,
         offset: u32,
         at_least: u32,
         await_progress: bool,
-    ) -> Result<CatalogResult, Error> {
-        if await_progress && query.continue_watching {
-            self.vod.wait_for_progress(None, None).await?;
+    ) -> impl Future<Output = Result<CatalogResult, Error>> + '_ {
+        let token = self.vod.begin_catalog();
+        let services = self.services();
+        async move {
+            if await_progress && query.continue_watching {
+                self.vod.wait_for_progress(None, Some(&token)).await?;
+            }
+            let mut result = services
+                .vod()
+                .catalog_pages(query, offset, at_least, token.clone())
+                .await?;
+            if token.is_canceled() {
+                return Err(unavailable());
+            }
+            self.vod_redact_protected(&mut result.0).await?;
+            if token.is_canceled() {
+                return Err(unavailable());
+            }
+            Ok(result)
         }
-        let mut result = self
-            .services()
-            .vod()
-            .catalog_pages(query, offset, at_least)
-            .await?;
-        self.vod_redact_protected(&mut result.0).await?;
-        Ok(result)
     }
 
     /// A Continue Watching save still queued behind writer work. The
@@ -502,6 +541,10 @@ impl Runtime {
                 Err(error) => Err(error),
             })
             .await?)
+    }
+    /// The catalog browser closed or moved on: stop its read if one is still running.
+    pub fn vod_catalog_cancel(&self) {
+        self.vod.cancel_catalog();
     }
     /// The shelf closed: stop its discovery read if one is still running.
     pub fn vod_discovery_cancel(&self) {
@@ -2034,6 +2077,110 @@ mod tests {
         }
         assert!(owner.drain_services());
     }
+
+    #[test]
+    fn catalog_leaves_the_guide_reader_free_and_is_canceled_on_newer_read_or_close() {
+        use iptv_providers::{
+            HttpResponse, SecretUrl,
+            model::{M3uSourceConfig, Source},
+        };
+        use std::{
+            rc::Rc,
+            task::{Context, Waker},
+            time::Duration,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let database_key = crate::model::DatabaseKey::from_bytes([0x74; 32]);
+        let mut store = iptv_store_sqlite::Store::open_encrypted(
+            directory.path().join("iptv.sqlite"),
+            &database_key,
+        )
+        .unwrap();
+        let source = store
+            .add_source(&Source {
+                name: "Generated catalog playlist".into(),
+                config: SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new("https://example.test/generated-catalog.m3u"),
+                    user_agent: None,
+                    referrer: None,
+                    origin: None,
+                }),
+            })
+            .unwrap();
+        let movies = iptv_providers::xtream::parse_vod_streams(&HttpResponse::ok(
+            r#"[{"stream_id":1,"name":"Generated alpha"},{"stream_id":2,"name":"Generated beta"}]"#,
+        ))
+        .unwrap();
+        store
+            .replace_catalog(source, &[], &[], &movies.items, &[])
+            .unwrap();
+        drop(store);
+
+        let owner = Rc::new(Runtime::new(crate::Ports::new(
+            directory.path().to_owned(),
+            move |_| Ok(database_key.clone()),
+        )));
+        owner.bind_tasks(drop, |_| Box::pin(std::future::pending()));
+        owner.start_services();
+        crate::settings::load(&owner);
+
+        // Hold the analysis lane, verify a catalog read queues behind it while
+        // the guide's reader stays free, and verify explicit cancellation stops it.
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (started, running) = std::sync::mpsc::channel::<()>();
+        let wait = iptv_net::testing::scaled_duration(Duration::from_secs(10));
+        let hold_limit = iptv_net::testing::scaled_duration(Duration::from_secs(20));
+        let _occupied = owner.services().analyze(move |_| {
+            let _ = started.send(());
+            let _ = held.recv_timeout(hold_limit);
+            Ok(())
+        });
+        running.recv_timeout(wait).unwrap();
+
+        let mut first = std::pin::pin!(owner.vod_catalog(Query::default(), 0));
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(
+            std::future::Future::poll(first.as_mut(), &mut context).is_pending(),
+            "catalog reads wait on the analysis lane"
+        );
+        let sources = owner
+            .services()
+            .block_on(owner.services().read(|s| s.vod_sources()))
+            .unwrap();
+        assert_eq!(sources.len(), 1, "guide reader stays free");
+
+        owner.vod_catalog_cancel();
+        release.send(()).unwrap();
+        assert!(owner.services().block_on(first).is_err());
+
+        // Canceling before first poll must not run the query.
+        let pending = owner.vod_catalog(Query::default(), 0);
+        owner.vod_catalog_cancel();
+        assert!(owner.services().block_on(pending).is_err());
+
+        // A newer catalog read cancels an earlier pending catalog read, and the
+        // newer one succeeds.
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (started, running) = std::sync::mpsc::channel::<()>();
+        let _occupied = owner.services().analyze(move |_| {
+            let _ = started.send(());
+            let _ = held.recv_timeout(hold_limit);
+            Ok(())
+        });
+        running.recv_timeout(wait).unwrap();
+        let stale = owner.vod_catalog(Query::default(), 0);
+        let newest = owner.vod_catalog(Query::default(), 0);
+        release.send(()).unwrap();
+        assert!(
+            owner.services().block_on(stale).is_err(),
+            "stale catalog read is canceled by the newer read"
+        );
+        let (cards, _, _, _) = owner.services().block_on(newest).unwrap();
+        assert_eq!(cards.len(), 2);
+
+        assert!(owner.drain_services());
+    }
     #[tokio::test]
     async fn continue_watching_reads_the_queued_position_on_both_lanes() {
         use iptv_core::vod::{DiscoveryQuery, Shelf};
@@ -2090,15 +2237,9 @@ mod tests {
         };
         let shelf = DiscoveryQuery::first(Shelf::ContinueWatching);
         // Start the normal reader and leave analysis cold. First opening the
-        // shelf must work from an already-migrated store while the writer waits.
-        assert!(
-            owner
-                .vod_catalog(query.clone(), 0)
-                .await
-                .unwrap()
-                .0
-                .is_empty()
-        );
+        // shelf or catalog must work from an already-migrated store while the
+        // writer waits.
+        owner.services().read(|_| Ok(())).await.unwrap();
 
         let (release, held) = mpsc::channel::<()>();
         let (entered, busy) = tokio::sync::oneshot::channel();

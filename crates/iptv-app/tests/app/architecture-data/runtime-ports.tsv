@@ -359,6 +359,7 @@ updates	supported
 updates	try_cancel_current
 updates	verified_instructions_supported
 vod	autoplay_next_episode
+vod	catalog_cancel
 vod	discovery_cancel
 vod	list
 vod	open_trailer

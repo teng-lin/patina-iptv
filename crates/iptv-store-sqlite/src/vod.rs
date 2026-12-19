@@ -295,17 +295,10 @@ v.is_series=1))) ORDER BY g.name COLLATE NOCASE,g.source_id,g.id LIMIT 2000")?;
     pub fn vod_page(&self, query: &Query, offset: u32, limit: u32) -> Result<(Vec<Card>, bool)> {
         self.vod_page_inner(query, offset, limit, None)
     }
-    fn vod_page_inner(
-        &self,
-        query: &Query,
-        offset: u32,
-        limit: u32,
-        exact: Option<&Key>,
-    ) -> Result<(Vec<Card>, bool)> {
-        let limit = limit.clamp(1, 200);
+    fn vod_page_sql(query: &Query, exact: bool) -> String {
         // Explicit equality lets SQLite use each catalog's source/content key.
         // An optional OR predicate would still scan every shared-name item.
-        let identity = if exact.is_some() {
+        let identity = if exact {
             "v.source_id=?2 AND v.id=?9"
         } else {
             "?9 IS NULL"
@@ -317,16 +310,17 @@ v.is_series=1))) ORDER BY g.name COLLATE NOCASE,g.source_id,g.id LIMIT 2000")?;
             iptv_core::vod::Sort::Rating => "v.rating DESC,v.name COLLATE NOCASE",
         };
         // A category is read from its membership rows, so the read starts at
-        // the category's own items. Without this, SQLite scans, tests and
-        // sorts the whole library for every category. The group test above
+        // the category's own items. Putting `v.source_id=?3` directly in the
+        // conjunction lets SQLite seek each branch's `(source_id, id)` primary
+        // key instead of scanning the catalog table. The group test above
         // still decides membership.
         let members = if query.category.is_some() {
-            "AND v.id IN (SELECT vod_id FROM vod_groups WHERE source_id=?3 AND group_id=?4 \
+            "AND v.source_id=?3 AND v.id IN (SELECT vod_id FROM vod_groups WHERE source_id=?3 AND group_id=?4 \
 UNION ALL SELECT series_id FROM series_groups WHERE source_id=?3 AND group_id=?4)"
         } else {
             ""
         };
-        let sql = format!(
+        format!(
             concat!(
                 catalog_items!(),
                 " SELECT ",
@@ -345,7 +339,17 @@ x WHERE x.value=?4))) {members} AND instr(lower(v.name),lower(?5))>0 AND (?6=0 O
             identity = identity,
             members = members,
             order = order
-        );
+        )
+    }
+    fn vod_page_inner(
+        &self,
+        query: &Query,
+        offset: u32,
+        limit: u32,
+        exact: Option<&Key>,
+    ) -> Result<(Vec<Card>, bool)> {
+        let limit = limit.clamp(1, 200);
+        let sql = Self::vod_page_sql(query, exact.is_some());
         let mut s = self.conn.prepare(&sql)?;
         let rows = s.query_map(
             params![
@@ -1781,6 +1785,152 @@ mod tests {
         assert!(
             scans(&lines, &["w", "z", "vod_progress"]).is_empty(),
             "progress and duplicate checks are keyed lookups: {lines:#?}"
+        );
+    }
+
+    #[test]
+    fn vod_category_page_uses_membership_and_primary_key_without_scanning_catalog() {
+        use iptv_core::vod::Sort;
+        use iptv_providers::GroupId;
+        use iptv_providers::model::{ContentKind, Group, SourceKind};
+
+        let (mut store, [a, _], _, _) = generated_sources();
+        let groups: Vec<Group> = (0..10)
+            .map(|i| Group {
+                id: GroupId::from_provider(SourceKind::Xtream, ContentKind::Movie, &i.to_string()),
+                name: format!("Generated category {i:02}"),
+                kind: ContentKind::Movie,
+                provider_id: Some(i.to_string()),
+                adult: false,
+            })
+            .collect();
+        let mut movies: Vec<_> = (0..200)
+            .map(|i| {
+                let mut m = generated_movie(
+                    &format!("generated-movie-{i:04}"),
+                    &format!("Generated Movie {i:04}"),
+                    Some(1_700_000_000 + i as i64),
+                    Some(2000 + (i % 20) as u16),
+                );
+                m.groups = vec![groups[i % groups.len()].id.clone()];
+                m
+            })
+            .collect();
+        let mut embedded = generated_movie(
+            "generated-embedded-series",
+            "Generated Embedded Series",
+            Some(1_700_009_999),
+            Some(2024),
+        );
+        embedded.is_series = true;
+        embedded.groups = vec![groups[3].id.clone()];
+        movies.push(embedded);
+        let series: Vec<_> = (0..50)
+            .map(|i| {
+                let mut s = generated_series(
+                    &format!("generated-series-{i:04}"),
+                    &format!("Generated Series {i:04}"),
+                    Some(1_700_000_000 + i as i64),
+                );
+                s.groups = vec![groups[i % groups.len()].id.clone()];
+                s
+            })
+            .collect();
+        store
+            .replace_catalog(a, &groups, &[], &movies, &series)
+            .unwrap();
+
+        let target_group = groups[3].id.as_str().to_owned();
+        for kind in [Kind::Movie, Kind::Series] {
+            for sort in [Sort::Name, Sort::Newest, Sort::Year, Sort::Rating] {
+                let query = Query {
+                    kind,
+                    category: Some((a.0, target_group.clone())),
+                    sort,
+                    ..Default::default()
+                };
+                let sql = Store::vod_page_sql(&query, false);
+                let lines = plan(
+                    &store,
+                    &sql,
+                    params![
+                        query.kind.name(),
+                        query.source,
+                        query.category.as_ref().map(|c| c.0),
+                        query.category.as_ref().map(|c| c.1.as_str()),
+                        query.text.trim(),
+                        query.continue_watching,
+                        81,
+                        0,
+                        Option::<&str>::None,
+                    ],
+                );
+                assert!(
+                    scans(
+                        &lines,
+                        &["vod", "series", "z", "vod_groups", "series_groups"]
+                    )
+                    .is_empty(),
+                    "category page must not scan catalog or membership tables ({kind:?}, {sort:?}): {lines:#?}"
+                );
+                let pk_seeks = lines
+                    .iter()
+                    .filter(|line| {
+                        line.starts_with("SEARCH v USING PRIMARY KEY (source_id=? AND id=?)")
+                    })
+                    .count();
+                assert_eq!(
+                    pk_seeks, 2,
+                    "both vod and series branches must seek by (source_id, id) ({kind:?}, {sort:?}): {lines:#?}"
+                );
+                assert!(
+                    lines
+                        .iter()
+                        .any(|line| line.starts_with("SEARCH vod_groups "))
+                        && lines
+                            .iter()
+                            .any(|line| line.starts_with("SEARCH series_groups ")),
+                    "category page must seed from vod_groups/series_groups ({kind:?}, {sort:?}): {lines:#?}"
+                );
+            }
+        }
+
+        let (movie_cards, more) = store
+            .vod_page(
+                &Query {
+                    kind: Kind::Movie,
+                    category: Some((a.0, target_group.clone())),
+                    ..Default::default()
+                },
+                0,
+                80,
+            )
+            .unwrap();
+        assert!(!more);
+        assert_eq!(movie_cards.len(), 20);
+        assert!(
+            movie_cards
+                .iter()
+                .all(|card| card.key.kind == Kind::Movie && card.categories.contains(&target_group))
+        );
+
+        let (series_cards, more) = store
+            .vod_page(
+                &Query {
+                    kind: Kind::Series,
+                    category: Some((a.0, target_group.clone())),
+                    ..Default::default()
+                },
+                0,
+                80,
+            )
+            .unwrap();
+        assert!(!more);
+        assert_eq!(series_cards.len(), 6, "5 series rows + 1 embedded series");
+        assert!(
+            series_cards
+                .iter()
+                .any(|card| card.key.id == "generated-embedded-series")
         );
     }
     /// Recently added has no index for its order: every page sorts the

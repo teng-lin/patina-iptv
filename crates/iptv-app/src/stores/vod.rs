@@ -167,6 +167,7 @@ pub(crate) trait VodPort {
     fn sort_choice(&self) -> Sort;
     fn set_sort_choice(&self, sort: Sort);
     fn autoplay_next_episode(&self) -> bool;
+    fn catalog_cancel(&self);
     fn discovery_cancel(&self);
     fn parental_content_closed(&self);
     fn parental_allowed(&self, key: &Key) -> bool;
@@ -844,6 +845,8 @@ impl VodStore {
         if (deps.hooks.vod_playing_none)() {
             deps.port.parental_content_closed();
         }
+        self.reads.with(|reads| reads.waiting = None);
+        deps.port.catalog_cancel();
         deps.port.discovery_cancel();
         self.screen.update(Screen::close);
     }
@@ -858,7 +861,11 @@ impl VodStore {
         let outcome = self.edit(Screen::back);
         (deps.hooks.enforce_parental)();
         match outcome {
-            BackOutcome::Closed => deps.port.discovery_cancel(),
+            BackOutcome::Closed => {
+                self.reads.with(|reads| reads.waiting = None);
+                deps.port.catalog_cancel();
+                deps.port.discovery_cancel();
+            }
             BackOutcome::Reload { through } => self.load(false, Some(through)),
             BackOutcome::Stay => self.spawn_deferred_refresh(deps),
         }
@@ -1111,10 +1118,10 @@ impl VodStore {
             self.spawn_read(deps, read, false);
             return;
         }
-        // One replacing catalog read at a time: a newer one waits for the
-        // one in flight, replacing any read already waiting, so moving
-        // through the categories never queues a read per step. Shelves and
-        // paging start at once.
+        // One replacing catalog read at a time: a newer one cancels the stale
+        // read in flight and replaces any read already waiting, so moving
+        // through the categories never queues a read per step or waits for a
+        // superseded read to finish. Shelves and paging start at once.
         let start = self.reads.with(|reads| {
             if reads.inflight {
                 reads.waiting = Some(read.clone());
@@ -1126,6 +1133,8 @@ impl VodStore {
         });
         if start {
             self.spawn_read(deps, read, true);
+        } else {
+            deps.port.catalog_cancel();
         }
     }
 
@@ -1586,6 +1595,8 @@ impl VodStore {
                     }
                     (deps.hooks.play_vod)(playing, source, full_screen);
                     if full_screen {
+                        self.reads.with(|reads| reads.waiting = None);
+                        deps.port.catalog_cancel();
                         deps.port.discovery_cancel();
                         self.screen.update(|s| s.hand_to_player());
                     }
@@ -3334,6 +3345,11 @@ mod tests {
             "focus moved on while the first category was still loading"
         );
         assert!(store.chrome().busy);
+        assert_eq!(
+            state.borrow().catalog_cancels,
+            2,
+            "each newer category cancels the stale in-flight read"
+        );
 
         release.send(()).unwrap();
         queue.pump();
