@@ -301,6 +301,20 @@ def one_worker(cpus=None):
     return 1.5 / (cpus or os.cpu_count() or 1)
 
 
+def mark(seconds):
+    """A `sleep` duration only this test process uses: `733` -> `733.<pid>`.
+
+    `pgrep -f` matches every process on the machine, so a pattern for `sleep 733` also finds a stray
+    `sleep 733` (an earlier run's leftover, another agent's test). A duration that carries this
+    process's id names only the processes this process's tests started; `sleep` takes a fraction."""
+    return f"{seconds}.{os.getpid()}"
+
+
+def sleeping(seconds):
+    """The `pgrep -f` pattern for exactly `sleep mark(seconds)`."""
+    return f"^sleep {re.escape(mark(seconds))}$"
+
+
 def _pgrep(pattern, parent=None):
     """Process ids whose command line contains `pattern` (optionally only children of `parent`)."""
     import subprocess
@@ -471,13 +485,13 @@ class EarlyStopAndHang(unittest.TestCase):
 
     def test_a_hang_is_a_row_with_the_stuck_test_and_the_tree_is_killed(self):
         script = self.directory / "hang.py"
-        script.write_text(textwrap.dedent("""\
+        script.write_text(textwrap.dedent(f"""\
             import subprocess, sys, time
             print("     Running tests/app/main.rs (target/debug/deps/app-0123456789abcdef)", flush=True)
             print("running 2 tests", flush=True)
             print("test a::fine ... ok", flush=True)
             print("test a::stuck has been running for over 60 seconds", flush=True)
-            subprocess.Popen(["sleep", "731"])
+            subprocess.Popen(["sleep", "{mark(731)}"])
             time.sleep(600)
         """), encoding="utf-8")
         code = self.run_script("--runs", "1", "--timeout", "3", "--suite", f"hang={sys.executable} {script}")
@@ -485,14 +499,54 @@ class EarlyStopAndHang(unittest.TestCase):
         rows = self.rows()
         self.assertEqual([(r["test"], r["cause"], r["binary"]) for r in rows], [("a::stuck", "hang", "app")])
         self.assertIn("no result within the 3.0 s timeout", rows[0]["message"])
-        self.assertEqual(_gone("^sleep 731$"), [], "the grandchild survived the timeout")
+        self.assertEqual(_gone(sleeping(731)), [], "the grandchild survived the timeout")
         self.assertIn("| `a::stuck` | app | 1 of 1 |", (self.directory / "out" / "summary.md").read_text())
 
+    BUILD_FAILURE = ("   Compiling x v0.1.0\n"
+                     "error: could not compile `x` (lib) due to 1 previous error\n\n"
+                     "Caused by:\n"
+                     "  process didn't exit successfully: `rustc --crate-name x --edition=2024 src/lib.rs` (exit status: 1)\n")
+
+    def test_a_suite_whose_build_fails_breaks_the_harness_whatever_runs_it(self):
+        # `sh -c` is not a test binary: its log has no `Running` header, so the whole log is read as one
+        # block, and cargo's "process didn't exit successfully" for rustc was taken for a crashed test.
+        log = self.directory / "build.log"
+        log.write_text(self.BUILD_FAILURE, encoding="utf-8")
+        for shell in ("sh", "bash"):
+            with self.subTest(shell=shell):
+                code = self.run_script("--runs", "1", "--suite", f"built={shell} -c 'cat {log}; exit 101'")
+                self.assertEqual(code, 2, "a failed build is a broken harness (exit 2), not a flake")
+                summary = (self.directory / "out" / "summary.md").read_text()
+                self.assertIn("no `test result:` line", summary)
+                self.assertEqual(self.rows(), [], "no failure row for a build that never ran a test")
+                self.assertNotIn("process crashed", summary)
+
+    def test_only_a_test_process_crash_is_a_crash(self):
+        text = self.BUILD_FAILURE
+        for direct in (None, ("sh", "sh")):
+            failures, results = stress.parse_log(text, direct)
+            self.assertEqual((failures, results), ([], []), direct)
+        script = "  process didn't exit successfully: `/t/target/debug/build/x-0a1b2c3d4e5f6a7b/build-script-build` (exit status: 101)\n"
+        self.assertEqual(stress.parse_log(script, ("sh", "sh"))[0], [])
+        crash = "error: process didn't exit successfully: `/t/target/debug/deps/app-0123456789abcdef --format=pretty` (signal: 11, SIGSEGV)\n"
+        self.assertEqual([f["test"] for f in stress.parse_log(crash, ("app-0123456789abcdef", "app-0123456789abcdef"))[0]],
+                         ["(app-0123456789abcdef process crashed)"])
+
+    def test_a_stray_process_with_the_same_command_is_not_this_tests(self):
+        import subprocess
+        strays = [subprocess.Popen(["sleep", str(seconds)]) for seconds in (733, 734)]
+        for stray in strays:
+            self.addCleanup(stray.wait)  # cleanups run last first: kill, then wait
+            self.addCleanup(stray.kill)
+        self.assertEqual(len(_pgrep("^sleep 733$")) >= 1, True, "the stray is visible to an unscoped pattern")
+        self.assertEqual(_pgrep(sleeping(733)), [])
+        self.assertEqual(_pgrep(sleeping(734)), [])
+
     def test_a_hang_before_any_test_names_the_suite(self):
-        code = self.run_script("--runs", "1", "--timeout", "1", "--suite", "idle=sleep 732")
+        code = self.run_script("--runs", "1", "--timeout", "1", "--suite", f"idle=sleep {mark(732)}")
         self.assertEqual(code, 0)
         self.assertEqual([(r["test"], r["cause"]) for r in self.rows()], [("(idle suite)", "hang")])
-        self.assertEqual(_gone("^sleep 732$"), [])
+        self.assertEqual(_gone(sleeping(732)), [])
 
     def test_sigkill_of_the_script_leaves_no_suite_process(self):
         import signal
@@ -500,23 +554,23 @@ class EarlyStopAndHang(unittest.TestCase):
         script = HERE / "flake-stress.py"
         busy = one_worker()
         process = subprocess.Popen([sys.executable, str(script), "--runs", "1", "--load", str(busy), "--out", str(self.directory / "out"),
-                                    "--suite", "tree=sh -c 'sleep 733 & sleep 734 & wait'"],
+                                    "--suite", f"tree=sh -c 'sleep {mark(733)} & sleep {mark(734)} & wait'"],
                                    # macOS has no PR_SET_PDEATHSIG: the watchdog alone must kill the load there.
                                    env={**os.environ, "FLAKE_STRESS_NO_PDEATHSIG": "1"})
         self.addCleanup(lambda: process.poll() is None and process.kill())
         deadline = time.monotonic() + 15
-        while time.monotonic() < deadline and not (_pgrep("^sleep 733$") and _pgrep("^sleep 734$")):
+        while time.monotonic() < deadline and not (_pgrep(sleeping(733)) and _pgrep(sleeping(734))):
             time.sleep(0.1)
-        self.assertTrue(_pgrep("^sleep 733$") and _pgrep("^sleep 734$"), "the suite never started")
+        self.assertTrue(_pgrep(sleeping(733)) and _pgrep(sleeping(734)), "the suite never started")
         marker = f"flake-stress-load-{process.pid}"
         self.assertEqual(len(_pgrep(marker)), 1, "the busy loop did not start")
         os.kill(process.pid, signal.SIGKILL)
         process.wait()
         deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and (_pgrep("^sleep 733$") or _pgrep("^sleep 734$") or _pgrep(marker)):
+        while time.monotonic() < deadline and (_pgrep(sleeping(733)) or _pgrep(sleeping(734)) or _pgrep(marker)):
             time.sleep(0.1)
-        self.assertEqual(_pgrep("^sleep 733$"), [])
-        self.assertEqual(_pgrep("^sleep 734$"), [])
+        self.assertEqual(_pgrep(sleeping(733)), [])
+        self.assertEqual(_pgrep(sleeping(734)), [])
         self.assertEqual(_pgrep(marker), [], "a busy loop survived SIGKILL of the script")
 
 
@@ -538,14 +592,14 @@ class CutOff(unittest.TestCase):
         process = subprocess.Popen([sys.executable, str(HERE / "flake-stress.py"), "--runs", "1", "--out", str(self.out),
                                     "--load", str(one_worker()),
                                     "--suite", f"done={sys.executable} {script} {counter}",
-                                    "--suite", f"stuck=sh -c 'sleep {tag} & sleep {tag + 1} & wait'"],
+                                    "--suite", f"stuck=sh -c 'sleep {mark(tag)} & sleep {mark(tag + 1)} & wait'"],
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: process.poll() is None and process.kill())
         self.addCleanup(lambda: [stream.close() for stream in (process.stdout, process.stderr)])
         deadline = time.monotonic() + 20
-        while time.monotonic() < deadline and not (_pgrep(f"^sleep {tag}$") and _pgrep(f"^sleep {tag + 1}$")):
+        while time.monotonic() < deadline and not (_pgrep(sleeping(tag)) and _pgrep(sleeping(tag + 1))):
             time.sleep(0.1)
-        self.assertTrue(_pgrep(f"^sleep {tag}$"), "the stuck suite never started")
+        self.assertTrue(_pgrep(sleeping(tag)), "the stuck suite never started")
         return process
 
     def test_sigterm_or_sigint_mid_run_leaves_a_partial_summary_and_no_children(self):
@@ -572,7 +626,7 @@ class CutOff(unittest.TestCase):
                 self.assertEqual(meta["interrupted_run"], "stuck run 1")
                 self.assertIn(f"stopped by {number.name}", meta["partial"])
                 self.assertIn("PARTIAL", stdout)
-                self.assertEqual(_gone(f"^sleep {tag}$", f"^sleep {tag + 1}$"), [], "the suite's tree survived")
+                self.assertEqual(_gone(sleeping(tag), sleeping(tag + 1)), [], "the suite's tree survived")
                 self.assertEqual(_gone(f"flake-stress-load-{process.pid}"), [], "a busy loop survived")
 
     def test_sigkill_after_a_run_still_leaves_that_runs_summary(self):
@@ -584,11 +638,11 @@ class CutOff(unittest.TestCase):
         self.assertIn("**PARTIAL: the script has not finished", summary)
         self.assertIn("| `fake::flaky` | app | 1 of 1 |", summary)
         self.assertEqual(len((self.out / "results.jsonl").read_text().splitlines()), 1)
-        subprocess_cleanup = _pgrep("^sleep 74[56]$")
+        subprocess_cleanup = (_pgrep(sleeping(745)) + _pgrep(sleeping(746)))
         deadline = time.monotonic() + 10
         while subprocess_cleanup and time.monotonic() < deadline:
             time.sleep(0.1)
-            subprocess_cleanup = _pgrep("^sleep 74[56]$")
+            subprocess_cleanup = (_pgrep(sleeping(745)) + _pgrep(sleeping(746)))
         self.assertEqual(subprocess_cleanup, [])
 
     def run_script(self, *args):
@@ -599,7 +653,7 @@ class CutOff(unittest.TestCase):
         # Two suites that hang, 3 runs each, 3 s timeout, 6 s budget: only the first starts, the
         # second finds less than one timeout left; nothing after it starts.
         code = self.run_script("--runs", "3", "--timeout", "3", "--budget", "6",
-                               "--suite", "first=sleep 747", "--suite", "second=sleep 748")
+                               "--suite", f"first=sleep {mark(747)}", "--suite", f"second=sleep {mark(748)}")
         self.assertEqual(code, 0, "a hang is data, and a budget stop is not a harness error")
         meta = json.loads((self.out / "meta.json").read_text())
         self.assertEqual(meta["runs_per_suite"], {"first": 1})
@@ -609,7 +663,7 @@ class CutOff(unittest.TestCase):
         self.assertIn("not started, less of the 6.0 s budget was left than one suite timeout (3.0 s): second run 1, first run 2", summary)
         self.assertIn("| `(first suite)` | unknown | 1 of 1 |", summary)
         self.assertFalse((self.out / "logs" / "second-run1.log").exists())
-        self.assertEqual(_gone("^sleep 747$"), [])
+        self.assertEqual(_gone(sleeping(747)), [])
 
     def test_the_prepare_steps_get_what_is_left_of_the_budget(self):
         code = self.run_script("--runs", "1", "--timeout", "1", "--budget", "2",
