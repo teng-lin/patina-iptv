@@ -46,6 +46,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 LIST = ROOT / "tools/ci/script-stability.tsv"
+SELF = "tools/ci/script-stability.py"
 HISTORY_VERBS = {"show", "log", "rev-parse", "diff", "cat-file", "merge-base", "rev-list"}
 NETWORK_GIT = {"fetch", "clone", "pull", "push", "ls-remote"}
 NETWORK_TOOLS = {"gh", "curl", "wget"}
@@ -177,12 +178,14 @@ def script_findings(path, text):
             if re.search(r"hdiutil[\"',\s]+attach\b|(?:^|[\s;&|(])mount\s+-|Mount-DiskImage", line):
                 found.append(("attach-without-bounded-release", number, "-", line.strip()))
     lines = text.split("\n")
-    mount_command = re.compile(r"hdiutil[\"',\s]+(?:attach|detach|eject)\b|(?:^|[\s;&|(\"'])u?mount[\"']?(?:\s+-|\s+\"?\$|,)"
+    mount_command = re.compile(r"hdiutil[\"',\s]+(?:attach|detach|eject)\b|(?:^|[\s;&|(\"'])u?mount[\"']?(?:\s+-|\s+[\"/$]|,)"
                                r"|diskutil[\"',\s]+(?:unmount|eject)")
     for number, line in code:
         if re.match(r"\s*(?:for|while|until)\b", line):
             indent = len(line) - len(line.lstrip())
-            body = []
+            # The loop's own line is part of it: `until hdiutil detach "$m"; do`
+            # and `while ! umount "$m"` retry in the condition, not the body.
+            body = [line.split("#", 1)[0]]
             for following in lines[number:]:
                 if following.strip() and len(following) - len(following.lstrip()) <= indent \
                         and not following.lstrip().startswith(("do", "done", "}")):
@@ -203,6 +206,8 @@ def findings(root=ROOT):
     """{"path::function rule": count} for the repository at `root`."""
     counts = {}
     for path in tracked(root):
+        if path == SELF:
+            continue  # its docstring and rule text quote the commands it looks for
         if re.fullmatch(r"tools/ci/test-[\w-]+\.py", path):
             rows = python_findings(path, (root / path).read_text(encoding="utf-8"))
         elif re.fullmatch(r"tools/(?:ci/)?[\w.-]+\.(?:sh|py|ps1)", path):

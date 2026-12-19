@@ -105,11 +105,29 @@ class ScriptTests(unittest.TestCase):
               sleep 5
             done
         """), ["retry-loop-around-mount"])
+        # The retry is in the condition, one line or several.
+        self.assertEqual(script_rules("""\
+            until hdiutil detach "$mount"; do sleep 1; done
+        """), ["retry-loop-around-mount"])
+        self.assertEqual(script_rules("""\
+            while ! umount /Volumes/Patina; do
+              sleep 1
+            done
+        """), ["retry-loop-around-mount"])
         self.assertEqual(script_rules("""\
             for name in MACOS_CERTIFICATE APPLE_APP_PASSWORD; do
               test -n "${!name}"
             done
         """), [])
+
+
+class SelfScan(unittest.TestCase):
+    def test_the_checker_never_scans_its_own_file(self):
+        # Its docstring quotes `hdiutil create -srcfolder`: scanned, it would
+        # match its own rule.
+        own = stability.script_findings(stability.SELF, (stability.ROOT / stability.SELF).read_text("utf-8"))
+        self.assertIn("dmg-srcfolder", [rule for rule, *_ in own])
+        self.assertFalse([key for key in stability.findings() if key.startswith(stability.SELF)])
 
 
 class Ratchet(unittest.TestCase):

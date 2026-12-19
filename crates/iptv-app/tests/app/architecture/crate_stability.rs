@@ -293,8 +293,8 @@ fn crate_stability_counts(
     counts
 }
 
-/// Whether `tokens` start with a literal `Duration::from_…` (or `ZERO`/`MAX`),
-/// spelled with or without `std::time::`.
+/// Whether `tokens` start with a literal `Duration::from_…` constructor, spelled
+/// with or without `std::time::`. (`ZERO` and `MAX` are not bounds, so not counted.)
 fn literal_duration(tokens: &[&str]) -> bool {
     let rest = tokens
         .strip_prefix(&["std", "::", "time", "::"][..])
