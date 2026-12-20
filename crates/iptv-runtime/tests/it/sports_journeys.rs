@@ -248,12 +248,14 @@ impl App {
     }
 
     fn query(&self, now: i64) -> SportsSnapshot {
-        block_on(self.owner.query_sports(
+        let snapshot = block_on(self.owner.query_sports(
             Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
             now,
             InspectionControl::default(),
         ))
-        .unwrap()
+        .unwrap();
+        assert!(!snapshot.guide_read_failed(), "sports guide read failed");
+        snapshot
     }
 
     fn publish_matchups(&mut self, listings: &[Listing<'_>]) {
@@ -280,10 +282,11 @@ mod recording;
 
 /// Runs `run` where a guide read's standard deadline cannot expire.
 ///
-/// `query_sports` stops scanning at half of `QUERY_DEADLINE` (3 s of real
-/// time) and then reports `GuideCoverage::Unknown`. On a loaded machine the
-/// scan of a large guide can pass that point, so a test that asserts the
-/// coverage of a full scan would be decided by machine load
+/// `query_sports` stops scanning at a quarter/half of `QUERY_DEADLINE` (3 s of
+/// real time) and returns `GuideCoverage::Unknown` or, when public fixtures
+/// exist, degrades on `InspectionError::Deadline` to `guide_read_error:
+/// Some(Deadline)` with empty `options`. On a loaded machine, full-scan and
+/// fixture-backed tests would be decided by machine load
 /// (docs/test-stability.md, "The guide-read deadline is off in app
 /// scenarios"). The variable is read by every query in the process, so the
 /// test runs in a child process of its own, as the app scenarios do. Export
@@ -1100,161 +1103,55 @@ fn saved_notification_revalidates_the_original_preference_after_projection() {
 
 #[test]
 fn premier_league_guide_sources_are_manual_only() {
-    use iptv_core::sports::{Event, EventKey, EventStatus, FixtureRef, Team, VenueRole};
-    use iptv_runtime::sports::GuideCandidateReason;
-    use iptv_runtime::sports::fixtures::{
-        FixtureConsent, FixtureCoverage, FixtureRecord, FixtureWindow, SyntheticProvider,
-    };
+    without_query_deadline("premier_league_guide_sources_are_manual_only", || {
+        use iptv_core::sports::{Event, EventKey, EventStatus, FixtureRef, Team, VenueRole};
+        use iptv_runtime::sports::GuideCandidateReason;
+        use iptv_runtime::sports::fixtures::{
+            FixtureConsent, FixtureCoverage, FixtureRecord, FixtureWindow, SyntheticProvider,
+        };
 
-    let mut app = App::new();
-    let league = LeagueKey("premier-league".into());
-    let team = |id, name: &str, initials: &str| Team {
-        key: TeamKey::fixture("espn", "soccer", &league.0, id),
-        name: name.into(),
-        initials: initials.into(),
-        short_name: None,
-    };
-    let followed = team("991003", "West Halden United", "WHU").key;
-    let cup = "FA Cup: West Halden United v Pennyford Town";
-    let league_only = "Live Premier League Football";
-    let kickoff = NOW + HOUR / 2;
-    let end = NOW + 2 * HOUR;
-    let now = kickoff + 60;
-    app.publish_matchups(&[
-        (ARENA[0], kickoff, Some(end), league_only),
-        (ARENA[1], kickoff, Some(end), cup),
-    ]);
-    let scope = FixtureWindow::new(league.clone(), Interval::new(NOW, end).unwrap()).unwrap();
-    let event = Event {
-        key: EventKey("generated-league-fixture".into()),
-        league: league.clone(),
-        participants: vec![
-            team("991001", "Thornwick United", "THU"),
-            team("991005", "Calderby Rovers", "CAL"),
-        ],
-        interval: Interval::new(kickoff, end),
-        status: EventStatus::Live,
-        scores: None,
-    };
-    let record = FixtureRecord {
-        identity: FixtureRef {
-            provider: "generated-schedule".into(),
-            league: league.0,
-            sport: "soccer".into(),
-            event: "generated-match".into(),
-        },
-        event: event.clone(),
-        matchup_names: Vec::new(),
-        matchup_abbreviations: Vec::new(),
-        event_label: None,
-        roles: vec![VenueRole::Home, VenueRole::Away],
-        season: None,
-        edition: None,
-        broadcasts: Vec::new(),
-        logos: Vec::new(),
-        directory_logos: Vec::new(),
-        completed_at: None,
-    };
-    app.owner
-        .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-            vec![record],
-            FixtureCoverage::Complete,
-        ))));
-    app.owner.set_sports_fixtures_visible(true);
-    app.owner
-        .set_sports_fixture_consent(FixtureConsent::OptedIn);
-    block_on(app.owner.refresh_sports_fixtures(scope, now)).unwrap();
-
-    assert!(app.query(now).guide_cup_airings(&followed).is_empty());
-    block_on(
-        app.owner
-            .set_sports_follow(SportsFollow::Team(followed.clone()), FollowState::Following),
-    )
-    .unwrap();
-    let snapshot = app.query(now);
-    assert_eq!(snapshot.events, [event]);
-    let [choice] = snapshot.options.as_slice() else {
-        panic!("expected only the league fixture's unverified candidate");
-    };
-    assert_eq!(choice.option.channel.channel, ARENA[0]);
-    assert_eq!(choice.option.status, WatchStatus::Possible);
-    assert_eq!(
-        choice.guide_candidate_reason(),
-        Some(GuideCandidateReason::LeagueOnly)
-    );
-    assert_eq!(choice.listing_title(), Some(league_only));
-    let mut unproven = choice.clone();
-    unproven.option.status = WatchStatus::Confirmed;
-    assert!(matches!(
-        block_on(
-            app.owner
-                .revalidate_sports(unproven, now, InspectionControl::default())
-        ),
-        Err(InspectionError::StaleEvidence)
-    ));
-
-    let [guide_cup] = snapshot.guide_cup_airings(&followed) else {
-        panic!("expected the followed club's guide-only cup listing");
-    };
-    assert_eq!(guide_cup.competition, "FA Cup");
-    assert_eq!(guide_cup.title, cup);
-    assert_eq!(guide_cup.channel.channel, ARENA[1]);
-    assert_eq!(guide_cup.airing.start(), kickoff);
-
-    for rejected in [
-        "FA Cup Replay: West Halden United v Pennyford Town",
-        "FA Cup: FT: West Halden United 2 Pennyford Town 1",
-    ] {
-        app.publish_matchups(&[(ARENA[1], kickoff, Some(end), rejected)]);
-        let snapshot = app.query(now);
-        assert!(
-            snapshot.guide_cup_airings(&followed).is_empty(),
-            "{rejected}"
-        );
-        assert!(snapshot.options.is_empty(), "{rejected}");
-    }
-}
-
-#[test]
-fn consolidated_matchups_keep_a_fixture_and_leave_the_conflict_in_the_guide() {
-    use iptv_core::sports::{EventKey, EventStatus, FixtureRef, VenueRole};
-    use iptv_runtime::sports::fixtures::{
-        FixtureConsent, FixtureCoverage, FixtureRecord, FixtureWindow, SyntheticProvider,
-    };
-
-    for (league, title, conflict) in CONSOLIDATION_CASES {
         let mut app = App::new();
-        let now = NOW + HOUR;
-        // The verified guide listing begins earlier than the provider kickoff.
-        let listings = [
-            (ARENA[0], NOW, Some(NOW + 2 * HOUR), title),
-            (ARENA[1], NOW + 60, Some(NOW + 2 * HOUR), conflict),
-        ];
-        app.publish_matchups(&listings[..1]);
-        let previous = app.query(now);
-        let mut event = previous.events[0].clone();
-        let prior_key = event.key.clone();
-        event.key = EventKey(format!("generated-{league}-fixture"));
-        event.interval = Interval::new(NOW + 5 * 60, NOW + 2 * HOUR);
-        event.status = EventStatus::Live;
-        event.scores = Some([2, 0]);
-        let roles = if league == "nfl" {
-            [VenueRole::Away, VenueRole::Home]
-        } else {
-            [VenueRole::Home, VenueRole::Away]
+        let league = LeagueKey("premier-league".into());
+        let team = |id, name: &str, initials: &str| Team {
+            key: TeamKey::fixture("espn", "soccer", &league.0, id),
+            name: name.into(),
+            initials: initials.into(),
+            short_name: None,
+        };
+        let followed = team("991003", "West Halden United", "WHU").key;
+        let cup = "FA Cup: West Halden United v Pennyford Town";
+        let league_only = "Live Premier League Football";
+        let kickoff = NOW + HOUR / 2;
+        let end = NOW + 2 * HOUR;
+        let now = kickoff + 60;
+        app.publish_matchups(&[
+            (ARENA[0], kickoff, Some(end), league_only),
+            (ARENA[1], kickoff, Some(end), cup),
+        ]);
+        let scope = FixtureWindow::new(league.clone(), Interval::new(NOW, end).unwrap()).unwrap();
+        let event = Event {
+            key: EventKey("generated-league-fixture".into()),
+            league: league.clone(),
+            participants: vec![
+                team("991001", "Thornwick United", "THU"),
+                team("991005", "Calderby Rovers", "CAL"),
+            ],
+            interval: Interval::new(kickoff, end),
+            status: EventStatus::Live,
+            scores: None,
         };
         let record = FixtureRecord {
             identity: FixtureRef {
                 provider: "generated-schedule".into(),
-                league: league.into(),
-                sport: "generated-team-sport".into(),
+                league: league.0,
+                sport: "soccer".into(),
                 event: "generated-match".into(),
             },
             event: event.clone(),
             matchup_names: Vec::new(),
             matchup_abbreviations: Vec::new(),
             event_label: None,
-            roles: roles.to_vec(),
+            roles: vec![VenueRole::Home, VenueRole::Away],
             season: None,
             edition: None,
             broadcasts: Vec::new(),
@@ -1262,49 +1159,162 @@ fn consolidated_matchups_keep_a_fixture_and_leave_the_conflict_in_the_guide() {
             directory_logos: Vec::new(),
             completed_at: None,
         };
-        app.publish_matchups(&listings);
-        let guide_only = app.query(now);
-        assert_eq!(guide_only.events.len(), 1, "earlier verified listing wins");
-        assert_eq!(guide_only.events[0].key, prior_key);
-
         app.owner
             .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
                 vec![record],
                 FixtureCoverage::Complete,
             ))));
+        app.owner.set_sports_fixtures_visible(true);
         app.owner
             .set_sports_fixture_consent(FixtureConsent::OptedIn);
-        app.owner.set_sports_fixtures_visible(true);
-        let scope = FixtureWindow::new(
-            LeagueKey(league.into()),
-            Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
+        block_on(app.owner.refresh_sports_fixtures(scope, now)).unwrap();
+
+        assert!(app.query(now).guide_cup_airings(&followed).is_empty());
+        block_on(
+            app.owner
+                .set_sports_follow(SportsFollow::Team(followed.clone()), FollowState::Following),
         )
         .unwrap();
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(app.owner.refresh_sports_fixtures(scope, now))
-            .unwrap();
-
-        let joined = app.query(now);
-        assert_eq!(joined.events, vec![event.clone()]);
-        assert_eq!(joined.venue_roles(&event.key), roles);
-        assert!(joined.venue_roles(&prior_key).is_empty());
-        assert_eq!(joined.links.projected(&prior_key), Some(&event.key));
-        assert_eq!(joined.links.canonical(&prior_key), None);
-        assert_eq!(joined.options.len(), 1);
-        assert_eq!(joined.options[0].option.channel.channel, ARENA[0]);
-        let loaded = app
-            .store
-            .load_epg(app.source, &EpgWindow::from(NOW, 4))
-            .unwrap();
-        assert!(
-            loaded
-                .programs(&ChannelKey::new(ARENA[1]), NOW, NOW + 2 * HOUR)
-                .any(|program| program.title() == conflict)
+        let snapshot = app.query(now);
+        assert_eq!(snapshot.events, [event]);
+        let [choice] = snapshot.options.as_slice() else {
+            panic!("expected only the league fixture's unverified candidate");
+        };
+        assert_eq!(choice.option.channel.channel, ARENA[0]);
+        assert_eq!(choice.option.status, WatchStatus::Possible);
+        assert_eq!(
+            choice.guide_candidate_reason(),
+            Some(GuideCandidateReason::LeagueOnly)
         );
-    }
+        assert_eq!(choice.listing_title(), Some(league_only));
+        let mut unproven = choice.clone();
+        unproven.option.status = WatchStatus::Confirmed;
+        assert!(matches!(
+            block_on(
+                app.owner
+                    .revalidate_sports(unproven, now, InspectionControl::default())
+            ),
+            Err(InspectionError::StaleEvidence)
+        ));
+
+        let [guide_cup] = snapshot.guide_cup_airings(&followed) else {
+            panic!("expected the followed club's guide-only cup listing");
+        };
+        assert_eq!(guide_cup.competition, "FA Cup");
+        assert_eq!(guide_cup.title, cup);
+        assert_eq!(guide_cup.channel.channel, ARENA[1]);
+        assert_eq!(guide_cup.airing.start(), kickoff);
+
+        for rejected in [
+            "FA Cup Replay: West Halden United v Pennyford Town",
+            "FA Cup: FT: West Halden United 2 Pennyford Town 1",
+        ] {
+            app.publish_matchups(&[(ARENA[1], kickoff, Some(end), rejected)]);
+            let snapshot = app.query(now);
+            assert!(
+                snapshot.guide_cup_airings(&followed).is_empty(),
+                "{rejected}"
+            );
+            assert!(snapshot.options.is_empty(), "{rejected}");
+        }
+    });
+}
+
+#[test]
+fn consolidated_matchups_keep_a_fixture_and_leave_the_conflict_in_the_guide() {
+    without_query_deadline(
+        "consolidated_matchups_keep_a_fixture_and_leave_the_conflict_in_the_guide",
+        || {
+            use iptv_core::sports::{EventKey, EventStatus, FixtureRef, VenueRole};
+            use iptv_runtime::sports::fixtures::{
+                FixtureConsent, FixtureCoverage, FixtureRecord, FixtureWindow, SyntheticProvider,
+            };
+
+            for (league, title, conflict) in CONSOLIDATION_CASES {
+                let mut app = App::new();
+                let now = NOW + HOUR;
+                // The verified guide listing begins earlier than the provider kickoff.
+                let listings = [
+                    (ARENA[0], NOW, Some(NOW + 2 * HOUR), title),
+                    (ARENA[1], NOW + 60, Some(NOW + 2 * HOUR), conflict),
+                ];
+                app.publish_matchups(&listings[..1]);
+                let previous = app.query(now);
+                let mut event = previous.events[0].clone();
+                let prior_key = event.key.clone();
+                event.key = EventKey(format!("generated-{league}-fixture"));
+                event.interval = Interval::new(NOW + 5 * 60, NOW + 2 * HOUR);
+                event.status = EventStatus::Live;
+                event.scores = Some([2, 0]);
+                let roles = if league == "nfl" {
+                    [VenueRole::Away, VenueRole::Home]
+                } else {
+                    [VenueRole::Home, VenueRole::Away]
+                };
+                let record = FixtureRecord {
+                    identity: FixtureRef {
+                        provider: "generated-schedule".into(),
+                        league: league.into(),
+                        sport: "generated-team-sport".into(),
+                        event: "generated-match".into(),
+                    },
+                    event: event.clone(),
+                    matchup_names: Vec::new(),
+                    matchup_abbreviations: Vec::new(),
+                    event_label: None,
+                    roles: roles.to_vec(),
+                    season: None,
+                    edition: None,
+                    broadcasts: Vec::new(),
+                    logos: Vec::new(),
+                    directory_logos: Vec::new(),
+                    completed_at: None,
+                };
+                app.publish_matchups(&listings);
+                let guide_only = app.query(now);
+                assert_eq!(guide_only.events.len(), 1, "earlier verified listing wins");
+                assert_eq!(guide_only.events[0].key, prior_key);
+
+                app.owner
+                    .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+                        vec![record],
+                        FixtureCoverage::Complete,
+                    ))));
+                app.owner
+                    .set_sports_fixture_consent(FixtureConsent::OptedIn);
+                app.owner.set_sports_fixtures_visible(true);
+                let scope = FixtureWindow::new(
+                    LeagueKey(league.into()),
+                    Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
+                )
+                .unwrap();
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(app.owner.refresh_sports_fixtures(scope, now))
+                    .unwrap();
+
+                let joined = app.query(now);
+                assert_eq!(joined.events, vec![event.clone()]);
+                assert_eq!(joined.venue_roles(&event.key), roles);
+                assert!(joined.venue_roles(&prior_key).is_empty());
+                assert_eq!(joined.links.projected(&prior_key), Some(&event.key));
+                assert_eq!(joined.links.canonical(&prior_key), None);
+                assert_eq!(joined.options.len(), 1);
+                assert_eq!(joined.options[0].option.channel.channel, ARENA[0]);
+                let loaded = app
+                    .store
+                    .load_epg(app.source, &EpgWindow::from(NOW, 4))
+                    .unwrap();
+                assert!(
+                    loaded
+                        .programs(&ChannelKey::new(ARENA[1]), NOW, NOW + 2 * HOUR)
+                        .any(|program| program.title() == conflict)
+                );
+            }
+        },
+    );
 }
 
 #[test]
@@ -1569,270 +1579,281 @@ fn run_reminder_tasks(
 
 #[test]
 fn partial_espn_games_keep_exact_local_watch_and_name_only_hints_separate() {
-    verify_partial_espn_fixture(
-        "nba",
-        "basketball",
-        NBA_BASKETBALL,
-        "NBA 7: Northport vs Lake City",
-        ["LC", "Northport"],
-    );
-    verify_partial_espn_fixture(
-        "nfl",
-        "football",
-        NFL_FOOTBALL,
-        "NFL 7: Ridgefield vs High Plains",
-        ["HP", "Ridgefield"],
+    without_query_deadline(
+        "partial_espn_games_keep_exact_local_watch_and_name_only_hints_separate",
+        || {
+            verify_partial_espn_fixture(
+                "nba",
+                "basketball",
+                NBA_BASKETBALL,
+                "NBA 7: Northport vs Lake City",
+                ["LC", "Northport"],
+            );
+            verify_partial_espn_fixture(
+                "nfl",
+                "football",
+                NFL_FOOTBALL,
+                "NFL 7: Ridgefield vs High Plains",
+                ["HP", "Ridgefield"],
+            );
+        },
     );
 }
 
 #[test]
 fn espn_broadcasters_suggest_eligible_lineup_feeds_without_watch_authority() {
-    use iptv_core::sports::{
-        BroadcastOffer, Event, EventKey, EventStatus, FixtureRef, LeagueKey, Team,
-    };
-    use iptv_runtime::sports::fixtures::{
-        FixtureConsent, FixtureCoverage, FixtureRecord, FixtureWindow, SyntheticProvider,
-    };
+    without_query_deadline(
+        "espn_broadcasters_suggest_eligible_lineup_feeds_without_watch_authority",
+        || {
+            use iptv_core::sports::{
+                BroadcastOffer, Event, EventKey, EventStatus, FixtureRef, LeagueKey, Team,
+            };
+            use iptv_runtime::sports::fixtures::{
+                FixtureConsent, FixtureCoverage, FixtureRecord, FixtureWindow, SyntheticProvider,
+            };
 
-    let mut app = App::new();
-    let stations = [
-        (ARENA[0], "NBA Northport HD", None),
-        ("team-copy", "NBA Northport SD", None),
-        ("team-away", "NBA Lake City", None),
-        ("affiliate-hd", "US | Generated North English HD", None),
-        ("affiliate-sd", "US | Generated North English SD", None),
-        (
-            "affiliate-other-language",
-            "US | Generated North Español HD",
-            None,
-        ),
-        (
-            "affiliate-other-region",
-            "US | Generated South English HD",
-            None,
-        ),
-        ("spanish", "Generated Mundo Español HD", None),
-        ("other-audio", "Generated Mundo English HD", None),
-        (
-            "dual-es",
-            "Generated Dual HD",
-            Some("Generated Dual Español"),
-        ),
-        (
-            "dual-en",
-            "Generated Dual HD",
-            Some("Generated Dual English"),
-        ),
-        (
-            "empty-event-slot",
-            "Generated Mundo Event 7",
-            Some("Generated Mundo Español"),
-        ),
-        ("home", "Generated Cast Home HD", None),
-        ("away", "Generated Cast Away HD", None),
-        ("conflicting-game", "Generated Conflict HD", None),
-        ("conflicting-copy", "Generated Conflict SD", None),
-        ("paused-game", "Generated Baseball HD", None),
-        (
-            "verified-copy",
-            "NBA Northport UHD",
-            Some("Generated First Run"),
-        ),
-        (
-            "local-market",
-            "Generated Channel 11",
-            Some("US | Generated Local"),
-        ),
-        ("other-market", "CA | Generated Local", None),
-        (
-            "named-event-slot",
-            "Sports | NBA 8: Northport vs Lake City",
-            None,
-        ),
-        (
-            "hidden",
-            "Generated Hidden Feed",
-            Some("Generated Mundo Español"),
-        ),
-        (
-            "blocked",
-            "Generated Blocked Feed",
-            Some("Generated Mundo Español"),
-        ),
-    ];
-    app.catalog = common::catalog(stations.len(), 1, "generated");
-    app.catalog.groups[0].name = "NBA".into();
-    for (channel, (id, name, epg_name)) in app.catalog.channels.iter_mut().zip(stations) {
-        channel.id = ContentId::from_stored(id);
-        channel.name = name.into();
-        channel.epg_id = Some(id.into());
-        channel.epg_name = epg_name.map(str::to_owned);
-    }
-    common::replace(&mut app.store, app.source, &app.catalog);
-    app.store
-        .set_hidden(app.source, &ContentId::from_stored("hidden"), true)
-        .unwrap();
-    app.store
-        .set_guide_block(app.source, BlockKind::Channel, "blocked", true)
-        .unwrap();
+            let mut app = App::new();
+            let stations = [
+                (ARENA[0], "NBA Northport HD", None),
+                ("team-copy", "NBA Northport SD", None),
+                ("team-away", "NBA Lake City", None),
+                ("affiliate-hd", "US | Generated North English HD", None),
+                ("affiliate-sd", "US | Generated North English SD", None),
+                (
+                    "affiliate-other-language",
+                    "US | Generated North Español HD",
+                    None,
+                ),
+                (
+                    "affiliate-other-region",
+                    "US | Generated South English HD",
+                    None,
+                ),
+                ("spanish", "Generated Mundo Español HD", None),
+                ("other-audio", "Generated Mundo English HD", None),
+                (
+                    "dual-es",
+                    "Generated Dual HD",
+                    Some("Generated Dual Español"),
+                ),
+                (
+                    "dual-en",
+                    "Generated Dual HD",
+                    Some("Generated Dual English"),
+                ),
+                (
+                    "empty-event-slot",
+                    "Generated Mundo Event 7",
+                    Some("Generated Mundo Español"),
+                ),
+                ("home", "Generated Cast Home HD", None),
+                ("away", "Generated Cast Away HD", None),
+                ("conflicting-game", "Generated Conflict HD", None),
+                ("conflicting-copy", "Generated Conflict SD", None),
+                ("paused-game", "Generated Baseball HD", None),
+                (
+                    "verified-copy",
+                    "NBA Northport UHD",
+                    Some("Generated First Run"),
+                ),
+                (
+                    "local-market",
+                    "Generated Channel 11",
+                    Some("US | Generated Local"),
+                ),
+                ("other-market", "CA | Generated Local", None),
+                (
+                    "named-event-slot",
+                    "Sports | NBA 8: Northport vs Lake City",
+                    None,
+                ),
+                (
+                    "hidden",
+                    "Generated Hidden Feed",
+                    Some("Generated Mundo Español"),
+                ),
+                (
+                    "blocked",
+                    "Generated Blocked Feed",
+                    Some("Generated Mundo Español"),
+                ),
+            ];
+            app.catalog = common::catalog(stations.len(), 1, "generated");
+            app.catalog.groups[0].name = "NBA".into();
+            for (channel, (id, name, epg_name)) in app.catalog.channels.iter_mut().zip(stations) {
+                channel.id = ContentId::from_stored(id);
+                channel.name = name.into();
+                channel.epg_id = Some(id.into());
+                channel.epg_name = epg_name.map(str::to_owned);
+            }
+            common::replace(&mut app.store, app.source, &app.catalog);
+            app.store
+                .set_hidden(app.source, &ContentId::from_stored("hidden"), true)
+                .unwrap();
+            app.store
+                .set_guide_block(app.source, BlockKind::Channel, "blocked", true)
+                .unwrap();
 
-    let kickoff = NOW + 15 * 60;
-    app.publish_with_guide(
-        &[
-            (ARENA[0], kickoff, Some(NOW + 2 * HOUR), FIRST),
-            ("affiliate-hd", NOW, Some(kickoff), NON_SPORT),
-            ("named-event-slot", NOW, Some(kickoff), NON_SPORT),
-            ("conflicting-game", kickoff, Some(NOW + 2 * HOUR), NEXT),
-            (
-                "paused-game",
-                kickoff,
-                Some(NOW + 2 * HOUR),
-                "MLB: Copper Coast vs Pine Island",
-            ),
-        ],
-        std::iter::repeat_n(MatchKind::TvgId, stations.len()),
-        NOW,
-        None,
-        &[AiringMetadata {
-            channel: "paused-game",
-            sub_title: None,
-            description: None,
-            category: Some("Baseball"),
-            broadcast: Broadcast::Live,
-        }],
-    );
-    let league = LeagueKey("nba".into());
-    let key = EventKey("generated-broadcast-game".into());
-    let record = FixtureRecord {
-        identity: FixtureRef {
-            provider: "espn".into(),
-            sport: "basketball".into(),
-            league: league.0.clone(),
-            event: key.0.clone(),
-        },
-        event: Event {
-            key: key.clone(),
-            league: league.clone(),
-            participants: [("northport", "Northport"), ("lake-city", "Lake City")]
-                .map(|(id, name)| Team {
-                    key: TeamKey(format!("nba:{id}")),
-                    name: name.into(),
-                    initials: String::new(),
-                    short_name: None,
+            let kickoff = NOW + 15 * 60;
+            app.publish_with_guide(
+                &[
+                    (ARENA[0], kickoff, Some(NOW + 2 * HOUR), FIRST),
+                    ("affiliate-hd", NOW, Some(kickoff), NON_SPORT),
+                    ("named-event-slot", NOW, Some(kickoff), NON_SPORT),
+                    ("conflicting-game", kickoff, Some(NOW + 2 * HOUR), NEXT),
+                    (
+                        "paused-game",
+                        kickoff,
+                        Some(NOW + 2 * HOUR),
+                        "MLB: Copper Coast vs Pine Island",
+                    ),
+                ],
+                std::iter::repeat_n(MatchKind::TvgId, stations.len()),
+                NOW,
+                None,
+                &[AiringMetadata {
+                    channel: "paused-game",
+                    sub_title: None,
+                    description: None,
+                    category: Some("Baseball"),
+                    broadcast: Broadcast::Live,
+                }],
+            );
+            let league = LeagueKey("nba".into());
+            let key = EventKey("generated-broadcast-game".into());
+            let record = FixtureRecord {
+                identity: FixtureRef {
+                    provider: "espn".into(),
+                    sport: "basketball".into(),
+                    league: league.0.clone(),
+                    event: key.0.clone(),
+                },
+                event: Event {
+                    key: key.clone(),
+                    league: league.clone(),
+                    participants: [("northport", "Northport"), ("lake-city", "Lake City")]
+                        .map(|(id, name)| Team {
+                            key: TeamKey(format!("nba:{id}")),
+                            name: name.into(),
+                            initials: String::new(),
+                            short_name: None,
+                        })
+                        .into(),
+                    interval: Interval::new(kickoff, NOW + 2 * HOUR),
+                    status: EventStatus::Live,
+                    scores: None,
+                },
+                matchup_names: Vec::new(),
+                matchup_abbreviations: Vec::new(),
+                event_label: None,
+                roles: Vec::new(),
+                season: None,
+                edition: None,
+                broadcasts: [
+                    (
+                        "Generated Arena Network",
+                        Some("Generated North"),
+                        "en",
+                        "Home",
+                    ),
+                    ("Generated Mundo", None, "es", "National"),
+                    ("Generated Dual", None, "en", "National"),
+                    ("Generated Dual", None, "es", "National"),
+                    ("Generated Cast", None, "en", "Home"),
+                    ("Generated Conflict", None, "en", "National"),
+                    ("Generated Baseball", None, "en", "National"),
+                    ("Generated First Run", None, "en", "National"),
+                    ("Generated Local", None, "en", "United States"),
+                ]
+                .map(|(network, affiliate, language, region)| BroadcastOffer {
+                    network: network.into(),
+                    affiliate: affiliate.map(str::to_owned),
+                    language: Some(language.into()),
+                    region: Some(region.into()),
                 })
                 .into(),
-            interval: Interval::new(kickoff, NOW + 2 * HOUR),
-            status: EventStatus::Live,
-            scores: None,
+                logos: Vec::new(),
+                directory_logos: Vec::new(),
+                completed_at: None,
+            };
+            app.owner
+                .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+                    vec![record],
+                    FixtureCoverage::Partial,
+                ))));
+            app.owner
+                .set_sports_fixture_consent(FixtureConsent::OptedIn);
+            app.owner.set_sports_fixtures_visible(true);
+            let scope =
+                FixtureWindow::new(league, Interval::new(NOW, NOW + 2 * HOUR).unwrap()).unwrap();
+            let now = kickoff + 1;
+            block_on(app.owner.refresh_sports_fixtures(scope, now)).unwrap();
+
+            let snapshot = app.query(now);
+            assert!(snapshot.events.iter().all(|event| event.league.0 == "nba"));
+            assert!(
+                snapshot
+                    .options
+                    .iter()
+                    .all(|choice| choice.option.channel.channel != "paused-game")
+            );
+            let event = snapshot.links.canonical(&key).unwrap();
+            let choices: Vec<_> = snapshot
+                .options
+                .iter()
+                .filter(|choice| &choice.option.event == event)
+                .collect();
+            assert_eq!(choices[0].option.status, WatchStatus::Confirmed);
+            assert_eq!(choices[0].option.channel.channel, ARENA[0]);
+            let suggested: std::collections::BTreeSet<_> = choices[1..]
+                .iter()
+                .map(|choice| choice.option.channel.channel.as_str())
+                .collect();
+            assert_eq!(
+                suggested,
+                std::collections::BTreeSet::from([
+                    "affiliate-hd",
+                    "dual-en",
+                    "dual-es",
+                    "home",
+                    "local-market",
+                    "named-event-slot",
+                    "spanish",
+                    "team-away",
+                ])
+            );
+            assert_eq!(suggested.len(), choices.len() - 1);
+            for choice in &choices[1..] {
+                assert_eq!(choice.option.status, WatchStatus::Possible);
+                assert!(!choice.can_dismiss());
+                assert!(matches!(
+                    block_on(app.owner.revalidate_sports(
+                        (*choice).clone(),
+                        now,
+                        InspectionControl::default()
+                    )),
+                    Err(InspectionError::StaleEvidence)
+                ));
+            }
+            let persisted = Store::open_encrypted(
+                app.directory.path().join("iptv.sqlite"),
+                &DatabaseKey::from_bytes(KEY),
+            )
+            .unwrap();
+            let approvals = persisted.sports_fixture_approvals().unwrap();
+            assert_eq!(approvals.len(), 1);
+            assert_eq!(approvals[0].airing.channel.content.as_str(), ARENA[0]);
+
+            app.owner
+                .set_sports_fixture_consent(FixtureConsent::Disabled);
+            let without_fixtures = app.query(now);
+            assert!(without_fixtures.options.iter().all(|choice| {
+                choice.option.channel.channel != "affiliate-hd"
+                    && choice.option.channel.channel != "named-event-slot"
+                    && choice.option.channel.channel != "team-away"
+            }));
         },
-        matchup_names: Vec::new(),
-        matchup_abbreviations: Vec::new(),
-        event_label: None,
-        roles: Vec::new(),
-        season: None,
-        edition: None,
-        broadcasts: [
-            (
-                "Generated Arena Network",
-                Some("Generated North"),
-                "en",
-                "Home",
-            ),
-            ("Generated Mundo", None, "es", "National"),
-            ("Generated Dual", None, "en", "National"),
-            ("Generated Dual", None, "es", "National"),
-            ("Generated Cast", None, "en", "Home"),
-            ("Generated Conflict", None, "en", "National"),
-            ("Generated Baseball", None, "en", "National"),
-            ("Generated First Run", None, "en", "National"),
-            ("Generated Local", None, "en", "United States"),
-        ]
-        .map(|(network, affiliate, language, region)| BroadcastOffer {
-            network: network.into(),
-            affiliate: affiliate.map(str::to_owned),
-            language: Some(language.into()),
-            region: Some(region.into()),
-        })
-        .into(),
-        logos: Vec::new(),
-        directory_logos: Vec::new(),
-        completed_at: None,
-    };
-    app.owner
-        .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-            vec![record],
-            FixtureCoverage::Partial,
-        ))));
-    app.owner
-        .set_sports_fixture_consent(FixtureConsent::OptedIn);
-    app.owner.set_sports_fixtures_visible(true);
-    let scope = FixtureWindow::new(league, Interval::new(NOW, NOW + 2 * HOUR).unwrap()).unwrap();
-    let now = kickoff + 1;
-    block_on(app.owner.refresh_sports_fixtures(scope, now)).unwrap();
-
-    let snapshot = app.query(now);
-    assert!(snapshot.events.iter().all(|event| event.league.0 == "nba"));
-    assert!(
-        snapshot
-            .options
-            .iter()
-            .all(|choice| choice.option.channel.channel != "paused-game")
     );
-    let event = snapshot.links.canonical(&key).unwrap();
-    let choices: Vec<_> = snapshot
-        .options
-        .iter()
-        .filter(|choice| &choice.option.event == event)
-        .collect();
-    assert_eq!(choices[0].option.status, WatchStatus::Confirmed);
-    assert_eq!(choices[0].option.channel.channel, ARENA[0]);
-    let suggested: std::collections::BTreeSet<_> = choices[1..]
-        .iter()
-        .map(|choice| choice.option.channel.channel.as_str())
-        .collect();
-    assert_eq!(
-        suggested,
-        std::collections::BTreeSet::from([
-            "affiliate-hd",
-            "dual-en",
-            "dual-es",
-            "home",
-            "local-market",
-            "named-event-slot",
-            "spanish",
-            "team-away",
-        ])
-    );
-    assert_eq!(suggested.len(), choices.len() - 1);
-    for choice in &choices[1..] {
-        assert_eq!(choice.option.status, WatchStatus::Possible);
-        assert!(!choice.can_dismiss());
-        assert!(matches!(
-            block_on(app.owner.revalidate_sports(
-                (*choice).clone(),
-                now,
-                InspectionControl::default()
-            )),
-            Err(InspectionError::StaleEvidence)
-        ));
-    }
-    let persisted = Store::open_encrypted(
-        app.directory.path().join("iptv.sqlite"),
-        &DatabaseKey::from_bytes(KEY),
-    )
-    .unwrap();
-    let approvals = persisted.sports_fixture_approvals().unwrap();
-    assert_eq!(approvals.len(), 1);
-    assert_eq!(approvals[0].airing.channel.content.as_str(), ARENA[0]);
-
-    app.owner
-        .set_sports_fixture_consent(FixtureConsent::Disabled);
-    let without_fixtures = app.query(now);
-    assert!(without_fixtures.options.iter().all(|choice| {
-        choice.option.channel.channel != "affiliate-hd"
-            && choice.option.channel.channel != "named-event-slot"
-            && choice.option.channel.channel != "team-away"
-    }));
 }
 
 #[test]
@@ -2217,272 +2238,278 @@ fn verify_partial_espn_fixture(
 
 #[test]
 fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
-    use iptv_core::sports::{Event, EventKey, EventStatus, FixtureRef, LeagueKey, Team};
-    use iptv_runtime::sports::fixtures::{
-        FixtureConsent, FixtureCoverage, FixtureLinkApproval, FixtureRecord, FixtureWindow, Role,
-        SyntheticProvider,
-    };
-    use iptv_runtime::{LocalTask, RuntimeEvent};
-    use std::cell::RefCell;
-    use std::collections::VecDeque;
+    without_query_deadline(
+        "reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal",
+        || {
+            use iptv_core::sports::{Event, EventKey, EventStatus, FixtureRef, LeagueKey, Team};
+            use iptv_runtime::sports::fixtures::{
+                FixtureConsent, FixtureCoverage, FixtureLinkApproval, FixtureRecord, FixtureWindow,
+                Role, SyntheticProvider,
+            };
+            use iptv_runtime::{LocalTask, RuntimeEvent};
+            use std::cell::RefCell;
+            use std::collections::VecDeque;
 
-    let mut app = App::new();
-    let kickoff = NOW + HOUR;
-    app.publish(
-        &[
-            (ARENA[0], kickoff, Some(NOW + 2 * HOUR), FIRST),
-            (ARENA[1], NOW, Some(NOW + 2 * HOUR), NON_SPORT),
-        ],
-        [MatchKind::TvgId; 2],
-        NOW,
-    );
-    let now = kickoff - 60;
-    let window = Interval::new(NOW, NOW + 2 * HOUR).unwrap();
-    let local = app.query(now);
-    let choice = local.options[0].clone();
-    let local_key = choice.option.event.clone();
-    let remote_key = EventKey("generated-remote-fixture".into());
-    let remote_teams = [
-        TeamKey("generated-remote-a".into()),
-        TeamKey("generated-remote-b".into()),
-    ];
-    let identity = FixtureRef {
-        provider: "generated-reviewed-schedule".into(),
-        sport: "basketball".into(),
-        league: "nba".into(),
-        event: "generated-record".into(),
-    };
-    let fixture = FixtureRecord {
-        identity: identity.clone(),
-        event: Event {
-            key: remote_key.clone(),
-            league: LeagueKey("nba".into()),
-            participants: [
-                Team {
-                    key: remote_teams[1].clone(),
-                    name: "Generated Overseas Name".into(),
-                    initials: "GO".into(),
-                    short_name: None,
+            let mut app = App::new();
+            let kickoff = NOW + HOUR;
+            app.publish(
+                &[
+                    (ARENA[0], kickoff, Some(NOW + 2 * HOUR), FIRST),
+                    (ARENA[1], NOW, Some(NOW + 2 * HOUR), NON_SPORT),
+                ],
+                [MatchKind::TvgId; 2],
+                NOW,
+            );
+            let now = kickoff - 60;
+            let window = Interval::new(NOW, NOW + 2 * HOUR).unwrap();
+            let local = app.query(now);
+            let choice = local.options[0].clone();
+            let local_key = choice.option.event.clone();
+            let remote_key = EventKey("generated-remote-fixture".into());
+            let remote_teams = [
+                TeamKey("generated-remote-a".into()),
+                TeamKey("generated-remote-b".into()),
+            ];
+            let identity = FixtureRef {
+                provider: "generated-reviewed-schedule".into(),
+                sport: "basketball".into(),
+                league: "nba".into(),
+                event: "generated-record".into(),
+            };
+            let fixture = FixtureRecord {
+                identity: identity.clone(),
+                event: Event {
+                    key: remote_key.clone(),
+                    league: LeagueKey("nba".into()),
+                    participants: [
+                        Team {
+                            key: remote_teams[1].clone(),
+                            name: "Generated Overseas Name".into(),
+                            initials: "GO".into(),
+                            short_name: None,
+                        },
+                        Team {
+                            key: remote_teams[0].clone(),
+                            name: "Generated Regional Name".into(),
+                            initials: "GR".into(),
+                            short_name: None,
+                        },
+                    ]
+                    .into(),
+                    interval: Interval::new(kickoff, NOW + 2 * HOUR),
+                    status: EventStatus::Scheduled,
+                    scores: Some([3, 0]),
                 },
-                Team {
-                    key: remote_teams[0].clone(),
-                    name: "Generated Regional Name".into(),
-                    initials: "GR".into(),
-                    short_name: None,
-                },
-            ]
-            .into(),
-            interval: Interval::new(kickoff, NOW + 2 * HOUR),
-            status: EventStatus::Scheduled,
-            scores: Some([3, 0]),
+                matchup_names: Vec::new(),
+                matchup_abbreviations: Vec::new(),
+                event_label: None,
+                roles: vec![Role::Away, Role::Home],
+                season: None,
+                edition: None,
+                broadcasts: Vec::new(),
+                logos: Vec::new(),
+                directory_logos: Vec::new(),
+                completed_at: None,
+            };
+            app.owner
+                .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+                    vec![fixture.clone()],
+                    FixtureCoverage::Complete,
+                ))));
+            app.owner
+                .set_sports_fixture_consent(FixtureConsent::OptedIn);
+            app.owner.set_sports_fixtures_visible(true);
+            let scope = FixtureWindow::new(
+                LeagueKey("nba".into()),
+                Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
+            )
+            .unwrap();
+            let executor = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            executor
+                .block_on(app.owner.refresh_sports_fixtures(scope.clone(), now))
+                .unwrap();
+            let separate = app.query(now);
+            assert_eq!(
+                separate.events.len(),
+                2,
+                "the names and time alone cannot join records"
+            );
+            assert_eq!(separate.links.canonical(&remote_key), Some(&remote_key));
+            let game = separate
+                .events
+                .iter()
+                .find(|event| event.key == remote_key)
+                .unwrap()
+                .interval
+                .unwrap();
+            let reminder =
+                block_on(
+                    app.owner
+                        .upsert_sports_reminder(remote_key.clone(), 120, game, now),
+                )
+                .unwrap();
+            let tasks: Rc<RefCell<VecDeque<LocalTask>>> = Default::default();
+            let enqueue = tasks.clone();
+            app.owner.bind_tasks(
+                move |task| enqueue.borrow_mut().push_back(task),
+                |_| Box::pin(std::future::ready(())),
+            );
+            let delivered: Rc<RefCell<Vec<_>>> = Default::default();
+            let seen = delivered.clone();
+            app.owner.bind(move |event| {
+                if let RuntimeEvent::SportsReminderDue(alarm) = event {
+                    seen.borrow_mut().push(alarm);
+                }
+            });
+
+            let reviewed = FixtureLinkApproval::new(
+                identity,
+                &choice,
+                remote_teams,
+                "generated-review-v1".into(),
+            )
+            .unwrap();
+            block_on(app.owner.replace_synthetic_sports_links(vec![reviewed])).unwrap();
+            let joined = app.query(now);
+            assert_eq!(joined.events.len(), 1);
+            assert_eq!(joined.links.canonical(&remote_key), Some(&local_key));
+            assert_eq!(joined.links.original_records().count(), 2);
+            assert_eq!(
+                joined.events[0].scores,
+                Some([0, 3]),
+                "display scores follow the local participant order"
+            );
+            assert_eq!(joined.search("overseas")[0].key, local_key);
+            assert_eq!(joined.search("lake city")[0].key, local_key);
+
+            app.owner.schedule_sports_reminders(&joined, now);
+            run_reminder_tasks(&tasks);
+            let delivered = delivered.borrow();
+            assert_eq!(
+                delivered.len(),
+                1,
+                "a persisted original reminder survives a verified redirect"
+            );
+            let alarm = delivered[0].clone();
+            assert_eq!(alarm.key, reminder.key);
+            assert_eq!(alarm.event, remote_key);
+            assert_eq!(alarm.kickoff, kickoff);
+            let notice = block_on(app.owner.resolve_sports_reminder_notice(
+                alarm.clone(),
+                window,
+                now,
+                InspectionControl::default(),
+            ))
+            .unwrap()
+            .unwrap();
+            assert_eq!(
+                notice.time,
+                iptv_runtime::sports::ReminderTime::Kickoff(game)
+            );
+            assert_eq!(notice.event.key, local_key);
+            let tap = |alarm| {
+                block_on(app.owner.resolve_sports_reminder_tap(
+                    alarm,
+                    window,
+                    now,
+                    InspectionControl::default(),
+                ))
+                .unwrap()
+                .map(|event| event.key)
+            };
+            assert_eq!(tap(alarm.clone()), Some(local_key.clone()));
+            block_on(app.owner.dismiss_sports_option(&joined.options[0])).unwrap();
+            let dismissed = app.query(now);
+            assert_eq!(dismissed.links.canonical(&remote_key), Some(&local_key));
+            assert_eq!(dismissed.options[0].option.status, WatchStatus::Restricted);
+
+            let archive = app
+                .directory
+                .path()
+                .join("generated-reviewed-fixture-backup.sqlite");
+            app.store.snapshot_to(&archive).unwrap();
+            let backup = Store::open(archive).unwrap();
+            let reviews = backup.sports_fixture_approvals().unwrap();
+            assert_eq!(reviews.len(), 1);
+            assert_eq!(reviews[0].airing.event, local_key.0);
+            assert!(backup.sports_dismissed(&reviews[0].airing).unwrap());
+
+            app.owner
+                .set_sports_fixture_consent(FixtureConsent::Disabled);
+            let offline = app.query(now);
+            assert_eq!(offline.events.len(), 1);
+            assert_eq!(offline.links.canonical(&remote_key), None);
+            assert_eq!(
+                tap(alarm.clone()),
+                None,
+                "inactive provider data cannot retain tap authority"
+            );
+            assert_eq!(offline.options[0].option.status, WatchStatus::Restricted);
+            app.owner
+                .set_sports_fixture_consent(FixtureConsent::OptedIn);
+            executor
+                .block_on(app.owner.refresh_sports_fixtures(scope.clone(), now))
+                .unwrap();
+            assert_eq!(
+                app.query(now).links.canonical(&remote_key),
+                Some(&local_key)
+            );
+
+            block_on(app.owner.replace_synthetic_sports_links(Vec::new())).unwrap();
+            let split = app.query(now);
+            assert_eq!(split.events.len(), 2);
+            assert_eq!(split.links.canonical(&remote_key), Some(&remote_key));
+            assert_eq!(split.options.len(), 1);
+            assert_eq!(split.options[0].option.event, local_key);
+            assert_eq!(split.options[0].option.status, WatchStatus::Restricted);
+            assert_eq!(split.search("overseas")[0].key, remote_key);
+            assert_eq!(
+                tap(alarm.clone()),
+                Some(remote_key.clone()),
+                "the original event is reachable when its link is revoked"
+            );
+            let stale_at = now + 16 * 60;
+            let stale = app.query(stale_at);
+            assert_eq!(stale.fixture_coverage, FixtureCoverage::Stale);
+            assert!(stale.events.iter().any(|event| event.key == remote_key));
+            assert!(
+                block_on(app.owner.resolve_sports_reminder_notice(
+                    alarm.clone(),
+                    window,
+                    stale_at,
+                    InspectionControl::default(),
+                ))
+                .unwrap()
+                .is_none(),
+                "retained fixture-only data cannot authorize a native notice"
+            );
+
+            let mut time_to_be_announced = fixture;
+            time_to_be_announced.event.interval = None;
+            time_to_be_announced.event.status = EventStatus::Unknown;
+            app.owner
+                .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+                    vec![time_to_be_announced],
+                    FixtureCoverage::Complete,
+                ))));
+            app.owner
+                .set_sports_fixture_consent(FixtureConsent::OptedIn);
+            app.owner.set_sports_fixtures_visible(true);
+            executor
+                .block_on(app.owner.refresh_sports_fixtures(scope, now))
+                .unwrap();
+            assert_eq!(
+                tap(alarm),
+                Some(remote_key),
+                "an existing tap still resolves a fixture which lost its kickoff time"
+            );
+            let saved = block_on(app.owner.list_sports_reminders()).unwrap();
+            assert_eq!(saved, vec![reminder]);
         },
-        matchup_names: Vec::new(),
-        matchup_abbreviations: Vec::new(),
-        event_label: None,
-        roles: vec![Role::Away, Role::Home],
-        season: None,
-        edition: None,
-        broadcasts: Vec::new(),
-        logos: Vec::new(),
-        directory_logos: Vec::new(),
-        completed_at: None,
-    };
-    app.owner
-        .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-            vec![fixture.clone()],
-            FixtureCoverage::Complete,
-        ))));
-    app.owner
-        .set_sports_fixture_consent(FixtureConsent::OptedIn);
-    app.owner.set_sports_fixtures_visible(true);
-    let scope = FixtureWindow::new(
-        LeagueKey("nba".into()),
-        Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
-    )
-    .unwrap();
-    let executor = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    executor
-        .block_on(app.owner.refresh_sports_fixtures(scope.clone(), now))
-        .unwrap();
-    let separate = app.query(now);
-    assert_eq!(
-        separate.events.len(),
-        2,
-        "the names and time alone cannot join records"
     );
-    assert_eq!(separate.links.canonical(&remote_key), Some(&remote_key));
-    let game = separate
-        .events
-        .iter()
-        .find(|event| event.key == remote_key)
-        .unwrap()
-        .interval
-        .unwrap();
-    let reminder = block_on(
-        app.owner
-            .upsert_sports_reminder(remote_key.clone(), 120, game, now),
-    )
-    .unwrap();
-    let tasks: Rc<RefCell<VecDeque<LocalTask>>> = Default::default();
-    let enqueue = tasks.clone();
-    app.owner.bind_tasks(
-        move |task| enqueue.borrow_mut().push_back(task),
-        |_| Box::pin(std::future::ready(())),
-    );
-    let delivered: Rc<RefCell<Vec<_>>> = Default::default();
-    let seen = delivered.clone();
-    app.owner.bind(move |event| {
-        if let RuntimeEvent::SportsReminderDue(alarm) = event {
-            seen.borrow_mut().push(alarm);
-        }
-    });
-
-    let reviewed = FixtureLinkApproval::new(
-        identity,
-        &choice,
-        remote_teams,
-        "generated-review-v1".into(),
-    )
-    .unwrap();
-    block_on(app.owner.replace_synthetic_sports_links(vec![reviewed])).unwrap();
-    let joined = app.query(now);
-    assert_eq!(joined.events.len(), 1);
-    assert_eq!(joined.links.canonical(&remote_key), Some(&local_key));
-    assert_eq!(joined.links.original_records().count(), 2);
-    assert_eq!(
-        joined.events[0].scores,
-        Some([0, 3]),
-        "display scores follow the local participant order"
-    );
-    assert_eq!(joined.search("overseas")[0].key, local_key);
-    assert_eq!(joined.search("lake city")[0].key, local_key);
-
-    app.owner.schedule_sports_reminders(&joined, now);
-    run_reminder_tasks(&tasks);
-    let delivered = delivered.borrow();
-    assert_eq!(
-        delivered.len(),
-        1,
-        "a persisted original reminder survives a verified redirect"
-    );
-    let alarm = delivered[0].clone();
-    assert_eq!(alarm.key, reminder.key);
-    assert_eq!(alarm.event, remote_key);
-    assert_eq!(alarm.kickoff, kickoff);
-    let notice = block_on(app.owner.resolve_sports_reminder_notice(
-        alarm.clone(),
-        window,
-        now,
-        InspectionControl::default(),
-    ))
-    .unwrap()
-    .unwrap();
-    assert_eq!(
-        notice.time,
-        iptv_runtime::sports::ReminderTime::Kickoff(game)
-    );
-    assert_eq!(notice.event.key, local_key);
-    let tap = |alarm| {
-        block_on(app.owner.resolve_sports_reminder_tap(
-            alarm,
-            window,
-            now,
-            InspectionControl::default(),
-        ))
-        .unwrap()
-        .map(|event| event.key)
-    };
-    assert_eq!(tap(alarm.clone()), Some(local_key.clone()));
-    block_on(app.owner.dismiss_sports_option(&joined.options[0])).unwrap();
-    let dismissed = app.query(now);
-    assert_eq!(dismissed.links.canonical(&remote_key), Some(&local_key));
-    assert_eq!(dismissed.options[0].option.status, WatchStatus::Restricted);
-
-    let archive = app
-        .directory
-        .path()
-        .join("generated-reviewed-fixture-backup.sqlite");
-    app.store.snapshot_to(&archive).unwrap();
-    let backup = Store::open(archive).unwrap();
-    let reviews = backup.sports_fixture_approvals().unwrap();
-    assert_eq!(reviews.len(), 1);
-    assert_eq!(reviews[0].airing.event, local_key.0);
-    assert!(backup.sports_dismissed(&reviews[0].airing).unwrap());
-
-    app.owner
-        .set_sports_fixture_consent(FixtureConsent::Disabled);
-    let offline = app.query(now);
-    assert_eq!(offline.events.len(), 1);
-    assert_eq!(offline.links.canonical(&remote_key), None);
-    assert_eq!(
-        tap(alarm.clone()),
-        None,
-        "inactive provider data cannot retain tap authority"
-    );
-    assert_eq!(offline.options[0].option.status, WatchStatus::Restricted);
-    app.owner
-        .set_sports_fixture_consent(FixtureConsent::OptedIn);
-    executor
-        .block_on(app.owner.refresh_sports_fixtures(scope.clone(), now))
-        .unwrap();
-    assert_eq!(
-        app.query(now).links.canonical(&remote_key),
-        Some(&local_key)
-    );
-
-    block_on(app.owner.replace_synthetic_sports_links(Vec::new())).unwrap();
-    let split = app.query(now);
-    assert_eq!(split.events.len(), 2);
-    assert_eq!(split.links.canonical(&remote_key), Some(&remote_key));
-    assert_eq!(split.options.len(), 1);
-    assert_eq!(split.options[0].option.event, local_key);
-    assert_eq!(split.options[0].option.status, WatchStatus::Restricted);
-    assert_eq!(split.search("overseas")[0].key, remote_key);
-    assert_eq!(
-        tap(alarm.clone()),
-        Some(remote_key.clone()),
-        "the original event is reachable when its link is revoked"
-    );
-    let stale_at = now + 16 * 60;
-    let stale = app.query(stale_at);
-    assert_eq!(stale.fixture_coverage, FixtureCoverage::Stale);
-    assert!(stale.events.iter().any(|event| event.key == remote_key));
-    assert!(
-        block_on(app.owner.resolve_sports_reminder_notice(
-            alarm.clone(),
-            window,
-            stale_at,
-            InspectionControl::default(),
-        ))
-        .unwrap()
-        .is_none(),
-        "retained fixture-only data cannot authorize a native notice"
-    );
-
-    let mut time_to_be_announced = fixture;
-    time_to_be_announced.event.interval = None;
-    time_to_be_announced.event.status = EventStatus::Unknown;
-    app.owner
-        .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-            vec![time_to_be_announced],
-            FixtureCoverage::Complete,
-        ))));
-    app.owner
-        .set_sports_fixture_consent(FixtureConsent::OptedIn);
-    app.owner.set_sports_fixtures_visible(true);
-    executor
-        .block_on(app.owner.refresh_sports_fixtures(scope, now))
-        .unwrap();
-    assert_eq!(
-        tap(alarm),
-        Some(remote_key),
-        "an existing tap still resolves a fixture which lost its kickoff time"
-    );
-    let saved = block_on(app.owner.list_sports_reminders()).unwrap();
-    assert_eq!(saved, vec![reminder]);
 }
 
 #[test]
@@ -2519,586 +2546,612 @@ fn broadcast_end_changes_leave_event_geometry_unchanged_and_invalidate_the_exact
 }
 #[test]
 fn fixture_retrieval_rechecks_the_stored_listing_and_fresh_schedule() {
-    use chrono::{DateTime, Utc};
-    use iptv_core::sports::LeagueKey;
-    use iptv_runtime::sports::fixtures::{
-        FixtureConsent, FixtureCoverage, FixtureWindow, SyntheticProvider, parse_scoreboard,
-    };
-    use serde_json::json;
+    without_query_deadline(
+        "fixture_retrieval_rechecks_the_stored_listing_and_fresh_schedule",
+        || {
+            use chrono::{DateTime, Utc};
+            use iptv_core::sports::LeagueKey;
+            use iptv_runtime::sports::fixtures::{
+                FixtureConsent, FixtureCoverage, FixtureWindow, SyntheticProvider, parse_scoreboard,
+            };
+            use serde_json::json;
 
-    let mut app = App::new();
-    let kickoff = NOW + 15 * 60;
-    let airing_start = kickoff - 12 * 60;
-    let airing_end = NOW + 2 * HOUR;
-    let now = kickoff + 60;
-    let title = "Copperville @ Brine County Main Court";
-    let filler = "Arena Next Game: Copperville @ Brine County";
-    app.publish(
-        &[
-            (ARENA[0], airing_start, Some(airing_end), title),
-            (ARENA[1], airing_start, Some(airing_end), filler),
-        ],
-        [MatchKind::TvgId; 2],
-        NOW,
-    );
+            let mut app = App::new();
+            let kickoff = NOW + 15 * 60;
+            let airing_start = kickoff - 12 * 60;
+            let airing_end = NOW + 2 * HOUR;
+            let now = kickoff + 60;
+            let title = "Copperville @ Brine County Main Court";
+            let filler = "Arena Next Game: Copperville @ Brine County";
+            app.publish(
+                &[
+                    (ARENA[0], airing_start, Some(airing_end), title),
+                    (ARENA[1], airing_start, Some(airing_end), filler),
+                ],
+                [MatchKind::TvgId; 2],
+                NOW,
+            );
 
-    let scope = FixtureWindow::new(
-        LeagueKey("nba".into()),
-        Interval::new(NOW, airing_end).unwrap(),
-    )
-    .unwrap();
-    let fixture = |id: &str, minutes: i64| {
-        let date = DateTime::<Utc>::from_timestamp(kickoff + minutes * 60, 0)
-            .unwrap()
-            .to_rfc3339();
-        let document = json!({
-            "events": [{
-                "id": id,
-                "date": date,
-                "status": { "type": { "state": "in" } },
-                "competitions": [{
-                    "id": id,
-                    "competitors": [
-                        {
-                            "homeAway": "away",
-                            "team": {
-                                "id": "generated-copper",
-                                "displayName": "Copperville Badgers",
-                                "location": "Copperville"
-                            }
+            let scope = FixtureWindow::new(
+                LeagueKey("nba".into()),
+                Interval::new(NOW, airing_end).unwrap(),
+            )
+            .unwrap();
+            let fixture = |id: &str, minutes: i64| {
+                let date = DateTime::<Utc>::from_timestamp(kickoff + minutes * 60, 0)
+                    .unwrap()
+                    .to_rfc3339();
+                let document = json!({
+                    "events": [{
+                        "id": id,
+                        "date": date,
+                        "status": { "type": { "state": "in" } },
+                        "competitions": [{
+                            "id": id,
+                            "competitors": [
+                                {
+                                    "homeAway": "away",
+                                    "team": {
+                                        "id": "generated-copper",
+                                        "displayName": "Copperville Badgers",
+                                        "location": "Copperville"
+                                    }
+                                },
+                                {
+                                    "homeAway": "home",
+                                    "team": {
+                                        "id": "generated-brine",
+                                        "displayName": "Brine County Herons",
+                                        "location": "Brine County"
+                                    }
+                                }
+                            ]
+                        }]
+                    }]
+                });
+                let mut result = parse_scoreboard(document.to_string().as_bytes(), &scope).unwrap();
+                assert_eq!(result.records.len(), 1);
+                let mut record = result.records.pop().unwrap();
+                record.identity.provider = "espn".into();
+                record
+            };
+            let first = fixture("generated-first", 0);
+            let first_key = first.event.key.clone();
+            let duplicate = fixture("generated-second", 4);
+            let second_key = duplicate.event.key.clone();
+            let publish_fixtures = |owner: &Runtime, records| {
+                owner.set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+                    records,
+                    FixtureCoverage::Complete,
+                ))));
+                owner.set_sports_fixtures_visible(true);
+                owner.set_sports_fixture_consent(FixtureConsent::OptedIn);
+                block_on(owner.refresh_sports_fixtures(scope.clone(), now)).unwrap();
+            };
+
+            publish_fixtures(&app.owner, vec![first.clone()]);
+            let snapshot = app.query(now);
+            let event = snapshot.links.canonical(&first_key).unwrap_or(&first_key);
+            let confirmed: Vec<_> = snapshot
+                .options
+                .iter()
+                .filter(|choice| choice.option.status == WatchStatus::Confirmed)
+                .collect();
+            let [choice] = confirmed.as_slice() else {
+                panic!("expected one legitimate confirmation, got {confirmed:?}");
+            };
+            assert_eq!(&choice.option.event, event);
+            assert_eq!(choice.option.channel.channel, ARENA[0]);
+            assert_eq!(
+                choice.option.airing,
+                Interval::new(airing_start, airing_end).unwrap()
+            );
+            let admitted = block_on(app.owner.revalidate_sports(
+                (*choice).clone(),
+                now,
+                InspectionControl::default(),
+            ))
+            .unwrap();
+            assert!(app.owner.sports_live_row(&admitted, now).is_ok());
+
+            // A new fixture introduces ambiguity while the same guide is still shown.
+            publish_fixtures(&app.owner, vec![first.clone(), duplicate]);
+            assert!(matches!(
+                app.owner.sports_live_row(&admitted, now),
+                Err(InspectionError::StaleEvidence)
+            ));
+            assert!(matches!(
+                block_on(app.owner.revalidate_sports(
+                    (*choice).clone(),
+                    now,
+                    InspectionControl::default(),
+                )),
+                Err(InspectionError::StaleEvidence)
+            ));
+            let ambiguous = app.query(now);
+            assert_eq!(ambiguous.events.len(), 1);
+            assert_eq!(ambiguous.events[0].key, first_key);
+            assert_eq!(ambiguous.links.canonical(&second_key), Some(&second_key));
+            assert_eq!(ambiguous.suppressed_fixtures()[0].key, second_key);
+            assert!(
+                ambiguous
+                    .options
+                    .iter()
+                    .all(|choice| choice.option.status != WatchStatus::Confirmed)
+            );
+
+            // The title names one team. Only the explicitly live listing may use
+            // the bounded description to supply the other team for Watch.
+            publish_fixtures(&app.owner, vec![first]);
+            let publish_described = |app: &mut App, description| {
+                app.publish_with_guide(
+                    &[
+                        (
+                            ARENA[0],
+                            airing_start,
+                            Some(airing_end),
+                            "CB vs Brine County",
+                        ),
+                        (
+                            ARENA[1],
+                            airing_start,
+                            Some(airing_end),
+                            "CB vs Brine County",
+                        ),
+                    ],
+                    [MatchKind::TvgId; 2],
+                    NOW,
+                    None,
+                    &[
+                        AiringMetadata {
+                            channel: ARENA[0],
+                            sub_title: None,
+                            description: Some(description),
+                            category: None,
+                            broadcast: Broadcast::Live,
                         },
-                        {
-                            "homeAway": "home",
-                            "team": {
-                                "id": "generated-brine",
-                                "displayName": "Brine County Herons",
-                                "location": "Brine County"
-                            }
-                        }
-                    ]
-                }]
-            }]
-        });
-        let mut result = parse_scoreboard(document.to_string().as_bytes(), &scope).unwrap();
-        assert_eq!(result.records.len(), 1);
-        let mut record = result.records.pop().unwrap();
-        record.identity.provider = "espn".into();
-        record
-    };
-    let first = fixture("generated-first", 0);
-    let first_key = first.event.key.clone();
-    let duplicate = fixture("generated-second", 4);
-    let second_key = duplicate.event.key.clone();
-    let publish_fixtures = |owner: &Runtime, records| {
-        owner.set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-            records,
-            FixtureCoverage::Complete,
-        ))));
-        owner.set_sports_fixtures_visible(true);
-        owner.set_sports_fixture_consent(FixtureConsent::OptedIn);
-        block_on(owner.refresh_sports_fixtures(scope.clone(), now)).unwrap();
-    };
+                        AiringMetadata {
+                            channel: ARENA[1],
+                            sub_title: None,
+                            description: Some(description),
+                            category: None,
+                            broadcast: Broadcast::Unknown,
+                        },
+                    ],
+                );
+            };
+            publish_described(&mut app, "Copperville meets Brine County on the main court");
+            let described = app.query(now);
+            let live = described
+                .options
+                .iter()
+                .find(|choice| choice.option.channel.channel == ARENA[0])
+                .unwrap();
+            let unmarked = described
+                .options
+                .iter()
+                .find(|choice| choice.option.channel.channel == ARENA[1])
+                .unwrap();
+            assert_eq!(live.option.status, WatchStatus::Confirmed);
+            assert_eq!(unmarked.option.status, WatchStatus::Possible);
+            assert!(
+                block_on(app.owner.revalidate_sports(
+                    live.clone(),
+                    now,
+                    InspectionControl::default()
+                ))
+                .is_ok()
+            );
 
-    publish_fixtures(&app.owner, vec![first.clone()]);
-    let snapshot = app.query(now);
-    let event = snapshot.links.canonical(&first_key).unwrap_or(&first_key);
-    let confirmed: Vec<_> = snapshot
-        .options
-        .iter()
-        .filter(|choice| choice.option.status == WatchStatus::Confirmed)
-        .collect();
-    let [choice] = confirmed.as_slice() else {
-        panic!("expected one legitimate confirmation, got {confirmed:?}");
-    };
-    assert_eq!(&choice.option.event, event);
-    assert_eq!(choice.option.channel.channel, ARENA[0]);
-    assert_eq!(
-        choice.option.airing,
-        Interval::new(airing_start, airing_end).unwrap()
-    );
-    let admitted = block_on(app.owner.revalidate_sports(
-        (*choice).clone(),
-        now,
-        InspectionControl::default(),
-    ))
-    .unwrap();
-    assert!(app.owner.sports_live_row(&admitted, now).is_ok());
+            // A text-only change must invalidate the proof even though title, times,
+            // flags and station identity still match.
+            publish_described(&mut app, "The next teams will be announced before tipoff");
+            assert!(matches!(
+                block_on(app.owner.revalidate_sports(
+                    live.clone(),
+                    now,
+                    InspectionControl::default()
+                )),
+                Err(InspectionError::StaleEvidence)
+            ));
+            let oversized = format!(
+                "Copperville meets Brine County {}",
+                "generated ".repeat(110)
+            );
+            publish_described(&mut app, &oversized);
+            assert!(
+                app.query(now)
+                    .options
+                    .iter()
+                    .all(|choice| { choice.option.status != WatchStatus::Confirmed })
+            );
 
-    // A new fixture introduces ambiguity while the same guide is still shown.
-    publish_fixtures(&app.owner, vec![first.clone(), duplicate]);
-    assert!(matches!(
-        app.owner.sports_live_row(&admitted, now),
-        Err(InspectionError::StaleEvidence)
-    ));
-    assert!(matches!(
-        block_on(
-            app.owner
-                .revalidate_sports((*choice).clone(), now, InspectionControl::default(),)
-        ),
-        Err(InspectionError::StaleEvidence)
-    ));
-    let ambiguous = app.query(now);
-    assert_eq!(ambiguous.events.len(), 1);
-    assert_eq!(ambiguous.events[0].key, first_key);
-    assert_eq!(ambiguous.links.canonical(&second_key), Some(&second_key));
-    assert_eq!(ambiguous.suppressed_fixtures()[0].key, second_key);
-    assert!(
-        ambiguous
-            .options
-            .iter()
-            .all(|choice| choice.option.status != WatchStatus::Confirmed)
-    );
-
-    // The title names one team. Only the explicitly live listing may use
-    // the bounded description to supply the other team for Watch.
-    publish_fixtures(&app.owner, vec![first]);
-    let publish_described = |app: &mut App, description| {
-        app.publish_with_guide(
-            &[
-                (
+            // A long programme prefix can leave one side unresolved even though
+            // the complete title independently names both participants.
+            app.publish(
+                &[(
                     ARENA[0],
                     airing_start,
                     Some(airing_end),
-                    "CB vs Brine County",
-                ),
-                (
-                    ARENA[1],
-                    airing_start,
-                    Some(airing_end),
-                    "CB vs Brine County",
-                ),
-            ],
-            [MatchKind::TvgId; 2],
-            NOW,
-            None,
-            &[
-                AiringMetadata {
-                    channel: ARENA[0],
-                    sub_title: None,
-                    description: Some(description),
-                    category: None,
-                    broadcast: Broadcast::Live,
-                },
-                AiringMetadata {
-                    channel: ARENA[1],
-                    sub_title: None,
-                    description: Some(description),
-                    category: None,
-                    broadcast: Broadcast::Unknown,
-                },
-            ],
-        );
-    };
-    publish_described(&mut app, "Copperville meets Brine County on the main court");
-    let described = app.query(now);
-    let live = described
-        .options
-        .iter()
-        .find(|choice| choice.option.channel.channel == ARENA[0])
-        .unwrap();
-    let unmarked = described
-        .options
-        .iter()
-        .find(|choice| choice.option.channel.channel == ARENA[1])
-        .unwrap();
-    assert_eq!(live.option.status, WatchStatus::Confirmed);
-    assert_eq!(unmarked.option.status, WatchStatus::Possible);
-    assert!(
-        block_on(
-            app.owner
-                .revalidate_sports(live.clone(), now, InspectionControl::default())
-        )
-        .is_ok()
+                    "Week Seven Regional Championship Main Court Copperville vs Brine County",
+                )],
+                [MatchKind::TvgId; 2],
+                NOW,
+            );
+            let qualified = app.query(now);
+            assert!(qualified.options.iter().any(|choice| {
+                choice.option.channel.channel == ARENA[0]
+                    && choice.option.status == WatchStatus::Confirmed
+            }));
+        },
     );
-
-    // A text-only change must invalidate the proof even though title, times,
-    // flags and station identity still match.
-    publish_described(&mut app, "The next teams will be announced before tipoff");
-    assert!(matches!(
-        block_on(
-            app.owner
-                .revalidate_sports(live.clone(), now, InspectionControl::default())
-        ),
-        Err(InspectionError::StaleEvidence)
-    ));
-    let oversized = format!(
-        "Copperville meets Brine County {}",
-        "generated ".repeat(110)
-    );
-    publish_described(&mut app, &oversized);
-    assert!(
-        app.query(now)
-            .options
-            .iter()
-            .all(|choice| { choice.option.status != WatchStatus::Confirmed })
-    );
-
-    // A long programme prefix can leave one side unresolved even though
-    // the complete title independently names both participants.
-    app.publish(
-        &[(
-            ARENA[0],
-            airing_start,
-            Some(airing_end),
-            "Week Seven Regional Championship Main Court Copperville vs Brine County",
-        )],
-        [MatchKind::TvgId; 2],
-        NOW,
-    );
-    let qualified = app.query(now);
-    assert!(qualified.options.iter().any(|choice| {
-        choice.option.channel.channel == ARENA[0] && choice.option.status == WatchStatus::Confirmed
-    }));
 }
 
 #[test]
 fn fixture_matching_uses_subtitles_and_revalidates_them() {
-    use chrono::{DateTime, Utc};
-    use iptv_core::sports::LeagueKey;
-    use iptv_runtime::sports::fixtures::{
-        FixtureConsent, FixtureCoverage, FixtureWindow, SyntheticProvider, parse_scoreboard,
-    };
-    use serde_json::json;
+    without_query_deadline(
+        "fixture_matching_uses_subtitles_and_revalidates_them",
+        || {
+            use chrono::{DateTime, Utc};
+            use iptv_core::sports::LeagueKey;
+            use iptv_runtime::sports::fixtures::{
+                FixtureConsent, FixtureCoverage, FixtureWindow, SyntheticProvider, parse_scoreboard,
+            };
+            use serde_json::json;
 
-    const GENERIC: &str = "Generated Arena Coverage";
-    const BADGERS: &str = "Copperville Badgers at Brine County Herons";
-    const SWANS: &str = "Mossbridge Swans at Fableport Cranes";
-    let mut app = App::new();
-    let end = NOW + 2 * HOUR;
-    let now = NOW + 60;
-    let scope =
-        FixtureWindow::new(LeagueKey("nba".into()), Interval::new(NOW, end).unwrap()).unwrap();
-    let date = DateTime::<Utc>::from_timestamp(NOW, 0)
-        .unwrap()
-        .to_rfc3339();
-    let event = |id, away, home| {
-        json!({
-            "id": id,
-            "date": date,
-            "status": {"type": {"state": "in"}},
-            "competitions": [{
-                "id": id,
-                "competitors": [
-                    {"homeAway": "away", "team": {"id": format!("{id}-away"), "displayName": away}},
-                    {"homeAway": "home", "team": {"id": format!("{id}-home"), "displayName": home}}
+            const GENERIC: &str = "Generated Arena Coverage";
+            const BADGERS: &str = "Copperville Badgers at Brine County Herons";
+            const SWANS: &str = "Mossbridge Swans at Fableport Cranes";
+            let mut app = App::new();
+            let end = NOW + 2 * HOUR;
+            let now = NOW + 60;
+            let scope =
+                FixtureWindow::new(LeagueKey("nba".into()), Interval::new(NOW, end).unwrap())
+                    .unwrap();
+            let date = DateTime::<Utc>::from_timestamp(NOW, 0)
+                .unwrap()
+                .to_rfc3339();
+            let event = |id, away, home| {
+                json!({
+                    "id": id,
+                    "date": date,
+                    "status": {"type": {"state": "in"}},
+                    "competitions": [{
+                        "id": id,
+                        "competitors": [
+                            {"homeAway": "away", "team": {"id": format!("{id}-away"), "displayName": away}},
+                            {"homeAway": "home", "team": {"id": format!("{id}-home"), "displayName": home}}
+                        ]
+                    }]
+                })
+            };
+            let data = json!({
+                "events": [
+                    event("generated-badgers", "Copperville Badgers", "Brine County Herons"),
+                    event("generated-swans", "Mossbridge Swans", "Fableport Cranes"),
                 ]
-            }]
-        })
-    };
-    let data = json!({
-        "events": [
-            event("generated-badgers", "Copperville Badgers", "Brine County Herons"),
-            event("generated-swans", "Mossbridge Swans", "Fableport Cranes"),
-        ]
-    });
-    let mut result = parse_scoreboard(data.to_string().as_bytes(), &scope).unwrap();
-    for record in &mut result.records {
-        record.identity.provider = "espn".into();
-    }
-    let first = result.records[0].event.key.clone();
-    let second = result.records[1].event.key.clone();
-    app.owner
-        .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-            result.records,
-            FixtureCoverage::Complete,
-        ))));
-    app.owner.set_sports_fixtures_visible(true);
-    app.owner
-        .set_sports_fixture_consent(FixtureConsent::OptedIn);
-    block_on(app.owner.refresh_sports_fixtures(scope, now)).unwrap();
-
-    let unlisted = app.query(now);
-    assert!(unlisted.events.iter().any(|event| event.key == first));
-    assert!(
-        unlisted
-            .options
-            .iter()
-            .all(|choice| choice.option.status != WatchStatus::Confirmed)
-    );
-
-    let publish = |app: &mut App, title, sub_title| {
-        app.publish_with_guide(
-            &[(ARENA[0], NOW, Some(end), title)],
-            [MatchKind::TvgId],
-            NOW,
-            None,
-            &[AiringMetadata {
-                channel: ARENA[0],
-                sub_title,
-                description: None,
-                category: None,
-                broadcast: Broadcast::Live,
-            }],
-        );
-    };
-    publish(&mut app, GENERIC, Some(BADGERS));
-    let original = app.query(now);
-    let [choice] = original.options.as_slice() else {
-        panic!(
-            "expected one watch option from the subtitle, got {:?}",
-            original.options
-        );
-    };
-    assert_eq!(choice.option.event, first);
-    assert_eq!(choice.option.status, WatchStatus::Confirmed);
-    let admission = block_on(app.owner.revalidate_sports(
-        choice.clone(),
-        now,
-        InspectionControl::default(),
-    ))
-    .unwrap();
-    assert!(app.owner.sports_live_row(&admission, now).is_ok());
-    assert!(app.owner.sports_can_start_over(choice, now));
-
-    publish(&mut app, GENERIC, Some(SWANS));
-    let refreshed = app.query(now);
-    let [current] = refreshed.options.as_slice() else {
-        panic!("expected the new matchup's watch option");
-    };
-    assert_eq!(current.option.event, second);
-    assert_eq!(current.option.status, WatchStatus::Confirmed);
-    assert!(matches!(
-        block_on(
+            });
+            let mut result = parse_scoreboard(data.to_string().as_bytes(), &scope).unwrap();
+            for record in &mut result.records {
+                record.identity.provider = "espn".into();
+            }
+            let first = result.records[0].event.key.clone();
+            let second = result.records[1].event.key.clone();
             app.owner
-                .revalidate_sports(choice.clone(), now, InspectionControl::default())
-        ),
-        Err(InspectionError::StaleEvidence)
-    ));
-    assert!(!app.owner.sports_can_start_over(choice, now));
-    assert!(matches!(
-        app.owner.sports_live_row(&admission, now),
-        Err(InspectionError::StaleEvidence)
-    ));
+                .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+                    result.records,
+                    FixtureCoverage::Complete,
+                ))));
+            app.owner.set_sports_fixtures_visible(true);
+            app.owner
+                .set_sports_fixture_consent(FixtureConsent::OptedIn);
+            block_on(app.owner.refresh_sports_fixtures(scope, now)).unwrap();
 
-    for (title, subtitle) in [
-        ("NBA: Copperville Badgers at Brine County Herons", SWANS),
-        ("NBA: Mossbridge Owls vs Fableport Cranes", BADGERS),
-        (
-            GENERIC,
-            "Replay: Copperville Badgers at Brine County Herons",
-        ),
-    ] {
-        publish(&mut app, title, Some(subtitle));
-        assert!(
-            app.query(now)
+            let unlisted = app.query(now);
+            assert!(unlisted.events.iter().any(|event| event.key == first));
+            assert!(
+                unlisted
+                    .options
+                    .iter()
+                    .all(|choice| choice.option.status != WatchStatus::Confirmed)
+            );
+
+            let publish = |app: &mut App, title, sub_title| {
+                app.publish_with_guide(
+                    &[(ARENA[0], NOW, Some(end), title)],
+                    [MatchKind::TvgId],
+                    NOW,
+                    None,
+                    &[AiringMetadata {
+                        channel: ARENA[0],
+                        sub_title,
+                        description: None,
+                        category: None,
+                        broadcast: Broadcast::Live,
+                    }],
+                );
+            };
+            publish(&mut app, GENERIC, Some(BADGERS));
+            let original = app.query(now);
+            let [choice] = original.options.as_slice() else {
+                panic!(
+                    "expected one watch option from the subtitle, got {:?}",
+                    original.options
+                );
+            };
+            assert_eq!(choice.option.event, first);
+            assert_eq!(choice.option.status, WatchStatus::Confirmed);
+            let admission = block_on(app.owner.revalidate_sports(
+                choice.clone(),
+                now,
+                InspectionControl::default(),
+            ))
+            .unwrap();
+            assert!(app.owner.sports_live_row(&admission, now).is_ok());
+            assert!(app.owner.sports_can_start_over(choice, now));
+
+            publish(&mut app, GENERIC, Some(SWANS));
+            let refreshed = app.query(now);
+            let [current] = refreshed.options.as_slice() else {
+                panic!("expected the new matchup's watch option");
+            };
+            assert_eq!(current.option.event, second);
+            assert_eq!(current.option.status, WatchStatus::Confirmed);
+            assert!(matches!(
+                block_on(app.owner.revalidate_sports(
+                    choice.clone(),
+                    now,
+                    InspectionControl::default()
+                )),
+                Err(InspectionError::StaleEvidence)
+            ));
+            assert!(!app.owner.sports_can_start_over(choice, now));
+            assert!(matches!(
+                app.owner.sports_live_row(&admission, now),
+                Err(InspectionError::StaleEvidence)
+            ));
+
+            for (title, subtitle) in [
+                ("NBA: Copperville Badgers at Brine County Herons", SWANS),
+                ("NBA: Mossbridge Owls vs Fableport Cranes", BADGERS),
+                (
+                    GENERIC,
+                    "Replay: Copperville Badgers at Brine County Herons",
+                ),
+            ] {
+                publish(&mut app, title, Some(subtitle));
+                assert!(
+                    app.query(now)
+                        .options
+                        .iter()
+                        .all(|choice| choice.option.status != WatchStatus::Confirmed),
+                    "{title} | {subtitle}"
+                );
+            }
+            for subtitle in ["Coverage at the arena", "Generated Winter Classic"] {
+                publish(&mut app, BADGERS, Some(subtitle));
+                assert!(
+                    app.query(now).options.iter().any(|choice| {
+                        choice.option.event == first
+                            && choice.option.status == WatchStatus::Confirmed
+                    }),
+                    "{subtitle}"
+                );
+            }
+
+            publish(&mut app, BADGERS, None);
+            let title_only = app.query(now);
+            let confirmed = title_only
                 .options
                 .iter()
-                .all(|choice| choice.option.status != WatchStatus::Confirmed),
-            "{title} | {subtitle}"
-        );
-    }
-    for subtitle in ["Coverage at the arena", "Generated Winter Classic"] {
-        publish(&mut app, BADGERS, Some(subtitle));
-        assert!(
-            app.query(now).options.iter().any(|choice| {
-                choice.option.event == first && choice.option.status == WatchStatus::Confirmed
-            }),
-            "{subtitle}"
-        );
-    }
-
-    publish(&mut app, BADGERS, None);
-    let title_only = app.query(now);
-    let confirmed = title_only
-        .options
-        .iter()
-        .find(|option| {
-            option.option.event == first && option.option.status == WatchStatus::Confirmed
-        })
-        .unwrap();
-    let replay = format!("Replay: {BADGERS} {}", "generated ".repeat(60));
-    publish(&mut app, BADGERS, Some(&replay));
-    assert!(matches!(
-        block_on(
-            app.owner
-                .revalidate_sports(confirmed.clone(), now, InspectionControl::default())
-        ),
-        Err(InspectionError::StaleEvidence)
-    ));
-    assert!(
-        app.query(now)
-            .options
-            .iter()
-            .all(|choice| choice.option.status != WatchStatus::Confirmed)
+                .find(|option| {
+                    option.option.event == first && option.option.status == WatchStatus::Confirmed
+                })
+                .unwrap();
+            let replay = format!("Replay: {BADGERS} {}", "generated ".repeat(60));
+            publish(&mut app, BADGERS, Some(&replay));
+            assert!(matches!(
+                block_on(app.owner.revalidate_sports(
+                    confirmed.clone(),
+                    now,
+                    InspectionControl::default()
+                )),
+                Err(InspectionError::StaleEvidence)
+            ));
+            assert!(
+                app.query(now)
+                    .options
+                    .iter()
+                    .all(|choice| choice.option.status != WatchStatus::Confirmed)
+            );
+        },
     );
 }
 
 #[test]
 fn coverage_report_counts_games_without_changing_the_sports_snapshot() {
-    use chrono::{DateTime, Utc};
-    use iptv_runtime::sports::coverage::report_fixture_batches;
-    use iptv_runtime::sports::fixtures::{
-        FixtureConsent, FixtureCoverage, FixtureWindow, SyntheticProvider, parse_scoreboard,
-    };
-    use serde_json::json;
+    without_query_deadline(
+        "coverage_report_counts_games_without_changing_the_sports_snapshot",
+        || {
+            use chrono::{DateTime, Utc};
+            use iptv_runtime::sports::coverage::report_fixture_batches;
+            use iptv_runtime::sports::fixtures::{
+                FixtureConsent, FixtureCoverage, FixtureWindow, SyntheticProvider, parse_scoreboard,
+            };
+            use serde_json::json;
 
-    let mut app = App::new();
-    app.catalog.channels[1].name = "Generated Arena Delayed".into();
-    common::replace(&mut app.store, app.source, &app.catalog);
-    let window = Interval::new(NOW, NOW + 2 * HOUR).unwrap();
-    let padded = Interval::new(NOW - 1_800, window.end() + 900).unwrap();
-    let first = NOW + 600;
-    let second = NOW + HOUR;
-    let third = NOW + HOUR + 600;
-    let league = LeagueKey("nba".into());
-    let scope = FixtureWindow::new(league.clone(), padded).unwrap();
-    let generated_event = |id: &str, start, away, home| {
-        let date = DateTime::<Utc>::from_timestamp(start, 0)
-            .unwrap()
-            .to_rfc3339();
-        json!({
-            "id": id,
-            "date": date,
-            "status": {"type": {"state": "pre"}},
-            "competitions": [{
-                "id": id,
-                "competitors": [
-                    {"homeAway": "away", "team": {"id": format!("{id}-away"), "displayName": away}},
-                    {"homeAway": "home", "team": {"id": format!("{id}-home"), "displayName": home}}
+            let mut app = App::new();
+            app.catalog.channels[1].name = "Generated Arena Delayed".into();
+            common::replace(&mut app.store, app.source, &app.catalog);
+            let window = Interval::new(NOW, NOW + 2 * HOUR).unwrap();
+            let padded = Interval::new(NOW - 1_800, window.end() + 900).unwrap();
+            let first = NOW + 600;
+            let second = NOW + HOUR;
+            let third = NOW + HOUR + 600;
+            let league = LeagueKey("nba".into());
+            let scope = FixtureWindow::new(league.clone(), padded).unwrap();
+            let generated_event = |id: &str, start, away, home| {
+                let date = DateTime::<Utc>::from_timestamp(start, 0)
+                    .unwrap()
+                    .to_rfc3339();
+                json!({
+                    "id": id,
+                    "date": date,
+                    "status": {"type": {"state": "pre"}},
+                    "competitions": [{
+                        "id": id,
+                        "competitors": [
+                            {"homeAway": "away", "team": {"id": format!("{id}-away"), "displayName": away}},
+                            {"homeAway": "home", "team": {"id": format!("{id}-home"), "displayName": home}}
+                        ]
+                    }]
+                })
+            };
+            let scoreboard = json!({
+                "events": [
+                    generated_event("generated-first", first, "Northport", "Lake City"),
+                    generated_event("generated-second", second, "Copperville", "Brine County"),
+                    generated_event("generated-third", third, "Mossbridge", "Fableport")
                 ]
-            }]
-        })
-    };
-    let scoreboard = json!({
-        "events": [
-            generated_event("generated-first", first, "Northport", "Lake City"),
-            generated_event("generated-second", second, "Copperville", "Brine County"),
-            generated_event("generated-third", third, "Mossbridge", "Fableport")
-        ]
-    });
-    let mut batch = parse_scoreboard(scoreboard.to_string().as_bytes(), &scope).unwrap();
-    for record in &mut batch.records {
-        record.identity.provider = "espn".into();
-    }
+            });
+            let mut batch = parse_scoreboard(scoreboard.to_string().as_bytes(), &scope).unwrap();
+            for record in &mut batch.records {
+                record.identity.provider = "espn".into();
+            }
 
-    app.publish(
-        &[
-            (ARENA[0], NOW - 300, Some(second), FIRST),
-            (ARENA[1], NOW - 300, Some(second), FIRST),
-            (
-                ARENA[1],
-                second,
-                Some(third),
-                "NBA: Copperville vs Brine County",
-            ),
-            (
-                ARENA[0],
-                third,
-                Some(window.end()),
-                "NBA: Clay Hills vs Redwood Harbor",
-            ),
-            (ARENA[1], third, Some(window.end()), "Soccer"),
-        ],
-        [MatchKind::TvgId; 2],
-        NOW,
-    );
-    let another = app
-        .store
-        .add_source(&common::m3u_source("Generated empty lineup"))
-        .unwrap();
-    app.owner
-        .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-            batch.records.clone(),
-            FixtureCoverage::Partial,
-        ))));
-    app.owner
-        .set_sports_fixture_consent(FixtureConsent::OptedIn);
-    app.owner.set_sports_fixtures_visible(true);
-    block_on(
-        app.owner
-            .refresh_sports_fixtures(FixtureWindow::new(league.clone(), window).unwrap(), NOW),
-    )
-    .unwrap();
+            app.publish(
+                &[
+                    (ARENA[0], NOW - 300, Some(second), FIRST),
+                    (ARENA[1], NOW - 300, Some(second), FIRST),
+                    (
+                        ARENA[1],
+                        second,
+                        Some(third),
+                        "NBA: Copperville vs Brine County",
+                    ),
+                    (
+                        ARENA[0],
+                        third,
+                        Some(window.end()),
+                        "NBA: Clay Hills vs Redwood Harbor",
+                    ),
+                    (ARENA[1], third, Some(window.end()), "Soccer"),
+                ],
+                [MatchKind::TvgId; 2],
+                NOW,
+            );
+            let another = app
+                .store
+                .add_source(&common::m3u_source("Generated empty lineup"))
+                .unwrap();
+            app.owner
+                .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+                    batch.records.clone(),
+                    FixtureCoverage::Partial,
+                ))));
+            app.owner
+                .set_sports_fixture_consent(FixtureConsent::OptedIn);
+            app.owner.set_sports_fixtures_visible(true);
+            block_on(
+                app.owner.refresh_sports_fixtures(
+                    FixtureWindow::new(league.clone(), window).unwrap(),
+                    NOW,
+                ),
+            )
+            .unwrap();
 
-    let before = app.query(NOW);
-    let approvals = app.store.sports_fixture_approvals().unwrap();
-    let output = report_fixture_batches(
-        &app.directory.path().join("iptv.sqlite"),
-        &DatabaseKey::from_bytes(KEY),
-        window,
-        padded,
-        NOW,
-        [(league.clone(), batch.clone())],
-    )
-    .unwrap();
-    assert_eq!(approvals, app.store.sports_fixture_approvals().unwrap());
-    assert_eq!(before, app.query(NOW));
+            let before = app.query(NOW);
+            let approvals = app.store.sports_fixture_approvals().unwrap();
+            let output = report_fixture_batches(
+                &app.directory.path().join("iptv.sqlite"),
+                &DatabaseKey::from_bytes(KEY),
+                window,
+                padded,
+                NOW,
+                [(league.clone(), batch.clone())],
+            )
+            .unwrap();
+            assert_eq!(approvals, app.store.sports_fixture_approvals().unwrap());
+            assert_eq!(before, app.query(NOW));
 
-    let rows: Vec<_> = output
-        .lines()
-        .skip(2)
-        .map(|row| row.split('\t').collect::<Vec<_>>())
-        .collect();
-    assert_eq!(rows.len(), 3, "{output}");
-    assert_eq!(rows[0][0], app.source.0.to_string());
-    assert_eq!(
-        &rows[0][4..],
-        ["observed", "3", "2", "1", "1", "1", "1"],
-        "{output}"
-    );
-    assert_eq!(rows[2][0], another.0.to_string());
-    assert_eq!(
-        &rows[2][4..],
-        ["observed", "3", "0", "0", "0", "3", "0"],
-        "{output}"
-    );
-    assert_eq!(
-        &rows[1][1..],
-        [
-            "unattributed",
-            "partial",
-            "partial",
-            "-",
-            "-",
-            "-",
-            "-",
-            "-",
-            "-",
-            "1"
-        ],
-        "{output}"
-    );
-    assert!(!output.contains("Generated"));
-    assert!(!output.contains("https://"));
-    print!("{output}");
+            let rows: Vec<_> = output
+                .lines()
+                .skip(2)
+                .map(|row| row.split('\t').collect::<Vec<_>>())
+                .collect();
+            assert_eq!(rows.len(), 3, "{output}");
+            assert_eq!(rows[0][0], app.source.0.to_string());
+            assert_eq!(
+                &rows[0][4..],
+                ["observed", "3", "2", "1", "1", "1", "1"],
+                "{output}"
+            );
+            assert_eq!(rows[2][0], another.0.to_string());
+            assert_eq!(
+                &rows[2][4..],
+                ["observed", "3", "0", "0", "0", "3", "0"],
+                "{output}"
+            );
+            assert_eq!(
+                &rows[1][1..],
+                [
+                    "unattributed",
+                    "partial",
+                    "partial",
+                    "-",
+                    "-",
+                    "-",
+                    "-",
+                    "-",
+                    "-",
+                    "1"
+                ],
+                "{output}"
+            );
+            assert!(!output.contains("Generated"));
+            assert!(!output.contains("https://"));
+            print!("{output}");
 
-    // A provider assignment can add possible feeds but cannot confirm an airing.
-    use iptv_core::sports::mappings::{Item, Priority, Target};
-    let extra = common::catalog(1, 1, "generated");
-    common::replace(&mut app.store, another, &extra);
-    let channel = block_on(app.owner.sports_mapping_catalog())
-        .unwrap()
-        .into_iter()
-        .find(|entry| {
-            entry.subject.source == another.0 && matches!(entry.subject.item, Item::Channel(_))
-        })
-        .unwrap();
-    assert!(
-        block_on(app.owner.set_sports_mapping(
-            channel.subject,
-            Target::League(league.clone()),
-            Some(Priority::Preferred)
-        ))
-        .unwrap()
+            // A provider assignment can add possible feeds but cannot confirm an airing.
+            use iptv_core::sports::mappings::{Item, Priority, Target};
+            let extra = common::catalog(1, 1, "generated");
+            common::replace(&mut app.store, another, &extra);
+            let channel = block_on(app.owner.sports_mapping_catalog())
+                .unwrap()
+                .into_iter()
+                .find(|entry| {
+                    entry.subject.source == another.0
+                        && matches!(entry.subject.item, Item::Channel(_))
+                })
+                .unwrap();
+            assert!(
+                block_on(app.owner.set_sports_mapping(
+                    channel.subject,
+                    Target::League(league.clone()),
+                    Some(Priority::Preferred)
+                ))
+                .unwrap()
+            );
+            let full = Interval::new(NOW, NOW + 8 * HOUR).unwrap();
+            let output = report_fixture_batches(
+                &app.directory.path().join("iptv.sqlite"),
+                &DatabaseKey::from_bytes(KEY),
+                full,
+                Interval::new(padded.start(), full.end() + 900).unwrap(),
+                NOW,
+                [(league, batch)],
+            )
+            .unwrap();
+            let mapped = output
+                .lines()
+                .skip(2)
+                .map(|line| line.split('\t').collect::<Vec<_>>())
+                .find(|row| row[0] == another.0.to_string() && row[1] == "nba")
+                .unwrap();
+            assert_eq!(mapped[7], "0", "{output}");
+            assert_eq!(mapped[8], "3", "{output}");
+        },
     );
-    let full = Interval::new(NOW, NOW + 8 * HOUR).unwrap();
-    let output = report_fixture_batches(
-        &app.directory.path().join("iptv.sqlite"),
-        &DatabaseKey::from_bytes(KEY),
-        full,
-        Interval::new(padded.start(), full.end() + 900).unwrap(),
-        NOW,
-        [(league, batch)],
-    )
-    .unwrap();
-    let mapped = output
-        .lines()
-        .skip(2)
-        .map(|line| line.split('\t').collect::<Vec<_>>())
-        .find(|row| row[0] == another.0.to_string() && row[1] == "nba")
-        .unwrap();
-    assert_eq!(mapped[7], "0", "{output}");
-    assert_eq!(mapped[8], "3", "{output}");
 }
 
 fn status_fixture(
@@ -3173,97 +3226,109 @@ fn publish_status_fixtures(
 
 #[test]
 fn a_live_fixture_outlasts_its_guide_listing() {
-    use iptv_core::sports::EventStatus;
+    without_query_deadline("a_live_fixture_outlasts_its_guide_listing", || {
+        use iptv_core::sports::EventStatus;
 
-    let mut app = App::new();
-    let end = NOW + HOUR;
-    app.publish(
-        &[(ARENA[0], NOW, Some(end), FIRST)],
-        [MatchKind::TvgId; 2],
-        NOW,
-    );
-    let now = end + 60;
-    let fixture = status_fixture(
-        "generated-status-fixture",
-        EventStatus::Live,
-        Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
-    );
-    publish_status_fixtures(&app, vec![fixture], now);
-    let snapshot = app.query(now);
-    let statuses: Vec<_> = snapshot.events.iter().map(|event| event.status).collect();
-    assert_eq!(statuses, [EventStatus::Live], "publish one live game");
-    assert!(
-        snapshot
-            .options
-            .iter()
-            .all(|choice| !choice.option.airing.contains(now)),
-        "the expired listing must not be offered as a current channel",
-    );
+        let mut app = App::new();
+        let end = NOW + HOUR;
+        app.publish(
+            &[(ARENA[0], NOW, Some(end), FIRST)],
+            [MatchKind::TvgId; 2],
+            NOW,
+        );
+        let now = end + 60;
+        let fixture = status_fixture(
+            "generated-status-fixture",
+            EventStatus::Live,
+            Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
+        );
+        publish_status_fixtures(&app, vec![fixture], now);
+        let snapshot = app.query(now);
+        let statuses: Vec<_> = snapshot.events.iter().map(|event| event.status).collect();
+        assert_eq!(statuses, [EventStatus::Live], "publish one live game");
+        assert!(
+            snapshot
+                .options
+                .iter()
+                .all(|choice| !choice.option.airing.contains(now)),
+            "the expired listing must not be offered as a current channel",
+        );
+    });
 }
 
 #[test]
 fn a_postponed_fixture_suppresses_its_reversed_guide_listing() {
-    use iptv_core::sports::EventStatus;
+    without_query_deadline(
+        "a_postponed_fixture_suppresses_its_reversed_guide_listing",
+        || {
+            use iptv_core::sports::EventStatus;
 
-    let mut app = App::new();
-    let now = NOW - 60;
-    app.publish(
-        &[(ARENA[0], NOW, Some(NOW + 2 * HOUR), FIRST)],
-        [MatchKind::TvgId; 2],
-        now,
+            let mut app = App::new();
+            let now = NOW - 60;
+            app.publish(
+                &[(ARENA[0], NOW, Some(NOW + 2 * HOUR), FIRST)],
+                [MatchKind::TvgId; 2],
+                now,
+            );
+            let fixture = status_fixture(
+                "generated-status-fixture",
+                EventStatus::Postponed,
+                Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
+            );
+            publish_status_fixtures(&app, vec![fixture], now);
+            for (query_time, freshness) in [(now, "fresh"), (now + 16 * 60, "retained")] {
+                let snapshot = app.query(query_time);
+                let statuses: Vec<_> = snapshot.events.iter().map(|event| event.status).collect();
+                assert_eq!(
+                    (statuses.as_slice(), snapshot.options.len()),
+                    ([EventStatus::Postponed].as_slice(), 0),
+                    "the stale guide slot must not supply a row or channel for a {freshness} postponement",
+                );
+            }
+        },
     );
-    let fixture = status_fixture(
-        "generated-status-fixture",
-        EventStatus::Postponed,
-        Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
-    );
-    publish_status_fixtures(&app, vec![fixture], now);
-    for (query_time, freshness) in [(now, "fresh"), (now + 16 * 60, "retained")] {
-        let snapshot = app.query(query_time);
-        let statuses: Vec<_> = snapshot.events.iter().map(|event| event.status).collect();
-        assert_eq!(
-            (statuses.as_slice(), snapshot.options.len()),
-            ([EventStatus::Postponed].as_slice(), 0),
-            "the stale guide slot must not supply a row or channel for a {freshness} postponement",
-        );
-    }
 }
 
 #[test]
 fn a_rescheduled_fixture_only_gets_the_new_guide_listing() {
-    use iptv_core::sports::EventStatus;
+    without_query_deadline(
+        "a_rescheduled_fixture_only_gets_the_new_guide_listing",
+        || {
+            use iptv_core::sports::EventStatus;
 
-    let mut app = App::new();
-    let now = NOW - 60;
-    let new_kickoff = NOW + 110 * 60;
-    let end = new_kickoff + HOUR;
-    app.publish(
-        &[
-            (ARENA[0], NOW, Some(NOW + HOUR), FIRST),
-            (ARENA[1], new_kickoff, Some(end), FIRST),
-        ],
-        [MatchKind::TvgId; 2],
-        now,
-    );
-    let original = status_fixture(
-        "generated-original-fixture",
-        EventStatus::Postponed,
-        Interval::new(NOW, NOW + HOUR).unwrap(),
-    );
-    let replacement = status_fixture(
-        "generated-replacement-fixture",
-        EventStatus::Scheduled,
-        Interval::new(new_kickoff, end).unwrap(),
-    );
-    publish_status_fixtures(&app, vec![original, replacement], now);
-    let snapshot = app.query(now);
+            let mut app = App::new();
+            let now = NOW - 60;
+            let new_kickoff = NOW + 110 * 60;
+            let end = new_kickoff + HOUR;
+            app.publish(
+                &[
+                    (ARENA[0], NOW, Some(NOW + HOUR), FIRST),
+                    (ARENA[1], new_kickoff, Some(end), FIRST),
+                ],
+                [MatchKind::TvgId; 2],
+                now,
+            );
+            let original = status_fixture(
+                "generated-original-fixture",
+                EventStatus::Postponed,
+                Interval::new(NOW, NOW + HOUR).unwrap(),
+            );
+            let replacement = status_fixture(
+                "generated-replacement-fixture",
+                EventStatus::Scheduled,
+                Interval::new(new_kickoff, end).unwrap(),
+            );
+            publish_status_fixtures(&app, vec![original, replacement], now);
+            let snapshot = app.query(now);
 
-    assert_eq!(snapshot.events.len(), 2);
-    let [choice] = snapshot.options.as_slice() else {
-        panic!("only the new kickoff can carry the guide listing");
-    };
-    assert_eq!(choice.option.airing.start(), new_kickoff);
-    assert!(snapshot.events.iter().any(|event| {
-        event.key == choice.option.event && event.status == EventStatus::Scheduled
-    }));
+            assert_eq!(snapshot.events.len(), 2);
+            let [choice] = snapshot.options.as_slice() else {
+                panic!("only the new kickoff can carry the guide listing");
+            };
+            assert_eq!(choice.option.airing.start(), new_kickoff);
+            assert!(snapshot.events.iter().any(|event| {
+                event.key == choice.option.event && event.status == EventStatus::Scheduled
+            }));
+        },
+    );
 }
