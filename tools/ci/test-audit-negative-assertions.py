@@ -76,9 +76,9 @@ class NegativeAssertions(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("assert!(!enabled);", encoding="utf-8")
             cmd = [sys.executable, str(SCRIPT), "--root", temp]
-            result = subprocess.check_output(cmd, text=True)
+            result = subprocess.check_output(cmd, text=True, timeout=30)
             output = root / "report.tsv"
-            subprocess.run([*cmd, "--output", str(output)], check=True)
+            subprocess.run([*cmd, "--output", str(output)], check=True, timeout=30)
             self.assertEqual(output.read_text(encoding="utf-8"), result)
             self.assertEqual([line.split("\t")[0] for line in result.splitlines()], ["file", "a/test.rs", "z.rs"])
 

@@ -598,7 +598,7 @@ mod scheduler_tests {
             );
             owner.start_services();
             tokio::time::timeout(
-                Duration::from_secs(15),
+                iptv_net::testing::scaled_duration(Duration::from_secs(15)),
                 f(owner.clone(), timer_rx, release_tx),
             )
             .await

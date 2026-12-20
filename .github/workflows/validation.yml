@@ -64,6 +64,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Check changed tests against stability rules
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 2
+        run: python3 tools/ci/check-test-admission.py --base HEAD^1
       - name: Select validation for this commit
         id: select
         env:
