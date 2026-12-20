@@ -1064,7 +1064,12 @@ mod playlist_lifecycle_tests {
             let probes = observe_tasks(&owner);
 
             // First startup enters `start_combined` and parks on `save_all(true)`.
-            start_combined(&owner, owner.services(), first_startup, first_committed);
+            owner.spawn(start_combined(
+                owner.clone(),
+                owner.services(),
+                first_startup,
+                first_committed,
+            ));
             let first_combined = probes.borrow_mut().pop_front().unwrap();
             first_combined.first_pending.await.unwrap();
 
@@ -1160,7 +1165,12 @@ mod playlist_lifecycle_tests {
                 .max(1);
             owner.imports.startup_generation.set(startup_ticket);
             let committed_ticket = note_switch_committed(&owner);
-            start_combined(&owner, owner.services(), startup_ticket, committed_ticket);
+            owner.spawn(start_combined(
+                owner.clone(),
+                owner.services(),
+                startup_ticket,
+                committed_ticket,
+            ));
             let first_combined = probes.borrow_mut().pop_front().unwrap();
 
             resume_rx.wait_for(|&seen| seen).await.unwrap();
@@ -1729,7 +1739,12 @@ mod playlist_lifecycle_tests {
             owner.imports.startup_generation.set(startup_ticket);
             let committed_ticket = note_switch_committed(&owner);
             let baseline_pending = owner.store_queue_stats()[0].pending;
-            start_combined(&owner, owner.services(), startup_ticket, committed_ticket);
+            owner.spawn(start_combined(
+                owner.clone(),
+                owner.services(),
+                startup_ticket,
+                committed_ticket,
+            ));
             let combined_probe = probes.borrow_mut().pop_front().unwrap();
             combined_probe.first_pending.await.unwrap();
             while owner.store_queue_stats()[0].pending <= baseline_pending {

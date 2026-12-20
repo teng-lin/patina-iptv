@@ -8,6 +8,7 @@ try {
     $version = (& python -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])").Trim()
     if ($LASTEXITCODE -ne 0 -or $version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-beta\.[1-9]\d*)?$') { throw 'Installer needs a MAJOR.MINOR.PATCH[-beta.N] workspace version.' }
     if ($env:VERSION -and $env:VERSION -ne $version) { throw 'Release VERSION differs from Cargo.toml.' }
+    if (!$env:PATINA_VPN) { $env:PATINA_VPN = '1' }
     if (!$SkipBuild) {
         & "$PSScriptRoot/build-windows.ps1" -Release
     }
@@ -27,8 +28,43 @@ try {
         }
     }
     Copy-Item -LiteralPath (Join-Path $root 'crates/iptv-app/icon.ico') -Destination $stage
-    # The app-only VPN is off on Windows (never verified on a Windows machine):
-    # the installer carries no iptv_tunnel.dll.
+    # Windows releases include the opt-in VPN engine (off by default). It is its
+    # own DLL, loaded by full path beside Patina.exe, so its BoringSSL never
+    # joins SQLCipher's OpenSSL image in the app.
+    if ($env:PATINA_VPN -eq '1') {
+        if (Test-Path 'C:/Strawberry/perl/bin/perl.exe') {
+            $env:PATH = "C:\Strawberry\perl\bin;C:\Strawberry\c\bin;$env:PATH"
+        }
+        # BoringSSL builds with CMake. The cmake crate asks vswhere for the newest Visual
+        # Studio ("Visual Studio 18 2026" on the runner), a generator the runner's CMake
+        # does not have. Ninja needs no generator name; it runs in the MSVC environment
+        # the cc crate finds.
+        $ninja = Get-Command ninja -ErrorAction SilentlyContinue
+        if (!$ninja) { throw 'Ninja is required to build the VPN engine (BoringSSL).' }
+        $overrides = @{
+            CARGO_PROFILE_RELEASE_OPT_LEVEL = 's'
+            CARGO_PROFILE_RELEASE_STRIP = 'symbols'
+            CARGO_PROFILE_RELEASE_LTO = 'false'
+            CMAKE_GENERATOR = 'Ninja'
+        }
+        $previous = @{}
+        foreach ($name in $overrides.Keys) {
+            $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        }
+        try {
+            foreach ($name in $overrides.Keys) {
+                [Environment]::SetEnvironmentVariable($name, $overrides[$name], 'Process')
+            }
+            & cargo build --locked --release -p iptv-tunnel
+            if ($LASTEXITCODE -ne 0) { throw 'VPN engine build failed.' }
+        } finally {
+            foreach ($name in $overrides.Keys) {
+                [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
+            }
+        }
+        $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
+        Copy-Item -LiteralPath (Join-Path $targetDir 'release/iptv_tunnel.dll') -Destination $stage
+    }
     # App-local VC runtime: installation must not require Visual Studio or elevation.
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath

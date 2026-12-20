@@ -9,7 +9,7 @@
 //! image that runs is the one the signed manifest named. Inno's loader reads
 //! its payload from that file again and unpacks into `{tmp}`; both stay in the
 //! per-user directory, because setup is started with TMP and TEMP set to it.
-//! Setup then waits for Patina's [`INSTALL_MUTEX`] to go away before it
+//! Setup then waits for Patina's `INSTALL_MUTEX` to go away before it
 //! replaces any file (`tools/ci/windows-installer.iss`).
 use super::{INSTALL_MUTEX, ReleaseAsset};
 use sha2::{Digest, Sha256};
@@ -34,7 +34,7 @@ const STAGE_PREFIX: &str = "patina-setup-";
 
 const FILE_SHARE_READ: u32 = 0x1;
 
-/// Hold [`INSTALL_MUTEX`] for the rest of this process, so a started setup
+/// Hold `INSTALL_MUTEX` for the rest of this process, so a started setup
 /// waits until this Patina, the app or a recorder launch, has exited.
 pub fn hold_install_mutex() {
     let name: Vec<u16> = INSTALL_MUTEX.encode_utf16().chain([0]).collect();

@@ -1,7 +1,11 @@
 //! Private native library. Never link the engine's BoringSSL into SQLCipher's
 //! OpenSSL image. Only owned file descriptors cross the versioned C ABI.
-// Not on Windows: the engine was never verified on a Windows machine.
-#![cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
+#![cfg(any(
+    target_os = "android",
+    target_os = "linux",
+    target_os = "macos",
+    windows
+))]
 
 mod service;
 pub use service::Service;
@@ -18,11 +22,18 @@ mod native {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use zeroize::Zeroizing;
 
-    /// The control channel: a Unix socket pair.
+    /// The control channel: a Unix socket pair, or on Windows a verified
+    /// loopback TCP pair, since Windows has no anonymous socket pair.
+    #[cfg(unix)]
     type Control = tokio::net::UnixStream;
+    #[cfg(windows)]
+    type Control = tokio::net::TcpStream;
 
     fn control_stream(handle: Handle) -> io::Result<Control> {
+        #[cfg(unix)]
         let socket = std::os::unix::net::UnixStream::from(handle);
+        #[cfg(windows)]
+        let socket = std::net::TcpStream::from(handle);
         socket.set_nonblocking(true)?;
         Control::from_std(socket)
     }
@@ -51,7 +62,13 @@ mod native {
         let profile = Profile::parse(&raw).map_err(|_| io::ErrorKind::InvalidData)?;
         drop(raw);
         let service = Service::attach(profile, route)?;
-        let mut status = service.subscribe();
+        report_status(&mut stream, service.subscribe()).await
+    }
+
+    async fn report_status(
+        stream: &mut Control,
+        mut status: tokio::sync::watch::Receiver<VpnState>,
+    ) -> io::Result<()> {
         loop {
             let code = match *status.borrow_and_update() {
                 VpnState::Connecting => 1,
@@ -74,8 +91,16 @@ mod native {
 
         /// Both ends of a control channel: the test's std stream and the
         /// engine's handle.
+        #[cfg(unix)]
         fn pair() -> (std::os::unix::net::UnixStream, Handle) {
             let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+            (client, server.into())
+        }
+        #[cfg(windows)]
+        fn pair() -> (std::net::TcpStream, Handle) {
+            let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
             (client, server.into())
         }
 
@@ -102,6 +127,52 @@ mod native {
             client.write_all(bad).unwrap();
             let err = run(listener, server).await.unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        }
+
+        #[tokio::test]
+        async fn native_run_rejects_truncated_control_frames() {
+            let budget = iptv_net::testing::scaled_duration(Duration::from_secs(5));
+            for (token_bytes, length_bytes, profile_bytes) in [
+                (63, &[][..], &[][..]),
+                (64, &[0][..], &[][..]),
+                (64, &[0, 4][..], b"abc".as_slice()),
+            ] {
+                let route = Route::bind().await.unwrap();
+                let (listener, tokens) = route.handoff().unwrap();
+                let (mut client, server) = pair();
+                client.write_all(&tokens[..token_bytes]).unwrap();
+                client.write_all(length_bytes).unwrap();
+                client.write_all(profile_bytes).unwrap();
+                client.shutdown(std::net::Shutdown::Write).unwrap();
+
+                let err = tokio::time::timeout(budget, run(listener, server))
+                    .await
+                    .expect("truncated control frame must finish")
+                    .unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+            }
+        }
+
+        #[tokio::test]
+        async fn native_reports_state_changes_and_exits_when_control_closes() {
+            let budget = iptv_net::testing::scaled_duration(Duration::from_secs(5));
+            let (client, server) = pair();
+            let mut client = control_stream(client.into()).unwrap();
+            let mut server = control_stream(server).unwrap();
+            let (status, receiver) = tokio::sync::watch::channel(VpnState::Connecting);
+            let reporter = tokio::spawn(async move { report_status(&mut server, receiver).await });
+
+            tokio::time::timeout(budget, async {
+                assert_eq!(client.read_u8().await.unwrap(), 1);
+                status.send_replace(VpnState::Connected);
+                assert_eq!(client.read_u8().await.unwrap(), 2);
+                status.send_replace(VpnState::Blocked);
+                assert_eq!(client.read_u8().await.unwrap(), 3);
+                drop(client);
+                reporter.await.unwrap().unwrap();
+            })
+            .await
+            .expect("engine state reporter must exit on control EOF");
         }
 
         #[tokio::test]

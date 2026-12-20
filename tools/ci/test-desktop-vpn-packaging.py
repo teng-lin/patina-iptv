@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The app-only VPN engine ships in macOS packages and a package without it fails; Windows packages carry none."""
+"""The app-only VPN engine ships in macOS and Windows packages, and a package without it fails."""
 import importlib.util
 import os
 from pathlib import Path
@@ -148,12 +148,20 @@ class Scripts(unittest.TestCase):
         self.assertIn("-name '*.dylib'", script)
         self.assertLess(script.index("-name '*.dylib'"), script.index('codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$app"'))
 
-    def test_package_windows_neither_builds_nor_stages_the_engine(self):
-        # The app-only VPN is off on Windows: it was never verified on a Windows machine.
+    def test_package_windows_builds_and_stages_the_dll_beside_the_executable(self):
         script = (ROOT / "tools/package-windows.ps1").read_text()
-        self.assertNotIn("-p iptv-tunnel", script)
-        self.assertNotIn("release/iptv_tunnel.dll", script)
-        self.assertNotIn("PATINA_VPN", script)
+        self.assertLess(script.index("if (!$env:PATINA_VPN) { $env:PATINA_VPN = '1' }"),
+                        script.index("if (!$SkipBuild)"))
+        build = script.index("cargo build --locked --release -p iptv-tunnel")
+        self.assertLess(build, script.index("'release/iptv_tunnel.dll'"))
+        self.assertLess(script.index("'release/iptv_tunnel.dll'"), script.index("windows-notices.py"))
+        self.assertIn("-Destination $stage", script[script.index("'release/iptv_tunnel.dll'"):][:120])
+        # BoringSSL's CMake build must not pick the newest Visual Studio generator
+        # ("Visual Studio 18 2026"), which the runner's CMake lacks (run 50224409259).
+        generator = script.index("CMAKE_GENERATOR = 'Ninja'")
+        self.assertLess(generator, build)
+        self.assertLess(script.index("$previous[$name] = [Environment]::GetEnvironmentVariable"), build)
+        self.assertLess(build, script.index("[Environment]::SetEnvironmentVariable($name, $previous[$name]"))
 
     def test_windows_builds_pick_ninja_for_boringssl_before_any_cargo_run(self):
         script = (ROOT / "tools/build-windows.ps1").read_text()
@@ -161,12 +169,12 @@ class Scripts(unittest.TestCase):
         self.assertIn("Get-Command ninja", script[generator - 160:generator])
         self.assertLess(generator, script.index("& cargo"))
 
-    def test_the_windows_package_check_fails_a_package_with_the_engine(self):
+    def test_the_windows_package_check_loads_the_installed_engine(self):
         script = (ROOT / "tools/ci/check-windows-package.ps1").read_text()
-        self.assertIn("'iptv_tunnel.dll'", script)
-        self.assertIn("Unexpected VPN engine", script)
-        self.assertNotIn("PATINA_VPN", script)
-        self.assertLess(script.index("Unexpected VPN engine"), script.index("$app = Start-Process"))
+        for needle in ("iptv_tunnel.dll", "native-crypto/BoringSSL-LICENSE.txt", "native-crypto/AWS-LC-LICENSE.txt",
+                       "patina_tunnel_v1", "LoadLibraryExW", "0x1000 | 0x100", "Unexpected VPN engine"):
+            self.assertIn(needle, script)
+        self.assertLess(script.index("PatinaEngineProbe]::Probe"), script.index("$app = Start-Process"))
 
     def test_notices_are_required_for_every_platform_engine(self):
         check = ROOT / "tools/ci/check-notices.py"
@@ -192,16 +200,13 @@ class Scripts(unittest.TestCase):
         manifest = tomllib.loads((ROOT / "crates/iptv-tunnel/Cargo.toml").read_text())
         engine_tables = [cfg for cfg, table in manifest["target"].items() if "meow-proxy" in table.get("dependencies", {})]
         self.assertEqual(len(engine_tables), 1)
-        for platform in ('target_os = "android"', 'target_os = "linux"', 'target_os = "macos"'):
+        for platform in ('target_os = "android"', 'target_os = "linux"', 'target_os = "macos"', "windows"):
             self.assertIn(platform, engine_tables[0])
-        # Not Windows: the engine was never verified there, so it is not built there.
-        self.assertNotIn("windows", engine_tables[0])
         app = tomllib.loads((ROOT / "crates/iptv-app/Cargo.toml").read_text())
         loaders = [cfg for cfg, table in app["target"].items() if "libloading" in table.get("dependencies", {})]
         self.assertEqual(len(loaders), 1)
-        for platform in ('target_os = "android"', 'target_os = "linux"', 'target_os = "macos"'):
+        for platform in ('target_os = "android"', 'target_os = "linux"', 'target_os = "macos"', "windows"):
             self.assertIn(platform, loaders[0])
-        self.assertNotIn("windows", loaders[0])
 
 
 if __name__ == "__main__":

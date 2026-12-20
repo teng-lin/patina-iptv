@@ -761,7 +761,13 @@ pub(super) fn start_library(owner: &std::rc::Rc<crate::Runtime>, recovering: boo
             }
             match startup {
                 Ok((_, true, _)) => {
-                    start_combined(&owner, services.clone(), startup_ticket, committed_ticket);
+                    start_combined(
+                        owner.clone(),
+                        services.clone(),
+                        startup_ticket,
+                        committed_ticket,
+                    )
+                    .await;
                 }
                 Ok((Some(stored), false, _)) => {
                     if transition_current() {
@@ -791,7 +797,9 @@ pub(super) fn start_library(owner: &std::rc::Rc<crate::Runtime>, recovering: boo
                     return;
                 }
             }
-            crate::library::start_scheduler(&owner);
+            if is_current() {
+                crate::library::start_scheduler(&owner);
+            }
         }
     });
 }

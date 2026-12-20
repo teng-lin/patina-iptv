@@ -318,13 +318,13 @@ pub fn offer(device: Device, key: &str) -> Offer {
             | "vpn.device_transfer"
             | "vpn.remove"
     ) {
-        // Not on Windows: its engine was never verified on a Windows machine.
         if crate::host::is_tui_mode()
             || !matches!(
                 host.platform,
                 iptv_core::capabilities::Platform::Android
                     | iptv_core::capabilities::Platform::Linux
                     | iptv_core::capabilities::Platform::Macos
+                    | iptv_core::capabilities::Platform::Windows
             )
         {
             return Offer::Hidden;
@@ -332,7 +332,8 @@ pub fn offer(device: Device, key: &str) -> Offer {
         let is_tv = device.form_factor() == FormFactor::Tv;
         match key {
             "vpn.setup_phone"
-                if !is_tv && host.platform == iptv_core::capabilities::Platform::Android =>
+                if host.platform == iptv_core::capabilities::Platform::Windows
+                    || (!is_tv && host.platform == iptv_core::capabilities::Platform::Android) =>
             {
                 return Offer::Hidden;
             }
@@ -532,10 +533,15 @@ mod tests {
     }
 
     #[test]
-    fn vpn_is_offered_on_android_linux_and_macos() {
+    fn vpn_is_offered_on_android_linux_macos_and_windows() {
         use iptv_core::capabilities::Platform;
         let mut device = devices()[0];
-        for platform in [Platform::Android, Platform::Linux, Platform::Macos] {
+        for platform in [
+            Platform::Android,
+            Platform::Linux,
+            Platform::Macos,
+            Platform::Windows,
+        ] {
             device.host.platform = platform;
             assert_eq!(offer(device, "general.vpn"), Offer::Active, "{platform:?}");
             assert_eq!(
@@ -547,12 +553,15 @@ mod tests {
             assert_eq!(offer(device, "vpn.remove"), Offer::Active, "{platform:?}");
         }
         // The QR scanner is for Android phones only, not desktops.
-        for platform in [Platform::Linux, Platform::Macos] {
+        for platform in [Platform::Linux, Platform::Macos, Platform::Windows] {
             device.host.platform = platform;
             assert_eq!(offer(device, "vpn.scan_qr"), Offer::Hidden, "{platform:?}");
         }
-        // Windows has no VPN page or row: its engine is not built there.
-        for platform in [Platform::Unknown, Platform::Ipad, Platform::Windows] {
+        // Windows supports file, paste and encrypted device transfer. The LAN
+        // browser handoff carries plaintext and is unavailable on Windows.
+        device.host.platform = Platform::Windows;
+        assert_eq!(offer(device, "vpn.setup_phone"), Offer::Hidden);
+        for platform in [Platform::Unknown, Platform::Ipad] {
             device.host.platform = platform;
             for key in [
                 "general.vpn",

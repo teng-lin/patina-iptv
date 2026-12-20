@@ -307,8 +307,8 @@ pub(super) enum SwitchAllFence {
     },
 }
 
-pub(super) fn start_combined(
-    owner: &Rc<crate::Runtime>,
+pub(super) async fn start_combined(
+    owner: Rc<crate::Runtime>,
     services: crate::store_service::Services,
     startup_ticket: u64,
     committed_ticket: u64,
@@ -324,21 +324,17 @@ pub(super) fn start_combined(
         .switch_intent
         .set(crate::import_state::SwitchIntent::Combined);
     owner.imports.resume.with(|r| r.set(true));
-    // Startup precedes user edits; install the empty real guide at once.
-    owner.spawn({
-        let owner = owner.clone();
-        async move {
-            switch_all_ready(
-                &owner,
-                &services,
-                SwitchAllFence::Startup {
-                    startup_ticket,
-                    committed_ticket,
-                },
-            )
-            .await;
-        }
-    });
+    // Admit the startup imports before the periodic scheduler can refresh
+    // the same sources while their cached catalogs are still opening.
+    switch_all_ready(
+        &owner,
+        &services,
+        SwitchAllFence::Startup {
+            startup_ticket,
+            committed_ticket,
+        },
+    )
+    .await;
 }
 
 pub fn switch_all(owner: &Rc<crate::Runtime>) {

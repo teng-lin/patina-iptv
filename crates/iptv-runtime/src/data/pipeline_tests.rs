@@ -139,6 +139,48 @@ fn both_modes(test: impl AsyncFn(Rc<Runtime>, SourceId, bool)) {
 }
 
 #[test]
+fn combined_startup_admits_its_imports_before_starting_the_scheduler() {
+    run(async |owner| {
+        let alpha = playlist(&owner).await;
+        let beta = owner
+            .services()
+            .call(move |store| {
+                let beta = store.add_source(&Source {
+                    name: "Synthetic second".into(),
+                    config: SourceConfig::M3u(config()),
+                })?;
+                store.set_combined_last_channel(&qualified_key(alpha.0, "two"))?;
+                Ok(beta)
+            })
+            .await
+            .unwrap();
+        let (resume_tx, mut resumes) = tokio::sync::mpsc::unbounded_channel();
+        let (import_tx, mut imports) = tokio::sync::mpsc::unbounded_channel();
+        owner.bind(move |event| match event {
+            RuntimeEvent::EarlyResume { source, done, .. } => {
+                let _ = resume_tx.send((source.id, done));
+            }
+            RuntimeEvent::RefreshProgress(source, Some(Activity::Running(None))) => {
+                let _ = import_tx.send(source);
+            }
+            _ => {}
+        });
+
+        start(&owner);
+        let (source, resume) = resumes.recv().await.expect("combined startup resume");
+        assert_eq!(source, alpha);
+        assert!(
+            !owner.lifecycle.scheduler_started().get(),
+            "the foreground scheduler started before the combined imports owned their sources"
+        );
+        resume.send(false).unwrap();
+        assert_eq!(imports.recv().await, Some(alpha));
+        assert_eq!(imports.recv().await, Some(beta));
+        assert!(owner.lifecycle.scheduler_started().get());
+    });
+}
+
+#[test]
 fn show_builds_the_organized_playable_guide_in_both_modes() {
     both_modes(async |owner, source, all| {
         let limits = Rc::new(RefCell::new(Vec::new()));

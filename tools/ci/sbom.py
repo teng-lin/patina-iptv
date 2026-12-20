@@ -5,7 +5,7 @@ rust: runs `cargo cyclonedx` (0.5.10) for the app and tunnel engine crates
 with every target enabled, so one document covers the Android, desktop,
 Windows and iPad dependency sets resolved in Cargo.lock: normal and build
 dependencies, no dev-dependencies. The separately loaded tunnel engine ships
-for Android, Linux and macOS (not Windows), and its graph is merged for all of them. Build paths are replaced by paths relative
+for Android, Linux, macOS and Windows, and its graph is merged for all of them. Build paths are replaced by paths relative
 to the repository, and the NSH commit (a path dependency, so it has no
 registry checksum) is recorded.
 
@@ -46,9 +46,11 @@ def portable(text, root):
     """The document without the build machine's directories."""
     root = Path(root)
     for directory, relative in ((root, "."), (root.parent, "..")):
-        text = text.replace(f"file://{directory}", f"file://{relative}")
+        text = text.replace(f"file://{directory.as_posix()}", f"file://{relative}")
+        if directory.is_absolute():
+            text = text.replace(directory.as_uri(), f"file://{relative}")
     for directory in (root, root.parent):
-        if str(directory) in text:
+        if str(directory) in text or directory.as_posix() in text:
             raise ValueError("SBOM still names a build directory")
     return text
 

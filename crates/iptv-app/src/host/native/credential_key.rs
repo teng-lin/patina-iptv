@@ -58,9 +58,9 @@ fn catalog_entry() -> Result<Entry, keyring::Error> {
     )
 }
 
-/// The catalog key's macOS Keychain entry. The VPN profile key derives from
-/// it, so a library file key never suffices.
-#[cfg(all(target_os = "macos", not(feature = "test-support")))]
+/// The catalog key's Keychain (macOS) or Credential Manager (Windows) entry.
+/// The VPN profile key derives from it, so a library file key never suffices.
+#[cfg(all(any(target_os = "macos", windows), not(feature = "test-support")))]
 fn catalog_entry() -> Result<Entry, keyring::Error> {
     Entry::new("org.iptv-rs.database", "catalog-v1")
 }
@@ -493,6 +493,10 @@ mod tests {
     }
 }
 
-// Not on Windows: the engine there was never verified on a Windows machine.
-#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    target_os = "android",
+    target_os = "linux",
+    target_os = "macos",
+    windows
+))]
 pub(crate) mod vpn;

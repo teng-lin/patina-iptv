@@ -178,6 +178,8 @@ def rust_diagnostics(sysroot):
 
 def validate_environment(environment):
     """Reject build overrides without recording values or unrelated secrets."""
+    if environment.get("PATINA_VPN") not in (None, "0", "1"):
+        raise ValueError("Unsupported build environment override")
     prefixes = ("CC_", "CXX_", "AR_", "LD_", "OPENSSL_", "DEP_", "BINDGEN_", "PKG_CONFIG", "CMAKE_", "SQLITE", "SQLCIPHER_", "LIBSQLITE")
     cargo_allowed = {"CARGO_HOME", "CARGO_TERM_COLOR", "CARGO_NET_GIT_FETCH_WITH_CLI"}
     native_override = re.compile(
@@ -283,7 +285,10 @@ def inputs(root=ROOT):
         "recipe": ["tools/build-windows.ps1", "-Release"],
         "profile": "release",
         "features": "default; no test-support",
-        "build_environment": {"CARGO_INCREMENTAL": os.environ.get("CARGO_INCREMENTAL", "unset")},
+        "build_environment": {
+            "CARGO_INCREMENTAL": os.environ.get("CARGO_INCREMENTAL", "unset"),
+            "PATINA_VPN": os.environ.get("PATINA_VPN", "unset"),
+        },
         "target": "x86_64-pc-windows-msvc",
         "version": tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"]["version"],
         "rustc": rustc,
