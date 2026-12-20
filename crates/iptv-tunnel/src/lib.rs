@@ -110,7 +110,9 @@ mod native {
             let (listener, tokens) = route.handoff().unwrap();
             let (mut client, server) = pair();
             client
-                .set_read_timeout(Some(Duration::from_secs(5)))
+                .set_read_timeout(Some(iptv_net::testing::scaled_duration(
+                    Duration::from_secs(5),
+                )))
                 .unwrap();
 
             let profile = b"[Shadowsocks]\nEndpoint=192.0.2.1:443\nDNS=192.0.2.2\nMethod=aes-128-gcm\nPassword=generated-secret\n";

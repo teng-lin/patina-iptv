@@ -527,8 +527,8 @@ fn a_tile_silenced_by_a_windows_listen_is_heard_again_when_the_window_closes() {
     // Desk 05 in a window (surface 1), then multiview on Desk 03 with Desk 07.
     crate::desktop_workflows::play_then_guide(app, &seen, 3);
     step(app.right_click(&format!("id:guide-ui >> text:{}", channel(5))));
-    step(app.wait_for("id:menu-panel >> text:Open in new window"));
-    step(app.press("id:menu-panel >> text:Open in new window"));
+    step(app.wait_for("id:menu-panel >> role:menuitem[Open in new window]"));
+    step(app.press("id:menu-panel >> role:menuitem[Open in new window]"));
     step(
         app.wait_outside("the window plays, muted", Duration::from_secs(5), || {
             seen.has_published_source(1) && seen.title("player-window-1") == "Desk 05 · muted"
@@ -1030,8 +1030,8 @@ fn a_player_window_and_the_main_player_are_heard_together_and_listen_to_this_tak
     let seen = fixture.seen.clone();
     crate::desktop_workflows::play_then_guide(app, &seen, 3);
     step(app.right_click(&format!("id:guide-ui >> text:{}", channel(5))));
-    step(app.wait_for("id:menu-panel >> text:Open in new window"));
-    step(app.press("id:menu-panel >> text:Open in new window"));
+    step(app.wait_for("id:menu-panel >> role:menuitem[Open in new window]"));
+    step(app.press("id:menu-panel >> role:menuitem[Open in new window]"));
     step(
         app.wait_outside("the window plays, muted", Duration::from_secs(5), || {
             seen.has_published_source(1) && seen.title("player-window-1") == "Desk 05 · muted"

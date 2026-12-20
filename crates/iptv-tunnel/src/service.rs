@@ -959,19 +959,23 @@ mod tests {
                 profile.endpoint = addr;
                 let outbound = Outbound::proxy(profile, trust.clone()).unwrap();
 
+                let (server_done_tx, server_done_rx) = tokio::sync::oneshot::channel::<()>();
                 let server_task = tokio::spawn({
                     let server = server.clone();
                     async move {
                         let (socket, _) = listener.accept().await.unwrap();
                         let Ok(mut tls) = server.accept(Box::new(socket)).await else {
+                            let _ = server_done_tx.send(());
                             return Ok(false);
                         };
                         let mut probe = [0u8; 1];
-                        match timeout(budget, tls.read(&mut probe)).await {
+                        let verdict = match timeout(budget, tls.read(&mut probe)).await {
                             Ok(Ok(1..)) => Ok(true),
                             Ok(Ok(0)) | Ok(Err(_)) => Ok(false),
                             Err(_) => Err("timed out waiting for client TLS verdict"),
-                        }
+                        };
+                        let _ = server_done_tx.send(());
+                        verdict
                     }
                 });
 
@@ -982,8 +986,13 @@ mod tests {
                 let client_task = async {
                     if let Ok(mut stream) = outbound.adapter.dial_tcp(&meta).await {
                         // VMess/VLESS flush their request header on first write.
+                        // Keep `stream` open until `server_task` finishes reading
+                        // so dropping with unread TLS 1.3 NewSessionTicket bytes
+                        // cannot emit a loopback TCP RST that races `tls.read`.
                         let _ = stream.write_all(&[0u8; 4]).await;
                         let _ = stream.flush().await;
+                        let _ = timeout(budget, server_done_rx).await;
+                        drop(stream);
                         true
                     } else {
                         false

@@ -170,12 +170,14 @@ mod tests {
 
     #[test]
     fn eventually_scales_its_budget_before_it_gives_up() {
-        let start = Instant::now();
+        let mut start = None;
         let mut looks = 0u32;
-        // Holds on a look after 20 ms; a budget of 10 ms scaled by 100 reaches it.
+        // Anchor the clock at the first look so a preemption before the loop
+        // starts cannot satisfy the 20 ms check on look 1.
         eventually_scaled("late", Duration::from_millis(10), 100, || {
             looks += 1;
-            start.elapsed() >= Duration::from_millis(20)
+            let first = *start.get_or_insert_with(Instant::now);
+            looks > 1 && first.elapsed() >= Duration::from_millis(20)
         });
         assert!(looks > 1);
     }

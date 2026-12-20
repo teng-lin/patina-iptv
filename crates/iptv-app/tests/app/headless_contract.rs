@@ -636,7 +636,7 @@ fn raw_nsh_type_text_fails_at_once_on_an_unmounted_input() {
         .type_text("id:late-field", "abc")
         .expect_err("NSH type_text on a missing input must fail");
     assert!(
-        started.elapsed() < Duration::from_secs(1),
+        started.elapsed() < crate::isolated::scaled_duration(Duration::from_secs(1)),
         "took {:?}",
         started.elapsed()
     );
@@ -1621,7 +1621,9 @@ fn CoverApp() -> impl IntoElement {
     let first_back = RefCell::new(Some(first_back));
     let _lift = spawn(async move {
         if lift.await.is_ok() {
-            let _timer = set_timeout(COVER_BEAT, move || covered.set(false));
+            let _timer = set_timeout(crate::isolated::scaled_duration(COVER_BEAT), move || {
+                covered.set(false)
+            });
         }
     });
     on_back_press(move || {

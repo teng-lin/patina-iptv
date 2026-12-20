@@ -484,18 +484,21 @@ pub(crate) mod tests {
         entered
             .recv_timeout(iptv_net::testing::scaled_duration(Duration::from_secs(20)))
             .expect("the job to start closing");
+        let (about_to_drop, dropping) = mpsc::channel();
         let (returned, returns) = mpsc::channel();
         let dropper = std::thread::spawn(move || {
+            let _ = about_to_drop.send(());
             drop(owner);
             let _ = returned.send(());
             closed_when_returned()
         });
+        dropping
+            .recv_timeout(iptv_net::testing::scaled_duration(Duration::from_secs(20)))
+            .expect("the dropper thread to start");
+        let hold_window = iptv_net::testing::scaled_duration(Duration::from_millis(500))
+            .min(super::LANE_END_BOUND / 2);
         assert!(
-            returns
-                .recv_timeout(iptv_net::testing::scaled_duration(Duration::from_millis(
-                    500
-                )))
-                .is_err(),
+            returns.recv_timeout(hold_window).is_err(),
             "the drop returned while a job still held what it carried"
         );
         release.send(()).unwrap();
@@ -575,7 +578,12 @@ pub(crate) mod tests {
         use crate::execution::Execution;
         let lane = super::NativeExecution.lane("ledger-test").unwrap();
         let line = line!() + 1;
-        assert!(lane.run(Box::new(|| ()), Some(std::time::Duration::from_secs(20))));
+        assert!(lane.run(
+            Box::new(|| ()),
+            Some(iptv_net::testing::scaled_duration(
+                std::time::Duration::from_secs(20)
+            ))
+        ));
         assert_eq!(held_runs(line), 0);
         let line = line!() + 1;
         assert!(lane.run(Box::new(|| ()), None));

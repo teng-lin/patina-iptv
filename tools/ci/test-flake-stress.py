@@ -494,11 +494,11 @@ class EarlyStopAndHang(unittest.TestCase):
             subprocess.Popen(["sleep", "{mark(731)}"])
             time.sleep(600)
         """), encoding="utf-8")
-        code = self.run_script("--runs", "1", "--timeout", "3", "--suite", f"hang={sys.executable} {script}")
+        code = self.run_script("--runs", "1", "--timeout", "5", "--suite", f"hang={sys.executable} {script}")
         self.assertEqual(code, 0, "a hang is data, not a harness error")
         rows = self.rows()
         self.assertEqual([(r["test"], r["cause"], r["binary"]) for r in rows], [("a::stuck", "hang", "app")])
-        self.assertIn("no result within the 3.0 s timeout", rows[0]["message"])
+        self.assertIn("no result within the 5.0 s timeout", rows[0]["message"])
         self.assertEqual(_gone(sleeping(731)), [], "the grandchild survived the timeout")
         self.assertIn("| `a::stuck` | app | 1 of 1 |", (self.directory / "out" / "summary.md").read_text())
 
@@ -666,15 +666,15 @@ class CutOff(unittest.TestCase):
         self.assertEqual(_gone(sleeping(747)), [])
 
     def test_the_prepare_steps_get_what_is_left_of_the_budget(self):
-        code = self.run_script("--runs", "1", "--timeout", "1", "--budget", "2",
-                               "--prepare", "sleep 749", "--suite", "never=sleep 1")
+        code = self.run_script("--runs", "1", "--timeout", "2", "--budget", "4",
+                               "--prepare", f"sleep {mark(749)}", "--suite", "never=sleep 1")
         self.assertEqual(code, 2)
-        # The prepare step gets what is left of the 2 s budget, so its timeout is at most 2.0 s;
+        # The prepare step gets what is left of the 4 s budget, so its timeout is at most 4.0 s;
         # the exact figure depends on how long the script took to get there.
         found = re.search(r"prepare step 1 failed \(no result within the (\d+\.\d) s timeout\)",
                           (self.out / "summary.md").read_text())
         self.assertIsNotNone(found, "the prepare step's timeout is not reported")
-        self.assertLessEqual(float(found.group(1)), 2.0)
+        self.assertLessEqual(float(found.group(1)), 4.0)
         self.assertFalse((self.out / "logs" / "never-run1.log").exists())
 
     def test_a_budget_needs_a_timeout(self):

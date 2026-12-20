@@ -117,12 +117,16 @@ fn a_step_whose_work_never_ends_fails_at_its_bound_naming_the_token() {
     // Real-time watchdog, well past the 50 ms bound: if the bound path is
     // missing the step never returns, so end the process with a clear message.
     let (done, watching) = std::sync::mpsc::channel::<()>();
+    let watchdog_limit = crate::isolated::scaled_duration(std::time::Duration::from_secs(5));
     std::thread::spawn(move || {
         if watching
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(watchdog_limit)
             .is_err_and(|e| e == std::sync::mpsc::RecvTimeoutError::Timeout)
         {
-            eprintln!("bound did not fire: the step was still waiting 5 s after a 50 ms bound");
+            eprintln!(
+                "bound did not fire: the step was still waiting {:?} after a 50 ms bound",
+                watchdog_limit
+            );
             std::process::exit(101);
         }
     });

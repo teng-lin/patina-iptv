@@ -3,6 +3,7 @@
 
 import json
 from pathlib import Path
+import re
 import subprocess
 import unittest
 
@@ -205,14 +206,41 @@ class LayerBoundaries(unittest.TestCase):
                              forwarded)
         self.assertFalse(allowed({**package, "features": {"boundary-audit": []}}, dependency, set()))
 
+    @staticmethod
+    def _forbidden_headless_iptv_import_refs(text: str) -> list[str]:
+        stripped = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+        bad: list[str] = []
+        for line in stripped.splitlines():
+            code = line.split("//", 1)[0]
+            for match in re.finditer(r"\biptv_import\b", code):
+                tail = code[match.end():]
+                if not re.match(r"::work_ledger(?![A-Za-z0-9_])", tail):
+                    bad.append(code.strip())
+        return bad
+
     def test_headless_uses_only_the_work_ledger(self):
         for source in sorted((ROOT / "crates/iptv-test-headless/src").rglob("*.rs")):
-            text = source.read_text()
-            for line in text.splitlines():
-                code = line.split("//")[0]
-                if "iptv_import" in code:
-                    self.assertIn("iptv_import::work_ledger", code,
-                                  f"{source.name}: the harness may name only iptv_import::work_ledger")
+            bad = self._forbidden_headless_iptv_import_refs(source.read_text())
+            self.assertEqual(
+                bad,
+                [],
+                f"{source.name}: the harness may name only iptv_import::work_ledger",
+            )
+        # Positive and negative controls against the scanner itself.
+        self.assertEqual(
+            self._forbidden_headless_iptv_import_refs("use iptv_import::work_ledger;\n"),
+            [],
+        )
+        for forbidden in (
+            "use iptv_import::work_ledger; use iptv_import::parser;\n",
+            "use iptv_import::work_ledger_extra;\n",
+            "/* iptv_import::work_ledger */ use iptv_import::parser;\n",
+        ):
+            self.assertNotEqual(
+                self._forbidden_headless_iptv_import_refs(forbidden),
+                [],
+                f"scanner must reject {forbidden!r}",
+            )
 
     def test_bridge_dependency_requires_the_bridge_feature(self):
         package = {"name": "iptv-web", "features": {"bridge": ["dep:nav"]}}
