@@ -2682,3 +2682,60 @@ fn reopening_sports_hub_after_live_tv_reuses_cached_snapshot() {
     wait_open(app, opens);
     assert_live_plays(fixture, &["Local B"]);
 }
+
+/// A guide read that hits its scan cutoff after reading at least one channel
+/// returns a non-empty snapshot marked truncated (not a read error). The hub
+/// must keep the known channel and SearchIndex playable until the background
+/// re-read completes, rather than silently dropping matches on unscanned
+/// channels.
+#[test]
+fn a_truncated_guide_read_keeps_the_known_channel_and_re_reads() {
+    fn here() {}
+    let Some(home) = slow_read_home(std::any::type_name_of_val(&here)) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &[]);
+    let app: &mut Headless = &mut fixture.app;
+    let known = hub_knows_the_channel(app);
+
+    // Move into the next query bucket so reopening triggers a fresh guide read.
+    step(app.fast_forward(Duration::from_secs(300)));
+    let before = iptv_app::sports_hub_publishes();
+    // Park the background re-read so we inspect the hub right after the
+    // truncated read lands.
+    let re_read = iptv_app::hold_sports_read_after(1);
+    iptv_app::truncate_next_sports_reads(1);
+    open_rail_item(app, "Sports hub");
+    step(
+        app.wait_outside("the truncated read's answer was taken", WAIT, || {
+            iptv_app::sports_hub_publishes() > before
+        }),
+    );
+    step(
+        app.wait_outside("the background re-read is running and parked", WAIT, || {
+            re_read.wait_entered(Duration::ZERO)
+        }),
+    );
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    assert_eq!(
+        iptv_app::sports_hub_publishes(),
+        before + 1,
+        "only the truncated read has answered"
+    );
+    assert_eq!(
+        watch_state(app.screen()).as_ref(),
+        Some(&known),
+        "a truncated guide read dropped the matched channel on an unscanned row"
+    );
+    let opens = iptv_app::player_opens(0);
+    select(app);
+    wait_open(app, opens);
+    drop(re_read);
+    step(
+        app.wait_outside("the background re-read finished", WAIT, || {
+            iptv_app::sports_hub_publishes() >= before + 2
+        }),
+    );
+    assert_live_plays(fixture, &["Local B"]);
+}

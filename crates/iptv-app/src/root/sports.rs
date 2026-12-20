@@ -1244,7 +1244,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             };
             let publish = |result: iptv_runtime::inspection::InspectionResult<SportsSnapshot>,
                            requests: &FixtureRequests,
-                           last: bool|
+                           last: bool,
+                           read_key: Option<QueryKey>|
              -> bool {
                 if token.is_canceled() || !ui.is_live() {
                     return false;
@@ -1259,7 +1260,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 // older request is canceled before it lands). If the re-read
                 // fails too, the options lose their authority as they always
                 // did (stale), so they never outlive a change they have not
-                // been checked against.
+                // been checked against. Note: a very large playlist that always
+                // hits its scan cutoff pays one background retry per bucket
+                // before the second truncated read is accepted and cached.
                 let slow = match &result {
                     Ok(snapshot) => snapshot.guide_read_failed() || snapshot.guide_read_truncated(),
                     Err(error) => matches!(
@@ -1282,10 +1285,13 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     }
                     Err(_) => false,
                 };
-                let key_if_cached = cache_this.then(current_query_key).flatten();
+                let key_if_cached = if cache_this { read_key } else { None };
                 ui.run(|| {
                     batch(|| {
                         match result {
+                            Ok(ref snapshot) if keep && snapshot.guide_read_truncated() => {
+                                store.publish(Some(Snapshot::clone(&store.snapshot())));
+                            }
                             Ok(mut snapshot) => {
                                 if snapshot.guide_read_failed()
                                     || follow_revision != store.follow_revision()
@@ -1350,17 +1356,21 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 .filter(|w| runtime.sports_fixture_needs_refresh(w, now))
                 .collect();
             requests.pending = refresh_windows.iter().map(|w| w.league().clone()).collect();
+            let read_key = current_query_key();
             let mut slow = publish(
                 runtime.query_sports(window, now, control()).await,
                 &requests,
                 false,
+                read_key,
             );
             if slow && !token.is_canceled() {
                 // Re-read in the background; the options stay meanwhile.
+                let read_key = current_query_key();
                 publish(
                     runtime.query_sports(window, now, control()).await,
                     &requests,
                     true,
+                    read_key,
                 );
             }
             if token.is_canceled() || !ui.is_live() {
@@ -1397,16 +1407,20 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     });
                     continue;
                 }
+                let read_key = current_query_key();
                 slow = publish(
                     runtime.query_sports(window, now, control()).await,
                     &requests,
                     false,
+                    read_key,
                 );
                 if slow && !token.is_canceled() {
+                    let read_key = current_query_key();
                     publish(
                         runtime.query_sports(window, now, control()).await,
                         &requests,
                         true,
+                        read_key,
                     );
                 }
             }

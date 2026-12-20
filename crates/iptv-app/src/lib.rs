@@ -202,6 +202,14 @@ pub fn expire_next_sports_reads(count: u32) {
         .expire_next_sports_reads(count);
 }
 
+/// The next `count` Sports guide reads stop after scanning one channel (headless tests).
+#[cfg(feature = "test-support")]
+pub fn truncate_next_sports_reads(count: u32) {
+    host::host_handle()
+        .expect("truncate_next_sports_reads needs a started app")
+        .truncate_next_sports_reads(count);
+}
+
 /// Parks the answer of a Sports guide read, `skip` reads from now, until the
 /// gate is released or dropped (headless tests).
 #[cfg(feature = "test-support")]
