@@ -659,16 +659,16 @@ fn slow_guide_read_with_fixtures_keeps_match_playable() {
     let re_read = iptv_app::hold_sports_read_after(1);
     iptv_app::expire_next_sports_reads(1);
     open_rail_item(app, "Sports hub");
-    step(app.wait_outside(
-        "the first slow read with fixtures published",
-        WAIT,
-        || iptv_app::sports_hub_publishes() > before,
-    ));
-    step(app.wait_outside(
-        "the background re-read is parked",
-        WAIT,
-        || re_read.wait_entered(Duration::ZERO),
-    ));
+    step(
+        app.wait_outside("the first slow read with fixtures published", WAIT, || {
+            iptv_app::sports_hub_publishes() > before
+        }),
+    );
+    step(
+        app.wait_outside("the background re-read is parked", WAIT, || {
+            re_read.wait_entered(Duration::ZERO)
+        }),
+    );
     wait_text(app, "sports-focused-event", THORNWICK);
     assert_eq!(
         watch_state(app.screen()).as_ref(),
@@ -745,11 +745,11 @@ fn second_slow_read_with_fixtures_marks_kept_channel_stale() {
     let before = iptv_app::sports_hub_publishes();
     iptv_app::expire_next_sports_reads(2);
     open_rail_item(app, "Sports hub");
-    step(app.wait_outside(
-        "both slow reads with fixtures answered",
-        WAIT,
-        || iptv_app::sports_hub_publishes() >= before + 2,
-    ));
+    step(
+        app.wait_outside("both slow reads with fixtures answered", WAIT, || {
+            iptv_app::sports_hub_publishes() >= before + 2
+        }),
+    );
     wait_text(app, "sports-focused-event", THORNWICK);
     let after = watch_state(app.screen()).expect("channel line after two slow reads");
     assert!(

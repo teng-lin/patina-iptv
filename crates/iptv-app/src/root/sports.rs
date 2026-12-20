@@ -1349,10 +1349,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 .into_iter()
                 .filter(|w| runtime.sports_fixture_needs_refresh(w, now))
                 .collect();
-            requests.pending = refresh_windows
-                .iter()
-                .map(|w| w.league().clone())
-                .collect();
+            requests.pending = refresh_windows.iter().map(|w| w.league().clone()).collect();
             let mut slow = publish(
                 runtime.query_sports(window, now, control()).await,
                 &requests,
