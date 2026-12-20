@@ -14,17 +14,20 @@ pub use crate::model::Activity;
 
 pub use iptv_library::Playlist;
 
-use crate::library::{Snapshot, cancel_running, install, replace_running};
+use crate::library::{Snapshot, cancel_running, replace_running};
 
 pub(super) async fn refresh_cache(owner: &Rc<crate::Runtime>) -> Result<(), StoreError> {
+    let revision = owner.catalog.bump_library_revision();
     let snapshot = crate::library::snapshot(owner).await?;
-    install(owner, snapshot);
-    changed(owner);
+    if crate::library::install_if_current(owner, revision, snapshot).is_some() {
+        changed(owner);
+    }
     Ok(())
 }
 
 /// A committed mutation must retain its cleanup even if a subsequent read fails.
 async fn refresh_after_commit(owner: &Rc<crate::Runtime>, patch: impl FnOnce(&mut Snapshot)) {
+    owner.catalog.bump_library_revision();
     owner.catalog.library_snapshot().with(|snapshot| {
         if let Some(snapshot) = snapshot.borrow_mut().as_mut() {
             patch(snapshot);

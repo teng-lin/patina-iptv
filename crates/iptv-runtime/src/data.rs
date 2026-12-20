@@ -372,6 +372,93 @@ mod playlist_lifecycle_tests {
         });
     }
 
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn stale_library_refresh_cannot_keep_combined_mode_active_after_delete() {
+        use crate::time::now_unix;
+        use iptv_epg::GuideStore;
+        use iptv_guide::EpgSchedule;
+        use iptv_guide::combined::{CombinedSchedule, SourceSchedule};
+        use std::future::Future;
+        use std::task::{Context, Waker};
+
+        run(async |owner| {
+            let [alpha, beta] = owner
+                .services()
+                .call(|store| {
+                    Ok([
+                        store.add_source(&synthetic("Synthetic alpha"))?,
+                        store.add_source(&synthetic("Synthetic beta"))?,
+                    ])
+                })
+                .await
+                .unwrap();
+            crate::library::install(&owner, crate::library::snapshot(&owner).await.unwrap());
+            crate::library::set_all(&owner, true);
+            let now = now_unix();
+            let sources: Vec<_> = [alpha, beta]
+                .into_iter()
+                .map(|id| {
+                    let schedule =
+                        Rc::new(EpgSchedule::new(Vec::new(), GuideStore::default(), now));
+                    combined::store_part(&owner, id, schedule.clone());
+                    SourceSchedule {
+                        id: id.0,
+                        name: format!("Synthetic {}", id.0),
+                        schedule,
+                    }
+                })
+                .collect();
+            owner.imports.epoch.set(now);
+            owner.set_schedule(Rc::new(CombinedSchedule::new(sources, now)));
+
+            // Start a library refresh while both playlists still exist and wait
+            // until the FIFO reader lane has already read the two-playlist snapshot.
+            let mut stale = std::pin::pin!(library::refresh_cache(&owner));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(stale.as_mut().poll(&mut cx).is_pending());
+            owner.services().read(|_| Ok(())).await.unwrap();
+
+            // Pause leave_combined_to_single on save_all(false) right after
+            // remove_combined_source emits ScheduleChanged.
+            let (pruned_tx, mut pruned_rx) = tokio::sync::watch::channel(false);
+            let gate_slot: Rc<std::cell::RefCell<Option<crate::TestGate>>> = Rc::default();
+            let weak = Rc::downgrade(&owner);
+            let gate_in_cb = gate_slot.clone();
+            owner.bind(move |event| {
+                if matches!(event, crate::RuntimeEvent::ScheduleChanged { .. })
+                    && let Some(owner) = weak.upgrade()
+                    && gate_in_cb.borrow().is_none()
+                {
+                    *gate_in_cb.borrow_mut() = owner.host_handle().hold_writer();
+                    let _ = pruned_tx.send(true);
+                }
+            });
+
+            let deleting = tokio::task::spawn_local({
+                let owner = owner.clone();
+                async move { delete(&owner, alpha).await }
+            });
+            pruned_rx.wait_for(|&done| done).await.unwrap();
+
+            // Deliver the stale two-playlist refresh while delete is exiting combined mode.
+            stale.await.unwrap();
+            drop(gate_slot.borrow_mut().take());
+
+            deleting.await.unwrap().unwrap();
+            assert!(
+                !combined::active(&owner),
+                "deleting down to one enabled playlist exits combined mode"
+            );
+            let remaining: Vec<_> = library::playlists(&owner)
+                .unwrap()
+                .into_iter()
+                .map(|p| p.id)
+                .collect();
+            assert_eq!(remaining, [beta]);
+        });
+    }
+
     #[test]
     fn deleting_the_shown_source_previews_the_enabled_manual_order_fallback() {
         run(async |owner| {

@@ -144,11 +144,29 @@ pub fn reset_imports(owner: &super::Runtime) {
 pub use crate::state::LibrarySnapshot as Snapshot;
 
 pub fn install(owner: &super::Runtime, snapshot: Snapshot) -> bool {
+    owner.catalog.bump_library_revision();
     owner.catalog.library_snapshot().with(|current| {
         let changed = current.borrow().as_ref() != Some(&snapshot);
         *current.borrow_mut() = Some(snapshot);
         changed
     })
+}
+
+/// Installs `snapshot` only when no newer library read or committed mutation
+/// has started since `revision` was issued.
+pub(crate) fn install_if_current(
+    owner: &super::Runtime,
+    revision: u64,
+    snapshot: Snapshot,
+) -> Option<bool> {
+    if owner.catalog.library_revision() != revision {
+        return None;
+    }
+    Some(owner.catalog.library_snapshot().with(|current| {
+        let changed = current.borrow().as_ref() != Some(&snapshot);
+        *current.borrow_mut() = Some(snapshot);
+        changed
+    }))
 }
 
 /// The stored playlists in list order.
