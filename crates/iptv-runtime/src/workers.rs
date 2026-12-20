@@ -213,6 +213,7 @@ pub(crate) struct Hooks {
     pub(crate) wizard_reports_delivered: std::sync::atomic::AtomicUsize,
     /// How many of the next Sports guide reads get no time at all.
     expired_reads: std::sync::atomic::AtomicU32,
+    truncated_reads: std::sync::atomic::AtomicU32,
     /// A gate that parks one Sports guide read's answer, after `skip` more reads.
     read_gate: Mutex<(u32, Option<Arc<crate::testing::GateState>>)>,
     released: Condvar,
@@ -246,6 +247,20 @@ impl Hooks {
     /// Whether this read is one of those that get no time.
     pub(crate) fn take_read_expiry(&self) -> bool {
         self.expired_reads
+            .try_update(
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+                |left| left.checked_sub(1),
+            )
+            .is_ok()
+    }
+    pub(crate) fn truncate_next_reads(&self, count: u32) {
+        self.truncated_reads
+            .store(count, std::sync::atomic::Ordering::SeqCst);
+    }
+    /// Whether this read stops its channel scan after reading one channel.
+    pub(crate) fn take_read_truncation(&self) -> bool {
+        self.truncated_reads
             .try_update(
                 std::sync::atomic::Ordering::SeqCst,
                 std::sync::atomic::Ordering::SeqCst,

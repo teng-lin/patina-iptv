@@ -814,6 +814,8 @@ impl Runtime {
             control
         };
         #[cfg(feature = "test-support")]
+        let truncate_after_first = self.services().service().hooks.take_read_truncation();
+        #[cfg(feature = "test-support")]
         let pause = self.services().service().hooks.take_read_gate();
         let ledger_control = control.clone();
         let budget =
@@ -835,6 +837,8 @@ impl Runtime {
                 let metadata_until = scanning + deadline.saturating_duration_since(scanning) / 4;
                 let partial_lineup = std::cell::Cell::new(false);
                 let truncated = std::cell::Cell::new(false);
+                #[cfg(feature = "test-support")]
+                let scanned_channels = std::cell::Cell::new(0usize);
                 let retrieval = retrieval::Retrieval::new(initial.fresh_records());
                 // Many guide rows repeat a title and category across time slots.
                 let last_listing = RefCell::new(None::<(String, String, bool)>);
@@ -906,6 +910,15 @@ impl Runtime {
                             !elapsed
                         },
                         || {
+                            #[cfg(feature = "test-support")]
+                            if truncate_after_first {
+                                let count = scanned_channels.get();
+                                scanned_channels.set(count + 1);
+                                if count >= 1 {
+                                    truncated.set(true);
+                                    return false;
+                                }
+                            }
                             let elapsed = crate::time::Instant::now() >= scan_until;
                             truncated.set(elapsed);
                             !elapsed

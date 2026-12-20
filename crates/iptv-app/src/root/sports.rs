@@ -1244,7 +1244,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             };
             let publish = |result: iptv_runtime::inspection::InspectionResult<SportsSnapshot>,
                            requests: &FixtureRequests,
-                           last: bool|
+                           last: bool,
+                           dispatched_key: Option<QueryKey>|
              -> bool {
                 if token.is_canceled() || !ui.is_live() {
                     return false;
@@ -1260,6 +1261,13 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 // fails too, the options lose their authority as they always
                 // did (stale), so they never outlive a change they have not
                 // been checked against.
+                //
+                // A very large playlist that always truncates will therefore
+                // read twice on a fresh hub open or fixture refresh: the first
+                // truncated pass cannot be distinguished from a transient load
+                // spike, while the second pass (`last = true`) is accepted and
+                // cached so subsequent hub round-trips within the bucket avoid
+                // further scans.
                 let slow = match &result {
                     Ok(snapshot) => snapshot.guide_read_failed() || snapshot.guide_read_truncated(),
                     Err(error) => matches!(
@@ -1282,7 +1290,10 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     }
                     Err(_) => false,
                 };
-                let key_if_cached = cache_this.then(current_query_key).flatten();
+                // Store the snapshot under the key captured at dispatch so a
+                // parental lock/unlock or fixture update that lands while the
+                // read is in flight cannot mark a stale snapshot current.
+                let key_if_cached = cache_this.then_some(dispatched_key).flatten();
                 ui.run(|| {
                     batch(|| {
                         match result {
@@ -1350,18 +1361,15 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 .filter(|w| runtime.sports_fixture_needs_refresh(w, now))
                 .collect();
             requests.pending = refresh_windows.iter().map(|w| w.league().clone()).collect();
-            let mut slow = publish(
-                runtime.query_sports(window, now, control()).await,
-                &requests,
-                false,
-            );
+            let run_read = async |requests: &FixtureRequests, last: bool| {
+                let dispatched_key = current_query_key();
+                let result = runtime.query_sports(window, now, control()).await;
+                publish(result, requests, last, dispatched_key)
+            };
+            let mut slow = run_read(&requests, false).await;
             if slow && !token.is_canceled() {
                 // Re-read in the background; the options stay meanwhile.
-                publish(
-                    runtime.query_sports(window, now, control()).await,
-                    &requests,
-                    true,
-                );
+                run_read(&requests, true).await;
             }
             if token.is_canceled() || !ui.is_live() {
                 return;
@@ -1397,17 +1405,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     });
                     continue;
                 }
-                slow = publish(
-                    runtime.query_sports(window, now, control()).await,
-                    &requests,
-                    false,
-                );
+                slow = run_read(&requests, false).await;
                 if slow && !token.is_canceled() {
-                    publish(
-                        runtime.query_sports(window, now, control()).await,
-                        &requests,
-                        true,
-                    );
+                    run_read(&requests, true).await;
                 }
             }
         });
@@ -1415,6 +1415,13 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     Some(store)
 }
 
+/// Cache key for the last complete Sports hub snapshot.
+///
+/// Secondary inputs (`live_play_count` option ranking, `sports_reminder_projections`,
+/// and time-expired `UnlockWindow::Minutes` grants that bump no revision) are
+/// intentionally omitted: their staleness is bounded by one 60 s / 300 s
+/// `query_bucket` (the same as staying on the hub), and tune-time parental
+/// checks always gate playback independently.
 #[derive(Clone, PartialEq, Eq)]
 struct QueryKey {
     bucket: (i64, i64),
@@ -1604,14 +1611,39 @@ fn publish_snapshot(
     let mut published = published;
     let mut snapshot = snapshot;
     if mode.keep_known_options {
-        // The read passed its cutoff or truncated its scan: the options, links
-        // and replays the last read gave stay until a newer read replaces them,
-        // and SearchIndex keeps the backing SportsOptions so OK/Watch still works.
+        // The read passed its cutoff or truncated its scan: the options, links,
+        // replays, and any guide-only events from unscanned channels stay until
+        // a newer read replaces them, and SearchIndex keeps the backing
+        // SportsOptions so OK/Watch still works.
         let known = store.snapshot();
+        for event in &known.events {
+            if !published.events.iter().any(|e| e.key == event.key) {
+                published.events.push(event.clone());
+            }
+        }
+        published.events.sort_by(|a, b| {
+            (a.interval.is_none(), a.interval, &a.key).cmp(&(
+                b.interval.is_none(),
+                b.interval,
+                &b.key,
+            ))
+        });
         published.options = known.options.clone();
         published.replay_until = known.replay_until.clone();
         published.links = known.links.clone();
         if let Some(previous) = index.get_untracked() {
+            for event in &previous.events {
+                if !snapshot.events.iter().any(|e| e.key == event.key) {
+                    snapshot.events.push(event.clone());
+                }
+            }
+            snapshot.events.sort_by(|a, b| {
+                (a.interval.is_none(), a.interval, &a.key).cmp(&(
+                    b.interval.is_none(),
+                    b.interval,
+                    &b.key,
+                ))
+            });
             snapshot.options = previous.options.clone();
             snapshot.links = previous.links.clone();
         }

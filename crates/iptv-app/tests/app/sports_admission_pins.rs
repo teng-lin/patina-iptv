@@ -256,3 +256,69 @@ fn leave_the_hub_without_a_hub_fails_before_any_back() {
     );
     assert_eq!(texts(app), before, "the screen changed: a Back was pressed");
 }
+
+/// If parental controls lock while a Sports guide read is in flight (for
+/// example, while the Live TV banner keeps `needs_snapshot` true), the read's
+/// result was authorized under the old parental revision and must not be
+/// cached under the new one. Returning to the Sports hub must miss the cache
+/// and hide the re-locked channel's game.
+#[test]
+fn a_parental_lock_during_an_in_flight_read_does_not_cache_the_old_snapshot() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("IPTV_TEST_USE_ENGINE_WALL_CLOCK", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let (_server, mut fixture) = unlocked_c(home);
+    let app = &mut fixture.app;
+
+    // Enter fullscreen on the unlocked Local C so the Live TV banner keeps
+    // `needs_snapshot` true across channel zaps.
+    crate::browse_fixture::choose_fullscreen(app);
+    step(
+        app.wait_outside("initial live-banner read published", WAIT, || {
+            iptv_app::sports_hub_publishes() >= 1
+        }),
+    );
+
+    // Start a fresh read under the unlocked parental revision and park its answer.
+    let before_publishes = iptv_app::sports_hub_publishes();
+    let held = iptv_app::hold_sports_read_after(0);
+    step(app.fast_forward(Duration::from_secs(300)));
+    step(
+        app.wait_outside("in-flight unlocked read is parked", WAIT, || {
+            held.wait_entered(Duration::ZERO)
+        }),
+    );
+
+    // While the read is parked, zap to unblocked Local B in fullscreen: this
+    // re-locks Local C (bumping parental_access_revision) without canceling
+    // the in-flight live-banner read.
+    let before_opens = iptv_app::player_opens(0);
+    step(app.remote_tap(nsh_tv::RemoteKey::ChannelDown));
+    step(app.run_for(DELAY));
+    wait_open(app, before_opens);
+
+    // Release the old unlocked read and wait for it to publish.
+    drop(held);
+    step(app.wait_outside("parked read published", WAIT, || {
+        iptv_app::sports_hub_publishes() > before_publishes
+    }));
+
+    // Returning to the Sports hub must miss the cache (dispatched revision !=
+    // current locked revision) and hide Local C's game.
+    let publishes_before_hub = iptv_app::sports_hub_publishes();
+    open_loaded_hub(app);
+    step(
+        app.wait_outside("hub re-read under locked parental revision", WAIT, || {
+            iptv_app::sports_hub_publishes() > publishes_before_hub
+        }),
+    );
+    step(app.wait_for_gone(SUMMIT, WAIT));
+    close_hub(app);
+}

@@ -610,6 +610,16 @@ impl HostHandle {
         }
     }
 
+    /// The next `count` Sports guide reads stop their channel scan after
+    /// reading one channel, producing a partial (`guide_read_truncated`)
+    /// snapshot without failing the read.
+    #[cfg(feature = "test-support")]
+    pub fn truncate_next_sports_reads(&self, count: u32) {
+        if let Some(service) = self.0.upgrade() {
+            service.hooks.truncate_next_reads(count);
+        }
+    }
+
     /// Parks the answer of a Sports guide read, `skip` reads from now (0 is
     /// the next one), until the gate is released or dropped. The read runs;
     /// its answer waits. The gate acknowledges when the read has parked.
