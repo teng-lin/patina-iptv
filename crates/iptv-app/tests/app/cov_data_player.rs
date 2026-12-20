@@ -1581,6 +1581,11 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     step(app.wait_for("id:pip-video"));
     step(app.press_remote(nsh_tv::RemoteKey::Stop));
     step(app.wait_for_gone("id:pip-video", Duration::from_secs(1)));
+    step(app.wait_outside(
+        "compact main playback stopped on remote Stop",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(0),
+    ));
     assert!(!iptv_app::player_has_source(0));
 }
 

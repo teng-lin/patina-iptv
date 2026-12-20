@@ -1231,7 +1231,6 @@ fn toast_placement_clears_safe_areas_and_play_bar_without_moving_it() {
     ));
     step(app.right_click("id:guide-row >> text:Local B"));
     step(app.press("text:Open in new window"));
-    app.idle(Duration::from_millis(300)).unwrap();
     step(
         app.wait_outside("the window plays Local B", Duration::from_secs(5), || {
             iptv_app::player_has_source(1)

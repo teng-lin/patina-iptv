@@ -274,13 +274,16 @@ trace_socket_{i} = {value}
 def _render_space(rows):
     proofs = []
     for i, (_, free, airing, duration, admitted) in enumerate(rows, 1):
-        window = "durNone" if airing == "0" else f"(durSome {airing})"
+        if int(airing) < 60:
+            window, choose = "durNone", "window_fallback"
+        else:
+            window, choose = f"(durSome {airing})", "window_airing"
         start = f"(initCap {free} {window})"
         step, outcome = ("sc_admit", "aoAdmitted") if admitted == "1" else ("sc_refuse", "aoRefused")
         proofs.append(f"""
-pub trace_space_{i} : ReachableCap {start} (record {start} {{ outcome = {outcome} {duration} }})
+pub trace_space_{i} : RecordWindow {airing} {window} × ReachableCap {start} (record {start} {{ outcome = {outcome} {duration} }})
 unfolding initCap effectiveDuration fallbackDuration
-trace_space_{i} = rcap_step (rcap_init {start}) ({step} {start} refl omega)
+trace_space_{i} = ({choose} {airing} omega, rcap_step (rcap_init {start}) ({step} {start} refl omega))
 """)
     return "\n".join(proofs)
 

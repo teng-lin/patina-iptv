@@ -87,7 +87,6 @@ iptv-net/src/live/tests.rs::a_waiting_player_gets_null_packets_and_keeps_its_con
 iptv-net/src/live/tests.rs::an_ended_input_refuses_new_connections_rather_than_sending_nothing unscaled-deadline	1
 iptv-net/src/live/tests.rs::an_hls_input_is_ready_with_its_first_packets_before_the_segment_ends unscaled-deadline	1
 iptv-net/src/live/tests.rs::canceling_pending_preparation_waits_for_its_upstream_to_close unscaled-deadline	1
-iptv-net/src/live/tests.rs::connect_waiting_relay unscaled-wait	1
 iptv-net/src/live/tests.rs::flaky_persistent_slow_connection_and_torn_ts_packet_recover_cleanly notify-waiters	1
 iptv-net/src/live/tests.rs::hls_late_burst_after_twenty_seconds_causes_no_reconnect sleep	1
 iptv-net/src/live/tests.rs::hls_late_burst_after_twenty_seconds_causes_no_reconnect unscaled-deadline	1
@@ -115,13 +114,10 @@ iptv-net/src/live/tests.rs::producer_waits_for_a_consumer_and_capture_continues_
 iptv-net/src/live/tests.rs::producer_waits_for_a_consumer_and_capture_continues_while_playback_is_paused unscaled-deadline	1
 iptv-net/src/live/tests.rs::quiet_since_measures_from_last_media_not_return_time notify-waiters	1
 iptv-net/src/live/tests.rs::receive sleep	5
-iptv-net/src/live/tests.rs::serve_returns_503_for_silent_input_within_bound paused-real-io	1
 iptv-net/src/live/tests.rs::serve_returns_503_when_first_chunk_times_out sleep	1
-iptv-net/src/live/tests.rs::serve_waits_through_twelve_second_burst_gap_without_retiring_input paused-real-io	1
 iptv-net/src/live/tests.rs::silent_hls_socket_triggers_in_place_reopen unscaled-deadline	1
 iptv-net/src/live/tests.rs::silent_ts_socket_triggers_in_place_reopen unscaled-deadline	1
 iptv-net/src/live/tests.rs::start sleep	1
-iptv-net/src/live/tests.rs::ts_monitor_allowed_gap_stays_anchored_across_idle_ticks_and_covers_credited_burst paused-real-io	1
 iptv-net/src/live/tests.rs::ts_prefix_then_trickle_before_first_packet_ends_within_bound paused-real-io	1
 iptv-net/src/live/tests.rs::ts_slow_first_bytes_at_twelve_seconds_starts_and_plays paused-real-io	1
 iptv-net/src/live/tests.rs::ts_trickle_at_five_percent_triggers_in_place_reopen elapsed-bound	1
@@ -247,8 +243,6 @@ iptv-runtime/src/imports.rs::drain_held_ui_import unscaled-wait	1
 iptv-runtime/src/imports.rs::drain_services_cancels_active_catalog_stage_import_and_waits_for_worker_exit unscaled-deadline	1
 iptv-runtime/src/imports.rs::drain_services_cancels_active_catalog_stage_import_and_waits_for_worker_exit unscaled-wait	1
 iptv-runtime/src/imports.rs::drain_services_does_not_deadlock_when_import_worker_waits_on_store_writer unscaled-wait	5
-iptv-runtime/src/imports.rs::drain_services_releases_held_reports_before_draining_pool unscaled-deadline	1
-iptv-runtime/src/imports.rs::drain_services_releases_held_reports_before_draining_pool unscaled-wait	1
 iptv-runtime/src/imports.rs::drain_services_reports_false_when_a_catalog_stage_worker_exceeds_deadline unscaled-wait	2
 iptv-runtime/src/imports.rs::drop_cancels_active_imports_and_guide_checks_and_drains_pool unscaled-deadline	1
 iptv-runtime/src/imports.rs::drop_cancels_active_imports_and_guide_checks_and_drains_pool unscaled-wait	1

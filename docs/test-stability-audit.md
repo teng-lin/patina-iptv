@@ -1,5 +1,84 @@
 # Test stability audit
 
+## Contract caller audit, 20 December 2026
+
+This follow-up traces the [twelve contracts](../contracts/stability/README.md#coverage-matrix)
+from the decision in the model to selected callers at `0f49ba26c` (#1313).
+The [case inventory](test-stability-callers.tsv) identifies 36 distinct tests
+by harness name and baseline declaration line. The new spool regression has
+no baseline line. Verdicts describe the evidence that motivated the changes.
+The inventory covers 27 inspection risks, two demonstrated false passes and
+seven controls with no issue found in scope. All 36 ran. None of these
+counts estimates the number of flaky tests in the full suite.
+
+### What failed under a controlled change
+
+- **Two relay scenarios accepted the wrong payload.** In `iptv-net`'s
+  `live::serve`, substitute `&[0x47; 188]` for the first payload passed to
+  `write_with_idle_timeout`, keeping HTTP 200. The twelve-second burst and
+  credited-gap cases both passed at the baseline. Both failed when the
+  tests read the complete headers and compared the first packet with
+  `packet(2)`. Both passed with the original writer restored. Changing
+  the pre-roll lifetime alone failed to distinguish these tests.
+- **A missing file ended a recording wait.** The previous loop continued
+  only while metadata was readable and the spool held at most one packet.
+  Restoring that exit predicate in `resumed_media` failed the regression
+  with both paths missing. Require two whole packets on the spool or the
+  finalized file. This is a helper probe. The complete cold-start scenario
+  still checks the recorded bytes and could have failed later.
+- **The model omitted the minimum recording window.** At 60 MB free,
+  59 seconds remaining triggers the fallback hour and refusal. Exactly
+  60 seconds fits. AnTT rejected separate changes that excluded 59 from
+  the fallback or 60 from the usable window. Both Rust cases passed.
+
+### Where the proof applies
+
+Counts below refer to source sites at the baseline. Shared paths and search
+hits can overlap. Review a caller's event order before extending a result
+to another caller.
+
+| Category | Callers inspected and action | Assumption to keep checking |
+| --- | --- | --- |
+| 1 Target | Five guide refusals now select the intended channel within its editor row. Two bare guide-row waits concern navigation and reorder setup. | A row number alone cannot identify a channel after replacement. |
+| 2 Teardown | Check six compact entries and four fullscreen returns with the shared player history. Remote Stop now waits for source release. | The source observer cannot attest to native decoder teardown. |
+| 3 Clock | Two of four app waits on `reports_waiting()` advanced the clock. Both now use `wait_outside`. Removed the idle before the auxiliary source wait. | These reports come from an external worker. Timers that start work still need explicit advancement. |
+| 4 Freshness | All five `wait_for` calls on `REFUSED` now check for an absent toast before the action. | One blocked attempt per fixture. Overlapping attempts would require an ID. |
+| 5 Observer | Six recording transport tests now use `Recorded`, matching the player and preserving publication across a clear. Two strip tests shared an unconditional read. | A successful snapshot establishes one instant. Negatives need completion and retained history. |
+| 6 Release | Seven non-replay guide holds in `foundation_repair_fences` use the same fail-closed handler. The deletion case drops the sender. | Explicit release permits a response. A fixture configured to fail can still send 404. |
+| 7 Socket | Three of six paced tests now drive the real relay over a bounded duplex transport and check that registration costs zero virtual time. | Three remaining TCP tests exercise kernel delivery. The handshake model assumes a reliable stall signal. |
+| 8 Report | The shutdown test scales its entry and parking waits. The four app callers wait for a positive parked count. | A count identifies the right report only with one relevant import. The model covers one parked worker. |
+| 9 Space | Eighteen calls to `capture_fixture`, `record_verified_game` and `launched_recording` include twelve positive captures and six other paths. | The budget assumes known free bytes, an empty library and the modeled recording rate. |
+| 10 Image | Reviewed create, package and smoke scripts. Native macOS exercised release and reattachment of the same temporary image. | Exclusive destination ownership remains necessary. Do not infer safety for concurrent packaging to the same path. |
+| 11 Metadata | Four app observation sites now share `has_media_packet`. Three runtime sites read through fresh handles. | A frozen snapshot forces directory lag. Windows filesystem timing still needs native evidence. |
+| 12 Hooks | Two non-isolated callers of `held_worker_root` use keyed registration. Two of 55 entries in the hook inventory belong to this protocol. | The other 53 entries need separate review. The model assumes no live key reuse. |
+
+### Recheck and remaining work
+
+Run the Rust selectors from the TSV with `cargo test --locked`, the owning
+package, and `-- --exact` followed by the full name. Use `--features test-support`
+for app and runtime, `--test app` for app scenarios and `--lib` for source
+tests. On macOS, run these two selectors together.
+
+```sh
+python3 tools/ci/test-macos-dmg.py NativeRelease Verification.test_cleanup_waits_for_the_read_only_helper_to_release_its_lock
+```
+
+All 36 cases passed 20 ordinary and 20 loaded runs each.
+The Linux cohorts used four or eight assigned CPUs and one busy process
+per assigned CPU in loaded runs. The native tests ran on macOS 26.6 with
+four low-priority busy processes for load. The runs used each fixture's
+clock settings and no injected boundary delays. Controlled mutations ran
+separately. No naturally occurring flake was needed to demonstrate either
+false pass.
+
+The next inspection queue starts with the 35 remaining mutex-backed
+observers in 31 files listed in `architecture/stability.rs`. Cross-reference
+the baseline's 22 `.assert_quiet(` and 29 `.never(` call sites with the event
+that concludes each operation. These are candidate counts. Check the three
+remaining `pace_socket_clock` users separately under real TCP load, and
+force two imports to overlap before relying on a global report count in
+a multi-import scenario. Unlisted tests remain unassessed in this pass.
+
 ## Phase 12 baseline, 15 December 2026
 
 **Source review complete.** The initial inventory contained **6,722
