@@ -23,7 +23,9 @@ hickory-proto = { version = "0.26", default-features = false, features = ["std"]
 iptv-core = { workspace = true }
 
 [target.'cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))'.dev-dependencies]
+iptv-net = { workspace = true, features = ["vpn", "test-support"] }
 iptv-providers.workspace = true
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 
 [lints]
 workspace = true

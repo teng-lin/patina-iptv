@@ -122,12 +122,29 @@ class PeerControl(socketserver.BaseRequestHandler):
 
 
 def check(tmp, dns, echo, socks):
+    ca_cert = tmp / "ca.pem"
+    ca_key = tmp / "ca.key"
+    ca_der = tmp / "ca.der"
     cert = tmp / "test.pem"
     key = tmp / "test.key"
+    csr = tmp / "test.csr"
+    ext = tmp / "test.ext"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec",
                     "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
-                    "-subj", "/CN=edge.test", "-addext", "subjectAltName=DNS:edge.test",
-                    "-days", "1", "-keyout", key, "-out", cert], check=True)
+                    "-subj", "/CN=Patina Test CA",
+                    "-addext", "basicConstraints=critical,CA:TRUE",
+                    "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+                    "-days", "2", "-keyout", ca_key, "-out", ca_cert], check=True)
+    subprocess.run(["openssl", "x509", "-in", ca_cert, "-outform", "DER", "-out", ca_der],
+                   check=True)
+    ext.write_text("basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\n"
+                   "extendedKeyUsage=serverAuth\nsubjectAltName=DNS:edge.test\n")
+    subprocess.run(["openssl", "req", "-newkey", "ec",
+                    "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                    "-subj", "/CN=edge.test", "-keyout", key, "-out", csr], check=True)
+    subprocess.run(["openssl", "x509", "-req", "-in", csr, "-CA", ca_cert, "-CAkey", ca_key,
+                    "-CAcreateserial", "-extfile", ext, "-days", "1", "-out", cert], check=True)
+    ca_hex = ca_der.read_bytes().hex()
     pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
     config = {"inbounds": [], "outbounds": [{"type": "direct", "tag": "mock"}],
               "route": {"rules": [
@@ -180,7 +197,7 @@ def check(tmp, dns, echo, socks):
             # Continue draining the proxy log during the larger DNS matrix.
             drain = threading.Thread(target=deque, args=(proc.stderr, 0))
             drain.start()
-            env = dict(os.environ, PATINA_TEST_PROXY_PIN=pin,
+            env = dict(os.environ, PATINA_TEST_PROXY_CA=ca_hex, PATINA_TEST_PROXY_PIN=pin,
                        PATINA_TEST_PROXY_PORTS=",".join(map(str, ports)))
             with socketserver.TCPServer(("127.0.0.1", 18082), PeerControl) as control:
                 control.peer = proc
@@ -193,7 +210,8 @@ def check(tmp, dns, echo, socks):
                     control.shutdown()
             expected = [f"host: {name}.test:8080\r\n".encode() for i in range(len(ports))
                         for name in ("stream", "public", "six", f"rebind{i}", "public")]
-            expected.extend([b"host: stream.test:8080\r\n"] * len(ports))
+            # 4 live subscription-feed round trips plus 1 post-recovery fetch per inbound.
+            expected.extend([b"host: stream.test:8080\r\n"] * (4 + len(ports)))
             if hits != expected:
                 raise RuntimeError("unexpected upstream request count or Host header")
             # A and AAAA are concurrent. Count by type without assuming
@@ -201,7 +219,7 @@ def check(tmp, dns, echo, socks):
             lookups = [name for i in range(len(ports))
                        for name in ("stream", "public", "six", "stream", "mixed", "dual",
                                     "empty", f"rebind{i}", f"rebind{i}", "public", "stream")]
-            lookups.extend(["stream"] * len(ports))
+            lookups.extend(["stream"] * (4 + len(ports)))
             if Counter(questions) != Counter((name, kind) for name in lookups for kind in (1, 28)):
                 raise RuntimeError("unexpected DNS question or missing policy check")
         finally:

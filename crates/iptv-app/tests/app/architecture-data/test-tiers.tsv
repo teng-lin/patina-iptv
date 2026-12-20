@@ -167,6 +167,7 @@ fake-store	stores/settings_screen.rs	tests::clearing_watch_history_refreshes_on_
 fake-store	stores/settings_screen.rs	tests::vpn_needs_a_profile_and_stays_enabled_while_blocked
 fake-store	stores/settings_screen/mappings.rs	tests::search_assign_review_and_remove_a_provider_mapping
 fake-store	stores/settings_screen/vpn.rs	tests::blocked_banner_keys_dispatch_switch_retry_turn_off_and_open_settings
+fake-store	stores/settings_screen/vpn.rs	tests::cert_pin_flow_validates_sets_and_clears
 fake-store	stores/settings_screen/vpn.rs	tests::enter_link_and_custom_dns_flows_cover_validation_submit_and_cancel
 fake-store	stores/settings_screen/vpn.rs	tests::phone_setup_handles_start_failure_extend_fallback_incoming_and_expiry
 fake-store	stores/settings_screen/vpn.rs	tests::server_picker_import_cached_and_dns_picker_dpad_navigation

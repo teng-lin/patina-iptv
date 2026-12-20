@@ -100,6 +100,12 @@ pub static COMMANDS: &[Command] = &[
     Command::new(
         S::Vpn,
         "",
+        "vpn.cert_pin",
+        key("Pin a SHA-256 certificate fingerprint to trust a self-signed VPN server."),
+    ),
+    Command::new(
+        S::Vpn,
+        "",
         "vpn.setup_phone",
         key("Scan a QR code with your phone to send a VPN link or config file over local Wi-Fi."),
     ),

@@ -20,6 +20,8 @@ pub(crate) struct VpnSummary {
     pub server_label: Option<String>,
     pub dns: Option<IpAddr>,
     pub dns_from_config: bool,
+    pub cert_pin: Option<[u8; 32]>,
+    pub supports_cert_pin: bool,
     pub has_subscription: bool,
     pub servers: Vec<(String, &'static str)>,
     pub selected_server: Option<usize>,
@@ -91,6 +93,7 @@ pub(crate) enum VpnCommand {
     SelectServer(usize),
     UpdateServers,
     SetDns(IpAddr),
+    SetCertPin(Option<[u8; 32]>),
     RemoveProfile,
     Retry,
     StartPhoneHandoff,
@@ -120,6 +123,7 @@ pub(crate) enum Operation {
     },
     SelectServer(usize),
     SetDns(IpAddr),
+    SetCertPin(Option<[u8; 32]>),
     Reconnect,
     Delete,
 }
@@ -218,6 +222,7 @@ pub(crate) async fn operation(runtime: &Runtime, op: Operation) -> Option<Status
         Operation::Inspect
             | Operation::SelectServer(_)
             | Operation::SetDns(_)
+            | Operation::SetCertPin(_)
             | Operation::Reconnect
             | Operation::SaveCached { replace: true, .. }
             | Operation::ImportReplace(_)
@@ -249,6 +254,9 @@ pub(crate) async fn operation(runtime: &Runtime, op: Operation) -> Option<Status
             }
             Operation::SetDns(dns) => {
                 let _ = dns;
+            }
+            Operation::SetCertPin(pin) => {
+                let _ = pin;
             }
             Operation::Reconnect | Operation::Delete | Operation::Inspect => {}
         }

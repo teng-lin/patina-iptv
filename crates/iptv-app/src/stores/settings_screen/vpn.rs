@@ -69,12 +69,43 @@ pub(crate) enum VpnAction {
     OpenBlockedSwitchServer,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LinkMode {
+    Import,
+    CustomDns,
+    CertPin,
+}
+
+fn parse_cert_pin_hex(text: &str) -> Option<[u8; 32]> {
+    let mut hex = [0u8; 64];
+    let mut len = 0usize;
+    for b in text.bytes() {
+        if b == b':' {
+            continue;
+        }
+        if !b.is_ascii_hexdigit() || len >= 64 {
+            return None;
+        }
+        hex[len] = b;
+        len += 1;
+    }
+    if len != 64 {
+        return None;
+    }
+    let hex_str = std::str::from_utf8(&hex).ok()?;
+    let mut out = [0u8; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex_str[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    (out != [0; 32]).then_some(out)
+}
+
 pub(super) enum VpnFlow {
     EnterLink {
         text: String,
         error: Option<String>,
         busy: bool,
-        custom_dns: bool,
+        mode: LinkMode,
     },
     PhoneSetup {
         short_url: String,
@@ -106,6 +137,7 @@ pub(super) trait VpnControls {
     fn vpn_editing_text(&self) -> bool;
     fn clear_vpn_flow(&self);
     fn open_vpn_enter_link(&self, custom_dns: bool);
+    fn open_vpn_cert_pin(&self);
     fn open_vpn_server_picker_cached(&self);
     fn open_vpn_dns_picker(&self);
     fn open_vpn_phone_setup(&self);
@@ -143,17 +175,17 @@ impl VpnControls for SettingsStore {
                 text,
                 error,
                 busy,
-                custom_dns,
+                mode,
             }) => Some(VpnEditorView::Link {
-                title: if *custom_dns {
-                    tr("Custom DNS server").to_owned()
-                } else {
-                    tr("Enter VPN link").to_owned()
+                title: match mode {
+                    LinkMode::CustomDns => tr("Custom DNS server").to_owned(),
+                    LinkMode::CertPin => tr("Certificate pin (SHA-256)").to_owned(),
+                    LinkMode::Import => tr("Enter VPN link").to_owned(),
                 },
-                placeholder: if *custom_dns {
-                    "1.1.1.1"
-                } else {
-                    tr("https://… or vless:// / ss:// / hy2://")
+                placeholder: match mode {
+                    LinkMode::CustomDns => "1.1.1.1",
+                    LinkMode::CertPin => tr("64-character hex SHA-256 (leave blank to clear)"),
+                    LinkMode::Import => tr("https://… or vless:// / ss:// / hy2://"),
                 },
                 text: text.clone(),
                 note: if *busy {
@@ -283,7 +315,33 @@ impl VpnControls for SettingsStore {
             text: String::new(),
             error: None,
             busy: false,
-            custom_dns,
+            mode: if custom_dns {
+                LinkMode::CustomDns
+            } else {
+                LinkMode::Import
+            },
+        }));
+    }
+
+    fn open_vpn_cert_pin(&self) {
+        let current = self
+            .vpn_summary
+            .get_untracked()
+            .cert_pin
+            .map(|pin| {
+                use std::fmt::Write as _;
+                let mut hex = String::with_capacity(64);
+                for byte in pin {
+                    let _ = write!(hex, "{byte:02x}");
+                }
+                hex
+            })
+            .unwrap_or_default();
+        self.set_vpn_flow(Some(VpnFlow::EnterLink {
+            text: current,
+            error: None,
+            busy: false,
+            mode: LinkMode::CertPin,
         }));
     }
 
@@ -461,19 +519,16 @@ impl VpnControls for SettingsStore {
                 self.redraw_vpn();
             }
             VpnAction::SubmitLink => {
-                let (text, custom_dns, busy) = self.vpn_flow.with(|f| match &*f.borrow() {
+                let (text, mode, busy) = self.vpn_flow.with(|f| match &*f.borrow() {
                     Some(VpnFlow::EnterLink {
-                        text,
-                        custom_dns,
-                        busy,
-                        ..
-                    }) => (text.clone(), *custom_dns, *busy),
-                    _ => (String::new(), false, true),
+                        text, mode, busy, ..
+                    }) => (text.clone(), *mode, *busy),
+                    _ => (String::new(), LinkMode::Import, true),
                 });
                 if busy {
                     return;
                 }
-                if custom_dns {
+                if mode == LinkMode::CustomDns {
                     match text.trim().parse::<IpAddr>() {
                         Ok(ip) => {
                             self.keyboard().dismiss_keyboard();
@@ -493,6 +548,41 @@ impl VpnControls for SettingsStore {
                                 {
                                     *error = Some(
                                         tr("Enter a valid IPv4 or IPv6 address (for example 1.1.1.1).")
+                                            .to_owned(),
+                                    );
+                                }
+                            });
+                            self.redraw_vpn();
+                        }
+                    }
+                    return;
+                }
+                if mode == LinkMode::CertPin {
+                    let trimmed = text.trim();
+                    let parsed = if trimmed.is_empty() {
+                        Ok(None)
+                    } else {
+                        parse_cert_pin_hex(trimmed).map(Some).ok_or(())
+                    };
+                    match parsed {
+                        Ok(pin) => {
+                            self.keyboard().dismiss_keyboard();
+                            self.clear_vpn_flow();
+                            let port = self.port();
+                            let task = port.vpn_command(VpnCommand::SetCertPin(pin));
+                            self.tasks().spawn(Box::pin(async move {
+                                if matches!(task.await, VpnReply::Ok(true)) && store.owner.is_live()
+                                {
+                                    store.refresh_vpn_summary();
+                                }
+                            }));
+                        }
+                        Err(()) => {
+                            self.vpn_flow.with(|f| {
+                                if let Some(VpnFlow::EnterLink { error, .. }) = &mut *f.borrow_mut()
+                                {
+                                    *error = Some(
+                                        tr("Enter a 64-character hex SHA-256 fingerprint, or leave blank to clear.")
                                             .to_owned(),
                                     );
                                 }
@@ -1031,6 +1121,10 @@ mod tests {
                 VpnCommand::SelectServer(i) => format!("SelectServer({i})"),
                 VpnCommand::UpdateServers => "UpdateServers".to_owned(),
                 VpnCommand::SetDns(ip) => format!("SetDns({ip})"),
+                VpnCommand::SetCertPin(pin) => match pin {
+                    Some(_) => "SetCertPin(Some)".to_owned(),
+                    None => "SetCertPin(None)".to_owned(),
+                },
                 VpnCommand::RemoveProfile => "RemoveProfile".to_owned(),
                 VpnCommand::Retry => "Retry".to_owned(),
                 VpnCommand::StartPhoneHandoff => "StartPhoneHandoff".to_owned(),
@@ -1537,6 +1631,67 @@ mod tests {
                 assert!(store.vpn_banner_key(Key::Ok));
                 assert!(store.vpn_banner_key(Key::Left));
                 assert!(!store.vpn_banner_key(Key::Up));
+            },
+        );
+    }
+
+    #[test]
+    fn cert_pin_flow_validates_sets_and_clears() {
+        with_vpn_store(
+            |cmd| match cmd {
+                VpnCommand::InspectSummary => Box::pin(async {
+                    VpnReply::Summary(VpnSummary {
+                        has_profile: true,
+                        supports_cert_pin: true,
+                        ..VpnSummary::default()
+                    })
+                }),
+                VpnCommand::SetCertPin(_) => Box::pin(async { VpnReply::Ok(true) }),
+                _ => Box::pin(async { VpnReply::Done }),
+            },
+            |store, state, _dismissed, pool| {
+                store.open_vpn_cert_pin();
+                // Invalid pin shows inline error and sends nothing.
+                store.vpn_action_inner(VpnAction::SetLinkText("not-a-pin".to_owned()));
+                store.vpn_action_inner(VpnAction::SubmitLink);
+                assert!(matches!(
+                    store.vpn_ui_inner().editor,
+                    Some(VpnEditorView::Link { ref note, .. }) if !note.is_empty()
+                ));
+                assert!(
+                    !state
+                        .commands
+                        .borrow()
+                        .iter()
+                        .any(|c| c.starts_with("SetCertPin"))
+                );
+
+                // Valid 64-char hex pin sends SetCertPin(Some) and closes editor.
+                let pin = "ab".repeat(32);
+                store.vpn_action_inner(VpnAction::SetLinkText(pin));
+                store.vpn_action_inner(VpnAction::SubmitLink);
+                pool.run_until_stalled();
+                assert!(store.vpn_ui_inner().editor.is_none());
+                assert!(
+                    state
+                        .commands
+                        .borrow()
+                        .iter()
+                        .any(|c| c == "SetCertPin(Some)")
+                );
+
+                // Blank submission clears the pin via SetCertPin(None).
+                store.open_vpn_cert_pin();
+                store.vpn_action_inner(VpnAction::SetLinkText(String::new()));
+                store.vpn_action_inner(VpnAction::SubmitLink);
+                pool.run_until_stalled();
+                assert!(
+                    state
+                        .commands
+                        .borrow()
+                        .iter()
+                        .any(|c| c == "SetCertPin(None)")
+                );
             },
         );
     }

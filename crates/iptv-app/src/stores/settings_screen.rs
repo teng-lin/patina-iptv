@@ -296,6 +296,13 @@ pub(crate) trait SettingsPort {
                     Offer::Hidden
                 }
             }
+            "vpn.cert_pin" => {
+                if has_profile && summary.is_some_and(|s| s.supports_cert_pin) {
+                    Offer::Active
+                } else {
+                    Offer::Hidden
+                }
+            }
             _ => offer,
         }
     }
@@ -1152,6 +1159,28 @@ impl SettingsStore {
                             lit,
                         }
                     }
+                    Row::Command(c) if c.key == "vpn.cert_pin" => {
+                        let summary = self.vpn_summary.get();
+                        let value = match summary.cert_pin {
+                            Some(pin) => {
+                                let prefix = format!(
+                                    "{:02x}{:02x}{:02x}{:02x}",
+                                    pin[0], pin[1], pin[2], pin[3]
+                                );
+                                trf("Pinned ({prefix}…)", &[("prefix", prefix.as_str().into())])
+                            }
+                            None => tr("Default (trusted CAs)").to_owned(),
+                        };
+                        SettingsRowView {
+                            id,
+                            kind: SettingsRowKind::Button,
+                            title: words::label(c.key).to_owned(),
+                            note: tr("Trust a self-signed server by SHA-256").to_owned(),
+                            value,
+                            swatch: None,
+                            lit,
+                        }
+                    }
                     Row::Command(c) => {
                         let note = match status {
                             Status::NotYet => tr("Not available yet").to_owned(),
@@ -1654,6 +1683,7 @@ impl SettingsStore {
                 }));
             }
             "vpn.dns" => self.open_vpn_dns_picker(),
+            "vpn.cert_pin" => self.open_vpn_cert_pin(),
             "vpn.setup_phone" => self.open_vpn_phone_setup(),
             "vpn.enter_link" => self.open_vpn_enter_link(false),
             "vpn.paste" | "vpn.scan_qr" | "vpn.import_file" => {

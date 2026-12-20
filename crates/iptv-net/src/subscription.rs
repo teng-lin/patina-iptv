@@ -80,15 +80,28 @@ fn supported_keys(v: &Value, keys: &str) -> bool {
     })
 }
 
-fn node(
-    kind: &str,
-    name: &str,
-    host: &str,
-    port: &str,
-    sni: &str,
-    user: &str,
-    secret: &str,
-) -> Option<Node> {
+struct NodeSpec<'a> {
+    kind: &'a str,
+    name: &'a str,
+    host: &'a str,
+    port: &'a str,
+    sni: &'a str,
+    cert_pin: &'a str,
+    user: &'a str,
+    secret: &'a str,
+}
+
+fn node(spec: NodeSpec<'_>) -> Option<Node> {
+    let NodeSpec {
+        kind,
+        name,
+        host,
+        port,
+        sni,
+        cert_pin,
+        user,
+        secret,
+    } = spec;
     let endpoint = SocketAddr::new(host.parse().ok()?, port.parse().ok()?);
     let protocol = match kind {
         "shadowsocks" | "ss" => "Shadowsocks",
@@ -99,7 +112,7 @@ fn node(
         "socks" | "socks5" => "SOCKS5",
         _ => return None,
     };
-    for value in [sni, user, secret] {
+    for value in [sni, cert_pin, user, secret] {
         if value.chars().any(|c| c.is_control() || c.is_whitespace()) {
             return None;
         }
@@ -108,6 +121,16 @@ fn node(
     use std::fmt::Write;
     if protocol != "Shadowsocks" {
         writeln!(body, "ServerName={sni}").ok()?;
+        if !cert_pin.is_empty() {
+            let pin = crate::vpn_profile::parse_cert_pin(cert_pin).ok()?;
+            write!(body, "CertPin=").ok()?;
+            for byte in pin {
+                write!(body, "{byte:02x}").ok()?;
+            }
+            writeln!(body).ok()?;
+        }
+    } else if !cert_pin.is_empty() {
+        return None;
     }
     match protocol {
         "Shadowsocks" => writeln!(body, "Method={user}\nPassword={secret}").ok()?,
@@ -161,14 +184,15 @@ fn outbound(v: &Value, sing: bool) -> Option<Node> {
     } else {
         if !supported_keys(
             v,
-            "type name server port cipher password username uuid alterId tls servername sni skip-cert-verify network udp flow",
+            "type name server port cipher password username uuid alterId tls servername sni fingerprint skip-cert-verify network udp flow",
         ) {
             return None;
         }
         if kind == "ss"
             && (v.get("tls").is_some_and(|tls| tls != false)
                 || v.get("servername").is_some()
-                || v.get("sni").is_some())
+                || v.get("sni").is_some()
+                || v.get("fingerprint").is_some())
         {
             return None;
         }
@@ -207,15 +231,21 @@ fn outbound(v: &Value, sing: bool) -> Option<Node> {
         "ss" | "shadowsocks" => v[method].as_str()?,
         _ => v.get("username").map_or(Some(""), Value::as_str)?,
     };
-    node(
+    let cert_pin = if sing {
+        ""
+    } else {
+        v.get("fingerprint").map_or(Some(""), Value::as_str)?
+    };
+    node(NodeSpec {
         kind,
-        v[label].as_str().unwrap_or(""),
-        v["server"].as_str()?,
-        &field(v, port)?,
-        sni.as_str().unwrap_or(""),
+        name: v[label].as_str().unwrap_or(""),
+        host: v["server"].as_str()?,
+        port: &field(v, port)?,
+        sni: sni.as_str().unwrap_or(""),
+        cert_pin,
         user,
-        v.get("password").map_or(Some(""), Value::as_str)?,
-    )
+        secret: v.get("password").map_or(Some(""), Value::as_str)?,
+    })
 }
 
 fn unescape(text: &str) -> Option<String> {
@@ -235,15 +265,16 @@ fn link(line: &str) -> Option<Node> {
         {
             return None;
         }
-        return node(
-            "vmess",
-            v["ps"].as_str().unwrap_or(""),
-            v["add"].as_str()?,
-            &field(&v, "port")?,
-            v["sni"].as_str()?,
-            v["id"].as_str()?,
-            "",
-        );
+        return node(NodeSpec {
+            kind: "vmess",
+            name: v["ps"].as_str().unwrap_or(""),
+            host: v["add"].as_str()?,
+            port: &field(&v, "port")?,
+            sni: v["sni"].as_str()?,
+            cert_pin: "",
+            user: v["id"].as_str()?,
+            secret: "",
+        });
     }
     let url = Url::parse(line).ok()?;
     let kind = url.scheme();
@@ -251,10 +282,14 @@ fn link(line: &str) -> Option<Node> {
         return None;
     }
     let mut sni = None;
+    let mut pin = None;
     let mut tls = false;
     for (k, v) in url.query_pairs() {
         match (k.as_ref(), v.as_ref()) {
             ("sni", _) if sni.is_none() => sni = Some(v.into_owned()),
+            ("pinSHA256", _) if pin.is_none() && matches!(kind, "hy2" | "hysteria2") => {
+                pin = Some(v.into_owned());
+            }
             ("security", "tls") if !tls => tls = true,
             ("encryption", "none")
             | ("type", "tcp" | "raw")
@@ -268,22 +303,55 @@ fn link(line: &str) -> Option<Node> {
     let port = url.port()?.to_string();
     let user = Zeroizing::new(unescape(url.username())?);
     let sni = sni.as_deref().unwrap_or("");
+    let pin = pin.as_deref().unwrap_or("");
     match kind {
         "ss" if !tls && sni.is_empty() => {
             if let Some(password) = url.password() {
                 let password = Zeroizing::new(unescape(password)?);
-                return node(kind, &name, host, &port, "", &user, &password);
+                return node(NodeSpec {
+                    kind,
+                    name: &name,
+                    host,
+                    port: &port,
+                    sni: "",
+                    cert_pin: "",
+                    user: &user,
+                    secret: &password,
+                });
             }
             let auth = decode(&user)?;
             let (method, password) = auth.split_once(':')?;
-            node(kind, &name, host, &port, "", method, password)
+            node(NodeSpec {
+                kind,
+                name: &name,
+                host,
+                port: &port,
+                sni: "",
+                cert_pin: "",
+                user: method,
+                secret: password,
+            })
         }
-        "vless" if tls && url.password().is_none() => {
-            node(kind, &name, host, &port, sni, &user, "")
-        }
-        "hy2" | "hysteria2" if url.password().is_none() => {
-            node(kind, &name, host, &port, sni, "", &user)
-        }
+        "vless" if tls && url.password().is_none() => node(NodeSpec {
+            kind,
+            name: &name,
+            host,
+            port: &port,
+            sni,
+            cert_pin: "",
+            user: &user,
+            secret: "",
+        }),
+        "hy2" | "hysteria2" if url.password().is_none() => node(NodeSpec {
+            kind,
+            name: &name,
+            host,
+            port: &port,
+            sni,
+            cert_pin: pin,
+            user: "",
+            secret: &user,
+        }),
         _ => None,
     }
 }
@@ -441,5 +509,27 @@ mod tests {
             assert!(stats.nodes.is_empty());
             assert_eq!(stats.skipped, 1);
         }
+        let pin = "ab".repeat(32);
+        let hy2_pinned = format!("hy2://generated@{SERVER}:443?sni=edge.test&pinSHA256={pin}#Pin");
+        let parsed = Feed::parse(hy2_pinned.as_bytes()).unwrap();
+        let raw = parsed.nodes[0].profile(DNS).unwrap();
+        let Profile::Proxy(proxy) = Profile::parse(&raw).unwrap() else {
+            panic!("expected proxy");
+        };
+        assert_eq!(proxy.cert_pin, Some([0xab; 32]));
+
+        let clash_pinned = format!(
+            "proxies:\n  - {{name: Pin, type: vless, server: {SERVER}, port: 443, uuid: {UUID}, tls: true, servername: edge.test, fingerprint: {pin}}}\n"
+        );
+        let parsed = Feed::parse(clash_pinned.as_bytes()).unwrap();
+        let raw = parsed.nodes[0].profile(DNS).unwrap();
+        let Profile::Proxy(proxy) = Profile::parse(&raw).unwrap() else {
+            panic!("expected proxy");
+        };
+        assert_eq!(proxy.cert_pin, Some([0xab; 32]));
+
+        // Invalid pin or pin on Shadowsocks is still rejected.
+        let bad_hy2 = format!("hy2://generated@{SERVER}:443?sni=edge.test&pinSHA256=bad");
+        assert!(Feed::parse(bad_hy2.as_bytes()).is_none());
     }
 }

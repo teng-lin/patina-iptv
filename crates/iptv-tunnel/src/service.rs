@@ -52,7 +52,7 @@ impl Service {
     pub(crate) fn attach(profile: Profile, route: Route) -> io::Result<Self> {
         let outbound = Arc::new(match profile {
             Profile::WireGuard(wg) => Outbound::wireguard(wg)?,
-            Profile::Proxy(proxy) => Outbound::proxy(proxy, None)?,
+            Profile::Proxy(proxy) => Outbound::proxy(proxy, TlsTrust::default())?,
         });
         let (tx, status) = watch::channel(VpnState::Connecting);
         let task = tokio::spawn(supervise(route.clone(), outbound, tx));
@@ -164,8 +164,14 @@ fn destination(address: SocketAddr, network: Network) -> Metadata {
     }
 }
 
+#[derive(Clone, Default)]
+struct TlsTrust {
+    pin: Option<[u8; 32]>,
+    additional_roots: Vec<Vec<u8>>,
+}
+
 impl Outbound {
-    fn proxy(p: Proxy, pin: Option<[u8; 32]>) -> io::Result<Self> {
+    fn proxy(p: Proxy, trust: TlsTrust) -> io::Result<Self> {
         use meow_proxy::{
             Hy2Adapter, Hy2Options, TransportChain, VlessAdapter, VmessAdapter,
             dialer::DirectDialer, vmess::Security,
@@ -174,9 +180,11 @@ impl Outbound {
         let server = p.endpoint.ip().to_string();
         let port = p.endpoint.port();
         let tcp_dns = matches!(p.auth, Auth::Socks5(_) | Auth::HttpConnect(_));
+        let effective_pin = trust.pin.or(p.cert_pin);
         let config = || {
             let mut config = TlsConfig::new(p.server_name.as_deref().ok_or_else(invalid)?);
-            config.cert_pin = pin;
+            config.cert_pin = effective_pin;
+            config.additional_roots = trust.additional_roots.clone();
             Ok::<_, io::Error>(config)
         };
         let credentials = |login: iptv_net::vpn_profile::Login| {
@@ -267,7 +275,7 @@ impl Outbound {
                         obfs_password: None,
                         ports: None,
                         hop_interval: None,
-                        fingerprint: pin
+                        fingerprint: effective_pin
                             .map(|bytes| bytes.iter().map(|b| format!("{b:02x}")).collect()),
                         fast_open: false,
                         windows: Default::default(),
@@ -539,6 +547,462 @@ mod tests {
         }
     }
 
+    fn sha256_der(data: &[u8]) -> [u8; 32] {
+        const K: [u32; 64] = [
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+            0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+            0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+            0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+            0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+            0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+            0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+            0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+            0xc67178f2,
+        ];
+        let mut h: [u32; 8] = [
+            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+            0x5be0cd19,
+        ];
+        let mut msg = data.to_vec();
+        msg.push(0x80);
+        while msg.len() % 64 != 56 {
+            msg.push(0);
+        }
+        msg.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+        for block in msg.as_chunks::<64>().0 {
+            let mut w = [0u32; 64];
+            for (i, word) in block.as_chunks::<4>().0.iter().enumerate() {
+                w[i] = u32::from_be_bytes(*word);
+            }
+            for i in 16..64 {
+                let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+                let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+                w[i] = w[i - 16]
+                    .wrapping_add(s0)
+                    .wrapping_add(w[i - 7])
+                    .wrapping_add(s1);
+            }
+            let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+            for i in 0..64 {
+                let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+                let ch = (e & f) ^ ((!e) & g);
+                let t1 = hh
+                    .wrapping_add(s1)
+                    .wrapping_add(ch)
+                    .wrapping_add(K[i])
+                    .wrapping_add(w[i]);
+                let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+                let maj = (a & b) ^ (a & c) ^ (b & c);
+                let t2 = s0.wrapping_add(maj);
+                hh = g;
+                g = f;
+                f = e;
+                e = d.wrapping_add(t1);
+                d = c;
+                c = b;
+                b = a;
+                a = t1.wrapping_add(t2);
+            }
+            for (slot, delta) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+                *slot = slot.wrapping_add(delta);
+            }
+        }
+        let mut out = [0u8; 32];
+        for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(h) {
+            *chunk = word.to_be_bytes();
+        }
+        out
+    }
+
+    fn parse_hex_bytes(hex: &str) -> Vec<u8> {
+        assert_eq!(hex.len() % 2, 0, "hex string must have even length");
+        (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn base64_encode(input: &[u8], url_safe: bool, pad: bool) -> String {
+        const STD: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        const URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let table = if url_safe { URL } else { STD };
+        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+        for chunk in input.chunks(3) {
+            let b0 = u32::from(chunk[0]);
+            let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+            let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            out.push(table[((n >> 18) & 63) as usize] as char);
+            out.push(table[((n >> 12) & 63) as usize] as char);
+            if chunk.len() > 1 {
+                out.push(table[((n >> 6) & 63) as usize] as char);
+            } else if pad {
+                out.push('=');
+            }
+            if chunk.len() > 2 {
+                out.push(table[(n & 63) as usize] as char);
+            } else if pad {
+                out.push('=');
+            }
+        }
+        out
+    }
+
+    const TEST_UUID: &str = "01234567-89ab-4cde-abcd-0123456789ab";
+    const TEST_SS_METHODS: [(&str, &str); 6] = [
+        ("aes-128-gcm", "generated-secret"),
+        ("aes-256-gcm", "generated-secret"),
+        ("chacha20-ietf-poly1305", "generated-secret"),
+        ("2022-blake3-aes-128-gcm", "AQEBAQEBAQEBAQEBAQEBAQ=="),
+        (
+            "2022-blake3-aes-256-gcm",
+            "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        ),
+        (
+            "2022-blake3-chacha20-poly1305",
+            "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        ),
+    ];
+
+    fn build_subscription_feeds(ports: &[u16; 11]) -> [(&'static str, Vec<u8>, usize); 4] {
+        use std::fmt::Write as _;
+        let mut clash = String::from("proxies:\n");
+        let _ = writeln!(
+            clash,
+            "  - {{name: vmess, type: vmess, server: 192.0.2.1, port: {}, uuid: {TEST_UUID}, alterId: 0, cipher: aes-128-gcm, tls: true, servername: edge.test, network: tcp}}",
+            ports[0]
+        );
+        let _ = writeln!(
+            clash,
+            "  - {{name: vless, type: vless, server: 192.0.2.1, port: {}, uuid: {TEST_UUID}, tls: true, servername: edge.test, network: tcp}}",
+            ports[1]
+        );
+        let _ = writeln!(
+            clash,
+            "  - {{name: hysteria2, type: hysteria2, server: 192.0.2.1, port: {}, password: generated-secret, sni: edge.test}}",
+            ports[2]
+        );
+        let _ = writeln!(
+            clash,
+            "  - {{name: socks5, type: socks5, server: 192.0.2.1, port: {}, username: generated, password: generated-secret, tls: true, sni: edge.test}}",
+            ports[3]
+        );
+        let _ = writeln!(
+            clash,
+            "  - {{name: http, type: http, server: 192.0.2.1, port: {}, username: generated, password: generated-secret, tls: true, sni: edge.test}}",
+            ports[4]
+        );
+        for (idx, (method, password)) in TEST_SS_METHODS.iter().enumerate() {
+            let _ = writeln!(
+                clash,
+                "  - {{name: ss-{idx}, type: ss, server: 192.0.2.1, port: {}, cipher: {method}, password: \"{password}\"}}",
+                ports[5 + idx]
+            );
+        }
+
+        let mut sing_entries = vec![
+            format!(
+                r#"{{"tag":"vmess","type":"vmess","server":"192.0.2.1","server_port":{},"uuid":"{TEST_UUID}","alter_id":0,"security":"aes-128-gcm","tls":{{"enabled":true,"server_name":"edge.test"}}}}"#,
+                ports[0]
+            ),
+            format!(
+                r#"{{"tag":"vless","type":"vless","server":"192.0.2.1","server_port":{},"uuid":"{TEST_UUID}","tls":{{"enabled":true,"server_name":"edge.test"}}}}"#,
+                ports[1]
+            ),
+            format!(
+                r#"{{"tag":"hysteria2","type":"hysteria2","server":"192.0.2.1","server_port":{},"password":"generated-secret","tls":{{"enabled":true,"server_name":"edge.test"}}}}"#,
+                ports[2]
+            ),
+            format!(
+                r#"{{"tag":"socks5","type":"socks","server":"192.0.2.1","server_port":{},"version":"5","username":"generated","password":"generated-secret","tls":{{"enabled":true,"server_name":"edge.test"}}}}"#,
+                ports[3]
+            ),
+            format!(
+                r#"{{"tag":"http","type":"http","server":"192.0.2.1","server_port":{},"username":"generated","password":"generated-secret","tls":{{"enabled":true,"server_name":"edge.test"}}}}"#,
+                ports[4]
+            ),
+        ];
+        for (idx, (method, password)) in TEST_SS_METHODS.iter().enumerate() {
+            sing_entries.push(format!(
+                r#"{{"tag":"ss-{idx}","type":"shadowsocks","server":"192.0.2.1","server_port":{},"method":"{method}","password":"{password}"}}"#,
+                ports[5 + idx]
+            ));
+        }
+        let sing = format!(r#"{{"outbounds":[{}]}}"#, sing_entries.join(","));
+
+        let vmess_json = format!(
+            r#"{{"v":"2","ps":"vmess","add":"192.0.2.1","port":"{}","id":"{TEST_UUID}","aid":0,"scy":"aes-128-gcm","net":"tcp","type":"none","tls":"tls","sni":"edge.test"}}"#,
+            ports[0]
+        );
+        let mut v2ray = vec![
+            format!(
+                "vmess://{}",
+                base64_encode(vmess_json.as_bytes(), false, true)
+            ),
+            format!(
+                "vless://{TEST_UUID}@192.0.2.1:{}?security=tls&sni=edge.test&type=tcp&encryption=none#vless",
+                ports[1]
+            ),
+            format!(
+                "hy2://generated-secret@192.0.2.1:{}?sni=edge.test#hysteria2",
+                ports[2]
+            ),
+        ];
+        for (idx, (method, password)) in TEST_SS_METHODS.iter().enumerate() {
+            let userinfo = base64_encode(format!("{method}:{password}").as_bytes(), true, false);
+            v2ray.push(format!(
+                "ss://{userinfo}@192.0.2.1:{}#ss-{idx}",
+                ports[5 + idx]
+            ));
+        }
+        let v2ray_plain = v2ray.join("\n");
+        let v2ray_b64 = base64_encode(v2ray_plain.as_bytes(), false, true);
+
+        [
+            ("clash", clash.into_bytes(), 11),
+            ("sing-box", sing.into_bytes(), 11),
+            ("v2rayN-plain", v2ray_plain.into_bytes(), 9),
+            ("v2rayN-base64", v2ray_b64.into_bytes(), 9),
+        ]
+    }
+
+    #[test]
+    fn subscription_feeds_round_trip_to_proxy_adapters() {
+        use iptv_net::subscription::Feed;
+        let ports = [
+            18100, 18101, 18102, 18103, 18104, 18105, 18106, 18107, 18108, 18109, 18110,
+        ];
+        let dns: IpAddr = "192.0.2.2".parse().unwrap();
+        for (format_name, raw_feed, expected_nodes) in build_subscription_feeds(&ports) {
+            let feed = Feed::parse(&raw_feed).unwrap_or_else(|| panic!("{format_name} must parse"));
+            assert_eq!(feed.skipped, 0, "{format_name} must not skip valid nodes");
+            assert_eq!(feed.nodes.len(), expected_nodes, "{format_name} node count");
+            for node in &feed.nodes {
+                let raw_profile = node
+                    .profile(dns)
+                    .unwrap_or_else(|| panic!("{format_name} {} profile", node.label));
+                let Profile::Proxy(proxy) = Profile::parse(&raw_profile).unwrap() else {
+                    panic!("{format_name} {} must parse as Proxy", node.label);
+                };
+                let expected_protocol = if node.protocol == "Hysteria2" {
+                    "Hysteria 2"
+                } else {
+                    node.protocol
+                };
+                assert_eq!(Profile::Proxy(proxy).protocol(), expected_protocol);
+                let Profile::Proxy(proxy) = Profile::parse(&raw_profile).unwrap() else {
+                    unreachable!()
+                };
+                Outbound::proxy(proxy, TlsTrust::default())
+                    .unwrap_or_else(|e| panic!("{format_name} {} adapter: {e}", node.label));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn tls_proxies_enforce_real_webpki_ca_chain_and_hostname() {
+        use iptv_net::testing::scaled_duration;
+        use meow_transport::tls::server::{TlsServer, TlsServerConfig};
+        use rcgen::{
+            BasicConstraints, CertificateParams, DistinguishedName, DnType,
+            ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose, date_time_ymd,
+        };
+
+        let mut ca_params = CertificateParams::default();
+        ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+        let mut ca_dn = DistinguishedName::new();
+        ca_dn.push(DnType::CommonName, "Patina Test CA");
+        ca_params.distinguished_name = ca_dn;
+        let ca_key = KeyPair::generate().unwrap();
+        let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+        let ca_der = ca_cert.der().to_vec();
+
+        let sign_leaf = |san: &str, expired: bool| {
+            let mut params = CertificateParams::new(vec![san.to_owned()]).unwrap();
+            params.is_ca = IsCa::NoCa;
+            params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+            params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+            if expired {
+                params.not_before = date_time_ymd(2020, 1, 1);
+                params.not_after = date_time_ymd(2020, 1, 2);
+            }
+            let key = KeyPair::generate().unwrap();
+            let cert = params.signed_by(&key, &ca_cert, &ca_key).unwrap();
+            (cert.pem().into_bytes(), key.serialize_pem().into_bytes())
+        };
+
+        let (valid_pem, valid_key) = sign_leaf("edge.test", false);
+        let (wrong_san_pem, wrong_san_key) = sign_leaf("wrong.test", false);
+        let (expired_pem, expired_key) = sign_leaf("edge.test", true);
+
+        let untrusted_key_pair = KeyPair::generate().unwrap();
+        let untrusted_cert = CertificateParams::new(vec!["edge.test".to_owned()])
+            .unwrap()
+            .self_signed(&untrusted_key_pair)
+            .unwrap();
+        let untrusted_pem = untrusted_cert.pem().into_bytes();
+        let untrusted_key = untrusted_key_pair.serialize_pem().into_bytes();
+        let untrusted_pin: String = {
+            use std::fmt::Write as _;
+            let digest = sha256_der(untrusted_cert.der());
+            let mut hex = String::with_capacity(64);
+            for b in digest {
+                let _ = write!(hex, "{b:02x}");
+            }
+            hex
+        };
+        let wrong_pin = "ab".repeat(32);
+
+        let uuid = format!("ServerName=edge.test\nUUID={TEST_UUID}");
+        let login = "ServerName=edge.test\nUsername=generated\nPassword=generated-secret";
+        let protocols = [
+            ("VMess", uuid.as_str()),
+            ("VLESS", uuid.as_str()),
+            ("SOCKS5", login),
+            ("HTTP CONNECT", login),
+        ];
+
+        let ca_trust = TlsTrust {
+            pin: None,
+            additional_roots: vec![ca_der],
+        };
+        let default_trust = TlsTrust::default();
+        let cases = [
+            (
+                "valid-ca-chain",
+                valid_pem.as_slice(),
+                valid_key.as_slice(),
+                &ca_trust,
+                None,
+                true,
+            ),
+            (
+                "wrong-san",
+                wrong_san_pem.as_slice(),
+                wrong_san_key.as_slice(),
+                &ca_trust,
+                None,
+                false,
+            ),
+            (
+                "expired",
+                expired_pem.as_slice(),
+                expired_key.as_slice(),
+                &ca_trust,
+                None,
+                false,
+            ),
+            (
+                "untrusted-self-signed",
+                untrusted_pem.as_slice(),
+                untrusted_key.as_slice(),
+                &ca_trust,
+                None,
+                false,
+            ),
+            (
+                "no-test-ca-default-roots",
+                valid_pem.as_slice(),
+                valid_key.as_slice(),
+                &default_trust,
+                None,
+                false,
+            ),
+            (
+                "pinned-self-signed-match",
+                untrusted_pem.as_slice(),
+                untrusted_key.as_slice(),
+                &default_trust,
+                Some(untrusted_pin.as_str()),
+                true,
+            ),
+            (
+                "pinned-self-signed-mismatch",
+                untrusted_pem.as_slice(),
+                untrusted_key.as_slice(),
+                &default_trust,
+                Some(wrong_pin.as_str()),
+                false,
+            ),
+        ];
+
+        let budget = scaled_duration(CONNECT);
+        for (case_name, cert_pem, key_pem, trust, profile_pin, expect_tls_ok) in cases {
+            let server = TlsServer::new(&TlsServerConfig {
+                certificate_chain_pem: cert_pem.to_vec(),
+                private_key_pem: key_pem.to_vec(),
+                alpn: Vec::new(),
+            })
+            .unwrap();
+            for (protocol, auth) in protocols {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = listener.local_addr().unwrap();
+                let pin_line = profile_pin
+                    .map(|p| format!("\nCertPin={p}"))
+                    .unwrap_or_default();
+                let raw = format!(
+                    "[{protocol}]\nEndpoint=192.0.2.1:{}\nDNS=192.0.2.2\n{auth}{pin_line}",
+                    addr.port()
+                );
+                let Profile::Proxy(mut profile) = Profile::parse(raw.as_bytes()).unwrap() else {
+                    panic!();
+                };
+                profile.endpoint = addr;
+                let outbound = Outbound::proxy(profile, trust.clone()).unwrap();
+
+                let server_task = tokio::spawn({
+                    let server = server.clone();
+                    async move {
+                        let (socket, _) = listener.accept().await.unwrap();
+                        let Ok(mut tls) = server.accept(Box::new(socket)).await else {
+                            return Ok(false);
+                        };
+                        let mut probe = [0u8; 1];
+                        match timeout(budget, tls.read(&mut probe)).await {
+                            Ok(Ok(1..)) => Ok(true),
+                            Ok(Ok(0)) | Ok(Err(_)) => Ok(false),
+                            Err(_) => Err("timed out waiting for client TLS verdict"),
+                        }
+                    }
+                });
+
+                let meta = destination(
+                    SocketAddr::new(IpAddr::from([192, 0, 2, 2]), 53),
+                    Network::Tcp,
+                );
+                let client_task = async {
+                    if let Ok(mut stream) = outbound.adapter.dial_tcp(&meta).await {
+                        // VMess/VLESS flush their request header on first write.
+                        let _ = stream.write_all(&[0u8; 4]).await;
+                        let _ = stream.flush().await;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                let (client_dial_ok, server_verdict) = timeout(budget, async {
+                    tokio::join!(client_task, async { server_task.await.unwrap() })
+                })
+                .await
+                .unwrap();
+
+                assert_eq!(
+                    server_verdict.unwrap(),
+                    expect_tls_ok,
+                    "WebPKI case={case_name} protocol={protocol} expected tls_ok={expect_tls_ok}"
+                );
+                if !expect_tls_ok {
+                    assert!(
+                        !client_dial_ok,
+                        "WebPKI case={case_name} protocol={protocol} must fail client dial_tcp"
+                    );
+                }
+            }
+        }
+    }
+
     // experiments/meow-rs/proxies.py supplies the loopback inbounds.
     // Exercise construction unconditionally, including in offline unit CI.
     #[tokio::test]
@@ -550,11 +1014,11 @@ mod tests {
             .split_terminator(',')
             .map(|p| p.parse().unwrap())
             .collect();
-        let uuid = "ServerName=edge.test\nUUID=01234567-89ab-4cde-abcd-0123456789ab";
+        let uuid = format!("ServerName=edge.test\nUUID={TEST_UUID}");
         let login = "ServerName=edge.test\nUsername=generated\nPassword=generated-secret";
         let profiles = [
-            ("VMess", uuid),
-            ("VLESS", uuid),
+            ("VMess", uuid.as_str()),
+            ("VLESS", uuid.as_str()),
             (
                 "Hysteria2",
                 "ServerName=edge.test\nPassword=generated-secret",
@@ -589,6 +1053,29 @@ mod tests {
         if fixture.is_some() {
             assert_eq!(ports.len(), profiles.len());
         }
+        let ca_der = fixture
+            .as_ref()
+            .map(|_| parse_hex_bytes(&std::env::var("PATINA_TEST_PROXY_CA").unwrap()));
+        let pin = fixture.as_ref().map(|_| {
+            let bytes = parse_hex_bytes(&std::env::var("PATINA_TEST_PROXY_PIN").unwrap());
+            <[u8; 32]>::try_from(bytes).unwrap()
+        });
+        let trust_for = |protocol: &str| -> TlsTrust {
+            if fixture.is_none() {
+                return TlsTrust::default();
+            }
+            if protocol == "Hysteria2" {
+                TlsTrust {
+                    pin,
+                    additional_roots: Vec::new(),
+                }
+            } else {
+                TlsTrust {
+                    pin: None,
+                    additional_roots: ca_der.clone().into_iter().collect(),
+                }
+            }
+        };
         let mut running = Vec::new();
         for (i, (protocol, credential)) in profiles.iter().enumerate() {
             let port = ports.get(i).copied().unwrap_or(443);
@@ -598,11 +1085,7 @@ mod tests {
                 panic!()
             };
             p.endpoint.set_ip([127, 0, 0, 1].into());
-            let pin = fixture.as_ref().map(|_| {
-                let value = std::env::var("PATINA_TEST_PROXY_PIN").unwrap();
-                std::array::from_fn(|j| u8::from_str_radix(&value[j * 2..j * 2 + 2], 16).unwrap())
-            });
-            let outbound = Outbound::proxy(p, pin).unwrap();
+            let outbound = Outbound::proxy(p, trust_for(protocol)).unwrap();
             if fixture.is_none() {
                 continue;
             }
@@ -649,6 +1132,82 @@ mod tests {
         }
         if running.is_empty() {
             return;
+        }
+        // Verify Hysteria 2 rejects the local-CA certificate without a pin (Mozilla roots only).
+        {
+            let hy2_raw = format!(
+                "[Hysteria2]\nEndpoint=192.0.2.1:{}\nDNS=192.0.2.2\nServerName=edge.test\nPassword=generated-secret",
+                ports[2]
+            );
+            let Profile::Proxy(mut hy2) = Profile::parse(hy2_raw.as_bytes()).unwrap() else {
+                panic!()
+            };
+            hy2.endpoint.set_ip([127, 0, 0, 1].into());
+            let outbound = Outbound::proxy(hy2, TlsTrust::default()).unwrap();
+            assert!(
+                !timeout(
+                    iptv_net::testing::scaled_duration(CONNECT),
+                    outbound.health()
+                )
+                .await
+                .unwrap(),
+                "Hysteria 2 without pin must reject untrusted local CA"
+            );
+        }
+        // Live feed-import round trips across Clash YAML, sing-box JSON, and v2rayN Base64.
+        {
+            use iptv_net::subscription::Feed;
+            let budget = iptv_net::testing::scaled_duration(CONNECT);
+            let fixed_ports: [u16; 11] = ports.as_slice().try_into().unwrap();
+            let dns: IpAddr = "192.0.2.2".parse().unwrap();
+            let feeds = build_subscription_feeds(&fixed_ports);
+            let selections = [
+                ("clash", "vless"),
+                ("sing-box", "socks5"),
+                ("v2rayN-base64", "vmess"),
+                ("v2rayN-base64", "ss-0"),
+            ];
+            for (format_name, label) in selections {
+                let (_, raw_feed, _) = feeds
+                    .iter()
+                    .find(|(name, _, _)| *name == format_name)
+                    .unwrap();
+                let feed = Feed::parse(raw_feed).unwrap();
+                let node = feed.nodes.iter().find(|n| n.label == label).unwrap();
+                let raw_profile = node.profile(dns).unwrap();
+                let Profile::Proxy(mut proxy) = Profile::parse(&raw_profile).unwrap() else {
+                    panic!()
+                };
+                proxy.endpoint.set_ip([127, 0, 0, 1].into());
+                let outbound = Outbound::proxy(proxy, trust_for(node.protocol)).unwrap();
+                let route = Route::bind().await.unwrap();
+                let (tx, mut status) = watch::channel(VpnState::Connecting);
+                let client = iptv_net::NetClient::new(iptv_net::NetConfig {
+                    tunnel: Some(route.clone()),
+                    ..Default::default()
+                })
+                .unwrap();
+                let task = tokio::spawn(supervise(route, Arc::new(outbound), tx));
+                let state = timeout(budget, status.wait_for(|s| *s != VpnState::Connecting))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(*state, VpnState::Connected, "feed {format_name} {label}");
+                drop(state);
+                let resp = timeout(
+                    budget,
+                    client.fetch(iptv_providers::HttpRequest::get(
+                        "http://stream.test:8080/mock",
+                    )),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                assert_eq!(resp.body, b"patina", "feed {format_name} {label}");
+                task.abort();
+                let _ = task.await;
+                println!("feed {format_name} ({label}) live round trip passed");
+            }
         }
         // Suspend all inbounds together. The fixture acknowledges the OS
         // process state before we observe each real heartbeat and reconnect.
@@ -1062,7 +1621,16 @@ mod tests {
         let Profile::Proxy(hy2) = Profile::parse(hy2_raw).unwrap() else {
             panic!("expected proxy profile");
         };
-        assert!(Outbound::proxy(hy2, Some([0xab; 32])).is_ok());
+        assert!(
+            Outbound::proxy(
+                hy2,
+                TlsTrust {
+                    pin: Some([0xab; 32]),
+                    additional_roots: Vec::new(),
+                },
+            )
+            .is_ok()
+        );
 
         // TLS-requiring proxies without ServerName fail with InvalidData.
         for raw in [
@@ -1076,7 +1644,9 @@ mod tests {
             };
             p.server_name = None;
             assert_eq!(
-                Outbound::proxy(p, None).err().map(|e| e.kind()),
+                Outbound::proxy(p, TlsTrust::default())
+                    .err()
+                    .map(|e| e.kind()),
                 Some(io::ErrorKind::InvalidData)
             );
         }
