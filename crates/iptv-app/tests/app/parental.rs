@@ -936,15 +936,15 @@ mod hidden_window {
         // Headless excludes hidden windows from its visible screen. Observe
         // mounted content separately to check that the notice itself is gated.
         let mut mounted = nsh_testing::Screen::default();
-        let mounts = Recorded::<(bool, bool)>::default();
+        let mounts = Recorded::<(bool, bool, bool)>::default();
         let observed = mounts.clone();
         app.observe(move |_, batch| {
             mounted.apply(batch);
+            let revealed = code(&mounted).is_some();
             observed.record(|state| {
-                *state = (
-                    mounted.matches("text:Enter parental PIN").unwrap(),
-                    code(&mounted).is_some(),
-                )
+                state.0 = mounted.matches("text:Enter parental PIN").unwrap();
+                state.1 = revealed;
+                state.2 |= revealed;
             });
         });
         step(app.wait_for("text:Local A"));
@@ -984,14 +984,14 @@ mod hidden_window {
                     .is_some()
             },
         ));
-        let (_, revealed) = mounts.wait(
+        let (_, revealed, ever_revealed) = mounts.wait(
             &mut app,
             "PIN entry mounted while hidden",
             Duration::from_secs(20),
             |state| state.0,
         );
         assert!(
-            !revealed,
+            !revealed && !ever_revealed,
             "hidden credential results never render their code before fresh verification"
         );
         assert!(!app.window_state("main").unwrap().unwrap().visible);
@@ -1026,7 +1026,7 @@ mod hidden_window {
         let saved =
             code(app.screen()).expect("fresh PIN verification reveals the committed result");
         step(app.press_window_close("main"));
-        let (_, revealed) = mounts.wait(
+        let (_, revealed, _) = mounts.wait(
             &mut app,
             "PIN entry mounted after hiding",
             Duration::from_secs(20),

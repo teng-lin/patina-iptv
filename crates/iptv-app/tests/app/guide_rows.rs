@@ -207,10 +207,15 @@ fn favorites_rows_keep_their_star_in_every_list() {
 
 #[test]
 fn tapping_a_favorite_star_removes_the_row_and_undo_restores_its_place() {
+    const SWITCH_DELAY: Duration = Duration::from_millis(500);
     let Some(home) = isolated!() else { return };
     let mut app = launch(
         &home,
-        &[opens_on_favorites(), ("guide.autoplay", Value::Bool(false))],
+        &[
+            opens_on_favorites(),
+            ("guide.autoplay", Value::Bool(false)),
+            ("guide.switch_delay", Value::ms(500)),
+        ],
         &[0, 1, 2],
     );
     step(app.wait_for("role:grid[Favorites]"));
@@ -256,13 +261,16 @@ fn tapping_a_favorite_star_removes_the_row_and_undo_restores_its_place() {
         selected(&app),
         "the selected channel survives the row's removal"
     );
-    step(app.run_for(Duration::from_millis(500)));
+    step(app.run_for(SWITCH_DELAY));
     assert_eq!(iptv_app::player_opens(0), 0, "the star didn't tune the row");
 
     step(app.press("id:toast-action"));
     step(app.wait_for("id:guide-row >> nth=1 >> label:Local B"));
     step(app.wait_for("id:guide-row >> nth=2 >> label:Local C"));
     step(app.wait_for_gone("id:toast-action", Duration::from_secs(5)));
+    // The restored rows can land before a browse timer armed by Undo.
+    step(app.run_for(SWITCH_DELAY));
+    step(app.wait_for_clock_work());
     assert!(selected(&app), "Undo keeps the selected channel");
     assert_eq!(iptv_app::main_tune_requests(), requests);
     assert_eq!(iptv_app::player_opens(0), 0);

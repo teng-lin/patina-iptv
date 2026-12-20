@@ -2453,6 +2453,8 @@ fn back_restores_a_guide_channel_promoted_before_ready() {
     step(app.press(row));
     send(app, "state", json!({"state": "ready", "token": token}));
     step(app.wait_for("id:player-banner >> text:/Local A/"));
+    // Cross the configured switch delay so an unintended debounced tune would fire.
+    step(app.run_for(DELAY));
     assert_eq!(iptv_app::main_tune_requests(), requests);
     assert_eq!(iptv_app::player_opens(0), opens);
     leave_banner_for_guide(app);

@@ -915,10 +915,14 @@ fn calls_and_unplugged_headphones_pause_by_policy_and_never_restart_a_stop() {
     let opens = iptv_app::player_opens(0);
     let requests = iptv_app::main_tune_requests();
     audio(app, surface, "focusLossTransient");
+    paused(app, &seen, true);
     step(app.press_remote(nsh_tv::RemoteKey::Stop));
     step(app.wait_outside("stopped", WAIT, || !iptv_app::player_has_source(0)));
     audio(app, surface, "focusGain");
     step(app.run_for(Duration::from_secs(1)));
+    // Audio events reach the engine directly. Drain work they started
+    // before checking for reauthorization paths that bypass tune dispatch.
+    step(app.wait_for_clock_work());
     assert!(!iptv_app::player_has_source(0), "a stop stays stopped");
     assert_eq!(
         iptv_app::main_tune_requests(),

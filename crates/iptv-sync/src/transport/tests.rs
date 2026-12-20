@@ -279,6 +279,17 @@ async fn nearby_payload_is_withheld_until_approval_then_emits_sending() {
         .unwrap()
         .unwrap();
     assert_eq!(import.state, library());
+    let still_saving = import_as(
+        "While Saving",
+        ImportSource::Ticket(sharer.ticket.clone()),
+        no_code,
+    )
+    .await;
+    assert_eq!(
+        still_saving.err(),
+        Some(SyncError::Refused(Refusal::Busy)),
+        "sharer must stay engaged until the peer confirms saving"
+    );
     assert!(
         !sharer.served.is_finished(),
         "share session must not finish before the peer confirms saving"
