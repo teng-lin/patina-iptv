@@ -1681,6 +1681,9 @@ impl Headless {
     /// push app timers (such as the play bar's auto-hide) ahead of the awaited
     /// work. Use [`Headless::run_until`] or [`nsh_testing::Headless::run_for`] when the
     /// awaited event itself requires an app timer to fire.
+    ///
+    /// The predicate can run again after returning true. Use
+    /// [`Self::wait_outside_value`] for a receive that consumes a reply.
     pub fn wait_outside(
         &mut self,
         what: &str,
@@ -1693,6 +1696,25 @@ impl Headless {
             Err(err) => Err(err),
         };
         self.with_failure_context(result)
+    }
+
+    /// Like [`Headless::wait_outside`], for a one-shot probe that
+    /// produces a value (`Option<T>`). Retains the first `Some(value)` so
+    /// internal rechecks never re-poll and lose a consumed one-shot reply.
+    pub fn wait_outside_value<T>(
+        &mut self,
+        what: &str,
+        timeout: Duration,
+        mut probe: impl FnMut() -> Option<T>,
+    ) -> Result<T, String> {
+        let mut found = None;
+        self.wait_outside(what, timeout, || {
+            if found.is_none() {
+                found = probe();
+            }
+            found.is_some()
+        })?;
+        Ok(found.expect("wait_outside returned Ok only when found.is_some()"))
     }
 
     fn wait_outside_steps(

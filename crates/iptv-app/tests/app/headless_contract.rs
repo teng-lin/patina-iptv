@@ -2253,3 +2253,51 @@ fn failure_does_not_call_a_busy_writer_idle() {
     assert_eq!(store, "nothing queued", "{err}");
     drop(writer);
 }
+
+#[test]
+fn wait_outside_rechecks_a_consumed_reply() {
+    let Some(_home) = isolated!() else { return };
+    let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<StaticApp>())).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut observations = Vec::new();
+    app.wait_outside("observe the recheck", Duration::from_secs(5), || {
+        let reply = rx.try_recv().ok();
+        observations.push(reply);
+        if observations.len() == 1 {
+            tx.send("captured").unwrap();
+        }
+        // Stop at the recheck so the negative control needs no timeout.
+        reply.is_some() || observations.len() == 3
+    })
+    .unwrap();
+    assert_eq!(observations, [None, Some("captured"), None]);
+}
+
+#[test]
+fn wait_outside_value_retains_first_value_across_recheck_with_controls() {
+    let Some(_home) = isolated!() else { return };
+    let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<StaticApp>())).unwrap();
+    for immediate in [true, false] {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        if immediate {
+            tx.send(String::from("captured")).unwrap();
+        }
+        let mut polls = 0;
+        let got = app
+            .wait_outside_value("one-shot reply", Duration::from_secs(5), || {
+                polls += 1;
+                let reply = rx.try_recv().ok();
+                if !immediate && polls == 1 {
+                    tx.send(String::from("captured")).unwrap();
+                }
+                reply
+            })
+            .unwrap();
+        assert_eq!(got, "captured");
+        assert_eq!(polls, if immediate { 1 } else { 2 });
+    }
+    let err = app
+        .wait_outside_value("missing reply", Duration::ZERO, || None::<String>)
+        .unwrap_err();
+    assert!(err.contains("missing reply never happened in"), "{err}");
+}
