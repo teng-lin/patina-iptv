@@ -332,7 +332,8 @@ pub fn offer(device: Device, key: &str) -> Offer {
         let is_tv = device.form_factor() == FormFactor::Tv;
         match key {
             "vpn.setup_phone"
-                if !is_tv && host.platform == iptv_core::capabilities::Platform::Android =>
+                if host.platform == iptv_core::capabilities::Platform::Windows
+                    || (!is_tv && host.platform == iptv_core::capabilities::Platform::Android) =>
             {
                 return Offer::Hidden;
             }
@@ -556,6 +557,10 @@ mod tests {
             device.host.platform = platform;
             assert_eq!(offer(device, "vpn.scan_qr"), Offer::Hidden, "{platform:?}");
         }
+        // Windows supports file, paste and encrypted device transfer. The LAN
+        // browser handoff carries plaintext and is unavailable on Windows.
+        device.host.platform = Platform::Windows;
+        assert_eq!(offer(device, "vpn.setup_phone"), Offer::Hidden);
         for platform in [Platform::Unknown, Platform::Ipad] {
             device.host.platform = platform;
             for key in [

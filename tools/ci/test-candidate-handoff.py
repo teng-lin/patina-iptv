@@ -171,6 +171,7 @@ class Contract(unittest.TestCase):
             "CARGO_PROFILE_RELEASE_LTO",
             "CARGO_BUILD_RUSTC",
             "CARGO_INCREMENTAL",
+            "PATINA_VPN",
             "CC_x86_64_pc_windows_msvc",
             "OPENSSL_DIR",
             "CMAKE_GENERATOR",
@@ -180,6 +181,8 @@ class Contract(unittest.TestCase):
                 handoff.validate_environment({name: "synthetic-private-value"})
         handoff.validate_environment({"GH_TOKEN": "synthetic-do-not-record", "CARGO_HOME": "synthetic", "CARGO_TERM_COLOR": "always"})
         handoff.validate_environment({"CARGO_INCREMENTAL": "0"})
+        handoff.validate_environment({"PATINA_VPN": "0"})
+        handoff.validate_environment({"PATINA_VPN": "1"})
         for value in ("1", "false", "00"):
             with self.subTest(incremental=value), self.assertRaises(ValueError):
                 handoff.validate_environment({"CARGO_INCREMENTAL": value})

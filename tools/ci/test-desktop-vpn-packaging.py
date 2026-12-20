@@ -158,9 +158,10 @@ class Scripts(unittest.TestCase):
         self.assertIn("-Destination $stage", script[script.index("'release/iptv_tunnel.dll'"):][:120])
         # BoringSSL's CMake build must not pick the newest Visual Studio generator
         # ("Visual Studio 18 2026"), which the runner's CMake lacks (run 50224409259).
-        generator = script.index("$env:CMAKE_GENERATOR = 'Ninja'")
+        generator = script.index("CMAKE_GENERATOR = 'Ninja'")
         self.assertLess(generator, build)
-        self.assertLess(build, script.index("Remove-Item Env:CMAKE_GENERATOR"))
+        self.assertLess(script.index("$previous[$name] = [Environment]::GetEnvironmentVariable"), build)
+        self.assertLess(build, script.index("[Environment]::SetEnvironmentVariable($name, $previous[$name]"))
 
     def test_windows_builds_pick_ninja_for_boringssl_before_any_cargo_run(self):
         script = (ROOT / "tools/build-windows.ps1").read_text()

@@ -13,6 +13,8 @@ on:
         description: Force the consumer to build locally without reading artifacts
         type: boolean
         default: false
+env:
+  PATINA_VPN: '1'
 permissions:
   contents: read
   actions: read
