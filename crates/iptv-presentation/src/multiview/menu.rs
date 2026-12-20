@@ -59,13 +59,8 @@ pub enum Dialog {
         focus: usize,
     },
     /// Adding one more stream exceeds the streams at once (`allowed`), so
-    /// nothing is added; `focus` indexes [`WARNING_CHOICES`]. `search`: the
-    /// add came from Search and add.
-    Warning {
-        allowed: u32,
-        focus: usize,
-        search: bool,
-    },
+    /// nothing is added; `focus` indexes [`WARNING_CHOICES`].
+    Warning { allowed: u32, focus: usize },
 }
 
 impl<C: Clone + PartialEq> Multiview<C> {

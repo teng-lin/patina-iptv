@@ -611,11 +611,7 @@ impl<C: Clone + PartialEq> Multiview<C> {
             && !self.tiles.iter().any(|t| t.channel == channel)
         {
             self.pick = None;
-            self.dialog = Some(Dialog::Warning {
-                allowed,
-                focus: 0,
-                search: false,
-            });
+            self.dialog = Some(Dialog::Warning { allowed, focus: 0 });
             return Outcome::Stay;
         }
         self.picked(channel)

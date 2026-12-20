@@ -602,6 +602,7 @@ async fn build_schedule(
     let built = started.elapsed();
     let mut schedule = match playback {
         Streams::New(context, allowed, authority) => {
+            owner.note_source_account(source, authority.config());
             if all {
                 combined::note_account_limit(owner, source, allowed);
             } else {

@@ -431,7 +431,7 @@ fn a_tv_at_the_accounts_limit_shows_multiview_disabled_with_its_reason() {
     assert_eq!(app.screen().count(TILE).unwrap(), 0);
 
     // With a stream to spare it opens.
-    account_streams(app, None);
+    account_streams(app, Some(2));
     app.settle();
     bar(app);
     step(app.press(BAR_MULTIVIEW));

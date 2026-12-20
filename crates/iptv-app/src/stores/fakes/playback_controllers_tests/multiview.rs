@@ -326,7 +326,6 @@ fn settings_streams_at_once_one_keeps_multiview_offered_for_m3u() {
                     iptv_settings::Value::Int(1),
                 )
                 .unwrap();
-            env.runtime.apply_stream_limits().await;
             let fx = FixtureStores::new(std::rc::Rc::clone(&env.runtime));
             let ui = fx.owner;
             prime_playing_fullscreen(&fx, 0);

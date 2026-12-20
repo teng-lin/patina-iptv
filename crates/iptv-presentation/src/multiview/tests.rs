@@ -539,7 +539,6 @@ fn the_connection_limit_warns_for_the_chosen_channels_playlist() {
         Some(&Dialog::Warning {
             allowed: 2,
             focus: 0,
-            search: false,
         })
     );
     assert!(mv.pick().is_none());
@@ -661,7 +660,6 @@ fn a_source_past_its_streams_warns_and_adds_nothing() {
         Some(Dialog::Warning {
             allowed: 1,
             focus: 0,
-            ..
         })
     ));
     assert_eq!(mv.pick(), None);
