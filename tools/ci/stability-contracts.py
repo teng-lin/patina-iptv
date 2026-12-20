@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Check the stability guide, its executable examples and its AnTT contracts together."""
 import argparse
+import itertools
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = Path("contracts/stability")
@@ -29,7 +32,7 @@ CONTRACTS = [
     (7, 'Socket', 'cat7_decoupled_pace_premature_timeout', 'cat7_handshake_healthy_completes', 'cat7_handshake_no_premature_timeout',
      'crates/iptv-net/src/live/tests.rs', 'silent_ts_socket_triggers_in_place_reopen'),
     (8, 'Report', 'duplicate_breaks_accounting', 'rearm_control', 'report_order',
-     'crates/iptv-runtime/src/workers.rs', 'duplicate_report_hold_keeps_the_waiting_worker_parked'),
+     'crates/iptv-runtime/src/workers.rs', 'report_hold_traces_match_shared_contract'),
     (9, 'Space', 'cat9_fallback_hour_refused', 'cat9_short_airing_admitted', 'cat9_budget_admitted_safe',
      APP + 'sports_cast_pins.rs', 'a_sports_main_start_while_a_recording_holds_the_account_says_so'),
     (10, 'Image', 'cat10_reuse_after_detach_only_hits_busy', 'cat10_bounded_release_reuses_cleanly', 'cat10_bounded_release_safe',
@@ -39,6 +42,44 @@ CONTRACTS = [
     (12, 'Hooks', 'shared_overwrite', 'distinct_control', 'isolation',
      APP + 'headless_contract.rs', 'settle_returns_while_worker_is_still_held'),
 ]
+
+
+EVENTS = {"H": "hold", "R": "release", "W": "wake"}
+BOOLS = {"0": "false", "1": "true"}
+
+
+def report_traces(project):
+    # Require each prefix once. Only AnTT decides which state it reaches.
+    missing = {''.join(seq) or '-' for size in range(5) for seq in itertools.product(EVENTS, repeat=size)}
+    rows = []
+    path = project / 'report-traces.tsv'
+    for number, line in enumerate(path.read_text(encoding='ascii').splitlines(), 1):
+        trace, *bits = line.split('\t')
+        if trace not in missing or len(bits) != 4 or any(bit not in BOOLS for bit in bits):
+            raise ValueError(f'{path}:{number}: invalid or duplicate report trace {line!r}')
+        missing.remove(trace)
+        rows.append((trace, *bits))
+    if missing:
+        raise ValueError(f'missing report traces: {sorted(missing)}')
+    return rows
+
+
+def render_antt_appendix(rows):
+    lines = ["", "-- Generated trace correspondence equalities (temporary copy only)"]
+    for idx, (trace, closed, parked, released_once, waiting) in enumerate(rows, 1):
+        if trace == "-":
+            ev_list = "[]"
+        else:
+            ev_list = "[ " + ", ".join(EVENTS[ch] for ch in trace) + " ]"
+        expected = (
+            f"record {{ closed = {BOOLS[closed]}; parked = {BOOLS[parked]}; "
+            f"releasedOnce = {BOOLS[released_once]}; waiting = {BOOLS[waiting]} }}"
+        )
+        lines.append(f"pub trace_{idx} : runEvents fixed start {ev_list} ≡ {expected}")
+        lines.append("unfolding runEvents")
+        lines.append(f"trace_{idx} = refl")
+        lines.append("")
+    return "\n".join(lines)
 
 
 def inventory(root):
@@ -64,6 +105,7 @@ def inventory(root):
                 raise ValueError(f'category {number} missing {module}.{claim}')
         if not re.search(rf'^\s*(?:async )?(?:fn|def) {test}\(', (root / path).read_text(), re.M):
             raise ValueError(f'category {number} missing {path}::{test}')
+    return report_traces(project)
 
 
 def check(project):
@@ -86,12 +128,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--inventory-only', action='store_true', help='check links without running AnTT')
     args = parser.parse_args()
-    inventory(ROOT)
+    rows = inventory(ROOT)
     if not args.inventory_only:
-        result = check(ROOT / PROJECT)
+        # runEvents unfolds inside Report. Keep generated proofs out of the source tree.
+        with tempfile.TemporaryDirectory() as tmp:
+            project = shutil.copytree(ROOT / PROJECT, Path(tmp) / 'stability')
+            with (project / 'src/Report.antt').open('a', encoding='utf-8') as report:
+                report.write(render_antt_appendix(rows))
+            result = check(project)
         print(result.stdout, end='')
         result.check_returncode()
         verify(result.stdout)
+        print(f'{len(rows)} report traces checked against Report.runEvents')
 
 
 if __name__ == '__main__':

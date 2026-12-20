@@ -50,3 +50,42 @@ possible. Record observed orders separately from outcomes across matched
 ordinary and CPU-loaded runs. Keep native checks for platform behavior.
 A forced schedule demonstrates the consequence of that order. Establish
 whether real callers can reach it separately.
+
+## Category 8 replay
+
+The [report traces](report-traces.tsv) start with one worker parked on a
+held report gate. Each row contains a trace followed by four tab-separated
+bits in [Report.State](src/Report.antt) order.
+
+| Field | Meaning |
+| --- | --- |
+| trace | `-` for the start, otherwise hold (`H`), release (`R`) and wake attempt (`W`) |
+| closed | The gate currently holds incoming reports. |
+| parked | The work ledger still counts the original worker as parked. |
+| releasedOnce | The original worker's parking has received a release. |
+| waiting | The original worker has yet to observe release on a wake attempt. |
+
+For example, after `RH` the gate is closed again and the worker has been
+released but has yet to wake. After `RHW` the gate stays closed and that
+worker leaves the wait. Checking only the current gate would trap it.
+
+Run both sides from the repository root.
+
+```sh
+python3 tools/ci/stability-contracts.py
+cargo test --locked -p iptv-runtime --features test-support --lib -- workers::ledger_tests imports::shutdown_tests::drain_services_releases
+```
+
+The inventory requires all 121 traces of length zero through four, including
+every prefix. In a temporary project the checker appends one equality per
+row to Report.antt. AnTT reduces `runEvents fixed start` and checks the
+entire expected state. A failure in `trace_10` refers to TSV line 10.
+The Rust unit test reads the same rows, calls the real test hooks and
+checks ledger observations and the wake predicate used by `before_report`.
+CI runs the replay with the runtime library tests.
+
+This comparison covers one parked worker and a bounded set of decisions.
+It simulates the handoff at the condition variable. Keep the threaded
+duplicate-hold and shutdown tests to exercise notifications and draining.
+Neither a successful replay nor the model's general theorem establishes
+that the OS schedules a wake or that every caller reaches these sequences.

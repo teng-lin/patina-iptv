@@ -220,6 +220,10 @@ impl Reports {
         self.waiting += 1;
         Some(self.parking.clone())
     }
+
+    fn still_waiting(&self, parking: &work_ledger::Parking) -> bool {
+        !parking.is_released()
+    }
 }
 
 /// Synthetic conditions of one owner's workers, for the headless tests: a
@@ -368,7 +372,7 @@ impl Hooks {
         let Some(parking) = reports.park() else {
             return;
         };
-        while !parking.is_released() {
+        while reports.still_waiting(&parking) {
             reports = self
                 .released
                 .wait(reports)
@@ -453,6 +457,55 @@ mod ledger_tests {
         hooks.release();
         assert!(second.is_released());
         assert_eq!(hooks.reports_waiting(), 0);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn report_hold_traces_match_shared_contract() {
+        const TRACES: &str = include_str!("../../../contracts/stability/report-traces.tsv");
+        assert_eq!(TRACES.lines().count(), 1 + 3 + 9 + 27 + 81);
+        for line in TRACES.lines() {
+            let (trace, expected) = line
+                .split_once('\t')
+                .expect("report trace and expected state");
+            // Start at the condvar handoff. A wake checks the same predicate
+            // as before_report, even if another hold intervened.
+            let hooks = super::Hooks::default();
+            hooks.hold_reports(true);
+            let token = work_ledger::begin(work_ledger::Name::Op("report.contract_trace"));
+            let running = token.running();
+            let parking = hooks
+                .reports()
+                .park()
+                .expect("initial hold must park original worker");
+            let mut waiting = true;
+
+            if trace != "-" {
+                for event in trace.chars() {
+                    match event {
+                        'H' => hooks.hold_reports(true),
+                        'R' => hooks.release(),
+                        'W' => waiting = waiting && hooks.reports().still_waiting(&parking),
+                        other => panic!("unknown event `{other}` in trace `{trace}`"),
+                    }
+                }
+            }
+
+            let parked = work_ledger::parked_names()
+                .iter()
+                .any(|(name, count)| name == "report.contract_trace" && *count == 1);
+            let observed = [hooks.reports().held, parked, parking.is_released(), waiting]
+                .map(|bit| if bit { "1" } else { "0" })
+                .join("\t");
+            hooks.release();
+            drop(running);
+            token.delivered();
+
+            assert_eq!(
+                observed, expected,
+                "trace {trace}: closed, parked, releasedOnce, waiting"
+            );
+        }
     }
 
     fn count(names: Vec<(String, usize)>, line: u32) -> usize {
