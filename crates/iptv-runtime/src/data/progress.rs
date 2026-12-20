@@ -169,6 +169,8 @@ pub(crate) fn start_import_with(
                             expected,
                         )
                         .await;
+                        #[cfg(feature = "test-support")]
+                        crate::boundary_delay::wait("import_worker", "exit", None).await;
                     },
                     move || {
                         let _ = failed_if_worker_unavailable.send(Msg::Playlist(Err(

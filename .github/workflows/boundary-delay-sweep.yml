@@ -19,6 +19,7 @@ on:
           - playback_retirement
           - live_viewing_capacity
           - recording_startup
+          - import_worker
       delay_ms:
         description: Delay in milliseconds (or comma-separated list, e.g. 250,1000)
         type: string
@@ -126,7 +127,7 @@ jobs:
             shard: '3/3'
             target_kind: app
           - name: seams
-            operations: source_preparation,cast,file_picks,import_publication,dns,playback_retirement,live_viewing_capacity,recording_startup
+            operations: source_preparation,cast,file_picks,import_publication,dns,playback_retirement,live_viewing_capacity,recording_startup,import_worker
             shard: ''
             target_kind: app
           - name: unit
