@@ -103,7 +103,7 @@ custom groups and history.
   [background execution depends on the host](#recordings-on-tv-tablet-and-desktop).
 - **Resilient live playback:** streams that the provider cuts, stalls or skips
   HLS segments on reconnect without dropping to an error screen.
-- **App-only VPN (pre-alpha, opt-in):** on Android, Linux and macOS builds (not Windows yet), off by default, route Patina's own traffic
+- **App-only VPN (pre-alpha, opt-in):** on Android, Linux, macOS and Windows builds, off by default, route Patina's own traffic
   through a WireGuard, Shadowsocks, SOCKS5/HTTP CONNECT over TLS, VLESS, VMess
   or Hysteria 2 profile (**Settings → General → Network → VPN profile**) from a
   `.conf` file or HTTPS subscription (Clash/Mihomo, v2rayN, sing-box); see
@@ -406,6 +406,8 @@ guard is absent. Windows and iPad build scripts fetch the guarded runtime.
 Windows uses NSH's Win32/Direct2D backend. Install Visual Studio
 2022 Build Tools with **Desktop development with C++** and a Windows SDK,
 Rust's MSVC toolchain, and Strawberry Perl on `PATH` (for bundled OpenSSL).
+The VPN engine and full validation also need CMake, Ninja, NASM and LLVM
+with `libclang.dll` available through `LIBCLANG_PATH` or `PATH`.
 The Windows build requires the pinned NSH checkout above. You can skip building
 the NSH CLI.
 
