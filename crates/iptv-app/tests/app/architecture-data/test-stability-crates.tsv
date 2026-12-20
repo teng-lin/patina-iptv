@@ -393,9 +393,7 @@ iptv-runtime/tests/it/foundation_probe.rs::supplied_urls_do_not_borrow_provider_
 iptv-runtime/tests/it/foundation_probe.rs::two_held_feed_downloads_refuse_more_work_until_heavy_workers_finish unscaled-wait	1
 iptv-runtime/tests/it/foundation_repair_fences.rs::a_queued_visibility_save_cannot_change_a_replacement_playlist unscaled-wait	1
 iptv-runtime/tests/it/foundation_repair_fences.rs::a_reused_playlist_id_cannot_receive_queued_guide_edits_clear_or_choice unscaled-wait	1
-iptv-runtime/tests/it/foundation_repair_fences.rs::a_reused_playlist_id_cannot_receive_queued_rename_or_delete unscaled-wait	1
 iptv-runtime/tests/it/foundation_repair_fences.rs::add_visibility_fixture_playlists unscaled-wait	1
-iptv-runtime/tests/it/foundation_repair_fences.rs::drive unscaled-deadline	1
 iptv-runtime/tests/it/foundation_repair_fences.rs::new unscaled-wait	1
 iptv-runtime/tests/it/guide_journeys.rs::cached_startup_pages_descriptions_and_manual_choices_preserve_channel_identity sleep	1
 iptv-runtime/tests/it/guide_journeys.rs::cached_startup_pages_descriptions_and_manual_choices_preserve_channel_identity unscaled-deadline	6

@@ -183,7 +183,7 @@ impl Host {
         let waker = Arc::new(Unpark(thread::current())).into();
         let mut cx = Context::from_waker(&waker);
         let mut future = std::pin::pin!(future);
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + iptv_net::testing::scaled_duration(Duration::from_secs(15));
         loop {
             let mut timers = self.timers.borrow_mut();
             let mut index = 0;
@@ -827,7 +827,7 @@ fn a_reused_playlist_id_cannot_receive_queued_rename_or_delete() {
     let id = channel.source;
     let expected = owner.playlist_incarnation(id).unwrap();
     let writer = owner.host_handle().hold_writer().unwrap();
-    assert!(writer.wait_entered(Duration::from_secs(5)));
+    assert!(writer.wait_entered(iptv_net::testing::scaled_duration(Duration::from_secs(5))));
     let mut rename = std::pin::pin!(data::rename(owner, id, "Generated stale name"));
     host.drive(poll_fn(|cx| {
         assert!(rename.as_mut().poll(cx).is_pending());
@@ -1034,6 +1034,9 @@ fn assert_stale_edit_canceled(host: &Host, id: iptv_library::SourceId, original:
         result.get(),
         Some(iptv_core::add_playlist::FailureKind::Canceled)
     );
+    if let Some(finished) = owner.pending_import_completion(id) {
+        host.drive(finished);
+    }
 }
 
 #[test]
