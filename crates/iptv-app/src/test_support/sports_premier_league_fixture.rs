@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 use std::sync::{
-    Arc, LazyLock, OnceLock,
+    Arc, LazyLock, Mutex, OnceLock,
     atomic::{AtomicI64, AtomicUsize, Ordering},
 };
 use std::time::Duration;
@@ -13,6 +13,7 @@ use iptv_core::sports::{
 };
 use iptv_import::CancelToken;
 use iptv_runtime::network::NetFuture;
+use iptv_runtime::sports::SportsFollows;
 use iptv_runtime::sports::fixtures::{
     FixtureBatch, FixtureCoverage, FixtureError, FixtureProvider, FixtureRecord, FixtureWindow,
     SyntheticProvider,
@@ -109,6 +110,70 @@ static RESPONSE: LazyLock<tokio::sync::watch::Sender<Option<bool>>> =
 /// Number of requests to the controlled synthetic provider in this process.
 pub fn premier_league_fixture_requests() -> usize {
     REQUESTS.load(Ordering::SeqCst)
+}
+
+/// Window selection and fetch decisions made by the Sports owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PremierLeagueFixtureDecision {
+    FollowsRestored {
+        startup: bool,
+        follows_league: bool,
+    },
+    Scope {
+        browsing: bool,
+        includes_league: bool,
+    },
+    FetchPlan {
+        browsing: bool,
+        enabled: bool,
+        includes_league: bool,
+    },
+}
+
+// The control flag is set only in the isolated Premier League hub journeys.
+static DECISIONS: Mutex<Vec<PremierLeagueFixtureDecision>> = Mutex::new(Vec::new());
+
+/// Returns the retained Sports decisions in this isolated scenario.
+pub fn premier_league_fixture_decisions() -> Vec<PremierLeagueFixtureDecision> {
+    DECISIONS.lock().unwrap().clone()
+}
+
+fn record_decision(decision: PremierLeagueFixtureDecision) {
+    if std::env::var_os("PATINA_TEST_PL_HUB_CONTROL").is_some() {
+        DECISIONS.lock().unwrap().push(decision);
+    }
+}
+
+pub(crate) fn record_follows_restored(startup: bool, follows: &SportsFollows) {
+    record_decision(PremierLeagueFixtureDecision::FollowsRestored {
+        startup,
+        follows_league: follows.leagues.iter().any(|league| league.0 == LEAGUE)
+            || follows
+                .teams
+                .iter()
+                .any(|team| team.league() == Some(LEAGUE)),
+    });
+}
+
+pub(crate) fn record_fixture_scope(browsing: bool, windows: &[FixtureWindow]) {
+    record_decision(PremierLeagueFixtureDecision::Scope {
+        browsing,
+        includes_league: windows.iter().any(|window| window.league().0 == LEAGUE),
+    });
+}
+
+pub(crate) fn record_fixture_fetch_plan(
+    browsing: bool,
+    enabled: bool,
+    refresh_windows: &[FixtureWindow],
+) {
+    record_decision(PremierLeagueFixtureDecision::FetchPlan {
+        browsing,
+        enabled,
+        includes_league: refresh_windows
+            .iter()
+            .any(|window| window.league().0 == LEAGUE),
+    });
 }
 
 /// Releases pending synthetic requests with the slate or a transport error.
