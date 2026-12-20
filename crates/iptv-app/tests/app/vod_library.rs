@@ -12,7 +12,7 @@ use nsh_engine::EngineConfig;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
 };
 pub(crate) fn player(app: &Headless) -> NodeId {
@@ -74,6 +74,8 @@ pub(crate) fn is_selected(app: &Headless, selector: &str) -> bool {
 use crate::recorded::Recorded;
 type Drawings = Recorded<HashMap<NodeId, Arc<nsh_core::canvas::Drawing>>>;
 type PlayerProps = Recorded<HashMap<String, Value>>;
+// A later clear or a new episode can overwrite the current seek prop.
+type Seeks = Recorded<Vec<Value>>;
 
 fn center_icon(
     app: &mut Headless,
@@ -915,9 +917,11 @@ pub(crate) fn engine(idiom: nsh_core::platform::Idiom) -> EngineConfig {
 }
 
 pub(crate) fn observe_props(app: &mut Headless) -> PlayerProps {
-    observe_player(app, None)
+    observe_player(app, None).0
 }
-fn observe_player(app: &mut Headless, drawings: Option<Drawings>) -> PlayerProps {
+fn observe_player(app: &mut Headless, drawings: Option<Drawings>) -> (PlayerProps, Seeks) {
+    let seeks = Seeks::default();
+    let history = seeks.clone();
     let props = PlayerProps::default();
     let observed = props.clone();
     app.observe(move |_, batch| {
@@ -930,6 +934,13 @@ fn observe_player(app: &mut Headless, drawings: Option<Drawings>) -> PlayerProps
                 });
             }
             if let MountItem::ComponentProps { props: changed, .. } = item {
+                for (key, value) in changed {
+                    if key.as_ref() == "seek"
+                        && let Some(seek) = value.as_ref().filter(|seek| !seek.is_null())
+                    {
+                        history.record(|seeks| seeks.push(seek.clone()));
+                    }
+                }
                 observed.record(|state| {
                     for (key, value) in changed {
                         state.insert(key.to_string(), value.clone().unwrap_or(Value::Null));
@@ -938,7 +949,7 @@ fn observe_player(app: &mut Headless, drawings: Option<Drawings>) -> PlayerProps
             }
         }
     });
-    props
+    (props, seeks)
 }
 
 pub(crate) const SERIES_INFO: &str = r#"{
@@ -1078,7 +1089,7 @@ fn recover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom, case: 
     set_progress_updated_at(&path, &episode_key(&series_key, "102"), 1_700_000_200);
     set_progress_updated_at(&path, &series_key, 1_700_000_200);
     let mut app = Headless::start_controlled(engine(idiom)).unwrap();
-    let props = observe_props(&mut app);
+    let (props, seeks) = observe_player(&mut app, None);
     step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
     let surface = player(&app);
     step(app.open_guide_groups());
@@ -1236,26 +1247,53 @@ fn recover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom, case: 
         "the episode chosen before the failure: {opened}"
     );
     let token = opened["token"].clone();
+    send_timeline(&mut app, surface, &token, 0, 0, true);
+    if tv {
+        seeks.never(
+            "Play from beginning stays a restart after Retry",
+            |history| history.iter().any(|seek| seek["token"] == token),
+        );
+    } else {
+        seeks.wait(&mut app, "resume seek", Duration::from_secs(5), |history| {
+            history
+                .iter()
+                .any(|seek| seek["token"] == token && seek["ms"] == 50_000)
+        });
+    }
+}
+
+// A native event can still be queued at engine idle. Wait for this exact
+// timeline to be accepted, then apply the prop updates produced by the handler.
+fn send_timeline(
+    app: &mut Headless,
+    surface: NodeId,
+    token: &Value,
+    seek_id: u64,
+    ms: u64,
+    seekable: bool,
+) {
+    let accepted = iptv_app::watch_playback_continuation(
+        0,
+        iptv_app::PlaybackContinuation::TimelineAccepted {
+            seek_id,
+            token: token.as_u64().unwrap(),
+            ms,
+        },
+    );
     app.engine().control().dispatch_event(
         surface,
         EventKind::NativeEvent,
         EventPayload::Native {
             name: "timeline".into(),
-            data: json!({"token":token,"seekId":0,"ms":0,"durationMs":120000,"seekable":true}),
+            data: json!({"token":token,"seekId":seek_id,"ms":ms,"durationMs":120000,"seekable":seekable}),
         },
     );
-    if tv {
-        app.settle();
-        props.never("Play from beginning stays a restart after Retry", |p| {
-            p.get("seek")
-                .is_some_and(|seek| seek.to_string().contains("50000"))
-        });
-    } else {
-        props.wait(&mut app, "resume seek", Duration::from_secs(5), |p| {
-            p.get("seek")
-                .is_some_and(|seek| seek.to_string().contains("50000"))
-        });
-    }
+    step(
+        app.wait_outside("VOD timeline accepted", Duration::from_secs(5), || {
+            accepted.load(Ordering::Acquire)
+        }),
+    );
+    assert!(app.settle(), "timeline prop updates reach the observer");
 }
 
 fn seed_discovery(home: &crate::isolated::Home) -> (Server, Vec<iptv_core::vod::Key>) {
@@ -1685,7 +1723,7 @@ fn exercise_admission(
     }
     let mut app = Headless::start_controlled(config).unwrap();
     let drawings = Drawings::default();
-    let props = observe_player(&mut app, Some(drawings.clone()));
+    let (props, seeks) = observe_player(&mut app, Some(drawings.clone()));
     step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
     let surface = player(&app);
     crate::browse_fixture::open_rail_item(&mut app, "Movies");
@@ -2058,21 +2096,14 @@ fn exercise_admission(
             seek["ms"], 37_000,
             "the authoritative new timeline receives the preserved resume request"
         );
-        app.engine().control().dispatch_event(
+        send_timeline(
+            &mut app,
             surface,
-            EventKind::NativeEvent,
-            EventPayload::Native {
-                name: "timeline".into(),
-                data: json!({
-                    "token": token,
-                    "seekId": seek["id"],
-                    "ms": 37000,
-                    "durationMs": 120000,
-                    "seekable": true
-                }),
-            },
+            &token,
+            seek["id"].as_u64().unwrap(),
+            37_000,
+            true,
         );
-        app.settle();
         step(app.wait_until(
             "seek controls re-enable after publication",
             Duration::from_secs(5),
@@ -2097,25 +2128,12 @@ fn exercise_admission(
             "retain saved resume until an authoritative native timeline or end"
         );
     }
-    if resume != ResumeCase::EndedBeforeTimeline {
-        app.engine().control().dispatch_event(
-            surface,
-            EventKind::NativeEvent,
-            EventPayload::Native {
-                name: "timeline".into(),
-                data: json!({
-                    "token":token,"seekId":0,
-                    "ms":if resume==ResumeCase::Seekable {120000} else {7000},
-                    "durationMs":120000,"seekable":resume==ResumeCase::Seekable
-                }),
-            },
-        );
-        app.settle();
-    }
-    if resume != ResumeCase::Seekable && held.is_none() {
-        props.never("unexpected resume seek", |p| {
-            p.get("seek").is_some_and(|v| !v.is_null())
-        });
+    // The held preparation path already acknowledged its 37 s resume.
+    // A new report with seek ID zero would be stale after that seek.
+    if held.is_none() && resume != ResumeCase::EndedBeforeTimeline {
+        let seekable = resume == ResumeCase::Seekable;
+        let ms = if seekable { 120_000 } else { 7_000 };
+        send_timeline(&mut app, surface, &token, 0, ms, seekable);
     }
     app.engine().control().dispatch_event(
         surface,
@@ -2133,6 +2151,13 @@ fn exercise_admission(
             .is_some_and(|url| url.ends_with("/series/generated-user/generated-pass/201.mp4"))
     });
     assert_eq!(player(&app), surface);
+    // Advancing to the next episode also acknowledges Ended in the
+    // case where no timeline ever arrived for the previous source.
+    if resume != ResumeCase::Seekable && held.is_none() {
+        seeks.never("unexpected resume seek", |history| {
+            history.iter().any(|seek| seek["token"] == token)
+        });
+    }
     // The final timeline can mark the tail completed before Ended arrives.
     // The forced final save must not put that series back in Continue watching.
     let tail_token = tail["source"]["token"].clone();
@@ -2793,6 +2818,10 @@ fn tv_remote_never_moves_onto_another_playlists_action() {
         },
     ));
     let asked = second.lock().unwrap().requests;
+    let dispatched = iptv_app::watch_playback_continuation(
+        0,
+        iptv_app::PlaybackContinuation::VodRefreshDispatched { source: b.0 },
+    );
     // OK where the remote now is (the categories) moves focus onto the
     // second playlist's Retry without dispatching it.
     step(app.press_key("enter"));
@@ -2808,7 +2837,10 @@ fn tv_remote_never_moves_onto_another_playlists_action() {
                     .is_ok_and(|state| state.selected)
         },
     ));
-    app.assert_quiet(Duration::from_millis(50));
+    assert!(
+        !dispatched.load(Ordering::Acquire),
+        "moving focus dispatched the second playlist's Retry"
+    );
     assert_eq!(
         second.lock().unwrap().requests,
         asked,
@@ -2818,7 +2850,7 @@ fn tv_remote_never_moves_onto_another_playlists_action() {
     step(app.press_key("enter"));
     step(
         app.wait_outside("second playlist retried", Duration::from_secs(10), || {
-            second.lock().unwrap().requests > asked
+            dispatched.load(Ordering::Acquire) && second.lock().unwrap().requests > asked
         }),
     );
 }

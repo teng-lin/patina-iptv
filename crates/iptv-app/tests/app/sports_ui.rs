@@ -26,6 +26,24 @@ pub(super) fn wait_text(app: &mut Headless, id: &str, value: &str) {
     }));
 }
 
+/// Check the cache decision even if a dispatched read would publish much later.
+pub(super) fn reopen_cached_hub(app: &mut Headless, game: &str) {
+    use iptv_app::{PlaybackContinuation, watch_playback_continuation};
+    use std::sync::atomic::Ordering;
+
+    let hit = watch_playback_continuation(0, PlaybackContinuation::SportsHubCacheHit);
+    let read = watch_playback_continuation(0, PlaybackContinuation::SportsHubRead);
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", game);
+    step(
+        app.wait_outside("hub chose cache or read", Duration::from_secs(10), || {
+            hit.load(Ordering::Acquire) || read.load(Ordering::Acquire)
+        }),
+    );
+    assert!(!read.load(Ordering::Acquire), "unexpected hub read");
+    assert!(hit.load(Ordering::Acquire));
+}
+
 /// Leaves the hub the way the viewer does (#1231): choosing Live TV in the
 /// hub's left panel closes it. Back reaches the panel when a game's panel or
 /// the preview has the focus first, and reveals the hub when full screen (a

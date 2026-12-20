@@ -953,6 +953,13 @@ impl VodStore {
                 (deps.hooks.open_playlist_on_demand)(SourceId(id));
             }
             EmptyAction::Retry(id) | EmptyAction::Refresh(id) => {
+                #[cfg(feature = "test-support")]
+                crate::test_support::playback::acknowledge_now(
+                    0,
+                    crate::test_support::playback::PlaybackContinuation::VodRefreshDispatched {
+                        source: id,
+                    },
+                );
                 deps.port.refresh_playlist(SourceId(id));
             }
         }

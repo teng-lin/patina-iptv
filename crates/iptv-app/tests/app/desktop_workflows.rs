@@ -2005,10 +2005,18 @@ fn close_while_recorder_starts_quits_if_the_jobs_do_not_arrive() {
     let Some(home) = isolated!() else { return };
     let (mut fixture, reply) = start_with_recording_reply_held(home);
     let app = &mut fixture.app;
+    let timeout = iptv_runtime::boundary_delay::hold_next("recording_startup", "timed_out");
     step(app.press_window_close("main"));
+    // The recorder's timer fired, but its answer has not reached the close decision.
+    step(
+        app.wait_outside("job readiness timed out", Duration::from_secs(8), || {
+            timeout.is_entered()
+        }),
+    );
     fixture
         .seen
         .never("give the recorder time to read its jobs", |s| s.quit);
+    timeout.release();
     fixture
         .seen
         .wait(app, "Patina quits", Duration::from_secs(8), |seen| {
@@ -2054,8 +2062,14 @@ fn close_while_recorder_starts_yields_to_system_shutdown() {
     };
     let (mut fixture, reply) = start_with_recording_reply_held(home);
     let app = &mut fixture.app;
-    // The native quit request enters the same readiness wait as last-window close.
+    // Park the native quit request before its timer can compete with system shutdown.
+    let pending = iptv_runtime::boundary_delay::hold_next("recording_startup", "before_timeout");
     step(app.quit_request());
+    step(app.wait_outside(
+        "native quit awaiting recorder readiness",
+        Duration::from_secs(5),
+        || pending.is_entered(),
+    ));
     fixture.seen.never("unexpected quit", |s| s.quit);
     step(app.press_window_close("main"));
     fixture.seen.wait(
@@ -2065,5 +2079,6 @@ fn close_while_recorder_starts_yields_to_system_shutdown() {
         |seen| seen.quit,
     );
     assert!(!app.screen().matches("id:quit-confirm").unwrap());
+    pending.release();
     reply.release();
 }

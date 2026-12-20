@@ -813,6 +813,11 @@ fn foreground_before_ready_reauthorizes_retained_recording_without_transport_err
             .matches("text:On-demand playback unavailable")
             .unwrap()
     );
+    let opens = iptv_app::player_opens(0);
+    let rejected = iptv_app::watch_playback_continuation(
+        0,
+        iptv_app::PlaybackContinuation::ReauthorizationRejected { token },
+    );
     app.engine().control().dispatch_event(
         player,
         EventKind::NativeEvent,
@@ -821,7 +826,17 @@ fn foreground_before_ready_reauthorizes_retained_recording_without_transport_err
             data: json!({"token":token,"allowed":true}),
         },
     );
-    app.assert_quiet(Duration::from_millis(100));
+    // Rejection returns before any preparation worker can be scheduled.
+    step(app.wait_outside(
+        "the native event handler rejected the old recording token",
+        Duration::from_secs(5),
+        || rejected.load(std::sync::atomic::Ordering::Acquire),
+    ));
+    assert_eq!(
+        iptv_app::player_opens(0),
+        opens,
+        "stale token reopened playback"
+    );
     props.never("old foreground event reopened a newer source", |state| {
         state.source_changes != renewed.source_changes
             || state.source["token"].as_u64() != Some(next)

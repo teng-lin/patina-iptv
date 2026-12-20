@@ -465,6 +465,13 @@ impl VideoCoord {
             _ => stream.accepts_native(None),
         };
         if !accepts {
+            #[cfg(feature = "test-support")]
+            if let PlayerEvent::Reauthorize { token, .. } = event {
+                crate::test_support::playback::acknowledge_now(
+                    surface,
+                    crate::PlaybackContinuation::ReauthorizationRejected { token },
+                );
+            }
             return;
         }
         let kind = event.kind();

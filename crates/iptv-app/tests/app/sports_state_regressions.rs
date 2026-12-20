@@ -2664,9 +2664,7 @@ fn reopening_sports_hub_after_live_tv_reuses_cached_snapshot() {
     let known = hub_knows_the_channel(app);
     let before = iptv_app::sports_hub_publishes();
 
-    open_rail_item(app, "Sports hub");
-    wait_text(app, "sports-focused-event", CURRENT_GAME);
-    app.assert_quiet(Duration::from_millis(200));
+    crate::sports_ui::reopen_cached_hub(app, CURRENT_GAME);
     assert_eq!(
         iptv_app::sports_hub_publishes(),
         before,

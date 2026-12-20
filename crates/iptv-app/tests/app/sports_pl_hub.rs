@@ -12,7 +12,7 @@ use iptv_store_sqlite::GuideSource;
 use nsh_core::{ApproxTextEngine, Size, TextEngine, platform::Idiom, prelude::px};
 
 use crate::{
-    AppHeadlessExt, Headless,
+    Headless,
     browse_fixture::open_rail_item,
     isolated::{Home, open_database},
     personalization::{Fixture, launch_playlist, step},
@@ -566,9 +566,7 @@ fn reopening_sports_hub_with_fixtures_reuses_cached_matches() {
     let requests_before = premier_league_fixture_requests();
     let publishes_before = iptv_app::sports_hub_publishes();
 
-    open_rail_item(app, "Sports hub");
-    wait_text(app, "sports-focused-event", THORNWICK);
-    app.assert_quiet(Duration::from_millis(200));
+    crate::sports_ui::reopen_cached_hub(app, THORNWICK);
     assert_eq!(
         premier_league_fixture_requests(),
         requests_before,
