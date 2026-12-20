@@ -5,6 +5,60 @@ All notable changes to Patina IPTV are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version
 is below 1.0, a minor release may change behavior.
 
+## [0.2.5-beta.6] - 2026-12-20
+
+The macOS and Windows downloads are preview builds.
+
+### Added
+
+- **Settings → VPN** now supports optional SHA-256 certificate pinning (as well
+  as `CertPin`, `pinSHA256`, and `fingerprint` in VPN profiles and feeds) so you
+  can trust self-signed TLS VPN servers without disabling certificate
+  verification. <!-- #1294 -->
+
+### Changed
+
+- Moving through Movies and Series categories no longer pauses on each one,
+  loads much faster on large libraries, and cancels superseded category reads
+  immediately. <!-- #1276 #1282 #1286 -->
+
+### Fixed
+
+- An M3U playlist is no longer limited by another playlist's connection limit
+  and has no connection limit of its own; multiview now checks connection
+  limits per chosen playlist when adding a screen, and setting **Streams at
+  once** to 1 no longer disables multiview for M3U playlists. <!-- #1281 #1290 -->
+- Sports Hub now caches matched channels across Live TV round-trips, keeps
+  matched channels intact and playable through slow or truncated guide reads,
+  preserves the game guide's groups column, and focuses a followed club's
+  upcoming match once fixtures load when reopening on a new day. <!-- #1277 #1293 #1299 #1301 -->
+- Deleting a playlist can no longer be overwritten by an older background
+  library refresh leaving All playlists mode active. <!-- #1297 -->
+- Guide sources rows now act on the item they showed even if the list shifts
+  underneath, and pressing Apply in guide repair while a preview is still
+  running tells you to wait instead of ignoring the press. <!-- #1258 -->
+- Closing the app now waits for database store lanes to finish cleanly instead
+  of tearing down connections during exit. <!-- #1284 -->
+
+<!-- skipped:
+#1252 tests only: approved Back helpers and check
+#1253 tests only: ledger wait default for scenario modules
+#1255 tests only: store lane diagnostics on failed steps
+#1256 internal: import progress frame coalescing for test stability
+#1259 tests only: Windows VPN restart test fix
+#1263 CI: macOS DMG creation reliability
+#1268 tests and CI: script-level stability check and unscaled-wait detectors
+#1272 internal: review sweep follow-up fixes and tests
+#1274 tests only: coverage improvements across six files
+#1275 tests only: first-run import wizard test
+#1287 tests and docs: account-playlist test helpers (#1281 follow-up)
+#1288 tests only: sports fixture test guide-read deadline
+#1291 tests only: VOD cancel and parental regression tests (#1286 follow-up)
+#1295 tests only: progress_frame flake fix under load
+#1300 tests only: await stale edit completion in foundation_repair_fences
+#1302 tests only: remediate test-stability audit findings (2026-12-19)
+-->
+
 ## [0.2.5-beta.5] - 2026-12-18
 
 The macOS and Windows downloads are preview builds.
@@ -1890,6 +1944,7 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
+[0.2.5-beta.6]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.5...v0.2.5-beta.6
 [0.2.5-beta.5]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.4...v0.2.5-beta.5
 [0.2.5-beta.4]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.3...v0.2.5-beta.4
 [0.2.5-beta.3]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.2...v0.2.5-beta.3
