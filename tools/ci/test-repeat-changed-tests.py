@@ -353,6 +353,97 @@ class RepeatChangedTests(unittest.TestCase):
         self.assertIn("omitted 1 additional test(s)", out)
         self.assertIn("iptv-net:it::many::t_ignored", out)
 
+    def test_resolves_explicit_path_sibling_module_in_integration_harness(self):
+        base = _commit_files(
+            self.repo,
+            {
+                "crates/iptv-app/tests/app/main.rs": "mod sports_watch;\n",
+                "crates/iptv-app/tests/app/sports_watch.rs": """\
+                    // #[path = "sports_state_regressions.rs"]
+                    // mod commented_out;
+                    #[path = "sports_state_regressions.rs"]
+                    mod regressions;
+                """,
+                "crates/iptv-app/tests/app/sports_state_regressions.rs": """\
+                    #[test]
+                    fn back_restores_a_guide_channel_promoted_before_ready() {
+                        assert_eq!(1, 1);
+                    }
+                """,
+            },
+            "base",
+        )
+        _commit_files(
+            self.repo,
+            {
+                "crates/iptv-app/tests/app/sports_state_regressions.rs": """\
+                    #[test]
+                    fn back_restores_a_guide_channel_promoted_before_ready() {
+                        assert_eq!(2, 2);
+                    }
+                """,
+            },
+            "edit aliased test",
+        )
+        exact = "sports_watch::regressions::back_restores_a_guide_channel_promoted_before_ready"
+        code, out, err = self._run_cli("--base", base, "--runs", "2", "--dry-run")
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"* {exact}", out)
+        self.assertNotIn(
+            "sports_state_regressions::back_restores_a_guide_channel_promoted_before_ready",
+            out,
+        )
+
+        fake = _write_fake_cargo(
+            self.root,
+            f"""\
+            import sys
+            args = sys.argv[1:]
+            if "--no-run" in args:
+                sys.exit(0)
+            if "--exact" in args and {exact!r} in args:
+                print("test result: ok. 1 passed; 0 failed; 0 ignored;")
+                sys.exit(0)
+            print("test result: ok. 0 passed; 0 failed; 0 ignored;")
+            """,
+        )
+        code, out, err = self._run_cli("--base", base, "--runs", "2", "--cargo", str(fake))
+        self.assertEqual(code, 0, err)
+        self.assertIn("ok: run 2/2", out)
+
+    def test_fails_closed_on_ambiguous_path_module_mappings(self):
+        base = _commit_files(
+            self.repo,
+            {
+                "crates/iptv-app/tests/app/main.rs": "mod a;\nmod b;\n",
+                "crates/iptv-app/tests/app/a.rs": '#[path = "shared.rs"]\nmod one;\n',
+                "crates/iptv-app/tests/app/b.rs": '#[path = "shared.rs"]\nmod two;\n',
+                "crates/iptv-app/tests/app/shared.rs": "#[test]\nfn case() {}\n",
+            },
+            "base",
+        )
+        _commit_files(
+            self.repo,
+            {"crates/iptv-app/tests/app/shared.rs": "#[test]\nfn case() { assert!(true); }\n"},
+            "edit shared",
+        )
+        code, _, err = self._run_cli("--base", base, "--runs", "2", "--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("ambiguous", err.lower())
+
+        # Also fail closed when a plain mod declaration and a #[path] alias both mount the file.
+        _commit_files(
+            self.repo,
+            {
+                "crates/iptv-app/tests/app/main.rs": "mod a;\nmod shared;\n",
+                "crates/iptv-app/tests/app/b.rs": "// no alias\n",
+            },
+            "plain mod plus alias",
+        )
+        code, _, err = self._run_cli("--base", base, "--runs", "2", "--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("ambiguous", err.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

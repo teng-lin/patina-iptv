@@ -10,6 +10,7 @@ failures, or timeouts.
 from __future__ import annotations
 
 import argparse
+from functools import cache
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -31,6 +32,9 @@ TEST_RESULT_RE = re.compile(
     re.MULTILINE,
 )
 MOD_RE = re.compile(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
+MOD_DECL_RE = re.compile(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
+MASKED_PATH_ATTR_RE = re.compile(r"^#\s*\[\s*path\s*=\s*@\s*\]$")
+PATH_ATTR_RE = re.compile(r'^#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]$')
 FN_RE = re.compile(r"\b(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(")
 TEST_ATTR_RE = re.compile(
     r"^#\s*\[\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*test(?:\s*\([^]]*\))?\s*\]$"
@@ -131,11 +135,123 @@ def file_module_prefix(rel_path: str) -> list[str]:
     return prefix
 
 
-def parse_rust_tests(rel_path: str, source: str) -> list[TestFn]:
+def _scan_mod_declarations(source: str) -> list[tuple[list[str], str, str | None]]:
+    """Return (inline_mod_prefix, mod_name, explicit_path) for external `mod name;` items."""
+    raw_lines = source.splitlines()
+    masked_lines = mask_rust(source).splitlines()
+    decls: list[tuple[list[str], str, str | None]] = []
+    brace_depth = 0
+    mod_stack: list[tuple[str, int]] = []
+    pending_path: str | None = None
+
+    for raw_line, masked_line in zip(raw_lines, masked_lines):
+        masked_stripped = masked_line.strip()
+        if masked_stripped.startswith("#["):
+            if MASKED_PATH_ATTR_RE.match(masked_stripped):
+                match = PATH_ATTR_RE.match(raw_line.strip())
+                if match:
+                    pending_path = match.group(1)
+        elif masked_stripped:
+            decl_match = MOD_DECL_RE.search(masked_stripped)
+            mod_match = MOD_RE.search(masked_stripped)
+            if decl_match is not None:
+                decls.append(([m for m, _ in mod_stack], decl_match.group(1), pending_path))
+                pending_path = None
+            elif mod_match is not None:
+                mod_stack.append((mod_match.group(1), brace_depth + 1))
+                pending_path = None
+            elif not masked_stripped.startswith(("pub ", "pub(", "unsafe ")):
+                pending_path = None
+
+        for ch in masked_line:
+            if ch == "{":
+                brace_depth += 1
+            elif ch == "}":
+                brace_depth = max(0, brace_depth - 1)
+                while mod_stack and brace_depth < mod_stack[-1][1]:
+                    mod_stack.pop()
+
+    return decls
+
+
+def _integration_index(repo_root: Path, harness_dir: Path):
+    """Index module owners once per harness, including explicit sibling aliases."""
+    explicit_by_target: dict[Path, list[tuple[Path, list[str]]]] = {}
+    plain_by_target: dict[Path, list[tuple[Path, list[str]]]] = {}
+
+    for rs_file in sorted(harness_dir.rglob("*.rs")):
+        rs_resolved = rs_file.resolve()
+        if not rs_resolved.is_file() or not rs_resolved.is_relative_to(repo_root):
+            continue
+        source = rs_resolved.read_text(encoding="utf-8")
+        for inline_mods, mod_name, explicit_path in _scan_mod_declarations(source):
+            tail = [*inline_mods, mod_name]
+            if explicit_path is not None:
+                dest = (rs_resolved.parent / explicit_path).resolve()
+                if dest.is_relative_to(repo_root):
+                    explicit_by_target.setdefault(dest, []).append((rs_resolved, tail))
+            else:
+                base_dir = (
+                    rs_resolved.parent
+                    if rs_resolved.stem in ("main", "lib", "mod")
+                    else rs_resolved.parent / rs_resolved.stem
+                )
+                for seg in inline_mods:
+                    base_dir = base_dir / seg
+                for candidate in (base_dir / f"{mod_name}.rs", base_dir / mod_name / "mod.rs"):
+                    if candidate.is_file():
+                        resolved_candidate = candidate.resolve()
+                        if resolved_candidate.is_relative_to(repo_root):
+                            plain_by_target.setdefault(resolved_candidate, []).append(
+                                (rs_resolved, tail)
+                            )
+
+    return explicit_by_target, plain_by_target
+
+
+def resolve_integration_module_prefix(repo: Path, rel_path: str, index_for_harness) -> list[str]:
+    """Resolve the Rust module path for a file, honoring `#[path = "..."]` in integration harnesses."""
+    default_prefix = file_module_prefix(rel_path)
+    parts = Path(rel_path).parts
+    if len(parts) < 5 or parts[2] != "tests":
+        return default_prefix
+
+    repo_root = repo.resolve()
+    harness_dir = (repo / parts[0] / parts[1] / parts[2] / parts[3]).resolve()
+    target_file = (repo / rel_path).resolve()
+    if not harness_dir.is_relative_to(repo_root) or not target_file.is_relative_to(repo_root):
+        raise ValueError(f"path escapes repository root: {rel_path}")
+    if not harness_dir.is_dir():
+        return default_prefix
+
+    explicit_by_target, plain_by_target = index_for_harness(repo_root, harness_dir)
+
+    def _resolve_file(file_path: Path, visiting: frozenset[Path]) -> list[str]:
+        if file_path in visiting:
+            raise ValueError(f"cyclic #[path] module mapping for {rel_path}")
+        explicit = explicit_by_target.get(file_path, [])
+        if not explicit:
+            return file_module_prefix(file_path.relative_to(repo_root).as_posix())
+        next_visiting = visiting | {file_path}
+        candidates: set[tuple[str, ...]] = set()
+        for owner_path, tail in [*explicit, *plain_by_target.get(file_path, [])]:
+            owner_prefix = _resolve_file(owner_path, next_visiting)
+            candidates.add(tuple([*owner_prefix, *tail]))
+        if len(candidates) != 1:
+            rendered = ", ".join("::".join(c) for c in sorted(candidates))
+            raise ValueError(f"ambiguous #[path] module mapping for {rel_path}: {rendered}")
+        return list(next(iter(candidates)))
+
+    return _resolve_file(target_file, frozenset())
+
+
+def parse_rust_tests(
+    rel_path: str, source: str, module_prefix: list[str] | None = None
+) -> list[TestFn]:
     """Locate test functions and their line spans in a Rust source file."""
     cleaned = mask_rust(source)
     lines = cleaned.splitlines()
-    base_prefix = file_module_prefix(rel_path)
+    base_prefix = file_module_prefix(rel_path) if module_prefix is None else module_prefix
 
     tests: list[TestFn] = []
     brace_depth = 0
@@ -276,6 +392,7 @@ def select_changed_tests(repo: Path, base: str, max_tests: int, part: str | None
     ignored_tests: list[str] = []
     selected_pairs: list[tuple[Suite, str]] = []
 
+    index_for_harness = cache(_integration_index)
     for row in name_status.splitlines():
         if not row.strip():
             continue
@@ -298,8 +415,11 @@ def select_changed_tests(repo: Path, base: str, max_tests: int, part: str | None
         full_path = repo / rel_path
         if not full_path.is_file():
             continue
+        if not full_path.resolve().is_relative_to(repo.resolve()):
+            raise ValueError(f"path escapes repository root: {rel_path}")
         source = full_path.read_text(encoding="utf-8")
-        for test_fn in parse_rust_tests(rel_path, source):
+        module_prefix = resolve_integration_module_prefix(repo, rel_path, index_for_harness)
+        for test_fn in parse_rust_tests(rel_path, source, module_prefix=module_prefix):
             if any(_overlaps(span, (test_fn.start_line, test_fn.end_line)) for span in spans):
                 if test_fn.ignored:
                     ignored_tests.append(f"{suite.label}::{test_fn.filter_name}")
