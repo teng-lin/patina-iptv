@@ -116,8 +116,122 @@ def _render_hooks(rows):
     return "\n".join(lines)
 
 
+def _render_target(rows):
+    proofs = []
+    seen = {}
+    for line, (trace, visible, saw_ready, allowed) in enumerate(rows, 1):
+        state = f"target_{line}"
+        if trace == "-":
+            reachable = "rc1is_init"
+        else:
+            prev, prev_reach = seen[trace[:-1] or "-"]
+            step = {"P": "c1is_populate", "C": "c1is_check_ready", "R": "c1is_replace_target"}[trace[-1]]
+            reachable = f"rc1is_step {prev_reach} ({step} {prev} refl)"
+        dispatched = f"record {state} {{ dispatchedTarget = 1 }}"
+        claim = f"StepCat1IdSafe {state} ({dispatched})"
+        if allowed == "1":
+            proof = f"c1is_checked_dispatch {state} refl refl"
+        else:
+            claim = f"¬ ({claim})"
+            proof = f"λ st. omega (target_dispatch_only {state} ({dispatched}) refl refl st)"
+        proofs.append(f"""
+abbrev {state} : Cat1IdState
+{state} = record {{ intendedTarget = 1; visibleTarget = {visible};
+                    sawReady = {_BOOLS[saw_ready]}; dispatchedTarget = 0 }}
+
+pub trace_target_{line} : ReachableCat1IdSafe {state} × ({claim})
+unfolding initCat1Id
+trace_target_{line} = ({reachable}, {proof})
+""")
+        seen[trace] = (state, f"trace_target_{line}.0")
+    return "\n".join(proofs)
+
+
+def _render_teardown(rows):
+    proofs = []
+    seen = {}
+    for line, (trace, player_id, compact_ready, allowed) in enumerate(rows, 1):
+        state = f"teardown_{line}"
+        if trace == "-":
+            reachable = "rc2is_init"
+        else:
+            prev, prev_reach = seen[trace[:-1] or "-"]
+            step = {"S": "c2is_complete_same", "R": "c2is_complete_replaced"}[trace[-1]]
+            reachable = f"rc2is_step {prev_reach} ({step} {prev} refl)"
+        asserted = f"record {state} {{ assertedCompact = true }}"
+        claim = f"StepCat2IdSafe {state} ({asserted})"
+        if allowed == "1":
+            proof = f"c2is_assert_with_id {state} refl refl refl"
+        else:
+            claim = f"¬ ({claim})"
+            contradiction = "grind_qf only (p.0)" if compact_ready == "0" else "omega p.1"
+            proof = f"λ st. let p = teardown_assert_only {state} ({asserted}) refl refl st in {contradiction}"
+        proofs.append(f"""
+abbrev {state} : Cat2IdState
+{state} = record {{ playerId = {player_id}; compactReady = {_BOOLS[compact_ready]}; assertedCompact = false }}
+
+pub trace_teardown_{line} : ReachableCat2IdSafe {state} × ({claim})
+unfolding initCat2Id
+trace_teardown_{line} = ({reachable}, {proof})
+""")
+        seen[trace] = (state, f"trace_teardown_{line}.0")
+    return "\n".join(proofs)
+
+
+def _render_clock(rows):
+    proofs = []
+    frozen_seen = {}
+    advancing_seen = {}
+    for line, (trace, app_time, published, expired, done) in enumerate(rows, 1):
+        state = f"clock_{line}"
+        if trace == "-":
+            ty = f"ReachableCat3Frozen {state} × ReachableCat3Advancing {state}"
+            val = "(rc3f_init, rc3a_init)"
+            frozen_seen["-"] = (state, f"trace_clock_{line}.0")
+            advancing_seen["-"] = (state, f"trace_clock_{line}.1")
+        elif trace.startswith("P"):
+            prev, prev_reach = frozen_seen[trace[:-1] or "-"]
+            if trace.endswith("P"):
+                step = f"c3f_real_time_poll {prev} refl"
+            elif trace.endswith("W"):
+                step = f"c3f_worker_publish {prev} refl"
+            else:
+                step = f"c3f_finish {prev} refl refl"
+            ty = f"ReachableCat3Frozen {state}"
+            val = f"rc3f_step {prev_reach} ({step})"
+            frozen_seen[trace] = (state, f"trace_clock_{line}")
+        else:
+            prev, prev_reach = advancing_seen[trace[:-1] or "-"]
+            if trace.endswith("T"):
+                ctor = "c3a_tick_below" if len(trace) < 5 else "c3a_tick_expire"
+                step = f"{ctor} {prev} refl omega"
+            elif trace.endswith("W"):
+                step = f"c3a_worker_publish {prev} refl"
+            else:
+                step = f"c3a_finish {prev} refl refl"
+            ty = f"ReachableCat3Advancing {state}"
+            val = f"rc3a_step {prev_reach} ({step})"
+            advancing_seen[trace] = (state, f"trace_clock_{line}")
+        proofs.append(f"""
+abbrev {state} : Cat3State
+{state} = record {{ appTime = {app_time}; workerPublished = {_BOOLS[published]};
+                    timerExpired = {_BOOLS[expired]}; waitDone = {_BOOLS[done]} }}
+
+pub trace_clock_{line} : {ty}
+unfolding initCat3
+trace_clock_{line} = {val}
+""")
+    return "\n".join(proofs)
+
+
 def render(module, rows):
     """Return an AnTT appendix proving every row in `rows` against `module`'s existing definitions."""
+    if module == "Target":
+        return _render_target(rows)
+    if module == "Teardown":
+        return _render_teardown(rows)
+    if module == "Clock":
+        return _render_clock(rows)
     if module == "Freshness":
         return _render_freshness(rows)
     if module == "Observer":

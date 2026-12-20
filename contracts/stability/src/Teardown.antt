@@ -174,3 +174,11 @@ cat2_id_positive_example =
   let r2 : ReachableCat2IdSafe cat2_id_good_state =
     rc2is_step r1 (c2is_assert_with_id s1 refl refl refl) in
   (r2, cat2_id_safe cat2_id_good_state r2)
+
+-- Necessary conditions for the replay to take the final step.
+teardown_assert_only : (s t : Cat2IdState) → s.assertedCompact ≡ false
+  → t ≡ record s { assertedCompact = true } → StepCat2IdSafe s t
+  → (s.compactReady ≡ true) × (s.playerId ≡ 1)
+teardown_assert_only _ _ ha eq (c2is_complete_same _ _) = absurd (grind_qf only (ha, eq))
+teardown_assert_only _ _ ha eq (c2is_complete_replaced _ _) = absurd (grind_qf only (ha, eq))
+teardown_assert_only _ _ _ _ (c2is_assert_with_id _ hc hp _) = (hc, hp)

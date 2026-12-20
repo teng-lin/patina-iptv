@@ -61,9 +61,39 @@ module. Generated proof names end in the one-based row number. The Rust
 tests read the same files at compile time.
 
 ```sh
+cargo test --locked -p iptv-app --features test-support --lib -- guide::grid::tap_tests::
 cargo test --locked -p iptv-app --features test-support --test app -- \
+  headless_contract::clock_traces pip_control::picture_in_picture_turns_the_main_window \
   headless_contract::a_stale_toast headless_contract::worker_gates_replay recorded::
 ```
+
+### Category 1 — Is the intended channel still there?
+
+The [target table](target-traces.tsv) records the visible channel key
+(0 for no row), remembered readiness and permission to select channel 1.
+Populate the guide with channel 1 (`P`), optionally observe readiness (`C`)
+and replace the row with channel 2 (`R`). Both `PR` and `PCR` must fail
+selection. The replay calls the guide's key lookup and tap resolver.
+Separate gesture tests cover dispatch.
+
+### Category 2 — Did the same player enter compact mode?
+
+The [teardown table](teardown-traces.tsv) records player identity (1 for
+the original, 2 for a replacement), compact readiness and acceptance.
+The headless test observes the original player before entry and the
+visible player after compact controls appear (`S`). It also checks the
+player history for intermediate changes. The negative control (`R`)
+injects a different identity alongside the observed compact state.
+It tests the acceptance rule without inducing a real player replacement.
+
+### Category 3 — Who advances the timer?
+
+The [clock table](clock-traces.tsv) records elapsed 2 ms ticks, publication,
+timer expiry and wait completion. In one controlled app, five external
+polls (`P`) leave time frozen. In another, five explicit advances (`T`)
+fire a 10 ms timer. The test thread then publishes a channel message
+(`W`) and finishes the external wait (`F`) in each run. Controlling the
+publication order isolates clock behavior from OS thread scheduling.
 
 ### Category 4 — Does this refusal belong to the latest action?
 

@@ -725,6 +725,72 @@ fn long_press_on_long_press_only_target_dispatches_promptly() {
     assert!(app.shows("Long pressed"));
 }
 
+/// Poll the same external channel with frozen and deliberately advancing
+/// app time. The unrelated 10 ms timer distinguishes the two paths.
+#[test]
+fn clock_traces_distinguish_worker_polls_from_app_time() {
+    let Some(_home) = isolated!() else { return };
+    const TRACES: &str = include_str!("../../../../contracts/stability/clock-traces.tsv");
+    const TICK: Duration = Duration::from_millis(2);
+    assert_eq!(TRACES.lines().count(), 15);
+    for path in ['P', 'T'] {
+        let mut app =
+            Headless::start_controlled(EngineConfig::new(Root::of::<ShortTimerApp>())).unwrap();
+        app.wait_for("text:Waiting").unwrap();
+        let start = app.clock().now();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut published = false;
+        let mut done = false;
+        for line in TRACES.lines() {
+            let (prefix, expected) = line.split_once('\t').unwrap();
+            if prefix != "-" && !prefix.starts_with(path) {
+                continue;
+            }
+            let mut poll = || {
+                done = done || rx.try_recv().is_ok();
+                done
+            };
+            match prefix.chars().last().unwrap() {
+                '-' => (),
+                'P' => {
+                    let err = app
+                        .wait_outside("external evidence", Duration::ZERO, &mut poll)
+                        .expect_err("the worker has not published");
+                    assert!(err.contains("external evidence never happened"), "{err}");
+                }
+                'T' => {
+                    app.run_for(TICK).unwrap();
+                    if prefix == "TTTTT" {
+                        app.wait_for("text:Timer fired").unwrap();
+                    }
+                }
+                'W' => {
+                    tx.send(()).unwrap();
+                    published = true;
+                }
+                'F' => app
+                    .wait_outside("external evidence", Duration::from_secs(5), &mut poll)
+                    .unwrap(),
+                _ => panic!("unknown clock trace {prefix}"),
+            }
+            let (ticks, flags) = expected.split_once('\t').unwrap();
+            assert_eq!(
+                app.clock().now(),
+                start + TICK * ticks.parse::<u32>().unwrap(),
+                "time after {prefix}"
+            );
+            let expired = app.shows("Timer fired");
+            let actual = format!(
+                "{}\t{}\t{}",
+                u8::from(published),
+                u8::from(expired),
+                u8::from(done)
+            );
+            assert_eq!(actual, flags, "clock after {prefix}");
+        }
+    }
+}
+
 #[test]
 fn start_controlled_installs_and_pauses_manual_clock() {
     let mut app =
