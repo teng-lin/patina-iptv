@@ -143,6 +143,7 @@ pub fn reset_imports(owner: &super::Runtime) {
 
 pub use crate::state::LibrarySnapshot as Snapshot;
 
+#[cfg(feature = "native")]
 pub fn install(owner: &super::Runtime, snapshot: Snapshot) -> bool {
     let revision = owner.catalog.next_library_revision();
     owner.catalog.set_library_installed(revision);

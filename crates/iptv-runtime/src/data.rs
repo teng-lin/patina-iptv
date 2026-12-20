@@ -621,6 +621,78 @@ mod playlist_lifecycle_tests {
         });
     }
 
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn startup_install_yields_to_mutation_committed_during_recovery() {
+        run(async |owner| {
+            let [alpha, beta] = owner
+                .services()
+                .call(|store| {
+                    Ok([
+                        store.add_source(&synthetic("Synthetic alpha"))?,
+                        store.add_source(&synthetic("Synthetic beta"))?,
+                    ])
+                })
+                .await
+                .unwrap();
+            crate::library::install(&owner, crate::library::snapshot(&owner).await.unwrap());
+
+            let (patched_tx, mut patched_rx) = tokio::sync::watch::channel(false);
+            let (recovered_tx, mut recovered_rx) = tokio::sync::watch::channel(false);
+            owner.bind(move |event| match event {
+                crate::RuntimeEvent::LibraryChanged => {
+                    let _ = patched_tx.send(true);
+                }
+                crate::RuntimeEvent::StoreStartupRecovered => {
+                    let _ = recovered_tx.send(true);
+                }
+                _ => {}
+            });
+
+            // Hold the FIFO reader lane so `retry_startup` completes its
+            // writer-lane startup read of `[alpha, beta]` and then parks on
+            // `read_at_startup`.
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            let reader_hold = owner.services().read(move |_| {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv();
+                Ok(())
+            });
+            entered_rx.recv().unwrap();
+
+            retry_startup(&owner);
+            // Fence on the FIFO writer lane so `startup_library` has already
+            // read `[alpha, beta]` before `reorder` commits `[beta, alpha]`.
+            owner.services().call(|_| Ok(())).await.unwrap();
+
+            let reordering = tokio::task::spawn_local({
+                let owner = owner.clone();
+                async move { reorder(&owner, vec![beta, alpha]).await }
+            });
+            patched_rx.wait_for(|&patched| patched).await.unwrap();
+
+            // Release the reader lane: `start_library`'s recovery awaits run
+            // ahead of `reorder`'s follow-up refresh, but its older revision
+            // must not overwrite `[beta, alpha]` or reject the follow-up read.
+            let _ = release_tx.send(());
+            reader_hold.await.unwrap();
+            reordering.await.unwrap().unwrap();
+            recovered_rx.wait_for(|&done| done).await.unwrap();
+
+            let order: Vec<_> = library::playlists(&owner)
+                .unwrap()
+                .into_iter()
+                .map(|p| p.id)
+                .collect();
+            assert_eq!(
+                order,
+                [beta, alpha],
+                "startup install must yield to a mutation committed during recovery"
+            );
+        });
+    }
+
     #[test]
     fn deleting_the_shown_source_previews_the_enabled_manual_order_fallback() {
         run(async |owner| {

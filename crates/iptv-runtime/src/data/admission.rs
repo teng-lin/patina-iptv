@@ -736,12 +736,10 @@ pub(super) fn start_library(owner: &std::rc::Rc<crate::Runtime>, recovering: boo
             }
             let startup = startup.map(|(source, combined, any, snapshot)| {
                 let stored: Vec<_> = snapshot.playlists.iter().map(|p| p.id).collect();
-                if crate::library::install_if_current(&owner, library_revision, snapshot).is_some()
-                    // A deletion whose settings save was lost must not hand its
-                    // playlist's own settings to a new playlist with its id.
-                    && let Err(error) =
-                        crate::settings::forget_import_switches(&owner, None, &stored)
-                {
+                crate::library::install_if_current(&owner, library_revision, snapshot);
+                // A deletion whose settings save was lost must not hand its
+                // playlist's own settings to a new playlist with its id.
+                if let Err(error) = crate::settings::forget_import_switches(&owner, None, &stored) {
                     log::warn!("iptv data: deleted playlists' settings stay: {error}");
                 }
                 (source, combined, any)
