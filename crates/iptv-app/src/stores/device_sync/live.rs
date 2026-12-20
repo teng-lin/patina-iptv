@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 
 use super::{
     BoxFuture, CameraKind, DeviceSyncPort, Extras, FormFactor, LiveDeviceSyncPort, PhotoScan,
-    Platform, SetupTarget, SyncRole, SyncScope, SyncStatus, device_name,
+    SetupTarget, SyncRole, SyncScope, SyncStatus, device_name,
 };
 use crate::host::qr_scan;
 use crate::host::vpn::{self, Operation, Status};
@@ -256,21 +256,11 @@ impl DeviceSyncPort for LiveDeviceSyncPort {
 
     fn camera(&self) -> BoxFuture<CameraKind> {
         let host = crate::wiring::device::host();
-        Box::pin(async move {
-            match (host.platform, host.form_factor) {
-                (_, FormFactor::Tv) => CameraKind::None,
-                (Platform::Ipad, _) if qr_scan::photo_available().await => CameraKind::Photo,
-                (Platform::Ipad, _) => CameraKind::None,
-                (Platform::Android, _) | (_, FormFactor::Phone | FormFactor::Tablet) => {
-                    CameraKind::Viewfinder
-                }
-                _ => CameraKind::None,
-            }
-        })
+        Box::pin(qr_scan::camera_kind(host.platform, host.form_factor))
     }
 
     fn take_photo(&self) -> BoxFuture<PhotoScan> {
-        Box::pin(qr_scan::take_photo())
+        Box::pin(qr_scan::take_photo(qr_scan::QrScanMode::Ticket))
     }
 
     fn can_share_text(&self) -> BoxFuture<bool> {

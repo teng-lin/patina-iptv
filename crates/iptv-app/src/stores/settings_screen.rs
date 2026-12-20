@@ -158,6 +158,7 @@ pub(crate) enum EditorKind {
     Confirm,
     VpnLink,
     VpnPhoneSetup,
+    VpnScanQr,
     VpnServerPicker,
 }
 
@@ -1233,6 +1234,7 @@ impl SettingsStore {
         if let Some(kind) = self.vpn_flow.with(|f| match &*f.borrow() {
             Some(vpn::VpnFlow::EnterLink { .. }) => Some(EditorKind::VpnLink),
             Some(vpn::VpnFlow::PhoneSetup { .. }) => Some(EditorKind::VpnPhoneSetup),
+            Some(vpn::VpnFlow::ScanQr { .. }) => Some(EditorKind::VpnScanQr),
             Some(vpn::VpnFlow::ServerPicker { .. } | vpn::VpnFlow::DnsPicker { .. }) => {
                 Some(EditorKind::VpnServerPicker)
             }
@@ -1685,11 +1687,11 @@ impl SettingsStore {
             "vpn.dns" => self.open_vpn_dns_picker(),
             "vpn.cert_pin" => self.open_vpn_cert_pin(),
             "vpn.setup_phone" => self.open_vpn_phone_setup(),
+            "vpn.scan_qr" => self.open_vpn_scan_qr(),
             "vpn.enter_link" => self.open_vpn_enter_link(false),
-            "vpn.paste" | "vpn.scan_qr" | "vpn.import_file" => {
+            "vpn.paste" | "vpn.import_file" => {
                 let cmd = match key {
                     "vpn.paste" => VpnCommand::PasteClipboard,
-                    "vpn.scan_qr" => VpnCommand::ScanQr,
                     _ => VpnCommand::ImportFile,
                 };
                 let task = port.vpn_command(cmd);

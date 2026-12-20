@@ -507,4 +507,19 @@ mod tests {
         let blank = vec![255u8; 64 * 64];
         assert!(decode_text_from_luma(64, 64, &blank).is_err());
     }
+
+    #[test]
+    fn decode_text_from_frame_reads_vpn_links_and_rejects_short_frames() {
+        let link = "https://feed.example.test/sub?token=synthetic";
+        let (width, height, stride, mut luma) = frame_of(link, 360.0, 5.0);
+        assert_eq!(
+            decode_text_from_frame(width, height, stride, &luma).unwrap(),
+            link
+        );
+        // Patina ticket decoder must still reject non-Patina URLs in a frame.
+        assert!(decode_ticket_from_frame(width, height, stride, &luma).is_err());
+
+        luma.pop();
+        assert!(decode_text_from_frame(width, height, stride, &luma).is_err());
+    }
 }

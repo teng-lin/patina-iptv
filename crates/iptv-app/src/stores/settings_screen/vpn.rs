@@ -5,9 +5,11 @@ use std::rc::Rc;
 
 use futures_util::StreamExt;
 
+use crate::host::qr_scan::ScannerEvent;
 use crate::host::vpn::{ImportResult, PendingImport, VpnCommand, VpnReply};
 use crate::host::vpn_handoff::HandoffSession;
 use crate::kit::i18n::{tr, trf};
+use crate::kit::qr_scanner::QrCameraState;
 
 use super::{Key, SettingsStore};
 
@@ -41,6 +43,13 @@ pub(crate) enum VpnEditorView {
         error: Option<String>,
         focus: usize,
     },
+    ScanQr {
+        camera: QrCameraState,
+        asks: u64,
+        checking: bool,
+        error: Option<String>,
+        focus: usize,
+    },
     ServerPicker {
         title: String,
         subtitle: String,
@@ -60,6 +69,9 @@ pub(crate) enum VpnAction {
     SubmitLink,
     ExtendPhoneSetup,
     RestartPhoneSetup,
+    ScannerEvent(ScannerEvent),
+    AllowCamera,
+    RescanQr,
     FallbackEnterLink,
     PickServer(usize),
     SaveImport { turn_on: bool },
@@ -115,6 +127,13 @@ pub(super) enum VpnFlow {
         focus: usize,
         session: Option<HandoffSession>,
     },
+    ScanQr {
+        camera: QrCameraState,
+        asks: u64,
+        checking: bool,
+        error: Option<String>,
+        focus: usize,
+    },
     ServerPicker {
         pending: Option<PendingImport>,
         servers: Vec<(String, &'static str)>,
@@ -141,6 +160,7 @@ pub(super) trait VpnControls {
     fn open_vpn_server_picker_cached(&self);
     fn open_vpn_dns_picker(&self);
     fn open_vpn_phone_setup(&self);
+    fn open_vpn_scan_qr(&self);
     fn present_pending_import(&self, pending: PendingImport);
     fn vpn_action_inner(&self, action: VpnAction);
     fn vpn_key(&self, key: Key);
@@ -205,6 +225,19 @@ impl VpnControls for SettingsStore {
                 short_url: short_url.clone(),
                 qr_svg: qr_svg.clone(),
                 expired: *expired,
+                error: error.clone(),
+                focus: *focus,
+            }),
+            Some(VpnFlow::ScanQr {
+                camera,
+                asks,
+                checking,
+                error,
+                focus,
+            }) => Some(VpnEditorView::ScanQr {
+                camera: *camera,
+                asks: *asks,
+                checking: *checking,
                 error: error.clone(),
                 focus: *focus,
             }),
@@ -472,6 +505,16 @@ impl VpnControls for SettingsStore {
         }));
     }
 
+    fn open_vpn_scan_qr(&self) {
+        self.set_vpn_flow(Some(VpnFlow::ScanQr {
+            camera: QrCameraState::Live,
+            asks: 0,
+            checking: false,
+            error: None,
+            focus: 0,
+        }));
+    }
+
     fn present_pending_import(&self, pending: PendingImport) {
         let servers = pending.servers();
         let skipped = pending.skipped();
@@ -653,6 +696,124 @@ impl VpnControls for SettingsStore {
                 self.clear_vpn_flow();
                 self.open_vpn_phone_setup();
             }
+            VpnAction::ScannerEvent(event) => {
+                enum Outcome {
+                    Ignore,
+                    Redraw,
+                    Import(String),
+                }
+                let outcome = self.vpn_flow.with(|f| {
+                    let Some(VpnFlow::ScanQr {
+                        camera,
+                        checking,
+                        error,
+                        focus,
+                        ..
+                    }) = &mut *f.borrow_mut()
+                    else {
+                        return Outcome::Ignore;
+                    };
+                    if *checking || error.is_some() {
+                        return Outcome::Ignore;
+                    }
+                    match camera.apply(event) {
+                        Some(code) => {
+                            *checking = true;
+                            *error = None;
+                            *focus = 0;
+                            Outcome::Import(code)
+                        }
+                        None => {
+                            let max_focus = if *camera == QrCameraState::Denied {
+                                2
+                            } else {
+                                1
+                            };
+                            *focus = (*focus).min(max_focus);
+                            Outcome::Redraw
+                        }
+                    }
+                });
+                match outcome {
+                    Outcome::Ignore => {}
+                    Outcome::Redraw => self.redraw_vpn(),
+                    Outcome::Import(code) => {
+                        self.redraw_vpn();
+                        let scan = self.vpn_ticket();
+                        let port = self.port();
+                        let task = port.vpn_command(VpnCommand::ImportText(code));
+                        self.tasks().spawn(Box::pin(async move {
+                            let VpnReply::Import(res) = task.await else {
+                                return;
+                            };
+                            if !store.vpn_ticket_current(scan) {
+                                return;
+                            }
+                            match res {
+                                ImportResult::Ready(pending) => {
+                                    store.present_pending_import(pending);
+                                }
+                                ImportResult::Failed(msg) => {
+                                    store.vpn_flow.with(|f| {
+                                        if let Some(VpnFlow::ScanQr {
+                                            checking,
+                                            error,
+                                            focus,
+                                            ..
+                                        }) = &mut *f.borrow_mut()
+                                        {
+                                            *checking = false;
+                                            *error = Some(msg);
+                                            *focus = 0;
+                                        }
+                                    });
+                                    store.redraw_vpn();
+                                }
+                                ImportResult::Canceled => {
+                                    store.clear_vpn_flow();
+                                }
+                            }
+                        }));
+                    }
+                }
+            }
+            VpnAction::AllowCamera => {
+                let updated = self.vpn_flow.with(|f| {
+                    if let Some(VpnFlow::ScanQr { asks, .. }) = &mut *f.borrow_mut() {
+                        *asks = asks.wrapping_add(1);
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if updated {
+                    self.redraw_vpn();
+                }
+            }
+            VpnAction::RescanQr => {
+                let updated = self.vpn_flow.with(|f| {
+                    if let Some(VpnFlow::ScanQr {
+                        camera,
+                        checking,
+                        error,
+                        focus,
+                        ..
+                    }) = &mut *f.borrow_mut()
+                    {
+                        *camera = QrCameraState::Live;
+                        *checking = false;
+                        *error = None;
+                        *focus = 0;
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if updated {
+                    self.next_vpn_flow();
+                    self.redraw_vpn();
+                }
+            }
             VpnAction::FallbackEnterLink => {
                 self.clear_vpn_flow();
                 self.open_vpn_enter_link(false);
@@ -821,6 +982,12 @@ impl VpnControls for SettingsStore {
                 expired: bool,
                 focus: usize,
             },
+            ScanQr {
+                camera: QrCameraState,
+                checking: bool,
+                has_error: bool,
+                focus: usize,
+            },
             Picker {
                 len: usize,
                 focus: usize,
@@ -833,6 +1000,18 @@ impl VpnControls for SettingsStore {
             Some(VpnFlow::EnterLink { .. }) => Kind::Link,
             Some(VpnFlow::PhoneSetup { expired, focus, .. }) => Kind::Phone {
                 expired: *expired,
+                focus: *focus,
+            },
+            Some(VpnFlow::ScanQr {
+                camera,
+                checking,
+                error,
+                focus,
+                ..
+            }) => Kind::ScanQr {
+                camera: *camera,
+                checking: *checking,
+                has_error: error.is_some(),
                 focus: *focus,
             },
             Some(VpnFlow::ServerPicker {
@@ -888,6 +1067,43 @@ impl VpnControls for SettingsStore {
                 },
                 _ => {}
             },
+            Kind::ScanQr {
+                camera,
+                checking,
+                has_error,
+                focus,
+            } => {
+                let primary = !checking && (has_error || camera == QrCameraState::Denied);
+                let max_focus = if primary { 2 } else { 1 };
+                match key {
+                    Key::Back => self.vpn_action_inner(VpnAction::Cancel),
+                    Key::Left | Key::Up if focus > 0 => {
+                        self.vpn_flow.with(|f| {
+                            if let Some(VpnFlow::ScanQr { focus: cur, .. }) = &mut *f.borrow_mut() {
+                                *cur = cur.saturating_sub(1);
+                            }
+                        });
+                        self.redraw_vpn();
+                    }
+                    Key::Right | Key::Down if focus < max_focus => {
+                        self.vpn_flow.with(|f| {
+                            if let Some(VpnFlow::ScanQr { focus: cur, .. }) = &mut *f.borrow_mut() {
+                                *cur = (*cur + 1).min(max_focus);
+                            }
+                        });
+                        self.redraw_vpn();
+                    }
+                    Key::Ok => match (primary, focus) {
+                        (true, 0) if has_error => self.vpn_action_inner(VpnAction::RescanQr),
+                        (true, 0) => self.vpn_action_inner(VpnAction::AllowCamera),
+                        (true, 1) | (false, 0) => {
+                            self.vpn_action_inner(VpnAction::FallbackEnterLink)
+                        }
+                        _ => self.vpn_action_inner(VpnAction::Cancel),
+                    },
+                    _ => {}
+                }
+            }
             Kind::Picker {
                 len,
                 focus,
@@ -1110,7 +1326,6 @@ mod tests {
                 VpnCommand::ImportText(t) => format!("ImportText({t})"),
                 VpnCommand::ImportRaw(_) => "ImportRaw".to_owned(),
                 VpnCommand::PasteClipboard => "PasteClipboard".to_owned(),
-                VpnCommand::ScanQr => "ScanQr".to_owned(),
                 VpnCommand::ImportFile => "ImportFile".to_owned(),
                 VpnCommand::SavePending {
                     selected,
@@ -1692,6 +1907,131 @@ mod tests {
                         .iter()
                         .any(|c| c == "SetCertPin(None)")
                 );
+            },
+        );
+    }
+
+    #[test]
+    fn scan_qr_flow_handles_live_code_error_rescan_denied_unavailable_and_cancel() {
+        with_vpn_store(
+            |cmd| match cmd {
+                VpnCommand::ImportText(text) if text == "bad-qr" => Box::pin(async {
+                    VpnReply::Import(ImportResult::Failed("Not a VPN link".into()))
+                }),
+                VpnCommand::ImportText(text) if text == "vless://synthetic@example.invalid:443" => {
+                    Box::pin(async {
+                        VpnReply::Import(ImportResult::Ready(PendingImport::Direct {
+                            raw: zeroize::Zeroizing::new(
+                                b"vless://synthetic@example.invalid:443".to_vec(),
+                            ),
+                            protocol: "VLESS",
+                        }))
+                    })
+                }
+                _ => Box::pin(async { VpnReply::Done }),
+            },
+            |store, state, _dismissed, pool| {
+                store.open_vpn_scan_qr();
+                assert_eq!(
+                    store.vpn_ui_inner().editor,
+                    Some(VpnEditorView::ScanQr {
+                        camera: QrCameraState::Live,
+                        asks: 0,
+                        checking: false,
+                        error: None,
+                        focus: 0,
+                    })
+                );
+
+                // Denied -> AllowCamera increments asks -> Live.
+                store.vpn_action_inner(VpnAction::ScannerEvent(ScannerEvent::Denied));
+                assert!(matches!(
+                    store.vpn_ui_inner().editor,
+                    Some(VpnEditorView::ScanQr {
+                        camera: QrCameraState::Denied,
+                        asks: 0,
+                        ..
+                    })
+                ));
+                store.vpn_key(Key::Ok); // focus 0 = Allow camera
+                assert!(matches!(
+                    store.vpn_ui_inner().editor,
+                    Some(VpnEditorView::ScanQr {
+                        camera: QrCameraState::Denied,
+                        asks: 1,
+                        ..
+                    })
+                ));
+                store.vpn_action_inner(VpnAction::ScannerEvent(ScannerEvent::Live));
+                assert!(matches!(
+                    store.vpn_ui_inner().editor,
+                    Some(VpnEditorView::ScanQr {
+                        camera: QrCameraState::Live,
+                        ..
+                    })
+                ));
+
+                // Bad QR shows inline error, ignores further scanner events, then RescanQr resets.
+                store.vpn_action_inner(VpnAction::ScannerEvent(ScannerEvent::Code(
+                    "bad-qr".to_owned(),
+                )));
+                pool.run_until_stalled();
+                assert!(matches!(
+                    store.vpn_ui_inner().editor,
+                    Some(VpnEditorView::ScanQr {
+                        checking: false,
+                        error: Some(ref msg),
+                        ..
+                    }) if msg == "Not a VPN link"
+                ));
+                store.vpn_key(Key::Ok); // focus 0 = Scan again
+                assert!(matches!(
+                    store.vpn_ui_inner().editor,
+                    Some(VpnEditorView::ScanQr {
+                        camera: QrCameraState::Live,
+                        checking: false,
+                        error: None,
+                        ..
+                    })
+                ));
+
+                // Valid QR transitions automatically to ServerPicker.
+                store.vpn_action_inner(VpnAction::ScannerEvent(ScannerEvent::Code(
+                    "vless://synthetic@example.invalid:443".to_owned(),
+                )));
+                pool.run_until_stalled();
+                assert!(matches!(
+                    store.vpn_ui_inner().editor,
+                    Some(VpnEditorView::ServerPicker {
+                        is_import: true,
+                        ..
+                    })
+                ));
+                assert!(
+                    state
+                        .commands
+                        .borrow()
+                        .iter()
+                        .any(|c| c == "ImportText(vless://synthetic@example.invalid:443)")
+                );
+
+                // Unavailable camera + FallbackEnterLink + Back cancel.
+                store.open_vpn_scan_qr();
+                store.vpn_action_inner(VpnAction::ScannerEvent(ScannerEvent::Unavailable));
+                assert!(matches!(
+                    store.vpn_ui_inner().editor,
+                    Some(VpnEditorView::ScanQr {
+                        camera: QrCameraState::Unavailable,
+                        ..
+                    })
+                ));
+                store.vpn_key(Key::Ok); // focus 0 = Enter link when no primary action
+                assert!(matches!(
+                    store.vpn_ui_inner().editor,
+                    Some(VpnEditorView::Link { .. })
+                ));
+                store.vpn_key(Key::Back);
+                assert!(store.vpn_ui_inner().editor.is_none());
             },
         );
     }

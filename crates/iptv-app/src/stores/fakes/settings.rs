@@ -86,7 +86,6 @@ impl SettingsPort for FakeSettingsPort {
             VpnCommand::ImportText(_)
             | VpnCommand::ImportRaw(_)
             | VpnCommand::PasteClipboard
-            | VpnCommand::ScanQr
             | VpnCommand::ImportFile => {
                 Box::pin(async { VpnReply::Import(ImportResult::Canceled) })
             }

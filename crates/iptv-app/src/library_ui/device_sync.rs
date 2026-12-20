@@ -519,22 +519,21 @@ impl Screen {
     fn viewfinder(self, hint: fn() -> &'static str) -> View {
         let Self { store, size, .. } = self;
         let denied = move || store.camera() == SyncCamera::Denied;
+        let max_side = move || {
+            let height = crate::kit::viewport::size().height.0;
+            let left = height - size.text_scaled(AROUND_PICTURE);
+            px(left.clamp(PICTURE_MIN, PICTURE_MAX))
+        };
         view()
             .items_center()
             .gap(move || size.px(14.0))
-            .child(
-                self.picture(
-                    crate::host::qr_scan::viewfinder(
-                        move || store.camera_asks(),
-                        move |event| store.on_scanner(event),
-                    )
-                    .test_id("sync-viewfinder")
-                    .w(percentage(1.0))
-                    .h(percentage(1.0)),
-                )
-                .accessible(true)
-                .label(|| tr("Camera")),
-            )
+            .child(crate::kit::qr_scanner::viewfinder_frame(
+                crate::host::qr_scan::QrScanMode::Ticket,
+                "sync-viewfinder",
+                max_side,
+                move || store.camera_asks(),
+                move |event| store.on_scanner(event),
+            ))
             .child(self.line(move || {
                 if denied() {
                     tr("Allow the camera to scan the code on the other device.").to_owned()

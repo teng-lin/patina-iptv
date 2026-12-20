@@ -58,7 +58,6 @@ impl SettingsPort for LiveSettingsPort {
                 VpnCommand::PasteClipboard => {
                     VpnReply::Import(vpn::paste_clipboard(&runtime).await)
                 }
-                VpnCommand::ScanQr => VpnReply::Import(vpn::scan_qr(&runtime).await),
                 VpnCommand::ImportFile => VpnReply::Import(vpn::import_file(&runtime).await),
                 VpnCommand::SavePending {
                     pending,

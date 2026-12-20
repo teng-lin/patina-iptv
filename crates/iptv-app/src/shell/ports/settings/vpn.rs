@@ -105,23 +105,6 @@ pub(crate) async fn paste_clipboard(runtime: &Runtime) -> ImportResult {
     import_text(runtime, text).await
 }
 
-pub(crate) async fn scan_qr(runtime: &Runtime) -> ImportResult {
-    use crate::host::qr_scan::PhotoScan;
-    match crate::host::qr_scan::take_text_photo().await {
-        PhotoScan::Code(text) => import_text(runtime, text).await,
-        PhotoScan::Canceled => ImportResult::Canceled,
-        PhotoScan::NoCode => ImportResult::Failed(
-            tr("No QR code found in the photo. Try again with the QR code centered.").to_owned(),
-        ),
-        PhotoScan::Denied => ImportResult::Failed(
-            tr("Allow camera access for Patina in system settings.").to_owned(),
-        ),
-        PhotoScan::Failed => {
-            ImportResult::Failed(tr("The camera did not work. Try again.").to_owned())
-        }
-    }
-}
-
 pub(crate) async fn import_file(runtime: &Runtime) -> ImportResult {
     let Some(raw) = vpn::pick().await else {
         return ImportResult::Canceled;

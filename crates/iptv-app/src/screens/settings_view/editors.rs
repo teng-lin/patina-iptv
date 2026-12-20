@@ -7,10 +7,12 @@ use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
 use super::WHITE;
+use crate::host::qr_scan::QrScanMode;
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::TITLE;
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::{self, Mark, ROW};
+use crate::kit::qr_scanner::{self, QrCameraState};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::kit::ui_kit::entry::{self, KitSheet};
@@ -41,6 +43,7 @@ pub(super) fn layer(store: SettingsStore, kit: Kit, touch: TouchHook) -> impl In
                 Some(EditorKind::VpnPhoneSetup) => {
                     vpn_phone_setup(store, kit, touch).into_element()
                 }
+                Some(EditorKind::VpnScanQr) => vpn_scan_qr(store, kit, touch).into_element(),
                 Some(EditorKind::VpnServerPicker) => {
                     vpn_server_picker(store, kit, touch).into_element()
                 }
@@ -534,6 +537,165 @@ fn vpn_phone_setup(store: SettingsStore, kit: Kit, touch: TouchHook) -> impl Int
                             size,
                             move || tr("Cancel"),
                             move || focus() == 2 && kit.keys_shown(),
+                            move || store.editor_action(EditorAction::Vpn(VpnAction::Cancel)),
+                        )),
+                ),
+        )
+}
+
+fn vpn_scan_qr(store: SettingsStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
+    let size = Scale::new();
+    let state = computed(move || store.vpn_overlay().2);
+    let camera = computed(move || {
+        state.with(|v| match v {
+            Some(VpnEditorView::ScanQr { camera, .. }) => *camera,
+            _ => QrCameraState::Unavailable,
+        })
+    });
+    let checking = computed(move || {
+        state.with(|v| matches!(v, Some(VpnEditorView::ScanQr { checking: true, .. })))
+    });
+    let has_error = computed(move || {
+        state.with(|v| matches!(v, Some(VpnEditorView::ScanQr { error: Some(_), .. })))
+    });
+    let show_viewfinder = computed(move || {
+        !checking.get()
+            && !has_error.get()
+            && matches!(camera.get(), QrCameraState::Live | QrCameraState::Denied)
+    });
+    let focus = move || {
+        state.with(|v| match v {
+            Some(VpnEditorView::ScanQr { focus, .. }) => *focus,
+            _ => 0,
+        })
+    };
+    let has_primary =
+        move || !checking.get() && (has_error.get() || camera.get() == QrCameraState::Denied);
+    view()
+        .test_id("vpn-scan-qr")
+        .absolute()
+        .inset_0()
+        .items_center()
+        .justify_center()
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .bg(tint(0x000000, 0x70))
+                .on_press(move || {
+                    touch.notify();
+                    store.editor_action(EditorAction::Vpn(VpnAction::Cancel));
+                }),
+        )
+        .child(
+            ui_kit::card_kit(kit, size, DIALOG_W)
+                .gap(move || size.px(14.0))
+                .bg(move || rgb(kit.with_theme(|t| t.background.alt)))
+                .child(ui_kit::title(size, move || tr("Scan QR code")))
+                .child(dynamic(move || {
+                    if show_viewfinder.get() {
+                        let max_side = move || {
+                            let height = crate::kit::viewport::size().height.0;
+                            let left = height - size.text_scaled(320.0);
+                            px(left.clamp(200.0, 320.0))
+                        };
+                        view()
+                            .items_center()
+                            .gap(move || size.px(12.0))
+                            .child(qr_scanner::viewfinder_frame(
+                                QrScanMode::Text,
+                                "vpn-qr-viewfinder",
+                                max_side,
+                                move || {
+                                    state.with(|v| match v {
+                                        Some(VpnEditorView::ScanQr { asks, .. }) => *asks,
+                                        _ => 0,
+                                    })
+                                },
+                                move |event| {
+                                    store.editor_action(EditorAction::Vpn(
+                                        VpnAction::ScannerEvent(event),
+                                    ));
+                                },
+                            ))
+                            .child(ui_kit::body(size, move || {
+                                if camera.get() == QrCameraState::Denied {
+                                    tr("Allow camera access for Patina in system settings.")
+                                } else {
+                                    tr("Point the camera at the code. It imports by itself.")
+                                }
+                            }))
+                            .into_element()
+                    } else if checking.get() {
+                        ui_kit::body(size, move || tr("Checking link…"))
+                            .test_id("vpn-scan-qr-checking")
+                            .into_element()
+                    } else if has_error.get() {
+                        ui_kit::body(size, move || {
+                            state.with(|v| match v {
+                                Some(VpnEditorView::ScanQr { error: Some(e), .. }) => e.clone(),
+                                _ => String::new(),
+                            })
+                        })
+                        .test_id("vpn-scan-qr-error")
+                        .text_color(rgb(ERROR))
+                        .into_element()
+                    } else {
+                        ui_kit::body(size, move || tr("Camera is not available on this device."))
+                            .into_element()
+                    }
+                }))
+                .child(
+                    view()
+                        .flex_row()
+                        .gap(move || size.px(10.0))
+                        .justify_end()
+                        .child(when(has_primary, move || {
+                            ui_kit::button_kit(
+                                kit,
+                                touch,
+                                size,
+                                move || {
+                                    if has_error.get() {
+                                        tr("Scan again")
+                                    } else {
+                                        tr("Allow camera")
+                                    }
+                                },
+                                move || focus() == 0 && kit.keys_shown(),
+                                move || {
+                                    if has_error.get() {
+                                        store.editor_action(EditorAction::Vpn(VpnAction::RescanQr));
+                                    } else {
+                                        store.editor_action(EditorAction::Vpn(
+                                            VpnAction::AllowCamera,
+                                        ));
+                                    }
+                                },
+                            )
+                        }))
+                        .child(ui_kit::button_kit(
+                            kit,
+                            touch,
+                            size,
+                            move || tr("Enter link"),
+                            move || {
+                                let idx = usize::from(has_primary());
+                                focus() == idx && kit.keys_shown()
+                            },
+                            move || {
+                                store.editor_action(EditorAction::Vpn(VpnAction::FallbackEnterLink))
+                            },
+                        ))
+                        .child(ui_kit::button_kit(
+                            kit,
+                            touch,
+                            size,
+                            move || tr("Cancel"),
+                            move || {
+                                let idx = usize::from(has_primary()) + 1;
+                                focus() == idx && kit.keys_shown()
+                            },
                             move || store.editor_action(EditorAction::Vpn(VpnAction::Cancel)),
                         )),
                 ),
@@ -1493,5 +1655,113 @@ mod tests {
         app.press(&button(&subject)).unwrap();
         app.wait_for("text:History cleared: 1").unwrap();
         assert!(!app.screen().shows(&title));
+    }
+
+    #[component]
+    fn VpnScanQrFixture() -> impl IntoElement {
+        fixture(VpnState::MissingProfile, |rig| {
+            rig.script(move |command| match command {
+                VpnCommand::ImportText(text) if text == "not-vpn" => Some((
+                    "ImportText(bad)".into(),
+                    VpnReply::Import(ImportResult::Failed("Not a valid VPN link.".into())),
+                )),
+                VpnCommand::ImportText(text) if text == "vless://synthetic@example.invalid:443" => {
+                    Some((
+                        "ImportText(ok)".into(),
+                        VpnReply::Import(ImportResult::Ready(PendingImport::Direct {
+                            raw: zeroize::Zeroizing::new(text.as_bytes().to_vec()),
+                            protocol: "VLESS",
+                        })),
+                    ))
+                }
+                _ => None,
+            });
+            reopening(rig, "vpn", "vpn.scan_qr")
+        })
+    }
+
+    /// Live QR scanning for VPN opens the viewfinder, handles denied permission
+    /// and invalid QR retry, and imports a recognized VPN QR code automatically.
+    #[test]
+    fn vpn_scan_qr_recognizes_code_automatically_and_handles_denied_error_and_cancel() {
+        let mut app = start::<VpnScanQrFixture>();
+        app.wait_for("id:vpn-scan-qr").unwrap();
+        app.wait_for("id:vpn-qr-viewfinder").unwrap();
+
+        // Denied permission shows Allow camera while keeping the viewfinder mounted.
+        let viewfinder_id = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.test_id.as_deref() == Some("vpn-qr-viewfinder"))
+            .expect("viewfinder node")
+            .id;
+        app.engine().control().dispatch_event(
+            viewfinder_id,
+            nsh_core::EventKind::NativeEvent,
+            nsh_core::EventPayload::Native {
+                name: "camera".into(),
+                data: serde_json::json!({ "state": "denied" }),
+            },
+        );
+        app.wait_for(&button("Allow camera")).unwrap();
+        app.press(&button("Allow camera")).unwrap();
+
+        // Back to live, then scanning an invalid QR shows the error + Scan again.
+        app.engine().control().dispatch_event(
+            viewfinder_id,
+            nsh_core::EventKind::NativeEvent,
+            nsh_core::EventPayload::Native {
+                name: "camera".into(),
+                data: serde_json::json!({ "state": "live" }),
+            },
+        );
+        app.wait_for_gone(&button("Allow camera"), nsh_testing::WAIT)
+            .unwrap();
+        app.engine().control().dispatch_event(
+            viewfinder_id,
+            nsh_core::EventKind::NativeEvent,
+            nsh_core::EventPayload::Native {
+                name: "code".into(),
+                data: serde_json::json!({ "code": "not-vpn" }),
+            },
+        );
+        app.wait_for("id:vpn-scan-qr-error").unwrap();
+        app.wait_for(&button("Scan again")).unwrap();
+        app.press(&button("Scan again")).unwrap();
+        app.wait_for("id:vpn-qr-viewfinder").unwrap();
+
+        // Scanning a valid VPN QR code automatically transitions to the server picker.
+        let viewfinder_id = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.test_id.as_deref() == Some("vpn-qr-viewfinder"))
+            .expect("remounted viewfinder node")
+            .id;
+        app.engine().control().dispatch_event(
+            viewfinder_id,
+            nsh_core::EventKind::NativeEvent,
+            nsh_core::EventPayload::Native {
+                name: "code".into(),
+                data: serde_json::json!({ "code": "vless://synthetic@example.invalid:443" }),
+            },
+        );
+        app.wait_for_gone("id:vpn-scan-qr", nsh_testing::WAIT)
+            .unwrap();
+        app.wait_for("id:vpn-server-picker").unwrap();
+        assert_eq!(sent(&app), "Sent: ImportText(bad), ImportText(ok)");
+
+        // Close server picker, reopen scanner, and verify Cancel closes it.
+        app.press(&format!("id:vpn-server-picker >> {}", button("Cancel")))
+            .unwrap();
+        app.wait_for_gone("id:vpn-server-picker", nsh_testing::WAIT)
+            .unwrap();
+        press_button(&mut app, "Reopen");
+        app.wait_for("id:vpn-scan-qr").unwrap();
+        app.press(&format!("id:vpn-scan-qr >> {}", button("Cancel")))
+            .unwrap();
+        app.wait_for_gone("id:vpn-scan-qr", nsh_testing::WAIT)
+            .unwrap();
     }
 }
