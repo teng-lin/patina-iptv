@@ -80,6 +80,15 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path $env:IPTV_RS_TEST_TIMINGS | Out-Null
           ./tools/build-windows.ps1 -Check -Tier $env:WINDOWS_CHECK_TIER -Part $env:WINDOWS_CHECK_PART
+      - name: Repeat socket controls on the Sunday validation runner
+        if: github.event_name == 'schedule' && matrix.part == 'core'
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          if ([DateTime]::UtcNow.DayOfWeek -eq 'Sunday') {
+            python tools/ci/repeat-changed-tests.py --socket-controls --runs 10
+            if ($LASTEXITCODE -ne 0) { throw 'Windows socket controls failed.' }
+          }
       - name: Verify Windows executable icon and generated runner lock
         if: matrix.part != 'core'
         shell: pwsh
