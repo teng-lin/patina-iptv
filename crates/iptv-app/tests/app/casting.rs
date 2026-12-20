@@ -2104,14 +2104,21 @@ fn explicit_media_keys_are_idempotent_and_share_the_play_bar_transport() {
     let mut fixture = select_generated_tv(home, &fake);
     let app = &mut fixture.app;
     ready_controls(app);
+    // A redundant key leaves no new event to wait for. Check the full
+    // receiver history at idle, then again after the next real command.
     step(app.press_remote(nsh_tv::RemoteKey::Play));
     step(app.press_remote(nsh_tv::RemoteKey::Play));
-    assert!(!fake.events.lock().unwrap().contains(&"pause"));
+    step(
+        app.wait_outside("idle after repeated Play", Duration::from_secs(10), || {
+            !iptv_app::cast_busy()
+        }),
+    );
+    assert_eq!(*fake.events.lock().unwrap(), ["load", "allow"]);
     step(app.press_remote(nsh_tv::RemoteKey::Pause));
     step(app.wait_outside("paused", Duration::from_secs(10), || {
-        fake.events.lock().unwrap().contains(&"pause") && !iptv_app::cast_busy()
+        fake.paused.load(Ordering::SeqCst) && !iptv_app::cast_busy()
     }));
-    show_controls_afresh(app);
+    ready_controls(app);
     assert_eq!(
         app.screen()
             .accessibility_state("id:play-bar-play-pause")
@@ -2120,20 +2127,16 @@ fn explicit_media_keys_are_idempotent_and_share_the_play_bar_transport() {
         Some(nsh_core::Checked::False)
     );
     step(app.press_remote(nsh_tv::RemoteKey::Pause));
-    assert_eq!(
-        fake.events
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|e| **e == "pause")
-            .count(),
-        1
-    );
-    show_controls_afresh(app);
+    ready_controls(app);
+    assert_eq!(*fake.events.lock().unwrap(), ["load", "allow", "pause"]);
     step(app.press("id:play-bar-play-pause"));
     step(app.wait_outside("resumed", Duration::from_secs(10), || {
-        fake.events.lock().unwrap().contains(&"play")
+        !fake.paused.load(Ordering::SeqCst) && !iptv_app::cast_busy()
     }));
+    assert_eq!(
+        *fake.events.lock().unwrap(),
+        ["load", "allow", "pause", "play"]
+    );
 }
 
 #[test]

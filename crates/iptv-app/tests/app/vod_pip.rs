@@ -85,11 +85,22 @@ fn a_finished_movie_plays_again_from_the_picture_in_picture_window() {
         "timeline",
         json!({"token": token, "seekId": 0, "ms": 30_000, "durationMs": 30_000, "seekable": true}),
     );
-    send(&mut app, "state", json!({"state": "ended"}));
+    let ended = iptv_app::watch_playback_continuation(
+        0,
+        iptv_app::PlaybackContinuation::PlaybackEnded {
+            token: token.as_u64().unwrap(),
+        },
+    );
+    send(&mut app, "state", json!({"state": "ended", "token": token}));
+    step(
+        app.wait_outside("compact movie ended", Duration::from_secs(5), || {
+            ended.load(std::sync::atomic::Ordering::Acquire)
+        }),
+    );
     assert!(app.screen().matches(COMPACT).unwrap(), "the window stays");
-    assert_eq!(iptv_app::player_opens(0), opens, "nothing opened yet");
     step(app.hover(COMPACT));
     step(app.wait_for("id:pip-play"));
+    assert_eq!(iptv_app::player_opens(0), opens, "nothing opened yet");
     step(app.press("id:pip-play"));
     step(
         app.wait_outside("the movie opened again", Duration::from_secs(5), || {

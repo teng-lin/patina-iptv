@@ -80,6 +80,8 @@ pub enum PlaybackContinuation {
     ReauthorizationRejected { token: u64 },
     /// The on-demand player accepted this position report.
     TimelineAccepted { token: u64, seek_id: u64, ms: u64 },
+    /// The main player processed an end event for its current stream.
+    PlaybackEnded { token: u64 },
     /// The VOD store dispatched a playlist refresh.
     VodRefreshDispatched { source: i64 },
     /// A hub reload reused the cached snapshot.

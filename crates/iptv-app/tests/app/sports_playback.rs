@@ -2611,6 +2611,7 @@ fn hold_ok_and_menu_open_the_game_panel_and_its_channel_row_watches_full_screen(
 
     // Hold OK on a live game opens its panel instead of previewing it.
     let before = iptv_app::player_opens(0);
+    let requests = iptv_app::main_tune_requests();
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
     for _ in 0..14 {
         step(app.run_for(Duration::from_millis(50)));
@@ -2628,6 +2629,12 @@ fn hold_ok_and_menu_open_the_game_panel_and_its_channel_row_watches_full_screen(
     step(app.run_for(Duration::from_millis(400)));
     wait_text(app, "menu-title", CURRENT_GAME);
     step(app.wait_for("id:menu-panel >> role:menuitem[Local B · Verified]"));
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "a hold never tunes"
+    );
+    assert_eq!(iptv_app::player_opens(0), before);
     step(app.remote_tap(RemoteKey::Ok));
     step(app.run_for(Duration::from_millis(400)));
     wait_open(app, before);

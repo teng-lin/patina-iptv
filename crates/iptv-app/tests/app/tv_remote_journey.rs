@@ -71,6 +71,8 @@ macro_rules! tv_isolated {
     }};
 }
 
+const SWITCH_DELAY: Duration = Duration::from_millis(250);
+
 /// A TV on Android at 960×540 with remote phases and autoplay disabled.
 fn tv(
     home: crate::isolated::Home,
@@ -100,7 +102,12 @@ fn remote_with(
     log::set_max_level(log::LevelFilter::Info);
     let mut settings = Settings::new();
     settings.set("guide.autoplay", Value::Bool(false)).unwrap();
-    settings.set("guide.switch_delay", Value::ms(250)).unwrap();
+    settings
+        .set(
+            "guide.switch_delay",
+            Value::ms(SWITCH_DELAY.as_millis() as i64),
+        )
+        .unwrap();
     settings
         .set("general.resume_last_channel", Value::Bool(false))
         .unwrap();
@@ -191,6 +198,19 @@ fn still_plays(lifetime: &Players, url: &str) {
     lifetime.never(&format!("the player was given a source after {url}"), |l| {
         source(l) != Some(url)
     });
+}
+
+/// Cross the fixture's switch deadline. A dispatched tune may still be
+/// waiting for its worker and therefore absent from the open count.
+#[track_caller]
+fn assert_no_tune(app: &mut crate::Headless, requests: u64, opens: u64) {
+    step(app.run_for(SWITCH_DELAY + Duration::from_millis(50)));
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected tune dispatch"
+    );
+    assert_eq!(iptv_app::player_opens(0), opens, "unexpected player open");
 }
 
 /// Waits until the player has been given `url`, then for its stream open.
@@ -322,6 +342,7 @@ fn guide_context_gestures_share_channel_actions_without_tuning() {
     // the menu and its favorite action must target focus, not playback.
     step(app.remote_tap(RemoteKey::Ok));
     plays(app, &lifetime, "http://example.test/a", 1);
+    let requests = iptv_app::main_tune_requests();
     step(app.remote_tap(RemoteKey::Down));
     for repeats in [false, true] {
         hold_open(app, RemoteKey::Ok, 700, repeats);
@@ -371,7 +392,7 @@ fn guide_context_gestures_share_channel_actions_without_tuning() {
     step(app.remote_tap(RemoteKey::Menu));
     compact_menu_for(app, "Local A", true);
     step(app.back());
-    assert_eq!(iptv_app::player_opens(0), 1, "context actions never retune");
+    assert_no_tune(app, requests, 1);
     still_plays(&lifetime, "http://example.test/a");
     persistent(app, &lifetime, player);
 }
@@ -421,6 +442,7 @@ fn a_custom_long_ok_action_is_not_replaced_by_the_guide_context_menu() {
             .unwrap();
     });
     let app = &mut fixture.app;
+    let requests = iptv_app::main_tune_requests();
     hold(app, RemoteKey::Ok, 700, true);
     assert!(
         !menu_open(app),
@@ -428,7 +450,7 @@ fn a_custom_long_ok_action_is_not_replaced_by_the_guide_context_menu() {
     );
     hold(app, RemoteKey::Red, 700, true);
     compact_menu_for(app, "Local A", false);
-    assert_eq!(iptv_app::player_opens(0), 0);
+    assert_no_tune(app, requests, 0);
 }
 
 #[test]
@@ -437,6 +459,7 @@ fn player_list_menu_and_long_ok_share_the_focused_channel_actions() {
     let (mut fixture, lifetime, player) = tv(home, |_| {});
     let app = &mut fixture.app;
     first_channel_fullscreen(app, &lifetime);
+    let requests = iptv_app::main_tune_requests();
     step(app.remote_tap(RemoteKey::Left));
     step(app.remote_tap(RemoteKey::Down));
     for menu_key in [true, false] {
@@ -458,11 +481,7 @@ fn player_list_menu_and_long_ok_share_the_focused_channel_actions() {
             "the focused row is still B while A plays"
         );
     }
-    assert_eq!(
-        iptv_app::player_opens(0),
-        1,
-        "menus never tune the focused B"
-    );
+    assert_no_tune(app, requests, 1);
     still_plays(&lifetime, "http://example.test/a");
     persistent(app, &lifetime, player);
 }
@@ -510,6 +529,7 @@ fn pointer_more_options_returns_key_focus_to_more_without_toggling_favorites() {
     let Some(home) = tv_isolated!() else { return };
     let (mut fixture, _, _) = tv(home, |_| {});
     let app = &mut fixture.app;
+    let requests = iptv_app::main_tune_requests();
     let cell = "id:guide-ui >> role:cell[No information] >> nth=1";
     for touch in [true, false] {
         let device = if touch { "tablet" } else { "desktop" };
@@ -546,7 +566,7 @@ fn pointer_more_options_returns_key_focus_to_more_without_toggling_favorites() {
         step(app.remote_tap(RemoteKey::Menu));
         assert!(!menu_open(app));
     }
-    assert_eq!(iptv_app::player_opens(0), 0, "menu inspection never tunes");
+    assert_no_tune(app, requests, 0);
 }
 
 #[test]
@@ -564,6 +584,7 @@ fn favorite_actions_run_once_per_remote_hold_for_default_and_custom_keys() {
             .unwrap();
     });
     let app = &mut fixture.app;
+    let requests = iptv_app::main_tune_requests();
     for (key, favorite) in [(RemoteKey::Red, false), (RemoteKey::Green, true)] {
         step(app.remote_phase(key, KeyPhase::Down));
         step(app.run_for(Duration::from_millis(50)));
@@ -576,7 +597,7 @@ fn favorite_actions_run_once_per_remote_hold_for_default_and_custom_keys() {
     hold(app, RemoteKey::Ok, 700, true);
     step(app.remote_tap(RemoteKey::Menu));
     compact_menu_for(app, "Local A", false);
-    assert_eq!(iptv_app::player_opens(0), 0);
+    assert_no_tune(app, requests, 0);
 }
 
 /// PIN 2468 (generated, as `recordings_transport`) protecting Local C.
@@ -693,6 +714,12 @@ fn a_key_bound_to_program_details_toggles_them_and_its_hold_does_nothing_else() 
 fn a_desktop_favorite_remap_holds_repeats_and_restores_menu_navigation() {
     let Some(home) = tv_isolated!() else { return };
     let mut settings = Settings::new();
+    settings
+        .set(
+            "guide.switch_delay",
+            Value::ms(SWITCH_DELAY.as_millis() as i64),
+        )
+        .unwrap();
     settings.set("guide.autoplay", Value::Bool(false)).unwrap();
     settings
         .set(
@@ -727,6 +754,7 @@ fn a_desktop_favorite_remap_holds_repeats_and_restores_menu_navigation() {
         app.repeat_key_binding(key, &keys).unwrap()
     };
 
+    let requests = iptv_app::main_tune_requests();
     step(app.press_key("down"));
     let repeated = repeat(app, "down");
     step(app.press_key("m"));
@@ -753,7 +781,7 @@ fn a_desktop_favorite_remap_holds_repeats_and_restores_menu_navigation() {
     step(app.press_key("m"));
     assert_eq!(iptv_app::keyboard_repeats("down"), Some(false));
     assert_eq!(iptv_app::keyboard_repeats("up"), Some(false));
-    assert_eq!(iptv_app::player_opens(0), 0);
+    assert_no_tune(app, requests, 0);
 }
 
 #[test]
@@ -930,6 +958,7 @@ fn the_remote_journey_browses_without_retuning_and_returns_to_the_guide() {
     step(app.back());
     step(app.wait_for_gone("id:play-bar-layer", Duration::from_secs(2)));
 
+    let requests = iptv_app::main_tune_requests();
     // Browse another channel in the list over the video: focus moves to
     // Local B, nothing retunes (autoplay is off); Back closes the list.
     step(app.remote_tap(RemoteKey::Left));
@@ -969,6 +998,11 @@ fn the_remote_journey_browses_without_retuning_and_returns_to_the_guide() {
     assert!(!shows(app, "id:menu-panel >> text:Channel options…"));
     step(app.back());
     step(app.run_for(Duration::from_secs(3)));
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "list dispatched a tune"
+    );
     assert_eq!(
         iptv_app::player_opens(0),
         1,
@@ -1379,10 +1413,11 @@ fn a_tv_controls_override_opens_the_recent_strip_without_zapping() {
     step(app.remote_tap(RemoteKey::Ok));
     step(app.wait_for("id:play-bar-play-pause"));
 
+    let requests = iptv_app::main_tune_requests();
     step(app.remote_tap(RemoteKey::ChannelUp));
     step(app.wait_for("id:recent-strip >> label:/Local B$/"));
+    assert_no_tune(app, requests, 1);
     still_plays(&lifetime, "http://example.test/a");
-    assert_eq!(iptv_app::player_opens(0), 1);
     persistent(app, &lifetime, player);
 }
 
@@ -3570,6 +3605,7 @@ fn custom_remaps_and_player_up_down_channel_list_follow_channel_up_direction() {
 
     // `remote.player_up_down = channel_list` opens the list on Up and Down
     // instead of zapping.
+    let requests = iptv_app::main_tune_requests();
     step(app.remote_tap(RemoteKey::Up));
     assert!(list_open(app), "Up opens the channel list");
     step(app.back());
@@ -3578,7 +3614,7 @@ fn custom_remaps_and_player_up_down_channel_list_follow_channel_up_direction() {
     assert!(list_open(app), "Down opens the channel list");
     step(app.back());
     assert!(!list_open(app));
-    assert_eq!(iptv_app::player_opens(0), 3, "neither Up nor Down zapped");
+    assert_no_tune(app, requests, 3);
 
     persistent(app, &lifetime, player);
 }
