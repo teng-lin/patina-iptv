@@ -123,6 +123,23 @@ def _render_report(rows):
     return "\n".join(lines)
 
 
+def _render_overlap(rows):
+    events = {
+        'P': 'parkOld', 'N': 'startNew', 'R': 'releaseOld', 'A': 'receiveOld',
+        'B': 'parkNew', 'S': 'releaseNew', 'C': 'receiveNew',
+    }
+    proofs = []
+    for idx, (trace, *bits) in enumerate(rows, 1):
+        path = '[]' if trace == '-' else '[ ' + ', '.join(events[ch] for ch in trace) + ' ]'
+        facts = ', '.join(_BOOLS[b] for b in bits)
+        proofs.append(f"""
+pub trace_overlap_{idx} : importFacts (runImports initialImports {path}) ≡ ({facts})
+unfolding runImports
+trace_overlap_{idx} = refl
+""")
+    return "\n".join(proofs)
+
+
 def _render_hooks(rows):
     lines = ["", "-- Generated Hooks trace correspondence equalities (temporary copy only)"]
     for idx, (trace, cell_a, cell_b) in enumerate(rows, 1):
@@ -379,6 +396,7 @@ def render(module, rows):
         "Release": _render_release,
         "Socket": _render_socket,
         "Report": _render_report,
+        "Overlap": _render_overlap,
         "Space": _render_space,
         "Image": _render_image,
         "Metadata": _render_metadata,

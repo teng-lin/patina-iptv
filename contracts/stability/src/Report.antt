@@ -1,4 +1,4 @@
-from std.Path use refl, ◌≡◌
+from std.Path use ap, refl, ◌≡◌
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
 
@@ -82,3 +82,115 @@ inductive (e ∷ es) s h = inductive es (fixed e s) (preserve s e h)
 
 pub report_order : (es : List Event) → Sound (runEvents fixed start es)
 report_order es = inductive es start (refl, λ p. absurd (grind_qf only (p)), λ _. refl)
+
+-- Category 8, overlapping imports. The older import starts first. A receipt
+-- means success was observed on that import's own receiver. Releasing the
+-- report gate does not establish when the sender or the receiver ran.
+pub data ImportPhase : Type 0 where
+  absent : ImportPhase
+  staging : ImportPhase
+  blocked : ImportPhase
+  released : ImportPhase
+  received : ImportPhase
+
+pub data ImportEvent : Type 0 where
+  parkOld : ImportEvent
+  startNew : ImportEvent
+  releaseOld : ImportEvent
+  receiveOld : ImportEvent
+  parkNew : ImportEvent
+  releaseNew : ImportEvent
+  receiveNew : ImportEvent
+
+pub record Imports : Type 0 where
+  older : ImportPhase
+  newer : ImportPhase
+
+abbrev pub initialImports : Imports
+initialImports = record { older = staging; newer = absent }
+
+-- A report cannot arrive before its own release. Ignore duplicate or
+-- out-of-order notifications, including a receipt before registration.
+abbrev parkImport : ImportPhase → ImportPhase
+parkImport staging = blocked
+parkImport p = p
+
+abbrev releaseImport : ImportPhase → ImportPhase
+releaseImport blocked = released
+releaseImport p = p
+
+abbrev receiveImport : ImportPhase → ImportPhase
+receiveImport released = received
+receiveImport p = p
+
+abbrev startImport : ImportPhase → ImportPhase
+startImport absent = staging
+startImport p = p
+
+abbrev pub importStep : ImportEvent → Imports → Imports
+importStep parkOld s = record s { older = parkImport s.older }
+importStep releaseOld s = record s { older = releaseImport s.older }
+importStep receiveOld s = record s { older = receiveImport s.older }
+importStep startNew s = record s { newer = startImport s.newer }
+importStep parkNew s = record s { newer = parkImport s.newer }
+importStep releaseNew s = record s { newer = releaseImport s.newer }
+importStep receiveNew s = record s { newer = receiveImport s.newer }
+
+pub runImports : Imports → List ImportEvent → Imports
+runImports s [] = s
+runImports s (e ∷ es) = runImports (importStep e s) es
+
+-- Remove all notifications belonging to the older import.
+pub onlyNew : List ImportEvent → List ImportEvent
+onlyNew [] = []
+onlyNew (parkOld ∷ es) = onlyNew es
+onlyNew (releaseOld ∷ es) = onlyNew es
+onlyNew (receiveOld ∷ es) = onlyNew es
+onlyNew (startNew ∷ es) = startNew ∷ onlyNew es
+onlyNew (parkNew ∷ es) = parkNew ∷ onlyNew es
+onlyNew (releaseNew ∷ es) = releaseNew ∷ onlyNew es
+onlyNew (receiveNew ∷ es) = receiveNew ∷ onlyNew es
+
+-- Noninterference for every interleaving, including repeated releases.
+independent : (es : List ImportEvent) (a b : Imports) → a.newer ≡ b.newer →
+  (runImports a es).newer ≡ (runImports b (onlyNew es)).newer
+unfolding runImports onlyNew
+independent [] a b h = h
+independent (parkOld ∷ es) a b h = independent es (importStep parkOld a) b h
+independent (releaseOld ∷ es) a b h = independent es (importStep releaseOld a) b h
+independent (receiveOld ∷ es) a b h = independent es (importStep receiveOld a) b h
+independent (startNew ∷ es) a b h = independent es (importStep startNew a) (importStep startNew b) (ap startImport h)
+independent (parkNew ∷ es) a b h = independent es (importStep parkNew a) (importStep parkNew b) (ap parkImport h)
+independent (releaseNew ∷ es) a b h = independent es (importStep releaseNew a) (importStep releaseNew b) (ap releaseImport h)
+independent (receiveNew ∷ es) a b h = independent es (importStep receiveNew a) (importStep receiveNew b) (ap receiveImport h)
+
+pub import_identity_safe : (es : List ImportEvent) →
+  (runImports initialImports es).newer ≡ (runImports initialImports (onlyNew es)).newer
+import_identity_safe es = independent es initialImports initialImports refl
+
+abbrev pub isParked : ImportPhase → Bool
+isParked blocked = true
+isParked p = false
+
+abbrev pub hasReceipt : ImportPhase → Bool
+hasReceipt received = true
+hasReceipt p = false
+
+abbrev pub importFacts : Imports → Bool × Bool × Bool × Bool
+importFacts s = (isParked s.older, isParked s.newer, hasReceipt s.older, hasReceipt s.newer)
+
+pub old_park_does_not_identify_new :
+  importFacts (runImports initialImports [ parkOld, startNew ]) ≡ (true, false, false, false)
+unfolding runImports
+old_park_does_not_identify_new = refl
+
+pub old_receipt_does_not_identify_new :
+  importFacts (runImports initialImports [ parkOld, startNew, releaseOld, receiveOld ]) ≡ (false, false, true, false)
+unfolding runImports
+old_receipt_does_not_identify_new = refl
+
+pub both_receipts_observed :
+  importFacts (runImports initialImports [ parkOld, startNew, releaseOld, receiveOld, parkNew, releaseNew, receiveNew ])
+    ≡ (false, false, true, true)
+unfolding runImports
+both_receipts_observed = refl

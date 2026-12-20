@@ -22,7 +22,7 @@ Repeat them when the decision or its owner changes.
 | 5 [Observer](src/Observer.antt) | [21 rows](observer-traces.tsv) | Read before delivery or forget a clear | Delayed batch and clear followed by restore. |
 | 6 [Release](src/Release.antt) | [3 rows](release-traces.tsv) | Serve after sender drop | Loopback HTTP with queued release, drop or forced expiry. |
 | 7 [Socket](src/Socket.antt) | [11 rows](socket-traces.tsv) | Return success on timeout | Controlled backpressure. The kernel socket pacer has separate tests. |
-| 8 [Report](src/Report.antt) | [121 rows](report-traces.tsv) | Lose release on rearm | Simulated wake for one worker. Threaded tests cover notifications. |
+| 8 [Report](src/Report.antt) | [121 rows](report-traces.tsv) | Lose release or mix up receipts | Simulated wake and [8 rows](overlap-traces.tsv) with two real imports. |
 | 9 [Space](src/Space.antt) | [8 rows](space-traces.tsv) | Refuse an exact fit | Synthetic free bytes and empty library, fixed estimate. |
 | 10 [Image](src/Image.antt) | [5 rows](image-traces.tsv) | Take a shared lock | Real file locks with simulated DiskImages. Native reuse also passed on macOS 26.6. |
 | 11 [Metadata](src/Metadata.antt) | [4 rows](metadata-traces.tsv) | Require more than 188 bytes | Open file with frozen directory snapshot. Native NTFS lag unconfirmed. |
@@ -244,6 +244,29 @@ a fresh handle (`H`). The latter uses the recorder scenario's own helper.
 The real filesystem need not produce a stale directory entry on demand.
 
 ## Category 8 replay
+
+### Two workers and one report count
+
+The [8 rows](overlap-traces.tsv) cover one overlapping refresh and add.
+The four bits are the older and newer parked states, then the older
+and newer successful receipts. The older refresh parks (`P`). The newer
+add reaches the publication gate (`N`). At `PN`, a report is parked
+and it belongs to the refresh. Release it (`R`) and read its receipt
+(`A`). Only then allow the add to park (`B`), release it (`S`) and
+read its own receipt (`C`). A release alone says nothing about when the
+receiver processes a report.
+
+`import_identity_safe` proves that removing every older event from any
+interleaving preserves the newer import's phase. The Rust replay uses
+separate message receivers, checks the source IDs, and forces one worker
+at a time to be eligible for the report gate. A global count alone cannot
+identify an operation when both workers can park.
+
+```sh
+cargo test --locked -p iptv-runtime --features test-support --lib -- overlapping_imports_require_their_own_receipts
+```
+
+### One parked worker
 
 The [report traces](report-traces.tsv) start with one worker parked on a
 held report gate. Each row contains a trace followed by four tab-separated
