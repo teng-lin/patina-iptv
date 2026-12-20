@@ -38,9 +38,15 @@ fn explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves() {
         }
     });
     assert!(!full(app));
+    let requests = iptv_app::main_tune_requests();
     step(app.press_key("enter"));
     step(app.run_for(Duration::from_millis(499)));
     observe_native_workers(app);
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected main tune request"
+    );
     opened.never("no tune expected", |urls| !urls.is_empty());
     step(app.run_for(Duration::from_millis(1)));
     assert!(!full(app));
@@ -53,12 +59,18 @@ fn explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves() {
     step(app.back());
     step(app.back());
     assert!(!full(app));
+    let requests = iptv_app::main_tune_requests();
     step(app.press_key("down"));
     step(app.press_key("enter"));
     step(app.press_key("up"));
     step(app.run_for(Duration::from_secs(1)));
     observe_native_workers(app);
     assert!(!full(app));
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected main tune request"
+    );
     opened.never(
         "navigation canceled an explicit tune even with autoplay off",
         |urls| urls.len() != 1,
@@ -67,17 +79,22 @@ fn explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves() {
     step(app.press_key("enter"));
     step(app.run_for(Duration::from_millis(500)));
     assert!(!full(app));
-    loaded_stream(app, &opened, "http://example.test/b");
+    let chosen = loaded_stream(app, &opened, "http://example.test/b");
+    let requests = iptv_app::main_tune_requests();
     step(app.press_key("enter"));
     assert!(full(app));
-    opened.never("enter kept the chosen channel", |urls| {
-        urls.last().map(String::as_str) != Some("http://example.test/b")
-    });
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected main tune request"
+    );
+    opened.never("enter kept the chosen channel", |urls| urls != &chosen);
     step(app.press_key("left"));
     step(app.press_key("down"));
     step(app.press_key("enter"));
     step(app.run_for(Duration::from_millis(500)));
     let selected = loaded_stream(app, &opened, "http://example.test/c");
+    let requests = iptv_app::main_tune_requests();
     // The list is closed: OK now opens the player's card, not another selection.
     step(app.press_key("enter"));
     step(app.wait_for("id:player-card"));
@@ -87,5 +104,10 @@ fn explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves() {
     step(app.back());
     step(app.run_for(Duration::from_secs(1)));
     observe_native_workers(app);
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected main tune request"
+    );
     opened.never("no more selections", |urls| urls != &selected);
 }

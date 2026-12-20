@@ -29,22 +29,34 @@ fn repeated_player_zaps_skip_intermediate_streams_and_menu_cancels_the_last() {
     step(app.run_for(Duration::from_millis(500)));
     loaded_stream(app, &opened, "http://example.test/a");
     step(app.press_key("enter"));
+    let requests = iptv_app::main_tune_requests();
     opened.record(Vec::clear);
     step(app.press_key("up"));
     step(app.run_for(Duration::from_millis(150)));
     step(app.press_key("up"));
     step(app.run_for(Duration::from_millis(499)));
     observe_native_workers(app);
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected main tune request"
+    );
     opened.never("no tune expected", |urls| !urls.is_empty());
     step(app.run_for(Duration::from_millis(1)));
     assert_eq!(
         loaded_stream(app, &opened, "http://example.test/c"),
         ["http://example.test/c"]
     );
+    let requests = iptv_app::main_tune_requests();
     step(app.press_key("down"));
     step(app.press_key("m"));
     step(app.run_for(Duration::from_secs(1)));
     observe_native_workers(app);
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected main tune request"
+    );
     opened.never("menu canceled the tune", |urls| {
         urls != &["http://example.test/c"]
     });

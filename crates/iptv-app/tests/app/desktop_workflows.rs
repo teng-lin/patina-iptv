@@ -1343,11 +1343,12 @@ fn a_minimized_main_window_is_not_hidden_by_closing() {
     step(app.press_window_close("player-window-2"));
     step(app.press_window_close("player-window-1"));
     step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(5)));
-    step(app.wait_outside(
-        "player-window-1 surface freed",
+    fixture.seen.wait(
+        app,
+        "player-window-1 surface freed and unmounted",
         Duration::from_secs(5),
-        || !iptv_app::player_has_source(1),
-    ));
+        |s| !iptv_app::player_has_source(1) && s.player(1).is_none(),
+    );
     fixture.seen.never("Patina goes on", |s| s.quit);
     assert!(app.window_state("main").unwrap().is_some());
     assert!(iptv_app::player_has_source(0), "the main window plays on");
@@ -1876,10 +1877,11 @@ fn with_autoplay_dismissing_a_right_clicked_menu_tunes_nothing() {
         step(app.right_click(&format!("id:guide-ui >> text:{}", channel(10))));
         step(app.wait_for("id:menu-panel >> text:Open in new window"));
         step(app.press("id:menu-panel >> text:Open in new window"));
-        step(
-            app.wait_outside("the new window plays", Duration::from_secs(5), || {
-                iptv_app::player_has_source(1)
-            }),
+        seen.wait(
+            app,
+            "the new window plays Desk 10",
+            Duration::from_secs(5),
+            |s| iptv_app::player_has_source(1) && surface_stream(s, 1).ends_with("/10.m3u8"),
         );
         seen.never("main stream changed", |s| {
             !main_stream(s).ends_with("/8.m3u8")

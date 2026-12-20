@@ -875,7 +875,12 @@ fn reauthorize(app: &mut Headless, surface: NodeId, seen: &Recorded<Seen>) {
             data: json!({"token": token, "allowed": true}),
         },
     );
-    app.settle();
+    seen.wait(app, "reauthorized source on return", WAIT, |state| {
+        state
+            .props
+            .get("source")
+            .is_some_and(|source| source["token"].is_u64() && source["token"] != token)
+    });
 }
 
 #[test]

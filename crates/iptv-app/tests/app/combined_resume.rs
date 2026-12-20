@@ -248,6 +248,7 @@ fn exercise(data: &Path, combined_key: bool) {
     store.set_all_playlists(true).unwrap();
     drop(store);
 
+    let requests = iptv_app::main_tune_requests();
     let before = iptv_app::player_opens(0);
     let mut app = Headless::start_controlled(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
@@ -283,6 +284,11 @@ fn exercise(data: &Path, combined_key: bool) {
     step(app.wait_for_import("text:Ready M3U"));
     assert_eq!(iptv_app::player_opens(0), before);
     assert!(!iptv_app::player_has_source(0));
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected main tune request"
+    );
     opened.never("stream opened before authentication", |urls| {
         !urls.is_empty()
     });

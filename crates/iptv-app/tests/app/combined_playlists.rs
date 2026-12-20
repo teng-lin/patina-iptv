@@ -1743,9 +1743,15 @@ fn leaving_combined_mode_cancels_a_missing_startup_channel_before_manual_return(
     drop(store);
     let opened = observe_streams(&mut app);
     playlists(&mut app);
+    let requests = iptv_app::main_tune_requests();
     step(app.press("id:settings-content >> text:Show all playlists"));
     step(app.wait_for_within("text:Only Beta", Duration::from_secs(20)));
     step(app.wait_for_within("text:Beta bulletin", Duration::from_secs(20)));
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected main tune request"
+    );
     opened.never(
         "manual All playlists entry must not resume the old startup request",
         |urls| !urls.is_empty(),

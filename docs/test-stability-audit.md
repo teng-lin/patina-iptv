@@ -1,5 +1,60 @@
 # Test stability audit
 
+## Negative assertions
+
+The [call inventory](test-stability-negatives.tsv) covers every literal
+`.assert_quiet(` and `.never(` call in app test sources at `7b008e5ab`
+(#1315). The earlier 51 calls grew to 195 in 35 files as observers moved
+to `Recorded`. There were 22 quiet checks and 173 negative reads. The
+new reminder history check brings the latter to 174. A helper called
+from several tests counts once. Other forms of negative assertion are
+outside this inventory.
+
+The rows use baseline line numbers and enclosing top-level functions.
+Of the 195 calls, 82 check retained history, 55 check a snapshot, and
+39 cover a bounded interval. Another 15 raised inspection concerns and
+four accepted deliberate errors. Each call has one classification.
+The notes describe changes and limits. An inspection concern alone
+does not establish a failure.
+
+### Four false passes under controlled changes
+
+In a separate checkout, apply each change to the original and revised
+scenario. Each baseline passed. Each revised test failed at its intended
+checkpoint. These experiments change test inputs or recorded observations.
+They do not demonstrate that production emits those sequences.
+
+| Scenario | Injected change | Evidence that rejected it |
+| --- | --- | --- |
+| iPad return | Drop the second token-bearing source update in the observer while retaining the engine open. | Wait for a fresh token on reauthorization. |
+| Explicit selection | Append a second B publication on entering full screen, producing A, B, B. | Compare the entire matched history and the request count. |
+| Recording preview | Follow a non-null source with a clear and restore in the same observed batch. | Count source transitions even when the last value matches. |
+| Lost swipe lift | Move the next valid swipe immediately after the tap opens the bar, ahead of the cancellation check. | Cross the switch deadline and compare dispatch counts before another gesture. |
+
+The [category 5 model](../contracts/stability/src/Observer.antt) explains
+why engine readiness can precede publication. Its positive wait theorem
+does not establish the absence of a transient event. For a negative claim,
+identify the end of the operation and keep evidence that cannot be erased
+by a later update. Category 3 applies when the deadline uses app time,
+category 4 when an old value can match, and category 6 when an interval
+only samples worker activity.
+
+On Linux, all 219 tests in the 16 changed modules passed with and
+without added load. The four scenarios above each passed ten unmodified
+runs per condition, including the broad runs. The loaded runs used eight
+test threads sharing eight CPUs with a busy process pinned to each CPU.
+These runs sampled schedules without an injected boundary delay.
+
+### Remaining completion questions
+
+- VOD retry and seek checks need evidence of provider dispatch and timeline
+  handling. A later seek can overwrite an earlier one.
+- Sports cache reuse and guide refresh need the worker decision that
+  concludes the action. Rendering a cached row proves only that it appeared.
+- Desktop quit and recording reauthorization need ordering evidence across
+  the timeout, shutdown or stale reply. Counters detect a transient change
+  only through the point sampled.
+
 ## Observer follow-up, 20 December 2026
 
 At `77fd332ca` (#1314), the architecture check allowed 35 calls to
@@ -124,9 +179,8 @@ separately. No naturally occurring flake was needed to demonstrate either
 false pass.
 
 The observer follow-up above covers the 35 mutex-backed observers in this
-baseline. The next step is to cross-reference
-the baseline's 22 `.assert_quiet(` and 29 `.never(` call sites with the event
-that concludes each operation. These are candidate counts. Check the three
+baseline. The negative assertion audit above follows up on the earlier
+22 `.assert_quiet(` and 29 `.never(` calls. Check the three
 remaining `pace_socket_clock` users separately under real TCP load, and
 force two imports to overlap before relying on a global report count in
 a multi-import scenario. Unlisted tests remain unassessed in this pass.
