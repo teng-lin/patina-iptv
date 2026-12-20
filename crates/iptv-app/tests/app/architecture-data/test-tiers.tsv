@@ -173,9 +173,11 @@ fake-store	stores/settings_screen/vpn.rs	tests::server_picker_import_cached_and_
 fake-store	stores/vod.rs	tests::a_disposed_store_returns_to_no_title_for_the_label_as_for_the_handler
 fake-store	stores/vod.rs	tests::a_late_catalog_reply_cannot_replace_the_newly_opened_shelf
 fake-store	stores/vod.rs	tests::a_title_pin_request_names_the_titles_own_kind
+fake-store	stores/vod.rs	tests::back_closing_vod_cancels_the_in_flight_catalog_read
 fake-store	stores/vod.rs	tests::blocking_details_refreshes_the_list_after_queued_progress_commits
 fake-store	stores/vod.rs	tests::blocking_details_reloads_continue_watching_after_playback
 fake-store	stores/vod.rs	tests::category_moves_are_not_held_up_by_a_pending_load
+fake-store	stores/vod.rs	tests::closing_vod_cancels_the_in_flight_catalog_read
 fake-store	stores/vod.rs	tests::details_retry_preflight_cannot_launch_after_its_screen_loses_ownership
 fake-store	stores/vod.rs	tests::episode_tap_follows_the_rendered_key_only_in_its_original_series_and_playlist
 fake-store	stores/vod.rs	tests::failed_details_leave_the_visible_catalog_refreshed
@@ -194,6 +196,7 @@ fake-store	stores/vod.rs	tests::retry_retires_a_source_changed_after_a_successfu
 fake-store	stores/vod.rs	tests::retrying_a_shelf_page_preserves_the_loaded_titles_and_focused_key
 fake-store	stores/vod.rs	tests::returning_from_details_refreshes_the_list_after_queued_progress_commits
 fake-store	stores/vod.rs	tests::stale_pin_for_select_and_retry_play_is_rejected_after_close_reopen_or_dispose
+fake-store	stores/vod.rs	tests::starting_playback_cancels_the_in_flight_catalog_read
 fake-store	stores/vod.rs	tests::trailer_opens_and_notices_belong_to_the_current_details
 fake-store	stores/vod.rs	tests::trailer_reply_after_close_and_reopen_same_details_does_not_surface_stale_notice
 fake-store	stores/wizard.rs	tests::a_chosen_file_shows_its_name_while_the_copy_is_pending_and_add_waits_for_it

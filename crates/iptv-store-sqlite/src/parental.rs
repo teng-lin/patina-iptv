@@ -611,4 +611,438 @@ mod tests {
                 .is_empty()
         );
     }
+
+    fn membership_table_ancestors(store: &Store, target: &Target) -> Vec<Target> {
+        let mut group_ids: Vec<String> = Vec::new();
+        let parent_kind = match target.kind {
+            ContentKind::Live => {
+                let mut stmt = store
+                    .conn
+                    .prepare(
+                        "SELECT group_id FROM channel_groups WHERE source_id=?1 AND channel_id=?2 \
+                         UNION \
+                         SELECT 'custom:'||g.id FROM custom_groups g \
+                         JOIN custom_group_members m ON m.group_id=g.id \
+                         WHERE g.source_id=?1 AND m.channel_id=?2",
+                    )
+                    .unwrap();
+                for row in stmt
+                    .query_map(params![target.source, target.id], |r| r.get::<_, String>(0))
+                    .unwrap()
+                {
+                    group_ids.push(row.unwrap());
+                }
+                ContentKind::Group
+            }
+            ContentKind::Movie => {
+                let mut stmt = store
+                    .conn
+                    .prepare("SELECT group_id FROM vod_groups WHERE source_id=?1 AND vod_id=?2")
+                    .unwrap();
+                for row in stmt
+                    .query_map(params![target.source, target.id], |r| r.get::<_, String>(0))
+                    .unwrap()
+                {
+                    group_ids.push(row.unwrap());
+                }
+                ContentKind::VodCategory
+            }
+            ContentKind::Series => {
+                let mut stmt = store
+                    .conn
+                    .prepare(
+                        "SELECT group_id FROM series_groups WHERE source_id=?1 AND series_id=?2 \
+                         UNION \
+                         SELECT vg.group_id FROM vod_groups vg \
+                         JOIN vod v ON v.source_id=vg.source_id AND v.id=vg.vod_id \
+                         WHERE vg.source_id=?1 AND vg.vod_id=?2 AND v.is_series=1",
+                    )
+                    .unwrap();
+                for row in stmt
+                    .query_map(params![target.source, target.id], |r| r.get::<_, String>(0))
+                    .unwrap()
+                {
+                    group_ids.push(row.unwrap());
+                }
+                ContentKind::VodCategory
+            }
+            _ => return Vec::new(),
+        };
+        group_ids.sort_unstable();
+        group_ids.dedup();
+        group_ids
+            .into_iter()
+            .map(|id| Target {
+                source: target.source,
+                kind: parent_kind,
+                id,
+            })
+            .collect()
+    }
+
+    fn assert_ancestors_match_membership_tables(store: &Store, step: &str, targets: &[Target]) {
+        for target in targets {
+            let actual = store.parental_ancestors(target).unwrap();
+            let expected = membership_table_ancestors(store, target);
+            assert_eq!(
+                actual, expected,
+                "parental_ancestors drifted from membership tables at step '{step}' for {target:?}"
+            );
+        }
+    }
+
+    fn make_group(id: &GroupId, name: &str, kind: ProviderKind, raw: &str) -> Group {
+        Group {
+            id: id.clone(),
+            name: name.into(),
+            kind,
+            provider_id: Some(raw.into()),
+            adult: false,
+        }
+    }
+
+    fn make_channel(id: &ContentId, raw: u64, name: &str, groups: Vec<GroupId>) -> Channel {
+        Channel {
+            id: id.clone(),
+            provider_id: Some(raw.to_string()),
+            name: name.into(),
+            number: Some(raw as u32),
+            logo: None,
+            groups,
+            stream: StreamLocator::Xtream {
+                stream_id: raw,
+                container_extension: None,
+            },
+            epg_id: None,
+            epg_name: None,
+            epg_shift_minutes: None,
+            catch_up: None,
+            radio: false,
+        }
+    }
+
+    fn make_vod(
+        id: &ContentId,
+        raw: u64,
+        name: &str,
+        groups: Vec<GroupId>,
+        is_series: bool,
+    ) -> VodItem {
+        VodItem {
+            id: id.clone(),
+            provider_id: Some(raw.to_string()),
+            name: name.into(),
+            groups,
+            poster: None,
+            plot: None,
+            year: Some(2024),
+            rating_x10: None,
+            added: None,
+            duration_secs: None,
+            stream: StreamLocator::Xtream {
+                stream_id: raw,
+                container_extension: Some("mp4".into()),
+            },
+            is_series,
+            episode_numbers: Vec::new(),
+        }
+    }
+
+    fn make_series(id: &ContentId, raw: &str, name: &str, groups: Vec<GroupId>) -> Series {
+        Series {
+            id: id.clone(),
+            provider_id: Some(raw.into()),
+            name: name.into(),
+            groups,
+            poster: None,
+            plot: None,
+            year: Some(2024),
+            rating_x10: None,
+            last_modified: None,
+        }
+    }
+
+    #[test]
+    fn parental_ancestors_matches_membership_tables_across_writes() {
+        let mut store = Store::open_in_memory().unwrap();
+        let s1 = store
+            .add_source(&Source {
+                name: "Generated Source One".into(),
+                config: SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new("https://example.test/source-one.m3u"),
+                    user_agent: None,
+                    referrer: None,
+                    origin: None,
+                }),
+            })
+            .unwrap();
+        let s2 = store
+            .add_source(&Source {
+                name: "Generated Source Two".into(),
+                config: SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new("https://example.test/source-two.m3u"),
+                    user_agent: None,
+                    referrer: None,
+                    origin: None,
+                }),
+            })
+            .unwrap();
+
+        let g_live_a = GroupId::from_provider(SourceKind::Xtream, ProviderKind::Live, "1");
+        let g_live_b = GroupId::from_provider(SourceKind::Xtream, ProviderKind::Live, "2");
+        let g_live_c = GroupId::from_provider(SourceKind::Xtream, ProviderKind::Live, "3");
+        let g_mov_a = GroupId::from_provider(SourceKind::Xtream, ProviderKind::Movie, "10");
+        let g_mov_b = GroupId::from_provider(SourceKind::Xtream, ProviderKind::Movie, "11");
+        let g_ser_a = GroupId::from_provider(SourceKind::Xtream, ProviderKind::Series, "20");
+        let g_ser_b = GroupId::from_provider(SourceKind::Xtream, ProviderKind::Series, "21");
+
+        let ch0 = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Live, "100");
+        let ch1 = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Live, "101");
+        let ch2 = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Live, "102");
+        let ch3 = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Live, "103");
+        let mov0 = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Movie, "200");
+        let mov1 = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Movie, "201");
+        let emb1 = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Movie, "202");
+        let ser1 = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Series, "300");
+
+        let s2_ch = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Live, "500");
+        let s2_mov = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Movie, "600");
+        let s2_emb = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Movie, "601");
+        let s2_ser = ContentId::from_provider(SourceKind::Xtream, ProviderKind::Series, "700");
+
+        let all_targets = vec![
+            Target::live(s1.0, ch0.as_str()),
+            Target::live(s1.0, ch1.as_str()),
+            Target::live(s1.0, ch2.as_str()),
+            Target::live(s1.0, ch3.as_str()),
+            Target {
+                source: s1.0,
+                kind: ContentKind::Movie,
+                id: mov0.as_str().to_owned(),
+            },
+            Target {
+                source: s1.0,
+                kind: ContentKind::Movie,
+                id: mov1.as_str().to_owned(),
+            },
+            Target {
+                source: s1.0,
+                kind: ContentKind::Movie,
+                id: emb1.as_str().to_owned(),
+            },
+            Target {
+                source: s1.0,
+                kind: ContentKind::Series,
+                id: emb1.as_str().to_owned(),
+            },
+            Target {
+                source: s1.0,
+                kind: ContentKind::Series,
+                id: ser1.as_str().to_owned(),
+            },
+            Target::live(s2.0, s2_ch.as_str()),
+            Target {
+                source: s2.0,
+                kind: ContentKind::Movie,
+                id: s2_mov.as_str().to_owned(),
+            },
+            Target {
+                source: s2.0,
+                kind: ContentKind::Series,
+                id: s2_emb.as_str().to_owned(),
+            },
+            Target {
+                source: s2.0,
+                kind: ContentKind::Series,
+                id: s2_ser.as_str().to_owned(),
+            },
+        ];
+
+        let s1_groups = vec![
+            make_group(&g_live_a, "Live A", ProviderKind::Live, "1"),
+            make_group(&g_live_b, "Live B", ProviderKind::Live, "2"),
+            make_group(&g_live_c, "Live C", ProviderKind::Live, "3"),
+            make_group(&g_mov_a, "Movies A", ProviderKind::Movie, "10"),
+            make_group(&g_mov_b, "Movies B", ProviderKind::Movie, "11"),
+            make_group(&g_ser_a, "Series A", ProviderKind::Series, "20"),
+            make_group(&g_ser_b, "Series B", ProviderKind::Series, "21"),
+        ];
+        // Step 1: initial import on both sources + two overlapping custom groups.
+        store
+            .replace_catalog(
+                s1,
+                &s1_groups,
+                &[
+                    make_channel(&ch0, 100, "Ch 0", vec![]),
+                    make_channel(&ch1, 101, "Ch 1", vec![g_live_a.clone()]),
+                    make_channel(
+                        &ch2,
+                        102,
+                        "Ch 2 dup",
+                        vec![g_live_a.clone(), g_live_b.clone(), g_live_a.clone()],
+                    ),
+                    make_channel(
+                        &ch3,
+                        103,
+                        "Ch 3",
+                        vec![g_live_a.clone(), g_live_b.clone(), g_live_c.clone()],
+                    ),
+                ],
+                &[
+                    make_vod(&mov0, 200, "Movie 0", vec![], false),
+                    make_vod(
+                        &mov1,
+                        201,
+                        "Movie dup",
+                        vec![g_mov_a.clone(), g_mov_b.clone(), g_mov_a.clone()],
+                        false,
+                    ),
+                    make_vod(
+                        &emb1,
+                        202,
+                        "Embedded Show",
+                        vec![g_mov_b.clone(), g_mov_a.clone(), g_mov_b.clone()],
+                        true,
+                    ),
+                ],
+                &[make_series(
+                    &ser1,
+                    "300",
+                    "Series One",
+                    vec![g_ser_a.clone(), g_ser_b.clone(), g_ser_a.clone()],
+                )],
+            )
+            .unwrap();
+        store
+            .replace_catalog(
+                s2,
+                &s1_groups,
+                &[make_channel(
+                    &s2_ch,
+                    500,
+                    "S2 Ch",
+                    vec![g_live_b.clone(), g_live_c.clone()],
+                )],
+                &[
+                    make_vod(&s2_mov, 600, "S2 Movie", vec![g_mov_a.clone()], false),
+                    make_vod(&s2_emb, 601, "S2 Embedded", vec![g_mov_b.clone()], true),
+                ],
+                &[make_series(
+                    &s2_ser,
+                    "700",
+                    "S2 Series",
+                    vec![g_ser_b.clone()],
+                )],
+            )
+            .unwrap();
+        let cg1 = store.create_custom_group(s1, "Mix One").unwrap();
+        let cg2 = store.create_custom_group(s1, "Mix Two").unwrap();
+        store.add_to_custom_group(cg1, &ch0).unwrap();
+        store.add_to_custom_group(cg1, &ch1).unwrap();
+        store.add_to_custom_group(cg1, &ch2).unwrap();
+        store.add_to_custom_group(cg2, &ch1).unwrap();
+        store.add_to_custom_group(cg2, &ch2).unwrap();
+        store.add_to_custom_group(cg2, &ch3).unwrap();
+        assert_ancestors_match_membership_tables(&store, "import", &all_targets);
+
+        // Step 2: refresh with changed memberships.
+        store
+            .replace_catalog(
+                s1,
+                &s1_groups,
+                &[
+                    make_channel(&ch0, 100, "Ch 0", vec![g_live_c.clone()]),
+                    make_channel(&ch1, 101, "Ch 1", vec![g_live_b.clone(), g_live_c.clone()]),
+                    make_channel(&ch2, 102, "Ch 2", vec![]),
+                    make_channel(&ch3, 103, "Ch 3", vec![g_live_b.clone()]),
+                ],
+                &[
+                    make_vod(&mov0, 200, "Movie 0", vec![g_mov_b.clone()], false),
+                    make_vod(&mov1, 201, "Movie 1", vec![g_mov_a.clone()], false),
+                    make_vod(&emb1, 202, "Embedded Show", vec![g_mov_a.clone()], true),
+                ],
+                &[make_series(
+                    &ser1,
+                    "300",
+                    "Series One",
+                    vec![g_ser_b.clone()],
+                )],
+            )
+            .unwrap();
+        assert_ancestors_match_membership_tables(
+            &store,
+            "refresh with changed memberships",
+            &all_targets,
+        );
+
+        // Step 3: refresh with groups removed.
+        let reduced_groups = vec![
+            make_group(&g_live_a, "Live A", ProviderKind::Live, "1"),
+            make_group(&g_mov_a, "Movies A", ProviderKind::Movie, "10"),
+            make_group(&g_ser_a, "Series A", ProviderKind::Series, "20"),
+        ];
+        store
+            .replace_catalog(
+                s1,
+                &reduced_groups,
+                &[
+                    make_channel(&ch0, 100, "Ch 0", vec![g_live_a.clone()]),
+                    make_channel(&ch1, 101, "Ch 1", vec![]),
+                ],
+                &[
+                    make_vod(&mov1, 201, "Movie 1", vec![g_mov_a.clone()], false),
+                    make_vod(&emb1, 202, "Embedded Show", vec![], true),
+                ],
+                &[make_series(&ser1, "300", "Series One", vec![])],
+            )
+            .unwrap();
+        assert_ancestors_match_membership_tables(
+            &store,
+            "refresh with groups removed",
+            &all_targets,
+        );
+
+        // Step 4: custom-group rename.
+        store.rename_custom_group(cg1, "Mix One Renamed").unwrap();
+        assert_ancestors_match_membership_tables(&store, "custom-group rename", &all_targets);
+
+        // Step 5: custom-group member removal and custom-group deletion.
+        store.remove_from_custom_group(cg1, &ch1).unwrap();
+        assert_ancestors_match_membership_tables(
+            &store,
+            "custom-group member removal",
+            &all_targets,
+        );
+        store.delete_custom_group(cg2).unwrap();
+        assert_ancestors_match_membership_tables(&store, "custom-group deletion", &all_targets);
+
+        // Step 6: source deletion.
+        assert!(store.delete_source(s2).unwrap());
+        assert_ancestors_match_membership_tables(&store, "source deletion", &all_targets);
+
+        // Step 7: emptied catalog (custom_group_members stays intact for surviving custom groups,
+        // and both parental_ancestors and membership tables must still agree).
+        store.replace_catalog(s1, &[], &[], &[], &[]).unwrap();
+        assert_ancestors_match_membership_tables(&store, "emptied catalog", &all_targets);
+        assert_eq!(
+            store
+                .parental_ancestors(&Target::live(s1.0, ch0.as_str()))
+                .unwrap(),
+            vec![Target {
+                source: s1.0,
+                kind: ContentKind::Group,
+                id: format!("custom:{}", cg1.0),
+            }]
+        );
+        assert!(
+            store
+                .parental_ancestors(&Target {
+                    source: s1.0,
+                    kind: ContentKind::Series,
+                    id: ser1.as_str().to_owned(),
+                })
+                .unwrap()
+                .is_empty()
+        );
+    }
 }
