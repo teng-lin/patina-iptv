@@ -197,3 +197,10 @@ connection_is_not_completion = (refl, refl, refl)
 
 pub out_of_order_control : ContainsRefusal 2 (refused 2 ∷ secondPending)
 out_of_order_control = found_sound 2 (refused 2 ∷ secondPending) refl
+
+-- Necessary conditions for the replay to take the final step.
+freshness_assert_only : (s t : Cat4State) → t ≡ record s { assertedOk = true } → StepCat4Safe s t
+  → (s.toastVisible ≡ true) × (s.attempts ≡ s.currentReq) × (s.currentReq ≢ 0)
+freshness_assert_only _ _ eq (c4s_issue s ha _) = absurd (grind_qf only (ha, eq))
+freshness_assert_only _ _ eq (c4s_deliver s ha _) = absurd (grind_qf only (ha, eq))
+freshness_assert_only _ _ _ (c4s_assert_with_id _ ht _ hatt hnz) = (ht, hatt, hnz)

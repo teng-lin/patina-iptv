@@ -30,6 +30,24 @@ static WORKER_GATES: Mutex<BTreeMap<u32, oneshot::Receiver<&'static str>>> =
     Mutex::new(BTreeMap::new());
 static NEXT_WORKER_GATE: AtomicU32 = AtomicU32::new(0);
 
+fn allocate_worker_gate() -> u32 {
+    NEXT_WORKER_GATE.fetch_add(1, Ordering::SeqCst)
+}
+
+fn install_worker_gate(gate: u32, rx: oneshot::Receiver<&'static str>) {
+    WORKER_GATES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(gate, rx);
+}
+
+fn take_worker_gate(gate: u32) -> Option<oneshot::Receiver<&'static str>> {
+    WORKER_GATES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&gate)
+}
+
 #[derive(Clone, PartialEq, Props)]
 struct HeldWorkerProps {
     gate: u32,
@@ -39,11 +57,8 @@ struct HeldWorkerProps {
 /// releases that gate's worker with the label to show.
 fn held_worker_root() -> (Root, oneshot::Sender<&'static str>) {
     let (tx, rx) = oneshot::channel();
-    let gate = NEXT_WORKER_GATE.fetch_add(1, Ordering::SeqCst);
-    WORKER_GATES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(gate, rx);
+    let gate = allocate_worker_gate();
+    install_worker_gate(gate, rx);
     (
         Root::new::<HeldWorkerApp>(move || HeldWorkerProps { gate }),
         tx,
@@ -53,10 +68,7 @@ fn held_worker_root() -> (Root, oneshot::Sender<&'static str>) {
 #[component]
 fn HeldWorkerApp(props: HeldWorkerProps) -> impl IntoElement {
     let label = signal("Initial");
-    let rx = WORKER_GATES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&props.gate);
+    let rx = take_worker_gate(props.gate);
     if let Some(rx) = rx {
         let _task = spawn(async move {
             if let Ok(next) = rx.await {
@@ -65,6 +77,46 @@ fn HeldWorkerApp(props: HeldWorkerProps) -> impl IntoElement {
         });
     }
     view().child(text(move || label.get()))
+}
+
+/// Each row gets real, disjoint keys. A sent label identifies the receiver,
+/// including when a take removes the last evidence of it from the map.
+#[test]
+fn worker_gates_replay_hooks_contract_traces() {
+    const TRACES: &str = include_str!("../../../../contracts/stability/hooks-traces.tsv");
+    fn take(key: u32) -> &'static str {
+        take_worker_gate(key).map_or("0", |mut rx| rx.try_recv().expect("label sent on install"))
+    }
+
+    let states: BTreeMap<_, _> = TRACES
+        .lines()
+        .map(|line| {
+            let (trace, cells) = line.split_once('\t').unwrap();
+            (trace, cells.split_once('\t').unwrap())
+        })
+        .collect();
+    assert_eq!(states.len(), 191);
+    for (&trace, &expected) in &states {
+        let a = allocate_worker_gate();
+        let b = allocate_worker_gate();
+        assert_ne!(a, b);
+        for (i, event) in trace.char_indices() {
+            let before = states[if i == 0 { "-" } else { &trace[..i] }];
+            match event {
+                '-' => (),
+                'A' | 'B' => {
+                    let (tx, rx) = oneshot::channel();
+                    let (key, label) = if event == 'A' { (a, "1") } else { (b, "2") };
+                    install_worker_gate(key, rx);
+                    tx.send(label).unwrap();
+                }
+                'X' => assert_eq!(take(a), before.0, "{trace} at {i}"),
+                'Y' => assert_eq!(take(b), before.1, "{trace} at {i}"),
+                _ => panic!("unknown hook event {event}"),
+            }
+        }
+        assert_eq!((take(a), take(b)), expected, "hook trace {trace}");
+    }
 }
 
 #[component]
@@ -2322,51 +2374,45 @@ fn a_stale_toast_cannot_prove_the_second_attempt_finished() {
     let mut app =
         Headless::start_controlled(EngineConfig::new(Root::of::<TwoAttemptsToastApp>())).unwrap();
 
-    // Attempt 1: release and observe its refusal toast + attempt 1 completion.
-    app.press("id:try-cast").unwrap();
-    tx1.send(()).unwrap();
-    app.wait_for("text:Could not start playback on the selected device.")
-        .unwrap();
-    app.wait_for("text:Attempt 1 refused").unwrap();
-    assert_eq!(state.completed.load(Ordering::SeqCst), 1);
+    const TRACES: &str = include_str!("../../../../contracts/stability/freshness-traces.tsv");
+    const TOAST: &str = "text:Could not start playback on the selected device.";
+    let mut releases = [tx1, tx2].into_iter();
+    app.wait_for("id:try-cast").unwrap();
+    assert_eq!(TRACES.lines().count(), 5);
+    for line in TRACES.lines() {
+        let (prefix, expected) = line.split_once('\t').unwrap();
+        match prefix {
+            "-" => (),
+            "I" | "IDI" => app.press("id:try-cast").unwrap(),
+            "ID" | "IDID" => {
+                releases.next().unwrap().send(()).unwrap();
+                let request = state.started.load(Ordering::SeqCst);
+                app.wait_for(&format!("text:Attempt {request} refused"))
+                    .unwrap();
+                app.wait_for(TOAST).unwrap();
+            }
+            _ => panic!("unknown freshness prefix {prefix}"),
+        }
 
-    // Attempt 2: start it and keep it held (tx2 not sent yet).
-    app.press("id:try-cast").unwrap();
-    assert_eq!(state.started.load(Ordering::SeqCst), 2);
-    assert_eq!(
-        state.completed.load(Ordering::SeqCst),
-        1,
-        "attempt 2 is still held in flight"
-    );
-
-    // Counterexample (stale evidence): waiting on the unchanged toast text
-    // passes immediately from attempt 1 even though attempt 2 has not finished.
-    app.wait_for("text:Could not start playback on the selected device.")
-        .expect("stale toast from attempt 1 satisfies bare text wait immediately");
-    assert_eq!(
-        state.completed.load(Ordering::SeqCst),
-        1,
-        "bare toast wait returned Ok while attempt 2 was still held"
-    );
-
-    // The second result cannot appear until we release the gate.
-    let err = app
-        .wait_for_within("text:Attempt 2 refused", Duration::from_millis(40))
-        .expect_err("identity-keyed wait must reject stale attempt 1 evidence");
-    assert!(err.contains("never happened in"), "{err}");
-    let err_out = app
-        .wait_outside("attempt 2 completed", Duration::from_millis(40), || {
-            state.completed.load(Ordering::SeqCst) == 2
-        })
-        .expect_err("external attempt counter must not pass while attempt 2 is held");
-    assert!(err_out.contains("never happened in"), "{err_out}");
-
-    // The same waits succeed after release.
-    tx2.send(()).unwrap();
-    app.wait_for("text:Attempt 2 refused").unwrap();
-    app.wait_outside("attempt 2 completed", Duration::from_secs(2), || {
-        state.completed.load(Ordering::SeqCst) == 2
-    })
-    .unwrap();
-    assert_eq!(state.completed.load(Ordering::SeqCst), 2);
+        let issued = state.started.load(Ordering::SeqCst);
+        let delivered = state.completed.load(Ordering::SeqCst);
+        let toast = app.screen().matches(TOAST).unwrap();
+        let ready = issued != 0
+            && toast
+            && app
+                .screen()
+                .matches(&format!("text:Attempt {issued} refused"))
+                .unwrap();
+        if prefix == "IDI" {
+            // The bare wait passes even while the second sender is still held.
+            app.wait_for(TOAST).unwrap();
+            assert_eq!(state.completed.load(Ordering::SeqCst), 1);
+        }
+        let actual = format!(
+            "{issued}\t{delivered}\t{}\t{}",
+            u8::from(toast),
+            u8::from(ready)
+        );
+        assert_eq!(actual, expected, "freshness after {prefix}");
+    }
 }

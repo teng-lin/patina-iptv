@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import tempfile
 
+import trace_proofs
+
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = Path("contracts/stability")
 # ghcr.io/ngomes82/rattle-toolchain:0.1 (Linux amd64)
@@ -25,7 +27,7 @@ CONTRACTS = [
     (4, 'Freshness', 'cat4_stale_level_false_pass', 'cat4_req_id_positive_example', 'cat4_req_id_safe',
      APP + 'headless_contract.rs', 'a_stale_toast_cannot_prove_the_second_attempt_finished'),
     (5, 'Observer', 'cat5_neighbor_wait_reads_stale_observer', 'cat5_recorded_wait_succeeds_fresh', 'cat5_recorded_wait_safe',
-     APP + 'touch_zap.rs', 'swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video'),
+     APP + 'recorded.rs', 'observer_wait_replays_tune_prefixes'),
     (6, 'Release', 'cat6_timeout_sends_200_xml', 'cat6_explicit_release_serves_200', 'cat6_fail_closed_safe',
      'crates/iptv-runtime/tests/it/foundation_repair_fences.rs',
      'held_guide_requires_explicit_release_and_fails_closed_on_drop_or_timeout'),
@@ -40,46 +42,42 @@ CONTRACTS = [
     (11, 'Metadata', 'cat11_dir_entry_misses_live_media', 'cat11_handle_observes_live_media', 'cat11_handle_protocol_safe',
      APP + 'two_roots.rs', 'the_shared_recorder_keeps_its_inhibitor_until_capture_stops'),
     (12, 'Hooks', 'shared_overwrite', 'distinct_control', 'isolation',
-     APP + 'headless_contract.rs', 'settle_returns_while_worker_is_still_held'),
+     APP + 'headless_contract.rs', 'worker_gates_replay_hooks_contract_traces'),
 ]
 
 
-EVENTS = {"H": "hold", "R": "release", "W": "wake"}
-BOOLS = {"0": "false", "1": "true"}
+def prefixes(events):
+    return [''.join(seq) or '-' for size in range(5) for seq in itertools.product(events, repeat=size)]
 
 
-def report_traces(project):
-    # Require each prefix once. Only AnTT decides which state it reaches.
-    missing = {''.join(seq) or '-' for size in range(5) for seq in itertools.product(EVENTS, repeat=size)}
+# Columns are single characters. Validate before interpolating anything into AnTT.
+# Freshness and Observer advance a single fixture in order. The other replays
+# start afresh for each trace, including attempts to take a missing hook.
+TABLES = {
+    'Freshness': (['-', 'I', 'ID', 'IDI', 'IDID'], ('012', '012', '01', '01')),
+    'Observer': (['-', 'O', 'OB'], ('12', '12', '01')),
+    'Report': (prefixes(trace_proofs.REPORT_EVENTS), ('01',) * 4),
+    'Hooks': ([t for t in prefixes('ABXY') if t.count('A') <= 1 and t.count('B') <= 1], ('012', '012')),
+}
+
+
+def read_traces(project, module):
+    expected, columns = TABLES[module]
+    path = project / f'{module.lower()}-traces.tsv'
+    missing = set(expected)
     rows = []
-    path = project / 'report-traces.tsv'
     for number, line in enumerate(path.read_text(encoding='ascii').splitlines(), 1):
-        trace, *bits = line.split('\t')
-        if trace not in missing or len(bits) != 4 or any(bit not in BOOLS for bit in bits):
-            raise ValueError(f'{path}:{number}: invalid or duplicate report trace {line!r}')
+        trace, *values = line.split('\t')
+        if (trace not in missing or len(values) != len(columns)
+                or any(len(v) != 1 or v not in domain for v, domain in zip(values, columns))):
+            raise ValueError(f'{path}:{number}: invalid or duplicate {module.lower()} trace {line!r}')
         missing.remove(trace)
-        rows.append((trace, *bits))
+        rows.append((trace, *values))
     if missing:
-        raise ValueError(f'missing report traces: {sorted(missing)}')
+        raise ValueError(f'missing {module.lower()} traces: {sorted(missing)}')
+    if module in ('Freshness', 'Observer') and [row[0] for row in rows] != expected:
+        raise ValueError(f'{path}: expected prefixes in order {expected}')
     return rows
-
-
-def render_antt_appendix(rows):
-    lines = ["", "-- Generated trace correspondence equalities (temporary copy only)"]
-    for idx, (trace, closed, parked, released_once, waiting) in enumerate(rows, 1):
-        if trace == "-":
-            ev_list = "[]"
-        else:
-            ev_list = "[ " + ", ".join(EVENTS[ch] for ch in trace) + " ]"
-        expected = (
-            f"record {{ closed = {BOOLS[closed]}; parked = {BOOLS[parked]}; "
-            f"releasedOnce = {BOOLS[released_once]}; waiting = {BOOLS[waiting]} }}"
-        )
-        lines.append(f"pub trace_{idx} : runEvents fixed start {ev_list} ≡ {expected}")
-        lines.append("unfolding runEvents")
-        lines.append(f"trace_{idx} = refl")
-        lines.append("")
-    return "\n".join(lines)
 
 
 def inventory(root):
@@ -103,9 +101,12 @@ def inventory(root):
         for claim in (bad, good, safety):
             if not re.search(rf'^pub {claim}\s*:', text, re.M):
                 raise ValueError(f'category {number} missing {module}.{claim}')
-        if not re.search(rf'^\s*(?:async )?(?:fn|def) {test}\(', (root / path).read_text(), re.M):
+        source = (root / path).read_text()
+        if not re.search(rf'^\s*(?:async )?(?:fn|def) {test}\(', source, re.M):
             raise ValueError(f'category {number} missing {path}::{test}')
-    return report_traces(project)
+        if module in TABLES and f'contracts/stability/{module.lower()}-traces.tsv' not in source:
+            raise ValueError(f'category {number} missing {module} replay input in {path}')
+    return {module: read_traces(project, module) for module in TABLES}
 
 
 def check(project):
@@ -128,18 +129,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--inventory-only', action='store_true', help='check links without running AnTT')
     args = parser.parse_args()
-    rows = inventory(ROOT)
+    tables = inventory(ROOT)
     if not args.inventory_only:
-        # runEvents unfolds inside Report. Keep generated proofs out of the source tree.
+        # Local definitions unfold in their own modules. Keep temporary proofs out of the source tree.
         with tempfile.TemporaryDirectory() as tmp:
             project = shutil.copytree(ROOT / PROJECT, Path(tmp) / 'stability')
-            with (project / 'src/Report.antt').open('a', encoding='utf-8') as report:
-                report.write(render_antt_appendix(rows))
+            for module, rows in tables.items():
+                appendix = trace_proofs.render(module, rows)
+                with (project / 'src' / f'{module}.antt').open('a', encoding='utf-8') as target:
+                    target.write('\n' + appendix)
             result = check(project)
         print(result.stdout, end='')
         result.check_returncode()
         verify(result.stdout)
-        print(f'{len(rows)} report traces checked against Report.runEvents')
+        for module, rows in tables.items():
+            print(f'{module}: {len(rows)} trace rows checked')
 
 
 if __name__ == '__main__':

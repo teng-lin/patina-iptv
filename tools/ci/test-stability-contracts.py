@@ -23,15 +23,38 @@ class Contracts(unittest.TestCase):
             shutil.copyfile(contracts.ROOT / path, dest)
 
     def test_current_inventory(self):
-        contracts.inventory(self.root)
+        sizes = {name: len(rows) for name, rows in contracts.inventory(self.root).items()}
+        self.assertEqual(sizes, {'Freshness': 5, 'Observer': 3, 'Report': 121, 'Hooks': 191})
 
-    def test_report_traces_cover_every_prefix_once(self):
-        path = self.project / 'report-traces.tsv'
-        lines = path.read_text().splitlines()
-        for change in (lines[1:], lines[:-1] + [lines[0]], [lines[0] + '0', *lines[1:]]):
-            path.write_text('\n'.join(change))
-            with self.assertRaisesRegex(ValueError, 'report trace'):
-                contracts.inventory(self.root)
+    def test_each_table_needs_every_prefix_once_and_valid_values(self):
+        for module in contracts.TABLES:
+            path = self.project / f'{module.lower()}-traces.tsv'
+            lines = path.read_text().splitlines()
+            for change in (lines[1:], lines[:-1] + [lines[0]], [lines[0] + '0', *lines[1:]],
+                           [lines[0][:-1] + '9', *lines[1:]]):
+                with self.subTest(module=module, first=change[0], last=change[-1]):
+                    path.write_text('\n'.join(change))
+                    with self.assertRaisesRegex(ValueError, 'trace'):
+                        contracts.read_traces(self.project, module)
+
+    def test_one_proof_per_row(self):
+        for module, rows in contracts.inventory(self.root).items():
+            appendix = contracts.trace_proofs.render(module, rows)
+            proofs = [line for line in appendix.splitlines() if line.startswith('pub trace_')]
+            self.assertEqual(len(proofs), len(rows), module)
+
+    def test_missing_replay_input(self):
+        path = self.root / contracts.APP / 'recorded.rs'
+        path.write_text(path.read_text().replace('observer-traces.tsv', 'unrelated.tsv'))
+        with self.assertRaisesRegex(ValueError, 'category 5 missing Observer replay input'):
+            contracts.inventory(self.root)
+
+    def test_sequential_replays_must_be_in_order(self):
+        for module in ('Freshness', 'Observer'):
+            path = self.project / f'{module.lower()}-traces.tsv'
+            path.write_text('\n'.join(reversed(path.read_text().splitlines())))
+            with self.assertRaisesRegex(ValueError, 'prefixes in order'):
+                contracts.read_traces(self.project, module)
 
     def test_new_category_needs_a_contract(self):
         guide = self.root / 'docs/test-stability.md'

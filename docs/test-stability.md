@@ -297,7 +297,7 @@ example in [the inventory](../tools/ci/stability-contracts.py).
   step(app.wait_outside("reopened", WAIT, || iptv_app::player_opens(0) == before + 1));
   let token = props.lock().unwrap()["source"]["token"].clone(); // may still be the old one
   ```
-- **Preferred:** Record into a `recorded::Recorded` (`tests/app/recorded.rs`). It has no plain read. Wait for the state you need, and assert on the copy the wait returns. To check that something did not happen once a wait acknowledged the transition, use `never`:
+- **Preferred:** Record into a `recorded::Recorded` (`tests/app/recorded.rs`). It has no plain read. Wait for the state you need, and assert on the copy the wait returns. Both `wait` and `run_until` copy the first matching value under the same lock as the predicate. A separate read could return a later value that fails the predicate. To check that something did not happen once a wait acknowledged the transition, use `never`:
   ```rust
   let lifetime = Players::default(); // tv_shared_controls: Recorded<Lifetime>
   // ... record_players_into(app, lifetime.clone()) in the launch's setup hook

@@ -33,7 +33,9 @@ python3 tools/ci/test-stability-contracts.py
 The [inventory](../../tools/ci/stability-contracts.py) maps each category to
 its three claims and an executable example. Use `--inventory-only` on the
 first command for a quick check without Docker. This checks names and files.
-It cannot establish that the example exercises every modeled transition.
+It also validates trace coverage, order and column values. Run the full
+checker to prove the expected states and the Rust tests to compare actual
+observations.
 
 The validation helpers check the inventory and run the proofs for changes to
 the project, checker, checker tests or workflows, and on non-PR runs. The
@@ -50,6 +52,56 @@ possible. Record observed orders separately from outcomes across matched
 ordinary and CPU-loaded runs. Keep native checks for platform behavior.
 A forced schedule demonstrates the consequence of that order. Establish
 whether real callers can reach it separately.
+
+## Replaying shared traces in the app harness
+
+Run the proof checker above and the app tests below. A trace starts at
+`-`. AnTT checks the tab-separated observations in a temporary copy of each
+module. Generated proof names end in the one-based row number. The Rust
+tests read the same files at compile time.
+
+```sh
+cargo test --locked -p iptv-app --features test-support --test app -- \
+  headless_contract::a_stale_toast headless_contract::worker_gates_replay recorded::
+```
+
+### Category 4 — Does this refusal belong to the latest action?
+
+The [freshness table](freshness-traces.tsv) drives two sequential attempts
+through a synthetic app. Each issue (`I`) starts a held worker and each
+delivery (`D`) releases it. The four observations are the issued and
+delivered IDs, whether the toast is visible and whether the current
+attempt's refusal can be accepted. After `IDI` the old toast still matches
+but attempt 2 has no result. After `IDID` the same text accompanies the
+correct ID. AnTT checks each step from the preceding row and whether
+`c4s_assert_with_id` is possible. This assumes one ordered delivery per
+attempt. The replay does not exercise overlapping network requests.
+
+### Category 5 — Which value satisfied the wait?
+
+The [observer table](observer-traces.tsv) records the engine source,
+the observed source and readiness for source 2. A controlled component
+acknowledges the open (`O`) before publishing the observed batch (`B`).
+AnTT checks the recorded wait is disabled until `OB`. The replay uses
+the headless batch observer and `Recorded`. It forces the order without
+depending on a real player or measuring the frequency of this schedule.
+
+A separate test inserts a write after a successful poll and before the
+wait returns. The returned snapshot must still contain the matched value.
+For a history that must include later events, wait for the corresponding
+acknowledgement before reading it.
+
+### Category 12 — Can another caller take my receiver?
+
+The [hook table](hooks-traces.tsv) covers all 191 sequences through four
+operations with at most one installation per key. `A` and `B` install
+receivers 1 and 2. `X` and `Y` take from the respective slots, even when
+empty. The columns after the trace give the remaining receiver in each
+slot, with 0 for empty. AnTT evaluates both keys with `applyAll`. The
+Rust replay allocates two fresh keys for each row, checks the label
+delivered by each take against the preceding prefix and drains both
+slots to compare the final state. This assumes the allocator does not
+wrap around to a live key.
 
 ## Category 8 replay
 
