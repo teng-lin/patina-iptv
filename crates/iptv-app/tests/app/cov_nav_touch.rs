@@ -286,13 +286,16 @@ fn multiview_past_the_account(app: &mut Headless, now: i64) {
     step(app.back());
     step(app.wait_for_gone("id:playlists-task", IMPORT));
     step(app.press("id:settings-content >> text:Close"));
-    // Channel 1 full screen; Multiview asks at once.
+    // Channel 1 full screen; Multiview opens the picker, and choosing
+    // channel 2 from the same one-stream account shows the warning (#1278).
     step(app.press("text:Xtream Channel 1"));
     step(app.press("text:Xtream Channel 1"));
     step(app.wait_for("label:Video"));
     step(app.press("label:Video"));
     step(app.wait_for("label:Multiview"));
     step(app.press("label:Multiview"));
+    step(app.wait_for("id:multiview-picker"));
+    step(app.press("id:multiview-picker >> text:/Xtream Channel 2$/"));
     step(app.wait_for(WARNING));
     step(app.wait_for("text:To watch more at once, raise Streams at once in Settings."));
     assert!(!app.screen().matches("text:Add it anyway").unwrap());
@@ -301,10 +304,13 @@ fn multiview_past_the_account(app: &mut Headless, now: i64) {
     step(app.press_key("enter"));
     gone(app, WARNING);
     assert_eq!(tiles(app), 1);
-    // The menu's Add screen asks again; a tap beside the dialog closes it.
+    // The menu's Add screen opens the picker again; choosing channel 2 warns
+    // again, and a tap beside the dialog closes it.
     step(app.press(&tile("Xtream Channel 1")));
     step(app.wait_for(&format!("{MENU} >> text:Add screen")));
     step(app.press(&format!("{MENU} >> text:Add screen")));
+    step(app.wait_for("id:multiview-picker"));
+    step(app.press("id:multiview-picker >> text:/Xtream Channel 2$/"));
     step(app.wait_for(WARNING));
     step(app.press_at("label:Video", Point::new(px(4.0), px(4.0))));
     gone(app, WARNING);
@@ -312,6 +318,8 @@ fn multiview_past_the_account(app: &mut Headless, now: i64) {
     step(app.press(&tile("Xtream Channel 1")));
     step(app.wait_for(&format!("{MENU} >> text:Add screen")));
     step(app.press(&format!("{MENU} >> text:Add screen")));
+    step(app.wait_for("id:multiview-picker"));
+    step(app.press("id:multiview-picker >> text:/Xtream Channel 2$/"));
     step(app.wait_for("text:OK"));
     step(app.press("text:OK"));
     gone(app, WARNING);

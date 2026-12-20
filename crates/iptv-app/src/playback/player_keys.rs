@@ -676,10 +676,7 @@ mod tests {
                 owner,
                 crate::stores::multiview::MultiviewCommand::Open {
                     channel: 3,
-                    limits: iptv_presentation::multiview::Limits {
-                        decoders: 4,
-                        connections: None,
-                    },
+                    limits: iptv_presentation::multiview::Limits { decoders: 4 },
                     windows: Vec::new(),
                 },
             );

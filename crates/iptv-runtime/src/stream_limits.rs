@@ -3,11 +3,8 @@
 //! The runtime owns the answer ([`crate::Runtime::streams_at_once`] for a
 //! playlist, as admission counts it) because it owns the inputs: Settings'
 //! number, the provider's reported allowance and the leases that count
-//! against it. Recording and viewing admission ask it. The one exception is
-//! the shell's multiview offer and its grid warning
-//! (`iptv-app/src/playback/multiview.rs`, `account_streams`), which still
-//! work out Settings' number themselves and know nothing of the no-account
-//! rule; moving them onto this answer is #1280.
+//! against it. Recording, viewing admission and the shell's multiview offer
+//! and pick check all ask it.
 
 /// Automatic's streams at once for a provider that reports none: multiview's
 /// second tile, or a second window (#482).

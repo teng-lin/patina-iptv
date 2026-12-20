@@ -180,8 +180,9 @@ pub fn sound_follows_tile(host: Host) -> bool {
 /// - Left out where it never exists ([`multiview_exists`]).
 ///
 /// The account's limit is reached when it allows one stream: the one
-/// playing full screen. Elsewhere, adding a stream past the limit asks
-/// first (`Multiview::over_connections`).
+/// playing full screen. Elsewhere, adding a stream past its playlist's limit
+/// asks once the channel is chosen (`Multiview::picked_with_warning`): each
+/// playlist counts its own streams (#1278).
 pub fn multiview_offer(
     device: Device,
     landscape: bool,

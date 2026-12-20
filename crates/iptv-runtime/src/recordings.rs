@@ -739,6 +739,25 @@ impl Runtime {
         }
     }
 
+    /// Records `source`'s account identity as soon as its catalog opens or
+    /// imports, so [`Runtime::streams_at_once`] knows an `.m3u` has no limit
+    /// before the first [`refresh_accounts`] runs (#1278).
+    pub(crate) fn note_source_account(&self, source: SourceId, config: &SourceConfig) {
+        if self.recordings.is_detached() {
+            return;
+        }
+        let account = account(config);
+        let settings = self.services().settings();
+        let mut data = self.recordings.shared().lock();
+        let observed = data.provider_limits.get(&source.0).copied();
+        let has_account = !matches!(account, Account::Unknown);
+        data.accounts.insert(source.0, account);
+        if data.limits.contains_key(&source.0) {
+            data.limits
+                .insert(source.0, connection_limit(&settings, observed, has_account));
+        }
+    }
+
     pub fn start_recordings(&self) {
         self.start_recording_host();
     }

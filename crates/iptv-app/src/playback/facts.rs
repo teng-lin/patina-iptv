@@ -65,10 +65,7 @@ mod tests {
             ));
             let mut mv = crate::stores::multiview::State::open(
                 1,
-                iptv_presentation::multiview::Limits {
-                    decoders: 4,
-                    connections: None,
-                },
+                iptv_presentation::multiview::Limits { decoders: 4 },
             );
             assert!(mv.detour().is_none());
             mv.tap(0, |_| false);

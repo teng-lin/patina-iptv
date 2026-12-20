@@ -59,13 +59,8 @@ pub enum Dialog {
         focus: usize,
     },
     /// Adding one more stream exceeds the streams at once (`allowed`), so
-    /// nothing is added; `focus` indexes [`WARNING_CHOICES`]. `search`: the
-    /// add came from Search and add.
-    Warning {
-        allowed: u32,
-        focus: usize,
-        search: bool,
-    },
+    /// nothing is added; `focus` indexes [`WARNING_CHOICES`].
+    Warning { allowed: u32, focus: usize },
 }
 
 impl<C: Clone + PartialEq> Multiview<C> {
@@ -164,8 +159,7 @@ impl<C: Clone + PartialEq> Multiview<C> {
     }
 
     /// Adds a channel picked from the channel list (the menu's Add screen,
-    /// the pointer's toolbar, opening): asks first past the account's
-    /// limit. Nothing while no other tile fits.
+    /// the pointer's toolbar, opening). Nothing while no other tile fits.
     pub fn add(&mut self) -> Outcome<C> {
         self.start_add(false)
     }
@@ -179,14 +173,6 @@ impl<C: Clone + PartialEq> Multiview<C> {
     fn start_add(&mut self, search: bool) -> Outcome<C> {
         self.dialog = None;
         if !self.can_add() {
-            return Outcome::Stay;
-        }
-        if let Some(allowed) = self.over_connections() {
-            self.dialog = Some(Dialog::Warning {
-                allowed,
-                focus: 0,
-                search,
-            });
             return Outcome::Stay;
         }
         self.pick = Some(Pick::Add);

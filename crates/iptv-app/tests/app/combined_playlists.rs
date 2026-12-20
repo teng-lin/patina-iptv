@@ -2311,10 +2311,12 @@ fn automatic_join_keeps_account_format_limit_and_the_original_guide_job_and_time
     step(app.press("label:Video"));
     step(app.wait_for("label:Multiview"));
     step(app.press("label:Multiview"));
-    // The joined account keeps its one-stream allowance: multiview adds no
-    // tile and says so at once (#482).
+    // The joined account keeps its one-stream allowance: multiview opens the
+    // picker, and choosing a second channel of that account refuses it with
+    // the warning (#482, #1278).
+    step(app.wait_for("id:multiview-picker"));
+    step(app.press("id:multiview-picker >> text:/Imported Beta Two$/"));
     step(app.wait_for("text:Your account allows 1 stream at once"));
-    assert!(!app.screen().matches("id:multiview-picker").unwrap());
 }
 
 #[test]

@@ -349,7 +349,7 @@ fn tile(store: MultiviewStore, kit: Kit, touch: TouchHook, index: usize) -> impl
 /// The warning's title, message, choices and which is focused.
 fn warning_content(store: MultiviewStore) -> (String, String, usize) {
     let content = with_state(store, |m| match m.dialog() {
-        Some(Dialog::Warning { allowed, focus, .. }) => (
+        Some(Dialog::Warning { allowed, focus }) => (
             trf(
                 "{count, plural, one {Your account allows # stream at once} \
                  other {Your account allows # streams at once}}",

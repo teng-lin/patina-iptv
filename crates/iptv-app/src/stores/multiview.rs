@@ -965,13 +965,7 @@ mod tests {
             long_press: Rc::new(move |index| pressed.set(Some(index))),
             ..hooks()
         });
-        let mut state = State::open(
-            10,
-            Limits {
-                decoders: 4,
-                connections: Some(4),
-            },
-        );
+        let mut state = State::open(10, Limits { decoders: 4 });
         state.add_verified(20).unwrap();
         state.add_verified(30).unwrap();
         store.command(MultiviewCommand::CommitSports(state));
@@ -1062,10 +1056,7 @@ mod tests {
 
             store.command(MultiviewCommand::Open {
                 channel: 1,
-                limits: Limits {
-                    decoders: 4,
-                    connections: Some(4),
-                },
+                limits: Limits { decoders: 4 },
                 windows: vec![],
             });
             assert!(store.session());

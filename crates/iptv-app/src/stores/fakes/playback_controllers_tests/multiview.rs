@@ -254,57 +254,92 @@ fn a_title_started_from_a_watched_tile_ends_multiview() {
 
 #[test]
 fn multiview_availability_and_offer_track_reactive_signals() {
-    with_fixture(|fx| {
-        let ui = fx.owner;
-        prime_playing_fullscreen(&fx, 0);
+    // An account playlist: the offer asks the runtime for its allowance.
+    super::seeded::run_seeded_async(super::seeded::SeedOptions::account(), |env| {
+        Box::pin(async move {
+            let fx = FixtureStores::new(std::rc::Rc::clone(&env.runtime));
+            let ui = fx.owner;
+            prime_playing_fullscreen(&fx, 0);
 
-        let mut tv_host = Host::of(Platform::Android);
-        tv_host.form_factor = iptv_core::capabilities::FormFactor::Tv;
-        let tv = Device {
-            host: tv_host,
-            window: Class::Expanded,
-        };
-        let offer_trace = record_effect(ui, move || multiview::offer_on(ui, tv));
-        assert_eq!(*offer_trace.borrow(), vec![MultiviewOffer::Tiles(2)]);
+            let mut tv_host = Host::of(Platform::Android);
+            tv_host.form_factor = iptv_core::capabilities::FormFactor::Tv;
+            let tv = Device {
+                host: tv_host,
+                window: Class::Expanded,
+            };
+            let offer_trace = record_effect(ui, move || multiview::offer_on(ui, tv));
+            assert_eq!(*offer_trace.borrow(), vec![MultiviewOffer::Tiles(2)]);
 
-        // Changing shared::account_streams to 1 disables TV multiview offer reactively.
-        root::shared::apply(
-            ui,
-            crate::stores::shared::SharedCommand::SetAccountStreams(Some(1)),
-        );
-        assert_eq!(offer_trace.borrow().len(), 2);
-        assert_eq!(
-            offer_trace.borrow()[1],
-            MultiviewOffer::Disabled(iptv_presentation::capabilities::Reason::ConnectionLimit)
-        );
+            // The account reports one stream: the runtime's allowance for it, and
+            // so the TV multiview offer, follows reactively.
+            crate::wiring::runtime_events::account_streams_reported(Some(1));
+            root::shared::apply(
+                ui,
+                crate::stores::shared::SharedCommand::SetAccountStreams(Some(1)),
+            );
+            assert_eq!(offer_trace.borrow().len(), 2);
+            assert_eq!(
+                offer_trace.borrow()[1],
+                MultiviewOffer::Disabled(iptv_presentation::capabilities::Reason::ConnectionLimit)
+            );
 
-        // Restoring account_streams to 4 re-enables it reactively.
-        root::shared::apply(
-            ui,
-            crate::stores::shared::SharedCommand::SetAccountStreams(Some(4)),
-        );
-        assert_eq!(offer_trace.borrow().len(), 3);
-        assert_eq!(offer_trace.borrow()[2], MultiviewOffer::Tiles(2));
+            // Restoring the report to 4 re-enables it reactively.
+            crate::wiring::runtime_events::account_streams_reported(Some(4));
+            root::shared::apply(
+                ui,
+                crate::stores::shared::SharedCommand::SetAccountStreams(Some(4)),
+            );
+            assert_eq!(offer_trace.borrow().len(), 3);
+            assert_eq!(offer_trace.borrow()[2], MultiviewOffer::Tiles(2));
 
-        // availability() reacts to playing channel becoming None.
-        let avail_trace = record_effect(ui, move || multiview::availability(ui));
-        assert_eq!(*avail_trace.borrow(), vec![Availability::Available]);
-        root::player::command(ui, PlayerCommand::SetPlaying(None));
-        assert_eq!(avail_trace.borrow().len(), 2);
-        assert!(matches!(
-            avail_trace.borrow()[1],
-            Availability::Unavailable(_)
-        ));
+            // availability() reacts to playing channel becoming None.
+            let avail_trace = record_effect(ui, move || multiview::availability(ui));
+            assert_eq!(*avail_trace.borrow(), vec![Availability::Available]);
+            root::player::command(ui, PlayerCommand::SetPlaying(None));
+            assert_eq!(avail_trace.borrow().len(), 2);
+            assert!(matches!(
+                avail_trace.borrow()[1],
+                Availability::Unavailable(_)
+            ));
 
-        assert_eq!(multiview::tiles(ui), 4);
+            assert_eq!(multiview::tiles(ui), 4);
 
-        // Failure cards read the runtime limit, including a cleared report.
-        for limit in [Some(3), None] {
-            crate::wiring::runtime_events::account_streams_reported(limit);
-            assert_eq!(multiview::account_limit(), limit);
-        }
+            // Failure cards read the runtime limit, including a cleared report.
+            for limit in [Some(3), None] {
+                crate::wiring::runtime_events::account_streams_reported(limit);
+                assert_eq!(multiview::account_limit(), limit);
+            }
 
-        fx.dispose();
+            fx.dispose();
+        })
+    });
+}
+
+#[test]
+fn settings_streams_at_once_one_keeps_multiview_offered_for_m3u() {
+    // An `.m3u` playlist has no limit, even when Settings -> Streams at once is 1 (#1278).
+    super::seeded::run_seeded_async(super::seeded::SeedOptions::default(), |env| {
+        Box::pin(async move {
+            env.runtime
+                .set_setting(
+                    iptv_settings::keys::PLAYLISTS_MAX_CONNECTIONS.as_str(),
+                    iptv_settings::Value::Int(1),
+                )
+                .unwrap();
+            let fx = FixtureStores::new(std::rc::Rc::clone(&env.runtime));
+            let ui = fx.owner;
+            prime_playing_fullscreen(&fx, 0);
+
+            let mut tv_host = Host::of(Platform::Android);
+            tv_host.form_factor = iptv_core::capabilities::FormFactor::Tv;
+            let tv = Device {
+                host: tv_host,
+                window: Class::Expanded,
+            };
+            assert_eq!(multiview::offer_on(ui, tv), MultiviewOffer::Tiles(2));
+            assert_eq!(multiview::availability(ui), Availability::Available);
+            fx.dispose();
+        })
     });
 }
 

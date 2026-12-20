@@ -141,8 +141,6 @@ pub enum Outcome<C> {
 pub struct Limits {
     /// Streams this device decodes at once (1 to [`MAX_SURFACES`]).
     pub decoders: usize,
-    /// Streams the account allows at once, when it says.
-    pub connections: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -202,7 +200,6 @@ impl<C: Clone + PartialEq> Multiview<C> {
     pub fn open(channel: C, limits: Limits) -> Self {
         let limits = Limits {
             decoders: limits.decoders.clamp(1, MAX_SURFACES),
-            ..limits
         };
         Multiview {
             tiles: vec![Tile {
@@ -498,13 +495,6 @@ impl<C: Clone + PartialEq> Multiview<C> {
         out
     }
 
-    /// Adding one more stream goes past the account's limit.
-    pub fn over_connections(&self) -> Option<u32> {
-        self.limits
-            .connections
-            .filter(|&allowed| self.tiles.len() as u32 >= allowed)
-    }
-
     /// A key; `failed(surface)` says whether a surface's stream failed
     /// (its menu then offers Retry).
     pub fn key(&mut self, key: Key, failed: impl Fn(usize) -> bool) -> Outcome<C> {
@@ -621,11 +611,7 @@ impl<C: Clone + PartialEq> Multiview<C> {
             && !self.tiles.iter().any(|t| t.channel == channel)
         {
             self.pick = None;
-            self.dialog = Some(Dialog::Warning {
-                allowed,
-                focus: 0,
-                search: false,
-            });
+            self.dialog = Some(Dialog::Warning { allowed, focus: 0 });
             return Outcome::Stay;
         }
         self.picked(channel)

@@ -80,31 +80,23 @@ pub fn offer_on(ui: nsh_core::prelude::Owner, device: Device) -> MultiviewOffer 
     )
 }
 
-/// The streams at once the playing channel's playlist allows
-/// ([`streams_for`]).
+/// The streams at once the playing channel's playlist allows, reactive: the
+/// runtime's answer ([`streams_for`]), read again when Settings' number or
+/// the provider's report changes.
 fn account_streams(ui: nsh_core::prelude::Owner) -> Option<u32> {
-    // Follows Settings' streams at once and the provider's report.
     crate::root::shared::settings_version(ui);
-    let chosen = crate::wiring::settings::get().int(
-        iptv_settings::keys::PLAYLISTS_MAX_CONNECTIONS,
-        &iptv_settings::Target::Global,
-    );
-    let reported = crate::root::shared::account_streams(ui).filter(|n| *n > 0);
-    if chosen > 0 {
-        // A number caps every playlist; a provider's lower allowance still
-        // holds, as admission keeps it.
-        let chosen = chosen.clamp(1, 20) as u32;
-        return Some(reported.map_or(chosen, |reported| reported.min(chosen)));
-    }
-    reported.or_else(|| streams_for(crate::root::player::playing(ui)?))
+    crate::root::shared::account_streams(ui);
+    streams_for(crate::root::player::playing(ui)?)
 }
 
 /// The streams at once `channel`'s playlist allows now (#482): Settings'
-/// number, or with Automatic its provider's reported allowance, else 2;
-/// the count admission uses.
+/// number, or with Automatic its provider's reported allowance, else 2
+/// (`None` for a playlist without an account, an M3U one); the count
+/// admission uses.
 fn streams_for(channel: usize) -> Option<u32> {
     let (source, _) = crate::wiring::viewing::reservation_source(channel)?;
-    Some(crate::wiring::runtime_owner::runtime().streams_at_once(source))
+    let limit = crate::wiring::runtime_owner::runtime().streams_at_once(source);
+    (limit != u32::MAX).then_some(limit)
 }
 
 /// Whether multiview can open (or, on a detour, its grid come back) now.
@@ -309,14 +301,7 @@ fn sports_state(ui: Owner) -> Option<State> {
         return Some(state.beside(windows));
     }
 
-    let mut state = State::open(
-        current,
-        Limits {
-            decoders,
-            connections: account_streams(ui),
-        },
-    )
-    .beside(windows);
+    let mut state = State::open(current, Limits { decoders }).beside(windows);
     state.set_paused(0, crate::root::player::paused(ui));
     Some(state)
 }
@@ -348,14 +333,8 @@ pub fn open(ui: nsh_core::prelude::Owner) {
     lifecycle::dismiss_picker(ui, true);
     let limits = Limits {
         decoders: untracked(|| tiles(ui)),
-        // The limit multiview is offered by (`account_streams`).
-        connections: untracked(|| account_streams(ui)).or_else(|| streams_for(channel)),
     };
-    log::info!(
-        "iptv multiview: open (device {} streams, account {:?})",
-        limits.decoders,
-        limits.connections
-    );
+    log::info!("iptv multiview: open (device {} streams)", limits.decoders);
     // Beside the player windows: tiles never take their surfaces, and no
     // window opens while the session lasts (`player_windows::can_open`).
     let windows = untracked(|| window_surfaces(ui));

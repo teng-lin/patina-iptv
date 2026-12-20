@@ -63,10 +63,7 @@ impl DerefMut for Rig {
     }
 }
 
-const DESKTOP: Limits = Limits {
-    decoders: 4,
-    connections: None,
-};
+const DESKTOP: Limits = Limits { decoders: 4 };
 
 fn ok(_: usize) -> bool {
     false

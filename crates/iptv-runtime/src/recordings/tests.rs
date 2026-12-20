@@ -2178,6 +2178,51 @@ async fn account_streams_updates_catalog_and_recording_admission_before_the_even
     owner.unbind();
 }
 
+/// A `None` report (from a cached catalog reopen or an All -> single switch
+/// where no live allowance was fetched) must never erase a provider's known
+/// lower allowance (#1278).
+#[tokio::test]
+async fn a_none_account_streams_report_preserves_the_providers_allowance() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = Rc::new(owner(&directory.path().join("generated-app")));
+    automatic_streams(&owner);
+    let media = server();
+    let request = seed_account(&owner, &media.url).await;
+    let source = SourceId(request.source);
+    crate::stored::note_shown(&owner, Some(source));
+    refresh_accounts(&owner.services(), owner.recordings.shared())
+        .await
+        .unwrap();
+    assert!(owner.reserve_viewing(0, source));
+
+    // Provider reports a 1-stream allowance.
+    owner.emit(crate::RuntimeEvent::AccountStreams(Some(1)));
+    assert_eq!(owner.streams_at_once(source), 1);
+    assert!(!owner.live_viewing_fits(None, source, "generated-other"));
+
+    // Cached reopen of the same playlist emits AccountStreams(None).
+    owner.emit(crate::RuntimeEvent::AccountStreams(None));
+    assert_eq!(
+        owner.streams_at_once(source),
+        1,
+        "cached reopen None must not erase provider allowance"
+    );
+    assert!(!owner.live_viewing_fits(None, source, "generated-other"));
+
+    // All -> single switch: shown source clears to None, then switches back
+    // and emits combined::connection_limit (None when not in combined map).
+    crate::stored::note_shown(&owner, None);
+    owner.emit(crate::RuntimeEvent::AccountStreams(None));
+    crate::stored::note_shown(&owner, Some(source));
+    owner.emit(crate::RuntimeEvent::AccountStreams(None));
+    assert_eq!(
+        owner.streams_at_once(source),
+        1,
+        "All -> single None must not erase provider allowance"
+    );
+    assert!(!owner.live_viewing_fits(None, source, "generated-other"));
+}
+
 #[test]
 fn stop_diagnostics_report_generations_and_phase_on_timeout_and_completion() {
     let missing = tempfile::tempdir().unwrap();

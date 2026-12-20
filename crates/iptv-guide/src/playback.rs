@@ -68,6 +68,10 @@ impl SourceAuthority {
         &self.incarnation
     }
 
+    pub fn config(&self) -> &SourceConfig {
+        &self.config
+    }
+
     pub fn resolve(&self, channel: &Channel) -> ResolutionAuthority {
         ResolutionAuthority {
             source: std::sync::Arc::new(self.clone()),
