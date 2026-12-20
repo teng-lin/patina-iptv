@@ -1704,15 +1704,38 @@ fn a_closed_windows_browse_timer_does_not_tune_its_replacement() {
     open_local_b(&mut app);
     let initial = published(&mut app, &props, 1, "source");
     let opens = iptv_app::player_opens(1);
-    let requests = iptv_app::tune_requests(1);
+    let trace = include_str!("../../../../contracts/stability/dispatch-traces.tsv");
+    let mut rows = trace.lines();
+    let counts = || [0, 1].map(iptv_app::tune_requests);
+    let mut checkpoint = |prefix: &str, before: [u64; 2], reached: bool, published: u64| {
+        let [main, aux] = counts();
+        let verdict = |delta: u64| {
+            assert!(delta <= 1, "duplicate tune in {prefix}");
+            2 * delta + u64::from(reached)
+        };
+        let main = verdict(main - before[0]);
+        let aux = verdict(aux - before[1]);
+        let actual = format!("{prefix}\t{main}\t{aux}\t{published}");
+        assert_eq!(rows.next(), Some(actual.as_str()));
+    };
+
+    let requests = counts();
+    let deadline = app.clock().now() + SWITCH_DELAY;
+    let policy = iptv_runtime::boundary_delay::hold_next("store_results", "live_authorization");
     step(app.press_key("up"));
-    assert_eq!(iptv_app::tune_requests(1), requests);
-    assert_eq!(iptv_app::player_opens(1), opens);
-    step(app.run_for(Duration::from_millis(499)));
-    assert_eq!(
-        iptv_app::tune_requests(1),
+    let published_count = || iptv_app::player_opens(1) - opens;
+    checkpoint(
+        "-",
         requests,
-        "dispatched before 500 ms"
+        app.clock().now() >= deadline,
+        published_count(),
+    );
+    step(app.run_for(Duration::from_millis(499)));
+    checkpoint(
+        "T",
+        requests,
+        app.clock().now() >= deadline,
+        published_count(),
     );
     props.never("surface 1 source changed", |state| {
         value(state, 1, "source") != Some(&initial)
@@ -1720,9 +1743,21 @@ fn a_closed_windows_browse_timer_does_not_tune_its_replacement() {
     step(app.run_for(Duration::from_millis(1)));
     assert_eq!(
         iptv_app::tune_requests(1),
-        requests + 1,
+        requests[1] + 1,
         "dispatch at 500 ms"
     );
+    step(app.wait_outside(
+        "authorization parked before publication",
+        Duration::from_secs(5),
+        || policy.is_entered(),
+    ));
+    checkpoint(
+        "TLA",
+        requests,
+        app.clock().now() >= deadline,
+        published_count(),
+    );
+    policy.release();
     props.wait(
         &mut app,
         "live browse timer reopened the stream",
@@ -1735,6 +1770,16 @@ fn a_closed_windows_browse_timer_does_not_tune_its_replacement() {
     );
     assert_ne!(published(&mut app, &props, 1, "source"), initial);
 
+    checkpoint(
+        "TLAQ",
+        requests,
+        app.clock().now() >= deadline,
+        published_count(),
+    );
+
+    // Capture both slots before arming the old window. Reopening can drive timers.
+    let requests = counts();
+    let deadline = app.clock().now() + SWITCH_DELAY;
     step(app.press_key("up"));
     step(app.press_window_close("player-window-1"));
     props.wait(
@@ -1747,10 +1792,16 @@ fn a_closed_windows_browse_timer_does_not_tune_its_replacement() {
     let replacement = published(&mut app, &props, 1, "source");
     let opens = iptv_app::player_opens(1);
     let main_opens = iptv_app::player_opens(0);
-    let requests = [0, 1].map(iptv_app::tune_requests);
+    assert_eq!(counts(), requests);
     app.fast_forward(Duration::from_secs(1)).unwrap();
     assert!(app.window_state("player-window-2").unwrap().is_some());
-    assert_eq!([0, 1].map(iptv_app::tune_requests), requests);
+    checkpoint(
+        "TL",
+        requests,
+        app.clock().now() >= deadline,
+        iptv_app::player_opens(1) - opens,
+    );
+    assert_eq!(rows.next(), None);
     props.never("surface 1 source changed", |state| {
         value(state, 1, "source") != Some(&replacement)
     });

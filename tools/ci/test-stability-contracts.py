@@ -17,7 +17,7 @@ class Contracts(unittest.TestCase):
         self.root = Path(temp.name)
         self.project = self.root / contracts.PROJECT
         shutil.copytree(contracts.ROOT / contracts.PROJECT, self.project)
-        for path in {'docs/test-stability.md', contracts.APP + 'recordings_transport.rs', contracts.OVERLAP_TEST, *(row[-2] for row in contracts.CONTRACTS)}:
+        for path in {'docs/test-stability.md', contracts.APP + 'recordings_transport.rs', contracts.OVERLAP_TEST, contracts.DISPATCH_TEST, *(row[-2] for row in contracts.CONTRACTS)}:
             dest = self.root / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(contracts.ROOT / path, dest)
@@ -26,7 +26,7 @@ class Contracts(unittest.TestCase):
         sizes = {name: len(rows) for name, rows in contracts.inventory(self.root).items()}
         self.assertEqual(sizes, {
             'Target': 5, 'Teardown': 3, 'Clock': 15, 'Freshness': 5,
-            'Observer': 21, 'Release': 3, 'Socket': 11, 'Report': 121, 'Overlap': 8,
+            'Observer': 21, 'Dispatch': 5, 'Release': 3, 'Socket': 11, 'Report': 121, 'Overlap': 8,
             'Space': 8, 'Image': 5, 'Metadata': 4, 'Hooks': 191,
         })
 
@@ -112,6 +112,18 @@ class Contracts(unittest.TestCase):
         guide.write_text(guide.read_text().replace(heading, heading + '### 99. New category\n'))
         with self.assertRaisesRegex(ValueError, 'guide categories'):
             contracts.inventory(self.root)
+
+    def test_dispatch_requires_surface_proof_and_replay(self):
+        checks = [(self.project / 'src/Observer.antt', name, f'Observer.{name}')
+                  for name in contracts.DISPATCH_CLAIMS]
+        checks.append((self.root / contracts.DISPATCH_TEST, 'dispatch-traces.tsv', 'missing per-surface'))
+        for path, marker, error in checks:
+            with self.subTest(marker=marker):
+                original = path.read_text()
+                path.write_text(original.replace(marker, 'removed'))
+                with self.assertRaisesRegex(ValueError, error):
+                    contracts.inventory(self.root)
+                path.write_text(original)
 
     def test_overlap_needs_identity_proof_and_real_receivers(self):
         for filename, marker, error in (

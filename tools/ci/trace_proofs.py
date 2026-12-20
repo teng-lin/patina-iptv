@@ -123,6 +123,24 @@ def _render_report(rows):
     return "\n".join(lines)
 
 
+def _render_dispatch(rows):
+    events = {'T': 'deTickBefore', 'L': 'deReachDeadline', 'A': 'deDispatchAux', 'Q': 'dePublishAux'}
+    verdicts = ('dvQuietBeforeDeadline', 'dvQuietAfterDeadline',
+                'dvDispatchedBeforeDeadline', 'dvDispatchedAfterDeadline')
+    proofs = []
+    for idx, (trace, main, aux, published) in enumerate(rows, 1):
+        path = '[]' if trace == '-' else '[ ' + ', '.join(events[ch] for ch in trace) + ' ]'
+        proofs.append(f"""
+pub trace_dispatch_{idx} :
+  let s = runDispatch {path} in
+  (classifySurface mainSurf s ≡ {verdicts[int(main)]}) ×
+  (classifySurface auxSurf s ≡ {verdicts[int(aux)]}) × (s.opensAux ≡ {published})
+unfolding runDispatchFrom
+trace_dispatch_{idx} = (refl, refl, refl)
+""")
+    return "\n".join(proofs)
+
+
 def _render_overlap(rows):
     events = {
         'P': 'parkOld', 'N': 'startNew', 'R': 'releaseOld', 'A': 'receiveOld',
@@ -397,6 +415,7 @@ def render(module, rows):
         "Socket": _render_socket,
         "Report": _render_report,
         "Overlap": _render_overlap,
+        "Dispatch": _render_dispatch,
         "Space": _render_space,
         "Image": _render_image,
         "Metadata": _render_metadata,

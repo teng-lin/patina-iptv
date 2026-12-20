@@ -2,8 +2,10 @@
 -- Maps to: docs/test-stability.md crates/iptv-app/tests/app/recorded.rs
 --          crates/iptv-app/tests/app/touch_zap.rs.
 
-from Prim.Native.Nat use ℕ, ◌+◌
-from std.Bool use Bool, false, true
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
 from std.Logic use ◌≢◌
 from std.Path use refl, ◌≡◌
 
@@ -202,3 +204,184 @@ cat5_negative_safe r ok =
   let ih = negative_inv r in
   let done = ih.1 ok.0 in
   (omega (ih.0, done.1, ok.1), done.0)
+
+-- ============================================================================
+-- #1319: Surface-Specific Tune Dispatch vs Publication (`test_support/playback.rs`,
+--        `tests/app/guide_player_windows.rs`).
+--   Models the gap between `record_tune_request(surface)` (monotone per-surface
+--   dispatch counter) and `player_opens(surface)` (asynchronous publication)
+--   across main (`mainSurf`) vs auxiliary (`auxSurf`) surfaces and before vs
+--   at/after a browse deadline.
+-- ============================================================================
+
+pub data Surface : Type 0 where
+  mainSurf : Surface
+  auxSurf : Surface
+
+pub data DispatchEvent : Type 0 where
+  deTickBefore : DispatchEvent
+  deReachDeadline : DispatchEvent
+  deDispatchMain : DispatchEvent
+  deDispatchAux : DispatchEvent
+  dePublishMain : DispatchEvent
+  dePublishAux : DispatchEvent
+
+pub record DispatchState : Type 0 where
+  deadlineReached : Bool
+  dispatchesMain : ℕ
+  dispatchesAux : ℕ
+  opensMain : ℕ
+  opensAux : ℕ
+  pendingMain : ℕ
+  pendingAux : ℕ
+
+abbrev pub startDispatch : DispatchState
+startDispatch = record {
+  deadlineReached = false;
+  dispatchesMain = 0;
+  dispatchesAux = 0;
+  opensMain = 0;
+  opensAux = 0;
+  pendingMain = 0;
+  pendingAux = 0;
+}
+
+abbrev pub decPending : ℕ → ℕ
+decPending zero = 0
+decPending (suc n) = n
+
+abbrev pub incOnPending : ℕ → ℕ → ℕ
+incOnPending zero o = o
+incOnPending (suc _) o = suc o
+
+-- Same-surface monotone dispatch counting; publication consumes one pending open.
+abbrev pub stepDispatch : DispatchEvent → DispatchState → DispatchState
+stepDispatch deTickBefore s = s
+stepDispatch deReachDeadline s = record s { deadlineReached = true }
+stepDispatch deDispatchMain s =
+  record s { dispatchesMain = suc s.dispatchesMain; pendingMain = suc s.pendingMain }
+stepDispatch deDispatchAux s =
+  record s { dispatchesAux = suc s.dispatchesAux; pendingAux = suc s.pendingAux }
+stepDispatch dePublishMain s =
+  record s { opensMain = incOnPending s.pendingMain s.opensMain; pendingMain = decPending s.pendingMain }
+stepDispatch dePublishAux s =
+  record s { opensAux = incOnPending s.pendingAux s.opensAux; pendingAux = decPending s.pendingAux }
+
+pub runDispatchFrom : DispatchState → List DispatchEvent → DispatchState
+runDispatchFrom s [] = s
+runDispatchFrom s (e ∷ es) = runDispatchFrom (stepDispatch e s) es
+
+abbrev pub runDispatch : List DispatchEvent → DispatchState
+runDispatch es = runDispatchFrom startDispatch es
+
+-- Checkable decision type for shared traces (main vs auxiliary, before vs at/after deadline).
+pub data DispatchVerdict : Type 0 where
+  dvQuietBeforeDeadline : DispatchVerdict
+  dvQuietAfterDeadline : DispatchVerdict
+  dvDispatchedBeforeDeadline : DispatchVerdict
+  dvDispatchedAfterDeadline : DispatchVerdict
+
+abbrev pub classifySurface : Surface → DispatchState → DispatchVerdict
+classifySurface mainSurf s =
+  cond s.deadlineReached
+    (cond (eqb s.dispatchesMain 0) dvQuietAfterDeadline dvDispatchedAfterDeadline)
+    (cond (eqb s.dispatchesMain 0) dvQuietBeforeDeadline dvDispatchedBeforeDeadline)
+classifySurface auxSurf s =
+  cond s.deadlineReached
+    (cond (eqb s.dispatchesAux 0) dvQuietAfterDeadline dvDispatchedAfterDeadline)
+    (cond (eqb s.dispatchesAux 0) dvQuietBeforeDeadline dvDispatchedBeforeDeadline)
+
+-- Counterexample 1: unchanged `opensAux` (and `dispatchesMain`) hides a pending aux dispatch
+-- before the deadline; `classifySurface auxSurf` catches it as `dvDispatchedBeforeDeadline`.
+pub cat5_opens_hides_pending_dispatch :
+  let s = runDispatch [ deDispatchAux ] in
+  (s.opensAux ≡ 0) × (s.dispatchesMain ≡ 0) × (s.pendingAux ≡ 1) ×
+  (classifySurface auxSurf s ≡ dvDispatchedBeforeDeadline)
+unfolding runDispatchFrom
+cat5_opens_hides_pending_dispatch = (refl, refl, refl, refl)
+
+-- Counterexample 2: after deadline, unchanged `opensAux` still hides a pending aux dispatch.
+pub cat5_opens_hides_pending_after_deadline :
+  let s = runDispatch [ deReachDeadline, deDispatchAux ] in
+  (s.deadlineReached ≡ true) × (s.opensAux ≡ 0) × (s.pendingAux ≡ 1) ×
+  (classifySurface auxSurf s ≡ dvDispatchedAfterDeadline)
+unfolding runDispatchFrom
+cat5_opens_hides_pending_after_deadline = (refl, refl, refl, refl)
+
+-- Positive control: main dispatch before deadline leaves aux quiet (`dvQuietBeforeDeadline`),
+-- and aux dispatch + publish after deadline yields `dvDispatchedAfterDeadline` with `opensAux = 1`.
+pub cat5_surface_dispatch_positive_control :
+  let before = runDispatch [ deTickBefore, deDispatchMain ] in
+  let after = runDispatch [ deTickBefore, deDispatchMain, deReachDeadline, deDispatchAux, dePublishAux ] in
+  (classifySurface auxSurf before ≡ dvQuietBeforeDeadline) ×
+  (classifySurface mainSurf before ≡ dvDispatchedBeforeDeadline) ×
+  (classifySurface auxSurf after ≡ dvDispatchedAfterDeadline) ×
+  (after.opensAux ≡ 1) × (after.pendingAux ≡ 0)
+unfolding runDispatchFrom
+cat5_surface_dispatch_positive_control = (refl, refl, refl, refl, refl)
+
+-- Positive negative-check control: closed window reaches deadline with zero aux dispatches.
+pub cat5_closed_window_quiet_after_deadline :
+  let s = runDispatch [ deTickBefore, deReachDeadline ] in
+  (classifySurface auxSurf s ≡ dvQuietAfterDeadline) × (s.opensAux ≡ 0) × (s.pendingAux ≡ 0)
+unfolding runDispatchFrom
+cat5_closed_window_quiet_after_deadline = (refl, refl, refl)
+
+-- Accounting invariant over arbitrary traces: each surface's monotone dispatch counter
+-- equals its published opens plus pending (unpublished) dispatches.
+abbrev DispatchInv : DispatchState → Type 0
+DispatchInv s =
+  (s.dispatchesMain ≡ s.opensMain + s.pendingMain) ×
+  (s.dispatchesAux ≡ s.opensAux + s.pendingAux)
+
+publish_preserves : (o p : ℕ) → incOnPending p o + decPending p ≡ o + p
+publish_preserves o zero = refl
+publish_preserves o (suc p) = omega
+
+dispatch_step_inv : (e : DispatchEvent) (s : DispatchState) → DispatchInv s → DispatchInv (stepDispatch e s)
+dispatch_step_inv deTickBefore s h = h
+dispatch_step_inv deReachDeadline s h = h
+dispatch_step_inv deDispatchMain s h = (omega h.0, h.1)
+dispatch_step_inv deDispatchAux s h = (h.0, omega h.1)
+dispatch_step_inv dePublishMain s h =
+  (omega (h.0, publish_preserves s.opensMain s.pendingMain), h.1)
+dispatch_step_inv dePublishAux s h =
+  (h.0, omega (h.1, publish_preserves s.opensAux s.pendingAux))
+
+dispatch_run_inv : (es : List DispatchEvent) (s : DispatchState) → DispatchInv s → DispatchInv (runDispatchFrom s es)
+unfolding runDispatchFrom
+dispatch_run_inv [] s h = h
+dispatch_run_inv (e ∷ es) s h = dispatch_run_inv es (stepDispatch e s) (dispatch_step_inv e s h)
+
+-- Helper lemmas connecting `classifySurface` verdicts to `(deadlineReached, dispatches == 0)`.
+quiet_before_main : (s : DispatchState) → classifySurface mainSurf s ≡ dvQuietBeforeDeadline
+  → (s.deadlineReached ≡ false) × (s.dispatchesMain ≡ 0)
+quiet_before_main s h = grind (h)
+
+quiet_after_main : (s : DispatchState) → classifySurface mainSurf s ≡ dvQuietAfterDeadline
+  → (s.deadlineReached ≡ true) × (s.dispatchesMain ≡ 0)
+quiet_after_main s h = grind (h)
+
+quiet_before_aux : (s : DispatchState) → classifySurface auxSurf s ≡ dvQuietBeforeDeadline
+  → (s.deadlineReached ≡ false) × (s.dispatchesAux ≡ 0)
+quiet_before_aux s h = grind (h)
+
+quiet_after_aux : (s : DispatchState) → classifySurface auxSurf s ≡ dvQuietAfterDeadline
+  → (s.deadlineReached ≡ true) × (s.dispatchesAux ≡ 0)
+quiet_after_aux s h = grind (h)
+
+-- General safety theorem over arbitrary traces `es : List DispatchEvent`:
+-- Whenever `classifySurface` reports a quiet verdict (`dvQuietBeforeDeadline` or `dvQuietAfterDeadline`)
+-- on main or aux, that surface has zero published opens AND zero pending dispatches, with matching deadline state.
+pub cat5_dispatch_surface_safe : (es : List DispatchEvent) →
+  let s = runDispatch es in
+  ((classifySurface mainSurf s ≡ dvQuietBeforeDeadline) → (s.deadlineReached ≡ false) × (s.opensMain ≡ 0) × (s.pendingMain ≡ 0)) ×
+  ((classifySurface mainSurf s ≡ dvQuietAfterDeadline) → (s.deadlineReached ≡ true) × (s.opensMain ≡ 0) × (s.pendingMain ≡ 0)) ×
+  ((classifySurface auxSurf s ≡ dvQuietBeforeDeadline) → (s.deadlineReached ≡ false) × (s.opensAux ≡ 0) × (s.pendingAux ≡ 0)) ×
+  ((classifySurface auxSurf s ≡ dvQuietAfterDeadline) → (s.deadlineReached ≡ true) × (s.opensAux ≡ 0) × (s.pendingAux ≡ 0))
+cat5_dispatch_surface_safe es =
+  let inv = dispatch_run_inv es startDispatch (refl, refl) in
+  (λ h. let q = quiet_before_main (runDispatch es) h in (q.0, omega (inv.0, q.1), omega (inv.0, q.1)),
+   λ h. let q = quiet_after_main (runDispatch es) h in (q.0, omega (inv.0, q.1), omega (inv.0, q.1)),
+   λ h. let q = quiet_before_aux (runDispatch es) h in (q.0, omega (inv.1, q.1), omega (inv.1, q.1)),
+   λ h. let q = quiet_after_aux (runDispatch es) h in (q.0, omega (inv.1, q.1), omega (inv.1, q.1)))
