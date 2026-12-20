@@ -118,6 +118,31 @@ boundary first. Then exercise a real caller and check which other callers
 have the same preconditions. Record direct and inferred coverage separately
 in the [audit evidence](test-stability-audit.md#follow-up-evidence).
 
+### A connection limit needs an account playlist
+
+An `.m3u` playlist has no streams-at-once limit, whatever Settings says
+(#1278). Only an account playlist (Xtream Codes, Stalker, or an Emby
+playlist once its sign-in has resolved) is bound by Settings' number, its
+provider's allowance or the fallback of two. A
+test whose premise is a limit (a refusal, a claim that takes the last
+connection, "within limit one") must run on an account playlist. On an
+`.m3u` it fails, or passes only by accident: for example through the
+cautious limit of one for a playlist the runtime has not loaded yet. Make
+the playlist an account one with the shared helper, not a hand-written
+Xtream source:
+
+| Test | Use |
+| --- | --- |
+| Any crate, holding a `Store` | `iptv_store_sqlite::testing::as_account_playlist` (an account of its own), or `as_playlist_of_account` (playlists that share one account). Behind the store's `test-support` feature. |
+| `iptv-runtime` recordings tests | `seed_account` |
+| `iptv-app` library tests on the seeded harness | `SeedOptions::account()`. The library reaches the helper through `Runtime::make_account_playlist`, since app source may not name the store. |
+| App scenarios | `personalization::start_account`, or `personalization::as_catalog_playlist` as `launch_prepared`'s `prepare` step |
+
+Changing a playlist's kind gives it a new incarnation. So convert it before
+the runtime loads it, or open it again afterwards, as the seeded harness
+does. A provider allowance (`provider_limits`, `AccountStreams`) belongs to
+an account playlist too: only an account's provider reports one.
+
 ## Recurring Flake Categories
 
 ### 1. Container or action mounts before async data / state settles (`iptv-app`)

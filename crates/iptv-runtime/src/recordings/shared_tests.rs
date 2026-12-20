@@ -733,13 +733,16 @@ async fn per_channel_user_agent_precedes_playlist_and_network_defaults_when_shar
     assert!(owner.drain_services());
 }
 
+/// A provider allowance is an account's (only Xtream reports one; an `.m3u`
+/// has no limit, #1278). A new password keeps the account and starts a new
+/// incarnation.
 #[tokio::test]
 async fn a_new_incarnation_uses_fresh_provider_limit_after_a_stale_view_reservation() {
     let fixture = Fixture::start().await;
     let dir = tempfile::tempdir().unwrap();
     let owner = owner(dir.path());
     super::tests::automatic_streams(&owner);
-    let request = seed(&owner, &fixture.url).await;
+    let request = seed_account(&owner, &fixture.url).await;
     let first = open(&owner, &request).await;
     let playback = player(&first).await;
     let source_id = SourceId(request.source);
@@ -747,10 +750,10 @@ async fn a_new_incarnation_uses_fresh_provider_limit_after_a_stale_view_reservat
         .services()
         .call(move |store| {
             let mut source = store.source(source_id)?.unwrap().source;
-            if let SourceConfig::M3u(config) = &mut source.config {
-                config.location =
-                    iptv_providers::SecretUrl::new("https://example.test/generated-new.m3u");
-            }
+            let SourceConfig::Xtream(credentials) = &mut source.config else {
+                unreachable!("an account playlist")
+            };
+            credentials.password = iptv_providers::Secret::new("generated-new-secret");
             store.update_source(source_id, &source)
         })
         .await

@@ -6,7 +6,7 @@ use super::tests::{automatic_streams, owner};
 use super::*;
 use iptv_providers::{
     SecretUrl,
-    model::{M3uSourceConfig, Source, XtreamCredentials},
+    model::{M3uSourceConfig, Source},
 };
 
 /// An owner on Automatic with A (Xtream, two connections reported) and B
@@ -17,24 +17,24 @@ async fn two_playlists(directory: &Path) -> (Runtime, SourceId, SourceId) {
     let (a, b) = owner
         .services()
         .call(|store| {
-            let a = store.add_source(&Source {
-                name: "Generated account".into(),
-                config: SourceConfig::Xtream(XtreamCredentials {
-                    server_url: "https://example.test".into(),
-                    username: iptv_providers::Secret::new("generated-user"),
-                    password: iptv_providers::Secret::new("generated-secret"),
-                    user_agent: None,
-                }),
-            })?;
-            let b = store.add_source(&Source {
-                name: "Generated list".into(),
+            let list = |name: &str, location: &str| Source {
+                name: name.into(),
                 config: SourceConfig::M3u(M3uSourceConfig {
-                    location: SecretUrl::new("https://example.test/generated.m3u"),
+                    location: SecretUrl::new(location),
                     user_agent: None,
                     referrer: None,
                     origin: None,
                 }),
-            })?;
+            };
+            let a = store.add_source(&list(
+                "Generated account",
+                "https://example.test/generated-account.m3u",
+            ))?;
+            super::tests::as_account_playlist(store, a)?;
+            let b = store.add_source(&list(
+                "Generated list",
+                "https://example.test/generated.m3u",
+            ))?;
             Ok((a, b))
         })
         .await

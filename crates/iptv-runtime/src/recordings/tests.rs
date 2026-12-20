@@ -349,6 +349,15 @@ fn streams_at_once(owner: &Runtime, value: i64, replace: bool) {
     }
     crate::settings::load(owner);
 }
+/// Makes the stored playlist `source` an account playlist, for this module's
+/// sibling test files: they reach the store adapter through this listed
+/// fixture module (`architecture::the_store_adapter_is_named_only_by_the_listed_runtime_modules`).
+pub(super) fn as_account_playlist(
+    store: &mut iptv_store_sqlite::Store,
+    source: SourceId,
+) -> iptv_store_sqlite::Result<()> {
+    iptv_store_sqlite::testing::as_account_playlist(store, source)
+}
 /// [`seed`] for a playlist with an account: Settings' number caps it, where
 /// an M3U playlist is not limited (#1278). The account is the one every
 /// crate's tests use ([`iptv_store_sqlite::testing::as_account_playlist`]).

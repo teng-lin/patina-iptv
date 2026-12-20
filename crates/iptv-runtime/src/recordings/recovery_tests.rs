@@ -12,15 +12,18 @@ pub(super) async fn fixture(root: &Path) -> (Runtime, Request) {
         .call(|store| {
             let source = store.add_source(&iptv_providers::model::Source {
                 name: "Generated recovery source".into(),
-                // An account playlist: Settings' number caps it (an M3U one is
-                // not limited).
-                config: SourceConfig::Xtream(iptv_providers::model::XtreamCredentials {
-                    server_url: "https://example.test".into(),
-                    username: iptv_providers::Secret::new("generated-recovery"),
-                    password: iptv_providers::Secret::new("generated-secret"),
+                config: SourceConfig::M3u(iptv_providers::model::M3uSourceConfig {
+                    location: iptv_providers::SecretUrl::new(
+                        "https://example.test/generated-recovery.m3u",
+                    ),
                     user_agent: None,
+                    referrer: None,
+                    origin: None,
                 }),
             })?;
+            // An account playlist: Settings' number caps it, where an `.m3u`
+            // has no limit (#1278).
+            super::tests::as_account_playlist(store, source)?;
             let parsed = iptv_providers::m3u::parse_m3u(
                 "#EXTM3U\n#EXTINF:-1,Generated channel\nhttps://example.test/generated.ts\n",
             );

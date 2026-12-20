@@ -1772,9 +1772,6 @@ fn an_ipad_offers_airplay_as_its_only_destination_control() {
     settings
         .set("guide.after_choosing", Value::choice("stay"))
         .unwrap();
-    settings
-        .set("playlists.max_connections", Value::Int(1))
-        .unwrap();
     settings.set("guide.switch_delay", Value::ms(0)).unwrap();
     let mut fixture = personalization::start(home, settings);
     let app = &mut fixture.app;
@@ -2208,9 +2205,6 @@ fn open_loopback_cast(
         .set("guide.after_choosing", Value::choice("stay"))
         .unwrap();
     settings.set("guide.switch_delay", Value::ms(0)).unwrap();
-    settings
-        .set("playlists.max_connections", Value::Int(1))
-        .unwrap();
     let mut fixture = personalization::start_with_playlist(home, settings, &playlist);
     choose_fullscreen(&mut fixture.app);
     open_cast(&mut fixture.app);
@@ -2247,9 +2241,6 @@ fn open_provider_cast(
         .set("guide.after_choosing", Value::choice("stay"))
         .unwrap();
     settings.set("guide.switch_delay", Value::ms(0)).unwrap();
-    settings
-        .set("playlists.max_connections", Value::Int(1))
-        .unwrap();
     settings
         .set(
             "general.chromecast_provider_url",
@@ -4022,9 +4013,6 @@ fn a_validated_extensionless_channel_hands_off_as_dash_from_runtime_playback() {
         .unwrap();
     settings.set("guide.switch_delay", Value::ms(0)).unwrap();
     settings
-        .set("playlists.max_connections", Value::Int(1))
-        .unwrap();
-    settings
         .set("general.chromecast_provider_url", Value::Bool(false))
         .unwrap();
     let mut fixture = personalization::launch_playlist(
@@ -4190,9 +4178,6 @@ fn chromecast_fails_fast_without_relay_fallback_when_receiver_is_unreachable() {
         .set("guide.after_choosing", Value::choice("stay"))
         .unwrap();
     settings.set("guide.switch_delay", Value::ms(0)).unwrap();
-    settings
-        .set("playlists.max_connections", Value::Int(1))
-        .unwrap();
     settings
         .set("general.chromecast_provider_url", Value::Bool(true))
         .unwrap();
