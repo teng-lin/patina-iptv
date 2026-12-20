@@ -139,6 +139,7 @@ class RepeatChangedTests(unittest.TestCase):
                     fn gtk_only() {}
                 """,
                 "crates/iptv-core/src/lib.rs": "pub fn x() -> u32 { 1 }\n",
+                "crates/iptv-sync/src/transport/tests.rs": "#[tokio::test]\nasync fn save_ack() {}\n",
             },
             "change",
         )
@@ -149,6 +150,8 @@ class RepeatChangedTests(unittest.TestCase):
         self.assertNotIn("unchanged_test", out)
         self.assertIn("fences::runtime_fence", out)
         self.assertIn("live::tests::net_idle_reset", out)
+        self.assertIn("transport::tests::save_ack", out)
+        self.assertIn("-p iptv-sync --features native --lib -- --exact", out)
         self.assertIn("unsupported iptv-app scope: crates/iptv-app/tests/native_player.rs", out)
         self.assertIn("unsupported crate (iptv-core): crates/iptv-core/src/lib.rs", out)
         self.assertIn("threads=[1, 4, 2, 8, 1, 4]", out)
