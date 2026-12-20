@@ -31,6 +31,69 @@ pub(super) fn pace_socket_clock() -> SocketTestClock {
     }))
 }
 
+/// Exercise the relay writer with exact backpressure. A one-byte transport
+/// lets the reader acknowledge each byte without racing kernel I/O or the
+/// separate wall-clock pacer used by the loopback fixtures.
+#[tokio::test(start_paused = true)]
+async fn socket_traces_check_progress_and_stall() {
+    const TRACES: &str = include_str!("../../../../contracts/stability/socket-traces.tsv");
+    const TICK: Duration = Duration::from_secs(1);
+    const DEADLINE: Duration = Duration::from_secs(5);
+    let start = tokio::time::Instant::now();
+    let mut rows = TRACES.lines();
+    let mut observe = |trace: &str, remaining: usize, stalled: bool, outcome: u8| {
+        let (prefix, expected) = rows.next().unwrap().split_once('\t').unwrap();
+        assert_eq!(prefix, trace);
+        let (ticks, expected) = expected.split_once('\t').unwrap();
+        assert_eq!(
+            start.elapsed(),
+            TICK * ticks.parse::<u32>().unwrap(),
+            "time after {trace}"
+        );
+        let actual = format!("{remaining}\t{}\t{outcome}", u8::from(stalled));
+        assert_eq!(actual, expected, "socket after {trace}");
+    };
+
+    let (mut tx, mut rx) = tokio::io::duplex(1);
+    observe("H", 2, false, 0);
+    let (written, received) = tokio::join!(
+        write_with_idle_timeout(&mut tx, b"ab", DEADLINE),
+        tokio::time::timeout(DEADLINE, async {
+            assert_eq!(rx.read_u8().await.unwrap(), b'a');
+            observe("HP", 1, false, 0);
+            assert_eq!(rx.read_u8().await.unwrap(), b'b');
+            observe("HPP", 0, false, 0);
+        })
+    );
+    written.unwrap();
+    received.expect("healthy writer did not deliver both bytes");
+    observe("HPPC", 0, false, 1);
+
+    // Keep the reader open but fill its only slot. Poll the write before
+    // every advance so that a missing or premature timeout fails the trace.
+    tx.write_all(b"x").await.unwrap();
+    let mut write = std::pin::pin!(write_with_idle_timeout(&mut tx, b"ab", DEADLINE));
+    let mut trace = String::from("S");
+    for _ in 0..5 {
+        tokio::select! {
+            biased;
+            result = &mut write => panic!("write ended after {trace}: {result:?}"),
+            () = std::future::ready(()) => (),
+        }
+        observe(&trace, 2, true, 0);
+        tokio::time::advance(TICK).await;
+        trace.push('A');
+    }
+    observe(&trace, 2, true, 0);
+    let result = tokio::time::timeout(TICK, write)
+        .await
+        .expect("stalled write never timed out");
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    observe("SAAAAAT", 2, true, 2);
+    assert_eq!(rx.read_u8().await.unwrap(), b'x');
+    assert_eq!(rows.next(), None);
+}
+
 struct Fixture {
     url: String,
     requests: Arc<AtomicUsize>,

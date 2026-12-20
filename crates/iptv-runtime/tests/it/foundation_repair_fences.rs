@@ -1945,31 +1945,39 @@ fn fetch_guide_raw(address: &str) -> String {
 #[test]
 fn held_guide_requires_explicit_release_and_fails_closed_on_drop_or_timeout() {
     let server = Server::new(1_800_000_000);
-    // Arrange the channel state before making the request. No scheduler
-    // timing determines whether recv_timeout sees a sender or a message.
-    let (entered, release) = server.hold_next_guide();
-    drop(release);
-    let dropped = fetch_guide_raw(&server.address);
-    assert!(entered.load(Ordering::SeqCst));
-    assert!(
-        dropped.starts_with("HTTP/1.1 503 ") && !dropped.contains(TITLE),
-        "{dropped}"
-    );
-
-    let (entered, _sender) = server.hold_next_guide_within(Duration::ZERO);
-    let expired = fetch_guide_raw(&server.address);
-    assert!(entered.load(Ordering::SeqCst));
-    assert!(
-        expired.starts_with("HTTP/1.1 503 ") && !expired.contains(TITLE),
-        "{expired}"
-    );
-
-    let (entered, release) = server.hold_next_guide();
-    release.send(()).unwrap();
-    let released = fetch_guide_raw(&server.address);
-    assert!(entered.load(Ordering::SeqCst));
-    assert!(
-        released.starts_with("HTTP/1.1 200 OK") && released.contains(TITLE),
-        "{released}"
-    );
+    const TRACES: &str = include_str!("../../../../contracts/stability/release-traces.tsv");
+    assert_eq!(TRACES.lines().count(), 3);
+    for line in TRACES.lines() {
+        let (trace, expected) = line.split_once('\t').unwrap();
+        // Arrange the channel before the request. The hold observes either a
+        // dropped sender, a live silent sender at expiry or a queued release.
+        let (entered, release) = match trace {
+            "HT" => server.hold_next_guide_within(Duration::ZERO),
+            "HD" | "HRP" => server.hold_next_guide(),
+            _ => panic!("unknown guide trace {trace}"),
+        };
+        let released = match trace {
+            "HD" => {
+                drop(release);
+                false
+            }
+            "HRP" => {
+                release.send(()).unwrap();
+                true
+            }
+            _ => false,
+        };
+        let response = fetch_guide_raw(&server.address);
+        assert!(entered.load(Ordering::SeqCst), "missed hold after {trace}");
+        let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+        let status = if headers.starts_with("HTTP/1.1 200 OK") && body.contains(TITLE) {
+            200
+        } else if headers.starts_with("HTTP/1.1 503 ") && body.is_empty() {
+            503
+        } else {
+            panic!("unexpected guide response after {trace}: {response}");
+        };
+        let actual = format!("{}\t{status}", u8::from(released));
+        assert_eq!(actual, expected, "guide reply after {trace}");
+    }
 }

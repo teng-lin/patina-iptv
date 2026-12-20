@@ -26,7 +26,8 @@ class Contracts(unittest.TestCase):
         sizes = {name: len(rows) for name, rows in contracts.inventory(self.root).items()}
         self.assertEqual(sizes, {
             'Target': 5, 'Teardown': 3, 'Clock': 15, 'Freshness': 5,
-            'Observer': 3, 'Report': 121, 'Hooks': 191,
+            'Observer': 3, 'Release': 3, 'Socket': 11, 'Report': 121,
+            'Space': 6, 'Image': 5, 'Metadata': 4, 'Hooks': 191,
         })
 
     def test_each_table_needs_every_prefix_once_and_valid_values(self):
@@ -39,6 +40,24 @@ class Contracts(unittest.TestCase):
                     path.write_text('\n'.join(change))
                     with self.assertRaisesRegex(ValueError, 'trace'):
                         contracts.read_traces(self.project, module)
+
+    def test_space_inputs_preserve_exact_fit_and_shortfall(self):
+        path = self.project / 'space-traces.tsv'
+        path.write_text(path.read_text().replace('C\t599', 'C\t600'))
+        with self.assertRaisesRegex(ValueError, 'invalid or duplicate space trace'):
+            contracts.read_traces(self.project, 'Space')
+
+    def test_multidigit_columns_require_complete_tokens(self):
+        path = self.project / 'release-traces.tsv'
+        path.write_text(path.read_text().replace('503', '50'))
+        with self.assertRaisesRegex(ValueError, 'invalid or duplicate release trace'):
+            contracts.read_traces(self.project, 'Release')
+
+    def test_stale_coverage_matrix(self):
+        path = self.project / 'README.md'
+        path.write_text(path.read_text().replace('[11 rows](socket-traces.tsv)', '[10 rows](socket-traces.tsv)'))
+        with self.assertRaisesRegex(ValueError, 'coverage matrix evidence for category 7'):
+            contracts.inventory(self.root)
 
     def test_one_proof_per_row(self):
         for module, rows in contracts.inventory(self.root).items():

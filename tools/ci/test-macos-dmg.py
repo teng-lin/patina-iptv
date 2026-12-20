@@ -14,6 +14,7 @@ import plistlib
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -24,6 +25,27 @@ SPEC.loader.exec_module(VERIFY)
 SPARKLE_SPEC = importlib.util.spec_from_file_location("macos_sparkle", Path(__file__).with_name("macos-sparkle.py"))
 SPARKLE = importlib.util.module_from_spec(SPARKLE_SPEC)
 SPARKLE_SPEC.loader.exec_module(SPARKLE)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "requires native DiskImages")
+class NativeRelease(unittest.TestCase):
+    def test_release_allows_the_same_backing_file_to_be_attached_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory).resolve() / "Generated test.dmg"
+            # Use the packager's partition map without formatting or mounting a volume.
+            subprocess.run(["hdiutil", "create", "-quiet", "-size", "64m", "-layout", "GPTSPUD",
+                            "-partitionType", "Apple_APFS", "-type", "UDIF", image], check=True)
+            VERIFY.release_image(image, time.monotonic() + VERIFY.WAIT)
+            for _ in range(2):
+                try:
+                    subprocess.run(["hdiutil", "attach", "-nomount", "-noverify", "-noautoopen", image],
+                                   check=True)
+                    self.assertTrue(VERIFY.attached_devices(image))
+                finally:
+                    VERIFY.release_image(image, time.monotonic() + VERIFY.WAIT)
+                self.assertFalse(VERIFY.attached_devices(image))
+
+
 class Verification(unittest.TestCase):
     """hdiutil runs once, under a shared lock, after any exclusive holder closes the image."""
 
@@ -170,18 +192,37 @@ class Verification(unittest.TestCase):
         self.addCleanup(holder.close)
         VERIFY.fcntl.flock(holder, VERIFY.fcntl.LOCK_SH)
         waits = []
+        observed = []
+
+        def observe(prefix, *, reused=False):
+            # hdiutil is simulated, but each exclusive probe uses the actual backing file.
+            locked = self.exclusive_is_refused()
+            if reused:
+                self.assertFalse(self.devices)
+                self.assertFalse(locked)
+            phase = 2 if reused else int(self.detaching)
+            observed.append(f"{prefix}\t{int(not self.detaching)}\t{int(bool(self.devices))}\t{int(locked)}\t{phase}")
 
         def finish_detaching(seconds):
             self.assert_no_probe_open()
             self.assertTrue(self.detaching)
             waits.append(seconds)
             if self.devices:
+                observe("D")
                 self.devices.clear()
+                observe("DG")
             else:
                 holder.close()
+                observe("DGU")
 
+        observe("-")
         code, _, _ = self.run_main([self.image, "--detach"], sleep=finish_detaching)
         self.assertEqual(code, 0)
+        self.assert_no_probe_open()
+        # Reuse requires both deregistration and an exclusive lock after handoff.
+        observe("DGUR", reused=True)
+        table = SCRIPT.parents[2] / "contracts/stability/image-traces.tsv"
+        self.assertEqual(observed, table.read_text(encoding="utf-8").splitlines())
         self.assertEqual(waits, [VERIFY.POLL, VERIFY.POLL])
         self.assertEqual(self.hdiutil_calls(), [["hdiutil", "detach", "/dev/disk5"]])
 
