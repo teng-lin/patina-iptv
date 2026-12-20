@@ -1051,6 +1051,27 @@ fn reopening_sports_cannot_restore_expired_live_proof_authority() {
 }
 
 #[test]
+fn sports_fixture_needs_refresh_tracks_cache_freshness() {
+    let (_directory, owner, executor) = runtime();
+    let scope = window();
+    let initial = parse_scoreboard(
+        &json_board(vec![fixture("generated-live", NOW, Some(0))], true),
+        &scope,
+    )
+    .unwrap();
+    allow(
+        &owner,
+        SyntheticProvider::new(initial.records, initial.coverage),
+    );
+    assert!(owner.sports_fixture_needs_refresh(&scope, NOW));
+    executor
+        .block_on(owner.refresh_sports_fixtures(scope.clone(), NOW))
+        .unwrap();
+    assert!(!owner.sports_fixture_needs_refresh(&scope, NOW + 59));
+    assert!(owner.sports_fixture_needs_refresh(&scope, NOW + 60));
+}
+
+#[test]
 fn same_window_joins_one_fetch_and_background_retires_every_waiter() {
     let (_directory, owner, executor) = runtime();
     let calls = Arc::new(AtomicUsize::new(0));

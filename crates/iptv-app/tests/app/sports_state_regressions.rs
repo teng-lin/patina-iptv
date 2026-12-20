@@ -2518,12 +2518,23 @@ fn watch_state(screen: &nsh_testing::Screen) -> Option<String> {
 }
 
 fn slow_read_home(here: &str) -> Option<crate::isolated::Home> {
-    crate::isolated::run_with_env(here, &[("PATINA_SPORTS_HUB", "1")])
+    crate::isolated::run_with_env(
+        here,
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("IPTV_TEST_USE_ENGINE_WALL_CLOCK", "1"),
+        ],
+    )
 }
 
 /// #1273 item 3. Opens the hub until it names the game's channel, and leaves
 /// it. Returns the channel line it showed.
 fn hub_knows_the_channel(app: &mut Headless) -> String {
+    // Advance the controlled clock well past the guide import's real-time stamp
+    // (even on a slow CI runner) so the EPG observation is fresh under
+    // `IPTV_TEST_USE_ENGINE_WALL_CLOCK`, while staying well inside the 2-hour
+    // live game window.
+    step(app.fast_forward(Duration::from_secs(120)));
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     wait_preferences(app);
@@ -2550,6 +2561,8 @@ fn reopen_with_expired_reads(
     let mut fixture = launch(&server, home, false, &[]);
     let app: &mut Headless = &mut fixture.app;
     let known = hub_knows_the_channel(app);
+    // Move into the next query bucket so reopening triggers a fresh guide read.
+    step(app.fast_forward(Duration::from_secs(300)));
     let before = iptv_app::sports_hub_publishes();
     iptv_app::expire_next_sports_reads(expired);
     open_rail_item(app, "Sports hub");
@@ -2575,6 +2588,8 @@ fn a_slow_guide_read_keeps_the_known_channel_and_ok_plays_it() {
     let app: &mut Headless = &mut fixture.app;
     let known = hub_knows_the_channel(app);
 
+    // Move into the next query bucket so reopening triggers a fresh guide read.
+    step(app.fast_forward(Duration::from_secs(300)));
     let before = iptv_app::sports_hub_publishes();
     // The read after this one (the background re-read) parks its answer.
     let re_read = iptv_app::hold_sports_read_after(1);
@@ -2632,4 +2647,38 @@ fn a_second_slow_read_marks_the_kept_channel_stale() {
     let (_fixture, known, after) = reopen_with_expired_reads(home, 2);
     assert!(known.ends_with("On your channels"), "control: {known:?}");
     assert_eq!(after, "Local B · Airing needs verification");
+}
+
+/// Leaving Sports for Live TV and returning within the same query bucket
+/// with no data changes reuses the cached snapshot without re-reading SQLite,
+/// and keeps the matched channel playable.
+#[test]
+fn reopening_sports_hub_after_live_tv_reuses_cached_snapshot() {
+    fn here() {}
+    let Some(home) = slow_read_home(std::any::type_name_of_val(&here)) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &[]);
+    let app: &mut Headless = &mut fixture.app;
+    let known = hub_knows_the_channel(app);
+    let before = iptv_app::sports_hub_publishes();
+
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    app.assert_quiet(Duration::from_millis(200));
+    assert_eq!(
+        iptv_app::sports_hub_publishes(),
+        before,
+        "reopening Sports with unchanged data should reuse the cached snapshot"
+    );
+    assert_eq!(
+        watch_state(app.screen()).as_ref(),
+        Some(&known),
+        "cached snapshot lost the matched channel on return from Live TV"
+    );
+    let opens = iptv_app::player_opens(0);
+    select(app);
+    wait_open(app, opens);
+    assert_live_plays(fixture, &["Local B"]);
 }

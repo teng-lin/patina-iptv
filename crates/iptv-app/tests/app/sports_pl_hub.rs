@@ -12,7 +12,7 @@ use iptv_store_sqlite::GuideSource;
 use nsh_core::{ApproxTextEngine, Size, TextEngine, platform::Idiom, prelude::px};
 
 use crate::{
-    Headless,
+    AppHeadlessExt, Headless,
     browse_fixture::open_rail_item,
     isolated::{Home, open_database},
     personalization::{Fixture, launch_playlist, step},
@@ -520,4 +520,240 @@ fn a_canceled_startup_fixture_warmup_does_not_restart_on_hub_close() {
         "closing Sports restarted the canceled startup request"
     );
     assert_eq!(premier_league_fixture_requests(), 2);
+}
+
+#[test]
+fn reopening_sports_hub_with_fixtures_reuses_cached_matches() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::Matchday;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server) = launch(home, scenario, true, true);
+    let app = &mut fixture.app;
+    release_premier_league_fixtures(true);
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", THORNWICK);
+    // Wait for the fixture refresh itself to land (not just the local guide
+    // read) before leaving, so the fixture cache is guaranteed warm.
+    wait_text(app, "sports-event-time", "Live · Kick-off 7:30 AM");
+    step(app.wait_until(
+        "the matched channel appears for the live fixture",
+        WAIT,
+        |screen| {
+            screen.layout_nodes().into_iter().any(|node| {
+                !node.hidden
+                    && node.test_id.as_deref() == Some("sports-watch-state")
+                    && node
+                        .text
+                        .as_ref()
+                        .is_some_and(|text| text.text.text.contains("On your channels"))
+            })
+        },
+    ));
+    let known = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find_map(|node| {
+            (!node.hidden && node.test_id.as_deref() == Some("sports-watch-state"))
+                .then(|| node.text.map(|text| text.text.text.clone()))
+                .flatten()
+        })
+        .expect("channel line");
+
+    crate::sports_ui::leave_the_hub(app);
+    let requests_before = premier_league_fixture_requests();
+    let publishes_before = iptv_app::sports_hub_publishes();
+
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", THORNWICK);
+    app.assert_quiet(Duration::from_millis(200));
+    assert_eq!(
+        premier_league_fixture_requests(),
+        requests_before,
+        "returning to Sports should not re-fetch fresh fixtures"
+    );
+    assert_eq!(
+        iptv_app::sports_hub_publishes(),
+        publishes_before,
+        "returning to Sports with fresh fixtures should not re-run query_sports"
+    );
+    let after = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find_map(|node| {
+            (!node.hidden && node.test_id.as_deref() == Some("sports-watch-state"))
+                .then(|| node.text.map(|text| text.text.text.clone()))
+                .flatten()
+        })
+        .expect("channel line after return");
+    assert_eq!(after, known);
+}
+
+#[test]
+fn slow_guide_read_with_fixtures_keeps_match_playable() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::Matchday;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server) = launch(home, scenario, true, true);
+    let app = &mut fixture.app;
+    release_premier_league_fixtures(true);
+    // Wait for the cold-start warmup (fetched at 8:20:00) to finish, then
+    // advance to 8:24:30 so opening Sports fetches a fresh fixture at 8:24:30.
+    // A later 30s advance to 8:25:00 crosses the 300s query bucket while
+    // keeping that live fixture fresh (30s < 60s LIVE_TTL).
+    step(app.wait_outside(
+        "cold-start fixture warmup requested and published",
+        WAIT,
+        || premier_league_fixture_requests() >= 1 && iptv_app::sports_hub_publishes() >= 2,
+    ));
+    let warmup_requests = premier_league_fixture_requests();
+    step(app.fast_forward(Duration::from_secs(270)));
+    let publishes_before = iptv_app::sports_hub_publishes();
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", THORNWICK);
+    // Wait for BOTH the initial read and the post-refresh publish after the
+    // 8:24:30 fixture fetch so the cache is guaranteed written at 8:24:30
+    // before leaving (sports-event-time already matches from the 8:20:00 warmup).
+    step(app.wait_outside(
+        "mid-minute fixture refresh requested and published",
+        WAIT,
+        || {
+            premier_league_fixture_requests() > warmup_requests
+                && iptv_app::sports_hub_publishes() >= publishes_before + 2
+        },
+    ));
+    wait_text(app, "sports-event-time", "Live · Kick-off 7:30 AM");
+    step(app.wait_until(
+        "the matched channel appears for the live fixture",
+        WAIT,
+        |screen| {
+            screen.layout_nodes().into_iter().any(|node| {
+                !node.hidden
+                    && node.test_id.as_deref() == Some("sports-watch-state")
+                    && node
+                        .text
+                        .as_ref()
+                        .is_some_and(|text| text.text.text.contains("On your channels"))
+            })
+        },
+    ));
+    let watch_state = |screen: &nsh_testing::Screen| {
+        screen.layout_nodes().into_iter().find_map(|node| {
+            (!node.hidden && node.test_id.as_deref() == Some("sports-watch-state"))
+                .then(|| node.text.map(|text| text.text.text.clone()))
+                .flatten()
+        })
+    };
+    let known = watch_state(app.screen()).expect("channel line");
+
+    // Advance into the next 300s query bucket while the fixture is still
+    // fresh (30s old < 60s LIVE_TTL) so reopening triggers a fresh guide read.
+    crate::sports_ui::leave_the_hub(app);
+    step(app.fast_forward(Duration::from_secs(30)));
+    let before = iptv_app::sports_hub_publishes();
+    let re_read = iptv_app::hold_sports_read_after(1);
+    iptv_app::expire_next_sports_reads(1);
+    open_rail_item(app, "Sports hub");
+    step(app.wait_outside(
+        "the first slow read with fixtures published",
+        WAIT,
+        || iptv_app::sports_hub_publishes() > before,
+    ));
+    step(app.wait_outside(
+        "the background re-read is parked",
+        WAIT,
+        || re_read.wait_entered(Duration::ZERO),
+    ));
+    wait_text(app, "sports-focused-event", THORNWICK);
+    assert_eq!(
+        watch_state(app.screen()).as_ref(),
+        Some(&known),
+        "first slow guide read with fixtures should keep the matched channel"
+    );
+    // SearchIndex must also keep the backing SportsOption so OK still plays it.
+    // This match has catch-up and hidden scores, so OK opens the Start Over
+    // chooser; choosing Watch live starts playback.
+    let opens = iptv_app::player_opens(0);
+    step(app.press_key("enter"));
+    step(app.press("role:button[Watch live]"));
+    step(app.run_for(DELAY));
+    wait_open(app, opens);
+    drop(re_read);
+}
+
+#[test]
+fn second_slow_read_with_fixtures_marks_kept_channel_stale() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::Matchday;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server) = launch(home, scenario, true, true);
+    let app = &mut fixture.app;
+    release_premier_league_fixtures(true);
+    step(app.wait_outside(
+        "cold-start fixture warmup requested and published",
+        WAIT,
+        || premier_league_fixture_requests() >= 1 && iptv_app::sports_hub_publishes() >= 2,
+    ));
+    let warmup_requests = premier_league_fixture_requests();
+    step(app.fast_forward(Duration::from_secs(270)));
+    let publishes_before = iptv_app::sports_hub_publishes();
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", THORNWICK);
+    step(app.wait_outside(
+        "mid-minute fixture refresh requested and published",
+        WAIT,
+        || {
+            premier_league_fixture_requests() > warmup_requests
+                && iptv_app::sports_hub_publishes() >= publishes_before + 2
+        },
+    ));
+    wait_text(app, "sports-event-time", "Live · Kick-off 7:30 AM");
+    step(app.wait_until(
+        "the matched channel appears for the live fixture",
+        WAIT,
+        |screen| {
+            screen.layout_nodes().into_iter().any(|node| {
+                !node.hidden
+                    && node.test_id.as_deref() == Some("sports-watch-state")
+                    && node
+                        .text
+                        .as_ref()
+                        .is_some_and(|text| text.text.text.contains("On your channels"))
+            })
+        },
+    ));
+    let watch_state = |screen: &nsh_testing::Screen| {
+        screen.layout_nodes().into_iter().find_map(|node| {
+            (!node.hidden && node.test_id.as_deref() == Some("sports-watch-state"))
+                .then(|| node.text.map(|text| text.text.text.clone()))
+                .flatten()
+        })
+    };
+
+    // Two consecutive slow reads with fresh fixtures (30s < 60s LIVE_TTL, so
+    // no third post-refresh read fires) mark the kept channel stale ("Airing
+    // needs verification") instead of wiping it to "Not on your channels".
+    crate::sports_ui::leave_the_hub(app);
+    step(app.fast_forward(Duration::from_secs(30)));
+    let before = iptv_app::sports_hub_publishes();
+    iptv_app::expire_next_sports_reads(2);
+    open_rail_item(app, "Sports hub");
+    step(app.wait_outside(
+        "both slow reads with fixtures answered",
+        WAIT,
+        || iptv_app::sports_hub_publishes() >= before + 2,
+    ));
+    wait_text(app, "sports-focused-event", THORNWICK);
+    let after = watch_state(app.screen()).expect("channel line after two slow reads");
+    assert!(
+        after.ends_with("Airing needs verification"),
+        "expected stale channel notice after two slow reads with fixtures, got: {after:?}"
+    );
 }

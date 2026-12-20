@@ -172,6 +172,7 @@ pub struct SportsSnapshot {
     search: HashMap<iptv_core::sports::EventKey, Vec<String>>,
     window: Option<Interval>,
     guide_read_error: Option<InspectionError>,
+    guide_truncated: bool,
     fixture_events: BTreeSet<EventKey>,
     fresh_fixture_events: BTreeSet<EventKey>,
     fixture_completions: BTreeMap<EventKey, i64>,
@@ -342,6 +343,11 @@ impl SportsSnapshot {
     /// Whether the local guide read failed while independent fixtures remained available.
     pub fn guide_read_failed(&self) -> bool {
         self.guide_read_error.is_some()
+    }
+
+    /// Whether the local guide read hit its scan cutoff before reading every channel.
+    pub fn guide_read_truncated(&self) -> bool {
+        self.guide_truncated
     }
 
     /// Logo candidates for a displayed team. Scoreboard candidates precede
@@ -942,6 +948,7 @@ impl Runtime {
                     |dismissal| store.sports_dismissed(dismissal),
                 )?;
 
+                snapshot.guide_truncated = partial_lineup.get() || truncated.get();
                 snapshot.ambiguous_feeds = unread
                     .into_iter()
                     .filter_map(|(team, count)| (count > 0).then_some(team))
