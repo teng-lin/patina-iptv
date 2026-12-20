@@ -478,7 +478,7 @@ mod tests {
         assert_eq!(files.read(&path).as_deref(), Some(&b"synthetic:2"[..]));
         assert_eq!(block_on(first), Ok(()));
         assert_eq!(block_on(second), Ok(()));
-        assert!(files.flush(Duration::from_secs(5)));
+        assert!(files.flush(iptv_net::testing::scaled_duration(Duration::from_secs(5))));
         assert_eq!(std::fs::read(&path).unwrap(), b"synthetic:2");
         assert!(!temporary(&path).exists());
         #[cfg(unix)]
@@ -649,7 +649,7 @@ mod tests {
                 ));
             }
         }
-        assert!(files.flush(Duration::from_secs(10)));
+        assert!(files.flush(iptv_net::testing::scaled_duration(Duration::from_secs(10))));
         for file in 0..4 {
             assert_eq!(
                 std::fs::read_to_string(dir.path().join(format!("file-{file}"))).unwrap(),

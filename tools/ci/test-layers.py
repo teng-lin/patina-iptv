@@ -206,16 +206,23 @@ class LayerBoundaries(unittest.TestCase):
                              forwarded)
         self.assertFalse(allowed({**package, "features": {"boundary-audit": []}}, dependency, set()))
 
-    @staticmethod
-    def _forbidden_headless_iptv_import_refs(text: str) -> list[str]:
-        stripped = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    _RUST_SKIP = re.compile(
+        r"/\*.*?\*/"
+        r"|//[^\n]*"
+        r'|r(#*)"[\s\S]*?"\1'
+        r'|"(?:\\.|[^"\\])*"',
+        re.DOTALL,
+    )
+
+    @classmethod
+    def _forbidden_headless_iptv_import_refs(cls, text: str) -> list[str]:
+        code_only = cls._RUST_SKIP.sub(" ", text)
         bad: list[str] = []
-        for line in stripped.splitlines():
-            code = line.split("//", 1)[0]
-            for match in re.finditer(r"\biptv_import\b", code):
-                tail = code[match.end():]
+        for line in code_only.splitlines():
+            for match in re.finditer(r"\biptv_import\b", line):
+                tail = line[match.end():]
                 if not re.match(r"::work_ledger(?![A-Za-z0-9_])", tail):
-                    bad.append(code.strip())
+                    bad.append(line.strip())
         return bad
 
     def test_headless_uses_only_the_work_ledger(self):
@@ -235,6 +242,7 @@ class LayerBoundaries(unittest.TestCase):
             "use iptv_import::work_ledger; use iptv_import::parser;\n",
             "use iptv_import::work_ledger_extra;\n",
             "/* iptv_import::work_ledger */ use iptv_import::parser;\n",
+            'let url = "https://example.invalid/a"; use iptv_import::parser;\n',
         ):
             self.assertNotEqual(
                 self._forbidden_headless_iptv_import_refs(forbidden),
