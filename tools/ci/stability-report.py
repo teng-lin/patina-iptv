@@ -436,6 +436,7 @@ def collect_report(
                         "event": event,
                         "head_sha": head_sha,
                         "created_at": created_at,
+                        "attempt1_completed_at": run_completed_at,
                         "attempt1_failed": False,
                     })
                 continue
@@ -463,12 +464,13 @@ def collect_report(
                 attempt_records.append({
                     "attempt": attempt,
                     "conclusion": "success",
+                    "completed_at": attempt_completed_at,
                     "draft_gate_only": False,
                     "superseded_cancelled": False,
                     "lanes": [],
                 })
                 continue
-            if attempt_conclusion == "skipped":
+            if attempt_conclusion not in FAILED_CONCLUSIONS | {"success", "cancelled"}:
                 continue
 
             jobs = timed_jobs if timed_jobs is not None else attempt_jobs(run_id, attempt, client, repository)
@@ -581,6 +583,7 @@ def collect_report(
             attempt_records.append({
                 "attempt": attempt,
                 "conclusion": attempt_conclusion,
+                "completed_at": attempt_completed_at,
                 "draft_gate_only": is_draft_gate_only,
                 "superseded_cancelled": is_superseded_cancelled,
                 "lanes": attempt_lanes,
@@ -608,6 +611,7 @@ def collect_report(
                     "event": event,
                     "head_sha": head_sha,
                     "created_at": created_at,
+                    "attempt1_completed_at": first_attempt["completed_at"],
                     "attempt1_failed": bool(first_attempt["lanes"]) or first_attempt["conclusion"] in FAILED_CONCLUSIONS,
                 })
 
@@ -636,9 +640,26 @@ def collect_report(
     first_attempt_flake_runs = 0
     first_attempt_flake_or_runner_runs = 0
     first_attempt_unacquired_macos_runs = 0
+    first_attempt_failed_runs = 0
+    first_attempt_same_sha_recovered_runs = 0
 
     for eligible in eligible_runs:
         lanes = attempt1_lanes_by_run.get(eligible["run_id"], [])
+        if eligible["attempt1_failed"]:
+            first_attempt_failed_runs += 1
+            sha = eligible["head_sha"]
+            run_id = eligible["run_id"]
+            attempt1_completed_at = eligible["attempt1_completed_at"]
+            later_run_pass = any(
+                (pass_run_id == run_id and pass_attempt > 1)
+                or (
+                    pass_run_id != run_id
+                    and parse_timestamp(pass_completed_at) > parse_timestamp(attempt1_completed_at)
+                )
+                for pass_completed_at, pass_run_id, pass_attempt in commit_passes.get(sha, ())
+            )
+            if later_run_pass:
+                first_attempt_same_sha_recovered_runs += 1
         has_confirmed_test_or_setup_flake = any(
             lane["commit_later_passed"] and lane["cause"] in FLAKY_TEST_OR_SETUP_CAUSES
             for lane in lanes
@@ -656,6 +677,15 @@ def collect_report(
             first_attempt_unacquired_macos_runs += 1
 
     eligible_count = len(eligible_runs)
+    first_attempt_success_runs = eligible_count - first_attempt_failed_runs
+    first_attempt_success_rate = (
+        (first_attempt_success_runs / eligible_count * 100.0) if eligible_count else 0.0
+    )
+    first_attempt_same_sha_recovery_rate = (
+        (first_attempt_same_sha_recovered_runs / first_attempt_failed_runs * 100.0)
+        if first_attempt_failed_runs
+        else 0.0
+    )
     headline_rate = (first_attempt_flake_runs / eligible_count * 100.0) if eligible_count else 0.0
     headline_with_runner_rate = (
         (first_attempt_flake_or_runner_runs / eligible_count * 100.0) if eligible_count else 0.0
@@ -664,6 +694,8 @@ def collect_report(
     cause_counts = {}
     platform_counts = {}
     recurring = Counter()
+    signature_stats = {}
+    source_counts = Counter()
     for lane in failed_lanes:
         cause_bucket = cause_counts.setdefault(
             lane["cause"], {"total": 0, "confirmed_flake": 0, "unrecovered": 0}
@@ -677,18 +709,73 @@ def collect_report(
         plat_bucket["total"] += 1
         plat_bucket["confirmed_flake" if lane["commit_later_passed"] else "unrecovered"] += 1
 
-        recurring[(lane["cause"], lane["first_failure"])] += 1
+        sig_key = (lane["cause"], lane["first_failure"])
+        recurring[sig_key] += 1
+        sig = signature_stats.setdefault(
+            sig_key, {"confirmed_flake": 0, "unrecovered": 0, "commits": set(), "platforms": set()}
+        )
+        sig["confirmed_flake" if lane["commit_later_passed"] else "unrecovered"] += 1
+        if lane["head_sha"]:
+            sig["commits"].add(lane["head_sha"])
+        sig["platforms"].add(lane["platform"])
+        source_counts[lane["source"]] += 1
 
     top_recurring = [
         {"cause": cause, "first_failure": target, "count": count}
         for (cause, target), count in sorted(recurring.items(), key=lambda pair: (-pair[1], pair[0]))[:15]
     ]
+    repeated_failure_signatures = [
+        {
+            "cause": cause,
+            "first_failure": target,
+            "count": count,
+            "confirmed_flake": signature_stats[(cause, target)]["confirmed_flake"],
+            "unrecovered": signature_stats[(cause, target)]["unrecovered"],
+            "distinct_commits": len(signature_stats[(cause, target)]["commits"]),
+            "platforms": sorted(signature_stats[(cause, target)]["platforms"]),
+        }
+        for (cause, target), count in sorted(recurring.items(), key=lambda pair: (-pair[1], pair[0]))
+        if count >= 2
+    ][:15]
 
     confirmed_flaky_lanes = sum(
         1 for lane in failed_lanes if lane["commit_later_passed"] and lane["cause"] in FLAKY_TEST_OR_SETUP_CAUSES
     )
+    same_sha_recovered_lanes = sum(1 for lane in failed_lanes if lane["commit_later_passed"])
+    total_failed_lanes = len(failed_lanes)
+    same_sha_lane_recovery_rate = (
+        (same_sha_recovered_lanes / total_failed_lanes * 100.0) if total_failed_lanes else 0.0
+    )
     unacquired_macos_lanes = sum(1 for lane in failed_lanes if lane["cause"] == "unacquired_macos_runner")
     unrecovered_lanes = sum(1 for lane in failed_lanes if not lane["commit_later_passed"])
+
+    caveat_notes = [
+        "Same-SHA recovery only observes passes within this rolling window; unrecovered failures include commits never re-run or fixed on a new SHA.",
+    ]
+    if source_counts.get("job_step"):
+        caveat_notes.append(
+            f"{source_counts['job_step']} of {total_failed_lanes} failed lane(s) lacked a failure-summary artifact and fell back to coarse job/step-name classification."
+        )
+    if excluded_draft_gates or excluded_superseded_cancellations:
+        caveat_notes.append(
+            f"Excluded {excluded_draft_gates} draft-only gate(s) and {excluded_superseded_cancellations} superseded cancellation(s) from eligible counts."
+        )
+    if truncated_runs:
+        caveat_notes.append(
+            f"Window truncated to newest {len(runs)} of {matching_completed_runs} completed runs."
+        )
+    if incomplete_runs:
+        caveat_notes.append(
+            f"{incomplete_runs} run(s) lacked attempt 1 metadata and were omitted from first-attempt metrics."
+        )
+    classification_caveats = {
+        "by_source": {
+            "artifact": source_counts.get("artifact", 0),
+            "annotation": source_counts.get("annotation", 0),
+            "job_step": source_counts.get("job_step", 0),
+        },
+        "notes": caveat_notes,
+    }
 
     return {
         "schema_version": 1,
@@ -705,12 +792,19 @@ def collect_report(
             "excluded_draft_gates": excluded_draft_gates,
             "excluded_superseded_cancellations": excluded_superseded_cancellations,
             "eligible_ready_pr_or_master_runs": eligible_count,
+            "first_attempt_success_runs": first_attempt_success_runs,
+            "first_attempt_success_rate_pct": round(first_attempt_success_rate, 2),
+            "first_attempt_failed_runs": first_attempt_failed_runs,
+            "first_attempt_same_sha_recovered_runs": first_attempt_same_sha_recovered_runs,
+            "first_attempt_same_sha_recovery_rate_pct": round(first_attempt_same_sha_recovery_rate, 2),
             "first_attempt_confirmed_flake_runs": first_attempt_flake_runs,
             "first_attempt_confirmed_flake_rate_pct": round(headline_rate, 2),
             "first_attempt_confirmed_flake_or_runner_runs": first_attempt_flake_or_runner_runs,
             "first_attempt_confirmed_flake_or_runner_rate_pct": round(headline_with_runner_rate, 2),
             "first_attempt_unacquired_macos_runs": first_attempt_unacquired_macos_runs,
-            "total_failed_lanes": len(failed_lanes),
+            "total_failed_lanes": total_failed_lanes,
+            "same_sha_recovered_lanes": same_sha_recovered_lanes,
+            "same_sha_lane_recovery_rate_pct": round(same_sha_lane_recovery_rate, 2),
             "confirmed_flaky_lanes": confirmed_flaky_lanes,
             "unacquired_macos_lanes": unacquired_macos_lanes,
             "unrecovered_lanes": unrecovered_lanes,
@@ -720,14 +814,33 @@ def collect_report(
         "by_cause": cause_counts,
         "by_platform": platform_counts,
         "top_recurring": top_recurring,
+        "repeated_failure_signatures": repeated_failure_signatures,
+        "classification_caveats": classification_caveats,
         "failed_lanes": failed_lanes,
     }
+
+
+def _format_ratio(numerator, denominator, rate_pct):
+    if not denominator:
+        return "0 / 0 (—)"
+    return f"{numerator} / {denominator} ({rate_pct:.1f}%)"
 
 
 def render_markdown(report, max_details=50):
     counts = report["counts"]
     window = report["window"]
     baseline = report["baseline"]
+    eligible_total = counts["eligible_ready_pr_or_master_runs"]
+    total_failed_lanes = counts["total_failed_lanes"]
+    unrecovered_lanes = counts["unrecovered_lanes"]
+    first_attempt_success_runs = counts.get("first_attempt_success_runs")
+    first_attempt_failed_runs = counts.get("first_attempt_failed_runs")
+    first_attempt_same_sha_recovered_runs = counts.get("first_attempt_same_sha_recovered_runs")
+    same_sha_recovered_lanes = counts.get("same_sha_recovered_lanes", total_failed_lanes - unrecovered_lanes)
+    same_sha_lane_recovery_rate_pct = counts.get(
+        "same_sha_lane_recovery_rate_pct",
+        round(same_sha_recovered_lanes / total_failed_lanes * 100.0, 2) if total_failed_lanes else 0.0,
+    )
 
     coverage_notes = []
     if counts.get("truncated_runs"):
@@ -755,7 +868,23 @@ def render_markdown(report, max_details=50):
         "",
         "| Metric | Value |",
         "| --- | ---: |",
-        f"| Ready PR / master runs in window | {counts['eligible_ready_pr_or_master_runs']} |",
+        f"| Ready PR / master runs in window | {eligible_total} |",
+        *(
+            [
+                f"| Eligible first-attempt success | "
+                f"{_format_ratio(first_attempt_success_runs, eligible_total, counts['first_attempt_success_rate_pct'])} |"
+            ]
+            if first_attempt_success_runs is not None
+            else []
+        ),
+        *(
+            [
+                f"| Same-SHA recovery (eligible failed attempt 1) | "
+                f"{_format_ratio(first_attempt_same_sha_recovered_runs, first_attempt_failed_runs, counts['first_attempt_same_sha_recovery_rate_pct'])} |"
+            ]
+            if first_attempt_failed_runs is not None
+            else []
+        ),
         (
             f"| First-attempt failures from confirmed test/setup flakes | "
             f"{counts['first_attempt_confirmed_flake_runs']} ({counts['first_attempt_confirmed_flake_rate_pct']:.1f}%) |"
@@ -765,10 +894,14 @@ def render_markdown(report, max_details=50):
             f"{counts['first_attempt_confirmed_flake_or_runner_runs']} "
             f"({counts['first_attempt_confirmed_flake_or_runner_rate_pct']:.1f}%) |"
         ),
-        f"| Failed lane jobs (all attempts) | {counts['total_failed_lanes']} |",
+        f"| Failed lane jobs (all attempts) | {total_failed_lanes} |",
+        (
+            f"| Same-SHA recovery (all failed lanes) | "
+            f"{_format_ratio(same_sha_recovered_lanes, total_failed_lanes, same_sha_lane_recovery_rate_pct)} |"
+        ),
         f"| Confirmed flaky lane jobs (test/setup/packaging/smoke) | {counts['confirmed_flaky_lanes']} |",
         f"| Unacquired macOS runner lanes | {counts['unacquired_macos_lanes']} |",
-        f"| Unrecovered failed lane jobs | {counts['unrecovered_lanes']} |",
+        f"| Unrecovered failed lane jobs | {unrecovered_lanes} |",
         "",
         (
             f"Baseline (`{baseline['plan_doc']}`, {baseline['window']}, {baseline['runs']} runs): "
@@ -823,6 +956,24 @@ def render_markdown(report, max_details=50):
                 f"| {platform} | {stats['total']} | {stats['confirmed_flake']} | {stats['unrecovered']} |"
             )
 
+    repeated_signatures = report.get("repeated_failure_signatures") or []
+    if repeated_signatures:
+        lines += [
+            "",
+            "### Repeated failure signatures (2+ occurrences)",
+            "",
+            "| Count | Confirmed flake | Unrecovered | Commits | Platforms | Cause | First failing test or step |",
+            "| ---: | ---: | ---: | ---: | --- | --- | --- |",
+        ]
+        for item in repeated_signatures:
+            label = CAUSE_LABELS.get(item["cause"], item["cause"])
+            platforms = ", ".join(item.get("platforms") or ()) or "-"
+            lines.append(
+                f"| {item['count']} | {item['confirmed_flake']} | {item['unrecovered']} | "
+                f"{item['distinct_commits']} | {platforms} | {label} | "
+                f"`{_md_cell(item['first_failure'], 100)}` |"
+            )
+
     if report["top_recurring"]:
         lines += [
             "",
@@ -834,6 +985,22 @@ def render_markdown(report, max_details=50):
         for item in report["top_recurring"]:
             label = CAUSE_LABELS.get(item["cause"], item["cause"])
             lines.append(f"| {item['count']} | {label} | `{_md_cell(item['first_failure'], 100)}` |")
+
+    caveats = report.get("classification_caveats")
+    if caveats:
+        by_source = caveats.get("by_source") or {}
+        lines += [
+            "",
+            "### Classification caveats",
+            "",
+            (
+                f"Failed-lane classification sources: **{by_source.get('artifact', 0)}** failure-summary artifact, "
+                f"**{by_source.get('annotation', 0)}** check-run annotation, "
+                f"**{by_source.get('job_step', 0)}** job/step fallback."
+            ),
+        ]
+        for note in caveats.get("notes") or ():
+            lines.append(f"- {note}")
 
     if report["failed_lanes"]:
         lines += [
