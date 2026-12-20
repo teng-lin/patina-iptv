@@ -2253,3 +2253,120 @@ fn failure_does_not_call_a_busy_writer_idle() {
     assert_eq!(store, "nothing queued", "{err}");
     drop(writer);
 }
+
+struct TwoAttemptsState {
+    gates: Mutex<std::collections::VecDeque<tokio::sync::oneshot::Receiver<()>>>,
+    started: AtomicUsize,
+    completed: AtomicUsize,
+}
+
+fn two_attempts_state() -> &'static TwoAttemptsState {
+    static STATE: std::sync::OnceLock<TwoAttemptsState> = std::sync::OnceLock::new();
+    STATE.get_or_init(|| TwoAttemptsState {
+        gates: Mutex::new(std::collections::VecDeque::new()),
+        started: AtomicUsize::new(0),
+        completed: AtomicUsize::new(0),
+    })
+}
+
+/// Models two consecutive cast-like refusal attempts that display the same
+/// toast text on a paused manual clock (where the first toast does not
+/// auto-dismiss unless app time advances).
+#[component]
+fn TwoAttemptsToastApp() -> impl IntoElement {
+    let toast = signal(Option::<&'static str>::None);
+    let last_attempt = signal(0usize);
+    view()
+        .child(
+            view()
+                .test_id("toast-layer")
+                .child(text(move || toast.get().unwrap_or(""))),
+        )
+        .child(text(move || {
+            format!("Attempt {} refused", last_attempt.get())
+        }))
+        .child(
+            view()
+                .test_id("try-cast")
+                .on_press(move || {
+                    let state = two_attempts_state();
+                    let id = state.started.fetch_add(1, Ordering::SeqCst) + 1;
+                    let gate = state
+                        .gates
+                        .lock()
+                        .unwrap()
+                        .pop_front()
+                        .expect("one gate per attempt");
+                    let _task = nsh_core::element::spawn(async move {
+                        if gate.await.is_err() {
+                            return;
+                        }
+                        toast.set(Some("Could not start playback on the selected device."));
+                        last_attempt.set(id);
+                        state.completed.store(id, Ordering::SeqCst);
+                    });
+                })
+                .child(text("Try")),
+        )
+}
+
+/// A persistent toast can satisfy the second wait before its action finishes.
+/// The completion identity must still belong to the first attempt.
+#[test]
+fn a_stale_toast_cannot_prove_the_second_attempt_finished() {
+    let Some(_home) = isolated!() else { return };
+    let (tx1, rx1) = tokio::sync::oneshot::channel();
+    let (tx2, rx2) = tokio::sync::oneshot::channel();
+    let state = two_attempts_state();
+    state.gates.lock().unwrap().extend([rx1, rx2]);
+    let mut app =
+        Headless::start_controlled(EngineConfig::new(Root::of::<TwoAttemptsToastApp>())).unwrap();
+
+    // Attempt 1: release and observe its refusal toast + attempt 1 completion.
+    app.press("id:try-cast").unwrap();
+    tx1.send(()).unwrap();
+    app.wait_for("text:Could not start playback on the selected device.")
+        .unwrap();
+    app.wait_for("text:Attempt 1 refused").unwrap();
+    assert_eq!(state.completed.load(Ordering::SeqCst), 1);
+
+    // Attempt 2: start it and keep it held (tx2 not sent yet).
+    app.press("id:try-cast").unwrap();
+    assert_eq!(state.started.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        state.completed.load(Ordering::SeqCst),
+        1,
+        "attempt 2 is still held in flight"
+    );
+
+    // Counterexample (stale evidence): waiting on the unchanged toast text
+    // passes immediately from attempt 1 even though attempt 2 has not finished.
+    app.wait_for("text:Could not start playback on the selected device.")
+        .expect("stale toast from attempt 1 satisfies bare text wait immediately");
+    assert_eq!(
+        state.completed.load(Ordering::SeqCst),
+        1,
+        "bare toast wait returned Ok while attempt 2 was still held"
+    );
+
+    // The second result cannot appear until we release the gate.
+    let err = app
+        .wait_for_within("text:Attempt 2 refused", Duration::from_millis(40))
+        .expect_err("identity-keyed wait must reject stale attempt 1 evidence");
+    assert!(err.contains("never happened in"), "{err}");
+    let err_out = app
+        .wait_outside("attempt 2 completed", Duration::from_millis(40), || {
+            state.completed.load(Ordering::SeqCst) == 2
+        })
+        .expect_err("external attempt counter must not pass while attempt 2 is held");
+    assert!(err_out.contains("never happened in"), "{err_out}");
+
+    // The same waits succeed after release.
+    tx2.send(()).unwrap();
+    app.wait_for("text:Attempt 2 refused").unwrap();
+    app.wait_outside("attempt 2 completed", Duration::from_secs(2), || {
+        state.completed.load(Ordering::SeqCst) == 2
+    })
+    .unwrap();
+    assert_eq!(state.completed.load(Ordering::SeqCst), 2);
+}

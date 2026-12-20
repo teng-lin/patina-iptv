@@ -1,0 +1,155 @@
+from std.Bool use Bool, false, true
+from std.Logic use ◌≢◌
+from std.Path use refl, ◌≡◌
+-- Category 10: macOS disk image detach vs. deregistration and lock before reuse
+--
+-- Grounded in:
+--   - `tools/ci/create-macos-dmg.sh` (`release()` -> `verify-macos-dmg.py --detach`)
+--   - `tools/ci/verify-macos-dmg.py` (`release_image`: `detach_image` + `LOCK_EX`)
+--
+-- Explicit OS / DiskImages assumptions:
+--   1. After creation/attach, `attached = true`, `registered = true`, `backing_locked = true`.
+--   2. `hdiutil detach` clears `attached = false`, but macOS DiskImages can keep the
+--      device registered in `hdiutil info` (`registered = true`) and/or keep the backing
+--      file locked (`backing_locked = true`) asynchronously after detach returns.
+--   3. Reusing the backing image while `registered = true` or `backing_locked = true`
+--      fails with "Resource busy" (`dpReusedBusy`).
+
+pub data DmgPhase : Type 0 where
+  dpActive : DmgPhase
+  dpDetached : DmgPhase
+  dpReusedClean : DmgPhase
+  dpReusedBusy : DmgPhase
+
+pub record DmgState : Type 0 where
+  attached : Bool
+  registered : Bool
+  backing_locked : Bool
+  phase : DmgPhase
+
+pub initDmg : DmgState
+initDmg = record {
+  attached = true;
+  registered = true;
+  backing_locked = true;
+  phase = dpActive;
+}
+
+-- Naive protocol (detach only, then reuse without waiting for deregistration or lock):
+pub data StepDmgNaive : DmgState → DmgState → Type 0 where
+  sdn_detach : (s : DmgState) → s.phase ≡ dpActive → s.attached ≡ true
+    → StepDmgNaive s (record s { attached = false; phase = dpDetached })
+  sdn_os_deregister : (s : DmgState) → s.attached ≡ false → s.registered ≡ true
+    → StepDmgNaive s (record s { registered = false })
+  sdn_os_unlock : (s : DmgState) → s.registered ≡ false → s.backing_locked ≡ true
+    → StepDmgNaive s (record s { backing_locked = false })
+  sdn_reuse_busy_reg : (s : DmgState) → s.phase ≡ dpDetached → s.registered ≡ true
+    → StepDmgNaive s (record s { phase = dpReusedBusy })
+  sdn_reuse_busy_lock : (s : DmgState) → s.phase ≡ dpDetached → s.backing_locked ≡ true
+    → StepDmgNaive s (record s { phase = dpReusedBusy })
+  sdn_reuse_clean : (s : DmgState) → s.phase ≡ dpDetached
+    → s.attached ≡ false → s.registered ≡ false → s.backing_locked ≡ false
+    → StepDmgNaive s (record s { phase = dpReusedClean })
+
+pub data ReachableDmgNaive : DmgState → DmgState → Type 0 where
+  rdn_init : (s0 : DmgState) → ReachableDmgNaive s0 s0
+  rdn_step : {s0 s t : DmgState} → ReachableDmgNaive s0 s → StepDmgNaive s t → ReachableDmgNaive s0 t
+
+-- Counterexample (bad trace): reusing immediately after `hdiutil detach` while DiskImages
+-- still has the device registered hits `dpReusedBusy`.
+pub dmg_busy_state : DmgState
+dmg_busy_state = record {
+  attached = false;
+  registered = true;
+  backing_locked = true;
+  phase = dpReusedBusy;
+}
+
+pub cat10_reuse_after_detach_only_hits_busy :
+  ReachableDmgNaive initDmg dmg_busy_state ×
+  (dmg_busy_state.phase ≡ dpReusedBusy) ×
+  (dmg_busy_state.registered ≡ true)
+unfolding initDmg dmg_busy_state
+cat10_reuse_after_detach_only_hits_busy =
+  let s1 = record initDmg { attached = false; phase = dpDetached } in
+  let r1 : ReachableDmgNaive initDmg s1 = rdn_step (rdn_init initDmg) (sdn_detach initDmg refl refl) in
+  let r2 : ReachableDmgNaive initDmg dmg_busy_state =
+    rdn_step r1 (sdn_reuse_busy_reg s1 refl refl) in
+  (r2, refl, refl)
+
+-- Corrected protocol (`verify-macos-dmg.py --detach`: detach -> wait for `hdiutil info`
+-- deregistration -> acquire/release `LOCK_EX` on backing file -> reuse):
+pub data StepDmgSafe : DmgState → DmgState → Type 0 where
+  sds_detach : (s : DmgState) → s.phase ≡ dpActive → s.attached ≡ true
+    → StepDmgSafe s (record s { attached = false; phase = dpDetached })
+  sds_os_deregister : (s : DmgState) → s.attached ≡ false → s.registered ≡ true
+    → StepDmgSafe s (record s { registered = false })
+  sds_os_unlock : (s : DmgState) → s.registered ≡ false → s.backing_locked ≡ true
+    → StepDmgSafe s (record s { backing_locked = false })
+  -- Guarded reuse: allowed only after detach, deregistration, and backing-lock clear.
+  sds_reuse : (s : DmgState) → s.phase ≡ dpDetached
+    → s.attached ≡ false → s.registered ≡ false → s.backing_locked ≡ false
+    → StepDmgSafe s (record s { phase = dpReusedClean })
+
+pub data ReachableDmgSafe : DmgState → DmgState → Type 0 where
+  rds_init : (s0 : DmgState) → ReachableDmgSafe s0 s0
+  rds_step : {s0 s t : DmgState} → ReachableDmgSafe s0 s → StepDmgSafe s t → ReachableDmgSafe s0 t
+
+-- Nonvacuous positive example: detach -> OS deregisters -> OS unlocks backing file -> clean reuse.
+pub dmg_clean_state : DmgState
+dmg_clean_state = record {
+  attached = false;
+  registered = false;
+  backing_locked = false;
+  phase = dpReusedClean;
+}
+
+pub cat10_bounded_release_reuses_cleanly :
+  ReachableDmgSafe initDmg dmg_clean_state ×
+  (dmg_clean_state.phase ≡ dpReusedClean)
+unfolding initDmg dmg_clean_state
+cat10_bounded_release_reuses_cleanly =
+  let s1 = record initDmg { attached = false; phase = dpDetached } in
+  let r1 : ReachableDmgSafe initDmg s1 = rds_step (rds_init initDmg) (sds_detach initDmg refl refl) in
+  let s2 = record s1 { registered = false } in
+  let r2 : ReachableDmgSafe initDmg s2 = rds_step r1 (sds_os_deregister s1 refl refl) in
+  let s3 = record s2 { backing_locked = false } in
+  let r3 : ReachableDmgSafe initDmg s3 = rds_step r2 (sds_os_unlock s2 refl refl) in
+  let r4 : ReachableDmgSafe initDmg dmg_clean_state =
+    rds_step r3 (sds_reuse s3 refl refl refl refl) in
+  (r4, refl)
+
+-- Independent safety specification (Category 10):
+-- 1. Never enters `dpReusedBusy`.
+-- 2. Any `dpReusedClean` state has `attached = false`, `registered = false`, `backing_locked = false`.
+abbrev pub DmgReleaseSafe : DmgState → Type 0
+DmgReleaseSafe s =
+  (s.phase ≢ dpReusedBusy) ×
+  (s.phase ≡ dpReusedClean →
+    (s.attached ≡ false) × (s.registered ≡ false) × (s.backing_locked ≡ false))
+
+inv_dmg_step : {s t : DmgState} → DmgReleaseSafe s → StepDmgSafe s t → DmgReleaseSafe t
+inv_dmg_step h (sds_detach s hp ha) =
+  (λ eq. absurd (grind_qf only (eq)), λ eq. absurd (grind_qf only (eq)))
+inv_dmg_step h (sds_os_deregister s ha hr) =
+  (h.0, λ eq.
+    let p = h.1 eq in
+    (p.0, refl, p.2))
+inv_dmg_step h (sds_os_unlock s hr hl) =
+  (h.0, λ eq.
+    let p = h.1 eq in
+    (p.0, p.1, refl))
+inv_dmg_step h (sds_reuse s hp ha hr hl) =
+  (λ eq. absurd (grind_qf only (eq)), λ _. (ha, hr, hl))
+
+inv_dmg_init : DmgReleaseSafe initDmg
+unfolding initDmg
+inv_dmg_init = (λ eq. absurd (grind_qf only (eq)), λ eq. absurd (grind_qf only (eq)))
+
+inv_dmg_reachable : {s0 s : DmgState} → DmgReleaseSafe s0 → ReachableDmgSafe s0 s → DmgReleaseSafe s
+inv_dmg_reachable h0 (rds_init _) = h0
+inv_dmg_reachable h0 (rds_step r st) = inv_dmg_step (inv_dmg_reachable h0 r) st
+
+-- General safety theorem (Category 10):
+pub cat10_bounded_release_safe : (s : DmgState) → ReachableDmgSafe initDmg s → DmgReleaseSafe s
+cat10_bounded_release_safe s r = inv_dmg_reachable inv_dmg_init r

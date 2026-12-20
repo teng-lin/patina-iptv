@@ -47,7 +47,7 @@ cannot establish how often CI fails or how many independent repairs are needed.
 ## Classify each test
 
 Follow [Assessing existing tests](test-stability.md#assessing-existing-tests).
-The [11 categories](test-stability.md#recurring-flake-categories) describe
+The [recurring categories](test-stability.md#recurring-flake-categories) describe
 failure mechanisms. The verdict records the strength of the evidence and
 where the problem belongs. A test can have several categories and one
 current verdict.

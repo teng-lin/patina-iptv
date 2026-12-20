@@ -1,0 +1,126 @@
+-- Category 6: Timeout or sender drop vs explicit guide release
+-- Maps to: crates/iptv-runtime/tests/it/foundation_repair_fences.rs
+--          (permissive and fail-closed implementations).
+
+from std.Bool use Bool, false, true
+from std.Path use refl, ◌≡◌
+
+pub data ServerPhase : Type 0 where
+  spIdle : ServerPhase
+  spHeld : ServerPhase
+  spReplied : ServerPhase
+
+pub data GuideReply : Type 0 where
+  repNone : GuideReply
+  rep200Xml : GuideReply
+  rep503Empty : GuideReply
+
+pub record GuideState : Type 0 where
+  phase : ServerPhase
+  explicitRelease : Bool
+  reply : GuideReply
+
+pub initGuide : GuideState
+initGuide = record {
+  phase = spIdle;
+  explicitRelease = false;
+  reply = repNone;
+}
+
+-- Independent specification: the server may return `200 OK` with guide XML
+-- only if the test explicitly released the barrier.
+abbrev pub AuthorizedGuideReply : GuideState → Type 0
+AuthorizedGuideReply s = s.reply ≡ rep200Xml → s.explicitRelease ≡ true
+
+-- Bad protocol (original 75cad1c3f): `let _ = release.recv_timeout(10s);`
+-- falls through and sends `200 OK` with XML on timeout or dropped sender.
+
+pub data StepPermissive : GuideState → GuideState → Type 0 where
+  sp_enter_hold : (s : GuideState) → s.phase ≡ spIdle
+    → StepPermissive s (record s { phase = spHeld })
+  sp_explicit_release : (s : GuideState) → s.phase ≡ spHeld
+    → StepPermissive s (record s { explicitRelease = true })
+  sp_reply_on_release : (s : GuideState) → s.phase ≡ spHeld → s.explicitRelease ≡ true
+    → StepPermissive s (record s { phase = spReplied; reply = rep200Xml })
+  -- Bug 1: sender dropped without release -> still serves 200 OK XML.
+  sp_reply_on_drop : (s : GuideState) → s.phase ≡ spHeld → s.explicitRelease ≡ false
+    → StepPermissive s (record s { phase = spReplied; reply = rep200Xml })
+  -- Bug 2: recv_timeout expired without release -> still serves 200 OK XML.
+  sp_reply_on_timeout : (s : GuideState) → s.phase ≡ spHeld → s.explicitRelease ≡ false
+    → StepPermissive s (record s { phase = spReplied; reply = rep200Xml })
+
+pub data ReachPermissive : GuideState → Type 0 where
+  rp_init : ReachPermissive initGuide
+  rp_step : {s t : GuideState} → ReachPermissive s → StepPermissive s t → ReachPermissive t
+
+-- Concrete bad trace 1: dropped release serves 200 OK XML with explicitRelease == false.
+pub cat6_drop_sends_200_xml : (s : GuideState) × ReachPermissive s × (s.reply ≡ rep200Xml) × (s.explicitRelease ≡ false)
+unfolding initGuide
+cat6_drop_sends_200_xml =
+  let s1 = record initGuide { phase = spHeld } in
+  let r1 : ReachPermissive s1 = rp_step rp_init (sp_enter_hold initGuide refl) in
+  let s2 = record s1 { phase = spReplied; reply = rep200Xml } in
+  let r2 : ReachPermissive s2 = rp_step r1 (sp_reply_on_drop s1 refl refl) in
+  (s2, r2, refl, refl)
+
+-- Concrete bad trace 2: timeout serves 200 OK XML with explicitRelease == false.
+pub cat6_timeout_sends_200_xml : (s : GuideState) × ReachPermissive s × (s.reply ≡ rep200Xml) × (s.explicitRelease ≡ false)
+unfolding initGuide
+cat6_timeout_sends_200_xml =
+  let s1 = record initGuide { phase = spHeld } in
+  let r1 : ReachPermissive s1 = rp_step rp_init (sp_enter_hold initGuide refl) in
+  let s2 = record s1 { phase = spReplied; reply = rep200Xml } in
+  let r2 : ReachPermissive s2 = rp_step r1 (sp_reply_on_timeout s1 refl refl) in
+  (s2, r2, refl, refl)
+
+-- Corrected protocol:
+-- only `Ok(())` serves 200 OK XML; `Disconnected` and `Timeout` serve 503 empty.
+
+pub data StepFailClosed : GuideState → GuideState → Type 0 where
+  sf_enter_hold : (s : GuideState) → s.phase ≡ spIdle
+    → StepFailClosed s (record s { phase = spHeld })
+  sf_explicit_release : (s : GuideState) → s.phase ≡ spHeld
+    → StepFailClosed s (record s { explicitRelease = true })
+  sf_reply_on_release : (s : GuideState) → s.phase ≡ spHeld → s.explicitRelease ≡ true
+    → StepFailClosed s (record s { phase = spReplied; reply = rep200Xml })
+  sf_fail_on_drop : (s : GuideState) → s.phase ≡ spHeld → s.explicitRelease ≡ false
+    → StepFailClosed s (record s { phase = spReplied; reply = rep503Empty })
+  sf_fail_on_timeout : (s : GuideState) → s.phase ≡ spHeld → s.explicitRelease ≡ false
+    → StepFailClosed s (record s { phase = spReplied; reply = rep503Empty })
+
+pub data ReachFailClosed : GuideState → Type 0 where
+  rf_init : ReachFailClosed initGuide
+  rf_step : {s t : GuideState} → ReachFailClosed s → StepFailClosed s t → ReachFailClosed t
+
+-- Nonvacuous positive example: explicit release serves 200 OK XML.
+pub cat6_explicit_release_serves_200 : (s : GuideState) × ReachFailClosed s × (s.reply ≡ rep200Xml) × (s.explicitRelease ≡ true)
+unfolding initGuide
+cat6_explicit_release_serves_200 =
+  let s1 = record initGuide { phase = spHeld } in
+  let r1 : ReachFailClosed s1 = rf_step rf_init (sf_enter_hold initGuide refl) in
+  let s2 = record s1 { explicitRelease = true } in
+  let r2 : ReachFailClosed s2 = rf_step r1 (sf_explicit_release s1 refl) in
+  let s3 = record s2 { phase = spReplied; reply = rep200Xml } in
+  let r3 : ReachFailClosed s3 = rf_step r2 (sf_reply_on_release s2 refl refl) in
+  (s3, r3, refl, refl)
+
+-- Nonvacuous fail-closed control: timeout yields 503 empty without 200 OK.
+pub cat6_timeout_fails_closed_503 : (s : GuideState) × ReachFailClosed s × (s.reply ≡ rep503Empty) × (s.explicitRelease ≡ false)
+unfolding initGuide
+cat6_timeout_fails_closed_503 =
+  let s1 = record initGuide { phase = spHeld } in
+  let r1 : ReachFailClosed s1 = rf_step rf_init (sf_enter_hold initGuide refl) in
+  let s2 = record s1 { phase = spReplied; reply = rep503Empty } in
+  let r2 : ReachFailClosed s2 = rf_step r1 (sf_fail_on_timeout s1 refl refl) in
+  (s2, r2, refl, refl)
+
+-- General safety theorem: in every reachable fail-closed state, a 200 OK XML
+-- reply implies an explicit release occurred.
+pub cat6_fail_closed_safe : {s : GuideState} → ReachFailClosed s → AuthorizedGuideReply s
+unfolding initGuide
+cat6_fail_closed_safe rf_init h = absurd (cc h)
+cat6_fail_closed_safe (rf_step r (sf_enter_hold s _)) h = cat6_fail_closed_safe r h
+cat6_fail_closed_safe (rf_step r (sf_explicit_release s _)) _ = refl
+cat6_fail_closed_safe (rf_step r (sf_reply_on_release s _ hrel)) _ = hrel
+cat6_fail_closed_safe (rf_step r (sf_fail_on_drop s _ _)) h = absurd (cc h)
+cat6_fail_closed_safe (rf_step r (sf_fail_on_timeout s _ _)) h = absurd (cc h)

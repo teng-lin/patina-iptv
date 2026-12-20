@@ -200,16 +200,35 @@ fn work(shared: &Shared) {
     }
 }
 
+/// One hold of the report hook. A waiter keeps its own parking so a
+/// subsequent hold cannot capture it again before it wakes.
+#[cfg(feature = "test-support")]
+#[derive(Default)]
+struct Reports {
+    held: bool,
+    waiting: usize,
+    parking: work_ledger::Parking,
+}
+
+#[cfg(feature = "test-support")]
+impl Reports {
+    fn park(&mut self) -> Option<work_ledger::Parking> {
+        if !self.held {
+            return None;
+        }
+        self.parking.park();
+        self.waiting += 1;
+        Some(self.parking.clone())
+    }
+}
+
 /// Synthetic conditions of one owner's workers, for the headless tests: a
 /// queue that refuses work, and an import held just before it reports.
 #[cfg(feature = "test-support")]
 #[derive(Default)]
 pub(crate) struct Hooks {
     refusals: std::sync::atomic::AtomicUsize,
-    reports: Mutex<(bool, usize)>,
-    /// The imports parked at the report hook, released with it; a new
-    /// parking for each hold.
-    parked_reports: Mutex<work_ledger::Parking>,
+    reports: Mutex<Reports>,
     pub(crate) wizard_reports_delivered: std::sync::atomic::AtomicUsize,
     /// How many of the next Sports guide reads get no time at all.
     expired_reads: std::sync::atomic::AtomicU32,
@@ -321,7 +340,7 @@ impl Hooks {
             .try_update(SeqCst, SeqCst, |left| left.checked_sub(1))
             .is_ok()
     }
-    fn reports(&self) -> std::sync::MutexGuard<'_, (bool, usize)> {
+    fn reports(&self) -> std::sync::MutexGuard<'_, Reports> {
         self.reports
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -333,45 +352,36 @@ impl Hooks {
     pub(crate) fn hold_reports(&self, held: bool) {
         if held {
             let mut reports = self.reports();
-            reports.0 = true;
-            *self
-                .parked_reports
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = work_ledger::Parking::new();
-            drop(reports);
+            if !reports.held {
+                reports.held = true;
+                reports.parking = work_ledger::Parking::new();
+            }
         } else {
             self.release();
         }
     }
     pub(crate) fn reports_waiting(&self) -> usize {
-        self.reports().1
+        self.reports().waiting
     }
     pub(crate) fn before_report(&self) {
         let mut reports = self.reports();
-        reports.1 += 1;
-        if reports.0 {
-            // Held on purpose: the import is parked until the release.
-            self.parked_reports
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .park();
-        }
-        while reports.0 {
+        let Some(parking) = reports.park() else {
+            return;
+        };
+        while !parking.is_released() {
             reports = self
                 .released
                 .wait(reports)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
-        reports.1 -= 1;
     }
     pub(crate) fn release(&self) {
         let mut reports = self.reports();
-        reports.0 = false;
-        // Before the imports wake: they count again from the release on.
-        self.parked_reports
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .release();
+        reports.held = false;
+        // Retire the whole group before another hold can begin. Old waiters
+        // must never decrement the new group's count as they wake.
+        reports.waiting = 0;
+        reports.parking.release();
         drop(reports);
         self.released.notify_all();
     }
@@ -393,6 +403,57 @@ mod ledger_tests {
     use iptv_import::work_ledger::{self, Parking};
 
     use super::Pool;
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn duplicate_report_hold_keeps_the_waiting_worker_parked() {
+        let hooks = super::Hooks::default();
+        hooks.hold_reports(true);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let token = work_ledger::begin(work_ledger::Name::Op("report.duplicate"));
+                let _running = token.running();
+                hooks.before_report();
+            });
+            let deadline = std::time::Instant::now()
+                + iptv_net::testing::scaled_duration(std::time::Duration::from_secs(5));
+            while hooks.reports_waiting() == 0 {
+                if std::time::Instant::now() >= deadline {
+                    hooks.release();
+                    panic!("worker never parked");
+                }
+                std::thread::yield_now();
+            }
+            hooks.hold_reports(true);
+            let still_parked = work_ledger::parked_names()
+                .iter()
+                .any(|(name, count)| name == "report.duplicate" && *count == 1);
+            hooks.release();
+            assert!(still_parked, "duplicate hold lost the waiting worker");
+        });
+        assert_eq!(hooks.reports_waiting(), 0);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn rearming_a_report_hold_before_wake_keeps_the_previous_release() {
+        let hooks = super::Hooks::default();
+        hooks.hold_reports(true);
+        // Pause at the condvar handoff, then rearm before the waiter
+        // gets the mutex back. Only the next worker belongs to this hold.
+        let first = hooks.reports().park().unwrap();
+        assert_eq!(hooks.reports_waiting(), 1);
+        hooks.release();
+        hooks.hold_reports(true);
+        assert_eq!(hooks.reports_waiting(), 0);
+        let second = hooks.reports().park().unwrap();
+        assert!(first.is_released());
+        assert!(!second.is_released());
+        assert_eq!(hooks.reports_waiting(), 1);
+        hooks.release();
+        assert!(second.is_released());
+        assert_eq!(hooks.reports_waiting(), 0);
+    }
 
     fn count(names: Vec<(String, usize)>, line: u32) -> usize {
         let name = format!("workers.submit@crates/iptv-runtime/src/workers.rs:{line}");
