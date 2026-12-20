@@ -666,15 +666,15 @@ class CutOff(unittest.TestCase):
         self.assertEqual(_gone(sleeping(747)), [])
 
     def test_the_prepare_steps_get_what_is_left_of_the_budget(self):
-        code = self.run_script("--runs", "1", "--timeout", "1", "--budget", "2",
+        # --timeout 5 is larger than the 2 s budget only as a distinguishing value (not a
+        # widened wait — the suite never runs): any reported prepare timeout <= 2.0 s can
+        # therefore only come from the remaining budget, never from --timeout.
+        code = self.run_script("--runs", "1", "--timeout", "5", "--budget", "2",
                                "--prepare", f"sleep {mark(749)}", "--suite", "never=sleep 1")
         self.assertEqual(code, 2)
-        # The prepare step gets what is left of the 2 s budget (not the 1 s --timeout),
-        # so its reported timeout is strictly greater than 1.0 s and at most 2.0 s.
         found = re.search(r"prepare step 1 failed \(no result within the (\d+\.\d) s timeout\)",
                           (self.out / "summary.md").read_text())
         self.assertIsNotNone(found, "the prepare step's timeout is not reported")
-        self.assertGreater(float(found.group(1)), 1.0)
         self.assertLessEqual(float(found.group(1)), 2.0)
         self.assertFalse((self.out / "logs" / "never-run1.log").exists())
 

@@ -209,6 +209,7 @@ class LayerBoundaries(unittest.TestCase):
     _RUST_SKIP = re.compile(
         r"/\*.*?\*/"
         r"|//[^\n]*"
+        r"|b?'(?:\\.|[^'\\\n])'"
         r'|r(#*)"[\s\S]*?"\1'
         r'|"(?:\\.|[^"\\])*"',
         re.DOTALL,
@@ -234,15 +235,22 @@ class LayerBoundaries(unittest.TestCase):
                 f"{source.name}: the harness may name only iptv_import::work_ledger",
             )
         # Positive and negative controls against the scanner itself.
-        self.assertEqual(
-            self._forbidden_headless_iptv_import_refs("use iptv_import::work_ledger;\n"),
-            [],
-        )
+        for allowed_src in (
+            "use iptv_import::work_ledger;\n",
+            "fn f<'a>(_x: &'a str) { use iptv_import::work_ledger; }\n",
+        ):
+            self.assertEqual(
+                self._forbidden_headless_iptv_import_refs(allowed_src),
+                [],
+                f"scanner must allow {allowed_src!r}",
+            )
         for forbidden in (
             "use iptv_import::work_ledger; use iptv_import::parser;\n",
             "use iptv_import::work_ledger_extra;\n",
             "/* iptv_import::work_ledger */ use iptv_import::parser;\n",
             'let url = "https://example.invalid/a"; use iptv_import::parser;\n',
+            'let q = \'"\';\nuse iptv_import::parser;\nlet s = "x";\n',
+            "fn f<'a>(_x: &'a str) { use iptv_import::parser; }\n",
         ):
             self.assertNotEqual(
                 self._forbidden_headless_iptv_import_refs(forbidden),
