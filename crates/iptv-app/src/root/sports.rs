@@ -1282,7 +1282,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     }
                     Err(_) => false,
                 };
-                let key_if_cached = cache_this.then(&current_query_key).flatten();
+                let key_if_cached = cache_this.then(current_query_key).flatten();
                 ui.run(|| {
                     batch(|| {
                         match result {
@@ -1423,6 +1423,7 @@ struct QueryKey {
     window: Interval,
     fixture_enabled: bool,
     follow_revision: u64,
+    parental_revision: (u64, u64, u64),
     fixtures: Vec<(
         LeagueKey,
         Option<i64>,
@@ -1464,6 +1465,7 @@ fn query_key(
         window,
         fixture_enabled,
         follow_revision,
+        parental_revision: runtime.parental_access_revision(),
         fixtures,
     }
 }

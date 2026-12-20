@@ -1018,14 +1018,16 @@ impl SportsStore {
             // The answer of a read the hub has since replaced.
             return;
         }
-        if reading_guide {
-            self.loading.set(true);
-            self.failed.set(false);
-        }
-        if self.fixture_requests.get_untracked() != requests {
-            self.fixture_requests.set(requests);
-            self.reconcile();
-        }
+        batch(|| {
+            self.loading.set(reading_guide);
+            if reading_guide {
+                self.failed.set(false);
+            }
+            if self.fixture_requests.get_untracked() != requests {
+                self.fixture_requests.set(requests);
+                self.reconcile();
+            }
+        });
     }
 
     pub(crate) fn publish(self, snapshot: Option<Snapshot>) {

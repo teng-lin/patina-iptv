@@ -36,6 +36,7 @@ pub(crate) struct State {
     epoch: Arc<AtomicU64>,
     settings_epoch: Arc<AtomicU64>,
     policy_revision: Arc<AtomicU64>,
+    access_revision: u64,
     transferred_groups: Option<TransferredGroups>,
     blocked: BTreeSet<Target>,
     ancestry: std::collections::BTreeMap<Target, Vec<Target>>,
@@ -47,6 +48,7 @@ impl State {
         self.epoch.fetch_add(1, Ordering::SeqCst);
         self.settings_epoch.fetch_add(1, Ordering::SeqCst);
         self.access.lock();
+        self.access_revision = self.access_revision.wrapping_add(1);
         self.transferred_groups = None;
     }
 
@@ -429,6 +431,7 @@ impl Runtime {
             return Err(Error::Locked);
         }
         state.access.unlock(grant.target, now_ms());
+        state.access_revision = state.access_revision.wrapping_add(1);
         Ok(())
     }
 
@@ -594,10 +597,21 @@ impl Runtime {
         state.transferred_groups = groups;
         if let Some(target) = keep {
             state.access.unlock(target.clone(), now);
+            state.access_revision = state.access_revision.wrapping_add(1);
         }
         drop(state);
         self.end_locked_sync();
     }
+    pub fn parental_access_revision(&self) -> (u64, u64, u64) {
+        let mut state = self.parental.borrow_mut();
+        apply_policy(&mut state, policy(self));
+        (
+            state.epoch.load(Ordering::SeqCst),
+            state.policy_revision.load(Ordering::SeqCst),
+            state.access_revision,
+        )
+    }
+
     pub(crate) fn parental_snapshot(&self) -> Snapshot {
         let mut state = self.parental.borrow_mut();
         apply_policy(&mut state, policy(self));
