@@ -498,8 +498,11 @@ mod playlist_lifecycle_tests {
                 }
             });
 
-            // Hold the FIFO reader lane so both reads are provably queued
-            // before either completes.
+            // Hold the FIFO reader lane so `refresh` takes the older ticket and
+            // is provably queued (`Pending`). `load_status` reads on the writer
+            // lane and takes the newer ticket synchronously when called, so
+            // awaiting it while the reader is held guarantees it installs first
+            // and supersedes `refresh`.
             let (entered_tx, entered_rx) = std::sync::mpsc::channel();
             let (release_tx, release_rx) = std::sync::mpsc::channel();
             let reader_hold = owner.services().read(move |_| {
@@ -512,14 +515,12 @@ mod playlist_lifecycle_tests {
             let mut refresh = std::pin::pin!(library::refresh_cache(&owner));
             let mut cx = Context::from_waker(Waker::noop());
             assert!(refresh.as_mut().poll(&mut cx).is_pending());
-            let mut status = std::pin::pin!(stored::load_status(&owner));
-            assert!(status.as_mut().poll(&mut cx).is_pending());
+
+            let status = stored::load_status(&owner);
+            assert_eq!(status.await, Some(true));
 
             let _ = release_tx.send(());
             reader_hold.await.unwrap();
-
-            // `load_status` installs first and supersedes `refresh`.
-            assert_eq!(status.await, Some(true));
             refresh.await.unwrap();
 
             let playlists: Vec<_> = library::playlists(&owner)
@@ -533,6 +534,90 @@ mod playlist_lifecycle_tests {
                 1,
                 "a refresh superseded by load_status must not drop LibraryChanged"
             );
+        });
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn stale_refresh_cannot_overwrite_committed_patch_before_followup_read() {
+        use std::future::Future;
+        use std::task::{Context, Waker};
+
+        run(async |owner| {
+            let [alpha, beta] = owner
+                .services()
+                .call(|store| {
+                    Ok([
+                        store.add_source(&synthetic("Synthetic alpha"))?,
+                        store.add_source(&synthetic("Synthetic beta"))?,
+                    ])
+                })
+                .await
+                .unwrap();
+            crate::library::install(&owner, crate::library::snapshot(&owner).await.unwrap());
+
+            // Queue a refresh while the old order [alpha, beta] is in SQLite,
+            // then release and fence so it has already read [alpha, beta]
+            // without being delivered yet.
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            let reader_hold = owner.services().read(move |_| {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv();
+                Ok(())
+            });
+            entered_rx.recv().unwrap();
+            let mut stale = std::pin::pin!(library::refresh_cache(&owner));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(stale.as_mut().poll(&mut cx).is_pending());
+            let _ = release_tx.send(());
+            reader_hold.await.unwrap();
+            owner.services().read(|_| Ok(())).await.unwrap();
+
+            // Hold the FIFO reader lane again so `refresh_after_commit`'s
+            // follow-up read stays parked after the committed patch lands.
+            let (block_entered_tx, block_entered_rx) = std::sync::mpsc::channel();
+            let (block_release_tx, block_release_rx) = std::sync::mpsc::channel();
+            let followup_hold = owner.services().read(move |_| {
+                let _ = block_entered_tx.send(());
+                let _ = block_release_rx.recv();
+                Ok(())
+            });
+            block_entered_rx.recv().unwrap();
+
+            let (patched_tx, mut patched_rx) = tokio::sync::watch::channel(false);
+            owner.bind(move |event| {
+                if matches!(event, crate::RuntimeEvent::LibraryChanged) {
+                    let _ = patched_tx.send(true);
+                }
+            });
+
+            let reordering = tokio::task::spawn_local({
+                let owner = owner.clone();
+                async move { reorder(&owner, vec![beta, alpha]).await }
+            });
+            patched_rx.wait_for(|&patched| patched).await.unwrap();
+
+            // Deliver the pre-commit refresh before the follow-up read finishes:
+            // the committed patch must survive.
+            stale.await.unwrap();
+            let order = || {
+                library::playlists(&owner)
+                    .unwrap()
+                    .into_iter()
+                    .map(|p| p.id)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                order(),
+                [beta, alpha],
+                "a stale read must not overwrite a committed patch"
+            );
+
+            let _ = block_release_tx.send(());
+            followup_hold.await.unwrap();
+            reordering.await.unwrap().unwrap();
+            assert_eq!(order(), [beta, alpha]);
         });
     }
 
