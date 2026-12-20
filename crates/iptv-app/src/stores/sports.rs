@@ -1544,10 +1544,16 @@ impl SportsStore {
         if !kept && !focus.select_followed(&rows, &snapshot.follows.teams, now) {
             return false;
         }
-        let loading = focus.event.is_none()
-            && absences.iter().any(|row| {
+        let loading = if let Some(key) = focus.event.as_ref() {
+            open_hub
+                && events.iter().any(|event| {
+                    &event.key == key && self.fixture_event_awaiting_entry(event, &snapshot)
+                })
+        } else {
+            absences.iter().any(|row| {
                 focus.row.as_ref() == Some(&row.row_key()) && self.fixture_row_awaiting_entry(row)
-            });
+            })
+        };
         let today = self.today.get_untracked();
         if open_hub
             && (kept
@@ -2033,6 +2039,22 @@ impl SportsStore {
             || (!self.is_open_untracked()
                 && self.fixture_enabled()
                 && self.fixture_row_uncertified(absence))
+    }
+
+    /// A cached event from an earlier window can satisfy initial entry focus
+    /// before the reopened hub's fixture refresh lands; keep entry focus
+    /// pending until that refresh completes so an intermediate local-guide
+    /// publish cannot strand focus on an expired final.
+    fn fixture_event_awaiting_entry(self, event: &Event, snapshot: &Snapshot) -> bool {
+        let schedule = Schedule::for_league(&event.league.0);
+        let tracked =
+            schedule.followed_matchday || snapshot.fixture_leagues.contains(&event.league);
+        if !tracked || snapshot.evidence().covers(&event.league, self.window.get()) {
+            return false;
+        }
+        self.fixture_requests
+            .with(|requests| requests.pending.contains(&event.league))
+            || (!self.is_open_untracked() && self.fixture_enabled())
     }
 
     fn fixture_row_failed(self, absence: &Absence) -> bool {

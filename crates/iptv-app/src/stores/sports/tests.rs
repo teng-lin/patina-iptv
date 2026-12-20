@@ -4146,6 +4146,149 @@ fn an_older_read_cannot_spend_the_entry_focus_of_a_reopened_hub() {
     });
 }
 
+/// #1296. Reopening on a new day while the cached snapshot still holds an
+/// earlier window's upcoming fixture must not spend entry focus before the new
+/// window's fixture refresh completes; otherwise the pre-refresh local-guide
+/// publish falls back to yesterday's expired final and the post-refresh link
+/// locks focus onto it.
+#[test]
+fn reopen_into_new_day_keeps_entry_focus_until_fixture_refresh_completes() {
+    const DAY: i64 = 86_400;
+    let league = LeagueKey("premier-league".into());
+    let club = Team {
+        key: TeamKey("espn:soccer:premier-league:abb".into()),
+        name: "Abbotsleigh".into(),
+        initials: "ABB".into(),
+        short_name: None,
+    };
+    let hooks = Hooks {
+        espn_fixtures: true,
+        fixture_directory: [(league.clone(), vec![club.clone()])].into(),
+        ..Hooks::default()
+    };
+    with_store(hooks, |store| {
+        store.configure_fixtures(true, true);
+        store.restore_organization(Some(BrowsePreferences::default()), false);
+        let day1_today = Interval::new(NOW - 7 * 3_600, NOW + 17 * 3_600).unwrap();
+        let day1_window = Interval::new(day1_today.start(), day1_today.end() + 13 * DAY).unwrap();
+        let day2_now = NOW + DAY;
+        let day2_today = Interval::new(day2_now - 7 * 3_600, day2_now + 17 * 3_600).unwrap();
+        let day2_window = Interval::new(day2_today.start(), day2_today.end() + 13 * DAY).unwrap();
+
+        let mut local_final = event("local-guide-abb-kpr", -200 * 60, EventStatus::Final);
+        local_final.league = league.clone();
+        local_final.interval = Interval::new(NOW - 3 * 3_600 - 20 * 60, NOW - 3_600 - 20 * 60);
+        local_final.participants = vec![club.clone()];
+
+        let mut expired = local_final.clone();
+        expired.key = EventKey("generated-abb-kpr".into());
+
+        let mut next = event("generated-abb-riv", 3 * DAY, EventStatus::Scheduled);
+        next.league = league.clone();
+        next.interval = Interval::new(day2_now + 2 * DAY, day2_now + 2 * DAY + 2 * 3_600);
+        next.participants = vec![club.clone()];
+
+        let follows = SportsFollows {
+            teams: [club.key.clone()].into(),
+            ..SportsFollows::default()
+        };
+        store.set_time(NOW, day1_today, day1_window);
+        store.querying(
+            super::FixtureRequests {
+                generation: 1,
+                ..super::FixtureRequests::default()
+            },
+            false,
+        );
+        store.publish(Some(Snapshot {
+            events: vec![expired.clone(), next.clone()],
+            request: 1,
+            complete_fixture_windows: [(league.clone(), day1_window)].into(),
+            directory: [(league.clone(), vec![club.clone()])].into(),
+            follows: follows.clone(),
+            ..Snapshot::default()
+        }));
+        store.close();
+
+        // Reopen on Day 2 before Day 2's fixture window has been fetched.
+        store.set_time(day2_now, day2_today, day2_window);
+        store.show(true);
+        assert!(
+            store.entry_focus_pending.get(),
+            "Day 1's snapshot must not spend Day 2's entry focus"
+        );
+
+        // Read 2 starts with Premier League fixtures pending and publishes
+        // local guide events first (yesterday's expired final, no ESPN fixtures).
+        store.querying(
+            super::FixtureRequests {
+                pending: [league.clone()].into(),
+                generation: 2,
+                ..super::FixtureRequests::default()
+            },
+            true,
+        );
+        store.publish(Some(Snapshot {
+            events: vec![local_final.clone()],
+            request: 2,
+            directory: [(league.clone(), vec![club.clone()])].into(),
+            follows: follows.clone(),
+            ..Snapshot::default()
+        }));
+        assert!(
+            store.entry_focus_pending.get(),
+            "pre-refresh local publish must keep entry focus pending"
+        );
+
+        // Fixture refresh completes: local_final links to expired, and next returns.
+        let links = iptv_core::sports::identity::EventLinks::from_verified(
+            &[
+                iptv_core::sports::identity::EventRecord {
+                    key: local_final.key.clone(),
+                    persisted_at: None,
+                },
+                iptv_core::sports::identity::EventRecord {
+                    key: expired.key.clone(),
+                    persisted_at: None,
+                },
+            ],
+            &[iptv_core::sports::identity::VerifiedLink {
+                first: local_final.key,
+                second: expired.key.clone(),
+                authority: iptv_core::sports::identity::LinkAuthority::FixtureAlias(
+                    iptv_core::sports::FixtureRef {
+                        provider: "generated-provider".into(),
+                        sport: "soccer".into(),
+                        league: "premier-league".into(),
+                        event: "generated-abb-kpr".into(),
+                    },
+                ),
+                revision: "1".into(),
+            }],
+        );
+        store.querying(
+            super::FixtureRequests {
+                generation: 2,
+                ..super::FixtureRequests::default()
+            },
+            false,
+        );
+        store.publish(Some(Snapshot {
+            events: vec![expired, next.clone()],
+            links,
+            request: 2,
+            complete_fixture_windows: [(league.clone(), day2_window)].into(),
+            directory: [(league, vec![club])].into(),
+            follows,
+            ..Snapshot::default()
+        }));
+
+        assert_eq!(store.focus().group, GroupKey::Following);
+        assert_eq!(store.focus().event.as_ref(), Some(&next.key));
+        assert!(!store.entry_focus_pending.get());
+    });
+}
+
 #[test]
 fn user_navigation_before_delayed_reopen_publish_prevents_focus_theft() {
     const DAY: i64 = 86_400;
