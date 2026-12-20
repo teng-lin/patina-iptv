@@ -102,18 +102,7 @@ fn StuckApp() -> impl IntoElement {
     )
 }
 
-#[test]
-fn a_step_whose_work_never_ends_fails_at_its_bound_naming_the_token() {
-    let Some(_home) = ({
-        fn here() {}
-        crate::isolated::run_with_env(
-            ::std::any::type_name_of_val(&here),
-            &[("IPTV_TEST_LEDGER_WAIT_LIMIT_MS", "50")],
-        )
-    }) else {
-        return;
-    };
-    let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<StuckApp>())).unwrap();
+fn with_bound_watchdog<R>(run: impl FnOnce() -> R) -> R {
     // Real-time watchdog, well past the 50 ms bound: if the bound path is
     // missing the step never returns, so end the process with a clear message.
     let (done, watching) = std::sync::mpsc::channel::<()>();
@@ -130,8 +119,24 @@ fn a_step_whose_work_never_ends_fails_at_its_bound_naming_the_token() {
             std::process::exit(101);
         }
     });
-    let result = app.press("id:go");
+    let result = run();
     let _ = done.send(());
+    result
+}
+
+#[test]
+fn a_step_whose_work_never_ends_fails_at_its_bound_naming_the_token() {
+    let Some(_home) = ({
+        fn here() {}
+        crate::isolated::run_with_env(
+            ::std::any::type_name_of_val(&here),
+            &[("IPTV_TEST_LEDGER_WAIT_LIMIT_MS", "50")],
+        )
+    }) else {
+        return;
+    };
+    let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<StuckApp>())).unwrap();
+    let result = with_bound_watchdog(|| app.press("id:go"));
     let err = result.expect_err("the step must fail at its bound");
     assert!(
         err.contains("work was still in flight after 50 ms"),
@@ -350,17 +355,37 @@ fn a_step_after_a_release_waits_for_the_work_it_let_run() {
     );
 }
 
+const GATE_WAIT: Duration = Duration::from_secs(5);
+
+fn recv_gate_within<T>(rx: &std::sync::mpsc::Receiver<T>, what: &str, limit: Duration) -> T {
+    rx.recv_timeout(limit).unwrap_or_else(|err| {
+        panic!("ledger_wait_contract gate `{what}` missed handoff within {limit:?}: {err}")
+    })
+}
+
+fn recv_gate<T>(rx: &std::sync::mpsc::Receiver<T>, what: &str) -> T {
+    recv_gate_within(rx, what, crate::isolated::scaled_duration(GATE_WAIT))
+}
+
+struct ChainTestEnds {
+    a_allow: std::sync::mpsc::Sender<()>,
+    a_done_rx: std::sync::mpsc::Receiver<()>,
+    engine_apply_a: std::sync::mpsc::Sender<()>,
+    b_allow: std::sync::mpsc::Sender<()>,
+    b_done_rx: std::sync::mpsc::Receiver<()>,
+}
+
+struct ChainAppEnds {
+    a_allow_rx: std::sync::mpsc::Receiver<()>,
+    a_done: std::sync::mpsc::Sender<()>,
+    engine_apply_a_rx: std::sync::mpsc::Receiver<()>,
+    b_allow_rx: std::sync::mpsc::Receiver<()>,
+    b_done: std::sync::mpsc::Sender<()>,
+}
+
 struct ChainGates {
-    a_allow: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
-    a_allow_rx: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
-    a_done: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
-    a_done_rx: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
-    engine_apply_a: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
-    engine_apply_a_rx: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
-    b_allow: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
-    b_allow_rx: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
-    b_done: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
-    b_done_rx: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    test: std::sync::Mutex<Option<ChainTestEnds>>,
+    app: std::sync::Mutex<Option<ChainAppEnds>>,
 }
 
 impl ChainGates {
@@ -371,16 +396,20 @@ impl ChainGates {
         let (b_allow, b_allow_rx) = std::sync::mpsc::channel();
         let (b_done, b_done_rx) = std::sync::mpsc::channel();
         Self {
-            a_allow: std::sync::Mutex::new(Some(a_allow)),
-            a_allow_rx: std::sync::Mutex::new(Some(a_allow_rx)),
-            a_done: std::sync::Mutex::new(Some(a_done)),
-            a_done_rx: std::sync::Mutex::new(Some(a_done_rx)),
-            engine_apply_a: std::sync::Mutex::new(Some(engine_apply_a)),
-            engine_apply_a_rx: std::sync::Mutex::new(Some(engine_apply_a_rx)),
-            b_allow: std::sync::Mutex::new(Some(b_allow)),
-            b_allow_rx: std::sync::Mutex::new(Some(b_allow_rx)),
-            b_done: std::sync::Mutex::new(Some(b_done)),
-            b_done_rx: std::sync::Mutex::new(Some(b_done_rx)),
+            test: std::sync::Mutex::new(Some(ChainTestEnds {
+                a_allow,
+                a_done_rx,
+                engine_apply_a,
+                b_allow,
+                b_done_rx,
+            })),
+            app: std::sync::Mutex::new(Some(ChainAppEnds {
+                a_allow_rx,
+                a_done,
+                engine_apply_a_rx,
+                b_allow_rx,
+                b_done,
+            })),
         }
     }
 }
@@ -400,23 +429,24 @@ fn ChainApp() -> impl IntoElement {
         view()
             .test_id("go")
             .on_press(move || {
-                let gates = chain_gates();
-                let a_allow_rx = gates.a_allow_rx.lock().unwrap().take().expect("a_allow_rx");
-                let a_done = gates.a_done.lock().unwrap().take().expect("a_done");
-                let engine_apply_a_rx = gates
-                    .engine_apply_a_rx
+                let ChainAppEnds {
+                    a_allow_rx,
+                    a_done,
+                    engine_apply_a_rx,
+                    b_allow_rx,
+                    b_done,
+                } = chain_gates()
+                    .app
                     .lock()
                     .unwrap()
                     .take()
-                    .expect("engine_apply_a_rx");
-                let b_allow_rx = gates.b_allow_rx.lock().unwrap().take().expect("b_allow_rx");
-                let b_done = gates.b_done.lock().unwrap().take().expect("b_done");
+                    .expect("chain app gates");
 
                 let (post_a, res_a) = oneshot::channel::<()>();
                 let tok_a = work_ledger::begin_here("contract.chain_a");
                 std::thread::spawn(move || {
                     let running = tok_a.running();
-                    a_allow_rx.recv().unwrap();
+                    recv_gate(&a_allow_rx, "worker A release at BeforeEmptyCheck");
                     let _ = post_a.send(());
                     drop(running);
                     tok_a.delivered();
@@ -425,12 +455,12 @@ fn ChainApp() -> impl IntoElement {
 
                 let _task = spawn(async move {
                     if res_a.await.is_ok() {
-                        engine_apply_a_rx.recv().unwrap();
+                        recv_gate(&engine_apply_a_rx, "engine apply A at BeforePostEmptyDrive");
                         let (post_b, res_b) = oneshot::channel::<&'static str>();
                         let tok_b = work_ledger::begin_here("contract.chain_b");
                         std::thread::spawn(move || {
                             let running = tok_b.running();
-                            b_allow_rx.recv().unwrap();
+                            recv_gate(&b_allow_rx, "worker B release at BeforeRecheck");
                             let _ = post_b.send("done");
                             drop(running);
                             tok_b.delivered();
@@ -459,18 +489,27 @@ fn ChainApp() -> impl IntoElement {
 fn a_step_applies_chained_work_that_finishes_before_the_recheck() {
     let Some(_home) = isolated!() else { return };
     let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<ChainApp>())).unwrap();
-    let gates = chain_gates();
-    let mut a_allow = gates.a_allow.lock().unwrap().take();
-    let mut a_done_rx = gates.a_done_rx.lock().unwrap().take();
-    let mut engine_apply_a = gates.engine_apply_a.lock().unwrap().take();
-    let mut b_allow = gates.b_allow.lock().unwrap().take();
-    let mut b_done_rx = gates.b_done_rx.lock().unwrap().take();
+    let ChainTestEnds {
+        a_allow,
+        a_done_rx,
+        engine_apply_a,
+        b_allow,
+        b_done_rx,
+    } = chain_gates()
+        .test
+        .lock()
+        .unwrap()
+        .take()
+        .expect("chain test gates");
+    let mut a_handoff = Some((a_allow, a_done_rx));
+    let mut engine_apply_a = Some(engine_apply_a);
+    let mut b_handoff = Some((b_allow, b_done_rx));
 
-    let _hook = iptv_test_headless::ledger_wait::on_wait_point(move |point| match point {
+    app.set_wait_point_hook(move |point| match point {
         iptv_test_headless::ledger_wait::WaitPoint::BeforeEmptyCheck => {
-            if let (Some(allow), Some(done_rx)) = (a_allow.take(), a_done_rx.take()) {
+            if let Some((allow, done_rx)) = a_handoff.take() {
                 allow.send(()).unwrap();
-                done_rx.recv().unwrap();
+                recv_gate(&done_rx, "worker A finished before empty check");
             }
         }
         iptv_test_headless::ledger_wait::WaitPoint::BeforePostEmptyDrive => {
@@ -479,14 +518,15 @@ fn a_step_applies_chained_work_that_finishes_before_the_recheck() {
             }
         }
         iptv_test_headless::ledger_wait::WaitPoint::BeforeRecheck => {
-            if let (Some(allow), Some(done_rx)) = (b_allow.take(), b_done_rx.take()) {
+            if let Some((allow, done_rx)) = b_handoff.take() {
                 allow.send(()).unwrap();
-                done_rx.recv().unwrap();
+                recv_gate(&done_rx, "worker B finished before recheck");
             }
         }
     });
 
     app.press("id:go").unwrap();
+    app.clear_wait_point_hook();
     assert!(
         app.shows("done"),
         "the step returned before child worker B's posted result was applied"
@@ -542,7 +582,7 @@ fn ParkedRecheckApp() -> impl IntoElement {
                     tok.delivered();
                     let _ = p_done.send(());
                 });
-                parked_rx.recv().unwrap();
+                recv_gate(&parked_rx, "parked worker P parked before press returns");
                 let _task = spawn(async move {
                     if let Ok(next) = result.await {
                         shown.set(next);
@@ -566,19 +606,42 @@ fn a_step_applies_parked_work_released_before_the_recheck() {
     let parking = gates.parking.clone();
     let mut p_done_rx = gates.p_done_rx.lock().unwrap().take();
 
-    let _hook = iptv_test_headless::ledger_wait::on_wait_point(move |point| {
+    app.set_wait_point_hook(move |point| {
         if point == iptv_test_headless::ledger_wait::WaitPoint::BeforeRecheck
             && let Some(done_rx) = p_done_rx.take()
         {
             parking.release();
-            done_rx.recv().unwrap();
+            recv_gate(&done_rx, "released parked worker P finished before recheck");
         }
     });
 
     app.press("id:go").unwrap();
+    app.clear_wait_point_hook();
     assert!(
         app.shows("from_parked"),
         "the step returned before the released parked worker's posted result was applied"
+    );
+}
+
+/// Control proving that a missing gate handoff fails promptly with the gate
+/// name instead of hanging the isolated process.
+#[test]
+fn a_missing_gate_handoff_fails_fast_naming_the_gate() {
+    let (_never_sent, rx) = std::sync::mpsc::channel::<()>();
+    let limit = crate::isolated::scaled_duration(Duration::from_millis(20));
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        recv_gate_within(&rx, "engine apply A missing handoff", limit);
+    }))
+    .expect_err("a missing gate handoff must panic at its scaled watchdog bound");
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("");
+    assert!(
+        message
+            .contains("ledger_wait_contract gate `engine apply A missing handoff` missed handoff"),
+        "unexpected panic message: {message}"
     );
 }
 
@@ -597,16 +660,19 @@ fn a_step_whose_recheck_keeps_seeing_new_work_fails_at_its_bound() {
         return;
     };
     let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<TimerApp>())).unwrap();
-    let _hook = iptv_test_headless::ledger_wait::on_wait_point(|point| {
+    app.set_wait_point_hook(|point| {
         if point == iptv_test_headless::ledger_wait::WaitPoint::BeforeRecheck {
             work_ledger::begin_here("contract.churn").delivered();
         }
     });
-    let err = app
-        .press("id:go")
+    let err = with_bound_watchdog(|| app.press("id:go"))
         .expect_err("continuous recheck churn must fail at the ledger wait bound");
     assert!(
         err.contains("work was still in flight after 50 ms (ledger wait)"),
+        "{err}"
+    );
+    assert!(
+        err.contains("none (ledger changed during recheck)"),
         "{err}"
     );
 }

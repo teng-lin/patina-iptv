@@ -1574,6 +1574,35 @@ mod tests {
         );
 
         let running = token.running();
+        // Bare Hold unpark (without Parking::release) advances generation.
+        let bare_hold = hold();
+        let s_bare_parked = snapshot();
+        assert!(
+            s_bare_parked
+                .held_names()
+                .iter()
+                .all(|(name, _)| name != "test.snap_lifecycle"),
+            "held token is excluded from snapshot held_names"
+        );
+        drop(bare_hold);
+        let s_bare_unparked = snapshot();
+        assert!(s_bare_unparked.generation() > s_bare_parked.generation());
+        assert!(
+            s_bare_unparked
+                .held_names()
+                .iter()
+                .any(|(name, n)| name == "test.snap_lifecycle" && *n == 1)
+        );
+
+        // Queue-thread unpark (without Parking::release) advances generation.
+        let queue = Queue::new();
+        let _serving = queue.serve();
+        let queue_hold = hold();
+        let s_queue_parked = snapshot();
+        drop(queue_hold);
+        let s_queue_unparked = snapshot();
+        assert!(s_queue_unparked.generation() > s_queue_parked.generation());
+
         let parking = Parking::new();
         parking.park();
         let s2 = snapshot();
