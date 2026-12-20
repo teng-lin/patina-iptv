@@ -34,14 +34,18 @@ import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.max
 
-/** Reads a Patina library code off a gray camera image (`qr_reader.rs`). */
+/** Reads a QR code off a gray camera image (`qr_reader.rs`). */
 internal object QrReader {
-    /** The code in the middle square of [luma], whose [height] rows are [stride] bytes apart, or null. */
+    /**
+     * The code in the middle square of [luma], whose [height] rows are [stride] bytes apart, or null.
+     * When [anyText] is false, only Patina library codes are accepted; when true, any UTF-8 QR text.
+     */
     external fun read(
         luma: ByteBuffer,
         width: Int,
         height: Int,
         stride: Int,
+        anyText: Boolean,
     ): String?
 }
 
@@ -78,9 +82,13 @@ internal object ScannerPicture {
 }
 
 /**
- * The Import screen's viewfinder (`tv.scanner`, `qr_scan.rs`): shows the
- * camera and reads frames until one holds a Patina library code, then stops
- * the camera and emits `code` `{"code"}` once. No picture is ever stored.
+ * Live QR code viewfinder (`tv.scanner`, `qr_scan.rs`): shows the camera and
+ * reads frames until one holds a matching QR code, then stops the camera and
+ * emits `code` `{"code"}` once. No picture is ever stored.
+ *
+ * The `mode` prop selects what codes are accepted: `"ticket"` (default) accepts
+ * only Patina library sync codes, while `"text"` accepts any non-empty UTF-8
+ * QR code (such as VPN links or configs).
  *
  * It asks for the camera permission when it appears, and again whenever its
  * `asks` prop grows; when Android no longer asks, that opens the app's page in
@@ -127,6 +135,10 @@ internal class ScannerComponent(
     private var silent = false
     private var found = false
     private var state: String? = null
+
+    /** Read on the scanner thread, updated from `setProp("mode", ...)` on main. */
+    @Volatile
+    private var anyText = false
 
     private val finder =
         object : TextureView(activity) {
@@ -180,11 +192,15 @@ internal class ScannerComponent(
         name: String,
         value: Any?,
     ) {
-        if (name != "asks") return
-        val next = (value as? Number)?.toInt() ?: return
-        val before = asks
-        asks = next
-        if (before != null && next > before) askAgain()
+        when (name) {
+            "mode" -> anyText = (value as? String) == "text"
+            "asks" -> {
+                val next = (value as? Number)?.toInt() ?: return
+                val before = asks
+                asks = next
+                if (before != null && next > before) askAgain()
+            }
+        }
     }
 
     override fun destroy() = stop()
@@ -352,7 +368,7 @@ internal class ScannerComponent(
             try {
                 images.acquireLatestImage()?.use { image ->
                     val luma = image.planes[0]
-                    QrReader.read(luma.buffer, image.width, image.height, luma.rowStride)
+                    QrReader.read(luma.buffer, image.width, image.height, luma.rowStride, anyText)
                 }
             } catch (_: IllegalStateException) {
                 null // The camera went away under this frame.

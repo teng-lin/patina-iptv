@@ -1,12 +1,32 @@
-//! Reading a library code off another device's screen, and handing this
-//! device's code over as text.
+//! Reading QR codes off another device's screen (both Patina library sync codes
+//! and arbitrary UTF-8 payloads such as VPN links/configs), and handing a code
+//! over as text.
 //!
 //! Android shows a live viewfinder ([`viewfinder`], `ScannerComponent.kt`)
-//! that reads the code by itself. An iPad only has the system's camera screen
-//! ([`take_photo`]). Desktops, TVs and the browser host have no camera to read
-//! a code with.
+//! that reads the code automatically. An iPad only has the system's camera
+//! screen ([`take_photo`]). Desktops, TVs and the browser host have no camera
+//! to read a code with.
 
+use iptv_core::capabilities::{FormFactor, Platform};
 use nsh_core::prelude::*;
+
+/// What kind of QR payload the scanner accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QrScanMode {
+    /// A Patina library sync code (`PATINA-SYNC:...`).
+    Ticket,
+    /// Any non-empty UTF-8 text (e.g. VPN subscription URL, server URI, or WireGuard config).
+    Text,
+}
+
+impl QrScanMode {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ticket => "ticket",
+            Self::Text => "text",
+        }
+    }
+}
 
 /// How this device can read a code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,9 +39,9 @@ pub(crate) enum CameraKind {
 }
 
 /// What the viewfinder reports.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ScannerEvent {
-    /// A library code was read. Sent once: the camera has stopped.
+    /// A matching QR code was read. Sent once: the camera has stopped.
     Code(String),
     Live,
     Denied,
@@ -58,13 +78,16 @@ pub(crate) enum PhotoScan {
     Failed,
 }
 
-/// The live camera picture. It asks for the camera permission when it appears
-/// and again each time `asks` changes.
+/// The live camera picture. `mode` selects whether only Patina sync tickets or
+/// any UTF-8 QR code is accepted. It asks for the camera permission when it
+/// appears and again each time `asks` changes.
 pub(crate) fn viewfinder(
+    mode: QrScanMode,
     asks: impl Fn() -> u64 + 'static,
     on_event: impl Fn(ScannerEvent) + 'static,
 ) -> NativeView {
     native("tv.scanner")
+        .prop("mode", serde_json::Value::from(mode.as_str()))
         .prop("asks", move || serde_json::Value::from(asks()))
         .on_native_event(move |event: &NativeEvent| {
             if let Some(event) = ScannerEvent::of(event) {
@@ -101,27 +124,32 @@ pub(crate) async fn photo_available() -> bool {
     }
 }
 
-/// Opens the system's camera screen and reads the code off the photo.
-pub(crate) async fn take_photo() -> PhotoScan {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        capture_and_decode(iptv_sync::qr::decode_ticket_from_jpeg).await
-    }
-    #[cfg(target_family = "wasm")]
-    {
-        PhotoScan::Failed
+/// How `platform` + `form_factor` can scan a QR code.
+pub(crate) async fn camera_kind(platform: Platform, form_factor: FormFactor) -> CameraKind {
+    match (platform, form_factor) {
+        (_, FormFactor::Tv) => CameraKind::None,
+        (Platform::Ipad, _) if photo_available().await => CameraKind::Photo,
+        (Platform::Ipad, _) => CameraKind::None,
+        (Platform::Android, _) | (_, FormFactor::Phone | FormFactor::Tablet) => {
+            CameraKind::Viewfinder
+        }
+        _ => CameraKind::None,
     }
 }
 
-/// Opens the system's camera screen and reads any UTF-8 QR code off the photo
-/// (for VPN subscription URLs, server URIs, or WireGuard configs).
-pub(crate) async fn take_text_photo() -> PhotoScan {
+/// Opens the system's camera screen and reads a QR code matching `mode` off the photo.
+pub(crate) async fn take_photo(mode: QrScanMode) -> PhotoScan {
     #[cfg(not(target_family = "wasm"))]
     {
-        capture_and_decode(iptv_sync::qr::decode_text_from_jpeg).await
+        let decoder = match mode {
+            QrScanMode::Ticket => iptv_sync::qr::decode_ticket_from_jpeg,
+            QrScanMode::Text => iptv_sync::qr::decode_text_from_jpeg,
+        };
+        capture_and_decode(decoder).await
     }
     #[cfg(target_family = "wasm")]
     {
+        let _ = mode;
         PhotoScan::Failed
     }
 }

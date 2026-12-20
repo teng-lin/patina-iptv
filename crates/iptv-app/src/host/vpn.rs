@@ -82,7 +82,6 @@ pub(crate) enum VpnCommand {
     ImportText(String),
     ImportRaw(Zeroizing<Vec<u8>>),
     PasteClipboard,
-    ScanQr,
     ImportFile,
     SavePending {
         pending: PendingImport,
