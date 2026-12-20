@@ -701,25 +701,32 @@ mod tests {
             );
         }
 
+        let tls_json = r#""tls":{"enabled":true,"server_name":"edge.test"}"#;
         let mut sing_entries = vec![
             format!(
-                r#"{{"tag":"vmess","type":"vmess","server":"192.0.2.1","server_port":{},"uuid":"{TEST_UUID}","alter_id":0,"security":"aes-128-gcm","tls":{{"enabled":true,"server_name":"edge.test"}}}}"#,
-                ports[0]
+                concat!(
+                    r#"{{"tag":"vmess","type":"vmess","server":"192.0.2.1","server_port":{},"#,
+                    r#""uuid":"{}","alter_id":0,"security":"aes-128-gcm",{}}}"#
+                ),
+                ports[0], TEST_UUID, tls_json
             ),
             format!(
-                r#"{{"tag":"vless","type":"vless","server":"192.0.2.1","server_port":{},"uuid":"{TEST_UUID}","tls":{{"enabled":true,"server_name":"edge.test"}}}}"#,
+                r#"{{"tag":"vless","type":"vless","server":"192.0.2.1","server_port":{},"uuid":"{TEST_UUID}",{tls_json}}}"#,
                 ports[1]
             ),
             format!(
-                r#"{{"tag":"hysteria2","type":"hysteria2","server":"192.0.2.1","server_port":{},"password":"generated-secret","tls":{{"enabled":true,"server_name":"edge.test"}}}}"#,
+                r#"{{"tag":"hysteria2","type":"hysteria2","server":"192.0.2.1","server_port":{},"password":"generated-secret",{tls_json}}}"#,
                 ports[2]
             ),
             format!(
-                r#"{{"tag":"socks5","type":"socks","server":"192.0.2.1","server_port":{},"version":"5","username":"generated","password":"generated-secret","tls":{{"enabled":true,"server_name":"edge.test"}}}}"#,
-                ports[3]
+                concat!(
+                    r#"{{"tag":"socks5","type":"socks","server":"192.0.2.1","server_port":{},"#,
+                    r#""version":"5","username":"generated","password":"generated-secret",{}}}"#
+                ),
+                ports[3], tls_json
             ),
             format!(
-                r#"{{"tag":"http","type":"http","server":"192.0.2.1","server_port":{},"username":"generated","password":"generated-secret","tls":{{"enabled":true,"server_name":"edge.test"}}}}"#,
+                r#"{{"tag":"http","type":"http","server":"192.0.2.1","server_port":{},"username":"generated","password":"generated-secret",{tls_json}}}"#,
                 ports[4]
             ),
         ];
