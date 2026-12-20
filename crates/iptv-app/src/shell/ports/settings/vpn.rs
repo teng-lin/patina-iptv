@@ -198,6 +198,20 @@ pub(crate) async fn set_dns(runtime: &Runtime, dns: IpAddr) -> bool {
     }
 }
 
+pub(crate) async fn set_cert_pin(runtime: &Runtime, pin: Option<[u8; 32]>) -> bool {
+    if vpn::operation(runtime, Operation::SetCertPin(pin)).await == Some(Status::Saved) {
+        notify(if pin.is_some() {
+            tr("Certificate pin updated.")
+        } else {
+            tr("Certificate pin cleared.")
+        });
+        true
+    } else {
+        notify(tr("Could not update certificate pin."));
+        false
+    }
+}
+
 pub(crate) async fn update_servers(runtime: &Runtime) -> bool {
     let state = runtime
         .network()

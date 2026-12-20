@@ -136,7 +136,13 @@ sing-box 1.14.9, OpenSSL, iproute2 and unprivileged Linux namespaces available.
 Build the locked iptv-tunnel tests first so Cargo can work offline. The script
 starts a private loopback network with synthetic TCP and DNS servers. It checks
 VMess, VLESS, Hysteria 2, SOCKS5 and HTTP CONNECT over TLS, and six Shadowsocks
-methods. A temporary certificate is pinned only by the test. The mock server
+methods. An ephemeral test CA signs the `edge.test` leaf certificate: VMess,
+VLESS, SOCKS5 and HTTP CONNECT verify the real X.509 chain and hostname against
+that CA via `additional_roots` (without a leaf pin); Hysteria 2 uses a leaf pin
+for the positive run and is also checked without a pin to confirm untrusted CAs
+are rejected. The live run also round-trips Clash YAML, sing-box JSON and
+v2rayN Base64 subscription feeds through `iptv_net::subscription::Feed` and
+fetches over the resulting adapters. The mock server
 rejects every destination except the two test services. Public-shaped IPv4
 and IPv6 answers are routed to the same local echo server as the private
 answer. Each configuration must reject mixed and empty answers, a public
@@ -148,8 +154,33 @@ reject a request. After the process resumes, every adapter must authenticate
 again and fetch the expected response through the original client.
 
 The ordinary unit suite needs no installed proxy binary. It constructs all
-11 adapters and checks that a plaintext response cannot activate the four
-TCP profiles requiring TLS, including during the initial handshake.
+11 adapters, round-trips Clash/sing-box/v2rayN feeds into adapters, checks that
+a plaintext response cannot activate the four TCP profiles requiring TLS, and
+verifies real BoringSSL WebPKI CA-chain, SAN hostname and expiry enforcement
+against local `TlsServer` acceptors.
+
+## Physical phone / tablet QR testing
+
+Use `experiments/meow-rs/device-qr.py` to generate scannable terminal QR codes
+(and optional `.conf`/`.png` files) for Patina's in-app VPN QR scanner, and
+optionally serve live `sing-box` inbounds with `--serve`:
+
+```sh
+# Shadowsocks over LAN (no TLS certificate required):
+python3 experiments/meow-rs/device-qr.py --host <LAN-IP> --serve
+
+# All protocols over LAN with an ephemeral self-signed cert pinned via SHA-256 CertPin:
+python3 experiments/meow-rs/device-qr.py --host <LAN-IP> --self-signed --serve
+
+# Full protocol matrix with a Mozilla-trusted certificate (e.g. Let's Encrypt):
+python3 experiments/meow-rs/device-qr.py --host <PUBLIC-OR-LAN-IP> \
+  --sni <HOSTNAME> --cert /path/to/fullchain.pem --key /path/to/privkey.pem --serve
+```
+
+Shipping Patina builds never disable TLS verification (`SkipVerify`/`insecure`
+are rejected). Self-signed certificates are supported only by pinning the exact
+SHA-256 certificate digest (`CertPin=<64-hex>` in `.conf`, `pinSHA256=` in
+`hy2://`, or `fingerprint:` in Clash YAML).
 
 ## App controller and private library
 

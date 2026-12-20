@@ -3719,6 +3719,7 @@ dependencies = [
  "meow-common",
  "meow-proxy",
  "meow-transport",
+ "rcgen",
  "tokio",
  "zeroize",
 ]

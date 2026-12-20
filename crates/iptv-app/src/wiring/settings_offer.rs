@@ -73,6 +73,7 @@ pub const COMMANDS: &[&str] = &[
     "vpn.server",
     "vpn.update_servers",
     "vpn.dns",
+    "vpn.cert_pin",
     "vpn.setup_phone",
     "vpn.scan_qr",
     "vpn.paste",
@@ -308,6 +309,7 @@ pub fn offer(device: Device, key: &str) -> Offer {
             | "vpn.server"
             | "vpn.update_servers"
             | "vpn.dns"
+            | "vpn.cert_pin"
             | "vpn.setup_phone"
             | "vpn.scan_qr"
             | "vpn.paste"
@@ -557,6 +559,7 @@ mod tests {
                 "vpn.server",
                 "vpn.update_servers",
                 "vpn.dns",
+                "vpn.cert_pin",
                 "vpn.setup_phone",
                 "vpn.scan_qr",
                 "vpn.paste",

@@ -385,6 +385,8 @@ pub(crate) fn summary(dir: &Path) -> Result<VpnSummary> {
             server_label,
             dns,
             dns_from_config,
+            cert_pin: parsed.cert_pin(),
+            supports_cert_pin: parsed.supports_cert_pin(),
             has_subscription: rec.url.is_some(),
             servers,
             selected_server,
@@ -440,13 +442,28 @@ fn select_server(dir: &Path, root: &[u8], index: usize) -> Result<()> {
 fn update_dns(dir: &Path, root: &[u8], dns: IpAddr) -> Result<()> {
     let data = read_record(dir, root)?;
     let mut rec = parse_record(&data)?;
+    let prev_pin = Profile::parse(&rec.raw).ok().and_then(|p| p.cert_pin());
     if let Some((label, body)) = rec.nodes.get(rec.selected) {
         let node = Node::from_cached(label.clone(), body.clone()).ok_or(Unavailable)?;
-        rec.raw = node.profile(dns).ok_or(Unavailable)?;
+        let mut raw = node.profile(dns).ok_or(Unavailable)?;
+        if let Some(pin) = prev_pin
+            && let Some(pinned) = Profile::with_cert_pin(&raw, Some(pin))
+        {
+            raw = pinned;
+        }
+        rec.raw = raw;
     } else {
         rec.raw = Profile::with_dns(&rec.raw, dns).ok_or(Unavailable)?;
     }
     rec.dns = Some(dns);
+    let encoded = encode_v2(&rec)?;
+    publish(dir, root, &encoded, true)
+}
+
+fn update_cert_pin(dir: &Path, root: &[u8], pin: Option<[u8; 32]>) -> Result<()> {
+    let data = read_record(dir, root)?;
+    let mut rec = parse_record(&data)?;
+    rec.raw = Profile::with_cert_pin(&rec.raw, pin).ok_or(Unavailable)?;
     let encoded = encode_v2(&rec)?;
     publish(dir, root, &encoded, true)
 }
@@ -581,6 +598,12 @@ pub(crate) fn run(dir: &Path, op: Operation) -> Result<Status> {
         Operation::SetDns(dns) => {
             let root = root_secret()?;
             with_live_slot(dir, |_lock| update_dns(dir, &root, dns))?;
+            control::reconnect();
+            Ok(Status::Saved)
+        }
+        Operation::SetCertPin(pin) => {
+            let root = root_secret()?;
+            with_live_slot(dir, |_lock| update_cert_pin(dir, &root, pin))?;
             control::reconnect();
             Ok(Status::Saved)
         }
@@ -817,6 +840,29 @@ mod tests {
         update_dns(dir.path(), &root, dns2).unwrap();
         let p2 = load(dir.path(), &root).unwrap();
         assert_eq!(p2.dns(), dns2);
+        // Shadowsocks does not support TLS certificate pinning.
+        assert!(update_cert_pin(dir.path(), &root, Some([0xab; 32])).is_err());
+
+        // TLS proxy cached server supports pinning, preserves pin across DNS updates, and clears.
+        let tls_dir = tempfile::tempdir().unwrap();
+        let tls_nodes = vec![CachedNode {
+            label: "Edge".into(),
+            protocol: "VLESS",
+            body: Zeroizing::new(
+                "[VLESS]\nEndpoint=192.0.2.12:443\nServerName=edge.test\nUUID=01234567-89ab-4cde-abcd-0123456789ab\n"
+                    .into(),
+            ),
+        }];
+        save_cached(tls_dir.path(), &root, None, tls_nodes, 0, dns1, false).unwrap();
+        let pin = [0xab; 32];
+        update_cert_pin(tls_dir.path(), &root, Some(pin)).unwrap();
+        assert_eq!(load(tls_dir.path(), &root).unwrap().cert_pin(), Some(pin));
+        update_dns(tls_dir.path(), &root, dns2).unwrap();
+        let after_dns = load(tls_dir.path(), &root).unwrap();
+        assert_eq!(after_dns.dns(), dns2);
+        assert_eq!(after_dns.cert_pin(), Some(pin));
+        update_cert_pin(tls_dir.path(), &root, None).unwrap();
+        assert_eq!(load(tls_dir.path(), &root).unwrap().cert_pin(), None);
 
         // Direct WireGuard profile has 0 cached servers — must never underflow.
         let wg_dir = tempfile::tempdir().unwrap();

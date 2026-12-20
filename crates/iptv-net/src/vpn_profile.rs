@@ -12,6 +12,7 @@ pub enum Profile {
 pub struct Proxy {
     pub endpoint: SocketAddr,
     pub server_name: Option<String>,
+    pub cert_pin: Option<[u8; 32]>,
     pub dns: IpAddr,
     pub auth: Auth,
 }
@@ -75,6 +76,52 @@ impl Profile {
             Self::WireGuard(w) => w.dns[0],
             Self::Proxy(p) => p.dns,
         }
+    }
+
+    pub fn cert_pin(&self) -> Option<[u8; 32]> {
+        match self {
+            Self::WireGuard(_) => None,
+            Self::Proxy(p) => p.cert_pin,
+        }
+    }
+
+    pub fn supports_cert_pin(&self) -> bool {
+        matches!(
+            self,
+            Self::Proxy(p) if !matches!(p.auth, Auth::Shadowsocks { .. })
+        )
+    }
+
+    /// Set, replace, or clear the `CertPin=` line in a validated TLS proxy profile.
+    /// Returns `None` for WireGuard or Shadowsocks profiles.
+    pub fn with_cert_pin(raw: &[u8], pin: Option<[u8; 32]>) -> Option<Zeroizing<Vec<u8>>> {
+        let parsed = Self::parse(raw).ok()?;
+        if !parsed.supports_cert_pin() {
+            return None;
+        }
+        let text = std::str::from_utf8(raw).ok()?;
+        let mut out = Zeroizing::new(String::with_capacity(text.len() + 80));
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if let Some((key, _)) = trimmed.split_once('=')
+                && key.trim() == "CertPin"
+            {
+                continue;
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+        if let Some(pin) = pin {
+            use std::fmt::Write as _;
+            out.push_str("CertPin=");
+            for byte in pin {
+                let _ = write!(out, "{byte:02x}");
+            }
+            out.push('\n');
+        }
+        let bytes = Zeroizing::new(out.as_bytes().to_vec());
+        Self::parse(&bytes).ok()?;
+        Some(bytes)
     }
 
     /// Replace the `DNS=` line in a validated profile with `dns`, preserving all other fields.
@@ -145,6 +192,7 @@ impl Profile {
         }
         let mut endpoint = None;
         let mut server_name = None;
+        let mut cert_pin = None;
         let mut dns = None;
         let mut auth = None;
         let mut username = None;
@@ -179,6 +227,9 @@ impl Profile {
                         return Err(Invalid::Address);
                     }
                     server_name = Some(value.to_owned());
+                }
+                "CertPin" if cert_pin.is_none() && protocol != "[Shadowsocks]" => {
+                    cert_pin = Some(parse_cert_pin(value)?);
                 }
                 "DNS" if dns.is_none() => {
                     let ip = value.parse().map_err(|_| Invalid::Dns)?;
@@ -247,10 +298,40 @@ impl Profile {
         Ok(Self::Proxy(Proxy {
             endpoint: endpoint.ok_or(Invalid::Endpoint)?,
             server_name,
+            cert_pin,
             dns: dns.ok_or(Invalid::Dns)?,
             auth,
         }))
     }
+}
+
+/// Parse a 64-character hex SHA-256 certificate pin (optional `:` separators).
+/// Rejects all-zero digests so an empty/placeholder pin never validates.
+pub fn parse_cert_pin(text: &str) -> Result<[u8; 32], Invalid> {
+    let mut hex = [0u8; 64];
+    let mut len = 0usize;
+    for b in text.bytes() {
+        if b == b':' {
+            continue;
+        }
+        if !b.is_ascii_hexdigit() || len >= 64 {
+            return Err(Invalid::Key);
+        }
+        hex[len] = b;
+        len += 1;
+    }
+    if len != 64 {
+        return Err(Invalid::Key);
+    }
+    let hex_str = std::str::from_utf8(&hex).map_err(|_| Invalid::Key)?;
+    let mut out = [0u8; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex_str[i * 2..i * 2 + 2], 16).map_err(|_| Invalid::Key)?;
+    }
+    if out == [0; 32] {
+        return Err(Invalid::Key);
+    }
+    Ok(out)
 }
 
 fn uuid(text: &str) -> Result<Zeroizing<[u8; 16]>, Invalid> {
@@ -373,11 +454,23 @@ mod tests {
                 raw.replace("192.0.2.2", "127.0.0.1"),
                 format!("{raw}\nDNS=192.0.2.3"),
                 format!("{raw}\nSkipVerify=true"),
+                format!(
+                    "{raw}\nCertPin=0000000000000000000000000000000000000000000000000000000000000000"
+                ),
+                format!("{raw}\nCertPin=not-hex"),
                 format!("{raw}\n[Peer]"),
             ] {
                 assert!(Profile::parse(invalid.as_bytes()).is_err());
             }
+            let pin = "ab".repeat(32);
+            let pinned = format!("{raw}\nCertPin={pin}");
+            let Ok(Profile::Proxy(parsed)) = Profile::parse(pinned.as_bytes()) else {
+                panic!("expected valid pinned proxy for {protocol}");
+            };
+            assert_eq!(parsed.cert_pin, Some([0xab; 32]));
         }
+        let ss_pinned = "[Shadowsocks]\nEndpoint=192.0.2.1:8388\nDNS=192.0.2.2\nMethod=aes-256-gcm\nPassword=gen\nCertPin=abababababababababababababababababababababababababababababababab";
+        assert!(Profile::parse(ss_pinned.as_bytes()).is_err());
     }
 
     #[test]
@@ -390,5 +483,21 @@ mod tests {
             "1.1.1.1".parse::<IpAddr>().unwrap()
         );
         assert!(Profile::with_dns(raw, "127.0.0.1".parse().unwrap()).is_none());
+    }
+
+    #[test]
+    fn with_cert_pin_sets_replaces_clears_and_rejects_shadowsocks() {
+        let raw = b"[VLESS]\nEndpoint=192.0.2.1:443\nServerName=edge.test\nUUID=01234567-89ab-4cde-abcd-0123456789ab\nDNS=192.0.2.2\n";
+        let pin1 = [0xab; 32];
+        let pin2 = [0xcd; 32];
+        let set = Profile::with_cert_pin(raw, Some(pin1)).unwrap();
+        assert_eq!(Profile::parse(&set).unwrap().cert_pin(), Some(pin1));
+        let replaced = Profile::with_cert_pin(&set, Some(pin2)).unwrap();
+        assert_eq!(Profile::parse(&replaced).unwrap().cert_pin(), Some(pin2));
+        let cleared = Profile::with_cert_pin(&replaced, None).unwrap();
+        assert_eq!(Profile::parse(&cleared).unwrap().cert_pin(), None);
+
+        let ss = b"[Shadowsocks]\nEndpoint=192.0.2.1:8388\nMethod=aes-256-gcm\nPassword=gen\nDNS=192.0.2.2\n";
+        assert!(Profile::with_cert_pin(ss, Some(pin1)).is_none());
     }
 }

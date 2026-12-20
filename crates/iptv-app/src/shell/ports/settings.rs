@@ -73,6 +73,7 @@ impl SettingsPort for LiveSettingsPort {
                 }
                 VpnCommand::UpdateServers => VpnReply::Ok(vpn::update_servers(&runtime).await),
                 VpnCommand::SetDns(dns) => VpnReply::Ok(vpn::set_dns(&runtime, dns).await),
+                VpnCommand::SetCertPin(pin) => VpnReply::Ok(vpn::set_cert_pin(&runtime, pin).await),
                 VpnCommand::RemoveProfile => VpnReply::Ok(vpn::remove_profile(&runtime).await),
                 VpnCommand::Retry => {
                     vpn::retry(&runtime).await;

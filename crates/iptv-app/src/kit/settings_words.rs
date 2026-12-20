@@ -168,6 +168,7 @@ pub fn label(key: &str) -> &'static str {
         "vpn.server" => tr("Server"),
         "vpn.update_servers" => tr("Update server list"),
         "vpn.dns" => tr("DNS server"),
+        "vpn.cert_pin" => tr("Certificate pin"),
         "vpn.setup_phone" => tr("Set up from phone"),
         "vpn.scan_qr" => tr("Scan QR code"),
         "vpn.paste" => tr("Paste from clipboard"),

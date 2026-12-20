@@ -94,6 +94,7 @@ impl SettingsPort for FakeSettingsPort {
             | VpnCommand::SelectServer(_)
             | VpnCommand::UpdateServers
             | VpnCommand::SetDns(_)
+            | VpnCommand::SetCertPin(_)
             | VpnCommand::RemoveProfile => Box::pin(async { VpnReply::Ok(true) }),
             VpnCommand::Retry => Box::pin(async { VpnReply::Done }),
             VpnCommand::StartPhoneHandoff => Box::pin(async { VpnReply::Handoff(None) }),
@@ -193,6 +194,7 @@ impl SettingsPort for FakeSettingsPort {
             | "vpn.server"
             | "vpn.update_servers"
             | "vpn.dns"
+            | "vpn.cert_pin"
             | "vpn.setup_phone"
             | "vpn.scan_qr"
             | "vpn.paste"
