@@ -66,6 +66,7 @@ KNOWN_OPERATIONS = (
     "playback_retirement",
     "live_viewing_capacity",
     "recording_startup",
+    "import_worker",
 )
 
 # All wired seams run in the default nightly sweep.
@@ -123,6 +124,7 @@ NIGHTLY_SWEEP_TARGETS: dict[str, tuple[str, ...]] = {
     "playback_retirement": ("cov_nav", "guide_player_windows",),
     "live_viewing_capacity": ("cov_nav", "guide_player_windows",),
     "recording_startup": ("desktop_workflows",),
+    "import_worker": ("foundation_repair",),
 }
 
 # Helper and source-scanning modules under crates/iptv-app/tests/app/ that do
