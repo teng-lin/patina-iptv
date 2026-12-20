@@ -143,12 +143,35 @@ pub fn reset_imports(owner: &super::Runtime) {
 
 pub use crate::state::LibrarySnapshot as Snapshot;
 
+#[cfg(feature = "native")]
 pub fn install(owner: &super::Runtime, snapshot: Snapshot) -> bool {
+    let revision = owner.catalog.next_library_revision();
+    owner.catalog.set_library_installed(revision);
     owner.catalog.library_snapshot().with(|current| {
         let changed = current.borrow().as_ref() != Some(&snapshot);
         *current.borrow_mut() = Some(snapshot);
         changed
     })
+}
+
+/// Installs `snapshot` only when no newer snapshot or committed mutation has
+/// already been installed since `revision` was issued. A failed read never
+/// advances `library_installed`, so it cannot supersede an older read that
+/// succeeds.
+pub(crate) fn install_if_current(
+    owner: &super::Runtime,
+    revision: u64,
+    snapshot: Snapshot,
+) -> Option<bool> {
+    if revision <= owner.catalog.library_installed() {
+        return None;
+    }
+    owner.catalog.set_library_installed(revision);
+    Some(owner.catalog.library_snapshot().with(|current| {
+        let changed = current.borrow().as_ref() != Some(&snapshot);
+        *current.borrow_mut() = Some(snapshot);
+        changed
+    }))
 }
 
 /// The stored playlists in list order.

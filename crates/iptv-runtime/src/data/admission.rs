@@ -693,6 +693,7 @@ pub(super) fn start_library(owner: &std::rc::Rc<crate::Runtime>, recovering: boo
     crate::library::reset_imports(owner);
     let started = crate::time::Instant::now();
     let services = owner.services();
+    let library_revision = owner.catalog.next_library_revision();
     let startup = crate::commands::startup_library(&services);
     owner.spawn({
         let owner = owner.clone();
@@ -735,7 +736,7 @@ pub(super) fn start_library(owner: &std::rc::Rc<crate::Runtime>, recovering: boo
             }
             let startup = startup.map(|(source, combined, any, snapshot)| {
                 let stored: Vec<_> = snapshot.playlists.iter().map(|p| p.id).collect();
-                crate::library::install(&owner, snapshot);
+                crate::library::install_if_current(&owner, library_revision, snapshot);
                 // A deletion whose settings save was lost must not hand its
                 // playlist's own settings to a new playlist with its id.
                 if let Err(error) = crate::settings::forget_import_switches(&owner, None, &stored) {

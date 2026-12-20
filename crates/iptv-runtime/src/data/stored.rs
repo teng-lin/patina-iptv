@@ -27,6 +27,7 @@ pub(super) fn load_status(owner: &Rc<Runtime>) -> impl Future<Output = Option<bo
         .iter()
         .map(|(&source, edits)| (source, edits.committed))
         .collect();
+    let library_revision = owner.catalog.next_library_revision();
     let loaded = crate::commands::guide_status_snapshot(owner);
     let owner = owner.clone();
     async move {
@@ -37,13 +38,20 @@ pub(super) fn load_status(owner: &Rc<Runtime>) -> impl Future<Output = Option<bo
         let changed = snapshot
             .library
             .take()
-            .is_some_and(|snapshot| crate::library::install(&owner, snapshot));
+            .and_then(|snapshot| {
+                crate::library::install_if_current(&owner, library_revision, snapshot)
+            })
+            .unwrap_or(false);
         *owner.imports.status.borrow_mut() = snapshot;
         let mut writes = owner.imports.guide_source_writes.borrow_mut();
         for (source, revision) in guide_revisions {
             if let Some(edits) = writes.get_mut(&source) {
                 edits.status_revision = edits.status_revision.max(revision);
             }
+        }
+        drop(writes);
+        if changed {
+            owner.emit(crate::RuntimeEvent::LibraryChanged);
         }
         Some(changed)
     }

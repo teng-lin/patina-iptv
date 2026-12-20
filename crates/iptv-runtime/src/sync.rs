@@ -898,12 +898,13 @@ impl Runtime {
         let sources_changed =
             !applied.added_source_ids.is_empty() || !applied.updated_source_ids.is_empty();
         if sources_changed {
+            let revision = self.catalog.next_library_revision();
             let snapshot = crate::library::snapshot(self).await;
             if !services.is_current() {
                 return;
             }
             if let Ok(snapshot) = snapshot {
-                crate::library::install(self, snapshot);
+                crate::library::install_if_current(self, revision, snapshot);
             }
         }
         let imported = match setup {

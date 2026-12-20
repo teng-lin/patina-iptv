@@ -107,6 +107,9 @@ impl Busy {
             .await
             .context("Could not import playlists")?;
         if !added.is_empty() {
+            // `snapshot` was built inside the writer commit itself, so it is
+            // authoritative and advances `library_installed` to supersede any
+            // earlier in-flight reader-lane refresh.
             crate::library::install(owner, snapshot);
             owner.emit(crate::RuntimeEvent::LibraryChanged);
             crate::favorites::resync(owner);
