@@ -567,8 +567,23 @@ impl HostHandle {
                 .guide_checks
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .contains(&source)
+                .contains_key(&source)
         })
+    }
+
+    /// Identity of this owner's waiting guide timer. A cache read or guide
+    /// check in flight also counts as registered, but has no timer ticket.
+    #[cfg(feature = "test-support")]
+    pub fn guide_timer_ticket(&self, source: SourceId) -> Option<u64> {
+        let service = self.0.upgrade()?;
+        let checks = service
+            .guide_checks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match checks.get(&source) {
+            Some((ticket, GuideWork::Timer(_))) => Some(*ticket),
+            _ => None,
+        }
     }
     #[cfg(feature = "test-support")]
     pub fn refuse_work(&self, count: usize) {

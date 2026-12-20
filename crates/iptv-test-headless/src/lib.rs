@@ -637,6 +637,16 @@ impl Headless {
         }
     }
 
+    /// After advancing the controlled clock, apply the results of work the
+    /// timers started without advancing time further. Deliberately parked
+    /// work is excluded. The ledger belongs to one isolated scenario.
+    pub fn wait_for_clock_work(&mut self) -> Result<(), String> {
+        let mode = self
+            .ledger_wait
+            .ok_or("clock work requires an isolated ledger scenario")?;
+        self.wait_for_started_work("clock", mode)
+    }
+
     /// After `action` settled: drives the engine until the work ledger holds
     /// no token, then once more so the results that work posted are applied
     /// (and drives on while that applying starts more work). See

@@ -21,9 +21,10 @@ fn two_owners_do_not_share_registered_guide_checks() {
     let generation = |owner: &Rc<Runtime>| owner.browser_generation();
 
     let timer = GuideWork::Timer(1_800_000_000);
-    first
+    let (ticket, _) = first
         .schedule_guide_work(source, generation(&first), timer)
         .unwrap();
+    assert_eq!(first.host_handle().guide_timer_ticket(source), Some(ticket));
     assert!(registered(&first));
     assert!(
         !registered(&second),
@@ -33,9 +34,11 @@ fn two_owners_do_not_share_registered_guide_checks() {
     second
         .schedule_guide_check(source, generation(&second))
         .unwrap();
+    assert_eq!(second.host_handle().guide_timer_ticket(source), None);
     // Work that takes the first one's guide over ends its timer only.
     first.cancel_guide_check(source);
     assert!(!registered(&first));
+    assert_eq!(first.host_handle().guide_timer_ticket(source), None);
     assert!(
         registered(&second),
         "ending one owner's check leaves the other's"

@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 /// has its own (`store_service::Service`), so two runtimes in one process
 /// do not see each other's checks.
 #[cfg(feature = "test-support")]
-pub(crate) type Mirror = std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<SourceId>>>;
+pub(crate) type Mirror = std::sync::Arc<std::sync::Mutex<BTreeMap<SourceId, (u64, GuideWork)>>>;
 
 /// What a source's registered entry is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,13 +53,13 @@ impl GuideChecks {
         checks
     }
     #[cfg(feature = "test-support")]
-    fn note(&self, source: SourceId, registered: bool) {
+    fn note(&self, source: SourceId, registration: Option<(u64, GuideWork)>) {
         let mut sources = self
             .mirror
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if registered {
-            sources.insert(source);
+        if let Some(entry) = registration {
+            sources.insert(source, entry);
         } else {
             sources.remove(&source);
         }
@@ -68,7 +68,7 @@ impl GuideChecks {
         let entry = self.entries.remove(&source)?;
         entry.token.cancel();
         #[cfg(feature = "test-support")]
-        self.note(source, false);
+        self.note(source, None);
         Some(entry.work)
     }
     /// Registers `work` in place of `source`'s entry. A timer is the
@@ -100,7 +100,7 @@ impl GuideChecks {
             },
         );
         #[cfg(feature = "test-support")]
-        self.note(source, true);
+        self.note(source, Some((self.next, work)));
         (self.next, token)
     }
     pub fn current(&self, source: SourceId, ticket: u64) -> bool {
@@ -159,7 +159,7 @@ impl GuideChecks {
         for (_source, entry) in std::mem::take(&mut self.entries) {
             entry.token.cancel();
             #[cfg(feature = "test-support")]
-            self.note(_source, false);
+            self.note(_source, None);
         }
     }
 }
