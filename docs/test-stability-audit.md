@@ -6,8 +6,9 @@ The [call inventory](test-stability-negatives.tsv) covers every literal
 `.assert_quiet(` and `.never(` call in app test sources at `7b008e5ab`
 (#1315). The earlier 51 calls grew to 195 in 35 files as observers moved
 to `Recorded`. There were 22 quiet checks and 173 negative reads. The
-new reminder history check brings the latter to 174. A helper called
-from several tests counts once. Other forms of negative assertion are
+reminder history check in #1316 brought the latter to 174. After the
+follow-up there are 175 negative reads and 18 quiet checks. A helper
+called from several tests counts once. Other forms of negative assertion are
 outside this inventory.
 
 The rows use baseline line numbers and enclosing top-level functions.
@@ -45,15 +46,84 @@ runs per condition, including the broad runs. The loaded runs used eight
 test threads sharing eight CPUs with a busy process pinned to each CPU.
 These runs sampled schedules without an injected boundary delay.
 
-### Remaining completion questions
+### Follow-up on the 15 inspection concerns
 
-- VOD retry and seek checks need evidence of provider dispatch and timeline
-  handling. A later seek can overwrite an earlier one.
-- Sports cache reuse and guide refresh need the worker decision that
-  concludes the action. Rendering a cached row proves only that it appeared.
-- Desktop quit and recording reauthorization need ordering evidence across
-  the timeout, shutdown or stale reply. Counters detect a transient change
-  only through the point sampled.
+The table keeps the line numbers in the [original inventory](test-stability-negatives.tsv).
+Five sites already had stronger evidence in #1316. The follow-up to
+#1317 revisited those sites and changed the ten others. The
+[negative observer proof](../contracts/stability/README.md#when-can-a-test-conclude-that-the-source-never-changed)
+requires both a meaningful end to the action and observations that
+survive later updates.
+
+| Baseline file and lines | Evidence and limit |
+| --- | --- |
+| desktop_workflows 2009, 2057 | Hold the timeout result before delivery, or park the native request before its timeout while system shutdown proceeds. This checks ordering, without measuring the duration of the grace period. |
+| recordings_transport 296, 596 | #1316 waits for pause or dismissal and counts resumes and source transitions. |
+| recordings_transport 743, 744 | Wait until the main player rejects the old token before dispatch. Compare engine opens and retained source changes. |
+| sports_pl_clubs 971 | Change the synthetic listing, require a hub reload and observe the updated title in Live TV. Reopen the same fixture and check speech through the next 30 app seconds. |
+| sports_pl_hub 571 and sports_state_regressions 2669 | Require the visible hub to choose the cache. Reject a read dispatched through the reopen checkpoint. A later refresh is outside this check. |
+| tablet_journey 921 | #1316 checks both tune requests and opens through focus recovery after Stop. |
+| touch_zap 971 | #1316 crosses the debounce deadline and checks dispatch history before another gesture. |
+| tv_shared_controls 886 | #1316 checks the request count before releasing the held startup read. |
+| vod_library 1249, 2110 | Require the accepted token, seek ID and position when sending a timeline. Retain seek commands by token. For Ended without a timeline, wait for the next episode. |
+| vod_library 2805 | Focus alone must leave the second playlist's dispatch flag and provider count unchanged. The next Enter must produce both. |
+
+Four baseline scenarios passed when we omitted the native quit request,
+stale reauthorization, Update guide action or TV restart timeline. Each
+revised scenario failed at the missing acknowledgement. The revised tests
+also rejected a dropped blank group submit and a Retry dispatch during
+focus movement. These changes were temporary test mutations.
+
+The 42 focused Linux app scenarios passed three ordinary and three loaded
+runs with eight busy processes sharing the same eight CPUs. In a separate
+matched check, the two desktop quit scenarios and TV restart passed at
+zero and 60 ms maximum delay for `store_results` with seed 48291. The
+delayed run recorded 133 completed positive delays. These samples cannot
+exclude schedules beyond the tested intervals.
+
+### Direct assertions outside the helpers
+
+Run `python3 tools/ci/audit-negative-assertions.py --output /tmp/assertions.tsv`
+to find review candidates. At `124e4a0f6` the scanner flagged 1,933 of
+4,368 direct assertion macros across 119 files. This includes positive
+controls. Of 32 candidates directly after settle, four compared counters
+with zero or a possible baseline. Another 21 such comparisons followed
+input. These are lexical observations, not a defect count.
+
+The only directly adjacent empty collection check after input queried
+custom groups. A lost blank submit left the database empty too. The test
+now waits for validation, cancels and waits for dismissal before reading
+the store. The architecture check rejects this direct submit and empty
+database pattern. The two remote navigation scenarios also compare tune
+requests before relying on player opens. In guide recovery, 16 calls
+that used a fixed real-time sleep now drain ledger work after the clock
+advance. Timer continuity checks compare the same owner's source ticket.
+
+At `1d095c163` we reviewed 19 immediate counter comparisons after input
+and one after settle. Some already had a later check or covered only a
+bounded interval. We strengthened ten scenarios. For example, the archive
+test checks cancellation through the next PIN prompt, duplicate window
+requests must leave every surface's open count unchanged, and sports
+navigation checks the previous-channel state through the debounce period.
+These ten scenarios passed three ordinary and three loaded runs under
+the same CPU conditions as the first 42. All 52 also passed together.
+The broader inventory still includes candidates awaiting semantic review.
+
+### Operation identity and real I/O
+
+- The [import replay](../contracts/stability/README.md#two-workers-and-one-report-count)
+  stages a newer add while an older refresh is parked. Using the older
+  receipt for the add failed the Rust replay. AnTT rejected both the
+  mixed-up row and a rule letting the older receipt set the newer phase.
+  The real overlap passed 20 ordinary and 20 CPU-loaded runs.
+- The three loopback TCP scenarios using `pace_socket_clock` passed 100
+  ordinary and 100 loaded rounds before mutation testing. A missing HLS
+  segment path and a prefix without subsequent trickle both passed the
+  baseline. The revised checks require tags 1 then 3 on the expected
+  segments and at least two successful trickle writes on one connection.
+  Both mutations failed. The intact tests passed 20 ordinary and 20
+  loaded rounds on four CPUs. Successful socket writes alone do not
+  establish when the peer consumed them.
 
 ## Observer follow-up, 20 December 2026
 
@@ -180,10 +250,9 @@ false pass.
 
 The observer follow-up above covers the 35 mutex-backed observers in this
 baseline. The negative assertion audit above follows up on the earlier
-22 `.assert_quiet(` and 29 `.never(` calls. Check the three
-remaining `pace_socket_clock` users separately under real TCP load, and
-force two imports to overlap before relying on a global report count in
-a multi-import scenario. Unlisted tests remain unassessed in this pass.
+22 `.assert_quiet(` and 29 `.never(` calls. The operation identity and real I/O
+follow-up above covers the three socket callers and overlapping imports.
+Unlisted tests remain unassessed in this pass.
 
 ## Phase 12 baseline, 15 December 2026
 

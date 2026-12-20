@@ -488,10 +488,12 @@ fn the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_row
     // A scheduled job is canceled, not edited (#273).
     assert!(!app.screen().matches("text:Edit recording").unwrap());
     step(app.back());
+    step(app.wait_for_gone("text:Cancel recording", Duration::from_secs(3)));
     let row = "id:recording-job >> nth=1";
     step(app.right_click(row));
     step(app.wait_for("text:Cancel recording >> nth=0"));
     step(app.back());
+    step(app.wait_for_gone("text:Cancel recording", Duration::from_secs(3)));
     assert_eq!(iptv_app::player_opens(0), opens);
 }
 
@@ -1064,6 +1066,11 @@ fn closing_the_main_window_during_recordings_hides_it_while_player_windows_play_
     show_controls(app, "id:app-ui >> label:Picture in picture");
     step(app.press("id:app-ui >> label:Picture in picture"));
     step(app.wait_for("id:pip-video"));
+    assert_eq!(
+        iptv_app::player_opens(0),
+        opens,
+        "no reopen through compact playback"
+    );
     assert!(
         app.window_state("pip").unwrap().is_none(),
         "no window of its own"
