@@ -1,5 +1,52 @@
 # Test stability audit
 
+## Admission warning review, 20 December 2026
+
+The [135 reviewed warnings](test-stability-warnings.tsv) cover the change from
+`e3e9cd70b` to `74487d270` (#1322). File and line identify the site at #1322.
+Reproduce the input with the checker at that revision and both commits available.
+
+```sh
+python3 tools/ci/check-test-admission.py --base e3e9cd70b --head 74487d270
+```
+
+| Warning | Covered | Benign | Fixed |
+| --- | ---: | ---: | ---: |
+| Async read | 57 | 5 | 4 |
+| Negative assertion | 33 | 17 | 3 |
+| Increased duration | 5 | 0 | 0 |
+| Process global | 4 | 0 | 0 |
+| Retry or ignore | 0 | 4 | 0 |
+| Polling loop | 0 | 2 | 0 |
+| Timer future | 1 | 0 | 0 |
+| Total | 100 | 28 | 7 |
+
+Covered sites already had a boundary or isolation mechanism. Benign sites
+include fixture comparisons, baseline reads and loops over known trace rows.
+Fixed sites needed stronger evidence. These are historical decisions. A new
+edit still receives the normal admission checks.
+
+### Six tests that accepted injected faults
+
+Each original test passed with the fault below. Each revised test failed at
+the intended checkpoint with the same fault and passed after removing it.
+These are controlled changes to observations or test behavior. They do not
+establish that the application exhibited these faults.
+
+| IDs | Injected fault | Revised evidence |
+| --- | --- | --- |
+| 038 | Add one observed main open once a switch delay has elapsed after compact video mounts. | Cross the deadline, drain tracked work and compare both dispatches and opens. |
+| 083, 084 | Add an observed tune request 500 ms after the Undo toast disappears. | Seed the delay, cross it after Undo and recheck the original counters. |
+| 091 | Feed a visible recovery code followed by its absence to the observer before the PIN gate checkpoint. | Retain whether any observed batch showed the code before fresh verification. |
+| 104 | Add a tune request to the observation one switch delay after promotion shows the banner. | Advance the manual clock to that deadline and compare requests and opens. |
+| 110 | Omit the last transient audio focus loss before Stop. | Require the interrupted pause before Stop and drain tracked work on focus gain. |
+| 134 | Release the synthetic share's engagement after sending the library and before save confirmation. | A second loopback peer must receive Busy while the first is saving. |
+
+The sports test in row 104 compiles under `sports_watch::regressions` through
+a Rust path attribute. The repeat runner now resolves that alias. Row 134
+requires the sync crate's native feature. Check the exact selected names and
+counts when reproducing the tests.
+
 ## Negative assertions
 
 The [call inventory](test-stability-negatives.tsv) covers every literal
