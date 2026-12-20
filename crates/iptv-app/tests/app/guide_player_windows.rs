@@ -1704,13 +1704,26 @@ fn a_closed_windows_browse_timer_does_not_tune_its_replacement() {
     open_local_b(&mut app);
     let initial = published(&mut app, &props, 1, "source");
     let opens = iptv_app::player_opens(1);
+    let dispatched = watch_playback_continuation(1, PlaybackContinuation::TuneDispatched);
     step(app.press_key("up"));
+    assert!(
+        !dispatched.load(Ordering::Acquire),
+        "live browse timer dispatched immediately on browse input"
+    );
     assert_eq!(iptv_app::player_opens(1), opens);
     step(app.run_for(Duration::from_millis(499)));
+    assert!(
+        !dispatched.load(Ordering::Acquire),
+        "live browse timer dispatched before 500 ms"
+    );
     props.never("surface 1 source changed", |state| {
         value(state, 1, "source") != Some(&initial)
     });
     step(app.run_for(Duration::from_millis(1)));
+    assert!(
+        dispatched.load(Ordering::Acquire),
+        "live browse timer did not dispatch at 500 ms"
+    );
     props.wait(
         &mut app,
         "live browse timer reopened the stream",
@@ -1735,8 +1748,19 @@ fn a_closed_windows_browse_timer_does_not_tune_its_replacement() {
     let replacement = published(&mut app, &props, 1, "source");
     let opens = iptv_app::player_opens(1);
     let main_opens = iptv_app::player_opens(0);
+    let replacement_dispatched =
+        watch_playback_continuation(1, PlaybackContinuation::TuneDispatched);
+    let main_dispatched = watch_playback_continuation(0, PlaybackContinuation::TuneDispatched);
     app.fast_forward(Duration::from_secs(1)).unwrap();
     assert!(app.window_state("player-window-2").unwrap().is_some());
+    assert!(
+        !replacement_dispatched.load(Ordering::Acquire),
+        "closed window's browse timer dispatched to replacement surface 1"
+    );
+    assert!(
+        !main_dispatched.load(Ordering::Acquire),
+        "closed window's browse timer dispatched to main surface 0"
+    );
     props.never("surface 1 source changed", |state| {
         value(state, 1, "source") != Some(&replacement)
     });

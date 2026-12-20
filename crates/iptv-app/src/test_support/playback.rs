@@ -65,11 +65,14 @@ pub(crate) fn record_tune_request(surface: usize) {
     if surface == 0 {
         MAIN_TUNE_REQUESTS.fetch_add(1, Ordering::Release);
     }
+    acknowledge_now(surface, PlaybackContinuation::TuneDispatched);
 }
 
 /// A test-visible decision or continuation in the playback workflow.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackContinuation {
+    /// A live tune request was dispatched to the surface.
+    TuneDispatched,
     /// Checking the authorization result and opening or stopping playback.
     LiveAuthorization,
     /// Handling the prepared source on the live stream path.
