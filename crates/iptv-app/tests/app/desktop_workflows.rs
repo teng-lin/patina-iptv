@@ -10,8 +10,8 @@
 //! on-demand catalog on a local mock server and generated recordings.
 
 use crate::AppHeadlessExt;
+use crate::recorded::Recorded;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::headless::Headless;
@@ -38,48 +38,36 @@ pub(crate) fn channel(i: usize) -> String {
     format!("Desk {i:02}")
 }
 
-/// Native player props by node, the players in the order they were
-/// mounted, and window titles by window id.
-#[derive(Clone, Default)]
-pub(crate) struct Observed {
-    props: Arc<Mutex<HashMap<NodeId, HashMap<String, Value>>>>,
-    players: Arc<Mutex<Vec<NodeId>>>,
-    titles: Arc<Mutex<HashMap<String, String>>>,
-    /// How many times the app asked the platform to quit.
-    quits: Arc<std::sync::atomic::AtomicUsize>,
+/// Player props, window titles and quit requests from the same batch.
+#[derive(Clone, Default, Debug)]
+pub(crate) struct Desktop {
+    props: HashMap<NodeId, HashMap<String, Value>>,
+    titles: HashMap<String, String>,
+    quit: bool,
 }
 
-impl Observed {
-    /// Whether the app asked the platform to quit (the headless windows
-    /// only hide a closed main window; the request is what quits).
-    pub(crate) fn quit(&self) -> bool {
-        self.quits.load(std::sync::atomic::Ordering::SeqCst) > 0
-    }
+pub(crate) type Observed = Recorded<Desktop>;
 
+impl Desktop {
     /// Surface `surface`'s player, named by its `popupSurface` routing
     /// prop (`video.rs`), which the player windows need.
     pub(crate) fn player(&self, surface: usize) -> Option<NodeId> {
         self.props
-            .lock()
-            .unwrap()
             .iter()
             .find(|(_, v)| v.get("popupSurface") == Some(&json!(surface)))
             .map(|(id, _)| *id)
     }
 
     pub(crate) fn prop(&self, surface: usize, name: &str) -> Value {
-        let id = self.player(surface).expect("the player of this surface");
-        self.props.lock().unwrap()[&id]
-            .get(name)
-            .cloned()
-            .unwrap_or(Value::Null)
+        let Some(id) = self.player(surface) else {
+            return Value::Null;
+        };
+        self.props[&id].get(name).cloned().unwrap_or(Value::Null)
     }
 
     pub(crate) fn has_published_source(&self, surface: usize) -> bool {
         self.player(surface).is_some_and(|id| {
             self.props
-                .lock()
-                .unwrap()
                 .get(&id)
                 .and_then(|values| values.get("source"))
                 .is_some_and(|source| !source.is_null())
@@ -87,12 +75,7 @@ impl Observed {
     }
 
     pub(crate) fn title(&self, window: &str) -> String {
-        self.titles
-            .lock()
-            .unwrap()
-            .get(window)
-            .cloned()
-            .unwrap_or_default()
+        self.titles.get(window).cloned().unwrap_or_default()
     }
 }
 
@@ -275,69 +258,68 @@ fn start_with(
     let seen = Observed::default();
     let observed = seen.clone();
     let control = app.engine().control().clone();
-    let windows: Arc<Mutex<HashMap<NodeId, String>>> = Arc::default();
+    let mut windows = HashMap::<NodeId, String>::new();
+    let mut players = Vec::new();
     app.observe(move |_, batch| {
-        let mut props = observed.props.lock().unwrap();
-        let mut players = observed.players.lock().unwrap();
-        let mut windows = windows.lock().unwrap();
-        for item in &batch.items {
-            match item {
-                MountItem::Component { id, name } if name.as_ref() == "tv.player" => {
-                    players.push(*id);
-                }
-                MountItem::ComponentProps { id, props: changed } => {
-                    let entry = props.entry(*id).or_default();
-                    for (name, value) in changed {
-                        entry.insert(name.to_string(), value.clone().unwrap_or(Value::Null));
+        let mut ready = Vec::new();
+        observed.record(|observed| {
+            let props = &mut observed.props;
+            for item in &batch.items {
+                match item {
+                    MountItem::Component { id, name } if name.as_ref() == "tv.player" => {
+                        players.push(*id);
                     }
-                    // Generated playback: acknowledge each load as a host would.
-                    if players.contains(id)
-                        && changed.iter().any(|(name, value)| {
-                            name.as_ref() == "source"
-                                && value.as_ref().is_some_and(|v| !v.is_null())
-                        })
-                    {
-                        control.dispatch_event(
-                            *id,
-                            EventKind::NativeEvent,
-                            EventPayload::Native {
-                                name: "state".into(),
-                                data: json!({ "state": "ready" }),
-                            },
-                        );
-                    }
-                }
-                MountItem::Delete { id } => {
-                    props.remove(id);
-                    players.retain(|player| player != id);
-                }
-                MountItem::Command {
-                    id,
-                    command: Command::Desktop(command),
-                } => {
-                    if matches!(&**command, DesktopCommand::Quit) {
-                        observed
-                            .quits
-                            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    }
-                    let title = match &**command {
-                        DesktopCommand::OpenWindow(open) => {
-                            windows.insert(*id, open.options.id.clone());
-                            open.options.attributes.title.clone()
+                    MountItem::ComponentProps { id, props: changed } => {
+                        let entry = props.entry(*id).or_default();
+                        for (name, value) in changed {
+                            entry.insert(name.to_string(), value.clone().unwrap_or(Value::Null));
                         }
-                        DesktopCommand::SetAttributes(attributes) => attributes.title.clone(),
-                        _ => None,
-                    };
-                    if let (Some(title), Some(window)) = (title, windows.get(id)) {
-                        observed
-                            .titles
-                            .lock()
-                            .unwrap()
-                            .insert(window.clone(), title);
+                        // Generated playback: acknowledge each load as a host would.
+                        if players.contains(id)
+                            && changed.iter().any(|(name, value)| {
+                                name.as_ref() == "source"
+                                    && value.as_ref().is_some_and(|v| !v.is_null())
+                            })
+                        {
+                            ready.push(*id);
+                        }
                     }
+                    MountItem::Delete { id } => {
+                        props.remove(id);
+                        players.retain(|player| player != id);
+                    }
+                    MountItem::Command {
+                        id,
+                        command: Command::Desktop(command),
+                    } => {
+                        if matches!(&**command, DesktopCommand::Quit) {
+                            observed.quit = true;
+                        }
+                        let title = match &**command {
+                            DesktopCommand::OpenWindow(open) => {
+                                windows.insert(*id, open.options.id.clone());
+                                open.options.attributes.title.clone()
+                            }
+                            DesktopCommand::SetAttributes(attributes) => attributes.title.clone(),
+                            _ => None,
+                        };
+                        if let (Some(title), Some(window)) = (title, windows.get(id)) {
+                            observed.titles.insert(window.clone(), title);
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
+        });
+        for id in ready {
+            control.dispatch_event(
+                id,
+                EventKind::NativeEvent,
+                EventPayload::Native {
+                    name: "state".into(),
+                    data: json!({ "state": "ready" }),
+                },
+            );
         }
     });
     step(app.wait_for_within(
@@ -601,8 +583,11 @@ fn window_full_screen_resizing_and_display_scale_keep_the_stream_and_the_channel
     step(app.press("id:guide-ui >> text:Desk 03"));
     assert!(video_full_screen(app), "the preview is expanded");
     let opens = iptv_app::player_opens(0);
-    let player = seen.player(0).expect("the persistent player");
-    let source = seen.prop(0, "source");
+    let playing = seen.wait(app, "main player source", Duration::from_secs(5), |s| {
+        s.has_published_source(0)
+    });
+    let player = playing.player(0).expect("the persistent player");
+    let source = playing.prop(0, "source");
     assert_eq!(
         app.window_state("main").unwrap().unwrap().mode,
         nsh_core::desktop::WindowMode::Normal,
@@ -622,8 +607,12 @@ fn window_full_screen_resizing_and_display_scale_keep_the_stream_and_the_channel
     // large text: presentation only.
     let same_stream = |app: &Headless, what: &str| {
         assert_eq!(iptv_app::player_opens(0), opens, "no open: {what}");
-        assert_eq!(seen.player(0), Some(player), "same player: {what}");
-        assert_eq!(seen.prop(0, "source"), source, "same stream: {what}");
+        seen.never(&format!("player changed: {what}"), |s| {
+            s.player(0) != Some(player)
+        });
+        seen.never(&format!("source changed: {what}"), |s| {
+            s.prop(0, "source") != source
+        });
         assert!(
             video_full_screen(app),
             "still full screen in the window: {what}"
@@ -671,7 +660,7 @@ fn window_full_screen_resizing_and_display_scale_keep_the_stream_and_the_channel
         "the guide comes back on the chosen channel"
     );
     assert_eq!(iptv_app::player_opens(0), opens);
-    assert_eq!(seen.player(0), Some(player));
+    seen.never("player changed", |s| s.player(0) != Some(player));
 
     // The channel already playing: back to full screen, no new stream.
     step(app.press(&format!("id:guide-ui >> text:{}", channel(3))));
@@ -712,7 +701,7 @@ fn window_full_screen_resizing_and_display_scale_keep_the_stream_and_the_channel
     step(app.back());
     menu_closed(app);
     assert_eq!(iptv_app::player_opens(0), opens);
-    assert_eq!(seen.player(0), Some(player));
+    seen.never("player changed", |s| s.player(0) != Some(player));
 }
 
 /// Plays `n` from the guide, then comes back to the guide with it playing
@@ -721,11 +710,9 @@ pub(crate) fn play_then_guide(app: &mut Headless, seen: &Observed, n: usize) {
     step(app.press(&format!("id:guide-ui >> text:{}", channel(n))));
     step(app.run_for(SWITCH_DELAY));
     let suffix = format!("/{n}.m3u8");
-    step(
-        app.wait_outside("the channel plays", Duration::from_secs(5), || {
-            iptv_app::player_has_source(0) && main_stream(seen).ends_with(&suffix)
-        }),
-    );
+    seen.wait(app, "the channel plays", Duration::from_secs(5), |seen| {
+        iptv_app::player_has_source(0) && main_stream(seen).ends_with(&suffix)
+    });
     for _ in 0..3 {
         if !video_full_screen(app) {
             break;
@@ -743,7 +730,11 @@ fn typing_shortcut_characters_in_a_field_edits_it_and_controls_no_player() {
     let seen = fixture.seen.clone();
     play_then_guide(app, &fixture.seen, 3);
     let opens = iptv_app::player_opens(0);
-    let volume = seen.prop(0, "volume");
+    let volume = seen
+        .wait(app, "volume", Duration::from_secs(5), |s| {
+            !s.prop(0, "volume").is_null()
+        })
+        .prop(0, "volume");
 
     step(app.press_key("mod+f"));
     step(app.wait_for("id:search-field"));
@@ -786,12 +777,12 @@ fn typing_shortcut_characters_in_a_field_edits_it_and_controls_no_player() {
     step(app.run_for(Duration::from_millis(1_500))); // Numeric channel entry timeout.
     assert_eq!(iptv_app::player_opens(0), opens, "typing zapped nothing");
     assert!(iptv_app::player_has_source(0), "typing stopped nothing");
-    assert_eq!(seen.prop(0, "volume"), volume, "typing changed no sound");
-    assert_eq!(
-        seen.prop(0, "paused"),
-        json!(false),
-        "typing paused nothing"
-    );
+    seen.never("typing changed the volume", |s| {
+        s.prop(0, "volume") != volume
+    });
+    seen.never("typing changed playback", |s| {
+        s.prop(0, "paused") != json!(false)
+    });
     assert!(
         app.screen().matches("id:search-screen").unwrap(),
         "typing closed nothing"
@@ -812,16 +803,17 @@ fn typing_shortcut_characters_in_a_field_edits_it_and_controls_no_player() {
 }
 
 fn wait_for_muted_window(app: &mut Headless, seen: &Observed) {
-    step(app.wait_outside(
+    seen.wait(
+        app,
         "Desk 05 plays muted in its window",
         Duration::from_secs(5),
-        || {
+        |seen| {
             iptv_app::player_has_source(1)
                 && surface_stream(seen, 1).ends_with("/5.m3u8")
                 && seen.prop(1, "muted") == json!(true)
                 && seen.title("player-window-1") == "Desk 05 · muted"
         },
-    ));
+    );
 }
 
 #[test]
@@ -840,9 +832,15 @@ fn keys_follow_the_focused_window_and_focus_never_moves_the_sound() {
     assert!(app.window_state("player-window-1").unwrap().is_some());
     // The main player keeps the sound; the new window says it has none.
     app.settle();
-    assert_eq!(seen.prop(0, "muted"), json!(false));
-    assert_eq!(seen.prop(1, "muted"), json!(true));
-    assert_eq!(seen.title("player-window-1"), "Desk 05 · muted");
+    seen.wait(app, "surface 0 muted false", Duration::from_secs(5), |s| {
+        s.prop(0, "muted") == json!(false)
+    });
+    seen.wait(app, "surface 1 muted true", Duration::from_secs(5), |s| {
+        s.prop(1, "muted") == json!(true)
+    });
+    seen.wait(app, "Desk 05 · muted", Duration::from_secs(5), |s| {
+        s.title("player-window-1") == "Desk 05 · muted"
+    });
 
     // Keys go to the window a click focused, and only to its player.
     let aux = "id:auxiliary-player-1 >> label:Video";
@@ -856,8 +854,12 @@ fn keys_follow_the_focused_window_and_focus_never_moves_the_sound() {
     );
     step(app.press_key("space"));
     app.settle();
-    assert_eq!(seen.prop(1, "paused"), json!(true));
-    assert_eq!(seen.prop(0, "paused"), json!(false));
+    seen.wait(app, "surface 1 paused true", Duration::from_secs(5), |s| {
+        s.prop(1, "paused") == json!(true)
+    });
+    seen.wait(app, "surface 0 paused false", Duration::from_secs(5), |s| {
+        s.prop(0, "paused") == json!(false)
+    });
     step(app.press_key("space"));
     // The view keys act on this window only: F shows its own guide and
     // brings its video back full screen.
@@ -878,24 +880,37 @@ fn keys_follow_the_focused_window_and_focus_never_moves_the_sound() {
     );
     assert!(app.window_state("player-window-1").unwrap().is_some());
     assert_eq!(iptv_app::player_opens(0), main_opens);
-    assert_eq!(seen.prop(0, "muted"), json!(false), "focus moved no sound");
-    assert_eq!(seen.prop(1, "muted"), json!(true));
+    seen.wait(app, "focus moved no sound", Duration::from_secs(5), |s| {
+        s.prop(0, "muted") == json!(false)
+    });
+    seen.wait(app, "surface 1 muted true", Duration::from_secs(5), |s| {
+        s.prop(1, "muted") == json!(true)
+    });
 
     // Focusing the main window moves no sound either; its keys are its own.
     step(app.open_guide_groups());
     assert!(app.window_state("main").unwrap().unwrap().focused);
     step(app.press_key("space"));
     app.settle();
-    assert_eq!(
-        seen.prop(0, "paused"),
-        json!(true),
-        "space paused the focused window's player"
+    seen.wait(
+        app,
+        "space paused the focused window's player",
+        Duration::from_secs(5),
+        |s| s.prop(0, "paused") == json!(true),
     );
-    assert_eq!(seen.prop(1, "paused"), json!(false));
+    seen.wait(app, "surface 1 paused false", Duration::from_secs(5), |s| {
+        s.prop(1, "paused") == json!(false)
+    });
     step(app.press_key("space"));
-    assert_eq!(seen.prop(0, "muted"), json!(false));
-    assert_eq!(seen.prop(1, "muted"), json!(true));
-    assert_eq!(seen.title("player-window-1"), "Desk 05 · muted");
+    seen.wait(app, "surface 0 muted false", Duration::from_secs(5), |s| {
+        s.prop(0, "muted") == json!(false)
+    });
+    seen.wait(app, "surface 1 muted true", Duration::from_secs(5), |s| {
+        s.prop(1, "muted") == json!(true)
+    });
+    seen.wait(app, "Desk 05 · muted", Duration::from_secs(5), |s| {
+        s.title("player-window-1") == "Desk 05 · muted"
+    });
 
     // Only an explicit sound control changes a sound: this window's Mute
     // turns its sound on, the main player's unchanged.
@@ -909,19 +924,25 @@ fn keys_follow_the_focused_window_and_focus_never_moves_the_sound() {
     }
     step(app.press("id:auxiliary-player-1 >> label:Mute"));
     app.settle();
-    assert_eq!(seen.prop(1, "muted"), json!(false));
-    assert_eq!(
-        seen.prop(0, "muted"),
-        json!(false),
-        "the main player stays heard beside the window"
+    seen.wait(app, "surface 1 muted false", Duration::from_secs(5), |s| {
+        s.prop(1, "muted") == json!(false)
+    });
+    seen.wait(
+        app,
+        "the main player stays heard beside the window",
+        Duration::from_secs(5),
+        |s| s.prop(0, "muted") == json!(false),
     );
-    assert_eq!(seen.title("player-window-1"), "Desk 05");
+    seen.wait(app, "Desk 05", Duration::from_secs(5), |s| {
+        s.title("player-window-1") == "Desk 05"
+    });
     step(app.open_guide_groups());
     assert!(app.window_state("main").unwrap().unwrap().focused);
-    assert_eq!(
-        seen.prop(1, "muted"),
-        json!(false),
-        "focus kept the sound there"
+    seen.wait(
+        app,
+        "focus kept the sound there",
+        Duration::from_secs(5),
+        |s| s.prop(1, "muted") == json!(false),
     );
     assert_eq!(iptv_app::player_opens(0), main_opens);
 }
@@ -945,15 +966,17 @@ fn new_window_opens_a_window_on_its_own_guide_playing_nothing() {
         "id:auxiliary-player-1 >> id:guide-header >> text:{}",
         channel(3)
     )));
-    step(
-        app.wait_outside("empty window title", Duration::from_secs(5), || {
-            seen.title("player-window-1") == "Patina"
-        }),
-    );
+    seen.wait(app, "empty window title", Duration::from_secs(5), |seen| {
+        seen.title("player-window-1") == "Patina"
+    });
     assert!(!iptv_app::player_has_source(1), "it plays nothing yet");
-    assert_eq!(seen.title("player-window-1"), "Patina");
+    seen.wait(app, "Patina", Duration::from_secs(5), |s| {
+        s.title("player-window-1") == "Patina"
+    });
     assert_eq!(iptv_app::player_opens(0), main_opens);
-    assert_eq!(seen.prop(0, "muted"), json!(false), "the sound stays");
+    seen.wait(app, "the sound stays", Duration::from_secs(5), |s| {
+        s.prop(0, "muted") == json!(false)
+    });
     // A channel picked in its guide plays there only, without the sound.
     step(app.press(&format!(
         "id:auxiliary-player-1 >> id:guide-row >> text:{}",
@@ -962,9 +985,15 @@ fn new_window_opens_a_window_on_its_own_guide_playing_nothing() {
     step(app.run_for(SWITCH_DELAY));
     wait_for_muted_window(app, &seen);
     assert_eq!(iptv_app::player_opens(0), main_opens);
-    assert_eq!(seen.prop(0, "muted"), json!(false));
-    assert_eq!(seen.prop(1, "muted"), json!(true));
-    assert_eq!(seen.title("player-window-1"), "Desk 05 · muted");
+    seen.wait(app, "surface 0 muted false", Duration::from_secs(5), |s| {
+        s.prop(0, "muted") == json!(false)
+    });
+    seen.wait(app, "surface 1 muted true", Duration::from_secs(5), |s| {
+        s.prop(1, "muted") == json!(true)
+    });
+    seen.wait(app, "Desk 05 · muted", Duration::from_secs(5), |s| {
+        s.title("player-window-1") == "Desk 05 · muted"
+    });
     // The shortcut opens from the window it is pressed in (Ctrl+N; on
     // macOS Cmd+N, the File menu's, one menu for the whole app): first the
     // player window playing Desk 05, then the main window playing Desk 03.
@@ -1066,21 +1095,23 @@ fn closing_the_main_window_during_recordings_hides_it_while_player_windows_play_
     // Its last window closed, Patina keeps recording with the main window
     // hidden (macOS: the Dock icon).
     step(app.press_window_close("player-window-1"));
-    step(app.wait_outside(
+    fixture.seen.wait(
+        app,
         "player-window-1 closed and unmounted",
         Duration::from_secs(5),
-        || !iptv_app::player_has_source(1) && fixture.seen.player(1).is_none(),
-    ));
-    assert!(app.window_state("player-window-1").unwrap().is_none());
-    assert!(
-        fixture.seen.player(1).is_none(),
-        "the second player is gone with its window"
+        |seen| !iptv_app::player_has_source(1) && seen.player(1).is_none(),
     );
+    assert!(app.window_state("player-window-1").unwrap().is_none());
+    fixture
+        .seen
+        .never("second player returned", |s| s.player(1).is_some());
     assert!(
         !app.window_state("main").unwrap().unwrap().visible,
         "still hidden"
     );
-    assert!(!fixture.seen.quit(), "still running: the recorder goes on");
+    fixture
+        .seen
+        .never("still running: the recorder goes on", |s| s.quit);
 
     // Opening Patina again plays nothing by itself, and choosing the same
     // channel plays it again (it no longer counts as playing).
@@ -1272,10 +1303,12 @@ fn closing_the_main_window_keeps_player_windows_and_the_last_window_quits() {
     step(app.press_window_close("main"));
     wait_main_visible(app, false);
     assert!(!main_visible(app));
-    assert!(!fixture.seen.quit(), "hiding is no quit");
+    fixture.seen.never("hiding is no quit", |s| s.quit);
     step(app.press_window_close("player-window-1"));
     let seen = fixture.seen.clone();
-    step(app.wait_outside("Patina quits", Duration::from_secs(15), move || seen.quit()));
+    seen.wait(app, "Patina quits", Duration::from_secs(15), |seen| {
+        seen.quit
+    });
     assert!(app.window_state("player-window-1").unwrap().is_none());
 }
 
@@ -1315,7 +1348,7 @@ fn a_minimized_main_window_is_not_hidden_by_closing() {
         Duration::from_secs(5),
         || !iptv_app::player_has_source(1),
     ));
-    assert!(!fixture.seen.quit(), "Patina goes on");
+    fixture.seen.never("Patina goes on", |s| s.quit);
     assert!(app.window_state("main").unwrap().is_some());
     assert!(iptv_app::player_has_source(0), "the main window plays on");
 }
@@ -1356,7 +1389,7 @@ fn with_a_player_window_open_the_recording_question_waits_for_the_last_window() 
     assert!(!app.screen().matches("id:quit-confirm").unwrap());
     assert!(main_visible(app), "keep recording: the main window stays");
     assert!(app.screen().matches("id:app-ui").unwrap());
-    assert!(!fixture.seen.quit());
+    fixture.seen.never("unexpected quit", |s| s.quit);
 }
 
 #[test]
@@ -1392,11 +1425,12 @@ fn with_autoplay_closing_the_main_window_plays_nothing_until_the_viewer_moves() 
     // Moving to another channel is the viewer's own: autoplay again.
     step(app.press_key("down"));
     step(app.run_for(SWITCH_DELAY));
-    step(app.wait_outside(
+    fixture.seen.wait(
+        app,
         "autoplay tunes the next channel",
         Duration::from_secs(5),
-        || main_stream(&fixture.seen).ends_with("/4.m3u8"),
-    ));
+        |seen| main_stream(seen).ends_with("/4.m3u8"),
+    );
 }
 
 /// How many movies the store lists under Continue watching.
@@ -1420,7 +1454,12 @@ fn continuing(home: &crate::isolated::Home) -> usize {
 
 /// Tells surface 0 what its native player reports.
 fn native(app: &mut Headless, seen: &Observed, name: &str, data: Value) {
-    let player = seen.player(0).expect("the persistent player");
+    let player = seen
+        .wait(app, "persistent player", Duration::from_secs(5), |s| {
+            s.player(0).is_some()
+        })
+        .player(0)
+        .expect("the persistent player");
     app.engine().control().dispatch_event(
         player,
         EventKind::NativeEvent,
@@ -1487,14 +1526,12 @@ fn back_from_a_movie_restores_the_window_then_its_details_and_continue_watching(
     step(app.wait_for("text:Play from beginning"));
     step(app.press("text:Play"));
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
-    step(
-        app.wait_outside("the movie plays", Duration::from_secs(5), || {
-            iptv_app::player_has_source(0) && seen.has_published_source(0)
-        }),
-    );
+    let playing = seen.wait(app, "the movie plays", Duration::from_secs(5), |seen| {
+        iptv_app::player_has_source(0) && seen.has_published_source(0)
+    });
     let opens = iptv_app::player_opens(0);
-    let player = seen.player(0);
-    let token = seen.prop(0, "source")["token"].clone();
+    let player = playing.player(0);
+    let token = playing.prop(0, "source")["token"].clone();
     native(
         app,
         &seen,
@@ -1532,7 +1569,7 @@ fn back_from_a_movie_restores_the_window_then_its_details_and_continue_watching(
         "the movie's details, on Resume"
     );
     assert_eq!(iptv_app::player_opens(0), opens, "Back opens nothing");
-    assert_eq!(seen.player(0), player, "the same player");
+    seen.never("player changed", |s| s.player(0) != player);
 
     // The Continue watching category: the movie, chosen and watched to
     // its end.
@@ -1548,15 +1585,18 @@ fn back_from_a_movie_restores_the_window_then_its_details_and_continue_watching(
     step(app.wait_for("text:Play from beginning"));
     step(app.press("text:Resume"));
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
-    step(
-        app.wait_outside("the movie plays again", Duration::from_secs(5), || {
+    let playing = seen.wait(
+        app,
+        "the movie plays again",
+        Duration::from_secs(5),
+        |seen| {
             iptv_app::player_opens(0) > opens
                 && seen.has_published_source(0)
                 && seen.prop(0, "source")["token"] != token
-        }),
+        },
     );
     let opens = iptv_app::player_opens(0);
-    let token = seen.prop(0, "source")["token"].clone();
+    let token = playing.prop(0, "source")["token"].clone();
     native(
         app,
         &seen,
@@ -1579,7 +1619,7 @@ fn back_from_a_movie_restores_the_window_then_its_details_and_continue_watching(
     ));
     assert!(app.screen().matches("id:vod-screen").unwrap());
     assert_eq!(iptv_app::player_opens(0), opens, "Back opens nothing");
-    assert_eq!(seen.player(0), player, "the same player");
+    seen.never("player changed", |s| s.player(0) != player);
 }
 
 /// Continue watching under name order holds more titles than its first
@@ -1688,14 +1728,12 @@ fn back_from_a_movie_keeps_a_deep_continue_watching_title_focused() {
     step(app.wait_for("text:Play from beginning"));
     step(app.press("text:Resume"));
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
-    step(
-        app.wait_outside("the movie plays", Duration::from_secs(5), || {
-            iptv_app::player_has_source(0) && seen.has_published_source(0)
-        }),
-    );
+    let playing = seen.wait(app, "the movie plays", Duration::from_secs(5), |seen| {
+        iptv_app::player_has_source(0) && seen.has_published_source(0)
+    });
     let opens = iptv_app::player_opens(0);
-    let player = seen.player(0);
-    let token = seen.prop(0, "source")["token"].clone();
+    let player = playing.player(0);
+    let token = playing.prop(0, "source")["token"].clone();
     native(
         app,
         &seen,
@@ -1721,7 +1759,7 @@ fn back_from_a_movie_keeps_a_deep_continue_watching_title_focused() {
         |s| card_shown_and_selected(s, deep),
     ));
     assert_eq!(iptv_app::player_opens(0), opens, "Back opens nothing");
-    assert_eq!(seen.player(0), player, "the same player");
+    seen.never("player changed", |s| s.player(0) != player);
     // A click on the row shown opens its details; a plain Back, with no
     // list read again, returns to it shown and selected.
     step(app.press(deep));
@@ -1740,7 +1778,7 @@ fn back_from_a_movie_keeps_a_deep_continue_watching_title_focused() {
 }
 
 /// The stream `surface`'s player was given last.
-fn surface_stream(seen: &Observed, surface: usize) -> String {
+fn surface_stream(seen: &Desktop, surface: usize) -> String {
     if seen.player(surface).is_none() {
         return String::new();
     }
@@ -1752,7 +1790,7 @@ fn surface_stream(seen: &Observed, surface: usize) -> String {
 }
 
 /// The stream surface 0's player was given last.
-fn main_stream(seen: &Observed) -> String {
+fn main_stream(seen: &Desktop) -> String {
     surface_stream(seen, 0)
 }
 
@@ -1776,13 +1814,11 @@ fn with_autoplay_dismissing_a_right_clicked_menu_tunes_nothing() {
     let switch = Duration::from_millis(500);
     step(app.press(&format!("id:guide-ui >> text:{}", channel(2))));
     step(app.run_for(switch));
-    step(
-        app.wait_outside("Desk 02 playing", Duration::from_secs(5), || {
-            main_stream(&seen).ends_with("/2.m3u8")
-        }),
-    );
+    let playing = seen.wait(app, "Desk 02 playing", Duration::from_secs(5), |seen| {
+        main_stream(seen).ends_with("/2.m3u8")
+    });
     let opens = iptv_app::player_opens(0);
-    let before = main_stream(&seen);
+    let before = main_stream(&playing);
 
     for (n, dismiss) in [(3, "Back"), (5, "Backspace")] {
         step(app.right_click(&format!("id:guide-ui >> text:{}", channel(n))));
@@ -1800,17 +1836,18 @@ fn with_autoplay_dismissing_a_right_clicked_menu_tunes_nothing() {
             opens,
             "{dismiss} on Desk {n:02}'s menu tunes nothing"
         );
-        assert_eq!(main_stream(&seen), before);
+        seen.never("main stream changed", |s| main_stream(s) != before);
     }
 
     // A key moves the focus on from Desk 05: autoplay as before.
     step(app.press_key("down"));
     step(app.run_for(switch));
-    step(app.wait_outside(
+    seen.wait(
+        app,
         "autoplay tunes the next channel",
         Duration::from_secs(5),
-        || main_stream(&seen).ends_with("/6.m3u8"),
-    ));
+        |seen| main_stream(seen).ends_with("/6.m3u8"),
+    );
 
     assert_eq!(iptv_app::player_opens(0), opens + 1, "only Desk 06 tuned");
 
@@ -1821,10 +1858,11 @@ fn with_autoplay_dismissing_a_right_clicked_menu_tunes_nothing() {
     menu_closed(app);
     step(app.press(&format!("id:guide-ui >> text:{}", channel(8))));
     step(app.run_for(switch));
-    step(
-        app.wait_outside("the chosen channel plays", Duration::from_secs(5), || {
-            main_stream(&seen).ends_with("/8.m3u8")
-        }),
+    seen.wait(
+        app,
+        "the chosen channel plays",
+        Duration::from_secs(5),
+        |seen| main_stream(seen).ends_with("/8.m3u8"),
     );
 
     // A menu action that plays still plays: Open in new window.
@@ -1843,7 +1881,9 @@ fn with_autoplay_dismissing_a_right_clicked_menu_tunes_nothing() {
                 iptv_app::player_has_source(1)
             }),
         );
-        assert!(main_stream(&seen).ends_with("/8.m3u8"));
+        seen.never("main stream changed", |s| {
+            !main_stream(s).ends_with("/8.m3u8")
+        });
     }
 }
 
@@ -1869,10 +1909,11 @@ fn a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay() {
     step(app.right_click(&format!("id:guide-ui >> text:{}", channel(5))));
     step(app.wait_for("id:menu-panel >> text:Open in new window"));
     step(app.press("id:menu-panel >> text:Open in new window"));
-    step(
-        app.wait_outside("the secondary window plays", Duration::from_secs(5), || {
-            surface_stream(&seen, 1).ends_with("/5.m3u8")
-        }),
+    seen.wait(
+        app,
+        "the secondary window plays",
+        Duration::from_secs(5),
+        |seen| surface_stream(seen, 1).ends_with("/5.m3u8"),
     );
     step(app.wait_for("id:auxiliary-player-1 >> label:Video"));
 
@@ -1897,11 +1938,12 @@ fn a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay() {
 
     // Once the switch delay elapses and Desk 06 opens, the banner must show
     // even though `player.info_on_switch` is off.
-    step(app.wait_outside(
+    seen.wait(
+        app,
         "the secondary window switches to Desk 06",
         Duration::from_secs(5),
-        || surface_stream(&seen, 1).ends_with("/6.m3u8"),
-    ));
+        |seen| surface_stream(seen, 1).ends_with("/6.m3u8"),
+    );
     step(app.wait_for("id:auxiliary-player-1 >> id:player-banner >> text:/Desk 06/"));
 }
 
@@ -1933,7 +1975,7 @@ fn close_while_recorder_starts_asks_after_the_jobs_arrive() {
     let app = &mut fixture.app;
     step(app.press_window_close("main"));
     assert!(main_visible(app));
-    assert!(!fixture.seen.quit());
+    fixture.seen.never("unexpected quit", |s| s.quit);
     assert!(!app.screen().matches("id:quit-confirm").unwrap());
 
     reply.release();
@@ -1949,7 +1991,7 @@ fn explicit_quit_replaces_the_window_close_while_the_recorder_starts() {
     step(app.press_window_close("main"));
     step(app.quit_request());
     assert!(main_visible(app));
-    assert!(!fixture.seen.quit());
+    fixture.seen.never("unexpected quit", |s| s.quit);
 
     reply.release();
     step(app.wait_for("id:quit-confirm"));
@@ -1962,15 +2004,14 @@ fn close_while_recorder_starts_quits_if_the_jobs_do_not_arrive() {
     let (mut fixture, reply) = start_with_recording_reply_held(home);
     let app = &mut fixture.app;
     step(app.press_window_close("main"));
-    assert!(
-        !fixture.seen.quit(),
-        "give the recorder time to read its jobs"
-    );
-    step(
-        app.wait_outside("Patina quits", Duration::from_secs(8), || {
-            fixture.seen.quit()
-        }),
-    );
+    fixture
+        .seen
+        .never("give the recorder time to read its jobs", |s| s.quit);
+    fixture
+        .seen
+        .wait(app, "Patina quits", Duration::from_secs(8), |seen| {
+            seen.quit
+        });
     assert!(!app.screen().matches("id:quit-confirm").unwrap());
     reply.release();
 }
@@ -1994,7 +2035,7 @@ fn close_while_recorder_starts_is_cancelled_by_a_new_window() {
     step(app.press_window_close("player-window-1"));
     step(app.wait_for_gone("id:auxiliary-player-1", Duration::from_secs(5)));
     assert!(main_visible(app));
-    assert!(!fixture.seen.quit());
+    fixture.seen.never("unexpected quit", |s| s.quit);
     assert!(!app.screen().matches("id:quit-confirm").unwrap());
     step(app.press_window_close("main"));
     step(app.wait_for("id:quit-confirm"));
@@ -2013,13 +2054,14 @@ fn close_while_recorder_starts_yields_to_system_shutdown() {
     let app = &mut fixture.app;
     // The native quit request enters the same readiness wait as last-window close.
     step(app.quit_request());
-    assert!(!fixture.seen.quit());
+    fixture.seen.never("unexpected quit", |s| s.quit);
     step(app.press_window_close("main"));
-    step(app.wait_outside(
+    fixture.seen.wait(
+        app,
         "system quit bypasses the job read",
         Duration::from_secs(1),
-        || fixture.seen.quit(),
-    ));
+        |seen| seen.quit,
+    );
     assert!(!app.screen().matches("id:quit-confirm").unwrap());
     reply.release();
 }

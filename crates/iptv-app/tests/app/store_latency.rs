@@ -1,10 +1,10 @@
 //! Real SQLCipher write contention must not delay guide input or rendering.
 //! All 10,000 channels and seven days of programs are generated locally.
 use crate::headless::Headless;
+use crate::recorded::Recorded;
 use nsh_core::{ImageData, Size, element::Root, picker::PickedFile, prelude::*};
 use nsh_engine::EngineConfig;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The app on a generated 10,000-channel playlist with seven days of
@@ -111,19 +111,24 @@ fn guide_input_stays_under_budget_while_the_database_writer_is_locked() {
         .map(|node| node.id)
         .collect();
     assert!(!empty_cells.is_empty(), "the sparse guide has unused slots");
-    let timing = Arc::new(Mutex::new((None::<Instant>, None::<Duration>, 0_usize)));
+    let timing = Recorded::<(Option<Instant>, Option<Duration>, usize)>::default();
     let observed = timing.clone();
     app.observe(move |step, batch| {
-        if step.contains("keyboard.press(down)") {
-            let restyled = batch.items.iter().filter(|item| matches!(item,
-                nsh_core::MountItem::ViewStyle { id, style } if style.hidden && empty_cells.contains(id)
-            )).count();
-            observed.lock().unwrap().2 += restyled;
+        if !step.contains("keyboard.press(down)") {
+            return;
         }
-        if step.contains("keyboard.press(down)") && batch.items.iter().any(|item| matches!(item, nsh_core::MountItem::Text { text, .. } if text.text.starts_with("keys "))) {
-            let mut timing = observed.lock().unwrap();
-            if timing.1.is_none() { timing.1 = timing.0.map(|start| start.elapsed()); }
-        }
+        let restyled = batch.items.iter().filter(|item| matches!(item,
+            nsh_core::MountItem::ViewStyle { id, style } if style.hidden && empty_cells.contains(id)
+        )).count();
+        let mounted = batch.items.iter().any(|item| {
+            matches!(item, nsh_core::MountItem::Text { text, .. } if text.text.starts_with("keys "))
+        });
+        observed.record(|(start, elapsed, count)| {
+            *count += restyled;
+            if mounted && elapsed.is_none() {
+                *elapsed = start.map(|at| at.elapsed());
+            }
+        });
     });
     let reads = iptv_app::store_reads();
     let opens = iptv_app::player_opens(0);
@@ -131,15 +136,16 @@ fn guide_input_stays_under_budget_while_the_database_writer_is_locked() {
     let mut maximum = Duration::ZERO;
     let mut restyled_empty = 0;
     for _ in 0..24 {
-        *timing.lock().unwrap() = (Some(Instant::now()), None, 0);
+        timing.record(|sample| *sample = (Some(Instant::now()), None, 0));
         app.press_key("down").unwrap();
-        let elapsed = timing
-            .lock()
-            .unwrap()
-            .1
-            .expect("navigation produced a mounted frame");
-        maximum = maximum.max(elapsed);
-        restyled_empty += timing.lock().unwrap().2;
+        let (_, elapsed, restyled) = timing.wait(
+            &mut app,
+            "navigation produced a mounted frame",
+            Duration::ZERO,
+            |sample| sample.1.is_some(),
+        );
+        maximum = maximum.max(elapsed.unwrap());
+        restyled_empty += restyled;
     }
     let at_us = journey.elapsed();
     // The writer was locked for every press above: had any of them waited

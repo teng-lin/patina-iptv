@@ -58,17 +58,17 @@ impl<T: Clone> Recorded<T> {
     /// the successful poll and the caller resuming. Preserve that poll's
     /// value while the predicate and clone still share a lock.
     #[track_caller]
-    fn snapshot(
+    fn snapshot<C>(
         &self,
-        done: impl FnMut(&T) -> bool,
-        wait: impl FnOnce(&dyn Fn() -> bool) -> Result<(), String>,
+        done: impl FnMut(&C, &T) -> bool,
+        wait: impl FnOnce(&dyn Fn(&C) -> bool) -> Result<(), String>,
     ) -> T {
         let matched = OnceCell::new();
         let done = RefCell::new(done);
-        step(wait(&|| {
+        step(wait(&|context| {
             if matched.get().is_none() {
                 let state = self.state();
-                if done.borrow_mut()(&state) {
+                if done.borrow_mut()(context, &state) {
                     matched.get_or_init(|| state.clone());
                 }
             }
@@ -88,9 +88,27 @@ impl<T: Clone> Recorded<T> {
         app: &mut Headless,
         what: &str,
         timeout: Duration,
-        done: impl FnMut(&T) -> bool,
+        mut done: impl FnMut(&T) -> bool,
     ) -> T {
-        self.snapshot(done, |poll| app.wait_outside(what, timeout, poll))
+        self.snapshot(
+            |_, value| done(value),
+            |poll| app.wait_outside(what, timeout, || poll(&())),
+        )
+    }
+
+    /// Match the screen and recorded state on the same poll. As with
+    /// Headless::wait_until, use this when the screen is part of the evidence.
+    #[track_caller]
+    pub(crate) fn wait_with_screen(
+        &self,
+        app: &mut Headless,
+        what: &str,
+        timeout: Duration,
+        done: impl Fn(&nsh_testing::Screen, &T) -> bool,
+    ) -> T {
+        self.snapshot(done, |poll| {
+            app.wait_until(what, timeout, |screen| poll(screen))
+        })
     }
 
     /// Whether `done` already holds once the batches the app sent so far
@@ -112,7 +130,10 @@ impl<T: Clone> Recorded<T> {
         max_app_time: Duration,
         done: impl Fn(&T) -> bool,
     ) -> T {
-        self.snapshot(done, |poll| app.run_until(what, max_app_time, |_| poll()))
+        self.snapshot(
+            |_, value| done(value),
+            |poll| app.run_until(what, max_app_time, poll),
+        )
     }
 }
 
@@ -120,12 +141,14 @@ impl<T: Clone> Recorded<T> {
 fn a_writer_after_the_match_cannot_replace_the_returned_observation() {
     let observed = Recorded::<usize>::default();
     let result = observed.snapshot(
-        |&source| source == 2,
+        |&ready, &source| ready && source == 2,
         |poll| {
-            assert!(!poll());
+            assert!(!poll(&true));
             observed.record(|source| *source = 2);
-            assert!(poll());
+            assert!(!poll(&false));
+            assert!(poll(&true));
             observed.record(|source| *source = 3);
+            assert!(poll(&false));
             Ok(())
         },
     );

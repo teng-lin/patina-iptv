@@ -460,14 +460,14 @@ fn a_failed_refresh_over_a_canceled_guide_download_keeps_the_guide_timer() {
 fn a_guide_check_due_during_a_refresh_waits_for_it() {
     let Some(home) = isolated!() else { return };
     let mut s = Scenario::start(&home, true, true);
-    let notices = Arc::new(Mutex::new(Vec::new()));
+    let notices = crate::recorded::Recorded::<Vec<String>>::default();
     let observed = notices.clone();
     s.app.observe(move |_, batch| {
         for item in &batch.items {
             if let nsh_core::MountItem::Text { text, .. } = item {
                 let text = text.text.to_string();
                 if matches!(text.as_str(), "Guide data deleted" | "Guide updated") {
-                    observed.lock().unwrap().push(text);
+                    observed.record(|items| items.push(text));
                 }
             }
         }
@@ -513,7 +513,10 @@ fn a_guide_check_due_during_a_refresh_waits_for_it() {
         || iptv_app::guide_check_pending(source),
     ));
     assert!(s.shows("id:app-notice >> text:Guide data deleted"));
-    assert_eq!(notices.lock().unwrap().as_slice(), ["Guide data deleted"]);
+    let notices = notices.wait(&mut s.app, "guide deletion confirmation", IMPORT, |items| {
+        items.iter().any(|item| item == "Guide data deleted")
+    });
+    assert_eq!(notices.as_slice(), ["Guide data deleted"]);
     // Registration is visible before the engine polls the task that arms its
     // timer. Let it set the deadline on the current clock before jumping ahead.
     s.app.settle();

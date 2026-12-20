@@ -71,9 +71,15 @@ pub(crate) fn is_selected(app: &Headless, selector: &str) -> bool {
         .is_ok_and(|state| state.selected)
 }
 
-type Drawings = Arc<Mutex<HashMap<NodeId, Arc<nsh_core::canvas::Drawing>>>>;
+use crate::recorded::Recorded;
+type Drawings = Recorded<HashMap<NodeId, Arc<nsh_core::canvas::Drawing>>>;
+type PlayerProps = Recorded<HashMap<String, Value>>;
 
-fn center_icon(app: &Headless, drawings: &Drawings) -> Arc<nsh_core::canvas::Drawing> {
+fn center_icon(
+    app: &mut Headless,
+    drawings: &Drawings,
+    matches: impl Fn(&Arc<nsh_core::canvas::Drawing>) -> bool,
+) -> Arc<nsh_core::canvas::Drawing> {
     let button = app.screen().id("id:play-bar-play-pause").unwrap();
     let icon = app
         .screen()
@@ -81,14 +87,17 @@ fn center_icon(app: &Headless, drawings: &Drawings) -> Arc<nsh_core::canvas::Dra
         .into_iter()
         .find(|node| node.parent == button && node.kind == ViewKind::Canvas)
         .expect("the center action's drawn icon");
-    drawings.lock().unwrap()[&icon.id].clone()
+    drawings.wait(app, "center action icon", Duration::from_secs(5), |icons| {
+        icons.get(&icon.id).is_some_and(&matches)
+    })[&icon.id]
+        .clone()
 }
 
 /// The native host reaches EOF, then the viewer replays through the ordinary
 /// bar button. Observe the mounted icon as well as its accessible action.
 fn replay_ended_movie(
     app: &mut Headless,
-    props: &Arc<Mutex<HashMap<String, Value>>>,
+    props: &PlayerProps,
     drawings: &Drawings,
     idiom: nsh_core::platform::Idiom,
 ) {
@@ -96,7 +105,10 @@ fn replay_ended_movie(
     // clock's idle timer or changing the TV remote's selected action.
     step(app.set_environment("Hold replay controls", |env| env.screen_reader = true));
     let surface = player(app);
-    let opened = props.lock().unwrap()["source"].clone();
+    let opened = props.wait(app, "playing movie token", Duration::from_secs(5), |p| {
+        p.get("source").is_some_and(|s| !s["token"].is_null())
+    })["source"]
+        .clone();
     // Native URLs include a fresh local inspection proxy on every open.
     let upstream = crate::support::upstream_source(&opened);
     let send = |app: &mut Headless, name: &str, data: Value| {
@@ -125,14 +137,21 @@ fn replay_ended_movie(
         step(app.press("id:video"));
     }
     step(app.wait_for("id:play-bar-layer >> label:Play or pause"));
-    let pause_icon = center_icon(app, drawings);
+    let pause_icon = center_icon(app, drawings, |_| true);
     activate_center(app);
-    assert_eq!(props.lock().unwrap()["paused"], true);
-    let play_icon = center_icon(app, drawings);
+    props.wait(app, "pause command", Duration::from_secs(5), |p| {
+        p.get("paused").is_some_and(|v| v == true)
+    });
+    let play_icon = center_icon(app, drawings, |icon| icon != &pause_icon);
     assert_ne!(play_icon, pause_icon, "pausing changes Pause to Play");
     activate_center(app);
-    assert_eq!(props.lock().unwrap()["paused"], false);
-    assert_eq!(center_icon(app, drawings), pause_icon);
+    props.wait(app, "resume command", Duration::from_secs(5), |p| {
+        p.get("paused").is_some_and(|v| v == false)
+    });
+    assert_eq!(
+        center_icon(app, drawings, |icon| icon == &pause_icon),
+        pause_icon
+    );
 
     send(
         app,
@@ -146,35 +165,35 @@ fn replay_ended_movie(
         app.screen().id("id:play-bar-play-pause"),
         "the center button exposes Play again"
     );
+    props.never("natural EOF is not pause", |p| p["paused"] != false);
     assert_eq!(
-        props.lock().unwrap()["paused"],
-        false,
-        "natural EOF is not pause"
+        center_icon(app, drawings, |icon| icon == &play_icon),
+        play_icon,
+        "EOF draws Play"
     );
-    assert_eq!(center_icon(app, drawings), play_icon, "EOF draws Play");
     let opens = iptv_app::player_opens(0);
     activate_center(app);
-    step(app.wait_outside(
+    let replay = props.wait(
+        app,
         "the movie reopens from the bar",
         Duration::from_secs(5),
-        || {
-            let props = props.lock().unwrap();
+        |props| {
             props.get("source").is_some_and(|source| {
                 crate::support::upstream_source(source)["url"] == upstream["url"]
                     && source["token"] != opened["token"]
             })
         },
-    ));
+    );
     assert_eq!(player(app), surface, "replay retains the player surface");
     assert_eq!(iptv_app::player_opens(0), opens + 1, "one replay open");
-    assert_eq!(props.lock().unwrap()["paused"], false);
+    assert_eq!(replay["paused"], false);
     step(app.wait_for("id:play-bar-layer >> label:Play or pause"));
     assert_eq!(
-        center_icon(app, drawings),
+        center_icon(app, drawings, |icon| icon == &pause_icon),
         pause_icon,
         "replay draws Pause again"
     );
-    let token = props.lock().unwrap()["source"]["token"].clone();
+    let token = replay["source"]["token"].clone();
     send(app, "state", json!({"state":"ready"}));
     for ms in [0, 2000, 37000] {
         send(
@@ -182,11 +201,11 @@ fn replay_ended_movie(
             "timeline",
             json!({"token":token,"seekId":0,"ms":ms,"durationMs":120000,"seekable":true}),
         );
-        assert!(
-            props.lock().unwrap().get("seek").is_none_or(Value::is_null),
-            "replay does not resume at EOF after a native timeline tick"
-        );
         step(app.wait_for(&format!("id:play-bar-time-line >> text:0:{:02}", ms / 1000)));
+        props.never(
+            "replay does not resume at EOF after a native timeline tick",
+            |p| p.get("seek").is_some_and(|v| !v.is_null()),
+        );
     }
     // Continue the browsing/resume journey at its original 37-second point.
     step(app.set_environment("Release replay controls", |env| env.screen_reader = false));
@@ -498,17 +517,18 @@ fn continue_watching_refreshes_without_reopening_after_a_queued_save() {
     step(app.press(brook));
     step(app.wait_for("text:Play from beginning"));
     step(app.press("text:Play"));
-    step(app.wait_outside(
+    let playing = props.wait(
+        &mut app,
         "the previously unwatched movie is playing",
         Duration::from_secs(10),
-        || {
-            props.lock().unwrap().get("source").is_some_and(|source| {
+        |p| {
+            p.get("source").is_some_and(|source| {
                 source["url"]
                     .as_str()
                     .is_some_and(|url| url.contains("/generated-alpha/generated-pass/11.mp4"))
             })
         },
-    ));
+    );
 
     let writer = iptv_app::hold_writer();
     assert!(writer.wait_entered(crate::isolated::scaled_duration(Duration::from_secs(5))));
@@ -518,7 +538,7 @@ fn continue_watching_refreshes_without_reopening_after_a_queued_save() {
         EventPayload::Native {
             name: "timeline".into(),
             data: json!({
-                "token":props.lock().unwrap()["source"]["token"],
+            "token":playing["source"]["token"],
                 "seekId":0,
                 "ms":37000,
                 "durationMs":120000,
@@ -850,14 +870,10 @@ fn rebind(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
         "no Retry that rebinds"
     );
     assert_eq!(app.screen().count("id:vod-screen").unwrap(), 1);
-    assert!(
-        props.lock().unwrap().get("source").is_none_or(|source| {
-            !source["url"]
-                .as_str()
-                .is_some_and(|url| url.contains("/movie/"))
-        }),
-        "nothing played from the edited playlist"
-    );
+    props.never("nothing played from the edited playlist", |p| {
+        p.get("source")
+            .is_some_and(|s| s["url"].as_str().is_some_and(|url| url.contains("/movie/")))
+    });
     // Chosen again, the title plays from the playlist as it is now.
     if tv {
         step(app.press_key("enter"));
@@ -870,18 +886,13 @@ fn rebind(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
     }
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(10)));
     assert_eq!(player(&app), surface, "the same player surface plays it");
-    step(app.wait_outside(
-        "edited VOD source published",
+    let opened = props.wait(
+        &mut app,
+        "VOD source published",
         Duration::from_secs(10),
-        || {
-            props
-                .lock()
-                .unwrap()
-                .get("source")
-                .is_some_and(|source| source["url"].as_str().is_some())
-        },
-    ));
-    let opened = props.lock().unwrap()["source"].clone();
+        |p| p.get("source").is_some_and(|s| s["url"].as_str().is_some()),
+    )["source"]
+        .clone();
     assert!(
         opened["url"]
             .as_str()
@@ -903,18 +914,27 @@ pub(crate) fn engine(idiom: nsh_core::platform::Idiom) -> EngineConfig {
     config
 }
 
-pub(crate) fn observe_props(app: &mut Headless) -> Arc<Mutex<HashMap<String, Value>>> {
-    let props: Arc<Mutex<HashMap<String, Value>>> = Arc::default();
+pub(crate) fn observe_props(app: &mut Headless) -> PlayerProps {
+    observe_player(app, None)
+}
+fn observe_player(app: &mut Headless, drawings: Option<Drawings>) -> PlayerProps {
+    let props = PlayerProps::default();
     let observed = props.clone();
     app.observe(move |_, batch| {
         for item in &batch.items {
+            if let Some(drawn) = &drawings
+                && let MountItem::Canvas { id, drawing } = item
+            {
+                drawn.record(|icons| {
+                    icons.insert(*id, drawing.clone());
+                });
+            }
             if let MountItem::ComponentProps { props: changed, .. } = item {
-                for (key, value) in changed {
-                    observed
-                        .lock()
-                        .unwrap()
-                        .insert(key.to_string(), value.clone().unwrap_or(Value::Null));
-                }
+                observed.record(|state| {
+                    for (key, value) in changed {
+                        state.insert(key.to_string(), value.clone().unwrap_or(Value::Null));
+                    }
+                });
             }
         }
     });
@@ -1201,18 +1221,13 @@ fn recover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom, case: 
     }
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(10)));
     assert_eq!(player(&app), surface, "the same player surface plays it");
-    step(app.wait_outside(
-        "edited VOD source published",
+    let opened = props.wait(
+        &mut app,
+        "VOD source published",
         Duration::from_secs(10),
-        || {
-            props
-                .lock()
-                .unwrap()
-                .get("source")
-                .is_some_and(|source| source["url"].as_str().is_some())
-        },
-    ));
-    let opened = props.lock().unwrap()["source"].clone();
+        |p| p.get("source").is_some_and(|s| s["url"].as_str().is_some()),
+    )["source"]
+        .clone();
     assert!(
         opened["url"]
             .as_str()
@@ -1231,22 +1246,15 @@ fn recover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom, case: 
     );
     if tv {
         app.settle();
-        assert!(
-            props
-                .lock()
-                .unwrap()
-                .get("seek")
-                .is_none_or(|seek| !seek.to_string().contains("50000")),
-            "Play from beginning stays a restart after Retry"
-        );
-    } else {
-        step(app.wait_outside("resume seek", Duration::from_secs(5), || {
-            props
-                .lock()
-                .unwrap()
-                .get("seek")
+        props.never("Play from beginning stays a restart after Retry", |p| {
+            p.get("seek")
                 .is_some_and(|seek| seek.to_string().contains("50000"))
-        }));
+        });
+    } else {
+        props.wait(&mut app, "resume seek", Duration::from_secs(5), |p| {
+            p.get("seek")
+                .is_some_and(|seek| seek.to_string().contains("50000"))
+        });
     }
 }
 
@@ -1396,18 +1404,13 @@ fn discover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
     }
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
     assert_eq!(player(&app), surface, "the same player surface plays it");
-    step(app.wait_outside(
-        "selected VOD source published",
+    let opened = props.wait(
+        &mut app,
+        "VOD source published",
         Duration::from_secs(5),
-        || {
-            props
-                .lock()
-                .unwrap()
-                .get("source")
-                .is_some_and(|source| source["url"].as_str().is_some())
-        },
-    ));
-    let opened = props.lock().unwrap()["source"].clone();
+        |p| p.get("source").is_some_and(|s| s["url"].as_str().is_some()),
+    )["source"]
+        .clone();
     assert!(
         opened["url"]
             .as_str()
@@ -1424,13 +1427,10 @@ fn discover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
             data: json!({"token":token,"seekId":0,"ms":0,"durationMs":120000,"seekable":true}),
         },
     );
-    step(app.wait_outside("resume seek", Duration::from_secs(5), || {
-        props
-            .lock()
-            .unwrap()
-            .get("seek")
+    let resumed = props.wait(&mut app, "resume seek", Duration::from_secs(5), |p| {
+        p.get("seek")
             .is_some_and(|seek| seek.to_string().contains("61000"))
-    }));
+    });
     // Back returns to the title's details on Resume, over the same
     // player, opening nothing; Back again to the shelf on that title, and
     // once more to the guide, the title playing on (#147).
@@ -1470,7 +1470,7 @@ fn discover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
         iptv_app::player_has_source(0),
         "browsing preserves active VOD playback"
     );
-    let seek = props.lock().unwrap()["seek"].clone();
+    let seek = resumed["seek"].clone();
     app.engine().control().dispatch_event(surface, EventKind::NativeEvent, EventPayload::Native {
         name: "timeline".into(),
         data: json!({"token":token,"seekId":seek["id"],"ms":67000,"durationMs":120000,"seekable":true}),
@@ -1684,25 +1684,8 @@ fn exercise_admission(
         config.environment.os = nsh_core::platform::Os::Android;
     }
     let mut app = Headless::start_controlled(config).unwrap();
-    let props: Arc<Mutex<HashMap<String, Value>>> = Arc::default();
-    let observed = props.clone();
-    let drawings: Drawings = Arc::default();
-    let drawn = drawings.clone();
-    app.observe(move |_, batch| {
-        for item in &batch.items {
-            if let MountItem::Canvas { id, drawing } = item {
-                drawn.lock().unwrap().insert(*id, drawing.clone());
-            }
-            if let MountItem::ComponentProps { props: changed, .. } = item {
-                for (key, value) in changed {
-                    observed
-                        .lock()
-                        .unwrap()
-                        .insert(key.to_string(), value.clone().unwrap_or(Value::Null));
-                }
-            }
-        }
-    });
+    let drawings = Drawings::default();
+    let props = observe_player(&mut app, Some(drawings.clone()));
     step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
     let surface = player(&app);
     crate::browse_fixture::open_rail_item(&mut app, "Movies");
@@ -1744,16 +1727,13 @@ fn exercise_admission(
     }
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
     assert_eq!(player(&app), surface);
-    step(
-        app.wait_outside("VOD source published", Duration::from_secs(10), || {
-            props
-                .lock()
-                .unwrap()
-                .get("source")
-                .is_some_and(|source| source["url"].as_str().is_some())
-        }),
-    );
-    let opened = props.lock().unwrap()["source"].clone();
+    let opened = props.wait(
+        &mut app,
+        "VOD source published",
+        Duration::from_secs(10),
+        |p| p.get("source").is_some_and(|s| s["url"].as_str().is_some()),
+    )["source"]
+        .clone();
     assert_eq!(opened["live"], false);
     assert!(
         opened["url"]
@@ -1790,7 +1770,7 @@ fn exercise_admission(
             step(app.run_for(Duration::from_secs(1)));
             assert_eq!(player(&app), surface);
             assert_eq!(iptv_app::player_opens(0), opens);
-            assert_eq!(props.lock().unwrap()["source"], opened);
+            props.never("swipe changed movie", |p| p["source"] != opened);
         }
     }
     if resume == ResumeCase::Seekable {
@@ -1855,9 +1835,15 @@ fn exercise_admission(
         app.settle();
     }
     let held = hold_preparation.then(iptv_app::hold_source_preparation);
-    let previous_source = props.lock().unwrap()["source"].clone();
+    let previous = props.wait(
+        &mut app,
+        "previous movie source",
+        Duration::from_secs(5),
+        |p| p.get("source").is_some_and(|s| !s["token"].is_null()),
+    );
+    let previous_source = previous["source"].clone();
     let previous_opens = iptv_app::player_opens(0);
-    let previous_seek = props.lock().unwrap().get("seek").cloned();
+    let previous_seek = previous.get("seek").cloned();
     if idiom == nsh_core::platform::Idiom::Tv {
         for label in ["Play from beginning", "Next episode", "Block content"] {
             step(app.press_key("right"));
@@ -1897,7 +1883,9 @@ fn exercise_admission(
             || held.wait_entered(Duration::ZERO),
         ));
         step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
-        assert_eq!(props.lock().unwrap()["source"], previous_source);
+        props.never("preparation replaced the source", |p| {
+            p["source"] != previous_source
+        });
         if !app.screen().matches("id:play-bar-layer").unwrap() {
             step(app.press("label:Video"));
         }
@@ -1958,16 +1946,13 @@ fn exercise_admission(
                 "PlayPause during preparation cannot replay prior EOF or replace this preparation"
             );
         }
-        assert_eq!(
-            props.lock().unwrap()["source"],
-            previous_source,
-            "old media events cannot publish or retry the new selection"
+        props.never(
+            "old media events cannot publish or retry the new selection",
+            |p| p["source"] != previous_source,
         );
-        assert_eq!(
-            props.lock().unwrap().get("seek").cloned(),
-            previous_seek,
-            "old timeline cannot consume the new resume request"
-        );
+        props.never("old timeline cannot consume the new resume request", |p| {
+            p.get("seek") != previous_seek.as_ref()
+        });
         let point = crate::isolated::open_database(&path)
             .unwrap()
             .vod_progress(&second_key)
@@ -1995,17 +1980,12 @@ fn exercise_admission(
             }
             drop(store);
             held.release();
-            step(app.wait_outside(
+            props.wait(
+                &mut app,
                 "stale VOD authority rejected",
                 Duration::from_secs(5),
-                || {
-                    props
-                        .lock()
-                        .unwrap()
-                        .get("source")
-                        .is_none_or(Value::is_null)
-                },
-            ));
+                |p| p.get("source").is_some_and(Value::is_null),
+            );
             assert_eq!(
                 iptv_app::player_opens(0),
                 previous_opens,
@@ -2024,20 +2004,18 @@ fn exercise_admission(
         held.release();
     }
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
-    step(app.wait_outside(
+    let opened = props.wait(
+        &mut app,
         "new episode source published",
         Duration::from_secs(5),
-        || {
-            props
-                .lock()
-                .unwrap()
-                .get("source")
-                .and_then(|source| source["url"].as_str())
+        |p| {
+            p.get("source")
+                .and_then(|s| s["url"].as_str())
                 .is_some_and(|url| url.ends_with("/series/generated-user/generated-pass/102.mp4"))
         },
-    ));
+    )["source"]
+        .clone();
     assert_eq!(player(&app), surface);
-    let opened = props.lock().unwrap()["source"].clone();
     assert!(
         opened["url"]
             .as_str()
@@ -2062,7 +2040,13 @@ fn exercise_admission(
             },
         );
         app.settle();
-        let seek = props.lock().unwrap()["seek"].clone();
+        let seek = props.wait(
+            &mut app,
+            "resume seek for current episode",
+            Duration::from_secs(5),
+            |p| p.get("seek").is_some_and(|s| s["token"] == token),
+        )["seek"]
+            .clone();
         assert_eq!(seek["token"], token);
         assert_eq!(
             seek["ms"], 37_000,
@@ -2123,7 +2107,9 @@ fn exercise_admission(
         app.settle();
     }
     if resume != ResumeCase::Seekable && held.is_none() {
-        assert!(props.lock().unwrap().get("seek").is_none_or(Value::is_null));
+        props.never("unexpected resume seek", |p| {
+            p.get("seek").is_some_and(|v| !v.is_null())
+        });
     }
     app.engine().control().dispatch_event(
         surface,
@@ -2135,20 +2121,15 @@ fn exercise_admission(
             ),
         },
     );
-    step(
-        app.wait_outside("next episode", Duration::from_secs(10), || {
-            props
-                .lock()
-                .unwrap()
-                .get("source")
-                .and_then(|s| s["url"].as_str())
-                .is_some_and(|url| url.ends_with("/series/generated-user/generated-pass/201.mp4"))
-        }),
-    );
+    let tail = props.wait(&mut app, "next episode", Duration::from_secs(10), |p| {
+        p.get("source")
+            .and_then(|s| s["url"].as_str())
+            .is_some_and(|url| url.ends_with("/series/generated-user/generated-pass/201.mp4"))
+    });
     assert_eq!(player(&app), surface);
     // The final timeline can mark the tail completed before Ended arrives.
     // The forced final save must not put that series back in Continue watching.
-    let tail_token = props.lock().unwrap()["source"]["token"].clone();
+    let tail_token = tail["source"]["token"].clone();
     for ms in [114_000, 119_000] {
         app.engine().control().dispatch_event(
             surface,

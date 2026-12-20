@@ -54,12 +54,12 @@ fn heard_exactly(
     heard: &[usize],
     what: &str,
 ) {
-    step(app.wait_outside(what, Duration::from_secs(5), || {
+    seen.wait(app, what, Duration::from_secs(5), |seen| {
         surfaces.iter().all(|surface| {
             seen.player(*surface).is_some()
                 && seen.prop(*surface, "muted") == json!(!heard.contains(surface))
         })
-    }));
+    });
 }
 
 /// The speakers on the tiles: `heard` with sound on, `muted` without.
@@ -529,10 +529,11 @@ fn a_tile_silenced_by_a_windows_listen_is_heard_again_when_the_window_closes() {
     step(app.right_click(&format!("id:guide-ui >> text:{}", channel(5))));
     step(app.wait_for("id:menu-panel >> role:menuitem[Open in new window]"));
     step(app.press("id:menu-panel >> role:menuitem[Open in new window]"));
-    step(
-        app.wait_outside("the window plays, muted", Duration::from_secs(5), || {
-            seen.has_published_source(1) && seen.title("player-window-1") == "Desk 05 · muted"
-        }),
+    seen.wait(
+        app,
+        "the window plays, muted",
+        Duration::from_secs(5),
+        |seen| seen.has_published_source(1) && seen.title("player-window-1") == "Desk 05 · muted",
     );
     step(app.press("id:guide-ui >> text:Desk 03"));
     show_controls(app, "id:app-ui >> label:Multiview");
@@ -780,17 +781,19 @@ fn one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it() {
         step(app.wait_for("id:menu-panel >> text:Open in new window"));
         step(app.press("id:menu-panel >> text:Open in new window"));
     }
-    step(
-        app.wait_outside("both windows play", Duration::from_secs(5), || {
-            seen.has_published_source(1)
-                && seen.has_published_source(2)
-                && seen.title("player-window-1") == "Desk 05 · muted"
-                && seen.title("player-window-2") == "Desk 06 · muted"
-        }),
-    );
+    seen.wait(app, "both windows play", Duration::from_secs(5), |seen| {
+        seen.has_published_source(1)
+            && seen.has_published_source(2)
+            && seen.title("player-window-1") == "Desk 05 · muted"
+            && seen.title("player-window-2") == "Desk 06 · muted"
+    });
     only_heard(app, &seen, 3, 0, "opening windows takes no sound");
-    assert_eq!(seen.title("player-window-1"), "Desk 05 · muted");
-    assert_eq!(seen.title("player-window-2"), "Desk 06 · muted");
+    seen.wait(app, "Desk 05 · muted", Duration::from_secs(5), |s| {
+        s.title("player-window-1") == "Desk 05 · muted"
+    });
+    seen.wait(app, "Desk 06 · muted", Duration::from_secs(5), |s| {
+        s.title("player-window-2") == "Desk 06 · muted"
+    });
     let opened = opens(3);
 
     // The second window compact, the main player in picture in picture:
@@ -825,7 +828,9 @@ fn one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it() {
     step(app.wait_for(&listen));
     step(app.press(&listen));
     only_heard(app, &seen, 3, 1, "the window's Listen to this");
-    assert_eq!(seen.title("player-window-1"), "Desk 05");
+    seen.wait(app, "Desk 05", Duration::from_secs(5), |s| {
+        s.title("player-window-1") == "Desk 05"
+    });
     step(app.wait_for("id:main-pip >> id:pip-muted"));
     assert!(
         app.screen()
@@ -866,7 +871,9 @@ fn one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it() {
     step(app.press(&format!("{} >> id:pip-listen", aux(2))));
     only_heard(app, &seen, 3, 2, "the compact window's Listen to this");
     step(app.wait_for(&format!("{} >> id:pip-heard", aux(2))));
-    assert_eq!(seen.title("player-window-1"), "Desk 05 · muted");
+    seen.wait(app, "Desk 05 · muted", Duration::from_secs(5), |s| {
+        s.title("player-window-1") == "Desk 05 · muted"
+    });
 
     // Closing the heard window: back to the one heard before it.
     step(app.press_window_close("player-window-2"));
@@ -878,7 +885,9 @@ fn one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it() {
     ));
     assert!(app.window_state("player-window-2").unwrap().is_none());
     only_heard(app, &seen, 2, 1, "the heard window closed");
-    assert_eq!(seen.title("player-window-1"), "Desk 05");
+    seen.wait(app, "Desk 05", Duration::from_secs(5), |s| {
+        s.title("player-window-1") == "Desk 05"
+    });
 
     // Listen to this on the main player's picture-in-picture window.
     step(app.hover("id:main-pip >> id:pip-video"));
@@ -886,7 +895,9 @@ fn one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it() {
     step(app.press("id:main-pip >> id:pip-listen"));
     only_heard(app, &seen, 2, 0, "the main player's Listen to this");
     step(app.wait_for("id:main-pip >> id:pip-heard"));
-    assert_eq!(seen.title("player-window-1"), "Desk 05 · muted");
+    seen.wait(app, "Desk 05 · muted", Duration::from_secs(5), |s| {
+        s.title("player-window-1") == "Desk 05 · muted"
+    });
 
     // Back in the app, the main play bar's Listen to this, while the
     // window has the sound. (A press on the video also opens or closes
@@ -911,7 +922,9 @@ fn one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it() {
     show_controls(app, main_listen);
     step(app.press(main_listen));
     only_heard(app, &seen, 2, 0, "the main play bar's Listen to this");
-    assert_eq!(seen.title("player-window-1"), "Desk 05 · muted");
+    seen.wait(app, "Desk 05 · muted", Duration::from_secs(5), |s| {
+        s.title("player-window-1") == "Desk 05 · muted"
+    });
     assert_eq!(opens(2), opened[..2], "moving the sound opens nothing");
 }
 
@@ -1032,10 +1045,11 @@ fn a_player_window_and_the_main_player_are_heard_together_and_listen_to_this_tak
     step(app.right_click(&format!("id:guide-ui >> text:{}", channel(5))));
     step(app.wait_for("id:menu-panel >> role:menuitem[Open in new window]"));
     step(app.press("id:menu-panel >> role:menuitem[Open in new window]"));
-    step(
-        app.wait_outside("the window plays, muted", Duration::from_secs(5), || {
-            seen.has_published_source(1) && seen.title("player-window-1") == "Desk 05 · muted"
-        }),
+    seen.wait(
+        app,
+        "the window plays, muted",
+        Duration::from_secs(5),
+        |seen| seen.has_published_source(1) && seen.title("player-window-1") == "Desk 05 · muted",
     );
     heard_exactly(
         app,
@@ -1068,18 +1082,20 @@ fn a_player_window_and_the_main_player_are_heard_together_and_listen_to_this_tak
         &[0, 1],
         "the window's sound on, the main player's too",
     );
-    step(
-        app.wait_outside("its title drops muted", Duration::from_secs(5), || {
-            seen.title("player-window-1") == "Desk 05"
-        }),
+    seen.wait(
+        app,
+        "its title drops muted",
+        Duration::from_secs(5),
+        |seen| seen.title("player-window-1") == "Desk 05",
     );
     // Muting it again turns only its sound off.
     step(app.press(&mute));
     heard_exactly(app, &seen, &[0, 1], &[0], "the window's sound off again");
-    step(
-        app.wait_outside("its title says muted", Duration::from_secs(5), || {
-            seen.title("player-window-1") == "Desk 05 · muted"
-        }),
+    seen.wait(
+        app,
+        "its title says muted",
+        Duration::from_secs(5),
+        |seen| seen.title("player-window-1") == "Desk 05 · muted",
     );
 
     // Listen to this in the window: it alone.

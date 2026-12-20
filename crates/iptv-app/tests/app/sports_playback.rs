@@ -1,9 +1,6 @@
 //! Native Sports navigation, admission and player publication on a local lineup.
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::time::Duration;
 
 use iptv_providers::SecretUrl;
 use iptv_settings::{Settings, Value};
@@ -996,7 +993,7 @@ fn a_committed_guide_change_rejects_a_prepared_sports_stream() {
     let mut fixture = launch(home, &server, false);
     let app = &mut fixture.app;
     let surface = crate::vod_library::player(app);
-    let opened = Arc::new(Mutex::new(Vec::<String>::new()));
+    let opened = crate::recorded::Recorded::<Vec<String>>::default();
     let observed = opened.clone();
     app.observe(move |_, batch| {
         for item in &batch.items {
@@ -1008,7 +1005,7 @@ fn a_committed_guide_change_rejects_a_prepared_sports_stream() {
                         && let Some(source) = value.as_ref().map(crate::support::upstream_source)
                         && let Some(url) = source["url"].as_str()
                     {
-                        observed.lock().unwrap().push(url.to_owned());
+                        observed.record(|urls| urls.push(url.to_owned()));
                     }
                 }
             }
@@ -1060,15 +1057,10 @@ fn a_committed_guide_change_rejects_a_prepared_sports_stream() {
             iptv_app::player_has_source(0)
         }),
     );
-    let publications = opened.lock().unwrap();
-    assert!(!publications.is_empty());
-    assert!(
-        publications.iter().all(|url| url == &prior_url),
-        "only the original channel may be published after the guide change: {publications:?}"
+    opened.never(
+        "only the original channel may be published after the guide change",
+        |urls| urls.is_empty() || urls.iter().any(|url| url != &prior_url),
     );
-    // The observer above locks the same list on the engine thread: release it
-    // before the engine runs again, or `assert_quiet` waits on it forever.
-    drop(publications);
     // Step B4b (t-2): the refusal says what Live TV says for a row that moved.
     // Sports has refused this airing (`sports_rejections`) before the toast is
     // read, and the read waits on the toast itself (test-stability categories

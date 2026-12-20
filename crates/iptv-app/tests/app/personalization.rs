@@ -261,20 +261,15 @@ pub fn new_group(app: &mut Headless, name: &str) {
 #[track_caller]
 pub fn loaded_stream(
     app: &mut Headless,
-    opened: &std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    opened: &crate::recorded::Recorded<Vec<String>>,
     url: &str,
-) {
-    step(app.wait_outside(
+) -> Vec<String> {
+    opened.wait(
+        app,
         "authorized synthetic stream",
         Duration::from_secs(5),
-        || {
-            opened
-                .lock()
-                .unwrap()
-                .last()
-                .is_some_and(|last| last == url)
-        },
-    ));
+        |urls| urls.last().is_some_and(|last| last == url),
+    )
 }
 
 /// Hold the manual UI clock still while pumping native authorization and

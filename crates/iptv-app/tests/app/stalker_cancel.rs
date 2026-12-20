@@ -439,7 +439,7 @@ fn cached_static_stalker_playback_keeps_its_origin_without_a_portal_session() {
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
-    let opened = Arc::new(Mutex::new(Vec::new()));
+    let opened = crate::recorded::Recorded::<Vec<serde_json::Value>>::default();
     let observed = opened.clone();
     app.observe(move |_, batch| {
         for item in &batch.items {
@@ -449,10 +449,9 @@ fn cached_static_stalker_playback_keeps_its_origin_without_a_portal_session() {
                         && let Some(native) = value
                         && native["url"].is_string()
                     {
-                        observed
-                            .lock()
-                            .unwrap()
-                            .push(crate::support::upstream_source(native));
+                        observed.record(|sources| {
+                            sources.push(crate::support::upstream_source(native))
+                        });
                     }
                 }
             }
@@ -469,13 +468,12 @@ fn cached_static_stalker_playback_keeps_its_origin_without_a_portal_session() {
     app.press_key("home").unwrap();
     app.press_key("enter").unwrap();
     app.run_for(SWITCH_DELAY).unwrap();
-    app.wait_outside(
+    let opened = opened.wait(
+        &mut app,
         "the cached static source reaches the native player",
         WAIT,
-        || !opened.lock().unwrap().is_empty(),
-    )
-    .unwrap();
-    let opened = opened.lock().unwrap();
+        |sources| !sources.is_empty(),
+    );
     assert_eq!(opened.len(), 1);
     assert_eq!(
         opened[0]["url"],

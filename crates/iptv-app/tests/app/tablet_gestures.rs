@@ -11,7 +11,7 @@
 //! Synthetic data only: a generated 30-channel playlist and an XMLTV
 //! guide around now with long and short programs, picked from files.
 
-use std::sync::{Arc, Mutex};
+use crate::recorded::Recorded;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::headless::Headless;
@@ -145,10 +145,10 @@ fn focused_short_program(screen: &nsh_testing::Screen) -> Option<i64> {
 
 /// The channels the player was given, in order (a retry of the same
 /// stream is not a new one).
-type Tuned = Arc<Mutex<Vec<String>>>;
+type Tuned = Recorded<Vec<String>>;
 
 fn watch_tunes(app: &mut Headless) -> Tuned {
-    let tuned: Tuned = Arc::default();
+    let tuned = Tuned::default();
     let seen = tuned.clone();
     app.observe(move |_, batch| {
         for item in &batch.items {
@@ -158,10 +158,11 @@ fn watch_tunes(app: &mut Headless) -> Tuned {
                         && let Some(source) = value.as_ref().map(crate::support::upstream_source)
                         && let Some(url) = source["url"].as_str()
                     {
-                        let mut seen = seen.lock().unwrap();
-                        if seen.last().map(String::as_str) != Some(url) {
-                            seen.push(url.to_owned());
-                        }
+                        seen.record(|seen| {
+                            if seen.last().map(String::as_str) != Some(url) {
+                                seen.push(url.to_owned());
+                            }
+                        });
                     }
                 }
             }
@@ -188,11 +189,9 @@ fn video_width_of(screen: &nsh_testing::Screen) -> f32 {
 /// details, menu or recording.
 #[track_caller]
 fn nothing_activated(app: &Headless, tuned: &Tuned, db: &std::path::Path, what: &str) {
-    assert_eq!(
-        *tuned.lock().unwrap(),
-        ["http://stream.example.test/1.m3u8"],
-        "{what}: nothing tuned"
-    );
+    tuned.never(&format!("{what}: nothing tuned"), |seen| {
+        seen != &["http://stream.example.test/1.m3u8"]
+    });
     assert!(
         video_width_of(app.screen()) < 1280.0,
         "{what}: the video stays in the preview, not full screen"
@@ -310,12 +309,12 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
     // stream never plays headless, so the player retries it meanwhile:
     // what counts is which channels were tuned.)
     step(app.run_for(SETTLE));
-    let baseline = tuned.clone();
-    step(app.wait_outside(
+    tuned.wait(
+        &mut app,
         "baseline autoplay preview",
         Duration::from_secs(60),
-        move || !baseline.lock().unwrap().is_empty(),
-    ));
+        |seen| !seen.is_empty(),
+    );
     let tune_requests = iptv_app::main_tune_requests();
     nothing_activated(&app, &tuned, &db, "start");
     // Row 10's place measures the channels' scroll.
@@ -575,19 +574,14 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         Point::new(px(-420.0), px(4.0)),
     ));
     step(app.run_for(SETTLE));
-    let chosen = tuned.clone();
-    step(
-        app.wait_outside("the tap tuned", Duration::from_secs(5), move || {
-            chosen.lock().unwrap().last().map(String::as_str)
-                == Some("http://stream.example.test/5.m3u8")
-        }),
-    );
+    let chosen = tuned.wait(&mut app, "the tap tuned", Duration::from_secs(5), |urls| {
+        urls.last().map(String::as_str) == Some("http://stream.example.test/5.m3u8")
+    });
     assert!(video_width_of(app.screen()) < 1280.0);
     step(app.press("id:guide-preview"));
     step(app.wait_until("full screen", Duration::from_secs(3), |s| {
         video_width_of(s) >= 1280.0
     }));
-    let tunes = tuned.lock().unwrap().len();
     let tune_requests = iptv_app::main_tune_requests();
 
     // The player's channel list: a key starts a preview of the next
@@ -608,14 +602,9 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         tune_requests,
         "the channel-list drag dispatched no tune"
     );
-    // One lock for the value and its message (two would deadlock on a
-    // failure).
-    let after = tuned.lock().unwrap().clone();
-    assert_eq!(
-        after.len(),
-        tunes,
-        "a drag on the channel list tunes nothing: {after:?}"
-    );
+    tuned.never("a drag on the channel list tunes nothing", |urls| {
+        urls != &chosen
+    });
     let jobs = crate::isolated::open_database(&db)
         .unwrap()
         .recording_jobs()
@@ -639,12 +628,12 @@ fn tablet_long_press_menus_tune_nothing_until_the_focus_moves() {
     let Some(home) = isolated!() else { return };
     let (mut app, tuned, db) = start(&home);
     step(app.run_for(SETTLE));
-    let baseline = tuned.clone();
-    step(app.wait_outside(
+    tuned.wait(
+        &mut app,
         "baseline autoplay preview",
         Duration::from_secs(60),
-        move || !baseline.lock().unwrap().is_empty(),
-    ));
+        |seen| !seen.is_empty(),
+    );
     nothing_activated(&app, &tuned, &db, "start");
 
     let channel_menu = "id:menu-panel >> text:Channel options…";
@@ -693,27 +682,28 @@ fn tablet_long_press_menus_tune_nothing_until_the_focus_moves() {
     // A key moves the focus on: autoplay previews that channel.
     step(app.press_key("down"));
     step(app.run_for(SETTLE));
-    let seen = tuned.clone();
-    step(
-        app.wait_outside("autoplay resumes", Duration::from_secs(5), move || {
-            seen.lock().unwrap().last().map(String::as_str)
-                == Some("http://stream.example.test/8.m3u8")
-        }),
-    );
+    let before = tuned
+        .wait(
+            &mut app,
+            "autoplay resumes",
+            Duration::from_secs(5),
+            |urls| urls.last().map(String::as_str) == Some("http://stream.example.test/8.m3u8"),
+        )
+        .len();
 
     // Channel 1 replays: its menu's Play from the beginning plays.
-    let before = tuned.lock().unwrap().len();
     open_program_menu(&mut app, "text:C1 P0");
     step(app.wait_for("id:menu-panel >> text:Play from the beginning"));
     step(app.press("id:menu-panel >> text:Play from the beginning"));
-    let seen = tuned.clone();
-    step(
-        app.wait_outside("the replay plays", Duration::from_secs(5), move || {
-            let seen = seen.lock().unwrap();
+    tuned.wait(
+        &mut app,
+        "the replay plays",
+        Duration::from_secs(5),
+        |seen| {
             seen.len() > before
                 && seen
                     .last()
                     .is_some_and(|url| url.starts_with("http://stream.example.test/1.m3u8"))
-        }),
+        },
     );
 }

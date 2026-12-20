@@ -10,10 +10,7 @@
 //! Synthetic data only: a three-channel playlist "picked" from a file.
 
 use crate::AppHeadlessExt;
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::time::Duration;
 
 use crate::headless::Headless;
 use nsh_core::platform::Idiom;
@@ -49,7 +46,7 @@ fn clicks_reach_the_guide_under_the_hidden_layers() {
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     let mut app = Headless::start_controlled(config).unwrap();
-    let opened: Arc<Mutex<Vec<String>>> = Arc::default();
+    let opened = crate::recorded::Recorded::<Vec<String>>::default();
     let seen = opened.clone();
     let control = app.engine().control().clone();
     app.observe(move |_, batch| {
@@ -60,7 +57,7 @@ fn clicks_reach_the_guide_under_the_hidden_layers() {
                         && let Some(source) = value.as_ref().map(crate::support::upstream_source)
                         && let Some(url) = source["url"].as_str()
                     {
-                        seen.lock().unwrap().push(url.into());
+                        seen.record(|urls| urls.push(url.into()));
                         // Model a loaded player with actual track choices so
                         // the enabled chooser and pointer hit targets are tested.
                         for (name, data) in [

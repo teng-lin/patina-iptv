@@ -9,12 +9,12 @@ pub(super) fn app_sources() -> (PathBuf, Vec<PathBuf>) {
 }
 
 /// The `[start, end)` token span of each argument of the call whose `(` is
-/// at `open`. A closure's own `|a, b|` parameters split like arguments; the
-/// predicates this reads take one.
+/// at `open`. Ignore commas within a closure's `|screen, state|` parameters.
 pub(super) fn call_arguments(tokens: &[&str], open: usize) -> Vec<(usize, usize)> {
     let mut args = Vec::new();
     let mut depth = 0usize;
     let mut start = open + 1;
+    let mut in_params = false;
     for (j, &token) in tokens.iter().enumerate().skip(open) {
         match token {
             "(" | "[" | "{" => depth += 1,
@@ -27,7 +27,11 @@ pub(super) fn call_arguments(tokens: &[&str], open: usize) -> Vec<(usize, usize)
                     return args;
                 }
             }
-            "," if depth == 1 => {
+            "|" if depth == 1 && in_params => in_params = false,
+            "|" if depth == 1 && (j == start || tokens[start..j] == ["move"]) => {
+                in_params = true;
+            }
+            "," if depth == 1 && !in_params => {
                 args.push((start, j));
                 start = j + 1;
             }

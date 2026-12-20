@@ -37,18 +37,13 @@ fn a_finished_movie_plays_again_from_the_picture_in_picture_window() {
     step(app.wait_for("text:Play from beginning"));
     step(app.press("text:Play"));
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
-    step(app.wait_outside(
-        "the movie's source published",
+    let token = props.wait(
+        &mut app,
+        "movie source token",
         Duration::from_secs(5),
-        || {
-            props
-                .lock()
-                .unwrap()
-                .get("source")
-                .is_some_and(|value| !value.is_null())
-        },
-    ));
-    let token = props.lock().unwrap()["source"]["token"].clone();
+        |p| p.get("source").is_some_and(|s| !s["token"].is_null()),
+    )["source"]["token"]
+        .clone();
     let send = |app: &mut Headless, name: &str, data: serde_json::Value| {
         app.engine().control().dispatch_event(
             surface,

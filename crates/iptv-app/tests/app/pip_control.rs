@@ -104,11 +104,11 @@ fn back_in_app(app: &mut Headless) {
 
 #[test]
 fn native_pip_reports_remove_and_restore_the_control_without_reopening_playback() {
+    use crate::recorded::Recorded;
     use nsh_core::{EventKind, EventPayload, MountItem};
-    use std::sync::{Arc, Mutex};
 
     let Some(home) = isolated!() else { return };
-    let native = Arc::new(Mutex::new(None));
+    let native = Recorded::default();
     let observed = native.clone();
     let mut config = EngineConfig {
         viewport: Size::new(px(960.0), px(540.0)),
@@ -121,7 +121,7 @@ fn native_pip_reports_remove_and_restore_the_control_without_reopening_playback(
             if let MountItem::Component { id, name } = item
                 && name.as_ref() == "tv.player"
             {
-                *observed.lock().unwrap() = Some(*id);
+                observed.record(|node| *node = Some(*id));
             }
         }
     });
@@ -144,8 +144,12 @@ fn native_pip_reports_remove_and_restore_the_control_without_reopening_playback(
     step(app.wait_for(STRIP));
     step(app.wait_for(PIP));
     let node = native
-        .lock()
-        .unwrap()
+        .wait(
+            app,
+            "persistent player mounted",
+            Duration::from_secs(5),
+            Option::is_some,
+        )
         .expect("the persistent player was observed");
     let opens = iptv_app::player_opens(0);
     // A host without the window, or a TV whatever it says: the strip has

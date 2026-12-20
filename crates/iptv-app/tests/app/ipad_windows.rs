@@ -19,7 +19,7 @@
 //! generated on-demand catalog on a local mock server.
 
 use crate::AppHeadlessExt;
-use std::sync::{Arc, Mutex};
+use crate::recorded::Recorded;
 use std::time::Duration;
 
 use crate::headless::Headless;
@@ -422,64 +422,60 @@ fn ipad_guide_keeps_the_focused_channel_and_the_preview_in_every_window() {
 // --- Full screen and a show's details -----------------------------------
 
 /// What the app gave its player, and how the player view lived.
-#[derive(Default)]
+#[derive(Default, Clone, Debug)]
 struct Seen {
     life: Lifetime,
     props: std::collections::HashMap<String, Json>,
 }
 
-fn observe(app: &mut Headless) -> Arc<Mutex<Seen>> {
-    let seen: Arc<Mutex<Seen>> = Arc::default();
+fn observe(app: &mut Headless) -> Recorded<Seen> {
+    let seen: Recorded<Seen> = Recorded::default();
     observe_into(app, seen.clone());
     seen
 }
 
-fn observe_into(app: &mut Headless, shared: Arc<Mutex<Seen>>) {
+fn observe_into(app: &mut Headless, shared: Recorded<Seen>) {
     app.observe(move |_, batch| {
-        let mut seen = shared.lock().unwrap();
-        for item in &batch.items {
-            match item {
-                MountItem::Component { id, name } if name.as_ref() == "tv.player" => {
-                    seen.life.players.push(*id)
-                }
-                MountItem::ComponentProps { props, .. } => {
-                    for (key, value) in props {
-                        let value = value.clone().unwrap_or(Json::Null);
-                        if key.as_ref() == "source"
-                            && let Some(url) =
-                                crate::support::upstream_source(&value)["url"].as_str()
-                            && seen.life.sources.last().map(String::as_str) != Some(url)
-                        {
-                            seen.life.sources.push(url.to_owned());
-                        }
-                        seen.props.insert(key.to_string(), value);
+        shared.record(|seen| {
+            for item in &batch.items {
+                match item {
+                    MountItem::Component { id, name } if name.as_ref() == "tv.player" => {
+                        seen.life.players.push(*id)
                     }
+                    MountItem::ComponentProps { props, .. } => {
+                        for (key, value) in props {
+                            let value = value.clone().unwrap_or(Json::Null);
+                            if key.as_ref() == "source"
+                                && let Some(url) =
+                                    crate::support::upstream_source(&value)["url"].as_str()
+                                && seen.life.sources.last().map(String::as_str) != Some(url)
+                            {
+                                seen.life.sources.push(url.to_owned());
+                            }
+                            seen.props.insert(key.to_string(), value);
+                        }
+                    }
+                    MountItem::Insert { child, .. } => {
+                        *seen.life.inserts.entry(*child).or_default() += 1
+                    }
+                    MountItem::Remove { id } | MountItem::Delete { id } => {
+                        seen.life.removed.push(*id)
+                    }
+                    _ => {}
                 }
-                MountItem::Insert { child, .. } => {
-                    *seen.life.inserts.entry(*child).or_default() += 1
-                }
-                MountItem::Remove { id } | MountItem::Delete { id } => seen.life.removed.push(*id),
-                _ => {}
             }
-        }
+        })
     });
-}
-
-fn sources(seen: &Arc<Mutex<Seen>>) -> Vec<String> {
-    seen.lock().unwrap().life.sources.clone()
 }
 
 /// The player view was mounted once and never removed, moved or hidden.
 #[track_caller]
-fn kept(app: &Headless, seen: &Arc<Mutex<Seen>>, surface: NodeId) {
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen.life.players, [surface], "one tv.player for the run");
-    assert!(!seen.life.removed.contains(&surface), "never detached");
-    assert_eq!(
-        seen.life.inserts.get(&surface),
-        Some(&1),
-        "never re-parented"
-    );
+fn kept(app: &Headless, seen: &Recorded<Seen>, surface: NodeId) {
+    seen.never("player replaced or moved", |state| {
+        state.life.players != [surface]
+            || state.life.removed.contains(&surface)
+            || state.life.inserts.get(&surface) != Some(&1)
+    });
     assert!(
         app.screen()
             .layout_nodes()
@@ -530,12 +526,12 @@ fn ipad_full_screen_and_details_keep_progress_and_episode_in_every_window() {
     step(app.wait_for("text:Play"));
     step(app.press("text:Play"));
     step(app.wait_for_gone("id:vod-screen", WAIT));
-    step(app.wait_outside("the movie's native source", WAIT, || {
-        !seen.lock().unwrap().life.sources.is_empty()
-    }));
-    let movie = sources(&seen);
+    let opened = seen.wait(&mut app, "the movie's native source", WAIT, |state| {
+        !state.life.sources.is_empty()
+    });
+    let movie = opened.life.sources;
     assert_eq!(movie.len(), 1, "{movie:?}");
-    let token = seen.lock().unwrap().props["source"]["token"].clone();
+    let token = opened.props["source"]["token"].clone();
     // The headless player must report ready before the resize sequence.
     app.engine().control().dispatch_event(
         surface,
@@ -559,17 +555,18 @@ fn ipad_full_screen_and_details_keep_progress_and_episode_in_every_window() {
     // Every open counts, the same movie's again too: a resize that reopened
     // it would change the count and the source's token.
     let opens = iptv_app::player_opens(0);
-    let source_token =
-        |seen: &Arc<Mutex<Seen>>| seen.lock().unwrap().props["source"]["token"].clone();
-
     for text in TEXT {
         for size in WINDOWS {
             present(&mut app, size, text);
             show_bar(&mut app);
             let what = format!("movie at {size:?}, text {text:.2}");
-            assert_eq!(sources(&seen), movie, "no stream opened: {what}");
+            seen.never("unexpected sources change", |state| {
+                state.life.sources != movie
+            });
             assert_eq!(iptv_app::player_opens(0), opens, "no open: {what}");
-            assert_eq!(source_token(&seen), token, "the same source: {what}");
+            seen.never(&format!("source changed: {what}"), |state| {
+                state.props["source"]["token"] != token
+            });
             assert_eq!(video_width(&app, surface), size.0, "full screen: {what}");
             assert!(app.shows("0:37"), "progress kept: {what}");
             for control in ["play-bar-back", "play-bar-play-pause"] {
@@ -699,7 +696,9 @@ fn ipad_full_screen_and_details_keep_progress_and_episode_in_every_window() {
             n.test_id.as_deref() == Some("video-player") && n.bounds.size.width.0 < LANDSCAPE.0
         })
     }));
-    assert_eq!(sources(&seen), movie);
+    seen.never("unexpected sources change", |state| {
+        state.life.sources != movie
+    });
     // ‹ from a movie returns to its details (#147); close them and the
     // library.
     step(app.wait_for("text:Play from beginning"));
@@ -707,7 +706,9 @@ fn ipad_full_screen_and_details_keep_progress_and_episode_in_every_window() {
         step(app.press("id:vod-screen >> label:Close"));
     }
     step(app.wait_for_gone("id:vod-screen", WAIT));
-    assert_eq!(sources(&seen), movie);
+    seen.never("unexpected sources change", |state| {
+        state.life.sources != movie
+    });
 
     // A show's details with its second episode selected by touch.
     crate::browse_fixture::open_rail_item(&mut app, "Shows");
@@ -734,7 +735,9 @@ fn ipad_full_screen_and_details_keep_progress_and_episode_in_every_window() {
             let what = format!("details at {size:?}, text {text:.2}");
             assert_eq!(episodes(&app), chosen, "episode kept: {what}");
             assert!(app.shows("Generated Voyage"), "details open: {what}");
-            assert_eq!(sources(&seen), movie, "no stream opened: {what}");
+            seen.never("unexpected sources change", |state| {
+                state.life.sources != movie
+            });
             let close = bounds_of(&app, "id:vod-screen >> label:Close", &what);
             inside(close, size, &format!("Close, {what}"));
             kept(&app, &seen, surface);
@@ -745,7 +748,9 @@ fn ipad_full_screen_and_details_keep_progress_and_episode_in_every_window() {
         step(app.press("id:vod-screen >> label:Close"));
     }
     step(app.wait_for_gone("id:vod-screen", WAIT));
-    assert_eq!(sources(&seen), movie);
+    seen.never("unexpected sources change", |state| {
+        state.life.sources != movie
+    });
     kept(&app, &seen, surface);
 }
 
@@ -852,8 +857,16 @@ fn ipad_empty_movies_and_search_fit_split_view_at_large_text() {
 
 // --- Multitasking: another app beside, and leaving the screen ------------
 
-fn reauthorize(app: &mut Headless, surface: NodeId, seen: &Arc<Mutex<Seen>>) {
-    let token = seen.lock().unwrap().props["source"]["token"].clone();
+fn reauthorize(app: &mut Headless, surface: NodeId, seen: &Recorded<Seen>) {
+    let token = seen
+        .wait(app, "source for reauthorization", WAIT, |state| {
+            state
+                .props
+                .get("source")
+                .is_some_and(|source| source["token"].is_u64())
+        })
+        .props["source"]["token"]
+        .clone();
     app.engine().control().dispatch_event(
         surface,
         EventKind::NativeEvent,
@@ -873,7 +886,7 @@ fn ipad_another_app_beside_changes_nothing_and_a_reauthorized_return_reopens_onc
         .set("general.resume_last_channel", Value::Bool(false))
         .unwrap();
     settings.set("guide.switch_delay", Value::ms(0)).unwrap();
-    let seen: Arc<Mutex<Seen>> = Arc::default();
+    let seen: Recorded<Seen> = Recorded::default();
     let recorder = seen.clone();
     let mut fixture = crate::personalization::launch(
         home,
@@ -889,18 +902,17 @@ fn ipad_another_app_beside_changes_nothing_and_a_reauthorized_return_reopens_onc
     present(app, (678.0, 820.0), 1.0);
     let surface = player(app);
     step(app.press("id:guide-ui >> label:Local A"));
-    let opened = seen.clone();
-    step(app.wait_outside("the channel plays", WAIT, move || {
-        !opened.lock().unwrap().life.sources.is_empty()
-    }));
-    let playing = sources(&seen);
+    let playing = seen
+        .wait(app, "the channel plays", WAIT, |state| {
+            !state.life.sources.is_empty()
+        })
+        .life
+        .sources;
     assert_eq!(playing.len(), 1, "{playing:?}");
     let opens = iptv_app::player_opens(0);
-    let paused = |seen: &Arc<Mutex<Seen>>| {
-        seen.lock().unwrap().props.get("paused") == Some(&Json::Bool(true))
-    };
-    assert!(!paused(&seen));
-
+    seen.never("unexpected pause", |state| {
+        state.props.get("paused") == Some(&Json::Bool(true))
+    });
     // Another app beside takes the focus, then Patina gets it back, while
     // the window narrows to a third and widens: playback carries on.
     for (lifecycle, size) in [
@@ -912,10 +924,14 @@ fn ipad_another_app_beside_changes_nothing_and_a_reauthorized_return_reopens_onc
         step(app.set_environment("multitasking", |e| e.lifecycle = lifecycle));
         present(app, size, 1.0);
         let what = format!("{lifecycle:?} at {size:?}");
-        assert!(!paused(&seen), "plays on: {what}");
+        seen.never(&format!("unexpected pause: {what}"), |state| {
+            state.props.get("paused") == Some(&Json::Bool(true))
+        });
         assert!(iptv_app::player_has_source(0), "the stream stays: {what}");
         assert_eq!(iptv_app::player_opens(0), opens, "no open: {what}");
-        assert_eq!(sources(&seen), playing, "same stream: {what}");
+        seen.never("unexpected sources change", |state| {
+            state.life.sources != playing
+        });
         assert_eq!(player(app), surface);
     }
 
@@ -934,6 +950,8 @@ fn ipad_another_app_beside_changes_nothing_and_a_reauthorized_return_reopens_onc
     }));
     step(app.run_for(Duration::from_millis(200)));
     assert_eq!(iptv_app::player_opens(0), opens + 1, "one reopen");
-    assert_eq!(sources(&seen), playing, "the same channel");
+    seen.never("unexpected sources change", |state| {
+        state.life.sources != playing
+    });
     kept(app, &seen, surface);
 }
