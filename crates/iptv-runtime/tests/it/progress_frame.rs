@@ -13,14 +13,17 @@ use iptv_runtime::{Ports, Runtime, data};
 use iptv_store_sqlite::DatabaseKey;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-/// A playlist long enough that its import reports progress before its result.
+const CHANNELS: usize = 10;
+
+/// Small synthetic playlist: progress-before-result ordering is enforced by
+/// `hold_import_publication`, not by parsing tens of thousands of rows.
 fn m3u(n: usize) -> String {
     let mut text = String::from("#EXTM3U\n");
     for i in 0..n {
         text.push_str(&format!(
             "#EXTINF:-1 tvg-id=\"syn.{i}\" group-title=\"Synthetic {}\",Synthetic Channel {i}\n\
              http://stream.example.test/live/{i}.ts\n",
-            i % 40
+            i % 4
         ));
     }
     text
@@ -36,7 +39,7 @@ enum Seen {
 fn the_result_arrives_while_the_progress_frame_never_ends() {
     let directory = tempfile::tempdir().unwrap();
     let playlist = directory.path().join("synthetic.m3u");
-    std::fs::write(&playlist, m3u(20_000)).unwrap();
+    std::fs::write(&playlist, m3u(CHANNELS)).unwrap();
     let ports = Ports::new(directory.path().join("data"), |_| {
         Ok(DatabaseKey::from_bytes([0x46; 32]))
     });
@@ -44,14 +47,25 @@ fn the_result_arrives_while_the_progress_frame_never_ends() {
     // Every delay is a frame that never ends: nothing moves this clock.
     let frames = Rc::new(RefCell::new(0_usize));
     let started = frames.clone();
+    let (frame_send, frame_started) = futures_channel::oneshot::channel();
+    let frame_send = RefCell::new(Some(frame_send));
     owner.bind_tasks(
         |task| drop(tokio::task::spawn_local(task)),
         move |_| {
             *started.borrow_mut() += 1;
+            if let Some(send) = frame_send.borrow_mut().take() {
+                let _ = send.send(());
+            }
             Box::pin(std::future::pending())
         },
     );
     owner.start_services();
+    // Hold publication after the Saving progress message so the import cannot
+    // deliver its result before the local task has started the progress frame.
+    let publication = owner
+        .host_handle()
+        .hold_import_publication()
+        .expect("services started");
     let seen = Rc::new(RefCell::new(Vec::new()));
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -94,6 +108,23 @@ fn the_result_arrives_while_the_progress_frame_never_ends() {
         );
         tokio::time::timeout(
             iptv_net::testing::scaled_duration(Duration::from_secs(20)),
+            frame_started,
+        )
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "the import never started a progress frame before publication \
+                 ({} frame(s) started; updates: {:?})",
+                frames.borrow(),
+                seen.borrow()
+            )
+        })
+        .unwrap();
+        // The local task is now parked in `Pace::wait` on the never-ending
+        // progress frame; release the import so its result arrives mid-frame.
+        publication.release();
+        tokio::time::timeout(
+            iptv_net::testing::scaled_duration(Duration::from_secs(20)),
             receive,
         )
         .await
@@ -114,7 +145,7 @@ fn the_result_arrives_while_the_progress_frame_never_ends() {
     );
     assert_eq!(
         seen.last(),
-        Some(&Seen::Done(Ok(20_000))),
+        Some(&Seen::Done(Ok(CHANNELS))),
         "the result is the last update; no progress after it"
     );
     assert_eq!(
