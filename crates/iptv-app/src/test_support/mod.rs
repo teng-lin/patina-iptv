@@ -1,5 +1,7 @@
 //! Synthetic fixtures, shared guards, and observations for application tests.
 
+#[cfg(feature = "test-support")]
+pub(crate) mod app_updates;
 #[cfg(test)]
 pub(crate) mod headless {
     pub(crate) use iptv_test_headless::Headless;

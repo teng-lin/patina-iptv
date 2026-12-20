@@ -739,7 +739,12 @@ impl UpdatesStore {
         let was_foreground = Cell::new(false);
         effect(move || {
             let foreground = lifecycle() != nsh_core::platform::Lifecycle::Background;
-            if !store.ready.get() || !store.port().metadata().ready() {
+            if !store.ready.get() {
+                return;
+            }
+            if !store.port().metadata().ready() {
+                #[cfg(feature = "test-support")]
+                crate::test_support::app_updates::record_app_update_gate_check();
                 return;
             }
             let resumed = !was_foreground.replace(foreground) && foreground;
@@ -758,6 +763,8 @@ impl UpdatesStore {
             } else if foreground && store.port().manual_check_pending() {
                 store.check(Trigger::Manual);
             }
+            #[cfg(feature = "test-support")]
+            crate::test_support::app_updates::record_app_update_gate_check();
         });
         effect(move || {
             if store.dialog_open.get()

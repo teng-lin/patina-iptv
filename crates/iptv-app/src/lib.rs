@@ -84,12 +84,15 @@ pub use shell::input::keyboard_repeats;
 #[cfg(feature = "test-support")]
 pub use stores::backup::{Pickers, set_pickers_for_test};
 #[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use test_support::app_updates::{app_update_checks_admitted, app_update_gate_checks};
+#[cfg(feature = "test-support")]
 pub use test_support::pages::{mount_page_state, page_state_names};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use test_support::playback::{
     PlaybackContinuation, main_tune_requests, sports_hub_landed, sports_hub_publishes,
-    sports_hub_reloaded, sports_rejections, watch_playback_continuation,
+    sports_hub_reloaded, sports_rejections, tune_requests, watch_playback_continuation,
 };
 /// Whether the hub has the saved Sports preferences (headless tests).
 #[cfg(feature = "test-support")]

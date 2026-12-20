@@ -147,6 +147,27 @@ certify the individual assertions against an AnTT model.
   label only reflects pause state.
 - ID 449 waits for both the migrated search rows and removal of the old
   file. An early file read could fail while migration was still working.
+- ID 729 compares the auxiliary tune count just before and at 500 ms,
+  then checks both surfaces after replacement. ID 368 checks portal
+  reauthentication without a tune and uses explicit selection as a
+  positive control.
+- ID 1551 holds the original main portal connection until the auxiliary
+  player retries. The exact response must reach the main player with
+  one slow request. A disconnected client cannot pass by starting again.
+- IDs 837–839 check the persisted import results. A companion runtime
+  test records the selected sources through two complete scheduler
+  sweeps. Only B starts at launch and only A starts at the next tick.
+  C stays disabled. This tests the selection logic separately from
+  the app's explicit playlist switch.
+- IDs 1285, 1287 and 1290 inspect retained fixture decisions including
+  startup, hub entry and the absence of consent. The positive cases
+  require both a new Premier League fetch plan and provider activity.
+- ID 575 distinguishes peer receipt from confirmation that the import
+  was saved. A transport test also exercises decline and approval and
+  checks the order of the request and sending events.
+- IDs 31 and 44 distinguish evaluation of Android package metadata,
+  admission of a check and arrival at the HTTP fixture. The related
+  distribution checks at IDs 24, 25 and 28 use the same observations.
 
 ### Operation identity and real I/O
 
