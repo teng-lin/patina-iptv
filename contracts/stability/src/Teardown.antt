@@ -1,0 +1,176 @@
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool, false, true
+from std.Logic use ◌≢◌
+from std.Path use refl, ◌≡◌
+-- Category 2: Teardown / Transition Completion vs Fixed UI Idle
+--   Refs: `crates/iptv-app/tests/app/pip_control.rs`, `docs/test-stability.md` Rule 5.
+
+pub record Cat2State : Type 0 where
+  idleElapsed : Bool
+  compactReady : Bool
+  samePlayer : Bool
+  assertedCompact : Bool
+
+pub initCat2 : Cat2State
+initCat2 = record { idleElapsed = false; compactReady = false; samePlayer = true; assertedCompact = false }
+
+-- Independent specification: asserting compact-window readiness requires the actual
+-- transition to have completed with the same player identity.
+abbrev pub TeardownPostCondition : Cat2State → Type 0
+TeardownPostCondition s = (s.assertedCompact ≡ true) → (s.compactReady ≡ true) × (s.samePlayer ≡ true)
+
+-- 2A. Idle-only wait (hypothetical mutant removing `wait_for(COMPACT)` at `pip_control.rs`):
+pub data StepCat2IdleOnly : Cat2State → Cat2State → Type 0 where
+  c2i_idle : (s : Cat2State) → s.idleElapsed ≡ false
+    → StepCat2IdleOnly s (record s { idleElapsed = true })
+  c2i_complete : (s : Cat2State) → s.compactReady ≡ false
+    → StepCat2IdleOnly s (record s { compactReady = true })
+  c2i_assert_after_idle : (s : Cat2State) → s.idleElapsed ≡ true → s.assertedCompact ≡ false
+    → StepCat2IdleOnly s (record s { assertedCompact = true })
+
+pub data ReachableCat2IdleOnly : Cat2State → Type 0 where
+  rc2i_init : ReachableCat2IdleOnly initCat2
+  rc2i_step : {s t : Cat2State} → ReachableCat2IdleOnly s → StepCat2IdleOnly s t → ReachableCat2IdleOnly t
+
+pub cat2_bad_state : Cat2State
+cat2_bad_state = record { idleElapsed = true; compactReady = false; samePlayer = true; assertedCompact = true }
+
+pub cat2_idle_only_premature_assert :
+  ReachableCat2IdleOnly cat2_bad_state × ¬ (TeardownPostCondition cat2_bad_state)
+unfolding initCat2 cat2_bad_state
+cat2_idle_only_premature_assert =
+  let s1 = record initCat2 { idleElapsed = true } in
+  let r1 : ReachableCat2IdleOnly s1 = rc2i_step rc2i_init (c2i_idle initCat2 refl) in
+  let r2 : ReachableCat2IdleOnly cat2_bad_state = rc2i_step r1 (c2i_assert_after_idle s1 refl refl) in
+  (r2, λ ok. grind_qf only ((ok refl).0))
+
+-- 2B. Corrected protocol (explicit post-condition wait for `COMPACT` + same player, no idle required):
+pub data StepCat2Explicit : Cat2State → Cat2State → Type 0 where
+  c2e_complete : (s : Cat2State) → s.compactReady ≡ false
+    → StepCat2Explicit s (record s { compactReady = true })
+  c2e_assert_on_compact : (s : Cat2State) → s.compactReady ≡ true → s.samePlayer ≡ true → s.assertedCompact ≡ false
+    → StepCat2Explicit s (record s { assertedCompact = true })
+
+pub data ReachableCat2Explicit : Cat2State → Type 0 where
+  rc2e_init : ReachableCat2Explicit initCat2
+  rc2e_step : {s t : Cat2State} → ReachableCat2Explicit s → StepCat2Explicit s t → ReachableCat2Explicit t
+
+inv_c2e_reachable : {s : Cat2State} → ReachableCat2Explicit s → (s.samePlayer ≡ true) × TeardownPostCondition s
+unfolding initCat2
+inv_c2e_reachable rc2e_init = (refl, λ h. absurd (grind_qf only (h)))
+inv_c2e_reachable (rc2e_step r (c2e_complete _ _)) =
+  let ih = inv_c2e_reachable r in (ih.0, λ _. (refl, ih.0))
+inv_c2e_reachable (rc2e_step r (c2e_assert_on_compact _ hc hp _)) =
+  (hp, λ _. (hc, hp))
+
+pub cat2_explicit_wait_safe : (s : Cat2State) → ReachableCat2Explicit s → TeardownPostCondition s
+cat2_explicit_wait_safe s r = (inv_c2e_reachable r).1
+
+pub cat2_good_state : Cat2State
+cat2_good_state = record { idleElapsed = false; compactReady = true; samePlayer = true; assertedCompact = true }
+
+pub cat2_explicit_wait_positive : ReachableCat2Explicit cat2_good_state × TeardownPostCondition cat2_good_state
+unfolding initCat2 cat2_good_state
+cat2_explicit_wait_positive =
+  let s1 = record initCat2 { compactReady = true } in
+  let r1 : ReachableCat2Explicit s1 = rc2e_step rc2e_init (c2e_complete initCat2 refl) in
+  let r2 : ReachableCat2Explicit cat2_good_state = rc2e_step r1 (c2e_assert_on_compact s1 refl refl refl) in
+  (r2, cat2_explicit_wait_safe cat2_good_state r2)
+
+-- Player replacement:
+--   Replaces vacuous constant `samePlayer = true` with `playerId : ℕ` (initial 1)
+--   and a legitimate transition to a compact replacement player (`playerId = 2`).
+
+pub record Cat2IdState : Type 0 where
+  playerId : ℕ          -- 1 = original player, 2 = replacement player
+  compactReady : Bool
+  assertedCompact : Bool
+
+pub initCat2Id : Cat2IdState
+initCat2Id = record { playerId = 1; compactReady = false; assertedCompact = false }
+
+-- Independent specification: asserting compact readiness requires BOTH `compactReady = true`
+-- AND that the original player (`playerId = 1`) was preserved (not replaced by `2`).
+abbrev pub TeardownSamePlayer : Cat2IdState → Type 0
+TeardownSamePlayer s = (s.assertedCompact ≡ true) → (s.compactReady ≡ true) × (s.playerId ≡ 1)
+
+-- Compact-only protocol: checks `compactReady = true` without verifying `playerId = 1`.
+pub data StepCat2CompactOnly : Cat2IdState → Cat2IdState → Type 0 where
+  c2co_complete_same : (s : Cat2IdState) → s.compactReady ≡ false
+    → StepCat2CompactOnly s (record s { compactReady = true })
+  c2co_complete_replaced : (s : Cat2IdState) → s.compactReady ≡ false
+    → StepCat2CompactOnly s (record s { playerId = 2; compactReady = true })
+  c2co_assert_compact_only : (s : Cat2IdState) → s.compactReady ≡ true → s.assertedCompact ≡ false
+    → StepCat2CompactOnly s (record s { assertedCompact = true })
+
+pub data ReachableCat2CompactOnly : Cat2IdState → Type 0 where
+  rc2co_init : ReachableCat2CompactOnly initCat2Id
+  rc2co_step : {s t : Cat2IdState} → ReachableCat2CompactOnly s → StepCat2CompactOnly s t → ReachableCat2CompactOnly t
+
+-- Checked compact-only counterexample: replacement player (`playerId = 2`) reaches `compactReady = true`,
+-- compact-only assertion passes, violating `TeardownSamePlayer`!
+pub cat2_replaced_bad_state : Cat2IdState
+cat2_replaced_bad_state = record { playerId = 2; compactReady = true; assertedCompact = true }
+
+pub cat2_compact_only_misses_replacement_player :
+  ReachableCat2CompactOnly cat2_replaced_bad_state × ¬ (TeardownSamePlayer cat2_replaced_bad_state)
+unfolding initCat2Id cat2_replaced_bad_state
+cat2_compact_only_misses_replacement_player =
+  let s1 = record initCat2Id { playerId = 2; compactReady = true } in
+  let r1 : ReachableCat2CompactOnly s1 = rc2co_step rc2co_init (c2co_complete_replaced initCat2Id refl) in
+  let r2 : ReachableCat2CompactOnly cat2_replaced_bad_state =
+    rc2co_step r1 (c2co_assert_compact_only s1 refl refl) in
+  (r2, λ ok. omega (ok refl).1)
+
+-- Explicit identity-checked protocol: allows BOTH same-player and replacement-player transitions
+-- (non-vacuous!), but assertion requires `compactReady = true` AND `playerId = 1`.
+pub data StepCat2IdSafe : Cat2IdState → Cat2IdState → Type 0 where
+  c2is_complete_same : (s : Cat2IdState) → s.compactReady ≡ false
+    → StepCat2IdSafe s (record s { compactReady = true })
+  c2is_complete_replaced : (s : Cat2IdState) → s.compactReady ≡ false
+    → StepCat2IdSafe s (record s { playerId = 2; compactReady = true })
+  c2is_assert_with_id : (s : Cat2IdState) → s.compactReady ≡ true → s.playerId ≡ 1 → s.assertedCompact ≡ false
+    → StepCat2IdSafe s (record s { assertedCompact = true })
+
+pub data ReachableCat2IdSafe : Cat2IdState → Type 0 where
+  rc2is_init : ReachableCat2IdSafe initCat2Id
+  rc2is_step : {s t : Cat2IdState} → ReachableCat2IdSafe s → StepCat2IdSafe s t → ReachableCat2IdSafe t
+
+inv_c2is_reachable : {s : Cat2IdState} → ReachableCat2IdSafe s →
+  ((s.compactReady ≡ false) → s.assertedCompact ≡ false) × TeardownSamePlayer s
+unfolding initCat2Id
+inv_c2is_reachable rc2is_init = (λ _. refl, λ h. absurd (grind_qf only (h)))
+inv_c2is_reachable (rc2is_step r (c2is_complete_same s hc)) =
+  let ih = inv_c2is_reachable r in
+  (λ h2. absurd (grind_qf only (h2)), λ ha. absurd (grind_qf only (ih.0 hc, ha)))
+inv_c2is_reachable (rc2is_step r (c2is_complete_replaced s hc)) =
+  let ih = inv_c2is_reachable r in
+  (λ h2. absurd (grind_qf only (h2)), λ ha. absurd (grind_qf only (ih.0 hc, ha)))
+inv_c2is_reachable (rc2is_step r (c2is_assert_with_id _ hc hp _)) =
+  (λ h2. absurd (grind_qf only (hc, h2)), λ _. (hc, hp))
+
+pub cat2_id_safe : (s : Cat2IdState) → ReachableCat2IdSafe s → TeardownSamePlayer s
+cat2_id_safe s r = (inv_c2is_reachable r).1
+
+-- Non-vacuity witness: replacement player (`playerId = 2`) IS reachable in `ReachableCat2IdSafe`.
+pub cat2_replacement_state : Cat2IdState
+cat2_replacement_state = record { playerId = 2; compactReady = true; assertedCompact = false }
+
+pub cat2_replacement_reachable :
+  ReachableCat2IdSafe cat2_replacement_state × (cat2_replacement_state.playerId ≢ 1)
+unfolding initCat2Id cat2_replacement_state
+cat2_replacement_reachable =
+  (rc2is_step rc2is_init (c2is_complete_replaced initCat2Id refl), λ e. omega e)
+
+-- Nonvacuous positive example: same player (`playerId = 1`) completes and passes assertion.
+pub cat2_id_good_state : Cat2IdState
+cat2_id_good_state = record { playerId = 1; compactReady = true; assertedCompact = true }
+
+pub cat2_id_positive_example : ReachableCat2IdSafe cat2_id_good_state × TeardownSamePlayer cat2_id_good_state
+unfolding initCat2Id cat2_id_good_state
+cat2_id_positive_example =
+  let s1 = record initCat2Id { compactReady = true } in
+  let r1 : ReachableCat2IdSafe s1 = rc2is_step rc2is_init (c2is_complete_same initCat2Id refl) in
+  let r2 : ReachableCat2IdSafe cat2_id_good_state =
+    rc2is_step r1 (c2is_assert_with_id s1 refl refl refl) in
+  (r2, cat2_id_safe cat2_id_good_state r2)

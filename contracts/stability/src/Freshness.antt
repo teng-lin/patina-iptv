@@ -1,0 +1,199 @@
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from std.Bool use Bool, false, true
+from std.Logic use ◌≢◌
+from std.Path use refl, ◌≡◌
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+-- Category 4: Freshness & Request Identity
+--   Refs: `crates/iptv-app/tests/app/casting.rs`,
+--         `crates/iptv-test-headless/src/audit.rs`.
+--   Models repeated actions producing the SAME visible result (error toast +
+--   idle/playing steady state) while attempt 2's response is held.
+
+pub record Cat4State : Type 0 where
+  currentReq : ℕ       -- latest action issued (0 = none, 1 = attempt 1, 2 = attempt 2, ...)
+  deliveredReq : ℕ     -- latest action whose worker response actually arrived
+  toastVisible : Bool  -- persistent/identical visible toast level
+  idlePlaying : Bool   -- steady-state predicate (`!cast_busy && player_has_source(0)`)
+  attempts : ℕ         -- monotonic attempt counter
+  assertedOk : Bool    -- test assertion accepted
+
+pub initCat4 : Cat4State
+initCat4 = record {
+  currentReq = 0;
+  deliveredReq = 0;
+  toastVisible = false;
+  idlePlaying = true;
+  attempts = 0;
+  assertedOk = false;
+}
+
+-- Independent causal specification (does NOT mention `toastVisible`, `idlePlaying`, or `attempts`):
+-- An assertion succeeding (`assertedOk = true`) must correspond to a delivered response for `currentReq`.
+abbrev pub FreshForAction : Cat4State → Type 0
+FreshForAction s = (s.assertedOk ≡ true) → (s.deliveredReq ≡ s.currentReq) × (s.deliveredReq ≢ 0)
+
+-- 4A. Level-only / bare-predicate assertion (can read stale toast & steady state from attempt 1):
+pub data StepCat4Level : Cat4State → Cat4State → Type 0 where
+  c4l_issue : (s : Cat4State) → s.assertedOk ≡ false
+    → StepCat4Level s (record s { currentReq = suc s.currentReq })
+  c4l_deliver : (s : Cat4State) → s.deliveredReq < s.currentReq → s.assertedOk ≡ false
+    → StepCat4Level s (record s { deliveredReq = s.currentReq; toastVisible = true; idlePlaying = true; attempts = suc s.attempts })
+  -- Level-only check: accepts `toastVisible = true` and `idlePlaying = true` without verifying request identity.
+  c4l_assert_level : (s : Cat4State) → s.toastVisible ≡ true → s.idlePlaying ≡ true
+    → StepCat4Level s (record s { assertedOk = true })
+
+pub data ReachableCat4Level : Cat4State → Type 0 where
+  rc4l_init : ReachableCat4Level initCat4
+  rc4l_step : {s t : Cat4State} → ReachableCat4Level s → StepCat4Level s t → ReachableCat4Level t
+
+-- Bad trace: attempt 1 completes (setting `toastVisible = true`, `deliveredReq = 1`, `attempts = 1`),
+-- attempt 2 is issued (`currentReq = 2`) and withheld, yet level-only assertion passes on stale toast!
+pub cat4_stale_state : Cat4State
+cat4_stale_state = record {
+  currentReq = 2;
+  deliveredReq = 1;
+  toastVisible = true;
+  idlePlaying = true;
+  attempts = 1;
+  assertedOk = true;
+}
+
+pub cat4_stale_level_false_pass :
+  ReachableCat4Level cat4_stale_state × ¬ (FreshForAction cat4_stale_state)
+unfolding initCat4 cat4_stale_state
+cat4_stale_level_false_pass =
+  let s1 = record initCat4 { currentReq = 1 } in
+  let r1 : ReachableCat4Level s1 = rc4l_step rc4l_init (c4l_issue initCat4 refl) in
+  let s2 = record s1 { deliveredReq = 1; toastVisible = true; idlePlaying = true; attempts = 1 } in
+  let r2 : ReachableCat4Level s2 = rc4l_step r1 (c4l_deliver s1 omega refl) in
+  let s3 = record s2 { currentReq = 2 } in
+  let r3 : ReachableCat4Level s3 = rc4l_step r2 (c4l_issue s2 refl) in
+  let r4 : ReachableCat4Level cat4_stale_state = rc4l_step r3 (c4l_assert_level s3 refl refl) in
+  (r4, λ fresh. omega (fresh refl).0)
+
+-- 4B. Corrected protocol: request-identity / matched-attempt observation.
+--     Each delivery increments `attempts` strictly once per issued request (1-to-1 with `deliveredReq`),
+--     and the assertion requires `attempts ≡ currentReq` (and `currentReq ≢ 0`) in addition to visible toast.
+pub data StepCat4Safe : Cat4State → Cat4State → Type 0 where
+  -- Issue a new request only after previous request settled (sequential test actions),
+  -- or even allowing re-issue while previous settled: `deliveredReq ≡ currentReq`.
+  c4s_issue : (s : Cat4State) → s.assertedOk ≡ false → s.deliveredReq ≡ s.currentReq
+    → StepCat4Safe s (record s { currentReq = suc s.currentReq })
+  -- Worker finishes the current in-flight request (`deliveredReq < currentReq`).
+  c4s_deliver : (s : Cat4State) → s.assertedOk ≡ false → s.deliveredReq < s.currentReq
+    → StepCat4Safe s (record s { deliveredReq = s.currentReq; toastVisible = true; idlePlaying = true; attempts = suc s.attempts })
+  -- Assertion checks visible toast/state AND that `attempts` matches `currentReq` (request identity).
+  c4s_assert_with_id : (s : Cat4State) → s.toastVisible ≡ true → s.idlePlaying ≡ true
+    → s.attempts ≡ s.currentReq → s.currentReq ≢ 0
+    → StepCat4Safe s (record s { assertedOk = true })
+
+pub data ReachableCat4Safe : Cat4State → Type 0 where
+  rc4s_init : ReachableCat4Safe initCat4
+  rc4s_step : {s t : Cat4State} → ReachableCat4Safe s → StepCat4Safe s t → ReachableCat4Safe t
+
+abbrev InvCat4Safe : Cat4State → Type 0
+InvCat4Safe s =
+  (s.deliveredReq ≤ s.currentReq) ×
+  (s.attempts ≡ s.deliveredReq) ×
+  ((s.deliveredReq < s.currentReq) → suc s.deliveredReq ≡ s.currentReq) ×
+  FreshForAction s
+
+inv_c4s_step : {s t : Cat4State} → InvCat4Safe s → StepCat4Safe s t → InvCat4Safe t
+inv_c4s_step h (c4s_issue s ha heq) =
+  (omega heq,
+   h.1,
+   λ _. omega heq,
+   λ h2. absurd (grind_qf only (ha, h2)))
+inv_c4s_step h (c4s_deliver s ha hlt) =
+  (omega,
+   omega (h.1, h.2 hlt),
+   λ h2. absurd (omega h2),
+   λ h2. absurd (grind_qf only (ha, h2)))
+inv_c4s_step h (c4s_assert_with_id s _ _ hatt hnz) =
+  (h.0,
+   h.1,
+   h.2,
+   λ _. (omega (h.1, hatt), λ z. hnz (omega (z, h.1, hatt))))
+
+inv_c4s_reachable : {s : Cat4State} → ReachableCat4Safe s → InvCat4Safe s
+unfolding initCat4
+inv_c4s_reachable rc4s_init = (omega, refl, λ h. absurd (omega h), λ h. absurd (grind_qf only (h)))
+inv_c4s_reachable (rc4s_step r st) = inv_c4s_step (inv_c4s_reachable r) st
+
+-- General safety theorem for Category 4:
+pub cat4_req_id_safe : (s : Cat4State) → ReachableCat4Safe s → FreshForAction s
+cat4_req_id_safe s r = (inv_c4s_reachable r).3
+
+-- Nonvacuous positive example: two repeated refusals with identical toast; attempt 2
+-- completes (`deliveredReq = 2`, `attempts = 2`) and assertion succeeds cleanly.
+pub cat4_fresh_attempt2_state : Cat4State
+cat4_fresh_attempt2_state = record {
+  currentReq = 2;
+  deliveredReq = 2;
+  toastVisible = true;
+  idlePlaying = true;
+  attempts = 2;
+  assertedOk = true;
+}
+
+pub cat4_req_id_positive_example :
+  ReachableCat4Safe cat4_fresh_attempt2_state × FreshForAction cat4_fresh_attempt2_state
+unfolding initCat4 cat4_fresh_attempt2_state
+cat4_req_id_positive_example =
+  let s1 = record initCat4 { currentReq = 1 } in
+  let r1 : ReachableCat4Safe s1 = rc4s_step rc4s_init (c4s_issue initCat4 refl refl) in
+  let s2 = record s1 { deliveredReq = 1; toastVisible = true; idlePlaying = true; attempts = 1 } in
+  let r2 : ReachableCat4Safe s2 = rc4s_step r1 (c4s_deliver s1 refl omega) in
+  let s3 = record s2 { currentReq = 2 } in
+  let r3 : ReachableCat4Safe s3 = rc4s_step r2 (c4s_issue s2 refl refl) in
+  let s4 = record s3 { deliveredReq = 2; toastVisible = true; idlePlaying = true; attempts = 2 } in
+  let r4 : ReachableCat4Safe s4 = rc4s_step r3 (c4s_deliver s3 refl omega) in
+  let r5 : ReachableCat4Safe cat4_fresh_attempt2_state =
+    rc4s_step r4 (c4s_assert_with_id s4 refl refl refl (λ z. omega z)) in
+  (r5, cat4_req_id_safe cat4_fresh_attempt2_state r5)
+
+-- Category 4 stress case. An accepted connection and a terminal reply
+-- are distinct events. Attempts may overlap and messages may repeat.
+pub data NetworkEvent : Type 0 where
+  connected : ℕ → NetworkEvent
+  refused : ℕ → NetworkEvent
+
+abbrev pub Trace : Type 0
+Trace = List NetworkEvent
+
+pub data ContainsRefusal (k : ℕ) : Trace → Type 0 where
+  here : (tail : Trace) → ContainsRefusal k (refused k ∷ tail)
+  later : (e : NetworkEvent) {tail : Trace} → ContainsRefusal k tail → ContainsRefusal k (e ∷ tail)
+
+abbrev pub found : ℕ → Trace → Bool
+found k [] = false
+found k (connected j ∷ es) = found k es
+found k (refused j ∷ es) = cond (eqb k j) true (found k es)
+
+pub found_sound : (k : ℕ) (es : Trace) → found k es ≡ true → ContainsRefusal k es
+found_sound k [] p = absurd (grind_qf only (p))
+found_sound k (connected j ∷ es) p = later (connected j) (found_sound k es p)
+found_sound k (refused j ∷ es) p = choose (eqb k j) refl (found_sound k es)
+  where
+    choose : (b : Bool) → eqb k j ≡ b → (found k es ≡ true → ContainsRefusal k es) → ContainsRefusal k (refused j ∷ es)
+    choose true eq ih = let same : j ≡ k = grind in rw same (here es)
+    choose false eq ih = later (refused j) (ih (grind only (eq, p)))
+
+abbrev pub countConnections : Trace → ℕ
+countConnections [] = 0
+countConnections (connected j ∷ es) = suc (countConnections es)
+countConnections (refused j ∷ es) = countConnections es
+
+abbrev pub secondPending : Trace
+secondPending = [ connected 1, refused 1, connected 2 ]
+
+pub connection_is_not_completion :
+  (countConnections secondPending ≡ 2) × (found 1 secondPending ≡ true) ×
+  (found 2 secondPending ≡ false)
+connection_is_not_completion = (refl, refl, refl)
+
+pub out_of_order_control : ContainsRefusal 2 (refused 2 ∷ secondPending)
+out_of_order_control = found_sound 2 (refused 2 ∷ secondPending) refl

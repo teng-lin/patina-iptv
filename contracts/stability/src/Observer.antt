@@ -1,0 +1,114 @@
+-- Category 5: Observer evidence vs player state
+-- Maps to: docs/test-stability.md crates/iptv-app/tests/app/recorded.rs
+--          crates/iptv-app/tests/app/touch_zap.rs.
+
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool, false, true
+from std.Logic use ◌≢◌
+from std.Path use refl, ◌≡◌
+
+pub data ObsPhase : Type 0 where
+  opWaiting : ObsPhase
+  opDone : ObsPhase
+
+pub record PlayerObsState : Type 0 where
+  engineOpens : ℕ
+  engineSrc : ℕ
+  batchPending : Bool
+  observerSrc : ℕ
+  readSrc : ℕ
+  phase : ObsPhase
+
+-- Initial state: source 1 is already playing and observed by the test.
+pub initPlayerObs : PlayerObsState
+initPlayerObs = record {
+  engineOpens = 1;
+  engineSrc = 1;
+  batchPending = false;
+  observerSrc = 1;
+  readSrc = 0;
+  phase = opWaiting;
+}
+
+-- Independent specification: when the test finishes reading the new tune's
+-- source, the value it read matches the engine's actual active source.
+abbrev pub ObserverConsistent : PlayerObsState → Type 0
+ObserverConsistent s = s.phase ≡ opDone → s.readSrc ≡ s.engineSrc
+
+-- Bad protocol: wait on neighboring engine counter (`player_opens(0) == 2`),
+-- then read `observerSrc` directly without waiting for the batch to arrive.
+
+pub data StepNeighbor : PlayerObsState → PlayerObsState → Type 0 where
+  -- Engine opens new source 2 and enqueues a UI batch; observer still holds 1.
+  sn_engine_open : (s : PlayerObsState) → s.engineOpens ≡ 1 → s.engineSrc ≡ 1
+    → StepNeighbor s (record s { engineOpens = 2; engineSrc = 2; batchPending = true })
+  -- Test applies UI batches, bringing observer in sync with engine.
+  sn_apply_batch : (s : PlayerObsState) → s.batchPending ≡ true
+    → StepNeighbor s (record s { batchPending = false; observerSrc = s.engineSrc })
+  -- Anti-pattern: test waits only for `engineOpens == 2`, then reads `observerSrc`.
+  sn_read_after_neighbor : (s : PlayerObsState) → s.phase ≡ opWaiting → s.engineOpens ≡ 2
+    → StepNeighbor s (record s { readSrc = s.observerSrc; phase = opDone })
+
+pub data ReachNeighbor : PlayerObsState → Type 0 where
+  rn_init : ReachNeighbor initPlayerObs
+  rn_step : {s t : PlayerObsState} → ReachNeighbor s → StepNeighbor s t → ReachNeighbor t
+
+-- Concrete bad trace: engine opens source 2, test checks `engineOpens == 2`
+-- before the batch is applied, and reads stale `observerSrc = 1 ≠ 2`.
+pub cat5_neighbor_wait_reads_stale_observer : (s : PlayerObsState) × ReachNeighbor s × (s.phase ≡ opDone) × (s.readSrc ≢ s.engineSrc)
+unfolding initPlayerObs
+cat5_neighbor_wait_reads_stale_observer =
+  let s1 = record initPlayerObs { engineOpens = 2; engineSrc = 2; batchPending = true } in
+  let r1 : ReachNeighbor s1 = rn_step rn_init (sn_engine_open initPlayerObs refl refl) in
+  let s2 = record s1 { readSrc = 1; phase = opDone } in
+  let r2 : ReachNeighbor s2 = rn_step r1 (sn_read_after_neighbor s1 refl refl) in
+  (s2, r2, refl, λ p. omega p)
+
+-- Corrected protocol: wait on the recorded observer fact
+-- itself (`observerSrc == 2`), reading the copy returned by that wait.
+
+pub data StepRecorded : PlayerObsState → PlayerObsState → Type 0 where
+  sr_engine_open : (s : PlayerObsState) → s.engineOpens ≡ 1 → s.engineSrc ≡ 1 → s.phase ≡ opWaiting
+    → StepRecorded s (record s { engineOpens = 2; engineSrc = 2; batchPending = true })
+  sr_apply_batch : (s : PlayerObsState) → s.batchPending ≡ true → s.phase ≡ opWaiting
+    → StepRecorded s (record s { batchPending = false; observerSrc = s.engineSrc })
+  -- `Recorded::wait` succeeds only once the observer itself recorded source 2.
+  sr_recorded_wait : (s : PlayerObsState) → s.phase ≡ opWaiting → s.observerSrc ≡ 2
+    → StepRecorded s (record s { readSrc = s.observerSrc; phase = opDone })
+
+pub data ReachRecorded : PlayerObsState → Type 0 where
+  rr_init : ReachRecorded initPlayerObs
+  rr_step : {s t : PlayerObsState} → ReachRecorded s → StepRecorded s t → ReachRecorded t
+
+-- Nonvacuous positive example: engine opens 2, batch applies, wait succeeds with 2 == 2.
+pub cat5_recorded_wait_succeeds_fresh : (s : PlayerObsState) × ReachRecorded s × (s.phase ≡ opDone) × (s.readSrc ≡ s.engineSrc)
+unfolding initPlayerObs
+cat5_recorded_wait_succeeds_fresh =
+  let s1 = record initPlayerObs { engineOpens = 2; engineSrc = 2; batchPending = true } in
+  let r1 : ReachRecorded s1 = rr_step rr_init (sr_engine_open initPlayerObs refl refl refl) in
+  let s2 = record s1 { batchPending = false; observerSrc = 2 } in
+  let r2 : ReachRecorded s2 = rr_step r1 (sr_apply_batch s1 refl refl) in
+  let s3 = record s2 { readSrc = 2; phase = opDone } in
+  let r3 : ReachRecorded s3 = rr_step r2 (sr_recorded_wait s2 refl refl) in
+  (s3, r3, refl, refl)
+
+-- Auxiliary invariant: observer can only reach 2 after engine has moved to 2,
+-- and once done, readSrc == engineSrc.
+abbrev ObsInv : PlayerObsState → Type 0
+ObsInv s = ((s.observerSrc ≡ 2 → s.engineSrc ≡ 2) × (s.phase ≡ opDone → s.readSrc ≡ s.engineSrc))
+
+cat5_inv : {s : PlayerObsState} → ReachRecorded s → ObsInv s
+unfolding initPlayerObs
+cat5_inv rr_init = (λ p. absurd (omega p), λ p. absurd (cc p))
+cat5_inv (rr_step r (sr_engine_open s _ _ hw)) =
+  (λ _. refl, λ h. absurd (cc (h, hw)))
+cat5_inv (rr_step r (sr_apply_batch s _ hw)) =
+  (λ h. h, λ h. absurd (cc (h, hw)))
+cat5_inv (rr_step r (sr_recorded_wait s _ hobs)) =
+  let ih = cat5_inv r in
+  (ih.0, λ _. grind (hobs, ih.0 hobs))
+
+-- General safety theorem: for every reachable state of the Recorded::wait protocol,
+-- completing the wait implies the read source equals the engine's actual source.
+pub cat5_recorded_wait_safe : {s : PlayerObsState} → ReachRecorded s → ObserverConsistent s
+cat5_recorded_wait_safe r = (cat5_inv r).1

@@ -1,0 +1,109 @@
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from std.Bool use Bool, false, true
+from std.Path use refl, ◌≡◌
+-- Category 3: Manual Clocks — App Time Advancing vs Frozen Amid Worker Latency
+--   Refs: `crates/iptv-app/tests/app/guide_check_recovery.rs`, `docs/test-stability.md` Rule 3.
+
+pub record Cat3State : Type 0 where
+  appTime : ℕ            -- simulated app clock (unrelated timer expires at `appTime >= 5`)
+  workerPublished : Bool -- real-time background worker result
+  timerExpired : Bool    -- unrelated app timer (deadline = 5) fired inadvertently
+  waitDone : Bool
+
+pub initCat3 : Cat3State
+initCat3 = record { appTime = 0; workerPublished = false; timerExpired = false; waitDone = false }
+
+-- Independent specification: waiting for a real-time worker must observe publication
+-- without expiring an unrelated app timer.
+abbrev pub WorkerWaitPreservesTimers : Cat3State → Type 0
+WorkerWaitPreservesTimers s = (s.waitDone ≡ true) → (s.workerPublished ≡ true) × (s.timerExpired ≡ false)
+
+-- 3A. Time-advancing wait (`run_until` advancing `appTime` while worker is slow in real time):
+pub data StepCat3Advancing : Cat3State → Cat3State → Type 0 where
+  -- Each poll advances `appTime` by 1 while worker has not published yet.
+  c3a_tick_below : (s : Cat3State) → s.waitDone ≡ false → suc s.appTime < 5
+    → StepCat3Advancing s (record s { appTime = suc s.appTime })
+  c3a_tick_expire : (s : Cat3State) → s.waitDone ≡ false → 5 ≤ suc s.appTime
+    → StepCat3Advancing s (record s { appTime = suc s.appTime; timerExpired = true })
+  c3a_worker_publish : (s : Cat3State) → s.workerPublished ≡ false
+    → StepCat3Advancing s (record s { workerPublished = true })
+  c3a_finish : (s : Cat3State) → s.workerPublished ≡ true → s.waitDone ≡ false
+    → StepCat3Advancing s (record s { waitDone = true })
+
+pub data ReachableCat3Advancing : Cat3State → Type 0 where
+  rc3a_init : ReachableCat3Advancing initCat3
+  rc3a_step : {s t : Cat3State} → ReachableCat3Advancing s → StepCat3Advancing s t → ReachableCat3Advancing t
+
+-- Bad trace: worker latency spans 5 ticks of `run_until`, expiring the unrelated app timer
+-- before publication completes!
+pub cat3_bad_state : Cat3State
+cat3_bad_state = record { appTime = 5; workerPublished = true; timerExpired = true; waitDone = true }
+
+pub cat3_advancing_clock_expires_timer :
+  ReachableCat3Advancing cat3_bad_state × ¬ (WorkerWaitPreservesTimers cat3_bad_state)
+unfolding initCat3 cat3_bad_state
+cat3_advancing_clock_expires_timer =
+  let s1 = record initCat3 { appTime = 1 } in
+  let r1 : ReachableCat3Advancing s1 = rc3a_step rc3a_init (c3a_tick_below initCat3 refl omega) in
+  let s2 = record s1 { appTime = 2 } in
+  let r2 : ReachableCat3Advancing s2 = rc3a_step r1 (c3a_tick_below s1 refl omega) in
+  let s3 = record s2 { appTime = 3 } in
+  let r3 : ReachableCat3Advancing s3 = rc3a_step r2 (c3a_tick_below s2 refl omega) in
+  let s4 = record s3 { appTime = 4 } in
+  let r4 : ReachableCat3Advancing s4 = rc3a_step r3 (c3a_tick_below s3 refl omega) in
+  let s5 = record s4 { appTime = 5; timerExpired = true } in
+  let r5 : ReachableCat3Advancing s5 = rc3a_step r4 (c3a_tick_expire s4 refl omega) in
+  let s6 = record s5 { workerPublished = true } in
+  let r6 : ReachableCat3Advancing s6 = rc3a_step r5 (c3a_worker_publish s5 refl) in
+  let r7 : ReachableCat3Advancing cat3_bad_state = rc3a_step r6 (c3a_finish s6 refl refl) in
+  (r7, λ ok. grind_qf only ((ok refl).1))
+
+-- 3B. Corrected protocol: frozen-clock wait (`wait_outside` / `wait_for` on paused clock):
+--     Polls in real time without advancing `appTime`.
+pub data StepCat3Frozen : Cat3State → Cat3State → Type 0 where
+  c3f_real_time_poll : (s : Cat3State) → s.waitDone ≡ false
+    → StepCat3Frozen s s
+  c3f_worker_publish : (s : Cat3State) → s.workerPublished ≡ false
+    → StepCat3Frozen s (record s { workerPublished = true })
+  c3f_finish : (s : Cat3State) → s.workerPublished ≡ true → s.waitDone ≡ false
+    → StepCat3Frozen s (record s { waitDone = true })
+
+pub data ReachableCat3Frozen : Cat3State → Type 0 where
+  rc3f_init : ReachableCat3Frozen initCat3
+  rc3f_step : {s t : Cat3State} → ReachableCat3Frozen s → StepCat3Frozen s t → ReachableCat3Frozen t
+
+inv_c3f_reachable : {s : Cat3State} → ReachableCat3Frozen s → (s.timerExpired ≡ false) × WorkerWaitPreservesTimers s
+unfolding initCat3
+inv_c3f_reachable rc3f_init = (refl, λ h. absurd (grind_qf only (h)))
+inv_c3f_reachable (rc3f_step r (c3f_real_time_poll _ _)) = inv_c3f_reachable r
+inv_c3f_reachable (rc3f_step r (c3f_worker_publish _ _)) =
+  let ih = inv_c3f_reachable r in (ih.0, λ _. (refl, ih.0))
+inv_c3f_reachable (rc3f_step r (c3f_finish _ hw _)) =
+  let ih = inv_c3f_reachable r in (ih.0, λ _. (hw, ih.0))
+
+pub cat3_frozen_clock_safe : (s : Cat3State) → ReachableCat3Frozen s → WorkerWaitPreservesTimers s
+cat3_frozen_clock_safe s r = (inv_c3f_reachable r).1
+
+pub cat3_good_state : Cat3State
+cat3_good_state = record { appTime = 0; workerPublished = true; timerExpired = false; waitDone = true }
+
+pub cat3_frozen_clock_positive : ReachableCat3Frozen cat3_good_state × WorkerWaitPreservesTimers cat3_good_state
+unfolding initCat3 cat3_good_state
+cat3_frozen_clock_positive =
+  let r1 : ReachableCat3Frozen initCat3 = rc3f_step rc3f_init (c3f_real_time_poll initCat3 refl) in
+  let s2 = record initCat3 { workerPublished = true } in
+  let r2 : ReachableCat3Frozen s2 = rc3f_step r1 (c3f_worker_publish initCat3 refl) in
+  let r3 : ReachableCat3Frozen cat3_good_state = rc3f_step r2 (c3f_finish s2 refl refl) in
+  (r3, cat3_frozen_clock_safe cat3_good_state r3)
+
+-- 3C. Complementary control: when the awaited work itself requires an app timer (`appTime >= 5`),
+--     a frozen-clock wait (`appTime` stays `0`) can NEVER trigger it (`s.appTime < 5` always).
+inv_c3f_time_frozen : {s : Cat3State} → ReachableCat3Frozen s → s.appTime < 5
+unfolding initCat3
+inv_c3f_time_frozen rc3f_init = omega
+inv_c3f_time_frozen (rc3f_step r (c3f_real_time_poll _ _)) = inv_c3f_time_frozen r
+inv_c3f_time_frozen (rc3f_step r (c3f_worker_publish _ _)) = inv_c3f_time_frozen r
+inv_c3f_time_frozen (rc3f_step r (c3f_finish _ _ _)) = inv_c3f_time_frozen r
+
+pub cat3_frozen_cannot_trigger_timer_dependent_work : (s : Cat3State) → ReachableCat3Frozen s → ¬ (5 ≤ s.appTime)
+cat3_frozen_cannot_trigger_timer_dependent_work s r ge = omega (inv_c3f_time_frozen r, ge)

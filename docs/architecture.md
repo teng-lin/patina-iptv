@@ -45,6 +45,11 @@ remote shortcut while each keeps its own selection and recovery behavior.
 
 ## Verification before review
 
+For a change to the order of actions, waits or cleanup, find its
+[stability contract](../contracts/stability/README.md). Check the assumptions
+against the caller, then run the matching executable test. After changing
+a model, run `python3 tools/ci/stability-contracts.py` from the repository root.
+
 After editing app source or scenarios, including test support, run this command
 from the repository root.
 

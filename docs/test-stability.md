@@ -59,7 +59,7 @@ A test can pass every CI run while reading stale state or missing a late event.
 ## Assessing existing tests
 
 For each PR, review new and modified tests alongside existing tests that
-exercise the same operation, fixture or helper. Use all 11
+exercise the same operation, fixture or helper. Use all
 [recurring categories](#recurring-flake-categories) as a checklist. Record
 which apply and explain any important coverage gaps. For a suite-wide review,
 use the [audit inventory and reporting format](test-stability-audit.md).
@@ -75,13 +75,18 @@ use the [audit inventory and reporting format](test-stability-audit.md).
    For a held gesture, refresh or scroll until the target moves or its cell
    is reused. Verify the original action is canceled, then verify that a
    fresh gesture dispatches exactly once. Keep a control where the same
-   identity should survive.
+   identity should survive. A gate can force an order that real callers never
+   encounter. Trace how the caller could reach that order and use a probe
+   to see whether it actually does.
 3. **Record what ran.** Capture the revision, platform, exact test names,
    fixture, trigger and outcome. Verify the filter selected the intended
    tests, including nested modules. For [boundary delays](#boundary-delay-testing),
    record operation, delay, seed if used and actual hits on each revision.
    Zero hits leave that boundary untested. For a scheduler race, record
-   the order forced by the test gates instead.
+   the order forced by the test gates instead. Repeat timing-sensitive tests under ordinary
+   conditions and under CPU pressure. Match the run count for each condition
+   before and after the change. Record test outcomes, observed event orders
+   and missing observations separately. CPU pressure can hide a race too.
 4. **Verify the fix.** Match the trigger and controls on both revisions.
    Use the expected outcomes below. Include the category, evidence and
    remaining platform gaps in the PR. A passing retry alone leaves the
@@ -144,6 +149,12 @@ does. A provider allowance (`provider_limits`, `AccountStreams`) belongs to
 an account playlist too: only an account's provider reports one.
 
 ## Recurring Flake Categories
+
+Each category has an [AnTT contract](../contracts/stability/README.md)
+with a failing trace, a successful trace and a safety property. Use those
+traces to design a test. Establish separately whether the implementation
+can reach them. When adding a category, register its proof and executable
+example in [the inventory](../tools/ci/stability-contracts.py).
 
 ### 1. Container or action mounts before async data / state settles (`iptv-app`)
 - **Symptom:** `press(...)` or `assert!` fails immediately after `open_rail_item`, `right_click`, `drag`, or `scroll` because the shell mounted synchronously while SQLite/EPG/menu state was still loading on a worker thread.

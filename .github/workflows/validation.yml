@@ -221,6 +221,17 @@ jobs:
       - name: Install the pinned minisign
         if: needs.plan.outputs.helpers_full == 'true'
         run: python3 tools/ci/sign-update-manifest.py install-minisign "$RUNNER_TEMP/minisign/minisign"
+      - name: Check test stability contracts
+        timeout-minutes: 6
+        run: |
+          # The inventory always checks the guide and companion test names.
+          # Recheck proofs on changes to the models or checker and on full runs.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+             git diff --quiet HEAD^1 HEAD -- contracts/stability 'tools/ci/*stability-contracts.py' .github/workflows; then
+            python3 tools/ci/stability-contracts.py --inventory-only
+          else
+            python3 tools/ci/stability-contracts.py
+          fi
       - name: Check CI helpers without compiling the application
         if: needs.plan.outputs.helpers_full == 'true'
         env:
