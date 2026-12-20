@@ -27,7 +27,7 @@ pub(super) fn load_status(owner: &Rc<Runtime>) -> impl Future<Output = Option<bo
         .iter()
         .map(|(&source, edits)| (source, edits.committed))
         .collect();
-    let library_revision = owner.catalog.bump_library_revision();
+    let library_revision = owner.catalog.next_library_revision();
     let loaded = crate::commands::guide_status_snapshot(owner);
     let owner = owner.clone();
     async move {
@@ -48,6 +48,10 @@ pub(super) fn load_status(owner: &Rc<Runtime>) -> impl Future<Output = Option<bo
             if let Some(edits) = writes.get_mut(&source) {
                 edits.status_revision = edits.status_revision.max(revision);
             }
+        }
+        drop(writes);
+        if changed {
+            owner.emit(crate::RuntimeEvent::LibraryChanged);
         }
         Some(changed)
     }

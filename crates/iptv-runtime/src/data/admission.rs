@@ -735,6 +735,9 @@ pub(super) fn start_library(owner: &std::rc::Rc<crate::Runtime>, recovering: boo
             }
             let startup = startup.map(|(source, combined, any, snapshot)| {
                 let stored: Vec<_> = snapshot.playlists.iter().map(|p| p.id).collect();
+                // Startup is fenced by `startup_generation` (`is_current()`) and
+                // runs before any user edits or refreshes; `install` establishes
+                // the baseline snapshot and advances `library_installed`.
                 crate::library::install(&owner, snapshot);
                 // A deletion whose settings save was lost must not hand its
                 // playlist's own settings to a new playlist with its id.

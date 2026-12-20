@@ -412,11 +412,22 @@ mod playlist_lifecycle_tests {
             owner.imports.epoch.set(now);
             owner.set_schedule(Rc::new(CombinedSchedule::new(sources, now)));
 
-            // Start a library refresh while both playlists still exist and wait
-            // until the FIFO reader lane has already read the two-playlist snapshot.
+            // Hold the FIFO reader lane before the first poll so the refresh is
+            // provably queued and Pending, then release and fence so it has
+            // already read the two-playlist snapshot before delete starts.
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            let reader_hold = owner.services().read(move |_| {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv();
+                Ok(())
+            });
+            entered_rx.recv().unwrap();
             let mut stale = std::pin::pin!(library::refresh_cache(&owner));
             let mut cx = Context::from_waker(Waker::noop());
             assert!(stale.as_mut().poll(&mut cx).is_pending());
+            let _ = release_tx.send(());
+            reader_hold.await.unwrap();
             owner.services().read(|_| Ok(())).await.unwrap();
 
             // Pause leave_combined_to_single on save_all(false) right after
@@ -456,6 +467,72 @@ mod playlist_lifecycle_tests {
                 .map(|p| p.id)
                 .collect();
             assert_eq!(remaining, [beta]);
+        });
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn refresh_superseded_by_load_status_still_emits_library_changed() {
+        use std::future::Future;
+        use std::task::{Context, Waker};
+
+        run(async |owner| {
+            let alpha = owner
+                .services()
+                .call(|store| store.add_source(&synthetic("Synthetic alpha")))
+                .await
+                .unwrap();
+            crate::library::install(&owner, crate::library::snapshot(&owner).await.unwrap());
+
+            let beta = owner
+                .services()
+                .call(|store| store.add_source(&synthetic("Synthetic beta")))
+                .await
+                .unwrap();
+
+            let changed_events = Rc::new(Cell::new(0usize));
+            let count = changed_events.clone();
+            owner.bind(move |event| {
+                if matches!(event, crate::RuntimeEvent::LibraryChanged) {
+                    count.set(count.get() + 1);
+                }
+            });
+
+            // Hold the FIFO reader lane so both reads are provably queued
+            // before either completes.
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            let reader_hold = owner.services().read(move |_| {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv();
+                Ok(())
+            });
+            entered_rx.recv().unwrap();
+
+            let mut refresh = std::pin::pin!(library::refresh_cache(&owner));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(refresh.as_mut().poll(&mut cx).is_pending());
+            let mut status = std::pin::pin!(stored::load_status(&owner));
+            assert!(status.as_mut().poll(&mut cx).is_pending());
+
+            let _ = release_tx.send(());
+            reader_hold.await.unwrap();
+
+            // `load_status` installs first and supersedes `refresh`.
+            assert_eq!(status.await, Some(true));
+            refresh.await.unwrap();
+
+            let playlists: Vec<_> = library::playlists(&owner)
+                .unwrap()
+                .into_iter()
+                .map(|p| p.id)
+                .collect();
+            assert_eq!(playlists, [alpha, beta]);
+            assert_eq!(
+                changed_events.get(),
+                1,
+                "a refresh superseded by load_status must not drop LibraryChanged"
+            );
         });
     }
 

@@ -23,6 +23,7 @@ pub(super) struct State {
     link_client: LinkClientCache,
     library: Slot<RefCell<Option<LibrarySnapshot>>>,
     library_revision: Cell<u64>,
+    library_installed: Cell<u64>,
     pub(crate) playlist_visibility: RefCell<PlaylistVisibility>,
     parts: RefCell<ScheduleParts>,
     single: Slot<RefCell<Option<SingleSchedule>>>,
@@ -45,6 +46,7 @@ impl State {
             link_client: Arc::new(Mutex::new(None)),
             library: Slot::default(),
             library_revision: Cell::new(0),
+            library_installed: Cell::new(0),
             playlist_visibility: RefCell::default(),
             parts: RefCell::default(),
             single: Slot::default(),
@@ -89,14 +91,18 @@ impl State {
         &self.library
     }
 
-    pub(super) fn library_revision(&self) -> u64 {
-        self.library_revision.get()
-    }
-
-    pub(super) fn bump_library_revision(&self) -> u64 {
-        let next = self.library_revision.get().wrapping_add(1);
+    pub(super) fn next_library_revision(&self) -> u64 {
+        let next = self.library_revision.get().wrapping_add(1).max(1);
         self.library_revision.set(next);
         next
+    }
+
+    pub(super) fn library_installed(&self) -> u64 {
+        self.library_installed.get()
+    }
+
+    pub(super) fn set_library_installed(&self, revision: u64) {
+        self.library_installed.set(revision);
     }
 
     pub(super) fn schedule_parts(&self) -> &RefCell<ScheduleParts> {
