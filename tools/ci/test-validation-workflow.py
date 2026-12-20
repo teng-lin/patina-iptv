@@ -24,6 +24,24 @@ def module(name):
 
 
 class Workflows(unittest.TestCase):
+    def test_stability_evidence_runs_before_draft_reuse_and_without_issue_permissions(self):
+        workflows = ROOT / ".github/workflows"
+        validation = (workflows / "validation.yml").read_text()
+        plan = validation.split("  plan:\n", 1)[1].split("  tools:\n", 1)[0]
+        self.assertIn("check-test-admission.py --base HEAD^1", plan)
+        host = (workflows / "ci.yml").read_text()
+        repeats = host.split("      - name: Repeat changed Rust tests", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("github.event_name == 'pull_request' && runner.os == 'Linux'", repeats)
+        self.assertNotIn("draft", repeats)
+        self.assertIn('repeat-changed-tests.py --base HEAD^1 --part "$PART" --runs 10', repeats)
+        windows = (workflows / "windows.yml").read_text()
+        self.assertIn("repeat-changed-tests.py --socket-controls --runs 10", windows)
+        weekly = (workflows / "stability-report.yml").read_text()
+        mutation = weekly.split("  proof-mutations:", 1)[1].split("  report:", 1)[0]
+        self.assertIn("python3 tools/ci/mutate-stability-contracts.py", mutation)
+        self.assertNotIn("write", mutation)
+
+
     def test_only_the_orchestrator_subscribes_validation_lanes_to_pr_push_and_schedule(self):
         for name in ("ci", "windows", "android", "coverage", "package-check", "windows-package-check",
                      "android-smoke", "import-stress", "fuzz", "ios", "credentials"):
