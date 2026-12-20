@@ -19,7 +19,7 @@ Repeat them when the decision or its owner changes.
 | 2 [Teardown](src/Teardown.antt) | [3 rows](teardown-traces.tsv) | Accept compact controls alone | Real compact entry, injected replacement player. |
 | 3 [Clock](src/Clock.antt) | [15 rows](clock-traces.tsv) | Advance time on an external poll | Controlled publication and real app timer. |
 | 4 [Freshness](src/Freshness.antt) | [5 rows](freshness-traces.tsv) | Accept a stale toast | Sequential attempts with unique IDs and one completion each. |
-| 5 [Observer](src/Observer.antt) | [3 rows](observer-traces.tsv) | Use engine readiness | Forced gap between engine acknowledgement and recorded batch. |
+| 5 [Observer](src/Observer.antt) | [21 rows](observer-traces.tsv) | Read before delivery or forget a clear | Delayed batch and clear followed by restore. |
 | 6 [Release](src/Release.antt) | [3 rows](release-traces.tsv) | Serve after sender drop | Loopback HTTP with queued release, drop or forced expiry. |
 | 7 [Socket](src/Socket.antt) | [11 rows](socket-traces.tsv) | Return success on timeout | Controlled backpressure. The kernel socket pacer has separate tests. |
 | 8 [Report](src/Report.antt) | [121 rows](report-traces.tsv) | Lose release on rearm | Simulated wake for one worker. Threaded tests cover notifications. |
@@ -28,7 +28,7 @@ Repeat them when the decision or its owner changes.
 | 11 [Metadata](src/Metadata.antt) | [4 rows](metadata-traces.tsv) | Require more than 188 bytes | Open file with frozen directory snapshot. Native NTFS lag unconfirmed. |
 | 12 [Hooks](src/Hooks.antt) | [191 rows](hooks-traces.tsv) | Take the other key | Two registrations. Assumes no key reuse or wraparound. |
 
-All twelve replays passed 20 ordinary and 20 loaded runs each on Linux
+The original twelve replays passed 20 ordinary and 20 loaded runs each on Linux
 with four assigned CPUs and four busy processes in the loaded runs.
 A forced ordering shows the consequence of that ordering. Repetition
 measures stability under these conditions and cannot exclude other orders.
@@ -46,7 +46,7 @@ python3 tools/ci/test-stability-contracts.py
 ```
 
 The [inventory](../../tools/ci/stability-contracts.py) maps each category to
-its three claims and an executable example. Use `--inventory-only` on the
+its claims and executable examples. Use `--inventory-only` on the
 first command for a quick check without Docker. This checks names and files.
 It also validates trace coverage, order and column values. Run the full
 checker to prove the expected states and the Rust and Python tests to compare actual
@@ -79,7 +79,8 @@ tests read the same files at compile time.
 cargo test --locked -p iptv-app --features test-support --lib -- guide::grid::tap_tests::
 cargo test --locked -p iptv-app --features test-support --test app -- \
   headless_contract::clock_traces pip_control::picture_in_picture_turns_the_main_window \
-  headless_contract::a_stale_toast headless_contract::worker_gates_replay recorded::
+  headless_contract::a_stale_toast headless_contract::worker_gates_replay recorded:: \
+  recordings_transport::negative_observer_replays_source_changes
 ```
 
 ### Category 1 — Is the intended channel still there?
@@ -124,7 +125,7 @@ attempt. The replay does not exercise overlapping network requests.
 
 ### Category 5 — Which value satisfied the wait?
 
-The [observer table](observer-traces.tsv) records the engine source,
+The first three rows of the [observer table](observer-traces.tsv) record the engine source,
 the observed source and readiness for source 2. A controlled component
 acknowledges the open (`O`) before publishing the observed batch (`B`).
 AnTT checks the recorded wait is disabled until `OB`. The replay uses
@@ -135,6 +136,45 @@ A separate test inserts a write after a successful poll and before the
 wait returns. The returned snapshot must still contain the matched value.
 For a history that must include later events, wait for the corresponding
 acknowledgement before reading it.
+
+#### When can a test conclude that the source never changed?
+
+The other 18 rows start with `N`, a playing source and zero changes
+since the baseline. Their columns give the visible source (1 for playing),
+the number of observed transitions and whether the negative check can pass.
+Each row replays an independent prefix. `C` queues a clear, `R` queues a
+restore, `F` closes the producer and queues a completion marker, and `D`
+delivers the queue in order.
+
+| Prefix | What the observer sees | Decision |
+| --- | --- | --- |
+| `NCF` | The worker finished but the clear and marker are still queued. | Wait for delivery. |
+| `NCRFD` | The same source is visible again after two changes. | Reject the claim. |
+| `NFD` | Completion arrived with no changes. | Accept the claim. |
+
+`cat5_negative_safe` proves that for every reachable prefix, receiving
+completion with zero recorded changes implies that zero transitions were
+emitted and the producer is closed. The invariant accounts for every
+emitted transition as recorded or pending. Receipt of the marker implies
+that no pending transition remains. The proof allows arbitrarily many
+clears and restores. It gives no bound on when delivery happens.
+
+The [Rust replay](../../crates/iptv-app/tests/app/recordings_transport.rs)
+uses the recording fixture's actual `Playback::observe_source` method and
+a simulated queue. It assumes one action, a fresh baseline and ordered,
+lossless delivery through the final marker. The replay cannot establish
+those properties for a real worker. If a host merges updates or a second
+producer can write later, check dispatch history at the owner or establish
+a barrier covering all writers before making a negative claim.
+
+In isolated Rust copies, acknowledging on `F` failed at `NF`. Comparing
+only the visible source or forgetting the clear failed at `NCRFD`.
+AnTT rejected early acknowledgement, dropping queued changes, and table
+edits accepting `NCF` or reporting zero transitions for `NCRFD`.
+
+The nine observer and recording transport tests each passed ten ordinary
+and ten loaded runs on Linux. The loaded runs shared eight CPUs with
+eight pinned busy processes. The simulated marker order is deterministic.
 
 ### Category 12 — Can another caller take my receiver?
 

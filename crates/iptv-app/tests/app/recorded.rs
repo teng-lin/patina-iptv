@@ -201,8 +201,9 @@ mod contract {
                 }
             }
         });
-        assert_eq!(TRACES.lines().count(), 3);
-        for line in TRACES.lines() {
+        let positive = TRACES.lines().take_while(|line| !line.starts_with('N'));
+        assert_eq!(positive.clone().count(), 3);
+        for line in positive {
             let (prefix, expected) = line.split_once('\t').unwrap();
             match prefix {
                 "-" => app.wait_for("text:Engine 1").unwrap(),

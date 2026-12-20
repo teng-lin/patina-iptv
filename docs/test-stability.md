@@ -331,7 +331,10 @@ mutation the replay caught and how the schedule was exercised.
   To show that a source never disappeared, retain transitions including
   clears. To show that the same URL reopened, require a fresh source
   token. UI quiet alone cannot tell whether a worker has finished.
-  See the [negative assertion audit](test-stability-audit.md#negative-assertions).
+  A completion marker is sufficient only if it follows every relevant
+  event from every writer and the observer retains those transitions.
+  See the [negative assertion audit](test-stability-audit.md#negative-assertions)
+  and the [category 5 contract](../contracts/stability/README.md#when-can-a-test-conclude-that-the-source-never-changed).
 - **Historical examples:** `tv_remote_journey.rs` (#792), `recordings_transport.rs`, `casting.rs`.
 
 ### 6. Debug-build CPU spikes, unscaled waits, and timing assertions

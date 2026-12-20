@@ -17,7 +17,7 @@ class Contracts(unittest.TestCase):
         self.root = Path(temp.name)
         self.project = self.root / contracts.PROJECT
         shutil.copytree(contracts.ROOT / contracts.PROJECT, self.project)
-        for path in {'docs/test-stability.md', *(row[-2] for row in contracts.CONTRACTS)}:
+        for path in {'docs/test-stability.md', contracts.APP + 'recordings_transport.rs', *(row[-2] for row in contracts.CONTRACTS)}:
             dest = self.root / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(contracts.ROOT / path, dest)
@@ -26,7 +26,7 @@ class Contracts(unittest.TestCase):
         sizes = {name: len(rows) for name, rows in contracts.inventory(self.root).items()}
         self.assertEqual(sizes, {
             'Target': 5, 'Teardown': 3, 'Clock': 15, 'Freshness': 5,
-            'Observer': 3, 'Release': 3, 'Socket': 11, 'Report': 121,
+            'Observer': 21, 'Release': 3, 'Socket': 11, 'Report': 121,
             'Space': 8, 'Image': 5, 'Metadata': 4, 'Hooks': 191,
         })
 
@@ -70,6 +70,34 @@ class Contracts(unittest.TestCase):
         path.write_text(path.read_text().replace('observer-traces.tsv', 'unrelated.tsv'))
         with self.assertRaisesRegex(ValueError, 'category 5 missing Observer replay input'):
             contracts.inventory(self.root)
+
+    def test_negative_observer_requires_both_counterexamples_control_and_safety(self):
+        path = self.project / 'src/Observer.antt'
+        original = path.read_text()
+        for name in ('cat5_finished_before_delivery', 'cat5_restored_snapshot',
+                     'cat5_unchanged_accepted', 'cat5_negative_safe'):
+            with self.subTest(name=name):
+                path.write_text(original.replace(f'pub {name}', f'-- pub {name}'))
+                with self.assertRaisesRegex(ValueError, f'Observer.{name}'):
+                    contracts.inventory(self.root)
+
+    def test_negative_observer_requires_an_executable_replay(self):
+        path = self.root / contracts.APP / 'recordings_transport.rs'
+        source = path.read_text()
+        for removed in ('#[test]', 'observer-traces.tsv'):
+            with self.subTest(removed=removed):
+                path.write_text(source.replace(removed, ''))
+                with self.assertRaisesRegex(ValueError, 'missing negative observer replay'):
+                    contracts.inventory(self.root)
+
+    def test_observer_prefixes_have_distinct_column_domains(self):
+        path = self.project / 'observer-traces.tsv'
+        original = path.read_text()
+        for old, new in [('OB\t2\t2', 'OB\t2\t0'), ('NCRFD\t1\t2', 'NCRFD\t2\t2')]:
+            with self.subTest(old=old):
+                path.write_text(original.replace(old, new))
+                with self.assertRaisesRegex(ValueError, 'invalid or duplicate observer trace'):
+                    contracts.inventory(self.root)
 
     def test_sequential_replays_must_be_in_order(self):
         for module in contracts.ORDERED:

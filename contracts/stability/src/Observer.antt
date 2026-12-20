@@ -2,7 +2,7 @@
 -- Maps to: docs/test-stability.md crates/iptv-app/tests/app/recorded.rs
 --          crates/iptv-app/tests/app/touch_zap.rs.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌+◌
 from std.Bool use Bool, false, true
 from std.Logic use ◌≢◌
 from std.Path use refl, ◌≡◌
@@ -119,3 +119,86 @@ observer_wait_only : (s t : PlayerObsState) → t ≡ record s { readSrc = 2; ph
 observer_wait_only _ _ eq (sr_engine_open _ _ _ hw) = absurd (grind_qf only (hw, eq))
 observer_wait_only _ _ eq (sr_apply_batch _ _ hw) = absurd (grind_qf only (hw, eq))
 observer_wait_only _ _ _ (sr_recorded_wait _ _ hobs) = hobs
+
+-- One action starts with a published source. C and R enqueue a clear
+-- and a restore. F closes the producer. D consumes the ordered prefix,
+-- including the completion marker if enqueued. Changes cannot coalesce.
+pub record NegativeState : Type 0 where
+  current : ℕ
+  emitted : ℕ
+  pending : ℕ
+  closed : ℕ
+  visible : ℕ
+  changes : ℕ
+  acknowledged : ℕ
+
+abbrev pub initialNegative : NegativeState
+initialNegative = record { current = 1; emitted = 0; pending = 0; closed = 0;
+                           visible = 1; changes = 0; acknowledged = 0 }
+
+abbrev pub changeSource : NegativeState → ℕ → NegativeState
+changeSource s v = record s { current = v; emitted = s.emitted + 1; pending = s.pending + 1 }
+
+abbrev pub finishSource : NegativeState → NegativeState
+finishSource s = record s { closed = 1 }
+
+abbrev pub drainSource : NegativeState → NegativeState
+drainSource s = record s { visible = s.current; changes = s.changes + s.pending;
+                           pending = 0; acknowledged = s.closed }
+
+pub data NegativeReach : NegativeState → Type 0 where
+  neg_start : NegativeReach initialNegative
+  neg_clear : {s : NegativeState} → NegativeReach s → s.closed ≡ 0 → s.current ≡ 1
+    → NegativeReach (changeSource s 0)
+  neg_restore : {s : NegativeState} → NegativeReach s → s.closed ≡ 0 → s.current ≡ 0
+    → NegativeReach (changeSource s 1)
+  neg_finish : {s : NegativeState} → NegativeReach s → s.closed ≡ 0
+    → NegativeReach (finishSource s)
+  neg_drain : {s : NegativeState} → NegativeReach s → NegativeReach (drainSource s)
+
+-- A worker can finish while the recording is still empty.
+pub cat5_finished_before_delivery : (s : NegativeState) × NegativeReach s ×
+  (s.closed ≡ 1) × (s.changes ≡ 0) × (s.emitted ≢ 0)
+cat5_finished_before_delivery =
+  (finishSource (changeSource initialNegative 0),
+   neg_finish (neg_clear neg_start refl refl) refl, refl, refl, λ p. omega p)
+
+-- Even a final snapshot after delivery loses the clear followed by restore.
+pub cat5_restored_snapshot : (s : NegativeState) × NegativeReach s ×
+  (s.acknowledged ≡ 1) × (s.visible ≡ 1) × (s.emitted ≢ 0)
+cat5_restored_snapshot =
+  (drainSource (finishSource (changeSource (changeSource initialNegative 0) 1)),
+   neg_drain (neg_finish (neg_restore (neg_clear neg_start refl refl) refl refl) refl),
+   refl, refl, λ p. omega p)
+
+abbrev pub NoChange : NegativeState → Type 0
+NoChange s = (s.acknowledged ≡ 1) × (s.changes ≡ 0)
+
+pub cat5_unchanged_accepted : (s : NegativeState) × NegativeReach s × NoChange s
+cat5_unchanged_accepted =
+  (drainSource (finishSource initialNegative), neg_drain (neg_finish neg_start refl), (refl, refl))
+
+abbrev NegativeInv : NegativeState → Type 0
+NegativeInv s = (s.emitted ≡ s.changes + s.pending) ×
+  (s.acknowledged ≡ 1 → (s.closed ≡ 1) × (s.pending ≡ 0))
+
+negative_inv : {s : NegativeState} → NegativeReach s → NegativeInv s
+negative_inv neg_start = (refl, λ h. absurd (omega h))
+negative_inv (neg_clear r hopen _) =
+  let ih = negative_inv r in
+  (omega ih.0, λ h. absurd (omega (hopen, (ih.1 h).0)))
+negative_inv (neg_restore r hopen _) =
+  let ih = negative_inv r in
+  (omega ih.0, λ h. absurd (omega (hopen, (ih.1 h).0)))
+negative_inv (neg_finish r _) =
+  let ih = negative_inv r in
+  (ih.0, λ h. (refl, (ih.1 h).1))
+negative_inv (neg_drain r) = (omega (negative_inv r).0, λ h. (h, refl))
+
+-- No emitted transition and no producer left able to enqueue one.
+pub cat5_negative_safe : {s : NegativeState} → NegativeReach s → NoChange s →
+  (s.emitted ≡ 0) × (s.closed ≡ 1)
+cat5_negative_safe r ok =
+  let ih = negative_inv r in
+  let done = ih.1 ok.0 in
+  (omega (ih.0, done.1, ok.1), done.0)

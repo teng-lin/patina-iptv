@@ -58,12 +58,20 @@ SPACE_INPUTS = dict(zip('ABCDEFGH', [
 # Check all checkpoints along both clock paths, sharing the initial row.
 CLOCK_PATHS = ['-'] + [path[:i] for path in ('PPPPPWF', 'TTTTTWF') for i in range(1, len(path) + 1)]
 ORDERED = {'Target', 'Teardown', 'Clock', 'Freshness', 'Observer', 'Socket', 'Image', 'Metadata'}
+NEGATIVE_PATHS = [
+    'N', 'NF', 'NFD', 'ND', 'NDC', 'NDCF', 'NDCFD', 'NC', 'NCF', 'NCFD',
+    'NCR', 'NCRF', 'NCRFD', 'NCD', 'NCDR', 'NCDRD', 'NCDRDF', 'NCDRDFD',
+]
+NEGATIVE_CLAIMS = (
+    'cat5_finished_before_delivery', 'cat5_restored_snapshot',
+    'cat5_unchanged_accepted', 'cat5_negative_safe',
+)
 TABLES = {
     'Target': (['-', 'P', 'PC', 'PR', 'PCR'], ('012', '01', '01')),
     'Teardown': (['-', 'S', 'R'], ('12', '01', '01')),
     'Clock': (CLOCK_PATHS, ('012345', '01', '01', '01')),
     'Freshness': (['-', 'I', 'ID', 'IDI', 'IDID'], ('012', '012', '01', '01')),
-    'Observer': (['-', 'O', 'OB'], ('12', '12', '01')),
+    'Observer': (['-', 'O', 'OB', *NEGATIVE_PATHS], ('12', '12', '01')),
     'Release': (['HD', 'HT', 'HRP'], ('01', ('200', '503'))),
     'Socket': (['H', 'HP', 'HPP', 'HPPC', 'S', 'SA', 'SAA', 'SAAA', 'SAAAA', 'SAAAAA', 'SAAAAAT'],
                ('012345', '012', '01', '012')),
@@ -82,8 +90,9 @@ def read_traces(project, module):
     rows = []
     for number, line in enumerate(path.read_text(encoding='ascii').splitlines(), 1):
         trace, *values = line.split('\t')
+        domains = ('01', '012', '01') if module == 'Observer' and trace in NEGATIVE_PATHS else columns
         if (trace not in missing or len(values) != len(columns)
-                or any(v not in tuple(domain) for v, domain in zip(values, columns))
+                or any(v not in tuple(domain) for v, domain in zip(values, domains))
                 or (module == 'Space' and tuple(values[:2]) != SPACE_INPUTS[trace])):
             raise ValueError(f'{path}:{number}: invalid or duplicate {module.lower()} trace {line!r}')
         missing.remove(trace)
@@ -115,7 +124,8 @@ def inventory(root):
         raise ValueError('register a shared trace table for every category')
     for number, module, bad, good, safety, path, test in CONTRACTS:
         text = (src / f'{module}.antt').read_text()
-        for claim in (bad, good, safety):
+        extra = NEGATIVE_CLAIMS if module == 'Observer' else ()
+        for claim in (bad, good, safety, *extra):
             if not re.search(rf'^pub {claim}\s*:', text, re.M):
                 raise ValueError(f'category {number} missing {module}.{claim}')
         source = (root / path).read_text()
@@ -123,6 +133,10 @@ def inventory(root):
             raise ValueError(f'category {number} missing {path}::{test}')
         if f'contracts/stability/{module.lower()}-traces.tsv' not in source:
             raise ValueError(f'category {number} missing {module} replay input in {path}')
+    playback = (root / APP / 'recordings_transport.rs').read_text()
+    if (not re.search(r'^#\[test\]\s+fn negative_observer_replays_source_changes\(', playback, re.M)
+            or 'contracts/stability/observer-traces.tsv' not in playback):
+        raise ValueError('category 5 missing negative observer replay')
     tables = {module: read_traces(project, module) for module in TABLES}
     matrix = (project / 'README.md').read_text()
     for number, module, *_ in CONTRACTS:
@@ -147,6 +161,8 @@ def verify(output):
         if not re.search(rf'^src/{module}\.antt: [1-9]\d* declaration\(s\) admitted, 0 rejected, 0 with holes$', output, re.M):
             raise ValueError(f'no clean checker result for category {number} ({module})')
         print(f'{number:02} {module}: {safety} checked')
+        if module == 'Observer':
+            print('05 Observer: cat5_negative_safe checked')
 
 
 def main():
