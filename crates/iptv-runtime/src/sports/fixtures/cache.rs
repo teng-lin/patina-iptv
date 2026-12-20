@@ -214,6 +214,20 @@ impl Cache {
         }
     }
 
+    pub(super) fn needs_refresh(&self, window: &FixtureWindow, now: i64) -> bool {
+        let state = self.0.borrow();
+        let Some(provider) = state.provider.as_ref() else {
+            return false;
+        };
+        if !state.consent || state.denied || !provider.supports(window.league()) {
+            return false;
+        }
+        !state
+            .cache
+            .get(window)
+            .is_some_and(|entry| entry.fresh(now))
+    }
+
     pub(in crate::sports) fn get(&self, window: &FixtureWindow, now: i64) -> FixtureSnapshot {
         self.0.borrow().snapshot(window, now)
     }

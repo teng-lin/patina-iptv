@@ -544,6 +544,11 @@ impl Runtime {
         }
     }
 
+    /// Whether `window` is not currently fresh in the cache and needs a fetch.
+    pub fn sports_fixture_needs_refresh(&self, window: &FixtureWindow, now: i64) -> bool {
+        self.services().is_current() && self.sports_state().fixtures.needs_refresh(window, now)
+    }
+
     /// Refreshes this exact fixture window through its owner-approved configured source.
     /// Concurrent calls for the same window share one fetch.
     pub fn refresh_sports_fixtures(

@@ -500,7 +500,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     };
     provide_context(preference);
     let refresh_search = move || crate::root::search::refresh_sports(ui);
+    let last_good_query = stored(None::<QueryKey>);
     let clear_fixture_search = move || {
+        last_good_query.replace(None);
         index.set(None);
         refresh_search();
     };
@@ -1093,13 +1095,13 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         if let Some(token) = cancel.borrow_mut().take() {
             token.cancel();
         }
-        if needs_snapshot {
-            let _ = (
+        let query_state = needs_snapshot.then(|| {
+            (
                 query_bucket.get(),
                 crate::root::shared::data_version(ui),
                 store.refresh_id(),
-            );
-        }
+            )
+        });
         let now = sports_now();
         // Keep the request envelope shared with reminder revalidation. The store
         // applies each league's display and next-game horizons within it.
@@ -1161,6 +1163,46 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             });
             return;
         }
+        // Returning to Sports may have ended the previous handoff while its
+        // observations were still fresh. Restore grace for this cycle before
+        // checking freshness or letting a tune race the guide read.
+        runtime.preserve_sports_fixture_handoff(&windows, now);
+        let follow_revision = store.follow_revision();
+        let initial_stale: Vec<_> = windows
+            .iter()
+            .filter(|w| runtime.sports_fixture_needs_refresh(w, now))
+            .cloned()
+            .collect();
+        let cached_key = query_state.map(|(bucket, data_version, refresh_id)| {
+            query_key(
+                &runtime,
+                window,
+                now,
+                bucket,
+                data_version,
+                refresh_id,
+                fixture_enabled,
+                follow_revision,
+            )
+        });
+        if initial_stale.is_empty()
+            && !warm_saved_fixtures
+            && index.get_untracked().is_some()
+            && cached_key.is_some()
+            && last_good_query.with(|saved| *saved == cached_key)
+        {
+            untracked(|| {
+                store.set_time(now, today, window);
+                store.querying(
+                    FixtureRequests {
+                        generation: reads.get(),
+                        ..Default::default()
+                    },
+                    false,
+                );
+            });
+            return;
+        }
         let token = CancelToken::new();
         *cancel.borrow_mut() = Some(token.clone());
         // Each read has a number; a result carries its read's number.
@@ -1168,9 +1210,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         reads.set(generation);
         #[cfg(feature = "test-support")]
         let request_refresh = untracked(|| store.refresh_id());
-        let follow_revision = store.follow_revision();
         let mut requests = FixtureRequests {
-            pending: windows
+            pending: initial_stale
                 .iter()
                 .map(|window| window.league().clone())
                 .collect(),
@@ -1182,14 +1223,24 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             store.querying(requests.clone(), true);
         });
         let runtime = Rc::clone(&runtime);
-        // Returning to Sports may have ended the previous handoff while its
-        // observations were still fresh. Restore grace for this cycle before
-        // a tune can race the guide read.
-        runtime.preserve_sports_fixture_handoff(&windows, now);
         crate::wiring::tasks::spawn_in_app(async move {
             let control = || InspectionControl {
                 cancel: token.clone(),
                 ..InspectionControl::default()
+            };
+            let current_query_key = || {
+                query_state.map(|(bucket, data_version, refresh_id)| {
+                    query_key(
+                        &runtime,
+                        window,
+                        now,
+                        bucket,
+                        data_version,
+                        refresh_id,
+                        fixture_enabled,
+                        follow_revision,
+                    )
+                })
             };
             let publish = |result: iptv_runtime::inspection::InspectionResult<SportsSnapshot>,
                            requests: &FixtureRequests,
@@ -1198,19 +1249,19 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 if token.is_canceled() || !ui.is_live() {
                     return false;
                 }
-                // A read that did not finish (it passed its cutoff, or the
-                // store was busy or failed) says nothing about the viewer's
-                // channels, whether it comes back as an error or as a
-                // snapshot that carries only the fixtures. The first such
-                // read keeps the options the last read gave, and the hub
-                // re-reads in the background (newest answer wins: a later
-                // read replaces them, and a read of an older request is
-                // canceled before it lands). If the re-read does not finish
-                // either, the options lose their authority as they always
+                // A read that did not finish (it passed its cutoff, truncated
+                // its channel scan, or the store was busy or failed) says
+                // nothing complete about the viewer's channels, whether it
+                // comes back as an error or as a snapshot that carries only
+                // the fixtures. The first such read keeps the options the last
+                // read gave, and the hub re-reads in the background (newest
+                // answer wins: a later read replaces them, and a read of an
+                // older request is canceled before it lands). If the re-read
+                // fails too, the options lose their authority as they always
                 // did (stale), so they never outlive a change they have not
                 // been checked against.
                 let slow = match &result {
-                    Ok(snapshot) => snapshot.guide_read_failed(),
+                    Ok(snapshot) => snapshot.guide_read_failed() || snapshot.guide_read_truncated(),
                     Err(error) => matches!(
                         error,
                         iptv_runtime::inspection::InspectionError::Deadline
@@ -1225,6 +1276,13 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     // answers, rather than saying "Not on your channels".
                     return true;
                 }
+                let cache_this = match &result {
+                    Ok(snapshot) => {
+                        !snapshot.guide_read_failed() && (!snapshot.guide_read_truncated() || last)
+                    }
+                    Err(_) => false,
+                };
+                let key_if_cached = cache_this.then(current_query_key).flatten();
                 ui.run(|| {
                     batch(|| {
                         match result {
@@ -1252,11 +1310,17 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                                         request: generation,
                                     },
                                 );
+                                if let Some(key) = key_if_cached {
+                                    last_good_query.replace(Some(key));
+                                } else if !keep {
+                                    last_good_query.replace(None);
+                                }
                             }
                             Err(_) if keep => {
                                 store.publish(Some(Snapshot::clone(&store.snapshot())))
                             }
                             Err(_) => {
+                                last_good_query.replace(None);
                                 index.set(None);
                                 store.publish(None);
                             }
@@ -1281,6 +1345,11 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             if token.is_canceled() || !ui.is_live() {
                 return;
             }
+            let refresh_windows: Vec<_> = windows
+                .into_iter()
+                .filter(|w| runtime.sports_fixture_needs_refresh(w, now))
+                .collect();
+            requests.pending = refresh_windows.iter().map(|w| w.league().clone()).collect();
             let mut slow = publish(
                 runtime.query_sports(window, now, control()).await,
                 &requests,
@@ -1297,7 +1366,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             if token.is_canceled() || !ui.is_live() {
                 return;
             }
-            let mut refreshes = stream::iter(windows)
+            let mut refreshes = stream::iter(refresh_windows)
                 .map(|fixture_window| {
                     let league = fixture_window.league().clone();
                     let refresh = runtime.refresh_sports_fixtures(fixture_window, now);
@@ -1310,8 +1379,23 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     break;
                 }
                 requests.pending.remove(&league);
-                if result.is_err_and(|error| error != FixtureError::Canceled) {
-                    requests.failed.insert(league);
+                let changed = match &result {
+                    Ok(_) => true,
+                    Err(error) => {
+                        if *error != FixtureError::Canceled {
+                            requests.failed.insert(league);
+                        }
+                        *error == FixtureError::Unsupported
+                    }
+                };
+                if !changed {
+                    ui.run(|| {
+                        store.querying(
+                            requests.clone(),
+                            !requests.pending.is_empty() && store.exploring(),
+                        );
+                    });
+                    continue;
                 }
                 slow = publish(
                     runtime.query_sports(window, now, control()).await,
@@ -1329,6 +1413,61 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         });
     });
     Some(store)
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct QueryKey {
+    bucket: (i64, i64),
+    data_version: u64,
+    refresh_id: u64,
+    window: Interval,
+    fixture_enabled: bool,
+    follow_revision: u64,
+    parental_revision: (u64, u64, u64),
+    fixtures: Vec<(
+        LeagueKey,
+        Option<i64>,
+        iptv_runtime::sports::fixtures::FixtureCoverage,
+    )>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn query_key(
+    runtime: &iptv_runtime::Runtime,
+    window: Interval,
+    now: i64,
+    bucket: (i64, i64),
+    data_version: u64,
+    refresh_id: u64,
+    fixture_enabled: bool,
+    follow_revision: u64,
+) -> QueryKey {
+    let fixtures = if fixture_enabled {
+        runtime
+            .sports_fixture_windows(window)
+            .into_iter()
+            .map(|fixture_window| {
+                let snap = runtime.cached_sports_fixtures(&fixture_window, now);
+                (
+                    fixture_window.league().clone(),
+                    snap.observed_at,
+                    snap.coverage,
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    QueryKey {
+        bucket,
+        data_version,
+        refresh_id,
+        window,
+        fixture_enabled,
+        follow_revision,
+        parental_revision: runtime.parental_access_revision(),
+        fixtures,
+    }
 }
 
 /// How a snapshot is published.
@@ -1463,12 +1602,44 @@ fn publish_snapshot(
         directory: store.snapshot().directory.clone(),
     };
     let mut published = published;
+    let mut snapshot = snapshot;
     if mode.keep_known_options {
-        // The read passed its cutoff: the options and replays the last read
-        // gave stay until a newer read replaces them.
+        // The read passed its cutoff or truncated its scan: the options, links
+        // and replays the last read gave stay until a newer read replaces them,
+        // and SearchIndex keeps the backing SportsOptions so OK/Watch still works.
         let known = store.snapshot();
         published.options = known.options.clone();
         published.replay_until = known.replay_until.clone();
+        published.links = known.links.clone();
+        if let Some(previous) = index.get_untracked() {
+            snapshot.options = previous.options.clone();
+            snapshot.links = previous.links.clone();
+        }
+    } else if snapshot.guide_read_failed() {
+        // The background re-read failed too: keep the known channel rows visible
+        // with Stale status (matching `store.publish(None)` without fixtures)
+        // instead of wiping them to "Not on your channels", while leaving
+        // `snapshot.options` empty so unverified options cannot admit playback.
+        let known = store.snapshot();
+        if !known.options.is_empty() {
+            published.links = known.links.clone();
+            published.options = known
+                .options
+                .iter()
+                .cloned()
+                .map(|mut choice| {
+                    choice.start_over = false;
+                    if matches!(
+                        choice.option.status,
+                        iptv_core::sports::WatchStatus::Confirmed
+                            | iptv_core::sports::WatchStatus::Possible
+                    ) {
+                        choice.option.status = iptv_core::sports::WatchStatus::Stale;
+                    }
+                    choice
+                })
+                .collect();
+        }
     }
     store.publish(Some(published));
     index.set(Some(Rc::new(snapshot)));
