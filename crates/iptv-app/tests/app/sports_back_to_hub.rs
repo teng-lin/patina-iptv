@@ -345,9 +345,17 @@ fn back_once(app: &mut Headless, when: &str, press: usize) -> Option<bool> {
 /// Backs out until the app has nowhere to go; the hub's page after every
 /// press. Panel and page are checked after each.
 fn back_until_the_end(app: &mut Headless, when: &str) -> Vec<bool> {
-    (1..=6)
+    const MAX_BACKS: usize = 6;
+    // Try one extra press past MAX_BACKS so a path that legitimately takes
+    // exactly MAX_BACKS presses still reaches the end (back_once returns None).
+    let backs: Vec<bool> = (1..=MAX_BACKS + 1)
         .map_while(|press| back_once(app, when, press))
-        .collect()
+        .collect();
+    assert!(
+        backs.len() <= MAX_BACKS,
+        "{when}: Back did not reach the end within {MAX_BACKS} presses ({backs:?})"
+    );
+    backs
 }
 
 /// Every Back stops on the hub's page: the hub is a section, not a layer over

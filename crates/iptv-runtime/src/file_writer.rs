@@ -478,7 +478,7 @@ mod tests {
         assert_eq!(files.read(&path).as_deref(), Some(&b"synthetic:2"[..]));
         assert_eq!(block_on(first), Ok(()));
         assert_eq!(block_on(second), Ok(()));
-        assert!(files.flush(Duration::from_secs(5)));
+        assert!(files.flush(iptv_net::testing::scaled_duration(Duration::from_secs(5))));
         assert_eq!(std::fs::read(&path).unwrap(), b"synthetic:2");
         assert!(!temporary(&path).exists());
         #[cfg(unix)]
@@ -519,7 +519,7 @@ mod tests {
         assert_eq!(held_writes(line), 1, "queued");
         // Every write queued so far is on disk and answered, but nobody has
         // received the answer: the work is not delivered.
-        assert!(files.flush(Duration::from_secs(20)));
+        assert!(files.flush(iptv_net::testing::scaled_duration(Duration::from_secs(20))));
         assert_eq!(std::fs::read(&path).unwrap(), b"synthetic");
         assert_eq!(
             held_writes(line),
@@ -537,7 +537,7 @@ mod tests {
         let files = Files::new(Arc::new(crate::native::execution::NativeExecution), None);
         let line = line!() + 1;
         drop(files.write(dir.path().join("dropped"), b"x".to_vec()));
-        assert!(files.flush(Duration::from_secs(20)));
+        assert!(files.flush(iptv_net::testing::scaled_duration(Duration::from_secs(20))));
         // The writer is idle once `writing` is cleared, just before it hands
         // each waiter its answer and token: the token ends right after.
         wait_until("the dropped write's token ends", || held_writes(line) == 0);
@@ -599,7 +599,7 @@ mod tests {
         let hold = files.hold_write();
         let line = line!() + 1;
         let answer = files.write(dir.path().join("held"), b"x".to_vec());
-        assert!(hold.wait_entered(Duration::from_secs(20)));
+        assert!(hold.wait_entered(iptv_net::testing::scaled_duration(Duration::from_secs(20))));
         assert_eq!(held_writes(line), 0, "tests read the screen during a hold");
         hold.release();
         assert_eq!(block_on(answer), Ok(()));
@@ -649,7 +649,7 @@ mod tests {
                 ));
             }
         }
-        assert!(files.flush(Duration::from_secs(10)));
+        assert!(files.flush(iptv_net::testing::scaled_duration(Duration::from_secs(10))));
         for file in 0..4 {
             assert_eq!(
                 std::fs::read_to_string(dir.path().join(format!("file-{file}"))).unwrap(),

@@ -321,8 +321,7 @@ class CreateImage(unittest.TestCase):
         shutil.copy(Path(__file__).with_name("create-macos-dmg.sh"), ci)
         self.log = self.root / "calls"
         # Each fake logs its argv; FAIL_<NAME>=<n> fails its n-th call.
-        fake = """#!/usr/bin/env python3
-import json, os, pathlib, sys
+        fake = f"#!{sys.executable}\n" + """import json, os, pathlib, sys
 name = os.environ["FAKE_NAME"] if os.environ.get("FAKE_NAME") else pathlib.Path(sys.argv[0]).name
 with open(os.environ["CALLS"], "a") as log:
     log.write(json.dumps([name] + sys.argv[1:]) + "\\n")
@@ -348,7 +347,7 @@ if name == "hdiutil" and "-nomount" in sys.argv:
         self.image.parent.mkdir()
         self.temp = self.root / "tmp"
         self.temp.mkdir()
-        self.env = dict(PATH=f"{bin_dir}:/usr/bin:/bin", CALLS=str(self.log), TMPDIR=str(self.temp))
+        self.env = dict(PATH=f"{bin_dir}:{Path(sys.executable).parent}:/usr/bin:/bin", CALLS=str(self.log), TMPDIR=str(self.temp))
 
     def create(self, env=(), **failures):
         env = dict(self.env, **dict(env), **{f"FAIL_{name}": str(call) for name, call in failures.items()})

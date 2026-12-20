@@ -228,11 +228,6 @@ iptv-runtime/src/favorites.rs::edits_after_a_failed_first_read_do_not_hang_a_bar
 iptv-runtime/src/favorites.rs::edits_after_a_failed_first_read_do_not_hang_a_barrier unscaled-deadline	1
 iptv-runtime/src/favorites.rs::run sleep	1
 iptv-runtime/src/favorites.rs::run unscaled-deadline	1
-iptv-runtime/src/file_writer.rs::a_write_holds_its_token_until_the_answer_is_delivered_not_until_the_disk_is_done unscaled-wait	1
-iptv-runtime/src/file_writer.rs::a_write_parked_on_the_writer_hold_holds_no_token unscaled-wait	1
-iptv-runtime/src/file_writer.rs::a_write_whose_future_is_dropped_still_ends_its_token_when_the_disk_is_done unscaled-wait	1
-iptv-runtime/src/file_writer.rs::many_queued_writes_flush_in_order_per_file unscaled-wait	1
-iptv-runtime/src/file_writer.rs::the_latest_content_wins_and_reads_see_it_before_the_disk unscaled-wait	1
 iptv-runtime/src/guide_repair/tests.rs::an_inflight_deadline_reports_uncertainty_and_the_journal_reconciles_actual_commit unscaled-deadline	2
 iptv-runtime/src/guide_repair/tests.rs::an_inflight_deadline_reports_uncertainty_and_the_journal_reconciles_actual_commit unscaled-wait	1
 iptv-runtime/src/guide_repair/tests.rs::apply_and_undo_recheck_stale_grant_after_acquiring_sqlite_immediate_lock unscaled-deadline	4

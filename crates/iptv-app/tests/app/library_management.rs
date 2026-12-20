@@ -334,7 +334,10 @@ fn organization_playlist_policies_and_remote_bindings_are_editable_and_persisted
                 .enabled
         },
     ));
+    step(app.wait_for("text:/Disabled/"));
     step(app.back());
+    step(app.wait_for_gone("id:playlists-task", Duration::from_secs(10)));
+    step(app.wait_for_gone("id:playlists-screen", Duration::from_secs(10)));
     let checkbox = "id:settings-content >> role:checkbox[/^Synthetic library · /]";
     if let Err(error) = app.press(checkbox) {
         panic!("{error}\n{}", playlists_sheet_state(&app));
