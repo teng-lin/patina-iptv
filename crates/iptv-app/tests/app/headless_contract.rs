@@ -746,15 +746,14 @@ fn clock_traces_distinguish_worker_polls_from_app_time() {
             if prefix != "-" && !prefix.starts_with(path) {
                 continue;
             }
-            let mut poll = || {
-                done = done || rx.try_recv().is_ok();
-                done
-            };
             match prefix.chars().last().unwrap() {
                 '-' => (),
                 'P' => {
                     let err = app
-                        .wait_outside("external evidence", Duration::ZERO, &mut poll)
+                        .wait_outside("external evidence", Duration::from_millis(20), || {
+                            done = done || rx.try_recv().is_ok();
+                            done
+                        })
                         .expect_err("the worker has not published");
                     assert!(err.contains("external evidence never happened"), "{err}");
                 }
@@ -768,9 +767,23 @@ fn clock_traces_distinguish_worker_polls_from_app_time() {
                     tx.send(()).unwrap();
                     published = true;
                 }
-                'F' => app
-                    .wait_outside("external evidence", Duration::from_secs(5), &mut poll)
-                    .unwrap(),
+                'F' => {
+                    let mut polls = 0usize;
+                    app.wait_outside("external evidence", Duration::from_secs(5), || {
+                        polls += 1;
+                        // W published the value. Delay observing it until the
+                        // wait has gone past both initial predicate checks.
+                        if polls >= 3 {
+                            done = done || rx.try_recv().is_ok();
+                        }
+                        done
+                    })
+                    .unwrap();
+                    assert!(
+                        polls >= 3,
+                        "expected blocking poll loop before completion after {prefix}, saw {polls} poll(s)"
+                    );
+                }
                 _ => panic!("unknown clock trace {prefix}"),
             }
             let (ticks, flags) = expected.split_once('\t').unwrap();

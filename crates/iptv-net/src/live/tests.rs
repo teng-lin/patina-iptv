@@ -94,6 +94,45 @@ async fn socket_traces_check_progress_and_stall() {
     assert_eq!(rows.next(), None);
 }
 
+/// A single byte of progress renews the idle deadline even when the total
+/// transfer takes longer than one timeout.
+#[tokio::test(start_paused = true)]
+async fn partial_progress_resets_the_write_idle_deadline() {
+    async fn poll_pending(mut write: std::pin::Pin<&mut impl Future>) {
+        std::future::poll_fn(|cx| {
+            assert!(write.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+    }
+
+    const IDLE: Duration = Duration::from_secs(5);
+    const STEP: Duration = Duration::from_secs(4);
+    for stall in [false, true] {
+        let start = tokio::time::Instant::now();
+        let (mut tx, mut rx) = tokio::io::duplex(1);
+        tx.write_all(b"x").await.unwrap();
+        let mut write = std::pin::pin!(write_with_idle_timeout(&mut tx, b"ab", IDLE));
+        poll_pending(write.as_mut()).await;
+        tokio::time::advance(STEP).await;
+        assert_eq!(rx.read_u8().await.unwrap(), b'x');
+        poll_pending(write.as_mut()).await; // 'a' now occupies the only slot.
+        tokio::time::advance(STEP).await;
+        poll_pending(write.as_mut()).await; // t=8, past the original deadline at t=5.
+        if stall {
+            let err = write.await.unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+            assert_eq!(start.elapsed(), STEP + IDLE);
+            assert_eq!(rx.read_u8().await.unwrap(), b'a');
+        } else {
+            assert_eq!(rx.read_u8().await.unwrap(), b'a');
+            write.await.unwrap();
+            assert_eq!(start.elapsed(), STEP + STEP);
+            assert_eq!(rx.read_u8().await.unwrap(), b'b');
+        }
+    }
+}
+
 struct Fixture {
     url: String,
     requests: Arc<AtomicUsize>,
