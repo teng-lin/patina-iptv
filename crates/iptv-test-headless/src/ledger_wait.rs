@@ -52,11 +52,69 @@ static ROUNDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::
 
 pub(super) fn looked() {
     ROUNDS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    notify_wait_point(WaitPoint::BeforeEmptyCheck);
 }
 
 /// See `ROUNDS`.
 pub fn rounds() -> usize {
     ROUNDS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// The deterministic points in [`crate::Headless`]'s ledger wait where a
+/// contract test can synchronize with off-engine workers to force a valid
+/// concurrent ordering without sleeps or retries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitPoint {
+    /// After the loop's engine drive and before checking whether the ledger is
+    /// empty.
+    BeforeEmptyCheck,
+    /// After the empty check succeeded and before the post-empty engine drive.
+    BeforePostEmptyDrive,
+    /// After the post-empty engine drive and before rechecking the ledger.
+    BeforeRecheck,
+}
+
+type WaitPointHook = Box<dyn FnMut(WaitPoint) + Send>;
+
+static HAS_WAIT_POINT_HOOK: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static WAIT_POINT_HOOK: std::sync::Mutex<Option<WaitPointHook>> = std::sync::Mutex::new(None);
+
+/// Removes the wait-point hook installed by [`on_wait_point`] when dropped.
+#[must_use = "the hook stays installed only while the guard is alive"]
+pub struct WaitPointGuard {
+    _private: (),
+}
+
+impl Drop for WaitPointGuard {
+    fn drop(&mut self) {
+        HAS_WAIT_POINT_HOOK.store(false, std::sync::atomic::Ordering::Release);
+        *WAIT_POINT_HOOK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+/// Installs `hook` to run at each [`WaitPoint`] until the returned guard is
+/// dropped. Intended for isolated contract tests.
+pub fn on_wait_point(hook: impl FnMut(WaitPoint) + Send + 'static) -> WaitPointGuard {
+    *WAIT_POINT_HOOK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
+    HAS_WAIT_POINT_HOOK.store(true, std::sync::atomic::Ordering::Release);
+    WaitPointGuard { _private: () }
+}
+
+pub(super) fn notify_wait_point(point: WaitPoint) {
+    if !HAS_WAIT_POINT_HOOK.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    let mut guard = WAIT_POINT_HOOK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(hook) = guard.as_mut() {
+        hook(point);
+    }
 }
 
 /// The exclusions: modules and scenarios that do not wait, each with a reason

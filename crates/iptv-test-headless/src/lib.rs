@@ -292,6 +292,31 @@ fn real_time_timeout_end(err: &str) -> Option<usize> {
     (!err[end..].starts_with(" of app time")).then_some(end)
 }
 
+fn ledger_wait_timeout(action: &'static str) -> String {
+    let held: Vec<String> = audit::held_tokens()
+        .iter()
+        .map(|(name, count)| format!("{name} x{count}"))
+        .collect();
+    let parked: Vec<String> = audit::parked_tokens()
+        .iter()
+        .map(|(name, count)| format!("{name} x{count}"))
+        .collect();
+    format!(
+        "after `{action}`, work was still in flight after {} ms (ledger wait): {}; parked: {}",
+        ledger_wait::limit().as_millis(),
+        if held.is_empty() {
+            "none (ledger changed during recheck)".to_owned()
+        } else {
+            held.join(", ")
+        },
+        if parked.is_empty() {
+            "none".to_owned()
+        } else {
+            parked.join(", ")
+        }
+    )
+}
+
 /// A wrapper around [`nsh_testing::Headless`] that scales wait timeouts,
 /// answers late file picks, waits for press/drag targets, and fails the test
 /// if its engine thread caught any panics.
@@ -659,20 +684,21 @@ impl Headless {
             ledger_wait::Mode::Ledger => {}
         }
         let started = Instant::now();
-        let mut first = None;
+        let mut first: Option<Vec<(String, usize)>> = None;
         loop {
             self.inner.fast_forward(Duration::ZERO)?;
             ledger_wait::looked();
-            let held = audit::held_tokens();
-            if first.is_none() && !held.is_empty() {
-                first = Some(held);
-            }
-            if audit::held_tokens().is_empty() {
+            let before = audit::ledger_snapshot();
+            if before.is_empty() {
+                ledger_wait::notify_wait_point(ledger_wait::WaitPoint::BeforePostEmptyDrive);
                 // The last job posted its result before it ended: apply it.
                 self.inner.fast_forward(Duration::ZERO)?;
-                if audit::held_tokens().is_empty() {
-                    // A release during the wait is waited for already.
-                    self.releases_seen = audit::releases();
+                ledger_wait::notify_wait_point(ledger_wait::WaitPoint::BeforeRecheck);
+                let after = audit::ledger_snapshot();
+                if after.is_empty() && after.generation == before.generation {
+                    // Any release observed in `after` was waited for already;
+                    // releases after `after` stay unseen for the next step.
+                    self.releases_seen = after.releases;
                     if let Some(tokens) = &mut self.tokens {
                         if let Some(first) = first {
                             tokens.waited(action, started.elapsed(), &first);
@@ -681,26 +707,22 @@ impl Headless {
                     }
                     return Ok(());
                 }
+                if after.is_empty() {
+                    // Work started (or was unparked) and ended during the
+                    // post-empty drive: its posted result is ready now, so
+                    // check the bound and drive again without sleeping.
+                    if started.elapsed() >= ledger_wait::limit() {
+                        return Err(ledger_wait_timeout(action));
+                    }
+                    continue;
+                } else if first.is_none() {
+                    first = Some(after.held);
+                }
+            } else if first.is_none() {
+                first = Some(before.held);
             }
             if started.elapsed() >= ledger_wait::limit() {
-                let held: Vec<String> = audit::held_tokens()
-                    .iter()
-                    .map(|(name, count)| format!("{name} x{count}"))
-                    .collect();
-                let parked: Vec<String> = audit::parked_tokens()
-                    .iter()
-                    .map(|(name, count)| format!("{name} x{count}"))
-                    .collect();
-                return Err(format!(
-                    "after `{action}`, work was still in flight after {} ms (ledger wait): {}; parked: {}",
-                    ledger_wait::limit().as_millis(),
-                    held.join(", "),
-                    if parked.is_empty() {
-                        "none".to_owned()
-                    } else {
-                        parked.join(", ")
-                    }
-                ));
+                return Err(ledger_wait_timeout(action));
             }
             std::thread::sleep(Duration::from_millis(1));
         }

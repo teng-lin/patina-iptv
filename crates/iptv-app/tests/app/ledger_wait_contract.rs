@@ -349,3 +349,264 @@ fn a_step_after_a_release_waits_for_the_work_it_let_run() {
         "the step acted before the work the release let run had ended"
     );
 }
+
+struct ChainGates {
+    a_allow: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    a_allow_rx: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    a_done: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    a_done_rx: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    engine_apply_a: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    engine_apply_a_rx: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    b_allow: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    b_allow_rx: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    b_done: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    b_done_rx: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl ChainGates {
+    fn new() -> Self {
+        let (a_allow, a_allow_rx) = std::sync::mpsc::channel();
+        let (a_done, a_done_rx) = std::sync::mpsc::channel();
+        let (engine_apply_a, engine_apply_a_rx) = std::sync::mpsc::channel();
+        let (b_allow, b_allow_rx) = std::sync::mpsc::channel();
+        let (b_done, b_done_rx) = std::sync::mpsc::channel();
+        Self {
+            a_allow: std::sync::Mutex::new(Some(a_allow)),
+            a_allow_rx: std::sync::Mutex::new(Some(a_allow_rx)),
+            a_done: std::sync::Mutex::new(Some(a_done)),
+            a_done_rx: std::sync::Mutex::new(Some(a_done_rx)),
+            engine_apply_a: std::sync::Mutex::new(Some(engine_apply_a)),
+            engine_apply_a_rx: std::sync::Mutex::new(Some(engine_apply_a_rx)),
+            b_allow: std::sync::Mutex::new(Some(b_allow)),
+            b_allow_rx: std::sync::Mutex::new(Some(b_allow_rx)),
+            b_done: std::sync::Mutex::new(Some(b_done)),
+            b_done_rx: std::sync::Mutex::new(Some(b_done_rx)),
+        }
+    }
+}
+
+fn chain_gates() -> &'static ChainGates {
+    static GATES: std::sync::OnceLock<ChainGates> = std::sync::OnceLock::new();
+    GATES.get_or_init(ChainGates::new)
+}
+
+/// Pressing Go spawns worker A (with an enqueue-time token). Applying A's
+/// result on the engine spawns child worker B (also with an enqueue-time
+/// token), and applying B's result updates the screen to `"done"`.
+#[component]
+fn ChainApp() -> impl IntoElement {
+    let shown = signal("idle");
+    view().child(text(move || shown.get())).child(
+        view()
+            .test_id("go")
+            .on_press(move || {
+                let gates = chain_gates();
+                let a_allow_rx = gates.a_allow_rx.lock().unwrap().take().expect("a_allow_rx");
+                let a_done = gates.a_done.lock().unwrap().take().expect("a_done");
+                let engine_apply_a_rx = gates
+                    .engine_apply_a_rx
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .expect("engine_apply_a_rx");
+                let b_allow_rx = gates.b_allow_rx.lock().unwrap().take().expect("b_allow_rx");
+                let b_done = gates.b_done.lock().unwrap().take().expect("b_done");
+
+                let (post_a, res_a) = oneshot::channel::<()>();
+                let tok_a = work_ledger::begin_here("contract.chain_a");
+                std::thread::spawn(move || {
+                    let running = tok_a.running();
+                    a_allow_rx.recv().unwrap();
+                    let _ = post_a.send(());
+                    drop(running);
+                    tok_a.delivered();
+                    let _ = a_done.send(());
+                });
+
+                let _task = spawn(async move {
+                    if res_a.await.is_ok() {
+                        engine_apply_a_rx.recv().unwrap();
+                        let (post_b, res_b) = oneshot::channel::<&'static str>();
+                        let tok_b = work_ledger::begin_here("contract.chain_b");
+                        std::thread::spawn(move || {
+                            let running = tok_b.running();
+                            b_allow_rx.recv().unwrap();
+                            let _ = post_b.send("done");
+                            drop(running);
+                            tok_b.delivered();
+                            let _ = b_done.send(());
+                        });
+                        if let Ok(next) = res_b.await {
+                            shown.set(next);
+                        }
+                    }
+                });
+            })
+            .child(text("Go")),
+    )
+}
+
+/// Reproduces `split_recheck_premature_success`:
+/// 1. Worker A posts `resA` and drops `tokA` after the loop's engine drive and
+///    before the empty check.
+/// 2. The post-empty engine drive applies `resA` and queues child worker B
+///    with an enqueue-time token `tokB`.
+/// 3. Worker B posts `resB` and drops `tokB` after the post-empty drive
+///    returns and before the recheck.
+///
+/// The step must not succeed while `resB` is still unapplied.
+#[test]
+fn a_step_applies_chained_work_that_finishes_before_the_recheck() {
+    let Some(_home) = isolated!() else { return };
+    let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<ChainApp>())).unwrap();
+    let gates = chain_gates();
+    let mut a_allow = gates.a_allow.lock().unwrap().take();
+    let mut a_done_rx = gates.a_done_rx.lock().unwrap().take();
+    let mut engine_apply_a = gates.engine_apply_a.lock().unwrap().take();
+    let mut b_allow = gates.b_allow.lock().unwrap().take();
+    let mut b_done_rx = gates.b_done_rx.lock().unwrap().take();
+
+    let _hook = iptv_test_headless::ledger_wait::on_wait_point(move |point| match point {
+        iptv_test_headless::ledger_wait::WaitPoint::BeforeEmptyCheck => {
+            if let (Some(allow), Some(done_rx)) = (a_allow.take(), a_done_rx.take()) {
+                allow.send(()).unwrap();
+                done_rx.recv().unwrap();
+            }
+        }
+        iptv_test_headless::ledger_wait::WaitPoint::BeforePostEmptyDrive => {
+            if let Some(apply_a) = engine_apply_a.take() {
+                apply_a.send(()).unwrap();
+            }
+        }
+        iptv_test_headless::ledger_wait::WaitPoint::BeforeRecheck => {
+            if let (Some(allow), Some(done_rx)) = (b_allow.take(), b_done_rx.take()) {
+                allow.send(()).unwrap();
+                done_rx.recv().unwrap();
+            }
+        }
+    });
+
+    app.press("id:go").unwrap();
+    assert!(
+        app.shows("done"),
+        "the step returned before child worker B's posted result was applied"
+    );
+}
+
+struct ParkedRecheckGates {
+    parking: work_ledger::Parking,
+    p_done: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    p_done_rx: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl ParkedRecheckGates {
+    fn new() -> Self {
+        let (p_done, p_done_rx) = std::sync::mpsc::channel();
+        Self {
+            parking: work_ledger::Parking::new(),
+            p_done: std::sync::Mutex::new(Some(p_done)),
+            p_done_rx: std::sync::Mutex::new(Some(p_done_rx)),
+        }
+    }
+}
+
+fn parked_recheck_gates() -> &'static ParkedRecheckGates {
+    static GATES: std::sync::OnceLock<ParkedRecheckGates> = std::sync::OnceLock::new();
+    GATES.get_or_init(ParkedRecheckGates::new)
+}
+
+/// Pressing Go starts a worker that parks before the press returns. Once
+/// released, it posts `"from_parked"` and drops its token.
+#[component]
+fn ParkedRecheckApp() -> impl IntoElement {
+    let shown = signal("idle");
+    view().child(text(move || shown.get())).child(
+        view()
+            .test_id("go")
+            .on_press(move || {
+                let gates = parked_recheck_gates();
+                let parking = gates.parking.clone();
+                let p_done = gates.p_done.lock().unwrap().take().expect("p_done");
+                let (parked_tx, parked_rx) = std::sync::mpsc::channel();
+                let (post, result) = oneshot::channel::<&'static str>();
+                let tok = work_ledger::begin_here("contract.parked_recheck");
+                std::thread::spawn(move || {
+                    let running = tok.running();
+                    parking.park();
+                    parked_tx.send(()).unwrap();
+                    while !parking.is_released() {
+                        std::thread::yield_now();
+                    }
+                    let _ = post.send("from_parked");
+                    drop(running);
+                    tok.delivered();
+                    let _ = p_done.send(());
+                });
+                parked_rx.recv().unwrap();
+                let _task = spawn(async move {
+                    if let Ok(next) = result.await {
+                        shown.set(next);
+                    }
+                });
+            })
+            .child(text("Go")),
+    )
+}
+
+/// Reproduces the parked-release ABA gap: a parked token created before the
+/// empty snapshot is released, posts its result, and drops its token between
+/// the post-empty drive and the recheck. A creation-only generation counter
+/// would miss this and also swallow the release in `releases_seen`.
+#[test]
+fn a_step_applies_parked_work_released_before_the_recheck() {
+    let Some(_home) = isolated!() else { return };
+    let mut app =
+        Headless::start_controlled(EngineConfig::new(Root::of::<ParkedRecheckApp>())).unwrap();
+    let gates = parked_recheck_gates();
+    let parking = gates.parking.clone();
+    let mut p_done_rx = gates.p_done_rx.lock().unwrap().take();
+
+    let _hook = iptv_test_headless::ledger_wait::on_wait_point(move |point| {
+        if point == iptv_test_headless::ledger_wait::WaitPoint::BeforeRecheck
+            && let Some(done_rx) = p_done_rx.take()
+        {
+            parking.release();
+            done_rx.recv().unwrap();
+        }
+    });
+
+    app.press("id:go").unwrap();
+    assert!(
+        app.shows("from_parked"),
+        "the step returned before the released parked worker's posted result was applied"
+    );
+}
+
+/// If unrelated or chained tokens keep being created and dropped on every
+/// recheck, the generation-guarded retry path must still fail at its bound
+/// rather than livelocking.
+#[test]
+fn a_step_whose_recheck_keeps_seeing_new_work_fails_at_its_bound() {
+    let Some(_home) = ({
+        fn here() {}
+        crate::isolated::run_with_env(
+            ::std::any::type_name_of_val(&here),
+            &[("IPTV_TEST_LEDGER_WAIT_LIMIT_MS", "50")],
+        )
+    }) else {
+        return;
+    };
+    let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<TimerApp>())).unwrap();
+    let _hook = iptv_test_headless::ledger_wait::on_wait_point(|point| {
+        if point == iptv_test_headless::ledger_wait::WaitPoint::BeforeRecheck {
+            work_ledger::begin_here("contract.churn").delivered();
+        }
+    });
+    let err = app
+        .press("id:go")
+        .expect_err("continuous recheck churn must fail at the ledger wait bound");
+    assert!(
+        err.contains("work was still in flight after 50 ms (ledger wait)"),
+        "{err}"
+    );
+}

@@ -258,6 +258,54 @@ pub fn releases() -> usize {
     imp::releases()
 }
 
+/// A coherent reading of the ledger taken under one lock: the runnable tokens
+/// held, a monotonic activity generation, and the hold-release count.
+///
+/// The generation advances whenever a token is created, ended, or unparked, or
+/// when a hold is released. Comparing two snapshots around an engine drive
+/// detects work that started (or was unparked), posted its result, and ended
+/// during that drive even when [`Snapshot::is_empty`] is `true` at both ends.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    held_names: Vec<(String, usize)>,
+    generation: u64,
+    releases: usize,
+}
+
+impl Snapshot {
+    /// Whether no runnable token was held when this snapshot was taken.
+    pub fn is_empty(&self) -> bool {
+        self.held_names.is_empty()
+    }
+
+    /// The names and counts of runnable tokens held when this snapshot was
+    /// taken, in name order.
+    pub fn held_names(&self) -> &[(String, usize)] {
+        &self.held_names
+    }
+
+    /// Consumes this snapshot and returns its held token names and counts.
+    pub fn into_held_names(self) -> Vec<(String, usize)> {
+        self.held_names
+    }
+
+    /// Monotonic counter of ledger activity (token creation, completion,
+    /// unparking, and hold releases) at the time of this snapshot.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Hold releases counted up to the time of this snapshot ([`releases`]).
+    pub fn releases(&self) -> usize {
+        self.releases
+    }
+}
+
+/// Takes a coherent [`Snapshot`] of the ledger under a single lock.
+pub fn snapshot() -> Snapshot {
+    imp::snapshot()
+}
+
 /// How often each long-lived producer opted out since the process began, in
 /// name order.
 pub fn opted_out() -> Vec<(&'static str, usize)> {
@@ -523,6 +571,7 @@ mod imp {
         suspended: BTreeMap::new(),
         queued: BTreeMap::new(),
         queues: BTreeMap::new(),
+        generation: 0,
         releases: 0,
     });
     static OPT_OUTS: Mutex<BTreeMap<&'static str, usize>> = Mutex::new(BTreeMap::new());
@@ -547,6 +596,7 @@ mod imp {
         /// Tokens queued and not started, by entry, with their queue.
         queued: BTreeMap<usize, (Arc<Entry>, u64)>,
         queues: BTreeMap<u64, Threads>,
+        generation: u64,
         releases: usize,
     }
 
@@ -650,6 +700,7 @@ mod imp {
             if entry.queued.swap(false, Ordering::AcqRel) {
                 state.queued.remove(&entry.key());
             }
+            state.generation = state.generation.wrapping_add(1);
         }
     }
 
@@ -657,7 +708,10 @@ mod imp {
         if OPTED_OUT.with(Cell::get) > 0 {
             return Held(None);
         }
-        add(&mut lock(&STATE).names, name);
+        let mut state = lock(&STATE);
+        add(&mut state.names, name);
+        state.generation = state.generation.wrapping_add(1);
+        drop(state);
         Held(Some(Arc::new(Entry {
             name,
             suspended: AtomicUsize::new(0),
@@ -758,12 +812,14 @@ mod imp {
     impl Drop for Suspended {
         fn drop(&mut self) {
             let mut state = lock(&STATE);
+            let mut unparked = false;
             for entry in &self.entries {
                 if entry.suspended.fetch_sub(1, Ordering::AcqRel) == 1
                     && !entry.ended.load(Ordering::Acquire)
                 {
                     remove(&mut state.suspended, entry.name);
                     add(&mut state.names, entry.name);
+                    unparked = true;
                 }
             }
             if let Some((queue, thread)) = self.thread
@@ -773,7 +829,11 @@ mod imp {
                 threads.held[at].1 -= 1;
                 if threads.held[at].1 == 0 {
                     threads.held.swap_remove(at);
+                    unparked = true;
                 }
+            }
+            if unparked {
+                state.generation = state.generation.wrapping_add(1);
             }
         }
     }
@@ -874,11 +934,27 @@ mod imp {
     }
 
     pub(super) fn released() {
-        lock(&STATE).releases += 1;
+        let mut state = lock(&STATE);
+        state.releases += 1;
+        state.generation = state.generation.wrapping_add(1);
     }
 
     pub(super) fn releases() -> usize {
         lock(&STATE).releases
+    }
+
+    pub(super) fn snapshot() -> super::Snapshot {
+        let state = lock(&STATE);
+        let held_names = state
+            .counted()
+            .iter()
+            .map(|(name, count)| (name.to_string(), *count))
+            .collect();
+        super::Snapshot {
+            held_names,
+            generation: state.generation,
+            releases: state.releases,
+        }
     }
 
     pub(super) struct OptedOut;
@@ -981,6 +1057,10 @@ mod imp {
 
     pub(super) fn releases() -> usize {
         0
+    }
+
+    pub(super) fn snapshot() -> super::Snapshot {
+        super::Snapshot::default()
     }
 
     pub(super) struct OptedOut;
@@ -1480,6 +1560,50 @@ mod tests {
         assert!(name.contains("work_ledger.rs:"), "{name}");
         drop(token);
     }
+
+    #[test]
+    fn snapshot_generation_advances_on_begin_drop_unpark_and_release() {
+        let s0 = snapshot();
+        let token = begin(Name::Op("test.snap_lifecycle"));
+        let s1 = snapshot();
+        assert!(s1.generation() > s0.generation());
+        assert!(
+            s1.held_names()
+                .iter()
+                .any(|(name, n)| name == "test.snap_lifecycle" && *n == 1)
+        );
+
+        let running = token.running();
+        let parking = Parking::new();
+        parking.park();
+        let s2 = snapshot();
+        assert!(
+            s2.held_names()
+                .iter()
+                .all(|(name, _)| name != "test.snap_lifecycle"),
+            "parked token is excluded from snapshot held_names"
+        );
+
+        parking.release();
+        let s3 = snapshot();
+        assert!(s3.generation() > s2.generation());
+        assert!(s3.releases() > s2.releases());
+        assert!(
+            s3.held_names()
+                .iter()
+                .any(|(name, n)| name == "test.snap_lifecycle" && *n == 1)
+        );
+
+        drop(running);
+        token.delivered();
+        let s4 = snapshot();
+        assert!(s4.generation() > s3.generation());
+        assert!(
+            s4.held_names()
+                .iter()
+                .all(|(name, _)| name != "test.snap_lifecycle")
+        );
+    }
 }
 
 #[cfg(all(test, not(feature = "work-ledger")))]
@@ -1493,6 +1617,10 @@ mod inert_tests {
         let _hold = hold();
         assert_eq!(held(), 0);
         assert!(held_names().is_empty());
+        let snap = snapshot();
+        assert!(snap.is_empty());
+        assert_eq!(snap.generation(), 0);
+        assert_eq!(snap.releases(), 0);
         long_lived("test.inert_opt_out", || ());
         assert!(opted_out().is_empty());
     }
