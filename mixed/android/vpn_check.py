@@ -98,7 +98,9 @@ def inspect_settings_ui_xml(xml_path: Path) -> bool:
         rid = node.attrib.get("resource-id", "")
         txt = node.attrib.get("text", "")
         desc = node.attrib.get("content-desc", "")
-        if "vpn" in rid.lower() or "vpn profile" in txt.lower() or "vpn profile" in desc.lower():
+        if "vpn" in rid.lower() or any(
+            label.strip().lower() == "vpn" or "vpn profile" in label.lower() for label in (txt, desc)
+        ):
             return True
     return False
 
@@ -116,13 +118,15 @@ def verify_vpn_consistency(
             raise ValueError(
                 "VPN expected, but host APK is missing staged libiptv_tunnel.so / libc++_shared.so / NDK-toolchain.txt"
             )
+        if compiled_in is None:
+            raise ValueError("Pass --symbols to verify compiled-in VPN with --expect-vpn")
         if compiled_in is False:
             raise ValueError(
                 "Staged VPN libs are present in APK, but libnsh.so was compiled WITHOUT PATINA_VPN=1"
             )
         if runtime_row_visible is False:
             raise ValueError(
-                "Staged VPN libs are present, but Settings -> General -> Network -> VPN profile is hidden at runtime"
+                "Staged VPN libs are present, but Settings VPN profile is hidden at runtime"
             )
     else:
         if staged_libs:
@@ -137,7 +141,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apk", type=Path, required=True, help="Host APK to inspect")
     parser.add_argument("--abi", choices=host_apk.VALID_ABIS, required=True)
-    parser.add_argument("--symbols", type=Path, default=None, help="Optional unstripped symbols/<abi>/libnsh.so")
+    parser.add_argument("--symbols", type=Path, default=None, help="Unstripped symbols/<abi>/libnsh.so (required with --expect-vpn)")
     parser.add_argument("--ui-xml", type=Path, default=None, help="Optional live Settings uiautomator XML dump")
     parser.add_argument("--expect-vpn", action="store_true", help="Require both staged libs and compiled-in VPN")
     args = parser.parse_args()

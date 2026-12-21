@@ -39,6 +39,10 @@ class VpnCheckTest(unittest.TestCase):
         self.assertTrue(ok_opt)
         self.assertFalse(no_vpn)
 
+    def test_staging_alone_cannot_confirm_vpn(self):
+        with self.assertRaisesRegex(ValueError, "--symbols"):
+            mod.verify_vpn_consistency(staged_libs=True, compiled_in=None, expect_vpn=True)
+
     def test_negative_staged_libs_without_compiled_in_vpn_fails(self):
         with self.assertRaisesRegex(ValueError, "compiled WITHOUT PATINA_VPN=1"):
             mod.verify_vpn_consistency(
@@ -54,6 +58,10 @@ class VpnCheckTest(unittest.TestCase):
                 compiled_in=True,
                 expect_vpn=True,
             )
+
+    def test_staging_alone_cannot_confirm_vpn(self):
+        with self.assertRaisesRegex(ValueError, "--symbols"):
+            mod.verify_vpn_consistency(staged_libs=True, compiled_in=None, expect_vpn=True)
 
     def test_negative_staged_libs_but_hidden_runtime_row_fails(self):
         with self.assertRaisesRegex(ValueError, "VPN profile is hidden at runtime"):
@@ -106,6 +114,9 @@ class VpnCheckTest(unittest.TestCase):
             )
             self.assertTrue(mod.inspect_settings_ui_xml(xml_with_vpn))
             self.assertFalse(mod.inspect_settings_ui_xml(xml_without_vpn))
+            for attribute in ("text", "content-desc"):
+                xml_with_vpn.write_text(f'<hierarchy><node {attribute}="VPN" /></hierarchy>', encoding="utf-8")
+                self.assertTrue(mod.inspect_settings_ui_xml(xml_with_vpn))
 
 
 if __name__ == "__main__":
