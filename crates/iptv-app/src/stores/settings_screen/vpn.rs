@@ -182,6 +182,19 @@ impl SettingsStore {
     fn next_vpn_flow(&self) {
         self.vpn_flow_epoch.try_with(|e| *e = e.wrapping_add(1));
     }
+
+    /// True only when `ticket` is still current, Settings is still on the same
+    /// page (`page`), and no other editor (VPN or non-VPN) opened in the meantime.
+    fn can_open_vpn_overlay(
+        &self,
+        ticket: super::VpnTicket,
+        page: Option<&str>,
+        editor: Option<super::EditorKind>,
+    ) -> bool {
+        self.vpn_ticket_current(ticket)
+            && self.current_page_key() == page
+            && self.vpn_overlay().0 == editor
+    }
 }
 
 impl VpnControls for SettingsStore {
@@ -410,16 +423,19 @@ impl VpnControls for SettingsStore {
     fn open_vpn_phone_setup(&self) {
         let store = *self;
         let port = self.port();
+        self.next_vpn_flow();
         let start = self.vpn_ticket();
+        let start_page = self.current_page_key();
+        let start_editor = self.vpn_overlay().0;
         let task = port.vpn_command(VpnCommand::StartPhoneHandoff);
         self.tasks().spawn(Box::pin(async move {
             let VpnReply::Handoff(Some(mut session)) = task.await else {
-                if store.vpn_ticket_current(start) {
+                if store.can_open_vpn_overlay(start, start_page, start_editor) {
                     port.notify_raw(tr("Could not start local Wi-Fi setup."));
                 }
                 return;
             };
-            if !store.vpn_ticket_current(start) {
+            if !store.can_open_vpn_overlay(start, start_page, start_editor) {
                 return;
             }
             let short_url = session.short_url.clone();
@@ -894,10 +910,12 @@ impl VpnControls for SettingsStore {
                         }
                     }
                 });
-                self.redraw_vpn();
                 let Some((pending, selected, replace)) = taken else {
+                    self.redraw_vpn();
                     return;
                 };
+                self.next_vpn_flow();
+                self.redraw_vpn();
                 let port = self.port();
                 let task = port.vpn_command(VpnCommand::SavePending {
                     pending,
@@ -956,7 +974,10 @@ impl VpnControls for SettingsStore {
                     // Parental PIN prompt is pending; let the user unlock Settings first.
                     return;
                 }
+                self.next_vpn_flow();
                 let ticket = self.vpn_ticket();
+                let start_page = self.current_page_key();
+                let start_editor = self.vpn_overlay().0;
                 let port = self.port();
                 let task = port.vpn_command(VpnCommand::InspectSummary);
                 self.tasks().spawn(Box::pin(async move {
@@ -966,7 +987,9 @@ impl VpnControls for SettingsStore {
                         let has_servers = !summary.servers.is_empty();
                         store.vpn_summary.set(summary);
                         store.on_external_changed();
-                        if has_servers {
+                        if has_servers
+                            && store.can_open_vpn_overlay(ticket, start_page, start_editor)
+                        {
                             store.open_vpn_server_picker_cached();
                         }
                     }
@@ -2054,6 +2077,126 @@ mod tests {
                 ));
                 store.vpn_key(Key::Back);
                 assert!(store.vpn_ui_inner().editor.is_none());
+            },
+        );
+    }
+
+    #[test]
+    fn stale_phone_handoff_and_blocked_switch_do_not_hijack_other_tabs_or_duplicate_starts() {
+        let replies: Rc<RefCell<std::collections::VecDeque<VpnReply>>> =
+            Rc::new(RefCell::new(std::collections::VecDeque::new()));
+        let replies_cmd = Rc::clone(&replies);
+        let handoff_txs: Rc<
+            RefCell<std::collections::VecDeque<futures_channel::oneshot::Sender<VpnReply>>>,
+        > = Rc::new(RefCell::new(std::collections::VecDeque::new()));
+        let handoff_txs_cmd = Rc::clone(&handoff_txs);
+
+        with_vpn_store(
+            move |cmd| match cmd {
+                VpnCommand::StartPhoneHandoff => {
+                    let (tx, rx) = futures_channel::oneshot::channel();
+                    handoff_txs_cmd.borrow_mut().push_back(tx);
+                    Box::pin(async move { rx.await.unwrap_or(VpnReply::Handoff(None)) })
+                }
+                VpnCommand::InspectSummary => {
+                    let reply = replies_cmd
+                        .borrow_mut()
+                        .pop_front()
+                        .unwrap_or(VpnReply::Summary(VpnSummary {
+                            has_profile: true,
+                            servers: vec![("Alpha".to_owned(), "VLESS")],
+                            selected_server: Some(0),
+                            ..VpnSummary::default()
+                        }));
+                    Box::pin(async move { reply })
+                }
+                _ => Box::pin(async { VpnReply::Done }),
+            },
+            |store, state, _dismissed, pool| {
+                // 1. Tap "Set up from phone" on VPN page, then switch to General before
+                //    StartPhoneHandoff resolves. The delayed reply must NOT hijack General.
+                let general_idx = store
+                    .pages_view()
+                    .0
+                    .iter()
+                    .position(|p| p.key == "general")
+                    .expect("general page exists");
+                let vpn_idx = store
+                    .pages_view()
+                    .0
+                    .iter()
+                    .position(|p| p.key == "vpn")
+                    .expect("vpn page exists");
+                store.tap_page(vpn_idx);
+                assert_eq!(store.current_page_key(), Some("vpn"));
+                store.open_vpn_phone_setup();
+                store.tap_page(general_idx);
+                assert_eq!(store.current_page_key(), Some("general"));
+
+                let tx = handoff_txs.borrow_mut().pop_front().expect("handoff 1");
+                let (_sub_tx, sub_rx) = futures_channel::mpsc::unbounded();
+                let (_exp_tx, exp_rx) = futures_channel::oneshot::channel();
+                assert!(
+                    tx.send(VpnReply::Handoff(Some(HandoffSession::for_test(
+                        sub_rx, exp_rx,
+                    ))))
+                    .is_ok()
+                );
+                pool.run_until_stalled();
+                assert!(
+                    store.vpn_ui_inner().editor.is_none(),
+                    "delayed PhoneSetup reply must not pop up after leaving the VPN tab"
+                );
+
+                // 2. Duplicate StartPhoneHandoff on VPN tab: first fails after second is
+                //    started; the stale failure must NOT emit an error notice while #2 is live.
+                let vpn_idx = store
+                    .pages_view()
+                    .0
+                    .iter()
+                    .position(|p| p.key == "vpn")
+                    .expect("vpn page exists");
+                store.tap_page(vpn_idx);
+                assert_eq!(store.current_page_key(), Some("vpn"));
+                state.notices.borrow_mut().clear();
+
+                store.open_vpn_phone_setup();
+                store.open_vpn_phone_setup();
+                let tx1 = handoff_txs.borrow_mut().pop_front().expect("handoff 2a");
+                let tx2 = handoff_txs.borrow_mut().pop_front().expect("handoff 2b");
+                assert!(tx1.send(VpnReply::Handoff(None)).is_ok());
+                pool.run_until_stalled();
+                assert!(
+                    state.notices.borrow().is_empty(),
+                    "superseded StartPhoneHandoff failure must not notify"
+                );
+                let (_sub_tx2, sub_rx2) = futures_channel::mpsc::unbounded();
+                let (_exp_tx2, exp_rx2) = futures_channel::oneshot::channel();
+                assert!(
+                    tx2.send(VpnReply::Handoff(Some(HandoffSession::for_test(
+                        sub_rx2, exp_rx2,
+                    ))))
+                    .is_ok()
+                );
+                pool.run_until_stalled();
+                assert!(matches!(
+                    store.vpn_ui_inner().editor,
+                    Some(VpnEditorView::PhoneSetup { .. })
+                ));
+                store.close();
+
+                // 3. Delayed OpenBlockedSwitchServer summary must NOT open ServerPicker
+                //    after the user leaves the VPN tab for General.
+                state.inner.vpn.set(VpnState::Blocked);
+                assert!(store.vpn_banner_key(Key::Ok));
+                assert_eq!(store.current_page_key(), Some("vpn"));
+                store.tap_page(general_idx);
+                assert_eq!(store.current_page_key(), Some("general"));
+                pool.run_until_stalled();
+                assert!(
+                    store.vpn_ui_inner().editor.is_none(),
+                    "delayed blocked switch-server summary must not hijack another Settings tab"
+                );
             },
         );
     }
