@@ -198,6 +198,8 @@ struct Replay {
 
 #[derive(Clone, Copy)]
 struct Watch {
+    /// The accepting runtime for this window's Sports answers (weak to avoid Rc cycles).
+    runtime: Stored<std::rc::Weak<Runtime>>,
     /// The game each playlist channel plays, newest last.
     games: Signal<Vec<Game>>,
     // Replay labels also depend on pending metadata before Ready.
@@ -273,12 +275,19 @@ impl Watch {
 }
 
 fn state(ui: Owner) -> Option<Watch> {
-    ui.run(use_context::<Watch>)
+    ui.is_live().then(|| ui.run(use_context::<Watch>)).flatten()
+}
+
+fn answer_runtime(ui: Owner) -> Option<(Watch, std::rc::Rc<Runtime>)> {
+    let watch = state(ui)?;
+    let runtime = watch.runtime.with(|rt| rt.upgrade())?;
+    Some((watch, runtime))
 }
 
 /// Installs the window's games over video (with the Sports hub).
-pub(crate) fn provide(ui: Owner) {
+pub(crate) fn provide(ui: Owner, runtime: std::rc::Rc<Runtime>) {
     let watch = Watch {
+        runtime: stored(std::rc::Rc::downgrade(&runtime)),
         games: signal(Vec::new()),
         pending: signal(None),
         replay: signal(None),
@@ -1589,11 +1598,11 @@ fn answer_keys(ui: Owner, event: &EventKey) -> Vec<EventKey> {
 /// answer still holds (tracked: it follows [`confirm`] and [`unconfirm`]).
 /// The game panel's "Confirmed by you" tag reads this.
 pub(crate) fn is_confirmed(ui: Owner, event: &EventKey, channel: &Identity) -> bool {
-    if let Some(watch) = state(ui) {
-        watch.answers.get();
-    }
-    let runtime = crate::wiring::runtime_owner::runtime();
-    let now = now();
+    let Some((watch, runtime)) = answer_runtime(ui) else {
+        return false;
+    };
+    watch.answers.get();
+    let now = crate::wiring::schedule_clock::now_in(&*runtime.schedule());
     answer_keys(ui, event)
         .iter()
         .any(|key| runtime.sports_channel_confirmed(key, channel, now))
@@ -1603,27 +1612,31 @@ pub(crate) fn is_confirmed(ui: Owner, event: &EventKey, channel: &Identity) -> b
 /// this TV, until the game's end (`airing_end`) plus room for overtime.
 /// The game panel's "Yes, … is showing this game" calls this too.
 pub(crate) fn confirm(ui: Owner, event: &EventKey, channel: &Identity, airing_end: i64) {
+    let Some((watch, runtime)) = answer_runtime(ui) else {
+        return;
+    };
     let until = airing_end.saturating_add(OVERTIME_SECONDS);
-    if crate::wiring::runtime_owner::runtime().confirm_sports_channel(
-        event.clone(),
-        channel.clone(),
-        until,
-    ) && let Some(watch) = state(ui)
-    {
+    if runtime.confirm_sports_channel(event.clone(), channel.clone(), until) {
         watch.answers.update(|n| *n = n.wrapping_add(1));
     }
 }
 
 /// Takes back a viewer's answer for this game and channel.
 pub(crate) fn unconfirm(ui: Owner, event: &EventKey, channel: &Identity) {
-    let runtime = crate::wiring::runtime_owner::runtime();
+    let Some((watch, runtime)) = answer_runtime(ui) else {
+        return;
+    };
     let mut changed = false;
     for key in answer_keys(ui, event) {
         changed |= runtime.unconfirm_sports_channel(&key, channel);
     }
-    if changed && let Some(watch) = state(ui) {
+    if changed {
         watch.answers.update(|n| *n = n.wrapping_add(1));
     }
+}
+
+fn undo_callback(ui: Owner, event: EventKey, channel: Identity) -> impl FnOnce() + 'static {
+    move || unconfirm(ui, &event, &channel)
 }
 
 // --- The "Is this…?" card ---------------------------------------------
@@ -1971,9 +1984,12 @@ pub(crate) fn answer(ui: Owner, answer: Answer) {
                     )
                 }
             };
-            crate::kit::toast::notify_action_message(surface, message, tr("Undo"), move || {
-                unconfirm(ui, &event, &channel)
-            });
+            crate::kit::toast::notify_action_message(
+                surface,
+                message,
+                tr("Undo"),
+                undo_callback(ui, event, channel),
+            );
         }
         Answer::No => {
             let guide_candidate = game.guide_reason.is_some();
@@ -2281,7 +2297,7 @@ mod tests {
                 let ui = fx.owner;
                 ui.run(|| {
                     LiveTuneEpoch::new(0).provide();
-                    provide(ui);
+                    provide(ui, Rc::clone(&env.runtime));
                 });
                 let channel =
                     iptv_guide::combined::live_identity(&*env.runtime.schedule(), 0).unwrap();
@@ -2347,7 +2363,7 @@ mod tests {
                 let alias = EventKey("generated-game-alias".into());
                 let other = EventKey("generated-game-other".into());
                 ui.run(|| {
-                    provide(ui);
+                    provide(ui, Rc::clone(&env.runtime));
                     let t = iptv_core::sports::Interval::new(now() - 600, now() + 3_600)
                         .expect("valid interval");
                     let store = SportsStore::new(
@@ -2386,6 +2402,118 @@ mod tests {
         });
     }
 
+    /// Two independent roots bind confirmations, linked-key reads, and deferred
+    /// Undo callbacks to their own accepting runtime even after thread-local
+    /// ambient `RUNTIME` switches to the second root, without creating Rc cycles.
+    #[test]
+    fn two_roots_bind_confirmations_reads_and_deferred_undo_to_accepting_runtime() {
+        use crate::stores::sports::{Hooks, Snapshot, SportsStore};
+        run_seeded_async(SeedOptions::default(), |env| {
+            Box::pin(async move {
+                let rt1 = Rc::clone(&env.runtime);
+                let dir2 = tempfile::tempdir().unwrap();
+                let rt2 = Rc::new(crate::wiring::runtime_owner::new_runtime(
+                    dir2.path().to_path_buf(),
+                ));
+                let channel = iptv_guide::combined::live_identity(&*rt1.schedule(), 0).unwrap();
+                let canonical = EventKey("generated-two-root-canonical".into());
+                let alias = EventKey("generated-two-root-alias".into());
+                let other = EventKey("generated-two-root-other".into());
+
+                let install_hub = |ui: Owner, rt: &Rc<Runtime>| {
+                    let alias = alias.clone();
+                    let canonical = canonical.clone();
+                    ui.run(|| {
+                        provide(ui, Rc::clone(rt));
+                        let t = iptv_core::sports::Interval::new(now() - 600, now() + 3_600)
+                            .expect("valid interval");
+                        let store = SportsStore::new(
+                            Hooks::default(),
+                            crate::stores::surfaces::SurfacesStore::new(),
+                            now(),
+                            t,
+                            t,
+                        );
+                        crate::root::sports::provide_test_hub(store);
+                        store.publish(Some(Snapshot {
+                            links: iptv_core::sports::identity::EventLinks::default()
+                                .with_projection([(alias, canonical)].into()),
+                            ..Snapshot::default()
+                        }));
+                    });
+                };
+
+                let fx1 = FixtureStores::new(Rc::clone(&rt1));
+                let ui1 = fx1.owner;
+                let strong_before = Rc::strong_count(&rt1);
+                install_hub(ui1, &rt1);
+                assert_eq!(
+                    Rc::strong_count(&rt1),
+                    strong_before,
+                    "Watch must hold a Weak<Runtime> to avoid Rc cycles"
+                );
+
+                let fx2 = FixtureStores::new(Rc::clone(&rt2));
+                let ui2 = fx2.owner;
+                install_hub(ui2, &rt2);
+
+                let until = now() + 3_600;
+                // Give both owners the same expiry clock for the isolation case.
+                rt2.set_test_schedule(rt1.schedule());
+                confirm(ui1, &alias, &channel, until);
+                let deferred_undo = undo_callback(ui1, canonical.clone(), channel.clone());
+
+                // Switch ambient RUNTIME to rt2: root 1 reads and deferred Undo
+                // must still target rt1, leaving rt2 isolated.
+                crate::wiring::runtime_owner::with_runtime(Rc::clone(&rt2), || {
+                    assert!(
+                        is_confirmed(ui1, &alias, &channel),
+                        "root 1 alias read must stay bound to rt1 under rt2 ambient"
+                    );
+                    assert!(
+                        is_confirmed(ui1, &canonical, &channel),
+                        "root 1 canonical linked read must stay bound to rt1 under rt2 ambient"
+                    );
+                    assert!(
+                        !is_confirmed(ui2, &canonical, &channel),
+                        "root 2 must not see root 1's confirmation"
+                    );
+
+                    confirm(ui2, &other, &channel, until);
+                    assert!(is_confirmed(ui2, &other, &channel));
+                    assert!(!is_confirmed(ui1, &other, &channel));
+
+                    let answers_before = state(ui1).unwrap().answers.get_untracked();
+                    deferred_undo();
+                    assert_eq!(
+                        state(ui1).unwrap().answers.get_untracked(),
+                        answers_before.wrapping_add(1),
+                        "deferred Undo must bump root 1's answer invalidation signal"
+                    );
+                    assert!(
+                        !is_confirmed(ui1, &alias, &channel),
+                        "deferred Undo under rt2 ambient must clear root 1's alias on rt1"
+                    );
+                    assert!(!is_confirmed(ui1, &canonical, &channel));
+                    assert!(
+                        is_confirmed(ui2, &other, &channel),
+                        "root 1's deferred Undo must not touch root 2's confirmations"
+                    );
+                });
+
+                // Disposing root 1 makes a later deferred Undo a safe no-op.
+                confirm(ui1, &alias, &channel, until);
+                let post_dispose_undo = undo_callback(ui1, canonical.clone(), channel.clone());
+                fx1.dispose();
+                post_dispose_undo();
+                assert!(rt1.sports_channel_confirmed(&alias, &channel, now()));
+                assert!(!is_confirmed(ui1, &canonical, &channel));
+                assert!(is_confirmed(ui2, &other, &channel));
+                fx2.dispose();
+            })
+        });
+    }
+
     #[test]
     fn pending_replay_does_not_hide_the_live_channel_before_admission() {
         use crate::stores::sports::{Hooks, SportsControl, SportsStore};
@@ -2401,7 +2529,7 @@ mod tests {
                 let epoch = ui.run(|| {
                     let epoch = LiveTuneEpoch::new(0);
                     epoch.provide();
-                    provide(ui);
+                    provide(ui, Rc::clone(&env.runtime));
                     let t = option.airing;
                     let store = SportsStore::new(
                         Hooks::default(),
@@ -2451,7 +2579,7 @@ mod tests {
                 let (epoch, store) = ui.run(|| {
                     let epoch = LiveTuneEpoch::new(0);
                     epoch.provide();
-                    provide(ui);
+                    provide(ui, Rc::clone(&env.runtime));
                     let t = option.airing;
                     let store = SportsStore::new(
                         Hooks::default(),
@@ -2506,7 +2634,7 @@ mod tests {
                 let epoch = ui.run(|| {
                     let epoch = LiveTuneEpoch::new(0);
                     epoch.provide();
-                    provide(ui);
+                    provide(ui, Rc::clone(&env.runtime));
                     epoch
                 });
                 let channel =
@@ -2553,7 +2681,7 @@ mod tests {
                 );
                 main.run(|| {
                     LiveTuneEpoch::new(0).provide();
-                    provide(main);
+                    provide(main, Rc::clone(&env.runtime));
                 });
                 let schedule = env.runtime.schedule();
                 let key = schedule.channel_key(0).expect("seeded channel 0 key");
@@ -2625,7 +2753,7 @@ mod tests {
                 let epoch = ui.run(|| {
                     let epoch = LiveTuneEpoch::new(0);
                     epoch.provide();
-                    provide(ui);
+                    provide(ui, Rc::clone(&env.runtime));
                     epoch
                 });
 
@@ -2753,7 +2881,7 @@ mod tests {
                     let epoch = LiveTuneEpoch::new(0);
                     epoch.provide();
                     crate::root::sports_tune::provide(ui);
-                    provide(ui);
+                    provide(ui, Rc::clone(&env.runtime));
                     epoch
                 });
 
@@ -2946,7 +3074,7 @@ mod tests {
                     let epoch = LiveTuneEpoch::new(0);
                     epoch.provide();
                     crate::root::sports_tune::provide(ui);
-                    provide(ui);
+                    provide(ui, Rc::clone(&env.runtime));
                     epoch
                 });
 

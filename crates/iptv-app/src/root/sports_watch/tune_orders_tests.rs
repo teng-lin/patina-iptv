@@ -132,7 +132,7 @@ fn starting_game(
         let epoch = LiveTuneEpoch::new(0);
         epoch.provide();
         crate::root::sports_tune::provide(ui);
-        provide(ui);
+        provide(ui, Rc::clone(&env.runtime));
         epoch
     });
     let schedule = env.runtime.schedule();
@@ -492,7 +492,7 @@ fn last_channel_returns_to_the_previous_channel_and_records_it() {
             ui.run(|| {
                 LiveTuneEpoch::new(0).provide();
                 crate::root::sports_tune::provide(ui);
-                provide(ui);
+                provide(ui, Rc::clone(&env.runtime));
             });
             let (key0, key1) = {
                 let schedule = env.runtime.schedule();

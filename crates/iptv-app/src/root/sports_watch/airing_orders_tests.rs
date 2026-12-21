@@ -128,7 +128,7 @@ fn install(env: &SeededEnv, fx: FixtureStores) -> FixtureStores {
         let epoch = LiveTuneEpoch::new(0);
         epoch.provide();
         crate::root::sports_tune::provide(ui);
-        provide(ui);
+        provide(ui, Rc::clone(&env.runtime));
     });
     fx
 }

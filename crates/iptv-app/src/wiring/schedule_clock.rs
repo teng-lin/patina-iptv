@@ -17,9 +17,13 @@ pub fn now_minute() -> i32 {
 /// Unix seconds now on the current schedule: the wall clock, or the guide
 /// minute when the schedule does not follow it.
 pub(crate) fn now() -> i64 {
-    let schedule = schedule();
+    now_in(&*schedule())
+}
+
+/// Use the accepting runtime's schedule even if another root is current.
+pub(crate) fn now_in(schedule: &dyn guide::Schedule) -> i64 {
     if !schedule.follows_wall_clock() {
-        guide::unix_of(&*schedule, now_minute_in(&*schedule))
+        guide::unix_of(schedule, now_minute_in(schedule))
     } else {
         wall_unix()
     }
