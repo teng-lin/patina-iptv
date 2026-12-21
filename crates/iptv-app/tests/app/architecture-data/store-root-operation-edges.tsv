@@ -113,6 +113,7 @@ library_ui/organization_view.rs	stores::organization::block_reading
 library_ui/organization_view.rs	stores::organization::is_contents_hidden
 library_ui/playlists_view.rs	stores::playlists::PlaylistsStore
 library_ui/playlists_view/details_card.rs	stores::playlists::PlaylistsStore
+library_ui/playlists_view/model.rs	stores::playlists::PlaylistsStore
 library_ui/wizard_view.rs	stores::wizard::WizardScreen
 library_ui/wizard_view.rs	stores::wizard::WizardStore
 library_ui/wizard_view/entry.rs	stores::wizard::WizardStore

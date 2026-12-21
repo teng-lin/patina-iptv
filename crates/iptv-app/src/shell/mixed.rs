@@ -4,6 +4,8 @@ use std::rc::Rc;
 #[cfg(feature = "mixed-screens")]
 mod backup;
 #[cfg(feature = "mixed-screens")]
+mod playlists;
+#[cfg(feature = "mixed-screens")]
 mod recordings;
 #[cfg(feature = "mixed-screens")]
 mod search;
@@ -89,6 +91,8 @@ pub struct MixedRootProps {
     pub peer_search_results_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub updates_notes: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub playlists: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub wizard: Prop<Option<Slot>>,
 }
@@ -189,6 +193,7 @@ pub fn registry() -> Registry {
     r.register::<NativeChannelList>()
         .register::<NativeGuideGrid>()
         .module::<backup::BackupPilot>()
+        .module::<playlists::PlaylistsPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
         .module::<recordings::RecordingsPilot>()
@@ -255,6 +260,14 @@ pub(crate) fn sports_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     global::<Option<MixedRootProps>>()
         .get_untracked()
         .and_then(|props| (surface == 0).then_some(props.sports))
+}
+#[cfg(feature = "mixed-screens")]
+pub(crate) use playlists::bind as bind_playlists;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn playlists_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .and_then(|props| (surface == 0).then_some(props.playlists))
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use recordings::bind as bind_recordings;
@@ -328,6 +341,7 @@ mod tests {
                 modules,
                 vec![
                     "BackupPilot",
+                    "PlaylistsPilot",
                     "RecordingsPilot",
                     "SearchPilot",
                     "SettingsBridge",

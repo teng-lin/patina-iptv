@@ -1,6 +1,7 @@
 // Experimental screens are exercised separately from the desktop Settings build.
 import { nativeModule } from "nsh";
 import { Backup } from "./Backup";
+import { Playlists } from "./Playlists";
 import { Recordings } from "./Recordings";
 import { Sports, sportsFrame } from "./Sports";
 import { Updates } from "./Updates";
@@ -12,10 +13,11 @@ import { Window } from "nsh/desktop";
 import { editorFor } from "./TextEditor";
 import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
 
-const { BackupPilot, RecordingsPilot, SearchPilot, UpdatesPilot, WizardPilot, NativeGuideGrid, NativeChannelList } =
+const { BackupPilot, PlaylistsPilot, RecordingsPilot, SearchPilot, UpdatesPilot, WizardPilot, NativeGuideGrid, NativeChannelList } =
   nativeModule<typeof import("./native")>("patina/desktop");
 const [
   backupMain,
+  mainPlaylists,
   wizardMain,
   searchMain,
   searchPeer,
@@ -33,6 +35,7 @@ const [
   peer3,
 ] = await Promise.all([
   BackupPilot.frame(0),
+  PlaylistsPilot.frame(0),
   WizardPilot.frame(0),
   SearchPilot.frame(0),
   SearchPilot.frame(1),
@@ -60,6 +63,7 @@ mount(() => {
       <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
       <MixedRoot
         backup={<View testID="tsx-backup" style={{ flex: 1 }}>{() => Backup(backupMain())}</View>}
+        playlists={<View testID="tsx-playlists" style={{ flex: 1, width: "100%" }}>{() => Playlists(mainPlaylists())}</View>}
         wizard={<View testID="tsx-wizard" style={{ flex: 1 }}>{() => Wizard(wizardMain())}</View>}
         searchTitle={search.title}
         searchControls={search.controls}

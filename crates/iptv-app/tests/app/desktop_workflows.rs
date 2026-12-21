@@ -3356,3 +3356,67 @@ fn wizard_entry_add_back_and_cancellation() {
         step(app.wait_for("id:tsx-wizard >> id:wizard-welcome"));
     }
 }
+
+/// Positive + covered negative control for the opt-in Playlists TSX header and
+/// main action group (`mixed/Playlists.tsx`, `PlaylistsPilot`).
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+
+    // Open Settings -> Playlists -> Manage playlists.
+    open_window_rail_item(app, "id:app-ui", "Settings");
+    step(app.press("id:tsx-settings >> id:page-playlists"));
+    let manage = "id:tsx-settings >> text:Manage playlists";
+    step(app.wait_for(manage));
+    step(app.press(manage));
+
+    // Positive: TSX header, status summary, hint, close button, and native scrolling list all mount.
+    step(app.wait_for("id:tsx-playlists >> id:playlists-pilot-header"));
+    step(app.wait_for("id:tsx-playlists >> id:playlists-status-summary"));
+    step(app.wait_for("id:tsx-playlists >> id:playlists-pilot-hint"));
+    step(app.wait_for("id:tsx-playlists >> id:playlists-close"));
+    step(app.wait_for("id:playlists-list >> id:playlist-row"));
+
+    // Modal isolation + contextual sheets in mounted JS:
+    // 1. Tapping a playlist row opens the TSX actions sheet; header Close is unmounted/isolated.
+    step(app.press("id:playlists-list >> id:playlist-row"));
+    step(app.wait_for("id:tsx-playlists >> id:playlist-management-panel"));
+    step(app.wait_for("id:tsx-playlists >> id:playlist-actions-list"));
+    assert!(
+        app.press_now("id:tsx-playlists >> id:playlists-close").is_err(),
+        "header Close must not be pressable while a contextual sheet is open"
+    );
+
+    // 2. Delete opens the TSX confirmation sheet (not immediate deletion); Keep it returns to Actions.
+    step(app.press("id:tsx-playlists >> id:playlist-actions-list >> role:button[Delete]"));
+    step(app.wait_for("id:tsx-playlists >> id:playlist-delete-confirmation"));
+    step(app.press("id:tsx-playlists >> id:playlist-confirm-keep"));
+    step(app.wait_for("id:tsx-playlists >> id:playlist-management-panel"));
+
+    // 3. Rename opens the native text-entry sheet (inputs stay native) and hides the TSX sheet behind it.
+    step(app.press("id:tsx-playlists >> id:playlist-actions-list >> role:button[Rename]"));
+    step(app.wait_for("text:Playlist name"));
+    assert!(
+        app.press_now("id:tsx-playlists >> id:playlist-management-panel").is_err(),
+        "TSX actions sheet must be covered/hidden while native text input is open"
+    );
+    step(app.press("id:playlists-task >> role:button[Cancel]"));
+    step(app.wait_for_gone("text:Playlist name", Duration::from_secs(5)));
+    step(app.wait_for("id:tsx-playlists >> id:playlist-management-panel"));
+
+    // 4. Backdrop dismiss closes the contextual sheet; then TSX Close closes Playlists.
+    step(app.press("id:tsx-playlists >> id:playlists-sheet-backdrop"));
+    step(app.wait_for_gone("id:playlist-management-panel", Duration::from_secs(5)));
+    if !app.screen().matches("id:playlists-screen").unwrap() {
+        step(app.press(manage));
+        step(app.wait_for("id:tsx-playlists >> id:playlists-close"));
+    }
+    step(app.press("id:tsx-playlists >> id:playlists-close"));
+    step(app.wait_for_gone("id:playlists-screen", Duration::from_secs(5)));
+}

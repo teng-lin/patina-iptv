@@ -4,6 +4,8 @@
 //! references, no `WindowSet`, and no sibling feature imports.
 
 mod details_card;
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod model;
 
 use std::rc::Rc;
 
@@ -93,6 +95,96 @@ pub(crate) fn layer(
                 }))
         }),
     })
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(model::Model) + Copy + 'static,
+    covered: impl Fn() -> bool + Copy + 'static,
+    store: PlaylistsStore,
+    kit: Kit,
+    touch: TouchHook,
+) -> impl IntoElement {
+    if let Some(slot) = slot {
+        let entry = computed(move || store.editing_meta());
+        let size = Scale::new();
+        let only = computed(move || store.read_screen(|s| s.opened_for().is_some()));
+        let in_sheet = computed(move || store.layer() != Layer::List);
+        return when(
+            move || slot.get().is_some() && only.get().is_some(),
+            move || {
+                bind(model::Model::mount(store, kit, covered));
+                dynamic(move || match only.get() {
+                    Some(true) => untracked(move || {
+                        view()
+                            .test_id("playlists-task")
+                            .accessibility_elements_hidden(covered)
+                            .absolute()
+                            .inset_0()
+                            .child(
+                                view()
+                                    .accessibility_elements_hidden(move || {
+                                        store.editing_meta().is_some()
+                                    })
+                                    .absolute()
+                                    .inset_0()
+                                    .child(slot.place(|s| s.flex_1().w(percentage(1.0)))),
+                            )
+                            .child(dynamic(move || {
+                                let shown = entry.get();
+                                untracked(move || match shown {
+                                    Some((kind, prefilled)) => {
+                                        edit_sheet(store, kit, touch, kind, prefilled)
+                                    }
+                                    None => view(),
+                                })
+                            }))
+                            .into_element()
+                    }),
+                    Some(false) => untracked(move || {
+                        ui_kit::screen_kit(kit, size)
+                            .test_id("playlists-screen")
+                            .accessibility_elements_hidden(covered)
+                            .child(when(
+                                move || !in_sheet.get(),
+                                move || {
+                                    view()
+                                        .accessibility_elements_hidden(move || {
+                                            contents_hidden(store)
+                                        })
+                                        .child(slot.place(|s| s.w(percentage(1.0))))
+                                },
+                            ))
+                            .child(list(store, kit, touch, size))
+                            .child(when(in_sheet, move || {
+                                view()
+                                    .accessibility_elements_hidden(move || {
+                                        store.editing_meta().is_some()
+                                    })
+                                    .absolute()
+                                    .inset_0()
+                                    .child(slot.place(|s| s.flex_1().w(percentage(1.0))))
+                            }))
+                            .child(dynamic(move || {
+                                let shown = entry.get();
+                                untracked(move || match shown {
+                                    Some((kind, prefilled)) => {
+                                        edit_sheet(store, kit, touch, kind, prefilled)
+                                    }
+                                    None => view(),
+                                })
+                            }))
+                            .into_element()
+                    }),
+                    None => view().into_element(),
+                })
+            },
+        )
+        .otherwise(move || layer(store, kit, touch, covered))
+        .into_element();
+    }
+    layer(store, kit, touch, covered).into_element()
 }
 
 fn yes_no(yes: bool) -> &'static str {

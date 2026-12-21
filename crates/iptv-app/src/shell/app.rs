@@ -1383,9 +1383,25 @@ fn ui_layers(
         ))
         // The playlists screen opens over settings, a guide sources screen
         // over both.
-        .child(playlists_view::layer(playlists, kit, touch, move || {
-            Overlay::Playlists.accessibility_covered(ui)
-        }))
+        .child({
+            let covered = move || Overlay::Playlists.accessibility_covered(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                playlists_view::mixed_layer(
+                    crate::mixed::playlists_slot(surface),
+                    move |model| crate::mixed::bind_playlists(surface, model, touch),
+                    covered,
+                    playlists,
+                    kit,
+                    touch,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                playlists_view::layer(playlists, kit, touch, covered)
+            }
+        })
         .child(remote_editor::layer(remote_editor, kit, touch, move || {
             Overlay::RemoteEditor.accessibility_covered(ui)
         }))

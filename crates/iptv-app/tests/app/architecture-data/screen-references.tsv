@@ -144,6 +144,7 @@ library_ui::guide_inspect_view	shell/app.rs	1
 library_ui::guide_repair_view	shell/app.rs	1
 library_ui::organization_view	shell/app.rs	1
 library_ui::playlists_view	shell/app.rs	1
+library_ui::playlists_view	shell/mixed/playlists.rs	1
 library_ui::wizard_view	shell/app.rs	1
 library_ui::wizard_view	shell/mixed/wizard.rs	1
 screens::airplay	root/cast.rs	1
