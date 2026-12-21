@@ -3057,7 +3057,7 @@ fn number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx() {
     );
 
     // 3. Reopen at 80 %: keyboard Right at upper bound also saturates at 80 %;
-    //    PageDown to lower bound 0 % + '−' saturates at 0 %; Cancel preserves 80 on disk.
+    //    PageDown to lower bound 0 % + '−' saturates at 0 %; Cancel restores the committed 80.
     step(app.press(row_transparency));
     step(app.wait_for(plus));
     step(app.wait_for(&format!("{scope} >> text:◀  80 %  ▶")));
@@ -3070,10 +3070,19 @@ fn number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx() {
     step(app.wait_for(&format!("{scope} >> text:◀  0 %  ▶")));
     step(app.press(cancel));
     step(app.wait_for_gone(plus, Duration::from_secs(5)));
+    // An immediate disk read could still see 80 even if Cancel queued a save.
+    // Reopen to observe the editor's committed state, then require a fresh write.
+    step(app.press(row_transparency));
+    step(app.wait_for(plus));
+    step(app.wait_for(&format!("{scope} >> text:◀  80 %  ▶")));
+    step(app.press(minus));
+    step(app.wait_for(&format!("{scope} >> text:◀  75 %  ▶")));
+    step(app.press(keep));
+    step(app.wait_for_gone(plus, Duration::from_secs(5)));
     wait_for_saved_global_setting(
         app,
         &fixture._home,
         "appearance.ui_transparency",
-        Setting::Int(80),
+        Setting::Int(75),
     );
 }
