@@ -216,12 +216,7 @@ impl Begun {
 /// Starts an already-admitted channel on the main player surface up to its
 /// session: leaves what played, publishes the channel and mints the session.
 /// `None` when the window has no player.
-pub(crate) fn begin_main(
-    owner: Owner,
-    channel: usize,
-    playback: Playback,
-    reset_browse: impl FnOnce(),
-) -> Option<Begun> {
+pub(crate) fn begin_main(owner: Owner, channel: usize, playback: Playback) -> Option<Begun> {
     use crate::root::player::{PlayerCommand, command};
     #[cfg(test)]
     use admitted_start_tests::{StartPhase, observe};
@@ -245,7 +240,7 @@ pub(crate) fn begin_main(
     command(owner, PlayerCommand::ClearPendingZap);
     #[cfg(test)]
     observe(owner, StartPhase::PendingZapCleared);
-    reset_browse();
+    crate::root::guide::command(owner, crate::root::guide::GuideCommand::ResetBrowsePlayback);
     #[cfg(test)]
     observe(owner, StartPhase::BrowseReset);
     publish(player.main(), 0, channel, playback);
@@ -3449,6 +3444,73 @@ mod admitted_start_tests {
                 fx.dispose();
             });
         }
+    }
+
+    #[test]
+    fn begin_main_resets_guide_browse_before_publish_and_handles_missing_stores() {
+        use crate::root::{guide, player};
+        use crate::stores::window::FixtureStores;
+
+        crate::stores::fakes::playback_controllers_tests::with_fixture(|fx| {
+            let ui = fx.owner;
+            let observations = StartObservations::default();
+            ui.run(|| provide_context(observations.clone()));
+            guide::command(ui, guide::GuideCommand::BrowseSelect(50));
+            assert_eq!(guide::browse_deadline_untracked(ui), Some(50));
+            assert!(guide::browse_playback_untracked(ui).tune_pending());
+
+            let begun = super::begin_main(ui, 1, Playback::Live).expect("a player");
+            assert_ne!(begun.session, 0);
+
+            let recorded = observations.0.borrow();
+            let zap_cleared = recorded
+                .iter()
+                .find(|s| s.phase == StartPhase::PendingZapCleared)
+                .expect("PendingZapCleared observed");
+            let browse_reset = recorded
+                .iter()
+                .find(|s| s.phase == StartPhase::BrowseReset)
+                .expect("BrowseReset observed");
+            let published = recorded
+                .iter()
+                .find(|s| s.phase == StartPhase::ChannelPublished)
+                .expect("ChannelPublished observed");
+            assert_eq!(zap_cleared.browse_deadline, Some(50));
+            assert_eq!(zap_cleared.playing, None);
+            assert_eq!(
+                browse_reset.browse_deadline, None,
+                "begin_main must reset actual GuideStore browse state before publish"
+            );
+            assert_eq!(browse_reset.playing, None);
+            assert_eq!(published.browse_deadline, None);
+            assert_eq!(published.playing, Some(1));
+            assert_eq!(guide::browse_deadline_untracked(ui), None);
+            assert!(!guide::browse_playback_untracked(ui).tune_pending());
+
+            // 2. No-guide no-op: PlayerStore without GuideStore still begins and publishes.
+            let (no_guide, ()) = create_root(|| {
+                let (player_store, _) = player::build_player_store();
+                FixtureStores::default().with(player_store).provide();
+            });
+            assert!(super::begin_main(no_guide, 0, Playback::Live).is_some());
+            assert_eq!(player::playing_untracked(no_guide), Some(0));
+            no_guide.dispose();
+
+            // 3. No-player case: returns None and leaves GuideStore browse state untouched.
+            let (no_player, ()) = create_root(|| {
+                let owner = Owner::current();
+                let guide_store = guide::build_guide_store(owner);
+                FixtureStores::default().with(guide_store).provide();
+            });
+            guide::command(no_player, guide::GuideCommand::BrowseSelect(50));
+            assert_eq!(guide::browse_deadline_untracked(no_player), Some(50));
+            assert!(super::begin_main(no_player, 0, Playback::Live).is_none());
+            assert_eq!(guide::browse_deadline_untracked(no_player), Some(50));
+            assert!(guide::browse_playback_untracked(no_player).tune_pending());
+            no_player.dispose();
+
+            fx.dispose();
+        });
     }
 
     fn generated_vod() -> iptv_core::vod::Playing {

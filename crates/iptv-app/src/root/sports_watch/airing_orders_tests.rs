@@ -270,8 +270,8 @@ fn a_session_started_after_a_game_is_not_the_games() {
             assert!(publication(ui, 0));
             let game_session = main_session(ui);
 
-            let begun = crate::playback::player::begin_main(ui, 0, Playback::Live, || {})
-                .expect("a player");
+            let begun =
+                crate::playback::player::begin_main(ui, 0, Playback::Live).expect("a player");
             assert_ne!(begun.session, game_session);
             assert!(!publication(ui, 0), "the new session has no game");
             fx.dispose();

@@ -659,8 +659,6 @@ root/live_tune.rs	stores::window::WindowSet.regular
 root/live_tune.rs	stores::window::WindowSet.tune
 root/live_tune/admission.rs	root::cast::is_busy
 root/live_tune/admission.rs	root::cast::refuse_local_playback
-root/live_tune/selection.rs	root::guide::GuideCommand
-root/live_tune/selection.rs	root::guide::command
 root/live_tune/selection.rs	root::panels::Started
 root/live_tune/selection.rs	root::panels::present_started
 root/live_tune/selection.rs	root::player::playback
