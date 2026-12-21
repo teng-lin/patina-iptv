@@ -116,6 +116,12 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::AppUpdateNotice) => crate::root::updates::notice_key(ui, action),
         Some(Overlay::AppUpdate) => crate::root::updates::key(ui, action),
         Some(Overlay::Settings) => {
+            #[cfg(feature = "mixed-ui")]
+            if action == Action::Select
+                && crate::root::player::surface(ui).is_some_and(crate::mixed::forward_text_ok)
+            {
+                return true;
+            }
             crate::root::settings_screen::key(ui, action);
         }
         Some(Overlay::GuideAssign) => {

@@ -23,6 +23,7 @@ export interface Frame {
   version: number;
   close: number;
   commit: number;
+  commitRequest: number;
   dismiss: number;
   plus: number;
   minus: number;

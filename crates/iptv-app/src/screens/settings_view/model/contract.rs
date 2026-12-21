@@ -126,6 +126,7 @@ pub struct Frame {
     pub version: u32,
     pub close: u32,
     pub commit: u32,
+    pub commit_request: u32,
     pub dismiss: u32,
     pub plus: u32,
     pub minus: u32,

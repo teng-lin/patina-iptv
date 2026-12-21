@@ -34,6 +34,8 @@ settings=(
     personalization_overlay::disabling_the_playing_playlist_keeps_the_overlay_and_player_surface
 )
 desktop=(
+    cov_settings_screen::mixed_text_editor_hardware_ok_commits_live_draft_across_focus_keyboard_and_remote
+    cov_settings_screen::mixed_text_editor_remote_ok_commits_live_draft_without_stale_submission
     desktop_workflows::mixed_settings_reopen_after_cancel_and_save
     desktop_workflows::mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface
     cov_settings_screen::mixed_settings_editors_preserve_text_focus_validation_and_parity

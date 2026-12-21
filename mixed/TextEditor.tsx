@@ -1,4 +1,4 @@
-import { type JSX, cleanup, computed, signal, Text, View } from "nsh";
+import { type InputRef, type JSX, cleanup, computed, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { Frame, SettingsBridgeModule } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
@@ -28,6 +28,8 @@ function TextSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
   const read = () => props.read();
   const draft = signal(read().initial);
   const editedAfterSubmit = signal(false);
+  let input: InputRef | null = null;
+  let seenCommit = read().commitRequest;
   let live = true;
   cleanup(() => { live = false; });
 
@@ -47,6 +49,14 @@ function TextSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
     editedAfterSubmit.set(false);
     send("commit", draft(), submit);
   }
+
+  effect(() => {
+    const req = read().commitRequest;
+    if (req !== seenCommit) {
+      seenCommit = req;
+      onCommit(true);
+    }
+  });
 
   function onDismiss() {
     send("dismiss");
@@ -77,6 +87,8 @@ function TextSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
         onPress={onDismiss}
       />
       <View
+        testID="text-editor-card"
+        onPress={() => input?.blur()}
         style={{
           width: 720,
           maxWidth: "92%",
@@ -97,6 +109,7 @@ function TextSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
         </Text>
         <Input
           testID="edit"
+          ref={(node) => { input = node; }}
           autoFocus
           autoCapitalize="none"
           autoCorrect={false}

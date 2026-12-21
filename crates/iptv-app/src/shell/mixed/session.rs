@@ -124,6 +124,14 @@ impl<M: Panel> Sessions<M> {
                 .map_or_else(|| computed(M::Frame::default), |w| w.frame)
         })
     }
+    pub(super) fn inspect<R>(surface: usize, read: impl FnOnce(&M::Projection) -> R) -> Option<R> {
+        let (active, snapshot) = global::<Self>()
+            .with_untracked(|s| s.slots.get(surface).map(|w| (w.active, w.snapshot)))?;
+        let _b = active
+            .get_untracked()
+            .filter(|b| b.owner.is_live() && b.model.visible())?;
+        snapshot.with_untracked(|p| p.as_ref().map(|(_, projection)| read(projection)))
+    }
     pub(super) fn send<F, R>(stamp: Stamp, resolve: impl FnOnce(&M::Projection) -> Option<F>) -> R
     where
         F: FnOnce(M) -> R,

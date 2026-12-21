@@ -117,7 +117,7 @@ pub fn registry() -> Registry {
 }
 
 pub(crate) use search::bind as bind_search_clear;
-pub(crate) use settings::bind;
+pub(crate) use settings::{bind, forward_text_ok};
 
 pub(crate) fn search_clear_slot(primary: bool) -> Option<Prop<Option<Slot>>> {
     primary

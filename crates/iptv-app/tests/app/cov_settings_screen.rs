@@ -872,3 +872,176 @@ fn mixed_settings_editors_preserve_text_focus_validation_and_parity() {
     step(app.press("id:tsx-settings >> id:save"));
     step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
 }
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_text_editor_hardware_ok_commits_live_draft_across_focus_keyboard_and_remote() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = crate::personalization::start(home, iptv_settings::Settings::default());
+    let app = &mut fixture.app;
+    step(app.set_viewport(Size::new(px(1280.0), px(720.0))));
+
+    step(app.open_guide_groups());
+    step(app.press("id:navigation-rail >> role:tab[Settings]"));
+    step(app.wait_for("id:tsx-settings >> id:settings-content"));
+
+    // Navigate to Sports -> Channel mappings -> All channels and seed an initial search filter.
+    step(app.press("id:tsx-settings >> id:page-sports"));
+    let mappings_row = "id:tsx-settings >> id:row-sports.mappings";
+    step(app.wait_for(mappings_row));
+    step(app.press(mappings_row));
+    step(app.wait_for("id:tsx-settings >> text:All channels"));
+    step(app.press("id:tsx-settings >> text:All channels"));
+    step(app.wait_for("id:tsx-settings >> text:Search"));
+    step(app.wait_for("id:tsx-settings >> text:Local A"));
+    step(app.wait_for("id:tsx-settings >> text:Local B"));
+    step(app.wait_for("id:tsx-settings >> text:Local C"));
+
+    let edit_sel = "id:tsx-settings >> id:edit";
+
+    // Seed initial committed filter "local b" via focused Enter.
+    step(app.press("id:tsx-settings >> text:Search"));
+    step(app.wait_for(edit_sel));
+    step(app.type_text(edit_sel, "local b\n"));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    step(app.wait_for("id:tsx-settings >> text:Local B"));
+    assert!(
+        !app.screen()
+            .matches("id:tsx-settings >> text:Local C")
+            .unwrap()
+    );
+
+    // 1. Focus leaves TSX text input (pointer click on the card outside the Input), then
+    //    keyboard Enter must commit live draft "local c", not Rust's stale "local b".
+    step(app.press("id:tsx-settings >> text:Search"));
+    step(app.wait_for(edit_sel));
+    assert_eq!(
+        app.screen().input_field_text(edit_sel).unwrap(),
+        Some("local b")
+    );
+    step(app.clear(edit_sel));
+    step(app.type_text(edit_sel, "local c"));
+    assert_eq!(
+        app.screen().input_field_text(edit_sel).unwrap(),
+        Some("local c")
+    );
+    step(app.press_at(
+        "id:tsx-settings >> id:text-editor-card",
+        Point::new(px(12.0), px(12.0)),
+    ));
+    step(app.press_key("x"));
+    assert_eq!(
+        app.screen().input_field_text(edit_sel).unwrap(),
+        Some("local c"),
+        "focus must have left the Input before pressing hardware Enter"
+    );
+    step(app.press_key("enter"));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    step(app.wait_for("id:tsx-settings >> text:Local C"));
+    assert!(
+        !app.screen()
+            .matches("id:tsx-settings >> text:Local B")
+            .unwrap(),
+        "hardware Enter after blur must not commit stale draft 'local b'"
+    );
+
+    // 2. Negative control: reopening after hardware Enter does not replay the prior commit
+    //    request, and Back after blur discards the unsaved draft.
+    step(app.press("id:tsx-settings >> text:Search"));
+    step(app.wait_for(edit_sel));
+    assert_eq!(
+        app.screen().input_field_text(edit_sel).unwrap(),
+        Some("local c")
+    );
+    step(app.clear(edit_sel));
+    step(app.type_text(edit_sel, "local a"));
+    step(app.press_at(
+        "id:tsx-settings >> id:text-editor-card",
+        Point::new(px(12.0), px(12.0)),
+    ));
+    step(app.back());
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    step(app.wait_for("id:tsx-settings >> text:Local C"));
+    assert!(
+        !app.screen()
+            .matches("id:tsx-settings >> text:Local A")
+            .unwrap()
+    );
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_text_editor_remote_ok_commits_live_draft_without_stale_submission() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    iptv_app::use_remote_key_phases();
+    let mut fixture = crate::personalization::start(home, iptv_settings::Settings::default());
+    let app = &mut fixture.app;
+    step(app.set_viewport(Size::new(px(1280.0), px(720.0))));
+
+    step(app.open_guide_groups());
+    step(app.press("id:navigation-rail >> role:tab[Settings]"));
+    step(app.wait_for("id:tsx-settings >> id:settings-content"));
+
+    step(app.press("id:tsx-settings >> id:page-sports"));
+    let mappings_row = "id:tsx-settings >> id:row-sports.mappings";
+    step(app.wait_for(mappings_row));
+    step(app.press(mappings_row));
+    step(app.wait_for("id:tsx-settings >> text:All channels"));
+    step(app.press("id:tsx-settings >> text:All channels"));
+    step(app.wait_for("id:tsx-settings >> text:Search"));
+
+    let edit_sel = "id:tsx-settings >> id:edit";
+
+    // Seed initial committed filter "local b".
+    step(app.press("id:tsx-settings >> text:Search"));
+    step(app.wait_for(edit_sel));
+    step(app.type_text(edit_sel, "local b\n"));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    step(app.wait_for("id:tsx-settings >> text:Local B"));
+
+    // 1. Hardware TV Remote OK while Input is focused commits live draft "local a", not stale "local b".
+    step(app.press("id:tsx-settings >> text:Search"));
+    step(app.wait_for(edit_sel));
+    step(app.clear(edit_sel));
+    step(app.type_text(edit_sel, "local a"));
+    step(app.remote_tap(nsh_tv::RemoteKey::Ok));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    step(app.wait_for("id:tsx-settings >> text:Local A"));
+    assert!(
+        !app.screen()
+            .matches("id:tsx-settings >> text:Local B")
+            .unwrap(),
+        "RemoteKey::Ok while focused must commit live draft 'local a', not stale 'local b'"
+    );
+
+    // 2. Focus leaves Input, then hardware TV Remote OK commits live draft "local c", not stale "local a".
+    step(app.press("id:tsx-settings >> text:Search"));
+    step(app.wait_for(edit_sel));
+    step(app.clear(edit_sel));
+    step(app.type_text(edit_sel, "local c"));
+    step(app.press_at(
+        "id:tsx-settings >> id:text-editor-card",
+        Point::new(px(12.0), px(12.0)),
+    ));
+    step(app.press_key("z"));
+    assert_eq!(
+        app.screen().input_field_text(edit_sel).unwrap(),
+        Some("local c"),
+        "focus must have left the Input before pressing RemoteKey::Ok"
+    );
+    step(app.remote_tap(nsh_tv::RemoteKey::Ok));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    step(app.wait_for("id:tsx-settings >> text:Local C"));
+    assert!(
+        !app.screen()
+            .matches("id:tsx-settings >> text:Local A")
+            .unwrap(),
+        "RemoteKey::Ok after blur must commit live draft 'local c', not stale 'local a'"
+    );
+}
