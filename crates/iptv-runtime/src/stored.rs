@@ -338,6 +338,38 @@ pub fn check_at(decision: Decision, now: UnixTime) -> Option<UnixTime> {
 /// How long a check that is still due waits.
 pub(crate) const RETRY_DUE: i64 = 3600;
 
+/// Error message returned when a guide write is rejected because a newer
+/// action, cancellation, or source incarnation superseded it.
+pub(crate) const GUIDE_SUPERSEDED: &str = "the guide download was superseded";
+
+fn incarnation_matches(
+    store: &Store,
+    source: SourceId,
+    expected: Option<&str>,
+) -> Result<bool, StoreError> {
+    let Some(expected) = expected else {
+        return Ok(true);
+    };
+    match store.source_incarnation(source) {
+        Ok(current) => Ok(current == expected),
+        Err(StoreError::SourceNotFound(_)) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn source_incarnation_matches(
+    services: &Services,
+    source: SourceId,
+    expected: Option<&str>,
+) -> bool {
+    let Some(expected) = expected.map(str::to_owned) else {
+        return true;
+    };
+    services
+        .blocking_read(move |store| incarnation_matches(store, source, Some(&expected)))
+        .unwrap_or(false)
+}
+
 /// Replaces `source`'s stored guide with `guide` (the feeds that loaded)
 /// and drops programs older than the longest catch-up archive wants
 /// ([`prune_before`]). A feed that failed
@@ -352,14 +384,14 @@ pub(crate) fn replace(
     configs: &[EpgSourceConfig],
     matching: Matching<'_>,
     now: UnixTime,
-    stops: &[&CancelToken],
+    stops: Stops,
 ) -> Result<EpgCounts, StoreError> {
     let feeds = EpgFeedMeta::from_import(&guide.import, configs, now);
     let fingerprint = matching.fingerprint();
-    let stops = Stops::of(stops);
     services.blocking(move |store| {
-        if stops.superseded() {
-            return Err(StoreError::Unavailable("the guide download was superseded"));
+        if !stops.permits(store, source)?
+        {
+            return Err(StoreError::Unavailable(GUIDE_SUPERSEDED));
         }
         let import = &guide.import;
 
@@ -400,7 +432,7 @@ pub(crate) async fn replace_published(
     configs: &[EpgSourceConfig],
     matching: Matching<'_>,
     now: UnixTime,
-    stops: &[&CancelToken],
+    stops: Stops,
 ) -> Result<EpgCounts, StoreError> {
     if services.ports().store_host.is_none() {
         return replace(services, source, guide, configs, matching, now, stops);
@@ -412,7 +444,7 @@ pub(crate) async fn replace_published(
             configs,
             matching.fingerprint(),
             now,
-            Stops::of(stops),
+            stops,
         ))
         .await
 }
@@ -463,9 +495,9 @@ impl GuidePublish {
 impl crate::publish::Publish for GuidePublish {
     type Output = EpgCounts;
 
-    fn prepare(&mut self, _live: &mut Store) -> Result<(), StoreError> {
-        if self.stops.superseded() {
-            return Err(StoreError::Unavailable("the guide download was superseded"));
+    fn prepare(&mut self, live: &mut Store) -> Result<(), StoreError> {
+        if !self.stops.permits(live, self.source)? {
+            return Err(StoreError::Unavailable(GUIDE_SUPERSEDED));
         }
         Ok(())
     }
@@ -530,15 +562,32 @@ impl crate::publish::Publish for GuidePublish {
 /// worker last looked cannot land after them: a download cannot put back
 /// a deleted guide, a failure cannot note an error on it, and a discard
 /// decided from older guide sources cannot delete a newer guide.
-pub(crate) struct Stops(Vec<CancelToken>);
+pub(crate) struct Stops {
+    tokens: Vec<CancelToken>,
+    incarnation: Option<String>,
+}
 
 impl Stops {
     pub(crate) fn of(stops: &[&CancelToken]) -> Self {
-        Self(stops.iter().map(|stop| (*stop).clone()).collect())
+        Self {
+            tokens: stops.iter().map(|stop| (*stop).clone()).collect(),
+            incarnation: None,
+        }
+    }
+
+    /// A cached refresh must still target the same saved source even when a
+    /// replacement reused its numeric ID and did not cancel this request.
+    pub(crate) fn for_incarnation(mut self, incarnation: &str) -> Self {
+        self.incarnation = Some(incarnation.to_owned());
+        self
     }
 
     pub(crate) fn superseded(&self) -> bool {
-        self.0.iter().any(CancelToken::is_canceled)
+        self.tokens.iter().any(CancelToken::is_canceled)
+    }
+
+    fn permits(&self, store: &Store, source: SourceId) -> Result<bool, StoreError> {
+        Ok(!self.superseded() && incarnation_matches(store, source, self.incarnation.as_deref())?)
     }
 }
 
@@ -551,6 +600,16 @@ pub(crate) fn record_failure(
     configs: &[EpgSourceConfig],
     stops: &[&CancelToken],
 ) {
+    record_failure_for(services, source, error, configs, Stops::of(stops));
+}
+
+pub(crate) fn record_failure_for(
+    services: &Services,
+    source: SourceId,
+    error: &ImportError,
+    configs: &[EpgSourceConfig],
+    stops: Stops,
+) {
     record_failure_kind(services, source, error_kind(error), configs, stops);
 }
 
@@ -558,11 +617,11 @@ pub(crate) fn record_failure(
 /// client could not be set up: no source in `configs` was reached, which
 /// the refresh policy treats as a network failure of each (it backs off
 /// and tries again, as after a failed download).
-pub(crate) fn record_client_failure(
+pub(crate) fn record_client_failure_for(
     services: &Services,
     source: SourceId,
     configs: &[EpgSourceConfig],
-    stops: &[&CancelToken],
+    stops: Stops,
 ) {
     record_failure_kind(services, source, ImportErrorKind::Network, configs, stops);
 }
@@ -572,12 +631,11 @@ fn record_failure_kind(
     source: SourceId,
     kind: ImportErrorKind,
     configs: &[EpgSourceConfig],
-    stops: &[&CancelToken],
+    stops: Stops,
 ) {
     let results: Vec<_> = configs.iter().map(|c| (c.id, Some(kind))).collect();
-    let stops = Stops::of(stops);
     let recorded = services.blocking(move |s| {
-        if stops.superseded() {
+        if !stops.permits(s, source)? {
             return Ok(());
         }
         s.record_epg_failure(source, kind)?;
@@ -591,17 +649,30 @@ fn record_failure_kind(
 /// Deletes `source`'s stored guide (no guide is configured any more). Not
 /// when one of `stops` was canceled ([`Stops`]).
 pub(crate) fn discard(services: &Services, source: SourceId, stops: &[&CancelToken]) {
-    let stops = Stops::of(stops);
+    let _ = discard_for(services, source, Stops::of(stops));
+}
+
+/// Like [`discard`], checked against the expected source on the writer. Returns
+/// `true` when the discard applied (not superseded by cancellation or a newer
+/// source incarnation).
+pub(crate) fn discard_for(services: &Services, source: SourceId, stops: Stops) -> bool {
     let deleted = services.blocking(move |store| {
-        if stops.superseded() {
-            return Ok(false);
+        if !stops.permits(store, source)? {
+            return Ok(None);
         }
-        store.delete_epg(source)
+        store.delete_epg(source).map(Some)
     });
     match deleted {
-        Ok(true) => log::info!("iptv data: no guide configured; deleted the stored one"),
-        Ok(false) => {}
-        Err(e) => log::warn!("iptv data: could not delete the stored guide: {e}"),
+        Ok(Some(true)) => {
+            log::info!("iptv data: no guide configured; deleted the stored one");
+            true
+        }
+        Ok(Some(false)) => true,
+        Ok(None) => false,
+        Err(e) => {
+            log::warn!("iptv data: could not delete the stored guide: {e}");
+            false
+        }
     }
 }
 pub(crate) async fn download_now(
