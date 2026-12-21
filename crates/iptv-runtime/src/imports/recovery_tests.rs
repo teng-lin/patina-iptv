@@ -858,72 +858,6 @@ fn xmltv_guide(now: i64, title: &str) -> String {
     )
 }
 
-fn seed_stored_program(
-    store: &mut Store,
-    source: SourceId,
-    channel_key: &iptv_epg::ChannelKey,
-    now: i64,
-    title: &str,
-) -> Result<(), StoreError> {
-    use iptv_import::GuideSink;
-
-    let feed = iptv_epg::FeedId(1);
-    let mut builder = iptv_epg::SourceBuilder::new(feed, 0, iptv_epg::StoreOptions::default(), now);
-    builder.push_program(iptv_epg::XmltvProgram {
-        channel: "amber.main".into(),
-        start: now - 60,
-        stop: Some(now + 3600),
-        title: title.into(),
-        ..iptv_epg::XmltvProgram::default()
-    });
-    let mut guide = GuideStore::new();
-    guide.replace_source(builder.finish());
-    guide.set_matches(
-        [(
-            channel_key.clone(),
-            vec![iptv_epg::EpgRef {
-                source: feed,
-                epg_id: "amber.main".into(),
-                kind: iptv_epg::MatchKind::TvgId,
-            }],
-        )]
-        .into_iter()
-        .collect(),
-    );
-    let meta = iptv_store_sqlite::EpgFeedMeta {
-        config: EpgSourceConfig::new(feed, SecretUrl::new("https://guide.example.test/seed.xml")),
-        fetched_at: now,
-        etag: None,
-        last_modified: None,
-        bytes: 100,
-    };
-    let scratch = tempfile::tempdir().unwrap();
-    let mut stage = EpgStage::create_in_store(store, scratch.path())?;
-    stage
-        .begin_feed(feed, 0, iptv_epg::StoreOptions::default(), now)
-        .unwrap();
-    stage
-        .program(
-            "amber.main",
-            &guide.program_at(channel_key, now).unwrap().data(),
-        )
-        .unwrap();
-    stage.finish_feed().unwrap();
-    let import = EpgImport {
-        bindings: vec![(
-            channel_key.clone(),
-            iptv_epg::EpgRef {
-                source: feed,
-                epg_id: "amber.main".into(),
-                kind: iptv_epg::MatchKind::TvgId,
-            },
-        )],
-        ..EpgImport::default()
-    };
-    store.replace_epg(source, &mut stage, &import, &[meta], 0)?;
-    Ok(())
-}
-
 async fn cached_guide_fixture(
     root: &Path,
     guide_url: Option<&str>,
@@ -995,7 +929,7 @@ async fn cached_guide_refresh_cannot_overwrite_a_recreated_sources_guide_and_fre
                 "#EXTM3U\n#EXTINF:-1 tvg-id=\"amber.main\",Generated Amber\nhttps://media.example.test/amber.ts\n",
             );
             store.replace_catalog(id, &parsed.groups, &parsed.channels.items, &[], &[])?;
-            seed_stored_program(store, id, &successor_key, now, "Generated successor program")?;
+            stored::seed_program_in(store, id, &successor_key, now, "Generated successor program")?;
             let feed = guides::user_source(
                 guides::FIRST_USER_FEED,
                 SecretUrl::new(fresh_feed_url),
@@ -1025,12 +959,7 @@ async fn cached_guide_refresh_cannot_overwrite_a_recreated_sources_guide_and_fre
     let check_key = key.clone();
     let stored_title = owner
         .services()
-        .read(move |store| {
-            let guide = store.load_epg(id, &iptv_store_sqlite::EpgWindow::from(now, 1))?;
-            Ok(guide
-                .program_at(&check_key, now)
-                .map(|p| p.title().to_owned()))
-        })
+        .read(move |store| stored::program_title_at(store, id, &check_key, now))
         .await
         .unwrap();
     assert_eq!(
@@ -1073,10 +1002,7 @@ async fn cached_guide_refresh_cannot_overwrite_a_recreated_sources_guide_and_fre
     );
     let updated_title = owner
         .services()
-        .read(move |store| {
-            let guide = store.load_epg(id, &iptv_store_sqlite::EpgWindow::from(now, 1))?;
-            Ok(guide.program_at(&key, now).map(|p| p.title().to_owned()))
-        })
+        .read(move |store| stored::program_title_at(store, id, &key, now))
         .await
         .unwrap();
     assert_eq!(updated_title.as_deref(), Some("Generated fresh program"));
@@ -1109,7 +1035,7 @@ async fn cached_guide_failure_cannot_record_an_error_on_an_edited_source() {
             let before = store.source_incarnation(id)?;
             store.update_source(id, &edited)?;
             assert_ne!(store.source_incarnation(id)?, before);
-            seed_stored_program(store, id, &key, now, "Generated clean program")?;
+            stored::seed_program_in(store, id, &key, now, "Generated clean program")?;
             Ok(())
         })
         .await
@@ -1160,7 +1086,7 @@ async fn cached_guide_discard_cannot_delete_a_recreated_sources_guide() {
             );
             disabled_feed.enabled = false;
             store.set_guide_sources(id, &[disabled_feed])?;
-            seed_stored_program(store, id, &first_key, now, "Generated old program")
+            stored::seed_program_in(store, id, &first_key, now, "Generated old program")
         })
         .await
         .unwrap();
@@ -1203,7 +1129,7 @@ async fn cached_guide_discard_cannot_delete_a_recreated_sources_guide() {
             );
             disabled_feed.enabled = false;
             store.set_guide_sources(id, &[disabled_feed])?;
-            seed_stored_program(store, id, &second_key, now, "Generated successor program")?;
+            stored::seed_program_in(store, id, &second_key, now, "Generated successor program")?;
             Ok(())
         })
         .await
@@ -1247,12 +1173,7 @@ async fn cached_guide_discard_cannot_delete_a_recreated_sources_guide() {
     let check_key = key.clone();
     let retained = owner
         .services()
-        .read(move |store| {
-            let guide = store.load_epg(id, &iptv_store_sqlite::EpgWindow::from(now, 1))?;
-            Ok(guide
-                .program_at(&check_key, now)
-                .map(|p| p.title().to_owned()))
-        })
+        .read(move |store| stored::program_title_at(store, id, &check_key, now))
         .await
         .unwrap();
     assert_eq!(

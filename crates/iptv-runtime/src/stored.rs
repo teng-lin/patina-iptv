@@ -61,6 +61,89 @@ pub(crate) fn catalog(
     services.blocking_read(move |store| catalog_in(store, source))
 }
 
+/// Seeds a synthetic single-program guide for `channel_key` on `source` at
+/// `now`, hiding the SQLite staging/meta adapter types behind `stored.rs`.
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) fn seed_program_in(
+    store: &mut Store,
+    source: SourceId,
+    channel_key: &ChannelKey,
+    now: UnixTime,
+    title: &str,
+) -> Result<(), StoreError> {
+    use iptv_import::{EpgImport, GuideSink};
+
+    let feed = iptv_epg::FeedId(1);
+    let mut builder = iptv_epg::SourceBuilder::new(feed, 0, iptv_epg::StoreOptions::default(), now);
+    builder.push_program(iptv_epg::XmltvProgram {
+        channel: "amber.main".into(),
+        start: now - 60,
+        stop: Some(now + 3600),
+        title: title.into(),
+        ..iptv_epg::XmltvProgram::default()
+    });
+    let mut guide = GuideStore::new();
+    guide.replace_source(builder.finish());
+    guide.set_matches(
+        [(
+            channel_key.clone(),
+            vec![iptv_epg::EpgRef {
+                source: feed,
+                epg_id: "amber.main".into(),
+                kind: iptv_epg::MatchKind::TvgId,
+            }],
+        )]
+        .into_iter()
+        .collect(),
+    );
+    let meta = EpgFeedMeta {
+        config: EpgSourceConfig::new(feed, SecretUrl::new("https://guide.example.test/seed.xml")),
+        fetched_at: now,
+        etag: None,
+        last_modified: None,
+        bytes: 100,
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let mut stage = iptv_store_sqlite::EpgStage::create_in_store(store, scratch.path())?;
+    stage
+        .begin_feed(feed, 0, iptv_epg::StoreOptions::default(), now)
+        .unwrap();
+    stage
+        .program(
+            "amber.main",
+            &guide.program_at(channel_key, now).unwrap().data(),
+        )
+        .unwrap();
+    stage.finish_feed().unwrap();
+    let import = EpgImport {
+        bindings: vec![(
+            channel_key.clone(),
+            iptv_epg::EpgRef {
+                source: feed,
+                epg_id: "amber.main".into(),
+                kind: iptv_epg::MatchKind::TvgId,
+            },
+        )],
+        ..EpgImport::default()
+    };
+    store.replace_epg(source, &mut stage, &import, &[meta], 0)?;
+    Ok(())
+}
+
+/// Reads the title of `channel_key`'s stored program at `now` on `source`.
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) fn program_title_at(
+    store: &Store,
+    source: SourceId,
+    channel_key: &ChannelKey,
+    now: UnixTime,
+) -> Result<Option<String>, StoreError> {
+    let guide = store.load_epg(source, &EpgWindow::from(now, 1))?;
+    Ok(guide
+        .program_at(channel_key, now)
+        .map(|program| program.title().to_owned()))
+}
+
 /// What is stored about `source`'s guide.
 pub(crate) fn guide_state(services: &Services, source: SourceId) -> Option<StoredGuide> {
     match services.blocking_read(move |store| store.epg_guide(source)) {
