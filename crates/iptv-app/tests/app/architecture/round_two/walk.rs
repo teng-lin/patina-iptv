@@ -380,13 +380,22 @@ impl<'a> Walk<'a> {
                 }
                 match receiver {
                     Value::Window => {
-                        let field = if method == "main" {
+                        let field = if matches!(method.as_str(), "main" | "regular") {
                             let Expr::Closure(projection) = call.args.first()? else {
                                 return None;
                             };
                             let Expr::Field(field) = projection.body.as_ref() else {
                                 return None;
                             };
+                            let Expr::Path(base) = field.base.as_ref() else {
+                                return None;
+                            };
+                            if projection.inputs.len() != 1
+                                || binding(projection.inputs.first()?)?
+                                    != base.path.get_ident()?.to_string()
+                            {
+                                return None;
+                            }
                             member_name(&field.member)
                         } else {
                             method

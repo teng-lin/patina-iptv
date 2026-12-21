@@ -431,7 +431,7 @@ impl Index {
         }
         if matches!(
             name,
-            "WindowStores" | "WindowSet" | "MainStores" | "SecondaryStores"
+            "WindowStores" | "WindowSet" | "WindowLookup" | "MainStores" | "SecondaryStores"
         ) {
             return Some(Value::Window);
         }
