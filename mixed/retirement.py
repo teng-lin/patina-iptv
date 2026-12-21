@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Fail-closed release gate for retiring Rust Settings view.rs and editors.rs.
+
+Verifies:
+1. Every still-native host/package/test entry keeps its Rust Settings renderer
+   (view.rs, editors.rs, settings_view::layer export and shell/app.rs wiring).
+2. Any TSX replacement claiming retirement_ready=true has verified compile,
+   release artifact, and device runtime evidence on disk.
+3. No host, packaging script, or Rust App example exists outside the inventory.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+VALID_KINDS = {"platform-release", "pilot-build", "test-host", "tooling"}
+VALID_RENDERERS = {"rust-native", "tsx-embedded"}
+VALID_COMPILE = {"rust-native", "tsx-verified", "tsx-unverified"}
+VALID_ARTIFACT = {"rust-native", "tsx-debug-only", "tsx-release-verified"}
+VALID_RUNTIME = {"rust-native", "tsx-headless-only", "tsx-device-verified"}
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_INVENTORY = Path(__file__).resolve().parent / "retirement-inventory.json"
+
+
+def _discover_required_paths(repo_root: Path) -> set[str]:
+    required: set[str] = set()
+    hosts_dir = repo_root / "hosts"
+    if hosts_dir.is_dir():
+        for child in sorted(hosts_dir.iterdir()):
+            if not child.is_dir():
+                continue
+            for marker in ("Cargo.toml", "settings.gradle.kts", "settings.gradle"):
+                if (child / marker).is_file():
+                    required.add((child / marker).relative_to(repo_root).as_posix())
+                    break
+    for rel in ("crates/iptv-app/src/main.rs", "crates/iptv-tui/src/main.rs"):
+        if (repo_root / rel).is_file():
+            required.add(rel)
+    tools_dir = repo_root / "tools"
+    if tools_dir.is_dir():
+        for pat in ("package-*.sh", "package-*.ps1"):
+            for p in sorted(tools_dir.glob(pat)):
+                required.add(p.relative_to(repo_root).as_posix())
+    examples_dir = repo_root / "crates/iptv-app/examples"
+    if examples_dir.is_dir():
+        for p in sorted(examples_dir.glob("*.rs")):
+            text = p.read_text(encoding="utf-8")
+            if "iptv_app::App" in text or "AppSource::Rust" in text:
+                required.add(p.relative_to(repo_root).as_posix())
+    return required
+
+
+def verify(repo_root: Path, inventory_path: Path) -> list[str]:
+    errors: list[str] = []
+    data = json.loads(inventory_path.read_text(encoding="utf-8"))
+    entries = data.get("entries")
+    if not isinstance(entries, list) or not entries:
+        return ["inventory has no entries"]
+
+    seen_ids: set[str] = set()
+    covered_paths: set[str] = set()
+    needs_rust_renderer = False
+
+    for entry in entries:
+        eid = entry.get("id", "<missing>")
+        if eid in seen_ids:
+            errors.append(f"duplicate entry id: {eid}")
+        seen_ids.add(eid)
+
+        if entry.get("kind") not in VALID_KINDS:
+            errors.append(f"{eid}: invalid kind {entry.get('kind')!r}")
+        renderer = entry.get("settings_renderer")
+        compile_st = entry.get("compile_status")
+        artifact_st = entry.get("artifact_status")
+        runtime_st = entry.get("runtime_status")
+        ready = entry.get("retirement_ready")
+
+        if renderer not in VALID_RENDERERS:
+            errors.append(f"{eid}: invalid settings_renderer {renderer!r}")
+        if compile_st not in VALID_COMPILE:
+            errors.append(f"{eid}: invalid compile_status {compile_st!r}")
+        if artifact_st not in VALID_ARTIFACT:
+            errors.append(f"{eid}: invalid artifact_status {artifact_st!r}")
+        if runtime_st not in VALID_RUNTIME:
+            errors.append(f"{eid}: invalid runtime_status {runtime_st!r}")
+        if not isinstance(ready, bool):
+            errors.append(f"{eid}: retirement_ready must be bool")
+
+        entry_paths = entry.get("entry_paths") or []
+        if not entry_paths:
+            errors.append(f"{eid}: entry_paths must be non-empty")
+        for rel in entry_paths:
+            covered_paths.add(rel)
+            if not (repo_root / rel).is_file():
+                errors.append(f"{eid}: missing entry_path {rel}")
+
+        for check in entry.get("marker_checks") or []:
+            rel = check["path"]
+            sub = check["substring"]
+            target = repo_root / rel
+            if not target.is_file():
+                errors.append(f"{eid}: marker file missing: {rel}")
+            elif sub not in target.read_text(encoding="utf-8"):
+                errors.append(f"{eid}: marker {sub!r} not found in {rel}")
+
+        if renderer == "rust-native":
+            needs_rust_renderer = True
+            if ready:
+                errors.append(
+                    f"{eid}: still-native host cannot claim retirement_ready=true"
+                )
+            if not entry.get("blocking_evidence"):
+                errors.append(
+                    f"{eid}: still-native host must list blocking_evidence"
+                )
+        elif renderer == "tsx-embedded":
+            ev_paths = entry.get("evidence_paths") or []
+            for ev in ev_paths:
+                if not (repo_root / ev).is_file():
+                    errors.append(f"{eid}: missing evidence_path {ev}")
+            if ready:
+                if compile_st != "tsx-verified":
+                    errors.append(
+                        f"{eid}: retirement_ready=true requires compile_status='tsx-verified', got {compile_st!r}"
+                    )
+                if artifact_st != "tsx-release-verified":
+                    errors.append(
+                        f"{eid}: retirement_ready=true requires artifact_status='tsx-release-verified', got {artifact_st!r}"
+                    )
+                if runtime_st != "tsx-device-verified":
+                    errors.append(
+                        f"{eid}: retirement_ready=true requires runtime_status='tsx-device-verified', got {runtime_st!r}"
+                    )
+                if entry.get("blocking_evidence"):
+                    errors.append(
+                        f"{eid}: retirement_ready=true must have empty blocking_evidence"
+                    )
+                if not ev_paths:
+                    errors.append(
+                        f"{eid}: retirement_ready=true requires non-empty evidence_paths"
+                    )
+            else:
+                if not entry.get("blocking_evidence"):
+                    errors.append(
+                        f"{eid}: retirement_ready=false must list blocking_evidence"
+                    )
+
+    # Rule 1: Fail closed if any still-native host exists while Rust renderer is missing.
+    if needs_rust_renderer:
+        renderer_files = data.get("rust_renderer_files") or []
+        renderer_exports = data.get("rust_renderer_exports") or []
+        if not renderer_files:
+            errors.append(
+                "still-native host requires non-empty rust_renderer_files in inventory"
+            )
+        if not renderer_exports:
+            errors.append(
+                "still-native host requires non-empty rust_renderer_exports in inventory"
+            )
+        for rel in renderer_files:
+            if not (repo_root / rel).is_file():
+                errors.append(
+                    f"still-native host requires Rust Settings renderer file, missing: {rel}"
+                )
+        for exp in renderer_exports:
+            rel = exp["path"]
+            sub = exp["substring"]
+            target = repo_root / rel
+            if not target.is_file() or sub not in target.read_text(encoding="utf-8"):
+                errors.append(
+                    f"still-native host requires Rust Settings export {sub!r} in {rel}"
+                )
+
+    # Rule 3: Fail closed on untracked hosts, packaging scripts, or Rust App examples.
+    discovered = _discover_required_paths(repo_root)
+    for missing in sorted(discovered - covered_paths):
+        errors.append(f"untracked host/package/example missing from inventory: {missing}")
+
+    return errors
+
+
+def can_delete_rust_settings_renderer(repo_root: Path, inventory_path: Path) -> tuple[bool, list[str]]:
+    errors = verify(repo_root, inventory_path)
+    if errors:
+        return False, errors
+    data = json.loads(inventory_path.read_text(encoding="utf-8"))
+    blockers = [
+        f"{e['id']} ({e['settings_renderer']}: compile={e['compile_status']}, "
+        f"artifact={e['artifact_status']}, runtime={e['runtime_status']})"
+        for e in data["entries"]
+        if not e["retirement_ready"]
+    ]
+    return len(blockers) == 0, blockers
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Fail-closed release gate for retiring Rust Settings view.rs/editors.rs."
+    )
+    parser.add_argument(
+        "--inventory",
+        type=Path,
+        default=DEFAULT_INVENTORY,
+        help="Path to retirement-inventory.json",
+    )
+    parser.add_argument(
+        "--require-ready",
+        action="store_true",
+        help="Exit non-zero unless all blockers are cleared and deletion is allowed.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON status.",
+    )
+    args = parser.parse_args(argv)
+
+    errors = verify(REPO_ROOT, args.inventory)
+    if errors:
+        if args.json:
+            print(json.dumps({"ok": False, "can_delete": False, "errors": errors}, indent=2))
+        else:
+            for err in errors:
+                print(f"FAIL: {err}", file=sys.stderr)
+        return 1
+
+    can_delete, blockers = can_delete_rust_settings_renderer(REPO_ROOT, args.inventory)
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "can_delete": can_delete,
+                    "remaining_blockers": len(blockers),
+                    "blockers": blockers,
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(
+            f"Retirement gate inventory OK ({len(blockers)} remaining blockers; can_delete={can_delete})."
+        )
+        for b in blockers:
+            print(f"  BLOCKED: {b}")
+
+    if args.require_ready and not can_delete:
+        if not args.json:
+            print(
+                "FAIL: --require-ready set but Rust Settings renderer deletion is still blocked.",
+                file=sys.stderr,
+            )
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

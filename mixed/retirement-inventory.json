@@ -1,0 +1,374 @@
+{
+  "version": 1,
+  "subject": "Rust Settings renderer retirement (crates/iptv-app/src/screens/settings_view/{view.rs,editors.rs})",
+  "rust_renderer_files": [
+    "crates/iptv-app/src/screens/settings_view/view.rs",
+    "crates/iptv-app/src/screens/settings_view/editors.rs"
+  ],
+  "rust_renderer_exports": [
+    {
+      "path": "crates/iptv-app/src/screens/settings_view.rs",
+      "substring": "pub(crate) use view::layer;"
+    },
+    {
+      "path": "crates/iptv-app/src/shell/app.rs",
+      "substring": "settings_view::layer("
+    }
+  ],
+  "entries": [
+    {
+      "id": "linux-default-binary",
+      "kind": "platform-release",
+      "entry_paths": [
+        "crates/iptv-app/src/main.rs",
+        ".github/workflows/release.yml",
+        ".github/workflows/unsigned-candidate.yml"
+      ],
+      "marker_checks": [
+        {
+          "path": "crates/iptv-app/src/main.rs",
+          "substring": "platform::AppSource::Rust(platform::Root::of::<iptv_app::App>())"
+        }
+      ],
+      "settings_renderer": "rust-native",
+      "compile_status": "rust-native",
+      "artifact_status": "rust-native",
+      "runtime_status": "rust-native",
+      "retirement_ready": false,
+      "evidence_paths": [],
+      "blocking_evidence": [
+        "Default Linux cargo run and release packaging still boot AppSource::Rust without patina_embedded_ui",
+        "No release-packaged Linux embedded TSX artifact with installer/updater verification"
+      ]
+    },
+    {
+      "id": "linux-embedded-pilot",
+      "kind": "pilot-build",
+      "entry_paths": [
+        "mixed/build_desktop.py",
+        "mixed/build-desktop.sh",
+        "mixed/preview-linux.py",
+        "crates/iptv-app/build.rs"
+      ],
+      "marker_checks": [
+        {
+          "path": "crates/iptv-app/build.rs",
+          "substring": "cargo:rustc-cfg=patina_embedded_ui"
+        }
+      ],
+      "settings_renderer": "tsx-embedded",
+      "compile_status": "tsx-verified",
+      "artifact_status": "tsx-debug-only",
+      "runtime_status": "tsx-headless-only",
+      "retirement_ready": false,
+      "evidence_paths": [
+        "mixed/build_desktop.py",
+        "mixed/parity.py",
+        "mixed/check-bundles.sh"
+      ],
+      "blocking_evidence": [
+        "Local debug binary only; no release-signed Linux package",
+        "Physical IME, assistive technology, and live VPN connection runtime checks remain unverified"
+      ]
+    },
+    {
+      "id": "macos-package",
+      "kind": "platform-release",
+      "entry_paths": [
+        "tools/package-macos.sh",
+        "tools/bundle-macos.py",
+        ".github/workflows/package-check.yml",
+        ".github/workflows/release.yml"
+      ],
+      "marker_checks": [
+        {
+          "path": "crates/iptv-app/src/main.rs",
+          "substring": "#[cfg(target_os = \"macos\")]"
+        }
+      ],
+      "settings_renderer": "rust-native",
+      "compile_status": "rust-native",
+      "artifact_status": "rust-native",
+      "runtime_status": "rust-native",
+      "retirement_ready": false,
+      "evidence_paths": [],
+      "blocking_evidence": [
+        "tools/package-macos.sh and release workflows build standard Rust App without mixed-ui/PATINA_COMPILED_UI",
+        "No macOS embedded TSX app bundle or notarized artifact verification"
+      ]
+    },
+    {
+      "id": "macos-embedded-pilot",
+      "kind": "pilot-build",
+      "entry_paths": [
+        "mixed/build_desktop.py",
+        "crates/iptv-app/build.rs"
+      ],
+      "marker_checks": [
+        {
+          "path": "mixed/build_desktop.py",
+          "substring": "if host == \"Darwin\":"
+        }
+      ],
+      "settings_renderer": "tsx-embedded",
+      "compile_status": "tsx-unverified",
+      "artifact_status": "tsx-debug-only",
+      "runtime_status": "tsx-headless-only",
+      "retirement_ready": false,
+      "evidence_paths": [
+        "mixed/build_desktop.py"
+      ],
+      "blocking_evidence": [
+        "No CI verification of macOS embedded TSX compilation or packaged .app bundle",
+        "No macOS VoiceOver/IME/multiwindow runtime verification"
+      ]
+    },
+    {
+      "id": "windows-package",
+      "kind": "platform-release",
+      "entry_paths": [
+        "tools/build-windows.ps1",
+        "tools/package-windows.ps1",
+        ".github/workflows/windows.yml",
+        ".github/workflows/windows-package-check.yml"
+      ],
+      "marker_checks": [
+        {
+          "path": "crates/iptv-app/src/main.rs",
+          "substring": "#[cfg(windows)]"
+        }
+      ],
+      "settings_renderer": "rust-native",
+      "compile_status": "rust-native",
+      "artifact_status": "rust-native",
+      "runtime_status": "rust-native",
+      "retirement_ready": false,
+      "evidence_paths": [],
+      "blocking_evidence": [
+        "Windows build and packaging scripts build standard Rust App without mixed-ui/PATINA_COMPILED_UI",
+        "No Windows embedded TSX installer artifact or runtime verification"
+      ]
+    },
+    {
+      "id": "windows-embedded-pilot",
+      "kind": "pilot-build",
+      "entry_paths": [
+        "mixed/build_desktop.py",
+        "crates/iptv-app/build.rs"
+      ],
+      "marker_checks": [
+        {
+          "path": "crates/iptv-app/build.rs",
+          "substring": "Ok(\"linux\" | \"macos\" | \"windows\")"
+        }
+      ],
+      "settings_renderer": "tsx-embedded",
+      "compile_status": "tsx-unverified",
+      "artifact_status": "tsx-debug-only",
+      "runtime_status": "tsx-headless-only",
+      "retirement_ready": false,
+      "evidence_paths": [
+        "mixed/build_desktop.py"
+      ],
+      "blocking_evidence": [
+        "No Windows CI compile check for embedded TSX binary",
+        "No Windows runtime, screen-reader, or IME verification"
+      ]
+    },
+    {
+      "id": "android-host",
+      "kind": "platform-release",
+      "entry_paths": [
+        "hosts/android/settings.gradle.kts",
+        ".github/workflows/android.yml",
+        ".github/workflows/android-smoke.yml"
+      ],
+      "marker_checks": [
+        {
+          "path": ".github/workflows/android.yml",
+          "substring": "check-android-artifacts.py"
+        }
+      ],
+      "settings_renderer": "rust-native",
+      "compile_status": "rust-native",
+      "artifact_status": "rust-native",
+      "runtime_status": "rust-native",
+      "retirement_ready": false,
+      "evidence_paths": [],
+      "blocking_evidence": [
+        "Android host and build.rs do not support patina_embedded_ui",
+        "Android phone/tablet/TV APKs require Rust Settings view.rs and editors.rs"
+      ]
+    },
+    {
+      "id": "ios-host",
+      "kind": "platform-release",
+      "entry_paths": [
+        ".github/workflows/ios.yml",
+        "tools/check-ios-simulator-entitlements.sh"
+      ],
+      "marker_checks": [
+        {
+          "path": "crates/iptv-app/build.rs",
+          "substring": "Ok(\"macos\" | \"ios\")"
+        }
+      ],
+      "settings_renderer": "rust-native",
+      "compile_status": "rust-native",
+      "artifact_status": "rust-native",
+      "runtime_status": "rust-native",
+      "retirement_ready": false,
+      "evidence_paths": [],
+      "blocking_evidence": [
+        "iOS/iPadOS host does not support patina_embedded_ui",
+        "Requires Rust Settings renderer until iOS TSX embedding and device QA exist"
+      ]
+    },
+    {
+      "id": "tizen-nsh-wasm-host",
+      "kind": "platform-release",
+      "entry_paths": [
+        "hosts/tizen-nsh/Cargo.toml",
+        "hosts/tizen-nsh/src/lib.rs",
+        ".github/workflows/ci.yml"
+      ],
+      "marker_checks": [
+        {
+          "path": "hosts/tizen-nsh/src/lib.rs",
+          "substring": "Root::of::<iptv_app::App>()"
+        }
+      ],
+      "settings_renderer": "rust-native",
+      "compile_status": "rust-native",
+      "artifact_status": "rust-native",
+      "runtime_status": "rust-native",
+      "retirement_ready": false,
+      "evidence_paths": [],
+      "blocking_evidence": [
+        "Tizen wasm32 host boots Rust iptv_app::App directly without JS bundle embedding",
+        "Requires Rust Settings renderer for Tizen TV packaging"
+      ]
+    },
+    {
+      "id": "tui-host",
+      "kind": "platform-release",
+      "entry_paths": [
+        "crates/iptv-tui/src/main.rs"
+      ],
+      "marker_checks": [
+        {
+          "path": "crates/iptv-tui/src/main.rs",
+          "substring": "Root::of::<iptv_app::App>()"
+        }
+      ],
+      "settings_renderer": "rust-native",
+      "compile_status": "rust-native",
+      "artifact_status": "rust-native",
+      "runtime_status": "rust-native",
+      "retirement_ready": false,
+      "evidence_paths": [],
+      "blocking_evidence": [
+        "crates/iptv-tui loads Rust iptv_app::App directly without MixedRoot"
+      ]
+    },
+    {
+      "id": "app-headless-test-suite",
+      "kind": "test-host",
+      "entry_paths": [
+        "crates/iptv-app/tests/app/cov_settings_screen.rs",
+        "crates/iptv-app/src/stores/settings_screen.rs",
+        ".github/workflows/ci.yml"
+      ],
+      "marker_checks": [
+        {
+          "path": "crates/iptv-app/src/stores/settings_screen.rs",
+          "substring": "crate::screens::settings_view::layer("
+        }
+      ],
+      "settings_renderer": "rust-native",
+      "compile_status": "rust-native",
+      "artifact_status": "rust-native",
+      "runtime_status": "rust-native",
+      "retirement_ready": false,
+      "evidence_paths": [],
+      "blocking_evidence": [
+        "Headless CI test suite and settings_screen unit tests directly mount iptv_app::App and settings_view::layer",
+        "build.rs explicitly excludes patina_embedded_ui when test-support is enabled"
+      ]
+    },
+    {
+      "id": "native-player-integration-tests",
+      "kind": "test-host",
+      "entry_paths": [
+        "crates/iptv-app/tests/native_player.rs"
+      ],
+      "marker_checks": [
+        {
+          "path": "crates/iptv-app/tests/native_player.rs",
+          "substring": "Root::of::<iptv_app::App>()"
+        }
+      ],
+      "settings_renderer": "rust-native",
+      "compile_status": "rust-native",
+      "artifact_status": "rust-native",
+      "runtime_status": "rust-native",
+      "retirement_ready": false,
+      "evidence_paths": [],
+      "blocking_evidence": [
+        "Native player integration harness boots Root::of::<iptv_app::App>()"
+      ]
+    },
+    {
+      "id": "preview-examples-and-shots",
+      "kind": "tooling",
+      "entry_paths": [
+        "crates/iptv-app/examples/library_preview.rs",
+        "crates/iptv-app/examples/guide_window_preview.rs",
+        "crates/iptv-app/examples/page_state.rs",
+        "tools/ui-shot.py"
+      ],
+      "marker_checks": [
+        {
+          "path": "crates/iptv-app/examples/library_preview.rs",
+          "substring": "Root::of::<iptv_app::App>()"
+        }
+      ],
+      "settings_renderer": "rust-native",
+      "compile_status": "rust-native",
+      "artifact_status": "rust-native",
+      "runtime_status": "rust-native",
+      "retirement_ready": false,
+      "evidence_paths": [],
+      "blocking_evidence": [
+        "Preview examples and tools/ui-shot.py render Rust AppSource::Rust"
+      ]
+    },
+    {
+      "id": "ci-lint-and-contract-references",
+      "kind": "tooling",
+      "entry_paths": [
+        "crates/iptv-app/tests/app/catalog_lint.rs",
+        "tools/ci/ownership-contracts.py"
+      ],
+      "marker_checks": [
+        {
+          "path": "crates/iptv-app/tests/app/catalog_lint.rs",
+          "substring": "iptv-app/src/screens/settings_view/editors.rs"
+        },
+        {
+          "path": "tools/ci/ownership-contracts.py",
+          "substring": "iptv-app/src/screens/settings_view/editors.rs"
+        }
+      ],
+      "settings_renderer": "rust-native",
+      "compile_status": "rust-native",
+      "artifact_status": "rust-native",
+      "runtime_status": "rust-native",
+      "retirement_ready": false,
+      "evidence_paths": [],
+      "blocking_evidence": [
+        "catalog_lint.rs and ownership-contracts.py directly reference settings_view/editors.rs"
+      ]
+    }
+  ]
+}
