@@ -169,6 +169,8 @@ genuine variation. An event bus makes a required sequence harder to see.
 
 The [operation audit](coupling-audit/README.md) traces repeated decisions,
 including cases where two callers need different behavior on absence.
+The [dependency study](coupling-audit/topology.md) shows how to check whether
+a proposed operation breaks a cycle or moves it to another caller.
 
 A feature commands another feature only by calling a workflow's owner, or
 from a registered leave. A **workflow site** is a function (a hook closure

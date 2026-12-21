@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Patina · Dependency matrix</title>
+<style>
+body{font:15px/1.5 system-ui;color:#16293a;margin:3vh 3vw;background:#f6f8fa}
+h1{font-size:1.45rem;margin:0 0 .5rem}
+select{padding:.4rem;font:inherit}
+output{display:block;margin:.7rem 0;min-height:2em;font-family:monospace}
+div{overflow:auto;max-height:72vh;background:white;border:1px solid #cad6dd}
+table{border-spacing:1px;font:12px monospace}
+th{position:sticky;background:#f1f5f9;padding:3px}
+thead th{top:0;writing-mode:vertical-rl;text-align:right}
+tr th:first-child{left:0;z-index:1;text-align:left;white-space:nowrap}
+thead tr th:first-child{z-index:2;writing-mode:horizontal-tb}
+td{background:#f1f5f9;padding:0}
+button{border:0;cursor:pointer;font:inherit;padding:5px;min-width:30px}
+button:focus,button:hover{outline:2px solid #101e33}
+.direct{background:#c8e5fa;color:#103756}
+.both{background:#136862;color:white}
+.self{background:#cbd4da}
+.active{background:#ffe7ad}
+span{padding:.2em .45em}
+</style>
+<h1>Patina · Dependency matrix</h1>
+<label>View <select id="view"></select></label>
+<span class="direct">One direction</span> <span class="both">Both directions or joint edits</span>
+<output id="info"></output>
+<div><table aria-label="Dependency counts"></table></div>
+<script>
+const {layers, losses, symbols} = MATRIX_DATA;
+const view = document.querySelector("select"), info = document.querySelector("output");
+const table = document.querySelector("table");
+for (const name of Object.keys(layers)) view.add(new Option(name));
+function render() {
+  const [header, ...rows] = layers[view.value];
+  const history = view.value.startsWith("Joint");
+  info.textContent = history ? "Select a count to see joint changes in the 1,000-commit window."
+    : "Rows call columns. Select a count for details. Root views also show the effect of deleting that link.";
+  table.replaceChildren();
+  const head = table.createTHead().insertRow();
+  const body = table.createTBody();
+  function label(row, name, scope) {
+    const th = document.createElement("th");
+    th.scope = scope;
+    th.textContent = name;
+    row.append(th);
+    return th;
+  }
+  header.forEach((name,i) => label(head, i ? name : history ? "Module" : "Caller → owner", "col"));
+  let selected = [];
+  rows.forEach(([caller,...counts],i) => {
+    const row = body.insertRow();
+    const title = label(row, caller, "row");
+    counts.forEach((n,j) => {
+      const cell = row.insertCell();
+      if (i === j) cell.className = "self";
+      if (!Number(n)) return;
+      const target = header[j+1], key = caller + "/" + target;
+      const button = document.createElement("button");
+      button.className = Number(rows[j][i+1]) ? "both" : "direct";
+      button.textContent = n;
+      let text = history ? caller + " + " + target + " · " + n + " joint edits"
+        : caller + " → " + target + " · " + n + " observations";
+      const lost = losses[view.value]?.[key];
+      if (lost !== undefined) text += " · " + lost + " reachable pairs lost on removal";
+      if (view.selectedIndex === 0) text += " · " + symbols[key].join(", ");
+      button.setAttribute("aria-label", text);
+      button.onclick = button.onfocus = () => {
+        for (const th of selected) th.classList.remove("active");
+        selected = [title, head.cells[j+1]];
+        for (const th of selected) th.classList.add("active");
+        info.textContent = text;
+      };
+      cell.append(button);
+    });
+  });
+}
+view.onchange = render;
+render();
+</script>
+</html>

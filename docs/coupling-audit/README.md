@@ -7,6 +7,7 @@ identity and the lifetime of the request explicit. A feature can own many
 operations. A shared operation need not become a new service.
 
 The tables preserve that baseline. See [the six extracted operations](../async-ownership.md#operation-pilots) for the implementation and remaining limits.
+See the [dependency study](topology.md) for the measured changes and proposed boundary tests.
 
 ## What the scanner found
 
