@@ -151,25 +151,6 @@ pub(crate) fn surface(owner: Owner, rgb_hex: u32) -> Rgba {
     crate::tint(rgb_hex, alpha)
 }
 
-/// A touch or click on any control: clears the exit deadline, runs window-level
-/// touch side effects (cancelling pending external handoff outside PIN entry,
-/// clearing pending zap, noting browse activity, and claiming the focused row),
-/// and then updates input mode from `last_press`.
-pub(crate) fn touched(owner: Owner) {
-    apply(owner, ChromeCommand::SetExitDeadline(None));
-    let parental = crate::wiring::navigation::top_overlay(owner) == Some(Overlay::Parental);
-    if !parental {
-        crate::playback::external_player::cancel_pending(owner);
-    }
-    crate::root::player::command(owner, crate::root::player::PlayerCommand::CancelPendingZap);
-    crate::playback::browse_playback::activity(owner);
-    // A PIN entered over the guide picks no row of it.
-    if !parental {
-        crate::root::guide::command(owner, crate::root::guide::GuideCommand::ClaimRow);
-    }
-    apply(owner, ChromeCommand::ApplyLastPress);
-}
-
 /// Run caller-specific cleanup while the player is still fullscreen.
 /// Return whether this command was admitted without subscribing to the mode.
 pub(crate) fn return_to_browse_from_fullscreen(owner: Owner, before: impl FnOnce()) -> bool {

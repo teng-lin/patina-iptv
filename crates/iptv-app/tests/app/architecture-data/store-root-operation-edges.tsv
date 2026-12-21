@@ -250,7 +250,6 @@ playback/multiview/lifecycle.rs	root::search::close
 playback/multiview/lifecycle.rs	root::search::picking
 playback/multiview/pointer.rs	root::chrome::keys_shown
 playback/multiview/pointer.rs	root::chrome::mode
-playback/multiview/pointer.rs	root::chrome::touched
 playback/multiview/pointer.rs	root::multiview::MultiviewStep
 playback/multiview/pointer.rs	root::multiview::state
 playback/multiview/pointer.rs	root::multiview::state_untracked
@@ -435,7 +434,6 @@ playback/player_panels/card.rs	stores::panels::PanelsStore
 playback/player_panels/status.rs	stores::panels::MainHealthFact
 playback/player_panels/status.rs	stores::panels::PanelsStore
 playback/player_windows.rs	root::chooser::close_silent
-playback/player_windows.rs	root::chrome::touched
 playback/player_windows.rs	root::guide::GuideCommand
 playback/player_windows.rs	root::guide::command
 playback/player_windows.rs	root::guide::focus_channel_untracked
@@ -565,10 +563,6 @@ root/chooser.rs	stores::chooser::ChooserHooks
 root/chooser.rs	stores::chooser::ChooserStore
 root/chooser.rs	stores::window::WindowSet
 root/chooser.rs	stores::window::WindowSet.chooser
-root/chrome.rs	root::guide::GuideCommand
-root/chrome.rs	root::guide::command
-root/chrome.rs	root::player::PlayerCommand
-root/chrome.rs	root::player::command
 root/chrome.rs	root::shared::theme_facts
 root/chrome.rs	stores::chrome::ChromeCommand
 root/chrome.rs	stores::chrome::ChromeHooks
@@ -1321,7 +1315,6 @@ shell/app.rs	root::chrome::kit
 shell/app.rs	root::chrome::mode
 shell/app.rs	root::chrome::mode_untracked
 shell/app.rs	root::chrome::return_to_browse_from_fullscreen
-shell/app.rs	root::chrome::touched
 shell/app.rs	root::external_player::build_external_player_store
 shell/app.rs	root::favorites_editor::build_favorites_editor_store
 shell/app.rs	root::guide::build_guide_store
@@ -1838,7 +1831,6 @@ wiring/data/stored.rs	root::shared::data_version
 wiring/data/stored.rs	root::shared::library_version
 wiring/guide_window_walkthrough.rs	root::chrome::ChromeCommand
 wiring/guide_window_walkthrough.rs	root::chrome::apply
-wiring/listen.rs	root::chrome::touched
 wiring/listen.rs	root::media::is_local_muted
 wiring/listen.rs	root::media::player_on
 wiring/listen.rs	root::media::unmute_if_muted

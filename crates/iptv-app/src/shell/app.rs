@@ -280,7 +280,7 @@ fn ready_app(
         ..
     } = *stores;
     let controls = crate::wiring::playback_chrome::PlaybackChrome::new(chrome);
-    let touch = TouchHook::new(move || crate::root::chrome::touched(ui));
+    let touch = TouchHook::new(move || crate::shell::input::touched(ui));
     let playback_diagnostics = settings_wiring::bind(ui);
     let desktop_buffer = settings_wiring::bind_player_buffer(ui);
     browse_playback::bind(ui);
@@ -1403,7 +1403,7 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
         WindowSet::Secondary(stores) => (stores.guide, stores.shared, stores.chrome),
     };
     let kit = crate::kit::facts::Kit::new(shared.theme_facts(), chrome.input_facts());
-    let touch = TouchHook::new(move || crate::root::chrome::touched(ui));
+    let touch = TouchHook::new(move || crate::shell::input::touched(ui));
     let rows = element_ref();
     let groups = element_ref();
     // The focused channel's row and the selected group stay in view.
@@ -1516,7 +1516,7 @@ fn video_catcher(
             if e.clicks != 0 && swiped.with(std::mem::take) {
                 return;
             }
-            crate::root::chrome::touched(ui);
+            crate::shell::input::touched(ui);
             toggle_panels(ui);
             // A double click on the desktop: window full screen (the
             // first click's panels go again).
@@ -1613,7 +1613,7 @@ pub(crate) fn pointer_moved(ui: nsh_core::prelude::Owner, e: &MouseEvent) {
             ui,
             crate::root::chrome::ChromeCommand::SetLastPress(Input::Pointer),
         );
-        crate::root::chrome::touched(ui);
+        crate::shell::input::touched(ui);
     }
     crate::root::play_bar::pointer_moved(ui);
 }

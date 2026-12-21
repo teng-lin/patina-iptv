@@ -8,45 +8,45 @@ use crate::root::multiview::MultiviewStep;
 
 /// A tap (or click) on tile `index`; it also shows the pointer chrome.
 pub fn tap(ui: nsh_core::prelude::Owner, index: usize) {
-    crate::root::chrome::touched(ui);
+    crate::wiring::navigation::touched(ui);
     show_chrome(ui);
     apply_step(ui, MultiviewStep::Tap(index));
 }
 
 /// A long press on tile `index`: enlarges or reduces it.
 pub fn long_press(ui: nsh_core::prelude::Owner, index: usize) {
-    crate::root::chrome::touched(ui);
+    crate::wiring::navigation::touched(ui);
     apply_step(ui, MultiviewStep::ToggleEnlarge(index));
 }
 
 /// A tap on item `index` of the open dialog.
 pub fn choose(ui: nsh_core::prelude::Owner, index: usize) {
-    crate::root::chrome::touched(ui);
+    crate::wiring::navigation::touched(ui);
     apply_step(ui, MultiviewStep::Choose(index));
 }
 
 /// The toolbar's Add screen.
 pub fn add(ui: nsh_core::prelude::Owner) {
-    crate::root::chrome::touched(ui);
+    crate::wiring::navigation::touched(ui);
     apply_step(ui, MultiviewStep::Add);
 }
 
 /// The toolbar's Exit multiview: the active tile full screen.
 pub fn exit(ui: nsh_core::prelude::Owner) {
-    crate::root::chrome::touched(ui);
+    crate::wiring::navigation::touched(ui);
     apply_step(ui, MultiviewStep::Exit);
 }
 
 /// A tile's remove button.
 pub fn remove(ui: nsh_core::prelude::Owner, index: usize) {
-    crate::root::chrome::touched(ui);
+    crate::wiring::navigation::touched(ui);
     used_chrome(ui);
     apply_step(ui, MultiviewStep::RemoveTile(index));
 }
 
 /// A tile's Listen to this button: its sound plays, the others' not.
 pub fn listen(ui: nsh_core::prelude::Owner, index: usize) {
-    crate::root::chrome::touched(ui);
+    crate::wiring::navigation::touched(ui);
     used_chrome(ui);
     apply_step(ui, MultiviewStep::Listen(index));
 }
@@ -54,7 +54,7 @@ pub fn listen(ui: nsh_core::prelude::Owner, index: usize) {
 /// A tile's Sound on / Sound off (its speaker, its menu item): this tile's
 /// sound only.
 pub fn toggle_sound(ui: nsh_core::prelude::Owner, index: usize) {
-    crate::root::chrome::touched(ui);
+    crate::wiring::navigation::touched(ui);
     used_chrome(ui);
     apply_step(ui, MultiviewStep::ToggleSound(index));
 }
@@ -93,7 +93,7 @@ fn used_chrome(ui: nsh_core::prelude::Owner) {
 pub fn dismiss(ui: nsh_core::prelude::Owner) -> bool {
     let open = crate::root::multiview::state_untracked(ui).is_some_and(|m| m.dialog().is_some());
     if open {
-        crate::root::chrome::touched(ui);
+        crate::wiring::navigation::touched(ui);
         apply_step(ui, MultiviewStep::Tap(usize::MAX));
     }
     open

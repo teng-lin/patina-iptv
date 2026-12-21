@@ -1211,6 +1211,28 @@ fn release_controls(ui: nsh_core::prelude::Owner) {
     }
 }
 
+/// A touch or click on any control: clears the exit deadline, runs window-level
+/// touch side effects (cancelling pending external handoff outside PIN entry,
+/// clearing pending zap, noting browse activity, and claiming the focused row),
+/// and then updates input mode from `last_press`.
+pub(crate) fn touched(owner: nsh_core::prelude::Owner) {
+    crate::root::chrome::apply(
+        owner,
+        crate::root::chrome::ChromeCommand::SetExitDeadline(None),
+    );
+    let parental = crate::wiring::navigation::top_overlay(owner) == Some(Overlay::Parental);
+    if !parental {
+        crate::playback::external_player::cancel_pending(owner);
+    }
+    crate::root::player::command(owner, crate::root::player::PlayerCommand::CancelPendingZap);
+    crate::playback::browse_playback::activity(owner);
+    // A PIN entered over the guide picks no row of it.
+    if !parental {
+        crate::root::guide::command(owner, crate::root::guide::GuideCommand::ClaimRow);
+    }
+    crate::root::chrome::apply(owner, crate::root::chrome::ChromeCommand::ApplyLastPress);
+}
+
 fn apply(ui: nsh_core::prelude::Owner, key: RemoteKey, press: Press, action: Action, repeat: bool) {
     // A held key must not reopen a menu, toggle a favorite repeatedly or
     // turn a guide preview into fullscreen. Remapped keys can repeat too.
@@ -1332,7 +1354,7 @@ mod tests {
                 view()
                     .label("Unrelated touch")
                     .h(px(40.0))
-                    .on_press(move || crate::root::chrome::touched(ui)),
+                    .on_press(move || touched(ui)),
             )
     }
 
@@ -1376,3 +1398,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "input/touched_tests.rs"]
+mod touched_tests;
