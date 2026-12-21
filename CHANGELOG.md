@@ -5,6 +5,65 @@ All notable changes to Patina IPTV are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version
 is below 1.0, a minor release may change behavior.
 
+## [0.2.5-beta.7] - 2026-12-21
+
+The macOS and Windows downloads are preview builds.
+
+### Added
+
+- Windows builds now include the optional app-only VPN, which is off by
+  default. <!-- #1306 -->
+- New desktop windows can open Settings, browse movies and shows, and keep
+  playing when you close the original window. <!-- #1326 -->
+
+### Changed
+
+- VPN QR code scanning now uses the live camera viewfinder to recognize and
+  import VPN links and configs automatically without taking a photo. <!-- #1304 -->
+
+### Fixed
+
+- Switching streams or closing a window no longer lets delayed updates change
+  another window's playback or interrupt its recording. <!-- #1327 -->
+- Undoing a Sports confirmation after the original window closes can no longer
+  change another window's answers. <!-- #1329 -->
+- Sports Watch uses the correct window's schedule when multiple windows are
+  open. <!-- #1334 -->
+
+<!-- skipped:
+#1307 tests only: guard headless wait_for_started_work recheck against ABA races
+#1308 tests and CI: AnTT stability contracts for all 12 flake categories
+#1309 tests only: replay worker report gate against 121 AnTT traces
+#1310 tests only: retain one-shot recording replies across headless wait rechecks
+#1311 tests only: replay stability contracts 4, 5 and 12
+#1312 tests only: replay guide target, PiP and clock contracts against Rust
+#1313 tests only: complete shared replays for all 12 stability contracts
+#1314 tests and docs: audit stability contract callers and close relay/recording gaps
+#1315 tests only: retire all 35 direct-lock observer exceptions in app tests
+#1316 tests and docs: audit 195 negative assertions and fix four false passes
+#1317 tests only: prove negative observer safety and replay 18 event sequences
+#1318 tests and docs: verify negative assertions, overlapping imports and socket progress
+#1319 tests and docs: audit 1,933 direct assertions and strengthen delayed-action checks
+#1320 tests only: prove and replay tune dispatch vs player publication gap
+#1321 tests and CI: exercise clock waits/idle resets and bound macOS DMG commands
+#1322 tests and CI: test-stability admission check and changed-test repeats in CI
+#1323 tests and docs: close six false passes from stability warning review
+#1324 tests only: synchronize Sports guide clocks and enforce timestamp ordering in AnTT
+#1325 docs and proofs: desktop window symmetry ownership audit and AnTT contracts
+#1328 docs and proofs: audit shared operations and check Cast/Sports/Chrome contracts
+#1331 refactor: share playback, Guide, Sports and Back decisions across callers
+#1332 CI: switch macOS DMG staging to HFS+ with ditto --norsrc and codesign test
+#1333 CI and internal: exclude Windows temp dirs from Defender and trim backup staging I/O
+#1335 refactor: share multiview placement and grid publication across Live TV and Sports
+#1336 docs and tooling: measure dependency cycles and compare playback boundary changes
+#1337 refactor: move window sound resolution and Close/Stop handoff to root::media
+#1338 refactor: consolidate Live TV and Sports tune admission policy
+#1340 refactor: own touch input cleanup in shell::input::touched
+#1341 CI: recognize regular window projections in coupling scans
+#1342 refactor: move touch zap, playback reset and Sports recording to their owners
+#1343 refactor: let Sports Watch and Sports own retry presentation and panel choices
+-->
+
 ## [0.2.5-beta.6] - 2026-12-20
 
 The macOS and Windows downloads are preview builds.
@@ -1944,6 +2003,7 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
+[0.2.5-beta.7]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.6...v0.2.5-beta.7
 [0.2.5-beta.6]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.5...v0.2.5-beta.6
 [0.2.5-beta.5]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.4...v0.2.5-beta.5
 [0.2.5-beta.4]: https://github.com/teng-lin/patina-iptv/compare/v0.2.5-beta.3...v0.2.5-beta.4
