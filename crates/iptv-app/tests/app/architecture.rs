@@ -22,6 +22,7 @@ mod press_probes;
 mod round_two;
 mod seams;
 mod shared_test_hooks;
+mod sound_handoff;
 mod source;
 mod spawns;
 mod stability;

@@ -209,8 +209,10 @@ root/live_tune/tile.rs	tune_surface	builder-or-workflow	-
 root/media.rs	audible_volume	builder-or-workflow	-
 root/media.rs	build_media_store	builder-or-workflow	-
 root/media.rs	delay_ms	builder-or-workflow	-
+root/media.rs	end_window	builder-or-workflow	-
 root/media.rs	is_local_muted	fact	-
 root/media.rs	is_muted	builder-or-workflow	-
+root/media.rs	player_on	builder-or-workflow	-
 root/media.rs	set_local_muted	forwarder	-
 root/media.rs	set_volume	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
 root/media.rs	sleep_remaining_minutes	builder-or-workflow	-
@@ -406,7 +408,8 @@ root/player_windows.rs	admit_auxiliary	forwarder	-
 root/player_windows.rs	any_open	fact	-
 root/player_windows.rs	awaiting_pin	forwarder	-
 root/player_windows.rs	build_player_windows_store	builder-or-workflow	-
-root/player_windows.rs	command	builder-or-workflow	-
+root/player_windows.rs	command	command	-
+root/player_windows.rs	end_window	builder-or-workflow	-
 root/player_windows.rs	heard_alone	fact	-
 root/player_windows.rs	heard_untracked	fact	-
 root/player_windows.rs	is_on	fact	-
@@ -414,7 +417,6 @@ root/player_windows.rs	is_playing_channel	fact	-
 root/player_windows.rs	is_playing_channel_untracked	fact	-
 root/player_windows.rs	on_surface	fact	-
 root/player_windows.rs	on_surface_untracked	fact	-
-root/player_windows.rs	player_on	builder-or-workflow	-
 root/player_windows.rs	session_count	fact	-
 root/player_windows.rs	sessions	fact	-
 root/player_windows.rs	sessions_untracked	fact	-

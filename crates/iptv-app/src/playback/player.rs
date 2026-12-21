@@ -1300,10 +1300,7 @@ pub fn stop_surface(ui: nsh_core::prelude::Owner, surface: usize) {
     // A player window's stream ended (Stop, a refused or locked channel):
     // the window stays, playing nothing.
     if let Some(id) = crate::playback::player_windows::session_on(owner, surface) {
-        crate::root::player_windows::command(
-            owner,
-            crate::root::player_windows::WindowCommand::Stop(id),
-        );
+        crate::root::media::end_window(owner, id, crate::root::media::WindowEnd::Stop);
     }
 }
 
