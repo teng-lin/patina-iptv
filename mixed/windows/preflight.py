@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -58,6 +59,29 @@ REQUIRED_VPN_FILES = (
     "notices/native-crypto/AWS-LC-LICENSE.txt",
 )
 
+DESKTOP_TSX_BUNDLE_MARKERS = (
+    "patina/desktop",
+    "SettingsBridge",
+    "MixedRoot",
+    "tsx-settings",
+    "peerSettings",
+)
+
+DESKTOP_TSX_SOURCES = (
+    "App.tsx",
+    "Settings.tsx",
+    "SettingsPageView.tsx",
+    "TextEditor.tsx",
+    "Vpn.tsx",
+    "settingsTheme.ts",
+)
+
+_HEX64 = set("0123456789abcdef")
+
+
+def _is_sha256(val: object) -> bool:
+    return isinstance(val, str) and len(val) == 64 and all(c in _HEX64 for c in val)
+
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -65,6 +89,63 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 16), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _load_json_object(path: Path, label: str, errors: list[str]) -> dict | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        errors.append(f"invalid JSON in {label}: {exc}")
+        return None
+    if not isinstance(data, dict):
+        errors.append(f"{label} must contain a JSON object")
+        return None
+    return data
+
+
+def _parse_dep_info_tokens(dep_info_path: Path) -> list[str]:
+    text = dep_info_path.read_text(encoding="utf-8")
+    # Cargo .d files use makefile rules (`target: dep1 dep2 ...`), with `\ ` for spaces.
+    if ": " in text:
+        _, _, rhs = text.partition(": ")
+        raw = rhs
+    else:
+        raw = text
+    tokens: list[str] = []
+    for tok in re.split(r"(?<!\\)\s+", raw.strip()):
+        if not tok:
+            continue
+        tokens.append(tok.replace("\\ ", " ").replace("\\", "/"))
+    return tokens
+
+
+def _dep_has_component(tokens: list[str], component: str) -> bool:
+    suffix = f"/screens/settings_view/{component}.rs"
+    exact = f"screens/settings_view/{component}.rs"
+    return any(tok.endswith(suffix) or tok == exact for tok in tokens)
+
+
+def _dep_has_test_support(tokens: list[str]) -> bool:
+    return any(
+        tok.endswith("/src/test_support.rs")
+        or tok == "src/test_support.rs"
+        or "/src/test_support/" in tok
+        for tok in tokens
+    )
+
+
+def _dep_has_file(tokens: list[str], filename: str) -> bool:
+    suffix = f"/{filename}"
+    return any(tok.endswith(suffix) or tok == filename for tok in tokens)
+
+
+def _check_pe_magic(path: Path, label: str, errors: list[str]) -> None:
+    if not path.is_file() or path.is_symlink():
+        return
+    with path.open("rb") as f:
+        header = f.read(2)
+    if header != b"MZ":
+        errors.append(f"{label} does not start with Windows PE MZ header")
 
 
 def parse_ico_sizes(ico_bytes: bytes) -> set[int]:
@@ -147,22 +228,20 @@ def verify_contracts(repo_root: Path) -> list[str]:
     if not pin_path.is_file():
         errors.append("missing tools/mpv-runtime/runtime.json")
     else:
-        pin = json.loads(pin_path.read_text(encoding="utf-8"))
-        if pin.get("schema") != 1:
-            errors.append(f"unexpected runtime.json schema: {pin.get('schema')!r}")
-        for key in ("sha256", "dll_sha256", "source_sha256"):
-            val = pin.get(key)
-            if not isinstance(val, str) or len(val) != 64 or any(c not in "0123456789abcdef" for c in val):
-                errors.append(f"invalid {key} in tools/mpv-runtime/runtime.json")
-        egl = pin.get("egl_dll_sha256")
-        gles = pin.get("gles_dll_sha256")
-        if bool(egl) != bool(gles):
-            errors.append("incomplete ANGLE pins in tools/mpv-runtime/runtime.json")
-        for key, val in (("egl_dll_sha256", egl), ("gles_dll_sha256", gles)):
-            if val is not None and (
-                not isinstance(val, str) or len(val) != 64 or any(c not in "0123456789abcdef" for c in val)
-            ):
-                errors.append(f"invalid {key} in tools/mpv-runtime/runtime.json")
+        pin = _load_json_object(pin_path, "tools/mpv-runtime/runtime.json", errors)
+        if pin is not None:
+            if pin.get("schema") != 1:
+                errors.append(f"unexpected runtime.json schema: {pin.get('schema')!r}")
+            for key in ("sha256", "dll_sha256", "source_sha256"):
+                if not _is_sha256(pin.get(key)):
+                    errors.append(f"invalid {key} in tools/mpv-runtime/runtime.json")
+            egl = pin.get("egl_dll_sha256")
+            gles = pin.get("gles_dll_sha256")
+            if bool(egl) != bool(gles):
+                errors.append("incomplete ANGLE pins in tools/mpv-runtime/runtime.json")
+            for key, val in (("egl_dll_sha256", egl), ("gles_dll_sha256", gles)):
+                if val is not None and not _is_sha256(val):
+                    errors.append(f"invalid {key} in tools/mpv-runtime/runtime.json")
 
     # 3. Source icon.ico contains all 7 required Windows icon sizes.
     ico_path = repo_root / "crates/iptv-app/icon.ico"
@@ -181,16 +260,21 @@ def verify_contracts(repo_root: Path) -> list[str]:
     if not inv_path.is_file():
         errors.append("missing mixed/retirement-inventory.json")
     else:
-        inv = json.loads(inv_path.read_text(encoding="utf-8"))
-        by_id = {e["id"]: e for e in inv.get("entries", [])}
-        win_pkg = by_id.get("windows-package")
-        win_pilot = by_id.get("windows-embedded-pilot")
-        if not win_pkg or win_pkg.get("settings_renderer") != "rust-native" or win_pkg.get("retirement_ready"):
-            errors.append("windows-package must remain rust-native and retirement_ready=false")
-        if not win_pilot or win_pilot.get("settings_renderer") != "tsx-embedded":
-            errors.append("windows-embedded-pilot missing or wrong renderer in retirement-inventory.json")
-        elif win_pilot.get("retirement_ready"):
-            errors.append("windows-embedded-pilot cannot be retirement_ready=true without Windows native evidence")
+        inv = _load_json_object(inv_path, "mixed/retirement-inventory.json", errors)
+        if inv is not None:
+            entries = inv.get("entries")
+            if not isinstance(entries, list):
+                errors.append("mixed/retirement-inventory.json entries must be a list")
+            else:
+                by_id = {e["id"]: e for e in entries if isinstance(e, dict) and "id" in e}
+                win_pkg = by_id.get("windows-package")
+                win_pilot = by_id.get("windows-embedded-pilot")
+                if not win_pkg or win_pkg.get("settings_renderer") != "rust-native" or win_pkg.get("retirement_ready"):
+                    errors.append("windows-package must remain rust-native and retirement_ready=false")
+                if not win_pilot or win_pilot.get("settings_renderer") != "tsx-embedded":
+                    errors.append("windows-embedded-pilot missing or wrong renderer in retirement-inventory.json")
+                elif win_pilot.get("retirement_ready"):
+                    errors.append("windows-embedded-pilot cannot be retirement_ready=true without Windows native evidence")
 
     return errors
 
@@ -204,95 +288,144 @@ def inspect_stage(
     expect_mixed_ui: bool = False,
     bundle_path: Path | None = None,
     dep_info_path: Path | None = None,
+    tsx_source_dir: Path | None = None,
     expected_package_marker: str = "exe",
 ) -> list[str]:
     """Inspect a staged Windows package directory (portable across OSes)."""
     errors: list[str] = []
-    if not stage_dir.is_dir():
-        return [f"stage directory does not exist: {stage_dir}"]
+    if not stage_dir.is_dir() or stage_dir.is_symlink():
+        return [f"stage directory does not exist or is a symlink: {stage_dir}"]
 
     for rel in REQUIRED_BASE_STAGE_FILES:
         p = stage_dir / rel
-        if not p.is_file() or p.stat().st_size == 0:
+        if p.is_symlink():
+            errors.append(f"staged file must not be a symlink: {rel}")
+        elif not p.is_file() or p.stat().st_size == 0:
             errors.append(f"missing or empty staged file: {rel}")
 
     for rel in REQUIRED_BASE_STAGE_DIRS:
         p = stage_dir / rel
-        if not p.is_dir():
+        if p.is_symlink():
+            errors.append(f"staged directory must not be a symlink: {rel}")
+        elif not p.is_dir():
             errors.append(f"missing staged directory: {rel}")
+        elif not any(p.iterdir()):
+            errors.append(f"staged directory is empty: {rel}")
 
     # Exact patina-package marker (no trailing newline).
     marker_path = stage_dir / "patina-package"
-    if marker_path.is_file():
+    if marker_path.is_file() and not marker_path.is_symlink():
         actual_marker = marker_path.read_text(encoding="utf-8")
         if actual_marker != expected_package_marker:
             errors.append(
                 f"patina-package marker {actual_marker!r} != expected {expected_package_marker!r}"
             )
 
-    # PE magic check on Patina.exe.
+    # PE magic check on Patina.exe and base DLLs.
     exe_path = stage_dir / "Patina.exe"
     exe_bytes = b""
-    if exe_path.is_file():
+    if exe_path.is_file() and not exe_path.is_symlink():
         exe_bytes = exe_path.read_bytes()
         if not exe_bytes.startswith(b"MZ"):
             errors.append("Patina.exe does not start with Windows PE MZ header")
+    for dll_name in ("libmpv-2.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
+        _check_pe_magic(stage_dir / dll_name, dll_name, errors)
 
-    # Icon bytes and size check.
-    staged_ico = stage_dir / "icon.ico"
-    if staged_ico.is_file() and expected_ico_path.is_file():
-        ico_bytes = staged_ico.read_bytes()
-        if ico_bytes != expected_ico_path.read_bytes():
-            errors.append("staged icon.ico differs from crates/iptv-app/icon.ico")
-        try:
-            sizes = parse_ico_sizes(ico_bytes)
-            if sizes != REQUIRED_ICON_SIZES:
-                errors.append(f"staged icon.ico sizes {sorted(sizes)} != {sorted(REQUIRED_ICON_SIZES)}")
-        except ValueError as exc:
-            errors.append(f"invalid staged icon.ico: {exc}")
+    # Icon bytes and size check (fail closed if expected_ico_path is missing).
+    if not expected_ico_path.is_file():
+        errors.append(f"expected icon file missing: {expected_ico_path}")
+    else:
+        staged_ico = stage_dir / "icon.ico"
+        if staged_ico.is_file() and not staged_ico.is_symlink():
+            ico_bytes = staged_ico.read_bytes()
+            if ico_bytes != expected_ico_path.read_bytes():
+                errors.append("staged icon.ico differs from crates/iptv-app/icon.ico")
+            try:
+                sizes = parse_ico_sizes(ico_bytes)
+                if sizes != REQUIRED_ICON_SIZES:
+                    errors.append(f"staged icon.ico sizes {sorted(sizes)} != {sorted(REQUIRED_ICON_SIZES)}")
+            except ValueError as exc:
+                errors.append(f"invalid staged icon.ico: {exc}")
+
+    # Validate notices JSON files are parseable JSON objects.
+    for rel in ("notices/components.json", "notices/libmpv/sources.lock.json"):
+        p = stage_dir / rel
+        if p.is_file() and not p.is_symlink():
+            _load_json_object(p, rel, errors)
 
     # Pinned libmpv and optional ANGLE DLL hashes against runtime.json and components.json.
-    pin = json.loads(runtime_pin_path.read_text(encoding="utf-8"))
+    pin = _load_json_object(runtime_pin_path, str(runtime_pin_path), errors)
     comp_path = stage_dir / "notices/libmpv/components.json"
-    inventory = json.loads(comp_path.read_text(encoding="utf-8")) if comp_path.is_file() else {}
-    build_meta = inventory.get("build", {})
+    inventory = (
+        _load_json_object(comp_path, "notices/libmpv/components.json", errors)
+        if comp_path.is_file() and not comp_path.is_symlink()
+        else None
+    )
+    build_meta: dict = {}
+    if inventory is not None:
+        if inventory.get("schema") != 1:
+            errors.append(f"unexpected notices/libmpv/components.json schema: {inventory.get('schema')!r}")
+        raw_build = inventory.get("build")
+        if isinstance(raw_build, dict):
+            build_meta = raw_build
+        else:
+            errors.append("notices/libmpv/components.json missing 'build' object")
 
-    mpv_dll = stage_dir / "libmpv-2.dll"
-    if mpv_dll.is_file():
-        actual = sha256_file(mpv_dll)
-        if actual != pin.get("dll_sha256") or actual != build_meta.get("dll_sha256"):
-            errors.append("staged libmpv-2.dll SHA-256 does not match pinned runtime/components inventory")
+    if pin is not None:
+        if pin.get("schema") != 1:
+            errors.append(f"unexpected runtime.json schema: {pin.get('schema')!r}")
+        expected_mpv = pin.get("dll_sha256")
+        if not _is_sha256(expected_mpv):
+            errors.append("invalid dll_sha256 in runtime.json")
+        else:
+            mpv_dll = stage_dir / "libmpv-2.dll"
+            if mpv_dll.is_file() and not mpv_dll.is_symlink():
+                actual = sha256_file(mpv_dll)
+                if actual != expected_mpv or actual != build_meta.get("dll_sha256"):
+                    errors.append("staged libmpv-2.dll SHA-256 does not match pinned runtime/components inventory")
 
-    egl_expected = pin.get("egl_dll_sha256")
-    gles_expected = pin.get("gles_dll_sha256")
-    if bool(egl_expected) != bool(gles_expected):
-        errors.append("incomplete ANGLE pins in runtime.json")
-    for dll_name, expected, key in (
-        ("libEGL.dll", egl_expected, "egl_dll_sha256"),
-        ("libGLESv2.dll", gles_expected, "gles_dll_sha256"),
-    ):
-        dll_path = stage_dir / dll_name
-        if expected:
-            if not dll_path.is_file():
-                errors.append(f"missing pinned ANGLE DLL: {dll_name}")
-            else:
-                actual = sha256_file(dll_path)
-                if actual != expected or actual != build_meta.get(key):
-                    errors.append(f"staged {dll_name} SHA-256 does not match pinned runtime/components inventory")
-        elif dll_path.exists():
-            errors.append(f"unexpected unpinned {dll_name} in stage")
+        for prov_key in ("tag", "source_url", "source_sha256"):
+            if prov_key in pin and build_meta and build_meta.get(prov_key) != pin.get(prov_key):
+                errors.append(f"notices/libmpv/components.json build.{prov_key} mismatches runtime.json")
+
+        egl_expected = pin.get("egl_dll_sha256")
+        gles_expected = pin.get("gles_dll_sha256")
+        if bool(egl_expected) != bool(gles_expected):
+            errors.append("incomplete ANGLE pins in runtime.json")
+        for dll_name, expected, key in (
+            ("libEGL.dll", egl_expected, "egl_dll_sha256"),
+            ("libGLESv2.dll", gles_expected, "gles_dll_sha256"),
+        ):
+            dll_path = stage_dir / dll_name
+            if expected:
+                if not _is_sha256(expected):
+                    errors.append(f"invalid {key} in runtime.json")
+                elif dll_path.is_symlink():
+                    errors.append(f"staged ANGLE DLL must not be a symlink: {dll_name}")
+                elif not dll_path.is_file():
+                    errors.append(f"missing pinned ANGLE DLL: {dll_name}")
+                else:
+                    _check_pe_magic(dll_path, dll_name, errors)
+                    actual = sha256_file(dll_path)
+                    if actual != expected or actual != build_meta.get(key):
+                        errors.append(f"staged {dll_name} SHA-256 does not match pinned runtime/components inventory")
+            elif dll_path.exists() or dll_path.is_symlink():
+                errors.append(f"unexpected unpinned {dll_name} in stage")
 
     # VPN engine DLL + native crypto notices.
     vpn_dll = stage_dir / "iptv_tunnel.dll"
     if expect_vpn:
         for rel in REQUIRED_VPN_FILES:
             p = stage_dir / rel
-            if not p.is_file() or p.stat().st_size == 0:
+            if p.is_symlink():
+                errors.append(f"VPN engine file must not be a symlink: {rel}")
+            elif not p.is_file() or p.stat().st_size == 0:
                 errors.append(f"missing or empty VPN engine file: {rel}")
-    elif vpn_dll.exists():
+        _check_pe_magic(vpn_dll, "iptv_tunnel.dll", errors)
+    elif vpn_dll.exists() or vpn_dll.is_symlink():
         errors.append("unexpected iptv_tunnel.dll in stage built with --no-vpn")
 
-    # Optional TSX mixed-ui verification (bundle bytes embedded + .d dep-info excludes Rust renderer).
+    # TSX mixed-ui vs Rust-native rollback verification.
     if expect_mixed_ui:
         if not bundle_path or not bundle_path.is_file():
             errors.append("mixed-ui inspection requires --bundle pointing to compiled bundle.js")
@@ -300,19 +433,76 @@ def inspect_stage(
             bundle_bytes = bundle_path.read_bytes()
             if not bundle_bytes:
                 errors.append("compiled bundle.js is empty")
-            elif bundle_bytes not in exe_bytes:
-                errors.append("Patina.exe does not contain the compiled TSX bundle bytes")
+            else:
+                try:
+                    bundle_text = bundle_bytes.decode("utf-8")
+                except UnicodeDecodeError:
+                    errors.append("compiled bundle.js is not valid UTF-8")
+                    bundle_text = ""
+                for marker in DESKTOP_TSX_BUNDLE_MARKERS:
+                    if marker not in bundle_text:
+                        errors.append(f"compiled desktop bundle.js missing required marker {marker!r}")
+                if bundle_bytes not in exe_bytes:
+                    errors.append("Patina.exe does not contain the compiled TSX bundle bytes")
+                if tsx_source_dir is not None:
+                    if not tsx_source_dir.is_dir():
+                        errors.append(f"tsx source directory does not exist: {tsx_source_dir}")
+                    else:
+                        bundle_mtime = bundle_path.stat().st_mtime
+                        for src_name in DESKTOP_TSX_SOURCES:
+                            src_path = tsx_source_dir / src_name
+                            if not src_path.is_file():
+                                errors.append(f"missing desktop TSX source file: {src_name}")
+                            elif src_path.stat().st_mtime > bundle_mtime:
+                                errors.append(
+                                    f"stale TSX bundle: {src_name} is newer than {bundle_path.name}"
+                                )
         if not dep_info_path or not dep_info_path.is_file():
             errors.append("mixed-ui inspection requires --dep-info pointing to Cargo .d file")
         else:
-            inputs = dep_info_path.read_text(encoding="utf-8").replace("\\", "/")
+            tokens = _parse_dep_info_tokens(dep_info_path)
+            if _dep_has_test_support(tokens):
+                errors.append("mixed-ui build must not compile test_support fixture code")
+            if bundle_path and not _dep_has_file(tokens, bundle_path.name):
+                errors.append(
+                    f"Cargo .d dep-info does not reference compiled bundle {bundle_path.name!r}"
+                )
             for component in ("mixed", "device", "model/contract", "view", "editors"):
-                present = f"/screens/settings_view/{component}.rs" in inputs
+                present = _dep_has_component(tokens, component)
                 expected_present = component not in ("view", "editors")
                 if present != expected_present:
                     errors.append(
                         f"unexpected Settings renderer dependency {component} "
                         f"(present={present}, expected={expected_present})"
+                    )
+    else:
+        # Rollback / Rust-native shipping checks when dep-info or bundle is supplied.
+        if dep_info_path is not None:
+            if not dep_info_path.is_file():
+                errors.append(f"rollback dep-info file does not exist: {dep_info_path}")
+            else:
+                tokens = _parse_dep_info_tokens(dep_info_path)
+                if _dep_has_test_support(tokens):
+                    errors.append("Rust-native build must not compile test_support fixture code")
+                for component in ("view", "editors"):
+                    if not _dep_has_component(tokens, component):
+                        errors.append(
+                            f"Rust-native/rollback build missing native Settings renderer dependency {component}"
+                        )
+                if bundle_path and _dep_has_file(tokens, bundle_path.name):
+                    errors.append(
+                        f"Rust-native/rollback Cargo .d dep-info still references TSX bundle {bundle_path.name!r}"
+                    )
+        if bundle_path is not None:
+            if not bundle_path.is_file():
+                errors.append(f"rollback check bundle file does not exist: {bundle_path}")
+            else:
+                bundle_bytes = bundle_path.read_bytes()
+                if not bundle_bytes:
+                    errors.append("rollback check bundle.js is empty")
+                elif bundle_bytes in exe_bytes:
+                    errors.append(
+                        "Rust-native/rollback Patina.exe still embeds TSX bundle bytes"
                     )
 
     return errors
@@ -331,8 +521,9 @@ def main(argv: list[str] | None = None) -> int:
     p_stage.add_argument("--expected-icon", type=Path, default=REPO_ROOT / "crates/iptv-app/icon.ico")
     p_stage.add_argument("--no-vpn", action="store_true", help="Expect PATINA_VPN=0 layout without iptv_tunnel.dll")
     p_stage.add_argument("--expect-mixed-ui", action="store_true", help="Require embedded TSX bundle and no Rust renderer deps")
-    p_stage.add_argument("--bundle", type=Path, default=None, help="Compiled bundle.js for --expect-mixed-ui")
-    p_stage.add_argument("--dep-info", type=Path, default=None, help="Cargo .d dep-info for --expect-mixed-ui")
+    p_stage.add_argument("--bundle", type=Path, default=None, help="Compiled bundle.js (embedded for mixed-ui; forbidden for rollback)")
+    p_stage.add_argument("--dep-info", type=Path, default=None, help="Cargo .d dep-info for renderer/rollback verification")
+    p_stage.add_argument("--tsx-source-dir", type=Path, default=None, help="Optional mixed/ source dir for stale-TSX mtime check")
     p_stage.add_argument("--package-marker", default="exe", help="Expected patina-package marker content")
     p_stage.add_argument("--json", action="store_true", help="Emit JSON output")
 
@@ -358,6 +549,7 @@ def main(argv: list[str] | None = None) -> int:
             expect_mixed_ui=args.expect_mixed_ui,
             bundle_path=args.bundle,
             dep_info_path=args.dep_info,
+            tsx_source_dir=args.tsx_source_dir,
             expected_package_marker=args.package_marker,
         )
         payload = {
