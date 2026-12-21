@@ -2768,6 +2768,11 @@ fn mixed_settings_pages_route_other_and_cancel_vpn_import() {
     step(app.wait_for("id:tsx-settings >> id:row-vpn.enter_link"));
     // Phone setup must retire the TSX lease while its private modal is
     // present, then return to the same window's link editor and page.
+    let probe = std::env::var_os("PATINA_STALE_PROBE").is_some();
+    if probe {
+        step(app.press("id:tsx-settings >> id:probe"));
+        step(app.wait_for("id:tsx-settings >> id:probed"));
+    }
     step(app.press("id:tsx-settings >> id:row-vpn.setup_phone"));
     step(app.wait_for("id:settings-screen >> id:vpn-phone-setup"));
     step(app.wait_for_gone(
@@ -2778,6 +2783,11 @@ fn mixed_settings_pages_route_other_and_cancel_vpn_import() {
     step(app.wait_for("id:tsx-settings >> id:vpn-link-input"));
     step(app.press("id:tsx-settings >> id:vpn-link-cancel"));
     step(app.wait_for("id:tsx-settings >> id:active-page-vpn"));
+    if probe {
+        // Replay the old close command, then require a fresh action.
+        step(app.press("id:tsx-settings >> id:probe"));
+        step(app.wait_for("id:tsx-settings >> id:probed"));
+    }
     step(app.press("id:tsx-settings >> id:row-vpn.setup_phone"));
     step(app.press("id:vpn-phone-setup >> role:button[Cancel]"));
     step(app.wait_for("id:tsx-settings >> id:row-vpn.enter_link"));

@@ -49,7 +49,8 @@ PATINA_RUST_PEER=1 PATINA_MIXED_BUNDLE="$dir/single/bundle.js" "$bin" --exact "$
 # 4. Explicit stale/misrouted command probe bundle.
 python3 mixed/probe.py "$dir/probe.tsx"
 "$cli" build "$dir/probe.tsx" -o "$dir/probe"
-PATINA_STALE_PROBE=1 PATINA_MIXED_BUNDLE="$dir/probe/bundle.js" "$bin" --exact "$settings"
+PATINA_STALE_PROBE=1 PATINA_MIXED_BUNDLE="$dir/probe/bundle.js" "$bin" --exact "$settings" \
+    desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import --test-threads=1
 
 # Native performance surfaces remain usable with both optional slots omitted.
 sed '/guide={<NativeGuideGrid/d; /channels={<NativeChannelList/d' mixed/App.tsx >"$dir/no-native-slots.tsx"

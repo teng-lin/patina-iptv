@@ -12,7 +12,12 @@ function Pages(read: () => Frame) {
     const panel = read();
     const close = {surface: panel.surface, mount: panel.mount, version: panel.version,
                    action: panel.close, input: ""};
-    if (previous) SettingsPilot.send(previous);
+    if (previous) {
+      if (previous.surface === close.surface && previous.mount === close.mount) {
+        throw new Error("Settings reused the previous binding");
+      }
+      SettingsPilot.send(previous);
+    }
     const other = peer();
     if (other.close) {
       SettingsPilot.send({...close, surface: other.surface, version: other.version,
