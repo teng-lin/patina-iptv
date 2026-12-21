@@ -202,3 +202,118 @@ closed_reply_is_noop sl g closed = grind
 pub reply_preserves_peer : (st : WinState) (g : ℕ)
   → ((stepFixed (complete0 g) st).s1 ≡ st.s1) × ((stepFixed (complete1 g) st).s0 ≡ st.s0)
 reply_preserves_peer st g = (refl, refl)
+
+-- ============================================================================
+-- 5. Last-window pending close cancellation & reply identity:
+--    * Opening/reopening a window cancels any pending last-window close.
+--    * Reply identity (`pendingId`) prevents a stale pending close reply from
+--      closing a replacement/reopened window.
+-- ============================================================================
+
+pub record CloseState : Type 0 where
+  visibleWindows : ℕ
+  pending : Bool
+  pendingId : ℕ
+  nextCloseId : ℕ
+  appClosed : Bool
+
+pub data CloseEvent : Type 0 where
+  ceRequestLastClose : CloseEvent
+  ceReopenOrNewWindow : CloseEvent
+  ceCloseReply : ℕ → CloseEvent
+
+abbrev pub startClose : CloseState
+startClose = record {
+  visibleWindows = 1;
+  pending = false;
+  pendingId = 0;
+  nextCloseId = 1;
+  appClosed = false;
+}
+
+-- Fixed rule: reopen/new window cancels pending close (`pending = false, pendingId = 0`);
+-- close reply applies only when pending is still active AND its reply identity matches `pendingId`.
+abbrev pub stepCloseFixed : CloseEvent → CloseState → CloseState
+stepCloseFixed ceRequestLastClose st =
+  cond st.appClosed st
+    (cond st.pending st
+      (cond (eqb st.visibleWindows 1)
+        (record st { pending = true; pendingId = st.nextCloseId; nextCloseId = suc st.nextCloseId })
+        st))
+stepCloseFixed ceReopenOrNewWindow st =
+  cond st.appClosed st
+    (record st { visibleWindows = suc st.visibleWindows; pending = false; pendingId = 0 })
+stepCloseFixed (ceCloseReply rid) st =
+  cond st.pending
+    (cond (eqb st.pendingId rid)
+      (cond (eqb st.visibleWindows 1)
+        (record st { visibleWindows = 0; pending = false; pendingId = 0; appClosed = true })
+        st)
+      st)
+    st
+
+-- Hypothetical unkeyed rule (negative control): close reply ignores cancellation/identity.
+abbrev pub stepCloseUnkeyed : CloseEvent → CloseState → CloseState
+stepCloseUnkeyed (ceCloseReply _) st =
+  cond st.appClosed st (record st { visibleWindows = 0; pending = false; pendingId = 0; appClosed = true })
+stepCloseUnkeyed e st = stepCloseFixed e st
+
+pub runCloseWith : (CloseEvent → CloseState → CloseState) → CloseState → List CloseEvent → CloseState
+runCloseWith _ st [] = st
+runCloseWith step st (e ∷ es) = runCloseWith step (step e st) es
+
+abbrev pub runCloseFixed : CloseState → List CloseEvent → CloseState
+runCloseFixed st es = runCloseWith stepCloseFixed st es
+
+-- Counterexample: without cancellation/reply identity, stale reply 1 closes the replacement window.
+pub unkeyed_close_reply_kills_replacement :
+  let st = runCloseWith stepCloseUnkeyed startClose [ ceRequestLastClose, ceReopenOrNewWindow, ceCloseReply 1 ] in
+  (st.appClosed ≡ true) × (st.visibleWindows ≡ 0)
+unfolding runCloseWith
+unkeyed_close_reply_kills_replacement = (refl, refl)
+
+-- Witness: reopen/new window cancels pending close; late reply 1 is an exact no-op on replacement.
+pub reopen_cancels_pending_close_witness :
+  let reopened = runCloseFixed startClose [ ceRequestLastClose, ceReopenOrNewWindow ] in
+  let late = stepCloseFixed (ceCloseReply 1) reopened in
+  (late ≡ reopened) ×
+  (reopened.pending ≡ false) × (reopened.pendingId ≡ 0) ×
+  (reopened.visibleWindows ≡ 2) × (reopened.appClosed ≡ false)
+unfolding runCloseWith
+reopen_cancels_pending_close_witness = (refl, refl, refl, refl, refl)
+
+-- Positive success: matching reply 1 for uncancelled last-window pending close completes cleanly.
+pub legitimate_last_close_succeeds :
+  let st = runCloseFixed startClose [ ceRequestLastClose, ceCloseReply 1 ] in
+  (st.appClosed ≡ true) × (st.visibleWindows ≡ 0) × (st.pending ≡ false)
+unfolding runCloseWith
+legitimate_last_close_succeeds = (refl, refl, refl)
+
+-- Exact no-op lemmas for cancelled or mismatched close replies.
+pub cancelled_close_reply_is_noop : (st : CloseState) (rid : ℕ)
+  → st.pending ≡ false → stepCloseFixed (ceCloseReply rid) st ≡ st
+cancelled_close_reply_is_noop st rid cancelled = grind
+
+pub mismatched_close_reply_is_noop : (st : CloseState) (rid : ℕ)
+  → eqb st.pendingId rid ≡ false → stepCloseFixed (ceCloseReply rid) st ≡ st
+mismatched_close_reply_is_noop st rid mismatch = grind
+
+-- General safety invariant & theorem over arbitrary traces `es : List CloseEvent`.
+abbrev pub CloseSafe : CloseState → Type 0
+CloseSafe st =
+  (eqb st.nextCloseId 0 ≡ false) ×
+  ((st.pending ≡ true) → (st.visibleWindows ≡ 1) × (st.appClosed ≡ false) × (eqb st.pendingId 0 ≡ false)) ×
+  ((st.appClosed ≡ true) → (st.visibleWindows ≡ 0) × (st.pending ≡ false))
+
+close_step_safe : (e : CloseEvent) (st : CloseState) → CloseSafe st → CloseSafe (stepCloseFixed e st)
+close_step_safe ceRequestLastClose st h = grind (h)
+close_step_safe ceReopenOrNewWindow st h = grind (h)
+close_step_safe (ceCloseReply rid) st h = grind (h)
+
+close_run_safe : (es : List CloseEvent) (st : CloseState) → CloseSafe st → CloseSafe (runCloseFixed st es)
+unfolding runCloseWith
+close_run_safe [] st h = h
+close_run_safe (e ∷ es) st h = close_run_safe es (stepCloseFixed e st) (close_step_safe e st h)
+
+pub last_close_safe : (es : List CloseEvent) → CloseSafe (runCloseFixed startClose es)
+last_close_safe es = close_run_safe es startClose (refl, λ p. absurd (grind_qf only (p)), λ p. absurd (grind_qf only (p)))
