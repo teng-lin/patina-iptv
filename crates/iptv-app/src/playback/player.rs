@@ -1022,19 +1022,28 @@ fn apply_pause(ui: Owner, requested: Option<bool>) {
     }
 }
 
-/// Applies the guide's user-controlled playback block before any PIN check.
-pub fn allow_guide_channel(channel: usize) -> bool {
-    use iptv_core::guide::{PlaybackBlockReason, PlaybackEligibility};
-    match crate::wiring::runtime_owner::schedule().playback_eligibility(channel) {
-        PlaybackEligibility::Allowed => true,
-        PlaybackEligibility::Blocked(PlaybackBlockReason::Channel) => {
+/// Displays the viewer-facing notice for a guide channel or group block.
+pub(crate) fn present_guide_block(reason: iptv_core::guide::PlaybackBlockReason) {
+    use iptv_core::guide::PlaybackBlockReason;
+    match reason {
+        PlaybackBlockReason::Channel => {
             crate::kit::toast::notify(crate::kit::i18n::tr("Unblock this channel to play it."));
-            false
         }
-        PlaybackEligibility::Blocked(PlaybackBlockReason::Group) => {
+        PlaybackBlockReason::Group => {
             crate::kit::toast::notify(crate::kit::i18n::tr(
                 "Unblock the group to play this channel.",
             ));
+        }
+    }
+}
+
+/// Applies the guide's user-controlled playback block before any PIN check.
+pub fn allow_guide_channel(channel: usize) -> bool {
+    use iptv_core::guide::PlaybackEligibility;
+    match crate::wiring::runtime_owner::schedule().playback_eligibility(channel) {
+        PlaybackEligibility::Allowed => true,
+        PlaybackEligibility::Blocked(reason) => {
+            present_guide_block(reason);
             false
         }
     }

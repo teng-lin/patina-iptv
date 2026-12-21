@@ -185,7 +185,7 @@ root/live_tune.rs	tune_with_grant	forwarder	-
 root/live_tune/admission.rs	evaluate_capacity	builder-or-workflow	-
 root/live_tune/admission.rs	evaluate_entry	builder-or-workflow	-
 root/live_tune/admission.rs	may_open_locally	forwarder	-
-root/live_tune/admission.rs	present_entry_refusal	forwarder	-
+root/live_tune/admission.rs	present_entry_refusal	builder-or-workflow	-
 root/live_tune/listener.rs	TuneListener::register	builder-or-workflow	-
 root/live_tune/listener.rs	drop_work	builder-or-workflow	-
 root/live_tune/listener.rs	guide_start	builder-or-workflow	-

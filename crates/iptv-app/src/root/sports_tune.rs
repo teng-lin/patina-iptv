@@ -2570,15 +2570,27 @@ mod tests {
         });
     }
 
-    /// Policy-level unit check for the shared `evaluate_entry` and
-    /// `evaluate_capacity` helpers (does not itself prove callers route through
-    /// the helpers; see `live_tv_and_sports_production_entry_paths_enforce_shared_admission`
-    /// and headless `sports_watch` tests for end-to-end caller coverage).
+    /// Policy-level unit check for the shared `evaluate_entry`,
+    /// `present_entry_refusal`, and `evaluate_capacity` helpers:
+    /// - `evaluate_entry` is side-effect-free (emits 0 toasts) and returns typed
+    ///   `PlaybackBlockReason::Channel` vs. `PlaybackBlockReason::Group`.
+    /// - `evaluate_entry` reads the explicitly bound `owner.schedule()`, not the
+    ///   ambient `runtime_owner`, verified in both directions with differing owners.
+    /// - `present_entry_refusal` shows the channel vs. group notice once.
+    /// (Does not itself prove callers route through the helpers; see
+    /// `live_tv_and_sports_production_entry_paths_enforce_shared_admission` and
+    /// headless `sports_watch` tests for end-to-end caller coverage.)
     #[test]
     fn policy_level_shared_admission_helpers_classify_entry_and_capacity() {
+        use std::cell::RefCell;
+        use std::task::{Poll, Waker};
+
+        use iptv_core::guide::PlaybackBlockReason;
+
+        use crate::kit::toast;
         use crate::root::live_tune::{
             CapacityDecision, CapacityWait, CastScope, EntryDecision, LiveTuneEpoch,
-            evaluate_capacity, evaluate_entry,
+            evaluate_capacity, evaluate_entry, present_entry_refusal,
         };
         use crate::stores::fakes::playback_controllers_tests::{
             FixtureStores,
@@ -2586,6 +2598,7 @@ mod tests {
             tile::block_beta,
         };
         use crate::stores::shared::SharedCommand;
+        use crate::wiring::runtime_owner;
 
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
@@ -2593,14 +2606,20 @@ mod tests {
                 let ui = fx.owner;
                 crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
                 ui.run(|| {
+                    toast::provide_for_test();
                     LiveTuneEpoch::new(0).provide();
                     provide(ui);
                 });
-                let key = env
-                    .runtime
-                    .schedule()
+                let unblocked_schedule = env.runtime.schedule();
+                let key = unblocked_schedule
                     .channel_key(0)
                     .expect("seeded channel 0 key");
+                let group_key = unblocked_schedule.group_key(0);
+
+                // Second independent runtime holding the unblocked schedule.
+                let other_dir = tempfile::tempdir().expect("temp dir for second runtime");
+                let other = Rc::new(runtime_owner::new_runtime(other_dir.path().to_owned()));
+                other.set_test_schedule(Rc::clone(&unblocked_schedule));
 
                 assert_eq!(
                     evaluate_entry(ui, &env.runtime, CastScope::MainSurface, Playback::Live, 0),
@@ -2616,15 +2635,105 @@ mod tests {
                     ),
                     CapacityDecision::Available
                 );
+                assert_eq!(toast::shown_count_for_test(), 0);
+
+                // Channel block on env.runtime: evaluate_entry returns typed reason
+                // without side effects (0 toasts).
                 block_beta(&env).await;
                 assert_eq!(
                     evaluate_entry(ui, &env.runtime, CastScope::MainSurface, Playback::Live, 1),
-                    EntryDecision::GuideBlocked
+                    EntryDecision::GuideBlocked(PlaybackBlockReason::Channel)
                 );
                 assert_eq!(
                     evaluate_entry(ui, &env.runtime, CastScope::Independent, Playback::Live, 1),
-                    EntryDecision::GuideBlocked
+                    EntryDecision::GuideBlocked(PlaybackBlockReason::Channel)
                 );
+                assert_eq!(
+                    toast::shown_count_for_test(),
+                    0,
+                    "evaluate_entry must not emit a toast on channel block"
+                );
+
+                // Differing owners (direction 1): ambient runtime_owner is blocked
+                // env.runtime, but explicit owner is unblocked `other`.
+                assert_eq!(
+                    evaluate_entry(ui, &other, CastScope::MainSurface, Playback::Live, 1),
+                    EntryDecision::Local,
+                    "evaluate_entry must read the explicitly bound owner, not ambient runtime_owner"
+                );
+                // Differing owners (direction 2): ambient runtime_owner is unblocked
+                // `other`, but explicit owner is blocked `env.runtime`.
+                let decision_against_blocked =
+                    runtime_owner::with_runtime(Rc::clone(&other), || {
+                        evaluate_entry(ui, &env.runtime, CastScope::MainSurface, Playback::Live, 1)
+                    });
+                assert_eq!(
+                    decision_against_blocked,
+                    EntryDecision::GuideBlocked(PlaybackBlockReason::Channel),
+                    "evaluate_entry must read blocked explicit owner even when ambient runtime is unblocked"
+                );
+                assert_eq!(
+                    toast::shown_count_for_test(),
+                    0,
+                    "differing-owner evaluate_entry calls must remain side-effect-free"
+                );
+
+                // Group block on env.runtime: channel 0 is now blocked by Group.
+                iptv_runtime::commands::set_guide_block(
+                    &env.runtime,
+                    env.source_id,
+                    iptv_core::organization::BlockKind::Group,
+                    group_key,
+                    true,
+                )
+                .await
+                .expect("set group guide block");
+                let waker: Rc<RefCell<Option<Waker>>> = Rc::default();
+                let wake = Rc::clone(&waker);
+                env.runtime.bind(move |_| {
+                    if let Some(waker) = wake.borrow_mut().take() {
+                        waker.wake();
+                    }
+                });
+                iptv_runtime::data::organization_changed(&env.runtime, env.source_id);
+                std::future::poll_fn(|cx| {
+                    if env.runtime.schedule().playback_eligibility(0).is_allowed() {
+                        *waker.borrow_mut() = Some(cx.waker().clone());
+                        Poll::Pending
+                    } else {
+                        Poll::Ready(())
+                    }
+                })
+                .await;
+                env.runtime.unbind();
+
+                assert_eq!(
+                    evaluate_entry(ui, &env.runtime, CastScope::MainSurface, Playback::Live, 0),
+                    EntryDecision::GuideBlocked(PlaybackBlockReason::Group)
+                );
+                assert_eq!(
+                    toast::shown_count_for_test(),
+                    0,
+                    "evaluate_entry must not emit a toast on group block"
+                );
+
+                // Presentation emits the exact channel vs. group notice once each.
+                present_entry_refusal(
+                    ui,
+                    EntryDecision::GuideBlocked(PlaybackBlockReason::Channel),
+                );
+                assert_eq!(toast::shown_count_for_test(), 1);
+                assert_eq!(
+                    toast::shown_for_test().as_deref(),
+                    Some("Unblock this channel to play it.")
+                );
+                present_entry_refusal(ui, EntryDecision::GuideBlocked(PlaybackBlockReason::Group));
+                assert_eq!(toast::shown_count_for_test(), 2);
+                assert_eq!(
+                    toast::shown_for_test().as_deref(),
+                    Some("Unblock the group to play this channel.")
+                );
+
                 fx.dispose();
             })
         });
@@ -2632,12 +2741,14 @@ mod tests {
 
     /// Exercises real production entry paths (`live_tune::tune` for Live TV and
     /// `live_tune::reserve_driven` + `commit_driven` + `sports_tune::still_local`
-    /// for Sports) against a guide block. Combined with headless
+    /// for Sports) against a guide block, asserting each refusal shows the
+    /// channel-block notice exactly once. Combined with headless
     /// `sports_watch::a_channel_blocked_in_the_game_guide_stays_listed_and_choosing_it_is_refused`
     /// (which enters through `sports_tune::select` -> `sports_tune::admit`),
     /// forcing a refusal in `admission::evaluate_entry` breaks both callers.
     #[test]
     fn live_tv_and_sports_production_entry_paths_enforce_shared_admission() {
+        use crate::kit::toast;
         use crate::kit::tune_ticket::TuneGroup;
         use crate::root::live_tune::LiveTuneEpoch;
         use crate::stores::fakes::playback_controllers_tests::{
@@ -2653,6 +2764,7 @@ mod tests {
                 let ui = fx.owner;
                 crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
                 ui.run(|| {
+                    toast::provide_for_test();
                     LiveTuneEpoch::new(0).provide();
                     provide(ui);
                 });
@@ -2686,18 +2798,39 @@ mod tests {
                 );
 
                 block_beta(&env).await;
+                let before_live = toast::shown_count_for_test();
                 crate::root::live_tune::tune(ui, 1, Playback::Live, TuneGroup::Current);
                 assert_eq!(
                     crate::root::player::playing_untracked(ui),
                     Some(0),
                     "Live TV production entry must refuse a guide-blocked channel"
                 );
+                assert_eq!(
+                    toast::shown_count_for_test(),
+                    before_live + 1,
+                    "Live TV refusal must show the channel-block notice exactly once"
+                );
+                assert_eq!(
+                    toast::shown_for_test().as_deref(),
+                    Some("Unblock this channel to play it.")
+                );
+
+                let before_sports = toast::shown_count_for_test();
                 assert!(
                     matches!(
                         crate::root::live_tune::reserve_driven(ui, &beta, None),
                         Err(DrivenStop::Refused)
                     ),
                     "Sports production entry must refuse the same guide-blocked channel"
+                );
+                assert_eq!(
+                    toast::shown_count_for_test(),
+                    before_sports + 1,
+                    "Sports refusal must show the channel-block notice exactly once"
+                );
+                assert_eq!(
+                    toast::shown_for_test().as_deref(),
+                    Some("Unblock this channel to play it.")
                 );
                 assert!(still_local(ui, &env.runtime, Destination::Main, 0));
                 assert!(still_local(ui, &env.runtime, Destination::NewTile, 1));

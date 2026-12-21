@@ -98,6 +98,12 @@ pub(crate) fn shown_for_test() -> Option<String> {
     untracked(|| notice_of(0)?.message())
 }
 
+/// How many notices have been shown on the main window's notice line.
+#[cfg(test)]
+pub(crate) fn shown_count_for_test() -> u64 {
+    untracked(|| notice_of(0).map_or(0, |notice| notice.shown.get()))
+}
+
 /// Where a notice line sits in its window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Placement {

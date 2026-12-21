@@ -6,6 +6,7 @@
 //! caller-specific notice presentation, exact-airing evidence, and picker vs.
 //! verified distinctions intact.
 
+use iptv_core::guide::{PlaybackBlockReason, PlaybackEligibility};
 use iptv_library::SourceId;
 use iptv_runtime::{Runtime, model::LiveViewingCapacity};
 use nsh_core::prelude::{Owner, untracked};
@@ -34,13 +35,15 @@ pub(crate) enum EntryDecision {
     CastBusy,
     /// Non-live start refused because a cast target owns surface 0.
     CastBlocksLocal,
-    /// The guide channel is blocked (hidden or unplayable).
-    GuideBlocked,
+    /// The guide channel is blocked (by channel or group) in `owner`'s schedule.
+    GuideBlocked(PlaybackBlockReason),
 }
 
-/// Evaluates Cast and guide-channel admission policy without side effects.
-/// Both Live TV (`live_tune`) and Sports (`sports_tune`) call this single rule
-/// so one refusal-policy change exercises both entry points.
+/// Evaluates Cast and guide-channel admission policy without side effects
+/// (no toast notices, no reactive tracking, and reading `owner.schedule()`
+/// rather than the ambient runtime). Both Live TV (`live_tune`) and Sports
+/// (`sports_tune`) call this single rule so one refusal-policy change
+/// exercises both entry points.
 pub(crate) fn evaluate_entry(
     ui: Owner,
     owner: &Runtime,
@@ -53,14 +56,17 @@ pub(crate) fn evaluate_entry(
             return EntryDecision::CastBusy;
         }
         if playback != Playback::Live
-            && crate::playback::player::cast_playback(ui)
-                .restriction()
-                .is_some()
+            && untracked(|| {
+                crate::playback::player::cast_playback(ui)
+                    .restriction()
+                    .is_some()
+            })
         {
             return EntryDecision::CastBlocksLocal;
         }
-        if !crate::playback::player::allow_guide_channel(channel) {
-            return EntryDecision::GuideBlocked;
+        if let PlaybackEligibility::Blocked(reason) = owner.schedule().playback_eligibility(channel)
+        {
+            return EntryDecision::GuideBlocked(reason);
         }
         return if playback == Playback::Live && owner.cast_target().is_some() {
             EntryDecision::HandToCast
@@ -68,17 +74,17 @@ pub(crate) fn evaluate_entry(
             EntryDecision::Local
         };
     }
-    if !crate::playback::player::allow_guide_channel(channel) {
-        return EntryDecision::GuideBlocked;
+    if let PlaybackEligibility::Blocked(reason) = owner.schedule().playback_eligibility(channel) {
+        return EntryDecision::GuideBlocked(reason);
     }
     EntryDecision::Local
 }
 
-/// Presents the standard Cast refusal notice for a refused [`EntryDecision`].
-/// Callers remain free to present their own notices or handle `GuideBlocked`.
+/// Presents the viewer-facing notice for a refused [`EntryDecision`] (Cast
+/// busy, Cast local-playback block, or guide channel/group block).
 pub(crate) fn present_entry_refusal(ui: Owner, decision: EntryDecision) {
     match decision {
-        EntryDecision::Local | EntryDecision::HandToCast | EntryDecision::GuideBlocked => {}
+        EntryDecision::Local | EntryDecision::HandToCast => {}
         EntryDecision::CastBusy => {
             crate::kit::toast::notify(crate::kit::i18n::tr(
                 "Wait for the current cast request to finish.",
@@ -86,6 +92,9 @@ pub(crate) fn present_entry_refusal(ui: Owner, decision: EntryDecision) {
         }
         EntryDecision::CastBlocksLocal => {
             let _ = crate::root::cast::refuse_local_playback(ui);
+        }
+        EntryDecision::GuideBlocked(reason) => {
+            crate::playback::player::present_guide_block(reason);
         }
     }
 }
