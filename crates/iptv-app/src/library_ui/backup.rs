@@ -17,6 +17,9 @@ use crate::kit::ui_kit::{self, FocusScroll};
 use crate::stores::backup::{BackupStore, RestoreChoice};
 use crate::theme::{LIST_TEXT, RADIUS};
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod model;
+
 pub(crate) fn layer(
     store: BackupStore,
     kit: Kit,
@@ -28,6 +31,33 @@ pub(crate) fn layer(
         Some(id) => untracked(move || screen(store, id, kit, touch, covered)),
         None => view(),
     })
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(model::Model) + Copy + 'static,
+    covered: impl Fn() -> bool + Copy + 'static,
+    store: BackupStore,
+    kit: Kit,
+    touch: TouchHook,
+) -> impl IntoElement {
+    if let Some(slot) = slot {
+        return when(
+            move || slot.get().is_some() && store.review_id().is_some(),
+            move || {
+                bind(model::Model::mount(store).with_kit(kit));
+                view()
+                    .absolute()
+                    .inset_0()
+                    .accessibility_elements_hidden(covered)
+                    .child(slot.place(|s| s.absolute().inset_0()))
+            },
+        )
+        .otherwise(move || layer(store, kit, touch, covered))
+        .into_element();
+    }
+    layer(store, kit, touch, covered).into_element()
 }
 
 fn screen(

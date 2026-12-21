@@ -2,6 +2,8 @@
 #[cfg(feature = "mixed-screens")]
 use std::rc::Rc;
 #[cfg(feature = "mixed-screens")]
+mod backup;
+#[cfg(feature = "mixed-screens")]
 mod recordings;
 #[cfg(feature = "mixed-screens")]
 mod search;
@@ -41,6 +43,8 @@ pub struct MixedRootProps {
     pub peer_settings: Prop<Option<Slot>>,
     pub peer_settings_2: Prop<Option<Slot>>,
     pub peer_settings_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub backup: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub search_title: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -180,6 +184,7 @@ pub fn registry() -> Registry {
     #[cfg(feature = "mixed-screens")]
     r.register::<NativeChannelList>()
         .register::<NativeGuideGrid>()
+        .module::<backup::BackupPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
         .module::<recordings::RecordingsPilot>()
@@ -261,6 +266,15 @@ pub(crate) fn recordings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
         })
 }
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) use backup::bind as bind_backup;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn backup_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .and_then(|props| (surface == 0).then_some(props.backup))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,6 +313,7 @@ mod tests {
             assert_eq!(
                 modules,
                 vec![
+                    "BackupPilot",
                     "RecordingsPilot",
                     "SearchPilot",
                     "SettingsBridge",

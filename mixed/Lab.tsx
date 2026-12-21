@@ -1,5 +1,6 @@
 // Experimental screens are exercised separately from the desktop Settings build.
 import { nativeModule } from "nsh";
+import { Backup } from "./Backup";
 import { Recordings } from "./Recordings";
 import { Sports, sportsFrame } from "./Sports";
 import { Updates } from "./Updates";
@@ -10,9 +11,10 @@ import { Window } from "nsh/desktop";
 import { editorFor } from "./TextEditor";
 import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
 
-const { RecordingsPilot, SearchPilot, UpdatesPilot, NativeGuideGrid, NativeChannelList } =
+const { BackupPilot, RecordingsPilot, SearchPilot, UpdatesPilot, NativeGuideGrid, NativeChannelList } =
   nativeModule<typeof import("./native")>("patina/desktop");
 const [
+  backupMain,
   searchMain,
   searchPeer,
   searchPeer2,
@@ -28,6 +30,7 @@ const [
   peer2,
   peer3,
 ] = await Promise.all([
+  BackupPilot.frame(0),
   SearchPilot.frame(0),
   SearchPilot.frame(1),
   SearchPilot.frame(2),
@@ -53,6 +56,7 @@ mount(() => {
     <>
       <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
       <MixedRoot
+        backup={<View testID="tsx-backup" style={{ flex: 1 }}>{() => Backup(backupMain())}</View>}
         searchTitle={search.title}
         searchControls={search.controls}
         searchHint={search.hint}

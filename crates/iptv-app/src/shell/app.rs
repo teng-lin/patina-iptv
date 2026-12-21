@@ -1424,9 +1424,25 @@ fn ui_layers(
             move || Overlay::Wizard.accessibility_covered(ui),
             move || crate::root::sports::exploring(ui),
         ))
-        .child(backup::layer(backup, kit, touch, move || {
-            Overlay::RestoreReview.accessibility_covered(ui)
-        }))
+        .child({
+            let covered = move || Overlay::RestoreReview.accessibility_covered(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                backup::mixed_layer(
+                    crate::mixed::backup_slot(surface),
+                    move |model| crate::mixed::bind_backup(surface, model, touch),
+                    covered,
+                    backup,
+                    kit,
+                    touch,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                backup::layer(backup, kit, touch, covered)
+            }
+        })
         .child(crate::library_ui::device_sync::layer(
             device_sync,
             kit,

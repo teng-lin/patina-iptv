@@ -135,6 +135,7 @@ Overlay::keeps_pointer_from_play_bar	playback/player_windows.rs	1
 Overlay::keeps_pointer_from_play_bar	shell/app.rs	1
 Overlay::top	shell/overlays.rs	1
 library_ui::backup	shell/app.rs	1
+library_ui::backup	shell/mixed/backup.rs	1
 library_ui::custom_groups	shell/app.rs	1
 library_ui::device_sync	shell/app.rs	1
 library_ui::epg_sources_view	shell/app.rs	1
