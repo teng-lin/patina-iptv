@@ -116,14 +116,23 @@ fn can_restore_backup() -> bool {
     crate::host::HAS_WORKERS && crate::root::backup::pickers().open
 }
 
+/// Apply a synchronous recovery transition to the current window's failure.
+/// Only `store_failed_in` installs a new failure. A late callback cannot
+/// recreate one after recovery or window disposal.
+fn edit_failure<R>(owner: Owner, edit: impl FnOnce(&mut StoreFailure) -> R) -> Option<R> {
+    let mut failure = crate::root::chrome::store_startup_failure_untracked(owner)?;
+    let result = edit(&mut failure);
+    crate::root::chrome::apply(
+        owner,
+        crate::root::chrome::ChromeCommand::SetStoreStartupFailure(Some(failure)),
+    );
+    Some(result)
+}
+
 pub(crate) fn set_restore_available(owner: Owner, available: bool) {
-    if let Some(mut failure) = crate::root::chrome::store_startup_failure_untracked(owner) {
+    edit_failure(owner, |failure| {
         failure.controls.set_restore_available(available);
-        crate::root::chrome::apply(
-            owner,
-            crate::root::chrome::ChromeCommand::SetStoreStartupFailure(Some(failure)),
-        );
-    }
+    });
 }
 
 pub(crate) fn store_failed(
@@ -232,42 +241,25 @@ fn store_failed_in(
 }
 
 fn change_controls(owner: Owner, f: impl FnOnce(&mut Recovery) -> bool) -> bool {
-    let Some(mut failure) = crate::root::chrome::store_startup_failure_untracked(owner) else {
-        return false;
-    };
-    let changed = f(&mut failure.controls);
-    crate::root::chrome::apply(
-        owner,
-        crate::root::chrome::ChromeCommand::SetStoreStartupFailure(Some(failure)),
-    );
-    changed
+    edit_failure(owner, |failure| f(&mut failure.controls)).unwrap_or(false)
 }
 
 fn change_effect(owner: Owner, f: impl FnOnce(&mut Recovery) -> Effect) -> Effect {
-    let Some(mut failure) = crate::root::chrome::store_startup_failure_untracked(owner) else {
-        return Effect::None;
-    };
-    let effect = f(&mut failure.controls);
-    if effect != Effect::None || failure.controls.confirming_start_fresh().is_some() {
-        failure.notice = None;
-    }
-    crate::root::chrome::apply(
-        owner,
-        crate::root::chrome::ChromeCommand::SetStoreStartupFailure(Some(failure)),
-    );
-    effect
+    edit_failure(owner, |failure| {
+        let effect = f(&mut failure.controls);
+        if effect != Effect::None || failure.controls.confirming_start_fresh().is_some() {
+            failure.notice = None;
+        }
+        effect
+    })
+    .unwrap_or(Effect::None)
 }
 
 fn finish_work(owner: Owner, notice: Option<Notice>) {
-    let Some(mut failure) = crate::root::chrome::store_startup_failure_untracked(owner) else {
-        return;
-    };
-    failure.controls.finish_work();
-    failure.notice = notice;
-    crate::root::chrome::apply(
-        owner,
-        crate::root::chrome::ChromeCommand::SetStoreStartupFailure(Some(failure)),
-    );
+    edit_failure(owner, |failure| {
+        failure.controls.finish_work();
+        failure.notice = notice;
+    });
 }
 
 fn controls(owner: Owner) -> Option<Recovery> {
@@ -437,5 +429,174 @@ pub(crate) fn store_failure_key(ui: nsh_core::prelude::Owner, action: iptv_nav::
             Action::MoveDown => scroll.scroll_by(distance),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, path::PathBuf, rc::Rc};
+
+    use nsh_core::element::create_root;
+    use nsh_core::prelude::{effect, signal};
+
+    use super::*;
+    use crate::kit::facts::SettingsFacts;
+    use crate::root::chrome::{self, ChromeCommand};
+    use crate::stores::window::{FixtureStores, WindowSet};
+
+    fn window() -> Owner {
+        create_root(|| {
+            let owner = Owner::current();
+            let store = chrome::build_chrome_store(owner, SettingsFacts::new(signal(0)));
+            FixtureStores::default().with(store).provide();
+        })
+        .0
+    }
+
+    fn install_failure(owner: Owner, cause: Cause, path: &str) {
+        let controls = Recovery::for_cause(cause.recovery_cause(), Retry::Ready);
+        chrome::apply(
+            owner,
+            ChromeCommand::SetStoreStartupFailure(Some(StoreFailure {
+                path: Some(PathBuf::from(path)),
+                suppress_path_in_details: true,
+                cause,
+                controls,
+                notice: Some(Notice::Message("initial notice")),
+            })),
+        );
+    }
+
+    #[test]
+    fn recovery_edits_preserve_effects_notices_and_the_current_failure() {
+        crate::stores::fakes::playback_controllers_tests::run_headless_async(|_| {
+            Box::pin(async {
+                let owner = window();
+                install_failure(owner, Cause::Corrupt, "generated-original.sqlite");
+
+                set_restore_available(owner, false);
+                assert!(
+                    !controls(owner)
+                        .unwrap()
+                        .actions()
+                        .contains(&RecoveryAction::RestoreBackup)
+                );
+                assert!(change_controls(owner, |controls| controls.step(1)));
+                assert_eq!(change_effect(owner, Recovery::select_focused), Effect::None);
+                assert!(controls(owner).unwrap().details());
+                assert!(matches!(
+                    chrome::store_startup_failure_untracked(owner)
+                        .unwrap()
+                        .notice,
+                    Some(Notice::Message("initial notice"))
+                ));
+                assert!(store_failure_back(owner));
+
+                assert_eq!(
+                    change_effect(owner, |controls| controls
+                        .activate(RecoveryAction::StartFresh)),
+                    Effect::None
+                );
+                assert!(controls(owner).unwrap().confirming_start_fresh().is_some());
+                assert!(
+                    chrome::store_startup_failure_untracked(owner)
+                        .unwrap()
+                        .notice
+                        .is_none()
+                );
+                assert_eq!(
+                    change_effect(owner, Recovery::confirm_start_fresh),
+                    Effect::StartFresh
+                );
+                assert!(controls(owner).unwrap().starting_fresh());
+                finish_work(owner, Some(Notice::Message("work failed")));
+                assert!(!controls(owner).unwrap().working());
+                assert!(matches!(
+                    chrome::store_startup_failure_untracked(owner)
+                        .unwrap()
+                        .notice,
+                    Some(Notice::Message("work failed"))
+                ));
+
+                install_failure(
+                    owner,
+                    Cause::Other("replacement"),
+                    "generated-replacement.sqlite",
+                );
+                set_restore_available(owner, true);
+                assert_eq!(
+                    change_effect(owner, |controls| controls.activate(RecoveryAction::Retry)),
+                    Effect::Retry
+                );
+                let current = chrome::store_startup_failure_untracked(owner).unwrap();
+                assert_eq!(
+                    current.path,
+                    Some(PathBuf::from("generated-replacement.sqlite"))
+                );
+                assert_eq!(current.controls.cause(), RecoveryCause::Other);
+                assert_eq!(current.controls.retry(), Retry::Checking);
+                assert!(current.notice.is_none());
+                owner.dispose();
+            })
+        });
+    }
+
+    #[test]
+    fn recovery_edits_skip_absent_windows_and_do_not_subscribe_or_republish_noops() {
+        crate::stores::fakes::playback_controllers_tests::run_headless_async(|_| {
+            Box::pin(async {
+                let owner = window();
+                let absent = |owner| {
+                    assert!(!change_controls(owner, |_| panic!(
+                        "absent control edit ran"
+                    )));
+                    assert_eq!(
+                        change_effect(owner, |_| panic!("absent effect edit ran")),
+                        Effect::None
+                    );
+                    set_restore_available(owner, true);
+                    finish_work(owner, None);
+                    assert!(controls(owner).is_none());
+                };
+                absent(owner);
+                install_failure(owner, Cause::Corrupt, "generated-parent.sqlite");
+                let (child, ()) =
+                    owner.run(|| create_root(|| WindowSet::begin_secondary(Owner::current())));
+                absent(child);
+                child.dispose();
+                absent(child);
+                assert_eq!(
+                    controls(owner).unwrap().focus(),
+                    RecoveryAction::RestoreBackup
+                );
+
+                let edit_runs = Rc::new(Cell::new(0));
+                let read_runs = Rc::new(Cell::new(0));
+                owner.run(|| {
+                    let edit_runs = Rc::clone(&edit_runs);
+                    effect(move || {
+                        edit_runs.set(edit_runs.get() + 1);
+                        assert!(!change_controls(owner, |_| false));
+                    });
+                    let read_runs = Rc::clone(&read_runs);
+                    effect(move || {
+                        let _ = controls(owner);
+                        read_runs.set(read_runs.get() + 1);
+                    });
+                });
+                assert_eq!((edit_runs.get(), read_runs.get()), (1, 1));
+                set_restore_available(owner, true);
+                assert_eq!((edit_runs.get(), read_runs.get()), (1, 1));
+                set_restore_available(owner, false);
+                assert_eq!((edit_runs.get(), read_runs.get()), (1, 2));
+
+                chrome::apply(owner, ChromeCommand::SetStoreStartupFailure(None));
+                absent(owner);
+                assert_eq!((edit_runs.get(), read_runs.get()), (1, 3));
+
+                owner.dispose();
+                absent(owner);
+            })
+        });
     }
 }
