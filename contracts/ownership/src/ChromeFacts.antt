@@ -212,3 +212,182 @@ pub tracked_vs_untracked_limits : (lk : ChromeLookup) (s : LiveChrome)
     ((narrowReadInput rmTracked (clReady s)).subscribed ≡ true) ×
     ((narrowReadMode rmTracked (clReady s)).subscribed ≡ true)
 tracked_vs_untracked_limits lk s = (refl, refl, refl, refl, refl, refl, refl, refl)
+
+-- ============================================================================
+-- 3. Guarded return to browse (`shell/app.rs:824-832`, `root/search.rs:91-99`,
+--    `root/organization.rs:216-227`, `kit/mode.rs:110`):
+--    Callers check `mode_untracked(ui) == ViewMode::Fullscreen` before applying
+--    `Action::ReturnToBrowse`, because `ReturnToBrowse` unconditionally resets
+--    `Navigation::Browse(None)` (clearing an active browse layout override).
+-- ============================================================================
+
+abbrev pub isFullscreen : ViewMode → Bool
+isFullscreen vmGuide = false
+isFullscreen vmOverlay = false
+isFullscreen vmFullscreen = true
+
+-- Current caller sequence: read `curMode`, guard on `vmFullscreen`, then `curApply`.
+abbrev pub curReturnToBrowse : ViewMode → ChromeLookup → ChromeLookup
+curReturnToBrowse bdef lk =
+  cond (isFullscreen (curMode lk)) (curApply (ccSetMode bdef) lk) lk
+
+-- Proposed single store operation: applies `ReturnToBrowse` only when ready and fullscreen.
+abbrev pub narrowReturnToBrowse : ViewMode → ChromeLookup → ChromeLookup
+narrowReturnToBrowse _ clMissing = clMissing
+narrowReturnToBrowse _ clInstalling = clInstalling
+narrowReturnToBrowse bdef (clReady s) =
+  cond (isFullscreen s.vm) (clReady (applyLive (ccSetMode bdef) s)) (clReady s)
+
+-- Unsafe unguarded return to browse: drops the fullscreen check and clobbers `vmOverlay`.
+abbrev pub naiveUnguardedReturnToBrowse : ViewMode → ChromeLookup → ChromeLookup
+naiveUnguardedReturnToBrowse bdef lk = curApply (ccSetMode bdef) lk
+
+pub unguarded_return_to_browse_clobbers_overlay :
+  let s : LiveChrome = record { inp = ikKeys; vm = vmOverlay; remoteBack = false; cmdsApplied = 0 } in
+  (curReturnToBrowse vmGuide (clReady s) ≡ clReady s) ×
+  (narrowReturnToBrowse vmGuide (clReady s) ≡ clReady s) ×
+  (curMode (naiveUnguardedReturnToBrowse vmGuide (clReady s)) ≡ vmGuide)
+unguarded_return_to_browse_clobbers_overlay = (refl, refl, refl)
+
+pub return_to_browse_equiv : (bdef : ViewMode) (lk : ChromeLookup)
+  → narrowReturnToBrowse bdef lk ≡ curReturnToBrowse bdef lk
+return_to_browse_equiv _ clMissing = refl
+return_to_browse_equiv _ clInstalling = refl
+return_to_browse_equiv bdef (clReady s) = refl
+
+pub return_to_browse_guards_non_fullscreen : (bdef : ViewMode) (s : LiveChrome)
+  → (s.vm ≡ vmGuide → narrowReturnToBrowse bdef (clReady s) ≡ clReady s) ×
+    (s.vm ≡ vmOverlay → narrowReturnToBrowse bdef (clReady s) ≡ clReady s)
+return_to_browse_guards_non_fullscreen bdef s = (grind_qf, grind_qf)
+
+-- ============================================================================
+-- 4. Conditional edit on existing startup failure vs separate replacement
+--    (`shell/startup_view.rs:111-118, 129-263`):
+--    * `set_restore_available`, `change_controls`, `change_effect`, `finish_work`
+--      read `store_startup_failure_untracked`; when absent (or store missing/installing)
+--      they do nothing and return the absent default (`false` / `Effect::None`).
+--    * Notice decisions at base:
+--      - `set_restore_available` and `change_controls` preserve `notice`.
+--      - `change_effect` clears `notice` iff `hasEffect || confirmingFresh`.
+--      - `finish_work` sets `notice` to the supplied `Option<Notice>`.
+--    * `store_failed_in` is kept separate because it installs a failure even when
+--      none existed and always resets `notice` to `None` (while missing/installing
+--      store still drops the write).
+-- ============================================================================
+
+pub record FailureRec : Type 0 where
+  restoreAvail : Bool
+  confirmingFresh : Bool
+  hasNotice : Bool
+  edits : ℕ
+
+pub data FailureSlot : Type 0 where
+  fsNone : FailureSlot
+  fsSome : FailureRec → FailureSlot
+
+pub data FailureLookup : Type 0 where
+  flMissing : FailureLookup
+  flInstalling : FailureLookup
+  flReady : FailureSlot → FailureLookup
+
+pub data FailureOp : Type 0 where
+  foSetRestore : Bool → FailureOp
+  foChangeControls : Bool → FailureOp
+  foChangeEffect : Bool → Bool → FailureOp
+  foFinishWork : Bool → FailureOp
+
+pub record FailureEditOut : Type 0 where
+  state : FailureLookup
+  applied : Bool
+
+abbrev pub shouldClearNotice : Bool → Bool → Bool
+shouldClearNotice hasEffect confirmingFresh = cond hasEffect true confirmingFresh
+
+abbrev pub applyFailureOp : FailureOp → FailureRec → FailureRec
+applyFailureOp (foSetRestore avail) f =
+  record f { restoreAvail = avail; edits = suc f.edits }
+applyFailureOp (foChangeControls confirming) f =
+  record f { confirmingFresh = confirming; edits = suc f.edits }
+applyFailureOp (foChangeEffect hasEffect confirming) f =
+  record f {
+    confirmingFresh = confirming;
+    hasNotice = cond (shouldClearNotice hasEffect confirming) false f.hasNotice;
+    edits = suc f.edits;
+  }
+applyFailureOp (foFinishWork notice) f =
+  record f { hasNotice = notice; edits = suc f.edits }
+
+-- Current `startup_view.rs` read-modify-write sequence on an existing failure.
+abbrev pub curReadFailure : FailureLookup → FailureSlot
+curReadFailure flMissing = fsNone
+curReadFailure flInstalling = fsNone
+curReadFailure (flReady slot) = slot
+
+abbrev pub curWriteFailure : FailureSlot → FailureLookup → FailureLookup
+curWriteFailure _ flMissing = flMissing
+curWriteFailure _ flInstalling = flInstalling
+curWriteFailure slot (flReady _) = flReady slot
+
+abbrev pub curEditFailure : FailureOp → FailureLookup → FailureEditOut
+curEditFailure op lk =
+  elim (curReadFailure lk)
+    [ fsNone ↦ record { state = lk; applied = false }
+    | fsSome f ↦ record { state = curWriteFailure (fsSome (applyFailureOp op f)) lk; applied = true }
+    ]
+
+-- Proposed single store operation for conditional edit on an existing failure.
+abbrev pub narrowEditFailure : FailureOp → FailureLookup → FailureEditOut
+narrowEditFailure _ flMissing = record { state = flMissing; applied = false }
+narrowEditFailure _ flInstalling = record { state = flInstalling; applied = false }
+narrowEditFailure _ (flReady fsNone) = record { state = flReady fsNone; applied = false }
+narrowEditFailure op (flReady (fsSome f)) =
+  record { state = flReady (fsSome (applyFailureOp op f)); applied = true }
+
+-- Separate replacement (`store_failed_in`): installs `Some(fresh)` with `hasNotice = false`
+-- whenever the store is ready, even if no prior failure was present.
+abbrev pub curReplaceFailure : FailureRec → FailureLookup → FailureLookup
+curReplaceFailure fresh lk = curWriteFailure (fsSome (record fresh { hasNotice = false })) lk
+
+abbrev pub narrowReplaceFailure : FailureRec → FailureLookup → FailureLookup
+narrowReplaceFailure _ flMissing = flMissing
+narrowReplaceFailure _ flInstalling = flInstalling
+narrowReplaceFailure fresh (flReady _) = flReady (fsSome (record fresh { hasNotice = false }))
+
+-- Executable contrast: conditional edit on an empty live store is a no-op, whereas
+-- separate replacement installs a failure with `hasNotice = false`.
+pub conditional_edit_vs_replacement_on_empty :
+  let fresh : FailureRec = record { restoreAvail = true; confirmingFresh = false; hasNotice = true; edits = 0 } in
+  let edited = narrowEditFailure (foSetRestore true) (flReady fsNone) in
+  let replaced = narrowReplaceFailure fresh (flReady fsNone) in
+  (edited.applied ≡ false) ×
+  (edited.state ≡ flReady fsNone) ×
+  (replaced ≡ flReady (fsSome (record { restoreAvail = true; confirmingFresh = false; hasNotice = false; edits = 0 })))
+conditional_edit_vs_replacement_on_empty = (refl, refl, refl)
+
+-- Full equivalence for conditional edit across missing, installing, empty, and present failure.
+pub failure_edit_equiv_current : (op : FailureOp) (lk : FailureLookup)
+  → narrowEditFailure op lk ≡ curEditFailure op lk
+failure_edit_equiv_current op flMissing = refl
+failure_edit_equiv_current op flInstalling = refl
+failure_edit_equiv_current op (flReady fsNone) = refl
+failure_edit_equiv_current op (flReady (fsSome f)) = refl
+
+-- Full equivalence for separate replacement (`store_failed_in`).
+pub failure_replace_equiv_current : (fresh : FailureRec) (lk : FailureLookup)
+  → narrowReplaceFailure fresh lk ≡ curReplaceFailure fresh lk
+failure_replace_equiv_current fresh flMissing = refl
+failure_replace_equiv_current fresh flInstalling = refl
+failure_replace_equiv_current fresh (flReady _) = refl
+
+-- Notice preservation & clearing guarantees matching base `startup_view.rs`:
+-- * `foSetRestore` and `foChangeControls` preserve `hasNotice`.
+-- * `foChangeEffect` clears `hasNotice` iff `hasEffect || confirmingFresh`.
+-- * `foFinishWork` sets `hasNotice` to the supplied flag.
+pub failure_notice_policy : (f : FailureRec) (b c : Bool)
+  → (applyFailureOp (foSetRestore b) f).hasNotice ≡ f.hasNotice ×
+    (applyFailureOp (foChangeControls b) f).hasNotice ≡ f.hasNotice ×
+    (applyFailureOp (foChangeEffect false false) f).hasNotice ≡ f.hasNotice ×
+    (applyFailureOp (foChangeEffect true false) f).hasNotice ≡ false ×
+    (applyFailureOp (foChangeEffect false true) f).hasNotice ≡ false ×
+    (applyFailureOp (foFinishWork c) f).hasNotice ≡ c
+failure_notice_policy f b c = (refl, refl, refl, refl, refl, refl)

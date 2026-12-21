@@ -169,3 +169,118 @@ pub(crate) fn touched(owner: Owner) {
     }
     apply(owner, ChromeCommand::ApplyLastPress);
 }
+
+/// Run caller-specific cleanup while the player is still fullscreen.
+/// Return whether this command was admitted without subscribing to the mode.
+pub(crate) fn return_to_browse_from_fullscreen(owner: Owner, before: impl FnOnce()) -> bool {
+    if mode_untracked(owner) != ViewMode::Fullscreen {
+        return false;
+    }
+    before();
+    apply(
+        owner,
+        ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse),
+    );
+    true
+}
+
+#[cfg(test)]
+mod return_to_browse_tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::kit::mode::Action;
+    use crate::stores::shared::SharedStore;
+    use crate::stores::window::FixtureStores;
+
+    #[test]
+    fn return_to_browse_from_fullscreen_transitions_only_fullscreen_without_subscribing() {
+        crate::stores::fakes::playback_controllers_tests::run_headless_async(|_| {
+            Box::pin(async {
+                let (owner, ()) = nsh_core::element::create_root(|| {
+                    let shared = SharedStore::new();
+                    let chrome = ChromeStore::new(shared.settings_facts(), ChromeHooks::default());
+                    FixtureStores::default().with(chrome).provide();
+                });
+
+                // Guide: no transition.
+                assert_eq!(mode_untracked(owner), ViewMode::Guide);
+                assert!(!return_to_browse_from_fullscreen(owner, || panic!(
+                    "unexpected cleanup"
+                )));
+                assert_eq!(mode_untracked(owner), ViewMode::Guide);
+
+                // Untracked check: an effect calling the guard while in Guide must not subscribe to mode.
+                let effect_runs = Rc::new(Cell::new(0usize));
+                let runs = Rc::clone(&effect_runs);
+                owner.run(move || {
+                    effect(move || {
+                        let _ = return_to_browse_from_fullscreen(owner, || {
+                            panic!("unexpected cleanup")
+                        });
+                        runs.set(runs.get() + 1);
+                    });
+                });
+                assert_eq!(effect_runs.get(), 1);
+
+                // Negative control: Overlay mode must not be clobbered into Guide.
+                apply(
+                    owner,
+                    ChromeCommand::ApplyMode(Action::Restore(ViewMode::Overlay)),
+                );
+                assert_eq!(mode_untracked(owner), ViewMode::Overlay);
+                assert!(!return_to_browse_from_fullscreen(owner, || panic!(
+                    "unexpected cleanup"
+                )));
+                assert_eq!(mode_untracked(owner), ViewMode::Overlay);
+
+                // Fullscreen: transitions to Guide and returns true once.
+                apply(owner, ChromeCommand::ApplyMode(Action::EnterFullscreen));
+                assert_eq!(mode_untracked(owner), ViewMode::Fullscreen);
+                assert!(return_to_browse_from_fullscreen(owner, || {
+                    assert_eq!(mode_untracked(owner), ViewMode::Fullscreen);
+                }));
+                assert_eq!(mode_untracked(owner), ViewMode::Guide);
+                assert!(!return_to_browse_from_fullscreen(owner, || panic!(
+                    "unexpected cleanup"
+                )));
+
+                // Still no reactive re-run from mode changes.
+                assert_eq!(effect_runs.get(), 1);
+
+                owner.dispose();
+            })
+        });
+    }
+
+    #[test]
+    fn return_to_browse_from_fullscreen_handles_missing_and_disposed_owners() {
+        crate::stores::fakes::playback_controllers_tests::run_headless_async(|_| {
+            Box::pin(async {
+                // Missing ChromeStore: false, no panic.
+                let (empty, ()) = nsh_core::element::create_root(|| {
+                    FixtureStores::default().provide();
+                });
+                assert!(!return_to_browse_from_fullscreen(empty, || panic!(
+                    "unexpected cleanup"
+                )));
+                empty.dispose();
+
+                // Disposed owner: false, no panic, store untouched.
+                let (disposed, chrome) = nsh_core::element::create_root(|| {
+                    let shared = SharedStore::new();
+                    let chrome = ChromeStore::new(shared.settings_facts(), ChromeHooks::default());
+                    FixtureStores::default().with(chrome).provide();
+                    chrome
+                });
+                apply(disposed, ChromeCommand::ApplyMode(Action::EnterFullscreen));
+                assert_eq!(untracked(|| chrome.mode()), ViewMode::Fullscreen);
+                disposed.dispose();
+                assert!(!return_to_browse_from_fullscreen(disposed, || panic!(
+                    "unexpected cleanup"
+                )));
+            })
+        });
+    }
+}

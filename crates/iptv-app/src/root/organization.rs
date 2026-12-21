@@ -213,18 +213,10 @@ pub(crate) fn hooks(
             .collect()
     };
     let leave_fullscreen = move || {
-        let from_player = crate::root::chrome::mode_untracked(ui) == crate::ViewMode::Fullscreen;
-        if from_player {
+        crate::root::chrome::return_to_browse_from_fullscreen(ui, || {
             crate::root::channels_list::close(ui);
             crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
-            crate::root::chrome::apply(
-                ui,
-                crate::root::chrome::ChromeCommand::ApplyMode(
-                    crate::kit::mode::Action::ReturnToBrowse,
-                ),
-            );
-        }
-        from_player
+        })
     };
     let guide_placement = move |list: ListId| {
         let return_to_groups =
