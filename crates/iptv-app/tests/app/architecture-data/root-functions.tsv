@@ -521,6 +521,7 @@ root/sports.rs	offered	builder-or-workflow	-
 root/sports.rs	open	command	-
 root/sports.rs	open_game_panel	builder-or-workflow	-
 root/sports.rs	open_reminder	builder-or-workflow	-
+root/sports.rs	panel_choose	builder-or-workflow	-
 root/sports.rs	preview_waits	builder-or-workflow	-
 root/sports.rs	restore_preview	builder-or-workflow	-
 root/sports.rs	return_from_game_guide	builder-or-workflow	-
