@@ -1,0 +1,129 @@
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.Path use refl, ◌≡◌
+
+-- Two window editors on two settings keys backed by one authoritative owner.
+pub data Key : Type 0 where
+  keyA : Key
+  keyB : Key
+
+pub record Snapshot : Type 0 where
+  valA : ℕ
+  revA : ℕ
+  valB : ℕ
+  revB : ℕ
+  snapRev : ℕ
+
+pub data Outcome : Type 0 where
+  committed : Outcome
+  conflict : Outcome
+  persistFailed : Outcome
+
+pub record EditResult : Type 0 where
+  state : Snapshot
+  outcome : Outcome
+
+abbrev pub initSnap : Snapshot
+initSnap = record { valA = 0; revA = 0; valB = 0; revB = 0; snapRev = 0 }
+
+abbrev pub keyRev : Snapshot → Key → ℕ
+keyRev s keyA = s.revA
+keyRev s keyB = s.revB
+
+abbrev pub writeKey : Snapshot → Key → ℕ → Snapshot
+writeKey s keyA v = record s { valA = v; revA = suc s.revA; snapRev = suc s.snapRev }
+writeKey s keyB v = record s { valB = v; revB = suc s.revB; snapRev = suc s.snapRev }
+
+-- Single authoritative owner: checks expected per-key revision, then persistence.
+abbrev pub applyEdit : Snapshot → Key → ℕ → ℕ → Bool → EditResult
+applyEdit s k expectedRev newVal persistOk =
+  cond (eqb expectedRev (keyRev s k))
+    (cond persistOk
+      (record { state = writeKey s k newVal; outcome = committed })
+      (record { state = s; outcome = persistFailed }))
+    (record { state = s; outcome = conflict })
+
+-- Monotone snapshot delivery to a window view: ignore strictly older snapshots.
+abbrev pub deliverSnapshot : Snapshot → Snapshot → Snapshot
+deliverSnapshot view incoming =
+  cond (ltb incoming.snapRev view.snapRev) view incoming
+
+-- Naive whole-snapshot writer: overwrites both keys from a stale window copy.
+abbrev pub naiveWriteWhole : Snapshot → Snapshot → Snapshot
+naiveWriteWhole owner staleWhole = record staleWhole { snapRev = suc owner.snapRev }
+
+-- 1. Stale same-key edit conflicts and leaves committed state intact.
+pub stale_same_key_conflict : (s : Snapshot) (k : Key) (expectedRev newVal : ℕ) (ok : Bool) →
+  expectedRev < keyRev s k →
+  ((applyEdit s k expectedRev newVal ok).outcome ≡ conflict) ×
+  ((applyEdit s k expectedRev newVal ok).state ≡ s)
+stale_same_key_conflict s keyA expectedRev newVal ok h = (grind, grind)
+stale_same_key_conflict s keyB expectedRev newVal ok h = (grind, grind)
+
+-- 2. Failed persistence leaves committed state intact (and reports persistFailed when fresh).
+pub persist_fail_preserves_owner : (s : Snapshot) (k : Key) (expectedRev newVal : ℕ) →
+  (applyEdit s k expectedRev newVal false).state ≡ s
+persist_fail_preserves_owner s keyA expectedRev newVal = grind
+persist_fail_preserves_owner s keyB expectedRev newVal = grind
+
+pub persist_fail_fresh_outcome : (s : Snapshot) (k : Key) (newVal : ℕ) →
+  (applyEdit s k (keyRev s k) newVal false).outcome ≡ persistFailed
+persist_fail_fresh_outcome s keyA newVal = grind
+persist_fail_fresh_outcome s keyB newVal = grind
+
+-- 3. Different-key updates compose and commute regardless of order.
+pub different_keys_compose : (s : Snapshot) (vA vB : ℕ) →
+  let r1 = applyEdit s keyA s.revA vA true in
+  let r2 = applyEdit r1.state keyB s.revB vB true in
+  (r1.outcome ≡ committed) × (r2.outcome ≡ committed) ×
+  (r2.state.valA ≡ vA) × (r2.state.valB ≡ vB) ×
+  (r2.state.revA ≡ suc s.revA) × (r2.state.revB ≡ suc s.revB) ×
+  (r2.state.snapRev ≡ s.snapRev + 2)
+different_keys_compose s vA vB = (grind, grind, grind, grind, grind, grind, grind)
+
+pub different_keys_commute : (s : Snapshot) (vA vB : ℕ) →
+  let ab = (applyEdit (applyEdit s keyA s.revA vA true).state keyB s.revB vB true).state in
+  let ba = (applyEdit (applyEdit s keyB s.revB vB true).state keyA s.revA vA true).state in
+  ab ≡ ba
+different_keys_commute s vA vB = grind
+
+-- 4. Out-of-order snapshot delivery is monotone and ignores strictly older snapshots.
+pub out_of_order_snapshot_monotone : (view incoming : Snapshot) →
+  view.snapRev ≤ (deliverSnapshot view incoming).snapRev
+out_of_order_snapshot_monotone view incoming = grind
+
+pub stale_snapshot_ignored : (view incoming : Snapshot) →
+  incoming.snapRev < view.snapRev →
+  deliverSnapshot view incoming ≡ view
+stale_snapshot_ignored view incoming h = grind
+
+-- 5. Conditional convergence: once both windows (at or behind owner.snapRev)
+--    receive the authoritative owner snapshot, both match the owner and each other.
+pub conditional_convergence : (owner win1 win2 : Snapshot) →
+  win1.snapRev ≤ owner.snapRev →
+  win2.snapRev ≤ owner.snapRev →
+  (deliverSnapshot win1 owner ≡ owner) ×
+  (deliverSnapshot win2 owner ≡ owner) ×
+  (deliverSnapshot win1 owner ≡ deliverSnapshot win2 owner)
+conditional_convergence owner win1 win2 h1 h2 = (grind, grind, grind)
+
+-- 6. Concrete success trace: two windows edit different keys, deliver latest
+--    snapshot, ignore an out-of-order earlier snapshot, and converge.
+pub success_two_windows_converge :
+  let r1 = applyEdit initSnap keyA 0 10 true in
+  let r2 = applyEdit r1.state keyB 0 20 true in
+  let w1 = deliverSnapshot (deliverSnapshot initSnap r2.state) r1.state in
+  let w2 = deliverSnapshot initSnap r2.state in
+  (r1.outcome ≡ committed) × (r2.outcome ≡ committed) ×
+  (w1 ≡ r2.state) × (w2 ≡ r2.state) ×
+  (w1.valA ≡ 10) × (w1.valB ≡ 20)
+success_two_windows_converge = (refl, refl, refl, refl, refl, refl)
+
+-- 7. Counterexample: naive stale whole-snapshot write clobbers Window 1's keyA update.
+pub cx_naive_stale_whole_snapshot_clobbers :
+  let s1 = (applyEdit initSnap keyA 0 10 true).state in
+  let win2Stale = record initSnap { valB = 20; revB = 1 } in
+  let clobbered = naiveWriteWhole s1 win2Stale in
+  (s1.valA ≡ 10) × (clobbered.valA ≡ 0) × (clobbered.valB ≡ 20)
+cx_naive_stale_whole_snapshot_clobbers = (refl, refl, refl)
