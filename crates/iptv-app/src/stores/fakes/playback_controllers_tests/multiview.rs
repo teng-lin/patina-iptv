@@ -55,7 +55,7 @@ fn multiview_open_writes_in_separate_ordered_updates() {
         // 1. SetPaused(false)
         // 2. PanelCommand::Hide
         // 3. channels_list::close
-        // 4. MultiviewCommand::Open
+        // 4. MultiviewCommand::Install
         // 5. apply_step(Add) -> picker opens
         multiview::open(ui);
 

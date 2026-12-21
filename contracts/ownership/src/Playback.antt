@@ -346,3 +346,178 @@ pub retry_https_save_failure_aborts_before_mint : (i : ReopenInputs)
   → i.httpsDowngrade ≡ true → i.httpsSaveOk ≡ false
   → sharedReopen rkRetry i ≡ roNoop
 retry_https_save_failure_aborts_before_mint i hasCtx hasTgt declined downgrade saveFailed = grind
+
+-- ============================================================================
+-- 5. Shared multiview add lifecycle (`609283750`):
+--    * `crates/iptv-presentation/src/multiview.rs:257-273,609-650`
+--      (`verified_surface`, `add_verified`, `picked`, `cancel_pick`)
+--    * `crates/iptv-app/src/playback/multiview.rs:234-256,432-476`
+--      (`commit_sports_tile`, `picked` + `pick.cancel` async wait)
+--    * `crates/iptv-app/src/root/sports_tune.rs:1141-1150`
+--      (`commit_driven` followed by `commit_sports_tile`)
+--
+--    Finite model of two competing add requests (`reqA`, `reqB`) targeting one
+--    free multiview surface under explicit currentness assumptions (`freeSurface`,
+--    `active`, `!canceled`, `prepOk`, `reqSession == curSession`, `targetCurrent`).
+--    Gap vs. Rust: `sports_tune.rs:1141-1150` calls `live_tune::commit_driven`
+--    before `commit_sports_tile` revalidates `add_verified(channel) == Some(surface)`.
+-- ============================================================================
+
+pub record MvReq : Type 0 where
+  active : Bool
+  canceled : Bool
+  prepOk : Bool
+  reqSession : ℕ
+  targetCurrent : Bool
+
+pub record MvAddState : Type 0 where
+  freeSurface : Bool
+  curSession : ℕ
+  reqA : MvReq
+  reqB : MvReq
+  surfaceOwner : ℕ
+  adds : ℕ
+
+pub data MvAddEvent : Type 0 where
+  mvCancelA : MvAddEvent
+  mvCancelB : MvAddEvent
+  mvReplaceSession : MvAddEvent
+  mvReplaceTargetA : MvAddEvent
+  mvReplaceTargetB : MvAddEvent
+  mvFailPrepA : MvAddEvent
+  mvFailPrepB : MvAddEvent
+  mvCommitA : MvAddEvent
+  mvCommitB : MvAddEvent
+
+abbrev pub mvStart : MvAddState
+mvStart = record {
+  freeSurface = true;
+  curSession = 1;
+  reqA = record { active = true; canceled = false; prepOk = true; reqSession = 1; targetCurrent = true };
+  reqB = record { active = true; canceled = false; prepOk = true; reqSession = 1; targetCurrent = true };
+  surfaceOwner = 0;
+  adds = 0;
+}
+
+abbrev pub canCommitMv : Bool → ℕ → MvReq → Bool
+canCommitMv free curSess req =
+  cond free (cond req.active (cond req.canceled false (cond req.prepOk (cond (eqb req.reqSession curSess) req.targetCurrent false) false)) false) false
+
+abbrev pub stepMvSafe : MvAddEvent → MvAddState → MvAddState
+stepMvSafe mvCancelA st = record st { reqA = record st.reqA { canceled = true } }
+stepMvSafe mvCancelB st = record st { reqB = record st.reqB { canceled = true } }
+stepMvSafe mvReplaceSession st = record st { curSession = suc st.curSession }
+stepMvSafe mvReplaceTargetA st = record st { reqA = record st.reqA { targetCurrent = false } }
+stepMvSafe mvReplaceTargetB st = record st { reqB = record st.reqB { targetCurrent = false } }
+stepMvSafe mvFailPrepA st = record st { reqA = record st.reqA { prepOk = false } }
+stepMvSafe mvFailPrepB st = record st { reqB = record st.reqB { prepOk = false } }
+stepMvSafe mvCommitA st =
+  cond (canCommitMv st.freeSurface st.curSession st.reqA)
+    (record st {
+      freeSurface = false;
+      reqA = record st.reqA { active = false };
+      surfaceOwner = 1;
+      adds = suc st.adds;
+    })
+    st
+stepMvSafe mvCommitB st =
+  cond (canCommitMv st.freeSurface st.curSession st.reqB)
+    (record st {
+      freeSurface = false;
+      reqB = record st.reqB { active = false };
+      surfaceOwner = 2;
+      adds = suc st.adds;
+    })
+    st
+
+-- Negative control: skips `freeSurface` revalidation on commit (trusts preflight surface).
+abbrev pub stepMvNoRecheck : MvAddEvent → MvAddState → MvAddState
+stepMvNoRecheck mvCommitA st =
+  cond (canCommitMv true st.curSession st.reqA)
+    (record st {
+      freeSurface = false;
+      reqA = record st.reqA { active = false };
+      surfaceOwner = 1;
+      adds = suc st.adds;
+    })
+    st
+stepMvNoRecheck mvCommitB st =
+  cond (canCommitMv true st.curSession st.reqB)
+    (record st {
+      freeSurface = false;
+      reqB = record st.reqB { active = false };
+      surfaceOwner = 2;
+      adds = suc st.adds;
+    })
+    st
+stepMvNoRecheck e st = stepMvSafe e st
+
+pub runMvWith : (MvAddEvent → MvAddState → MvAddState)
+  → MvAddState → List MvAddEvent → MvAddState
+runMvWith _ st [] = st
+runMvWith step st (e ∷ es) = runMvWith step (step e st) es
+
+abbrev pub runMvSafe : List MvAddEvent → MvAddState
+runMvSafe es = runMvWith stepMvSafe mvStart es
+
+-- Counterexample to skipping recheck: both competing requests commit to the single free surface.
+pub mv_skipping_recheck_double_commits :
+  let st = runMvWith stepMvNoRecheck mvStart [ mvCommitA, mvCommitB ] in
+  (st.adds ≡ 2) × (st.surfaceOwner ≡ 2)
+unfolding runMvWith
+mv_skipping_recheck_double_commits = (refl, refl)
+
+-- Positive progress: with revalidation, reqA claims the free surface and competing reqB is rejected.
+pub mv_competing_requests_at_most_one_commits :
+  let st = runMvSafe [ mvCommitA, mvCommitB ] in
+  (st.freeSurface ≡ false) × (st.surfaceOwner ≡ 1) × (st.adds ≡ 1)
+unfolding runMvWith
+mv_competing_requests_at_most_one_commits = (refl, refl, refl)
+
+-- Universal refusal guarantees under explicit currentness assumptions.
+pub mv_canceled_cannot_add : (st : MvAddState)
+  → ((st.reqA.canceled ≡ true) → stepMvSafe mvCommitA st ≡ st) ×
+    ((st.reqB.canceled ≡ true) → stepMvSafe mvCommitB st ≡ st)
+mv_canceled_cannot_add st = (λ h. grind (h), λ h. grind (h))
+
+pub mv_replaced_session_cannot_add : (st : MvAddState)
+  → ((eqb st.reqA.reqSession st.curSession ≡ false) → stepMvSafe mvCommitA st ≡ st) ×
+    ((eqb st.reqB.reqSession st.curSession ≡ false) → stepMvSafe mvCommitB st ≡ st)
+mv_replaced_session_cannot_add st = (λ h. grind (h), λ h. grind (h))
+
+pub mv_replaced_target_cannot_add : (st : MvAddState)
+  → ((st.reqA.targetCurrent ≡ false) → stepMvSafe mvCommitA st ≡ st) ×
+    ((st.reqB.targetCurrent ≡ false) → stepMvSafe mvCommitB st ≡ st)
+mv_replaced_target_cannot_add st = (λ h. grind (h), λ h. grind (h))
+
+pub mv_failed_prep_cannot_add : (st : MvAddState)
+  → ((st.reqA.prepOk ≡ false) → stepMvSafe mvCommitA st ≡ st) ×
+    ((st.reqB.prepOk ≡ false) → stepMvSafe mvCommitB st ≡ st)
+mv_failed_prep_cannot_add st = (λ h. grind (h), λ h. grind (h))
+
+-- General trace invariant: at most one add can ever commit to the single free surface.
+abbrev pub MvAddInv : MvAddState → Type 0
+MvAddInv st =
+  ((st.freeSurface ≡ true) → (st.adds ≡ 0) × (st.surfaceOwner ≡ 0)) ×
+  ((st.freeSurface ≡ false) → st.adds ≡ 1)
+
+mv_step_safe : (e : MvAddEvent) (st : MvAddState)
+  → MvAddInv st → MvAddInv (stepMvSafe e st)
+mv_step_safe mvCancelA st h = h
+mv_step_safe mvCancelB st h = h
+mv_step_safe mvReplaceSession st h = h
+mv_step_safe mvReplaceTargetA st h = h
+mv_step_safe mvReplaceTargetB st h = h
+mv_step_safe mvFailPrepA st h = h
+mv_step_safe mvFailPrepB st h = h
+mv_step_safe mvCommitA st h = grind (h)
+mv_step_safe mvCommitB st h = grind (h)
+
+mv_run_safe : (es : List MvAddEvent) (st : MvAddState)
+  → MvAddInv st → MvAddInv (runMvWith stepMvSafe st es)
+unfolding runMvWith
+mv_run_safe [] st h = h
+mv_run_safe (e ∷ es) st h = mv_run_safe es (stepMvSafe e st) (mv_step_safe e st h)
+
+pub mv_add_safe : (es : List MvAddEvent) → MvAddInv (runMvSafe es)
+mv_add_safe es = mv_run_safe es mvStart (λ _. (refl, refl), λ p. absurd (grind_qf only (p)))

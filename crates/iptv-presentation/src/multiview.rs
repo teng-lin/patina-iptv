@@ -193,6 +193,25 @@ pub enum SoundStep {
     Gone(u32),
 }
 
+/// Internal placement request distinguishing Live TV picker choices from
+/// verified external adds.
+#[derive(Clone, Copy)]
+enum PlacementRequest {
+    Pick(Pick),
+    Verified,
+}
+
+/// Decided placement action before mutating tiles or focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Placement {
+    /// Channel already occupies tile `index`; focus it without mutating tiles.
+    FocusExisting(usize),
+    /// Append a new tile on `surface`, optionally moving focus to it.
+    Append { surface: usize, focus: bool },
+    /// Replace tile `tile` in place (clearing pause) and focus it.
+    Replace { tile: usize },
+}
+
 impl<C: Clone + PartialEq> Multiview<C> {
     /// Multiview with `channel` (playing full screen, on surface 0) as its
     /// only tile, active. The caller then usually starts adding
@@ -255,22 +274,76 @@ impl<C: Clone + PartialEq> Multiview<C> {
     /// A free surface for an explicit live choice from another feature.
     /// The caller still admits the chosen channel with its source's connection limits.
     pub fn verified_surface(&self, channel: &C) -> Option<usize> {
-        if self.detour.is_some()
-            || self.pick.is_some()
-            || self.dialog.is_some()
-            || self.tiles.iter().any(|tile| &tile.channel == channel)
-        {
-            return None;
+        match self.plan_placement(PlacementRequest::Verified, channel) {
+            Some(Placement::Append { surface, .. }) => Some(surface),
+            _ => None,
         }
-        self.free_surface()
     }
 
     /// Adds an already admitted choice without changing focus, audio, or other tiles.
     /// Returns the surface the caller can start, or leaves the session intact.
     pub fn add_verified(&mut self, channel: C) -> Option<usize> {
-        let surface = self.verified_surface(&channel)?;
-        self.append_tile(surface, channel);
-        Some(surface)
+        let placement = self.plan_placement(PlacementRequest::Verified, &channel)?;
+        self.apply_placement(placement, channel)
+    }
+
+    fn plan_placement(&self, request: PlacementRequest, channel: &C) -> Option<Placement> {
+        let existing = self.tiles.iter().position(|t| &t.channel == channel);
+        match request {
+            PlacementRequest::Verified => {
+                if self.detour.is_some()
+                    || self.pick.is_some()
+                    || self.dialog.is_some()
+                    || existing.is_some()
+                {
+                    return None;
+                }
+                self.free_surface().map(|surface| Placement::Append {
+                    surface,
+                    focus: false,
+                })
+            }
+            PlacementRequest::Pick(pick) => {
+                if let Some(at) = existing {
+                    return Some(Placement::FocusExisting(at));
+                }
+                match pick {
+                    Pick::Add => self.free_surface().map(|surface| Placement::Append {
+                        surface,
+                        focus: true,
+                    }),
+                    Pick::Replace(tile) => {
+                        (tile < self.tiles.len()).then_some(Placement::Replace { tile })
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_placement(&mut self, placement: Placement, channel: C) -> Option<usize> {
+        match placement {
+            Placement::FocusExisting(at) => {
+                self.focus(at);
+                None
+            }
+            Placement::Append { surface, focus } => {
+                self.append_tile(surface, channel);
+                if focus {
+                    self.focus(self.tiles.len() - 1);
+                }
+                Some(surface)
+            }
+            Placement::Replace { tile } => {
+                let surface = {
+                    let t = self.tiles.get_mut(tile)?;
+                    t.channel = channel;
+                    t.paused = false;
+                    t.surface
+                };
+                self.focus(tile);
+                Some(surface)
+            }
+        }
     }
 
     fn free_surface(&self) -> Option<usize> {
@@ -623,24 +696,8 @@ impl<C: Clone + PartialEq> Multiview<C> {
         let Some(pick) = self.pick.take() else {
             return Outcome::Stay;
         };
-        if let Some(at) = self.tiles.iter().position(|t| t.channel == channel) {
-            self.focus(at);
-            return Outcome::Stay;
-        }
-        match pick {
-            Pick::Add => {
-                if let Some(surface) = self.free_surface() {
-                    self.append_tile(surface, channel);
-                    self.focus(self.tiles.len() - 1);
-                }
-            }
-            Pick::Replace(tile) => {
-                if let Some(t) = self.tiles.get_mut(tile) {
-                    t.channel = channel;
-                    t.paused = false;
-                    self.focus(tile);
-                }
-            }
+        if let Some(placement) = self.plan_placement(PlacementRequest::Pick(pick), &channel) {
+            self.apply_placement(placement, channel);
         }
         Outcome::Stay
     }
@@ -717,5 +774,193 @@ impl<C: Clone + PartialEq> Multiview<C> {
             self.active = self.active.saturating_sub(1);
         }
         self.detour = self.detour.filter(|&d| d != tile).map(shift);
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    const DESKTOP: Limits = Limits { decoders: 4 };
+
+    fn choose_action(mv: &mut Multiview<u32>, action: TileAction) -> Outcome<u32> {
+        mv.key(Key::Menu, |_| false);
+        let index = match mv.dialog() {
+            Some(Dialog::Options { items, .. }) => items
+                .iter()
+                .position(|&item| item == action)
+                .expect("menu should offer action"),
+            other => panic!("expected options dialog, got {other:?}"),
+        };
+        mv.choose(index)
+    }
+
+    #[test]
+    fn differential_real_pick_vs_verified_add_on_identical_state() {
+        let mut base = Multiview::open(10, DESKTOP).beside([1]);
+        assert_eq!(base.add(), Outcome::PickChannel);
+        assert_eq!(base.picked(20), Outcome::Stay);
+        base.set_paused(1, true);
+        base.key(Key::Left, |_| false);
+        base.set_sound_follows_focus(true);
+        assert_eq!(base.active_index(), 0);
+        assert!(base.sound.is_empty());
+
+        let mut live = base.clone();
+        let mut sports = base.clone();
+
+        // Both pick the same free surface (skipping reserved surface 1) and
+        // append an identical unpaused tile.
+        assert_eq!(live.add(), Outcome::PickChannel);
+        assert_eq!(live.picked(30), Outcome::Stay);
+        assert_eq!(sports.verified_surface(&30), Some(3));
+        assert_eq!(sports.add_verified(30), Some(3));
+
+        assert_eq!(live.tiles(), sports.tiles());
+        assert_eq!(live.assignments(), [Some(10), None, Some(20), Some(30)]);
+        assert!(!live.tiles()[2].paused);
+        assert!(live.tiles()[1].paused);
+
+        // Policy divergence: Live TV pick moves focus and follows sound;
+        // Sports verified add preserves focus and sound.
+        assert_eq!(live.active_index(), 2);
+        assert_eq!(live.sound, [SoundStep::Follow(live.tiles()[2].id())]);
+        assert_eq!(sports.active_index(), 0);
+        assert!(sports.sound.is_empty());
+
+        // Duplicate policy divergence on identical 2-tile state:
+        // Live TV focuses existing tile; Sports rejects with zero mutation.
+        let mut live_dup = base.clone();
+        let mut sports_dup = base.clone();
+        assert_eq!(live_dup.add(), Outcome::PickChannel);
+        assert_eq!(live_dup.picked(20), Outcome::Stay);
+        assert_eq!(live_dup.tiles(), base.tiles());
+        assert_eq!(live_dup.active_index(), 1);
+        assert_eq!(live_dup.pick(), None);
+        assert_eq!(
+            live_dup.sound,
+            [SoundStep::Follow(live_dup.tiles()[1].id())]
+        );
+
+        assert_eq!(sports_dup.verified_surface(&20), None);
+        assert_eq!(sports_dup.add_verified(20), None);
+        assert_eq!(sports_dup, base);
+    }
+
+    #[test]
+    fn competing_adds_respect_picker_and_last_surface() {
+        let mut mv = Multiview::open(10, DESKTOP).beside([2]);
+
+        // Live TV opens picker: Sports add is blocked with no mutation.
+        assert_eq!(mv.add(), Outcome::PickChannel);
+        let while_picking = mv.clone();
+        assert_eq!(mv.verified_surface(&30), None);
+        assert_eq!(mv.add_verified(30), None);
+        assert_eq!(mv, while_picking);
+
+        // Live TV commits channel 20 on surface 1; only surface 3 remains.
+        assert_eq!(mv.picked(20), Outcome::Stay);
+        assert_eq!(mv.assignments(), [Some(10), Some(20), None, None]);
+
+        // Two competing Sports adds both preview surface 3 before commit;
+        // first wins, second fails with no mutation.
+        assert_eq!(mv.verified_surface(&30), Some(3));
+        assert_eq!(mv.verified_surface(&40), Some(3));
+        assert_eq!(mv.add_verified(30), Some(3));
+        let full = mv.clone();
+        assert_eq!(mv.verified_surface(&40), None);
+        assert_eq!(mv.add_verified(40), None);
+        assert_eq!(mv, full);
+    }
+
+    #[test]
+    fn stale_surface_and_failed_add_do_not_mutate() {
+        let mut mv = Multiview::open(10, DESKTOP);
+        assert_eq!(mv.verified_surface(&20), Some(1));
+
+        // Dialog opens after verified_surface preview: add_verified fails cleanly.
+        mv.key(Key::Menu, |_| false);
+        assert!(mv.dialog().is_some());
+        let with_dialog = mv.clone();
+        assert_eq!(mv.add_verified(20), None);
+        assert_eq!(mv, with_dialog);
+        mv.key(Key::Back, |_| false);
+        assert!(mv.dialog().is_none());
+
+        // Detour starts after verified_surface preview: add_verified fails cleanly.
+        assert_eq!(mv.verified_surface(&20), Some(1));
+        assert_eq!(
+            choose_action(&mut mv, TileAction::FullScreen),
+            Outcome::FullScreen
+        );
+        let in_detour = mv.clone();
+        assert_eq!(mv.verified_surface(&20), None);
+        assert_eq!(mv.add_verified(20), None);
+        assert_eq!(mv, in_detour);
+        mv.resume();
+
+        // Pick without an active pick request is a no-op.
+        let idle = mv.clone();
+        assert_eq!(mv.picked(20), Outcome::Stay);
+        assert_eq!(mv, idle);
+
+        // Competing add claims the channel before stale add_verified commits.
+        assert_eq!(mv.verified_surface(&20), Some(1));
+        assert_eq!(mv.add(), Outcome::PickChannel);
+        assert_eq!(mv.picked(20), Outcome::Stay);
+        let after_pick = mv.clone();
+        assert_eq!(mv.add_verified(20), None);
+        assert_eq!(mv, after_pick);
+    }
+
+    #[test]
+    fn replacement_works_when_full_preserves_identity_and_handles_duplicates() {
+        let mut mv = Multiview::open(10, DESKTOP).beside([2]);
+        assert_eq!(mv.add(), Outcome::PickChannel);
+        assert_eq!(mv.picked(20), Outcome::Stay);
+        assert_eq!(mv.add_verified(30), Some(3));
+        assert!(!mv.can_add());
+
+        // Active is tile 1 (channel 20 on surface 1). Pause it and enable follow.
+        assert_eq!(mv.active_index(), 1);
+        mv.set_paused(1, true);
+        mv.set_sound_follows_focus(true);
+        let tile1_id = mv.tiles()[1].id();
+
+        // Full grid blocks verified adds with no mutation.
+        let full = mv.clone();
+        assert_eq!(mv.verified_surface(&99), None);
+        assert_eq!(mv.add_verified(99), None);
+        assert_eq!(mv, full);
+
+        // Real Replace on full grid succeeds, keeps id & surface, clears pause,
+        // and does not emit Follow since focus stayed on tile 1.
+        assert_eq!(
+            choose_action(&mut mv, TileAction::Replace),
+            Outcome::PickChannel
+        );
+        assert_eq!(mv.pick(), Some(Pick::Replace(1)));
+        assert_eq!(mv.picked(99), Outcome::Stay);
+        assert_eq!(mv.pick(), None);
+        assert_eq!(mv.tiles()[1].id(), tile1_id);
+        assert_eq!(mv.tiles()[1].surface, 1);
+        assert_eq!(mv.tiles()[1].channel, 99);
+        assert!(!mv.tiles()[1].paused);
+        assert_eq!(mv.active_index(), 1);
+        assert!(mv.sound.is_empty());
+        assert_eq!(mv.assignments(), [Some(10), Some(99), None, Some(30)]);
+
+        // Replacing tile 1 with a channel already on tile 0 focuses tile 0
+        // without mutating tile 1's channel or pause state.
+        mv.set_paused(1, true);
+        assert_eq!(
+            choose_action(&mut mv, TileAction::Replace),
+            Outcome::PickChannel
+        );
+        assert_eq!(mv.picked(10), Outcome::Stay);
+        assert_eq!(mv.active_index(), 0);
+        assert_eq!(mv.tiles()[1].channel, 99);
+        assert!(mv.tiles()[1].paused);
+        assert_eq!(mv.sound, [SoundStep::Follow(mv.tiles()[0].id())]);
     }
 }

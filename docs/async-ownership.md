@@ -23,6 +23,26 @@ events from compatible hosts. The strict theorem applies only where
 producers preserve that identity. Device-level commands like volume
 have a different lifetime.
 
+### Multiview admission
+
+A free surface at preflight is a candidate. Two prepared requests can
+observe the same slot. The Playback model shows both committing when the
+second request trusts its earlier observation. Rechecking availability
+allows at most one commit per free slot, assuming current session and target
+checks. The model covers two requests and one slot without removal.
+
+- The Live TV picker waits on closing capacity with a cancellation token.
+  Replacing the grid, canceling the picker or starting another pick retires
+  that token. After waiting, resolve the captured channel against the
+  accepting runtime’s schedule before applying the pick.
+- A Sports choice rechecks the main session, exact airing, source authority
+  and selected secondary surface after preparation. The runtime settles
+  the reservation before mounting. The coordinator only publishes a grid
+  if placement still yields that surface. A pending picker blocks this add.
+- The Rust checks exercise the picker, a reserved window surface, a
+  competing add, and cancellation on grid replacement. Runtime grants,
+  layout and audio are outside the one-slot model.
+
 ## Recording playback
 
 [Recording](../contracts/ownership/src/Recording.antt) represents one

@@ -10,6 +10,13 @@ ROOT = Path(__file__).resolve().parents[2]
 PROJECT = Path("contracts/ownership")
 CLAIMS = {
     "Playback": (
+        "mv_skipping_recheck_double_commits",
+        "mv_competing_requests_at_most_one_commits",
+        "mv_canceled_cannot_add",
+        "mv_replaced_session_cannot_add",
+        "mv_replaced_target_cannot_add",
+        "mv_failed_prep_cannot_add",
+        "mv_add_safe",
         "reauthorize_equiv_shared",
         "retry_surface_equiv_shared",
         "secondary_window_report_scope_differs",
@@ -137,6 +144,12 @@ CLAIMS = {
     ),
 }
 MUTATIONS = (
+    (
+        "Playback",
+        "  cond free (cond req.active (cond req.canceled false (cond req.prepOk (cond (eqb req.reqSession curSess) req.targetCurrent false) false)) false) false",
+        "  cond true (cond req.active (cond req.canceled false (cond req.prepOk (cond (eqb req.reqSession curSess) req.targetCurrent false) false)) false) false",
+        "mv_competing_requests_at_most_one_commits",
+    ),
     (
         "RootStore",
         "  cond (eqb (lookupLocalChild st) 0) wsNone (wsReady (lookupLocalChild st))",
@@ -310,6 +323,16 @@ COMPANIONS = {
         ),
     ],
     "Playback": [
+        ("iptv-presentation/src/multiview.rs", "competing_adds_respect_picker_and_last_surface"),
+        ("iptv-presentation/src/multiview.rs", "stale_surface_and_failed_add_do_not_mutate"),
+        (
+            "iptv-app/src/root/sports_tune.rs",
+            "a_sports_commit_for_a_reservation_that_was_replaced_is_refused",
+        ),
+        (
+            "iptv-app/src/root/multiview.rs",
+            "sports_multiview_commits_without_picker_or_existing_tile_changes",
+        ),
         (
             "iptv-app/src/playback/player/tests.rs",
             "continue_surface_reopen_respects_opener_refusal_aborts_and_report_scope",

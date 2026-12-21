@@ -49,12 +49,12 @@ use crate::kit::tune_ticket::TuneGroup;
 use iptv_core::multiview::MAX_SURFACES;
 use iptv_nav::Action;
 use iptv_presentation::capabilities::{Availability, Device, MultiviewOffer};
-use iptv_presentation::multiview::{Key, Limits, Outcome};
+use iptv_presentation::multiview::{Key, Outcome};
 use iptv_runtime::model::LiveViewingCapacity;
 use nsh_core::prelude::*;
 
 use crate::Playback;
-use crate::root::multiview::{MultiviewCommand, MultiviewStep, State};
+use crate::root::multiview::{GridEntry, MultiviewCommand, MultiviewStep, State};
 
 pub use lifecycle::{bind, follow};
 pub use pointer::{
@@ -71,11 +71,14 @@ pub fn offer(ui: nsh_core::prelude::Owner) -> MultiviewOffer {
 
 /// [`offer`] on `device`'s signals.
 pub fn offer_on(ui: nsh_core::prelude::Owner, device: Device) -> MultiviewOffer {
-    let w = crate::kit::viewport::size();
+    device_offer(device, crate::kit::viewport::size(), account_streams(ui))
+}
+
+fn device_offer(device: Device, area: Size<Points>, streams: Option<u32>) -> MultiviewOffer {
     iptv_presentation::capabilities::multiview_offer(
         device,
-        w.width.0 > w.height.0,
-        account_streams(ui),
+        area.width.0 > area.height.0,
+        streams,
         crate::wiring::capture_limits::now().metered,
     )
 }
@@ -221,29 +224,28 @@ pub fn surface_rect(owner: Owner, surface: usize) -> Option<(f32, f32, f32, f32)
     tile_rect(owner, tile)
 }
 
-/// Preflights a secondary surface for the selected Sports airing. The runtime
+/// Preflight a secondary surface for a choice prepared outside the picker. The runtime
 /// still has to admit viewing and prepare the exact airing on this surface.
-pub(crate) fn sports_surface(ui: Owner, channel: usize) -> Option<usize> {
-    sports_state(ui)?
+pub(crate) fn available_tile_surface(ui: Owner, channel: usize) -> Option<usize> {
+    admission_grid(ui)?
         .verified_surface(&channel)
         .filter(|&surface| surface > 0)
 }
 
-/// Installs an admitted Sports tile without starting any player. Verify that the
+/// Install an admitted tile without starting any player. Verify that the
 /// preflight surface is still free after the runtime's asynchronous preparation.
-pub(crate) fn commit_sports_tile(ui: Owner, channel: usize, surface: usize) -> bool {
-    let Some(mut state) = sports_state(ui) else {
+pub(crate) fn install_admitted_tile(ui: Owner, channel: usize, surface: usize) -> bool {
+    let Some(mut state) = admission_grid(ui) else {
         return false;
     };
     if surface == 0 || state.add_verified(channel) != Some(surface) {
         return false;
     }
     batch(|| {
-        if !crate::root::multiview::commit_sports_state(ui, state) {
+        if !crate::root::multiview::install_grid(ui, state) {
             return false;
         }
-        crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPaused(false));
-        crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
+        prepare_grid_controls(ui);
         crate::root::play_bar::hide(ui);
         crate::root::chrome::apply(
             ui,
@@ -255,55 +257,22 @@ pub(crate) fn commit_sports_tile(ui: Owner, channel: usize, surface: usize) -> b
     })
 }
 
-fn sports_state(ui: Owner) -> Option<State> {
-    if !ui.is_live()
-        || crate::root::player::surface(ui) != Some(0)
-        || crate::root::player::playback(ui) != Playback::Live
-    {
-        return None;
-    }
-    let player = crate::root::player::try_player(ui)?;
-    let main = player.main();
-    if super::player::cast_playback(ui).restriction().is_some()
-        || player.vod.with(Option::is_some)
-        || player.recorded.with(Option::is_some)
-        || !main.native_published()
-        || !main.health.with(|health| {
-            matches!(
-                health.phase(),
-                iptv_presentation::playback_health::Phase::Playing
-            )
-        })
-    {
-        return None;
-    }
-    let current = crate::root::player::playing(ui)?;
+fn admission_grid(ui: Owner) -> Option<State> {
+    let main = crate::root::player::published_main_live(ui)?;
     let area = ui.run(crate::kit::viewport::size);
     // The prospective tile can belong to a different account in Combined.
     // Apply device constraints here and leave source limits to final admission.
-    let MultiviewOffer::Tiles(decoders) = iptv_presentation::capabilities::multiview_offer(
-        ui.run(crate::wiring::device::current),
-        area.width.0 > area.height.0,
-        None,
-        crate::wiring::capture_limits::now().metered,
-    ) else {
+    let MultiviewOffer::Tiles(decoders) =
+        device_offer(ui.run(crate::wiring::device::current), area, None)
+    else {
         return None;
     };
-    let windows = window_surfaces(ui);
-    if let Some(state) = crate::root::multiview::state(ui) {
-        if state.limits().decoders > decoders
-            || state
-                .tile_on(0)
-                .is_none_or(|at| state.tiles()[at].channel != current)
-        {
-            return None;
-        }
-        return Some(state.beside(windows));
-    }
-
-    let mut state = State::open(current, Limits { decoders }).beside(windows);
-    state.set_paused(0, crate::root::player::paused(ui));
-    Some(state)
+    crate::root::multiview::prepare_grid(
+        ui,
+        GridEntry::Admitted(main),
+        decoders,
+        window_surfaces(ui),
+    )
 }
 
 /// The play bar's or the control row's Multiview: the playing channel
@@ -328,25 +297,32 @@ pub fn open(ui: nsh_core::prelude::Owner) {
     if play.playback() != Playback::Live {
         crate::playback::tune_entry::tune_channel(ui, channel, Playback::Live, TuneGroup::Continue);
     }
+    prepare_grid_controls(ui);
+    lifecycle::dismiss_picker(ui, true);
+    let Some(grid) = untracked(|| {
+        crate::root::multiview::prepare_grid(
+            ui,
+            GridEntry::Picker(channel),
+            tiles(ui),
+            window_surfaces(ui),
+        )
+    }) else {
+        return;
+    };
+    log::info!(
+        "iptv multiview: open (device {} streams)",
+        grid.limits().decoders
+    );
+    if crate::root::multiview::install_grid(ui, grid) {
+        apply_step(ui, MultiviewStep::Add);
+    }
+}
+
+// The picker prepares controls before opening. An externally admitted tile
+// must wait until installation succeeds before changing the existing player.
+fn prepare_grid_controls(ui: Owner) {
     crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPaused(false));
     crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
-    lifecycle::dismiss_picker(ui, true);
-    let limits = Limits {
-        decoders: untracked(|| tiles(ui)),
-    };
-    log::info!("iptv multiview: open (device {} streams)", limits.decoders);
-    // Beside the player windows: tiles never take their surfaces, and no
-    // window opens while the session lasts (`player_windows::can_open`).
-    let windows = untracked(|| window_surfaces(ui));
-    crate::root::multiview::command(
-        ui,
-        MultiviewCommand::Open {
-            channel,
-            limits,
-            windows,
-        },
-    );
-    apply_step(ui, MultiviewStep::Add);
 }
 
 /// Ends the session at once (another playlist, stop, sleep): the other

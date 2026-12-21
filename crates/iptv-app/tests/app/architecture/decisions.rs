@@ -117,13 +117,122 @@ fn violations(file: &str, source: &str) -> Vec<String> {
     problems
 }
 
+// Feature callers supply a target. Only the shared coordinator may prepare
+// and publish a grid or request a verified placement from presentation.
+fn multiview_violations(file: &str, source: &str) -> Vec<String> {
+    if file.ends_with("/tests.rs") || file.ends_with("_tests.rs") {
+        return Vec::new();
+    }
+    const NAMES: &[&str] = &[
+        "verified_surface",
+        "add_verified",
+        "picked_with_warning",
+        "prepare_grid",
+        "install_grid",
+        "Install",
+    ];
+    if !NAMES.iter().any(|name| source.contains(name)) {
+        return Vec::new();
+    }
+    struct Placement<'a> {
+        file: &'a str,
+        problems: Vec<String>,
+    }
+    impl<'ast> Visit<'ast> for Placement<'_> {
+        fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+            if !test_only(&item.attrs) {
+                visit::visit_item_mod(self, item);
+            }
+        }
+        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+            if !test_only(&item.attrs) {
+                visit::visit_item_fn(self, item);
+            }
+        }
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            if !test_only(&item.attrs) {
+                visit::visit_item_impl(self, item);
+            }
+        }
+        fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+            if !test_only(&item.attrs) {
+                visit::visit_impl_item_fn(self, item);
+            }
+        }
+        fn visit_ident(&mut self, id: &'ast syn::Ident) {
+            let name = id.to_string();
+            let allowed = match name.as_str() {
+                "verified_surface" | "add_verified" => self.file == "playback/multiview.rs",
+                "picked_with_warning" => self.file == "stores/multiview.rs",
+                "prepare_grid" | "install_grid" => {
+                    matches!(self.file, "root/multiview.rs" | "playback/multiview.rs")
+                }
+                _ => true,
+            };
+            if !allowed {
+                self.problems.push(format!(
+                    "{}: {name} bypasses shared multiview placement",
+                    self.file
+                ));
+            }
+        }
+        fn visit_path(&mut self, path: &'ast syn::Path) {
+            let mut parts = path.segments.iter().rev();
+            if !matches!(self.file, "root/multiview.rs" | "stores/multiview.rs")
+                && parts.next().is_some_and(|s| s.ident == "Install")
+                && parts.next().is_some_and(|s| s.ident == "MultiviewCommand")
+            {
+                self.problems
+                    .push(format!("{}: publish the grid through multiview", self.file));
+            }
+            visit::visit_path(self, path);
+        }
+    }
+    let mut placement = Placement {
+        file,
+        problems: Vec::new(),
+    };
+    placement.visit_file(&syn::parse_file(source).unwrap_or_else(|e| panic!("{file}: {e}")));
+    placement.problems
+}
+
+#[test]
+fn multiview_callers_delegate_placement_and_publication() {
+    let feature = "root/sports_tune.rs";
+    for bypass in [
+        "fn f() { grid.add_verified(row); }",
+        "fn f() { grid.verified_surface(&row); }",
+        "use crate::root::multiview::install_grid as publish;",
+        "fn f() { store.command(MultiviewCommand::Install(grid)); }",
+        "fn f() { grid.picked_with_warning(row, None); }",
+    ] {
+        assert_eq!(multiview_violations(feature, bypass).len(), 1, "{bypass}");
+    }
+    assert!(
+        multiview_violations(
+            feature,
+            "fn f() { multiview::install_admitted_tile(ui, row, surface); }"
+        )
+        .is_empty()
+    );
+    assert!(
+        multiview_violations(
+            feature,
+            "#[cfg(test)] fn fixture() { grid.add_verified(row); }"
+        )
+        .is_empty()
+    );
+}
+
 #[test]
 fn playback_decisions_stay_with_their_owners() {
     let (root, files) = app_sources();
     let mut problems = Vec::new();
     for file in files {
         let source = std::fs::read_to_string(&file).unwrap();
-        problems.extend(violations(&file_name(&root, &file), &source));
+        let name = file_name(&root, &file);
+        problems.extend(violations(&name, &source));
+        problems.extend(multiview_violations(&name, &source));
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

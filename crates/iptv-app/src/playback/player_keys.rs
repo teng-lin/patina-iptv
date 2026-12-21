@@ -674,11 +674,12 @@ mod tests {
             // A grid is open: the startup stop closes it first.
             crate::root::multiview::command(
                 owner,
-                crate::stores::multiview::MultiviewCommand::Open {
-                    channel: 3,
-                    limits: iptv_presentation::multiview::Limits { decoders: 4 },
-                    windows: Vec::new(),
-                },
+                crate::stores::multiview::MultiviewCommand::Install(
+                    iptv_presentation::multiview::Multiview::open(
+                        3,
+                        iptv_presentation::multiview::Limits { decoders: 4 },
+                    ),
+                ),
             );
         }
         effect(move || {

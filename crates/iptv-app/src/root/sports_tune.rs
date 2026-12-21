@@ -62,7 +62,7 @@ impl Destination {
         match self {
             Self::Main => crate::root::player::surface(ui)
                 .or_else(|| LiveTuneEpoch::of(ui).map(|epoch| epoch.surface)),
-            Self::NewTile => crate::playback::multiview::sports_surface(ui, channel),
+            Self::NewTile => crate::playback::multiview::available_tile_surface(ui, channel),
             Self::ExistingTile(surface) => (crate::root::multiview::tile_on(ui, surface).is_some()
                 && player::target(ui, surface) == Some((channel, Playback::Live)))
             .then_some(surface),
@@ -1144,7 +1144,11 @@ fn prepare(
                     return false;
                 };
                 if request.destination == Destination::NewTile
-                    && !crate::playback::multiview::commit_sports_tile(ui, channel, stage.surface)
+                    && !crate::playback::multiview::install_admitted_tile(
+                        ui,
+                        channel,
+                        stage.surface,
+                    )
                 {
                     return false;
                 }

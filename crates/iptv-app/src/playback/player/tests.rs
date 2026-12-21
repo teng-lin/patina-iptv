@@ -281,11 +281,9 @@ fn reconcile_playing_channel_preserves_follow_and_row_dropped_contracts() {
             assert_eq!(chrome::mode_untracked(owner), ViewMode::Fullscreen);
 
             // 4. row_dropped with a missing channel during multiview clears playing without gone().
-            multiview_store.command(MultiviewCommand::Open {
-                channel: 0,
-                limits: Limits { decoders: 4 },
-                windows: Vec::new(),
-            });
+            multiview_store.command(MultiviewCommand::Install(
+                iptv_presentation::multiview::Multiview::open(0, Limits { decoders: 4 }),
+            ));
             player::command(owner, PlayerCommand::SetPlaying(Some(1)));
             host_player.main().key.set(Some(beta_key.clone()));
             super::row_dropped(owner, &alpha_only);
