@@ -33,14 +33,14 @@ ln -s /Applications target/dmg/Applications
 dmg="${IPTV_DMG_PATH:-$PWD/dist/Patina-$VERSION-macos-arm64.dmg}"
 mkdir -p "$(dirname "$dmg")"
 status=0
-# The helper stages here, and leaves the staging image in place on failure.
+# The helper stages here, and leaves the staging image in place if it cannot release it.
 stage=$(mktemp -d "${TMPDIR:-/tmp}/patina-dmg.XXXXXX")
 CREATE_DMG_STAGE=$stage bash tools/ci/create-macos-dmg.sh target/dmg "$dmg" Patina || status=$?
 if [ "$status" -ne 0 ]; then
   echo "creating $dmg failed (exit $status); inspecting attached images and open handles" >&2
   hdiutil info >&2 || true
-  # The staging image is the one makehybrid and convert work on; it is only inspected.
-  python3 tools/ci/verify-macos-dmg.py --holders "$stage/staging.cdr" >&2 || true
+  # The staging image is the one create, format and copy work on; it is only inspected.
+  python3 tools/ci/verify-macos-dmg.py --holders "$stage/staging.dmg" >&2 || true
   python3 tools/ci/verify-macos-dmg.py --holders "$dmg" >&2 || true
   python3 tools/ci/verify-macos-dmg.py --detach "$dmg" || true
   exit "$status"
