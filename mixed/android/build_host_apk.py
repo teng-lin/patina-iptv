@@ -10,11 +10,16 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 HOSTS_ANDROID = ROOT / "hosts/android"
 NSH = ROOT.parent / "nsh-patina"
+TUNNEL_SCRIPT = ROOT / "tools/ci/android-tunnel.sh"
+NDK_ENV_SCRIPT = ROOT / "tools/ci/android-ndk-env.sh"
 VALID_ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
 EXPECTED_APP_ID = "com.hantekllc.iptvrs.mixed"
 EXPECTED_AUTHORITY = f"{EXPECTED_APP_ID}.files"
 EXPECTED_ACTIVITY = "com.hantekllc.iptvrs.host.TvActivity"
 FORBIDDEN_ACTIVITY = "com.longbridge.nsh.AppActivity"
+VPN_ENGINE_LIB = "libiptv_tunnel.so"
+VPN_RUNTIME_LIB = "libc++_shared.so"
+VPN_NOTICE_ASSET = "assets/notices/NDK-toolchain.txt"
 
 
 def git(*args):
@@ -27,6 +32,26 @@ def find_build_tool(name: str) -> Path:
     if not matches:
         raise SystemExit(f"Android build-tool {name!r} not found under {android_home / 'build-tools'}")
     return matches[-1]
+
+
+def vpn_requested(flag: bool, env: dict[str, str] | None = None) -> bool:
+    source = os.environ if env is None else env
+    return flag or source.get("PATINA_VPN") == "1"
+
+
+def resolve_ndk_home(env: dict[str, str] | None = None) -> Path:
+    source = os.environ if env is None else env
+    if source.get("ANDROID_NDK_HOME"):
+        return Path(source["ANDROID_NDK_HOME"])
+    out = subprocess.check_output(
+        ["bash", "-euo", "pipefail", "-c", f'source "{NDK_ENV_SCRIPT}" && printf "%s" "$ANDROID_NDK_HOME"'],
+        cwd=ROOT,
+        env=source,
+        text=True,
+    ).strip()
+    if not out:
+        raise ValueError("ANDROID_NDK_HOME could not be resolved via tools/ci/android-ndk-env.sh")
+    return Path(out)
 
 
 def extract_generic_apk(generic_apk: Path, abi: str, stage_dir: Path) -> None:
@@ -70,8 +95,53 @@ def extract_generic_apk(generic_apk: Path, abi: str, stage_dir: Path) -> None:
             dest.write_bytes(zf.read(name))
 
 
-def verify_apk_archive(apk: Path, abi: str) -> None:
+def stage_vpn_artifacts(
+    abi: str,
+    stage_dir: Path,
+    *,
+    env: dict[str, str] | None = None,
+    ndk_home: Path | None = None,
+    run_tunnel=None,
+) -> None:
+    """Mirror tools/sync-host.sh PATINA_VPN=1 staging for a single ABI."""
+    if abi not in VALID_ABIS:
+        raise ValueError(f"Unsupported ABI {abi!r}; expected one of {VALID_ABIS}")
+
+    jni_dir = stage_dir / "jniLibs"
+    jni_dir.mkdir(parents=True, exist_ok=True)
+
+    if run_tunnel is None:
+        tunnel_env = dict(os.environ if env is None else env)
+        subprocess.run(
+            ["bash", str(TUNNEL_SCRIPT), str(jni_dir), abi],
+            cwd=ROOT,
+            env=tunnel_env,
+            check=True,
+        )
+    else:
+        run_tunnel(jni_dir, abi)
+
+    for lib_name in (VPN_ENGINE_LIB, VPN_RUNTIME_LIB):
+        staged = jni_dir / abi / lib_name
+        if not staged.is_file() or staged.stat().st_size == 0:
+            raise ValueError(f"VPN staging missing non-empty {staged}")
+
+    ndk = resolve_ndk_home(env) if ndk_home is None else ndk_home
+    notice_src = ndk / "NOTICE.toolchain"
+    if not notice_src.is_file() or notice_src.stat().st_size == 0:
+        raise ValueError(f"NDK toolchain notice missing or empty: {notice_src}")
+
+    notice_dst = stage_dir / VPN_NOTICE_ASSET
+    notice_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(notice_src, notice_dst)
+    if not notice_dst.is_file() or notice_dst.stat().st_size == 0:
+        raise ValueError(f"Failed to stage non-empty {notice_dst}")
+
+
+def verify_apk_archive(apk: Path, abi: str, *, vpn: bool = False) -> None:
     expected_lib = f"lib/{abi}/libnsh.so"
+    expected_vpn_engine = f"lib/{abi}/{VPN_ENGINE_LIB}"
+    expected_vpn_runtime = f"lib/{abi}/{VPN_RUNTIME_LIB}"
     with zipfile.ZipFile(apk) as zf:
         names = set(zf.namelist())
         if expected_lib not in names or zf.getinfo(expected_lib).file_size == 0:
@@ -82,6 +152,23 @@ def verify_apk_archive(apk: Path, abi: str) -> None:
         for required in ("assets/nsh/bundle.nshc", "assets/nsh/app.json"):
             if required not in names or zf.getinfo(required).file_size == 0:
                 raise ValueError(f"Host APK missing non-empty {required}")
+
+        vpn_engines = sorted(n for n in names if n.startswith("lib/") and n.endswith(f"/{VPN_ENGINE_LIB}"))
+        vpn_runtimes = sorted(n for n in names if n.startswith("lib/") and n.endswith(f"/{VPN_RUNTIME_LIB}"))
+        if vpn:
+            for required in (expected_vpn_engine, expected_vpn_runtime, VPN_NOTICE_ASSET):
+                if required not in names or zf.getinfo(required).file_size == 0:
+                    raise ValueError(f"VPN host APK missing non-empty {required}")
+            other_engines = [n for n in vpn_engines if n != expected_vpn_engine]
+            other_runtimes = [n for n in vpn_runtimes if n != expected_vpn_runtime]
+            if other_engines or other_runtimes:
+                raise ValueError(
+                    f"VPN host APK includes unexpected VPN ABIs: {other_engines + other_runtimes}"
+                )
+        else:
+            leaked = vpn_engines + vpn_runtimes + ([VPN_NOTICE_ASSET] if VPN_NOTICE_ASSET in names else [])
+            if leaked:
+                raise ValueError(f"Non-VPN host APK contains stale VPN artifacts: {leaked}")
 
 
 def verify_manifest_output(badging: str, xmltree: str) -> None:
@@ -97,8 +184,8 @@ def verify_manifest_output(badging: str, xmltree: str) -> None:
         raise ValueError("Host APK leaks shipping provider authority com.hantekllc.iptvrs.files")
 
 
-def verify_host_apk(apk: Path, abi: str) -> None:
-    verify_apk_archive(apk, abi)
+def verify_host_apk(apk: Path, abi: str, *, vpn: bool = False) -> None:
+    verify_apk_archive(apk, abi, vpn=vpn)
     aapt2 = find_build_tool("aapt2")
     apksigner = find_build_tool("apksigner")
     badging = subprocess.check_output([str(aapt2), "dump", "badging", str(apk)], text=True)
@@ -115,6 +202,11 @@ def main():
     parser.add_argument("--apk", type=Path, required=True, help="Read-only generic NSH mixed APK")
     parser.add_argument("--abi", choices=VALID_ABIS, required=True, help="Target Android ABI")
     parser.add_argument(
+        "--vpn",
+        action="store_true",
+        help="Opt-in VPN engine/runtime/notice staging (mirrors PATINA_VPN=1 in tools/sync-host.sh)",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=None,
@@ -127,11 +219,13 @@ def main():
     ):
         raise SystemExit("Use a clean sibling nsh-patina at the revision in nsh.rev")
 
+    use_vpn = vpn_requested(args.vpn)
     generic_apk = args.apk.resolve()
+    suffix = "-vpn" if use_vpn else ""
     out_apk = (
         args.out.resolve()
         if args.out is not None
-        else (ROOT / f"target/mixed-android-host/patina-mixed-{args.abi}-debug.apk").resolve()
+        else (ROOT / f"target/mixed-android-host/patina-mixed-{args.abi}{suffix}-debug.apk").resolve()
     )
     stage_dir = (HOSTS_ANDROID / f"app/build/nsh-mixed-{args.abi}").resolve()
 
@@ -140,6 +234,8 @@ def main():
     env = dict(os.environ)
     env.setdefault("JAVA_HOME", "/usr/lib/jvm/default")
     env.setdefault("ANDROID_HOME", str(Path.home() / "Android/Sdk"))
+    if use_vpn:
+        stage_vpn_artifacts(args.abi, stage_dir, env=env)
     env["IPTV_MIXED_TSX_PILOT"] = "1"
     env["IPTV_MIXED_ABI"] = args.abi
     env["IPTV_MIXED_NSH_DIR"] = str(stage_dir)
@@ -156,7 +252,7 @@ def main():
     if not built_apk.is_file():
         raise SystemExit(f"Expected Gradle debug APK at {built_apk}")
 
-    verify_host_apk(built_apk, args.abi)
+    verify_host_apk(built_apk, args.abi, vpn=use_vpn)
     out_apk.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(built_apk, out_apk)
     print(f"Built and verified {out_apk}")
