@@ -116,9 +116,20 @@ open class TvActivity : Activity() {
         immersive()
         nsh.handleNotificationIntent(intent)
         if (state == null) nsh.handleUrlSchemeIntent(intent)
-        nsh.runRustApp("nsh")
+        val bootMode =
+            launchHostApp(
+                mixedPilot = BuildConfig.MIXED_TSX_PILOT,
+                runRustApp = nsh::runRustApp,
+                loadAssetBundle = nsh::loadAssetBundle,
+            )
         hostMounted = true
-        mark("rust app started")
+        mark(
+            if (bootMode == HostBootMode.MIXED_TSX_ASSET_BUNDLE) {
+                "mixed tsx app started"
+            } else {
+                "rust app started"
+            },
+        )
     }
 
     /**
