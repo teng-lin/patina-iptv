@@ -91,6 +91,9 @@ python3 tools/ci/test-layers.py
 python3 tools/ci/test-shipped-features.py
 python3 tools/ci/test-script-stability.py
 python3 tools/ci/test-stability-contracts.py
+python3 tools/ci/test-admission.py
+python3 tools/ci/test-repeat-changed-tests.py
+python3 tools/ci/test-mutate-stability-contracts.py
 python3 tools/ci/test-audit-negative-assertions.py
 python3 tools/ci/test-validation-plan.py
 python3 tools/ci/test-validation-timeline.py

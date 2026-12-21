@@ -6,6 +6,83 @@ Check two properties independently. **Reliability** means a correct result
 still passes under valid changes in timing and ordering. **Defect detection**
 means the test fails when the behavior it promises to check is broken.
 A test can pass every CI run while reading stale state or missing a late event.
+Reuse existing synchronization and observation helpers from the
+[test helper catalog](test-helper-catalog.md) before adding a new wait or probe.
+
+## Five questions before writing or editing a test
+
+Make the answers clear in the test or PR. Pure functions often need only an
+input and contrasting expected outputs.
+
+1. What behavior must hold?
+2. What shows that the target and its data are ready for the action?
+3. Which event or revision proves the operation finished? Before asserting
+   absence, identify what prevents a later event from invalidating the check.
+4. Which concrete defect would make this assertion fail?
+5. Which clock, platform, fixture and isolation assumptions does it rely on?
+
+## Verification tiers (L1-L3)
+
+| Tier | Scope | Evidence |
+| --- | --- | --- |
+| L1 | Pure logic, parsers and reducers | Direct inputs and contrasting outputs. |
+| L2 | UI, workers, storage and networking | Explicit readiness and completion, an appropriate clock and a contrasting control. Retain history when intermediate events matter. |
+| L3 | Shared synchronization protocols or recurring races | Specify the invariant and caller obligations. Where a model fits, pair AnTT traces with an executable replay and a fault the replay rejects. |
+
+## Admission and repeated runs
+
+Compare committed changes with the branch the PR targets. For a stack, use
+the parent PR branch instead of master.
+
+```sh
+base=$(git merge-base HEAD origin/master)
+python3 tools/ci/check-test-admission.py --base "$base"
+python3 tools/ci/repeat-changed-tests.py --base "$base" --dry-run
+python3 tools/ci/repeat-changed-tests.py --base "$base" --runs 10
+```
+
+Every PR checks added test lines. Known patterns such as direct observer
+locks, uncontrolled headless starts, blocking sleeps and unbounded synchronous
+Python subprocess calls in CI tests block admission. Review warnings for
+immediate reads, absence checks, mutable globals, polling, retries and timing
+changes. Explain how the test rules out stale state or a late event.
+The Rust scan cannot expand macros, resolve types or follow helper calls.
+
+The Linux host jobs repeat up to 50 changed test functions per job ten times
+with 1, 4, 2 and 8 test threads in rotation. A passing draft job already
+includes this evidence when Ready reuses it. The selector covers app, runtime
+and net library tests and their main integration harnesses. A selected test
+that fails, times out or cannot be matched fails the job. Check the selection
+for ignored tests, feature gates, module aliases and omissions. For a
+helper-only change, run affected callers explicitly. The regular suite
+remains responsible for indirect coverage.
+
+## Flake investigation and enforcement
+
+Reproduce the failure, map it to a category below and trace the assertion
+back to the operation owner. Fix the cause and replay the same conditions.
+For a false pass, inject a fault and verify the test fails for that reason.
+Search for other callers of the same pattern. Extend a shared helper,
+architecture check or contract when that can prevent a recurrence.
+
+## Weekly review
+
+- Read the weekly stability report. Compare first-attempt successes with
+  eligible runs, then inspect same-commit recoveries and repeated signatures.
+  A recovery can reflect a runner problem or a different selection of jobs.
+  Keep infrastructure failures separate from test failures.
+- Inspect the scheduled Linux stress artifacts and weekly macOS results.
+  The nightly Linux job targets nine checks for 50 rounds under CPU load.
+  Check completed counts because a budget cutoff produces partial evidence.
+  Sunday Windows validation repeats two socket controls ten times.
+- Run `python3 tools/ci/mutate-stability-contracts.py` with Docker to reproduce
+  the weekly Clock, Socket, Observer and Report controls. Require a clean
+  baseline and rejection of the intended theorems for each mutation.
+- On available physical devices, use a synthetic validation profile and a
+  looping stream. Check remote navigation on TV and touch on tablet, then
+  select, enter fullscreen and return. Match each tune to its first rendered
+  frame and check for extra opens. Record build, OS, controls and visual
+  confirmation. Record unavailable devices as untested.
 
 ---
 

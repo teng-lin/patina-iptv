@@ -10,17 +10,17 @@ name: Flake stress
 # Scheduled workflows run only from the default branch.
 on:
   schedule:
-    - cron: '17 3 * * *'   # Linux, nightly, off-hours UTC
-    - cron: '43 4 * * 0'   # macOS, weekly (Sunday)
+    - cron: '17 3 * * *'   # Linux (full + targeted 50x), nightly, off-hours UTC
+    - cron: '43 4 * * 0'   # macOS cross-platform, weekly (Sunday)
   workflow_dispatch:
     inputs:
       platform:
         description: Which job to run
         type: choice
         default: linux
-        options: [linux, macos, both]
+        options: [linux, macos, both, targeted]
       runs:
-        description: N, the times every suite runs (default 3 on Linux, 2 on macOS)
+        description: N, the times every suite runs (default 3 on Linux, 50 on targeted, 2 on macOS)
         type: string
         default: ''
       load:
@@ -45,7 +45,8 @@ jobs:
     if: >-
       github.repository == 'teng-lin/patina-iptv' &&
       (github.event_name == 'schedule' && github.event.schedule == '17 3 * * *' ||
-       github.event_name == 'workflow_dispatch' && inputs.platform != 'macos')
+       github.event_name == 'workflow_dispatch' &&
+       (inputs.platform == 'linux' || inputs.platform == 'both'))
     name: stress (linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -88,11 +89,60 @@ jobs:
           path: ${{ runner.temp }}/flake-stress
           if-no-files-found: warn
           retention-days: 30
+  targeted:
+    if: >-
+      github.repository == 'teng-lin/patina-iptv' &&
+      (github.event_name == 'schedule' && github.event.schedule == '17 3 * * *' ||
+       github.event_name == 'workflow_dispatch' && inputs.platform == 'targeted')
+    name: stress (targeted-linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+        timeout-minutes: 25
+        with:
+          cache-on-failure: 'true'
+          apt-packages: xvfb libgl1-mesa-dri libxtst6
+          cache-key: host-v2-app
+          cargo-cache-save: 'false'
+      - name: Stress the suites
+        env:
+          RUNS: ${{ inputs.runs || '50' }}
+          LOAD: ${{ inputs.load || '1' }}
+          OUT: ${{ runner.temp }}/flake-stress-targeted
+          IPTV_REQUIRE_PLAYER_TESTS: '1'
+          IPTV_RS_TEST_JOBS: '6'
+          # IPTV_TEST_WAIT_SCALE stays unset on purpose; any value but `off` keeps the deadline.
+          IPTV_TEST_QUERY_DEADLINE: 'real'
+        run: |
+          python3 tools/ci/flake-stress.py --runs "$RUNS" --load "$LOAD" --out "$OUT" --timeout 180 --budget 1800 \
+            --prepare "cargo test --locked --features $FEATURES -p iptv-app --test app --no-run" \
+            --prepare "cargo test --locked --features $CORE_FEATURES -p iptv-runtime --lib --no-run" \
+            --prepare "cargo test --locked -p iptv-net --lib --no-run" \
+            --suite "app_targeted=cargo test --locked --features $FEATURES -p iptv-app --test app -- --format=pretty --test-threads 6 headless_contract::clock_traces_distinguish_worker_polls_from_app_time headless_contract::a_stale_toast_cannot_prove_the_second_attempt_finished headless_contract::worker_gates_replay_hooks_contract_traces recorded::contract::observer_wait_replays_tune_prefixes recordings_transport::negative_observer_replays_source_changes" \
+            --suite "runtime_targeted=cargo test --locked --features $CORE_FEATURES -p iptv-runtime --lib -- --format=pretty report_hold_traces_match_shared_contract overlapping_imports_require_their_own_receipts" \
+            --suite "net_targeted=cargo test --locked -p iptv-net --lib -- --format=pretty socket_traces_check_progress_and_stall partial_progress_resets_the_write_idle_deadline"
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/flake-stress-targeted/summary.md" ]; then cat "$RUNNER_TEMP/flake-stress-targeted/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: flake-stress-targeted-linux-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/flake-stress-targeted
+          if-no-files-found: warn
+          retention-days: 30
   macos:
     if: >-
       github.repository == 'teng-lin/patina-iptv' &&
       (github.event_name == 'schedule' && github.event.schedule == '43 4 * * 0' ||
-       github.event_name == 'workflow_dispatch' && inputs.platform != 'linux')
+       github.event_name == 'workflow_dispatch' &&
+       (inputs.platform == 'macos' || inputs.platform == 'both'))
     name: stress (macos)
     runs-on: macos-15
     timeout-minutes: 180

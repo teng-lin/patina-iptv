@@ -870,12 +870,49 @@ class Review1238(unittest.TestCase):
     def test_the_stress_steps_keep_the_guide_read_deadline_and_no_wait_scale(self):
         workflow = (HERE.parents[1] / ".github/workflows/flake-stress.yml").read_text()
         steps = re.findall(r"- name: Stress the suites\n((?:        .*\n)+)", workflow)
-        self.assertEqual(len(steps), 2, "one stress step per platform")
+        self.assertEqual(len(steps), 3, "linux, targeted, and macos stress steps")
         for step in steps:
             # The app suite's isolated.rs turns the deadline off when the variable is unset.
             deadline = re.search(r"^\s+IPTV_TEST_QUERY_DEADLINE: '?([^'\n]*)'?$", step, re.MULTILINE)
             self.assertTrue(deadline and deadline.group(1) not in ("", "off"), step)
             self.assertNotRegex(step, r"^\s+IPTV_TEST_WAIT_SCALE:", step)
+
+    def test_nightly_targeted_repeats_and_weekly_cross_platform_schedule_are_bounded(self):
+        workflow = (HERE.parents[1] / ".github/workflows/flake-stress.yml").read_text()
+        self.assertEqual(
+            re.findall(r"^\s+- cron: '([^']+)'", workflow, re.MULTILINE),
+            ["17 3 * * *", "43 4 * * 0"],
+            "nightly Linux (+ targeted) and weekly Sunday macOS schedules without duplicates",
+        )
+        self.assertRegex(workflow, r"options:\s*\[linux,\s*macos,\s*both,\s*targeted\]")
+        self.assertRegex(workflow, r"(?m)^\s+runs:\n")
+        self.assertRegex(workflow, r"(?m)^\s+load:\n")
+
+        jobs_section = workflow.split("\njobs:\n", 1)[1]
+        jobs = dict(re.findall(r"^  ([a-z]+):\n((?:    .*\n|\n)+)", jobs_section, re.MULTILINE))
+        self.assertEqual(set(jobs), {"linux", "targeted", "macos"})
+        # Dispatching `targeted` must not trigger the full-suite linux or macos jobs.
+        self.assertNotIn("inputs.platform != 'macos'", jobs["linux"])
+        self.assertIn("inputs.platform == 'linux' || inputs.platform == 'both'", jobs["linux"])
+        self.assertNotIn("inputs.platform != 'linux'", jobs["macos"])
+        self.assertIn("inputs.platform == 'macos' || inputs.platform == 'both'", jobs["macos"])
+
+        targeted = jobs["targeted"]
+        self.assertIn("runs-on: ubuntu-24.04", targeted)
+        self.assertIn("timeout-minutes: 60", targeted)
+        self.assertIn("github.event.schedule == '17 3 * * *'", targeted)
+        self.assertIn("inputs.platform == 'targeted'", targeted)
+        self.assertIn("RUNS: ${{ inputs.runs || '50' }}", targeted)
+        self.assertIn("LOAD: ${{ inputs.load || '1' }}", targeted)
+        self.assertIn("--timeout 180 --budget 1800", targeted)
+        self.assertIn("name: flake-stress-targeted-linux-${{ github.run_attempt }}", targeted)
+        # Artifact name must stay distinct from flake-trend.py's full-suite pattern.
+        self.assertIsNone(trend.ARTIFACT.fullmatch("flake-stress-targeted-linux-1"))
+        # Every targeted suite must pass explicit test filters (never amplify the full suite 50x).
+        suites = re.findall(r'--suite "([^"]+)"', targeted)
+        self.assertGreaterEqual(len(suites), 2)
+        for suite in suites:
+            self.assertRegex(suite, r"-- --format=pretty(?:\s+--test-threads \d+)?\s+[a-z0-9_:]+", suite)
 
 
 class TrendReview1238(unittest.TestCase):

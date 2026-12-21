@@ -254,7 +254,6 @@ iptv-runtime/src/inspection/probe.rs::completion_follows_capture_cleanup_for_run
 iptv-runtime/src/inspection/probe.rs::timed_out_shutdown_keeps_old_workers_tracked_across_restart unscaled-wait	1
 iptv-runtime/src/lib.rs::a_failed_explicit_drain_does_not_spend_its_budget_again_in_drop unscaled-wait	1
 iptv-runtime/src/library.rs::run sleep	1
-iptv-runtime/src/library.rs::run unscaled-deadline	1
 iptv-runtime/src/native/app_updates/github/tests.rs::reports_network_rate_limit_timeout_and_invalid_responses_as_errors sleep	1
 iptv-runtime/src/native/app_updates/github/tests.rs::serve sleep	2
 iptv-runtime/src/native/app_updates/github/tests.rs::serve unscaled-deadline	1

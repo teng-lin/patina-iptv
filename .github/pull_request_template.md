@@ -38,7 +38,8 @@ it is written when a release is prepared (docs/release.md, Release notes). -->
 - [ ] **Checks pass:** Ran the [quick pre-PR checks](https://github.com/teng-lin/patina-iptv/blob/master/CONTRIBUTING.md#check-before-you-send-a-change) locally. CI runs the full validation plan.
 - [ ] **Portable core:** Portable crates (`iptv-core`, `iptv-presentation`, `iptv-nav`, `iptv-settings`, `iptv-providers`, `iptv-epg`, `iptv-guide`, `iptv-import`, `iptv-search`, `iptv-library`) do not depend on NSH or platform APIs and build for `wasm32-unknown-unknown`.
 - [ ] **Independent design:** No code, artwork, icons, fonts, layouts, or wording copied from reference APKs. The original Patina palette and UX design are preserved.
-- [ ] **Flaky-test fixes:** Names the matching category in `docs/test-stability.md` (or adds a new one there), with fail-before/pass-after evidence (`IPTV_TEST_BOUNDARY_DELAY_MS` where it applies). Skip if this PR fixes no flaky test.
+- [ ] **New or changed tests** follow the [five questions and verification tiers](https://github.com/teng-lin/patina-iptv/blob/master/docs/test-stability.md#five-questions-before-writing-or-editing-a-test). Identify the tier, completion evidence and fault the test detects. Explain any admission warnings.
+- [ ] **Flake fixes** name the category, show fail-before and pass-after evidence under matching conditions, and check other callers. Include `IPTV_TEST_BOUNDARY_DELAY_MS` if used.
 
 ### Device verification (if applicable)
 

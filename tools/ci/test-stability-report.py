@@ -503,6 +503,146 @@ class UnitTests(unittest.TestCase):
         self.assertIn("python3 tools/ci/stability-report.py", workflow)
         self.assertNotIn("nightly-alert.py", workflow)
 
+    def test_first_attempt_success_same_sha_recovery_repeated_signatures_and_caveats(self):
+        client = MockGitHubAPI()
+        since = datetime(2026, 11, 25, 0, 0, tzinfo=timezone.utc)
+        until = datetime(2026, 12, 2, 0, 0, tzinfo=timezone.utc)
+
+        sha_a = "aaaa111111111111111111111111111111111111"
+        sha_b = "bbbb222222222222222222222222222222222222"
+        sha_c = "cccc333333333333333333333333333333333333"
+        sha_ok = "dddd444444444444444444444444444444444444"
+        sha_draft = "eeee555555555555555555555555555555555555"
+
+        # A workflow awaiting approval ran no tests and contributes no success.
+        client.runs.append(make_run(600, attempt=1, event="pull_request", head_sha=sha_ok,
+                                    conclusion="action_required", created_at="2026-11-28T08:00:00Z",
+                                    updated_at="2026-11-28T08:00:00Z"))
+
+        # Run 601 (sha_a): attempt 1 fails with artifact signature `suite::repeat_case`, attempt 2 passes.
+        client.runs.append(make_run(601, attempt=2, event="pull_request", head_sha=sha_a,
+                                    conclusion="success", created_at="2026-11-28T10:00:00Z",
+                                    updated_at="2026-11-28T10:30:00Z"))
+        client.attempts[(601, 1)] = make_run(601, attempt=1, event="pull_request", head_sha=sha_a,
+                                             conclusion="failure", created_at="2026-11-28T10:00:00Z",
+                                             updated_at="2026-11-28T10:15:00Z")
+        client.jobs[(601, 1)] = [
+            make_job(6011, "host / host-tests (ubuntu-24.04, app)", "failure", labels=["ubuntu-24.04"],
+                     steps=[{"name": "Run checks", "conclusion": "failure"}]),
+            make_job(6012, "validation", "failure",
+                     steps=[{"name": "Require every selected lane to pass", "conclusion": "failure"}]),
+        ]
+        client.artifacts[601] = [{"id": 6501, "name": "failure-summary-ubuntu-24.04-app-1", "expired": False}]
+        client.artifact_zips[6501] = make_summary_zip({
+            "schema_version": 1,
+            "status": "failed",
+            "step": "app-scenarios",
+            "exit_code": 101,
+            "failures": [{"test": "suite::repeat_case", "panic": "timed out"}],
+        })
+
+        # Run 602 (sha_b): attempt 1 fails with the SAME signature `suite::repeat_case` (unrecovered)
+        # AND a second singleton lane falling back to `job_step` classification.
+        client.runs.append(make_run(602, attempt=1, event="pull_request", head_sha=sha_b,
+                                    conclusion="failure", created_at="2026-11-29T10:00:00Z"))
+        client.jobs[(602, 1)] = [
+            make_job(6021, "windows / windows", "failure", labels=["windows-2025"],
+                     steps=[{"name": "Build and check", "conclusion": "failure"}]),
+            make_job(6022, "smoke / android-smoke (tablet)", "failure", labels=["ubuntu-24.04"],
+                     steps=[{"name": "Run emulator smoke", "conclusion": "failure"}]),
+            make_job(6023, "validation", "failure",
+                     steps=[{"name": "Require every selected lane to pass", "conclusion": "failure"}]),
+        ]
+        client.artifacts[602] = [{"id": 6502, "name": "failure-summary-windows-1", "expired": False}]
+        client.artifact_zips[6502] = make_summary_zip({
+            "schema_version": 1,
+            "status": "failed",
+            "step": "app-scenarios",
+            "exit_code": 101,
+            "failures": [{"test": "suite::repeat_case", "panic": "timed out"}],
+        })
+
+        # Run 603 (sha_c) and Run 604 (sha_ok): clean first-attempt passes.
+        client.runs.append(make_run(603, attempt=1, event="push", head_sha=sha_c,
+                                    conclusion="success", created_at="2026-11-30T10:00:00Z"))
+        client.runs.append(make_run(604, attempt=1, event="pull_request", head_sha=sha_ok,
+                                    conclusion="success", created_at="2026-12-01T10:00:00Z"))
+
+        # Run 605 (sha_draft): draft-only gate failure -> excluded from eligible denominator.
+        client.runs.append(make_run(605, attempt=1, event="pull_request", head_sha=sha_draft,
+                                    conclusion="failure", created_at="2026-12-01T11:00:00Z"))
+        client.jobs[(605, 1)] = [
+            make_job(6051, "host / host-tests (ubuntu-24.04, core)", "success", labels=["ubuntu-24.04"]),
+            make_job(6052, "validation", "failure",
+                     steps=[
+                         {"name": "Require every selected lane to pass", "conclusion": "failure"},
+                         {"name": "Record draft-only deferral", "conclusion": "success"},
+                     ]),
+        ]
+
+        report = reporter.collect_report(since, until, client=client, repository="example/synthetic")
+        counts = report["counts"]
+
+        # Eligible: 601, 602, 603, 604 (4 runs; 600 action_required and 605 draft excluded).
+        # First-attempt success: 603, 604 (2/4 = 50.0%).
+        self.assertEqual(counts["eligible_ready_pr_or_master_runs"], 4)
+        self.assertEqual(counts["incomplete_runs"], 0)
+        self.assertEqual(counts["first_attempt_success_runs"], 2)
+        self.assertEqual(counts["first_attempt_success_rate_pct"], 50.0)
+        self.assertEqual(counts["first_attempt_failed_runs"], 2)
+
+        # Same-SHA recovery with explicit denominators:
+        # - Eligible failed attempt-1 runs: 601 recovered, 602 unrecovered -> 1/2 (50.0%).
+        # - All failed lanes: 6011 recovered, 6021 + 6022 unrecovered -> 1/3 (33.33%).
+        self.assertEqual(counts["first_attempt_same_sha_recovered_runs"], 1)
+        self.assertEqual(counts["first_attempt_same_sha_recovery_rate_pct"], 50.0)
+        self.assertEqual(counts["same_sha_recovered_lanes"], 1)
+        self.assertEqual(counts["same_sha_lane_recovery_rate_pct"], 33.33)
+
+        # Repeated failure signatures include ONLY count >= 2 (excludes singleton android smoke).
+        self.assertEqual(report["repeated_failure_signatures"], [{
+            "cause": "test_failure",
+            "first_failure": "suite::repeat_case",
+            "count": 2,
+            "confirmed_flake": 1,
+            "unrecovered": 1,
+            "distinct_commits": 2,
+            "platforms": ["linux", "windows"],
+        }])
+
+        # Classification caveats surface artifact vs job_step fallback and creation-window recovery.
+        caveats = report["classification_caveats"]
+        self.assertEqual(caveats["by_source"], {"artifact": 2, "annotation": 0, "job_step": 1})
+        self.assertTrue(any("job/step" in note for note in caveats["notes"]))
+        self.assertTrue(any("runs created within this rolling window" in note for note in caveats["notes"]))
+        self.assertFalse(any("lacked attempt 1 metadata" in note for note in caveats["notes"]))
+
+        md = reporter.render_markdown(report)
+        self.assertIn("2 / 4 (50.0%)", md)
+        self.assertIn("1 / 2 (50.0%)", md)
+        self.assertIn("1 / 3 (33.3%)", md)
+        self.assertIn("### Repeated failure signatures", md)
+        self.assertIn("`suite::repeat_case`", md)
+        self.assertIn("### Classification caveats", md)
+        self.assertIn("1 of 3 failed lane(s) lacked a failure-summary artifact", md)
+
+    def test_zero_denominator_rates_render_cleanly_without_division_error(self):
+        client = MockGitHubAPI()
+        since = datetime(2026, 11, 25, 0, 0, tzinfo=timezone.utc)
+        until = datetime(2026, 12, 2, 0, 0, tzinfo=timezone.utc)
+        report = reporter.collect_report(since, until, client=client, repository="example/synthetic")
+        counts = report["counts"]
+        self.assertEqual(counts["first_attempt_success_runs"], 0)
+        self.assertEqual(counts["first_attempt_success_rate_pct"], 0.0)
+        self.assertEqual(counts["first_attempt_failed_runs"], 0)
+        self.assertEqual(counts["first_attempt_same_sha_recovered_runs"], 0)
+        self.assertEqual(counts["first_attempt_same_sha_recovery_rate_pct"], 0.0)
+        self.assertEqual(counts["same_sha_recovered_lanes"], 0)
+        self.assertEqual(counts["same_sha_lane_recovery_rate_pct"], 0.0)
+        self.assertEqual(report["repeated_failure_signatures"], [])
+        md = reporter.render_markdown(report)
+        self.assertIn("0 / 0 (—)", md)
+
 
 if __name__ == "__main__":
     unittest.main()

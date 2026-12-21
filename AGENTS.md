@@ -38,16 +38,25 @@
 
 ## Testing & Stability
 
-1. **Review every PR against all [recurring flake categories](docs/test-stability.md#recurring-flake-categories).**
-   Read the [stability guide](docs/test-stability.md) before
-   writing, changing or debugging tests. Check related existing tests,
-   fixtures and shared helpers beyond the diff for the same failure patterns.
+1. **Answer the [five test questions](docs/test-stability.md#five-questions-before-writing-or-editing-a-test)
+   and match the [tier (L1-L3)](docs/test-stability.md#verification-tiers-l1-l3).**
+   Read the [stability guide](docs/test-stability.md) and reuse the
+   [test helper catalog](docs/test-helper-catalog.md) before writing,
+   changing or debugging tests. Review every PR against all
+   [recurring flake categories](docs/test-stability.md#recurring-flake-categories)
+   and check related tests, fixtures and shared helpers beyond the diff.
+   Reserve L3 contracts and proofs for shared protocols or recurring flake
+   categories, not ordinary L1/L2 tests.
 2. **Control time and wait for evidence.** Start new headless tests with
    `Headless::start_controlled(config)`. Seed relevant time boundaries. Wait
    for the exact post-transition control or state. Use `Headless::wait_outside` for
    workers, stores, fakes and hosts. Never advance app time to wait for them.
-3. **Prove flake fixes.** Reproduce the failure before and verify the fix
-   after under matching conditions. For [boundary delays](docs/test-stability.md#boundary-delay-testing),
+   Automated stability checks catch structural anti-patterns and keep
+   exception lists shrink-only, but cannot verify semantic freshness or
+   owner-level completion on their own.
+3. **Investigate and prove flake fixes.** Reproduce the failure before and
+   verify the fix after under matching conditions. For
+   [boundary delays](docs/test-stability.md#boundary-delay-testing),
    match `IPTV_TEST_BOUNDARY_DELAY_MS`, operation and seed when used. Confirm
    a completed positive delay for the intended operation in the delayed run.
    Run a normal control.

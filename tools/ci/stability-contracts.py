@@ -174,13 +174,23 @@ def inventory(root):
     return tables
 
 
-def check(project):
+def prepare_project(root, tables, tmp):
+    project = shutil.copytree(root / PROJECT, Path(tmp) / 'stability')
+    for module, rows in tables.items():
+        appendix = trace_proofs.render(module, rows)
+        owner = TRACE_OWNERS.get(module, module)
+        with (project / 'src' / f'{owner}.antt').open('a', encoding='utf-8') as target:
+            target.write('\n' + appendix)
+    return project
+
+
+def check(project, timeout=300):
     # Mount the proof project alone. No network or writes during checking.
     return subprocess.run([
         'docker', 'run', '--rm', '--network=none', '--read-only', '--cap-drop=ALL',
         '--security-opt=no-new-privileges', '-v', f'{project}:/work:ro', '-w', '/work',
         IMAGE, 'antt', 'check', '--no-cache', 'src',
-    ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
+    ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout)
 
 
 def verify(output):
@@ -200,12 +210,7 @@ def main():
     if not args.inventory_only:
         # Local definitions unfold in their own modules. Keep temporary proofs out of the source tree.
         with tempfile.TemporaryDirectory() as tmp:
-            project = shutil.copytree(ROOT / PROJECT, Path(tmp) / 'stability')
-            for module, rows in tables.items():
-                appendix = trace_proofs.render(module, rows)
-                owner = TRACE_OWNERS.get(module, module)
-                with (project / 'src' / f'{owner}.antt').open('a', encoding='utf-8') as target:
-                    target.write('\n' + appendix)
+            project = prepare_project(ROOT, tables, tmp)
             result = check(project)
         print(result.stdout, end='')
         result.check_returncode()
