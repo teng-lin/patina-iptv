@@ -1,0 +1,189 @@
+from Prim.Native.Nat use suc, ℕ
+from native.Bool use eqb, ltb
+from std.Bool use cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Sports viewing-reservation owner & parked-predecessor model (`829b7e6c6`):
+-- * `crates/iptv-runtime/src/recordings.rs:977-1026`
+--   (`reserve_viewing`, `viewing_reservation_revision`, `release_viewing_revision`, `release_viewing`)
+-- * `crates/iptv-app/src/root/sports_watch.rs:712-713,3070-3388`
+--   (staged viewing reservations, parked predecessor inheritance, `abandon_unstarted`,
+--    `restore_after_sports_stage`)
+-- * `crates/iptv-app/src/root/sports_tune.rs:184-221` (`TilePromptGuard` release guard)
+--
+-- Models a single main viewing surface (`surface 0`) playing live session `S` (`1`):
+-- * Tune A stages over S: parks S and acquires reservation revision 1.
+-- * Superseding tune B inherits parked S and acquires fresh revision 2.
+-- * Stale release from A (`rev = 1`) is inert under revision-fenced release (`stepResSafe`),
+--   whereas unkeyed surface-only release (`stepResSurfaceOnly`) clobbers B's reservation
+--   and prematurely restores S.
+-- * Current release from B (`rev = 2`) restores parked S exactly once (idempotent on repeat).
+
+pub record ResState : Type 0 where
+  liveSession : ℕ
+  parkedSession : ℕ
+  activeRev : ℕ
+  nextRev : ℕ
+  restoredSession : ℕ
+  restores : ℕ
+
+pub data ResEvent : Type 0 where
+  rvStagePark : ResEvent
+  rvSupersede : ResEvent
+  rvCommit : ℕ → ResEvent
+  rvRelease : ℕ → ResEvent
+
+abbrev pub resStart : ResState
+resStart = record {
+  liveSession = 1;
+  parkedSession = 0;
+  activeRev = 0;
+  nextRev = 1;
+  restoredSession = 0;
+  restores = 0;
+}
+
+-- Revision-fenced viewing reservation policy (`release_viewing_revision`).
+abbrev pub stepResSafe : ResEvent → ResState → ResState
+stepResSafe rvStagePark st =
+  cond (eqb st.activeRev 0)
+    (cond (eqb st.liveSession 0) st
+      (record st {
+        parkedSession = st.liveSession;
+        activeRev = st.nextRev;
+        nextRev = suc st.nextRev;
+        restoredSession = 0;
+        restores = 0;
+      }))
+    st
+stepResSafe rvSupersede st =
+  cond (eqb st.activeRev 0) st
+    (record st {
+      activeRev = st.nextRev;
+      nextRev = suc st.nextRev;
+    })
+stepResSafe (rvCommit r) st =
+  cond (eqb st.activeRev 0) st
+    (cond (eqb st.activeRev r)
+      (record st {
+        parkedSession = 0;
+        activeRev = 0;
+      })
+      st)
+stepResSafe (rvRelease r) st =
+  cond (eqb st.activeRev 0) st
+    (cond (eqb st.activeRev r)
+      (cond (eqb st.parkedSession 0)
+        (record st { activeRev = 0 })
+        (record st {
+          activeRev = 0;
+          parkedSession = 0;
+          restoredSession = st.parkedSession;
+          restores = suc st.restores;
+        }))
+      st)
+
+-- Negative control: surface-only release (`release_viewing(surface)`) ignores `r`.
+abbrev pub stepResSurfaceOnly : ResEvent → ResState → ResState
+stepResSurfaceOnly (rvRelease _) st =
+  cond (eqb st.activeRev 0) st
+    (cond (eqb st.parkedSession 0)
+      (record st { activeRev = 0 })
+      (record st {
+        activeRev = 0;
+        parkedSession = 0;
+        restoredSession = st.parkedSession;
+        restores = suc st.restores;
+      }))
+stepResSurfaceOnly e st = stepResSafe e st
+
+pub runResWith : (ResEvent → ResState → ResState)
+  → ResState → List ResEvent → ResState
+runResWith _ st [] = st
+runResWith step st (e ∷ es) = runResWith step (step e st) es
+
+abbrev pub runResSafe : List ResEvent → ResState
+runResSafe es = runResWith stepResSafe resStart es
+
+-- ============================================================================
+-- 1. Checked negative control: surface-only release lets stale A clobber B.
+-- ============================================================================
+
+pub surface_only_stale_release_clobbers_successor :
+  let st = runResWith stepResSurfaceOnly resStart [ rvStagePark, rvSupersede, rvRelease 1 ] in
+  (st.activeRev ≡ 0) × (st.parkedSession ≡ 0) × (st.restoredSession ≡ 1) × (st.restores ≡ 1)
+unfolding runResWith
+surface_only_stale_release_clobbers_successor = (refl, refl, refl, refl)
+
+-- ============================================================================
+-- 2. Positive progress: A parks S, B inherits with rev 2, stale A release is
+--    inert, current B release restores S once (and repeat B release is inert).
+-- ============================================================================
+
+pub stage_inherit_stale_inert_and_current_restores_once :
+  let afterA = runResSafe [ rvStagePark ] in
+  let afterB = stepResSafe rvSupersede afterA in
+  let afterStaleA = stepResSafe (rvRelease 1) afterB in
+  let afterCurrentB = stepResSafe (rvRelease 2) afterStaleA in
+  let afterDupB = stepResSafe (rvRelease 2) afterCurrentB in
+  (afterA.activeRev ≡ 1) × (afterA.parkedSession ≡ 1) ×
+  (afterB.activeRev ≡ 2) × (afterB.parkedSession ≡ 1) ×
+  (afterStaleA ≡ afterB) ×
+  (afterCurrentB.activeRev ≡ 0) × (afterCurrentB.parkedSession ≡ 0) ×
+  (afterCurrentB.restoredSession ≡ 1) × (afterCurrentB.restores ≡ 1) ×
+  (afterDupB ≡ afterCurrentB)
+unfolding runResWith
+stage_inherit_stale_inert_and_current_restores_once =
+  (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
+
+-- ============================================================================
+-- 3. Universal safety guarantees.
+-- ============================================================================
+
+-- Stale revision release is always an exact no-op.
+pub stale_revision_release_is_noop : (st : ResState) (r : ℕ)
+  → eqb st.activeRev r ≡ false
+  → stepResSafe (rvRelease r) st ≡ st
+stale_revision_release_is_noop st r mismatch = grind
+
+-- Superseding preserves parked predecessor S and advances activeRev to nextRev.
+pub supersede_inherits_parked_and_advances_rev : (st : ResState)
+  → eqb st.activeRev 0 ≡ false
+  → ((stepResSafe rvSupersede st).parkedSession ≡ st.parkedSession) ×
+    ((stepResSafe rvSupersede st).activeRev ≡ st.nextRev) ×
+    ((stepResSafe rvSupersede st).restores ≡ st.restores)
+supersede_inherits_parked_and_advances_rev st active = (grind, grind, grind)
+
+-- Trace invariant:
+-- * `nextRev` is always nonzero.
+-- * Any active reservation has `activeRev < nextRev` (fresh revisions never collide).
+-- * A parked session always has an active owning revision and zero restores so far.
+-- * Whenever `restoredSession != 0`, `restores == 1` (restored once per staging cycle).
+abbrev pub ResInv : ResState → Type 0
+ResInv st =
+  (eqb st.nextRev 0 ≡ false) ×
+  ((eqb st.activeRev 0 ≡ false) → ltb st.activeRev st.nextRev ≡ true) ×
+  ((eqb st.parkedSession 0 ≡ false) → (eqb st.activeRev 0 ≡ false) × (st.restores ≡ 0)) ×
+  ((eqb st.restoredSession 0 ≡ false) → st.restores ≡ 1)
+
+step_res_safe_inv : (e : ResEvent) (st : ResState)
+  → ResInv st → ResInv (stepResSafe e st)
+step_res_safe_inv rvStagePark st h = grind (h)
+step_res_safe_inv rvSupersede st h = grind (h)
+step_res_safe_inv (rvCommit r) st h = grind (h)
+step_res_safe_inv (rvRelease r) st h = grind (h)
+
+run_res_safe_inv : (es : List ResEvent) (st : ResState)
+  → ResInv st → ResInv (runResWith stepResSafe st es)
+unfolding runResWith
+run_res_safe_inv [] st h = h
+run_res_safe_inv (e ∷ es) st h = run_res_safe_inv es (stepResSafe e st) (step_res_safe_inv e st h)
+
+pub reservation_owner_safe : (es : List ResEvent) → ResInv (runResSafe es)
+reservation_owner_safe es =
+  run_res_safe_inv es resStart
+    (refl,
+     λ p. absurd (grind_qf only (p)),
+     λ p. absurd (grind_qf only (p)),
+     λ p. absurd (grind_qf only (p)))
