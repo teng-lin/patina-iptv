@@ -1,0 +1,310 @@
+from Prim.Native.Nat use suc, ℕ
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Settings editor mount/revision stale input commands, native dialog handoff,
+-- reopened surface, and stale deferred VPN response (`f31756c9f`).
+--
+-- Source references:
+-- * `crates/iptv-app/src/shell/mixed/session.rs`
+--   (`Sessions::{bind, frame, dispatch}`, `Stamp { surface, mount, version }`, mount-scoped cleanup)
+-- * `crates/iptv-app/src/shell/mixed/settings.rs`
+--   (`SettingsBridge::{frame, send, submit}`, `Panel` impl for `Model`)
+-- * `crates/iptv-app/src/screens/settings_view/model/contract.rs`
+--   (`Projection::resolve`, `Model::visible`, `Frame { surface, mount, version, .. }`)
+-- * `crates/iptv-app/src/stores/settings_screen.rs:553-570,1901-1918`
+--   (`is_session_current`, `vpn_ticket`, `vpn_ticket_current`, deferred `VpnReply::Import`)
+-- * `crates/iptv-app/src/stores/settings_screen/vpn.rs:171-185,410-425`
+--   (`set_vpn_flow`, `next_vpn_flow`, `open_vpn_phone_setup`, `VpnReply::Handoff`)
+--
+-- Scope & correspondence caveat:
+-- * Models monotonic `mount`/`version` command fencing, `nativeDialog` hiding,
+--   fresh `mount` on native-dialog return and surface reopen, and `VpnTicket`
+--   (`sessionEpoch`, `vpnFlowEpoch`) fencing on deferred VPN replies, including
+--   `evPageOrReplaceEditor` retiring a pending phone handoff.
+-- * In Rust, `next_vpn_flow()` is currently called by `set_vpn_flow`; any page change
+--   or non-VPN replacement editor must also advance `vpn_flow_epoch` (or clear `vpn_flow`)
+--   to satisfy `evPageOrReplaceEditor`.
+
+pub record EdVpnState : Type 0 where
+  isOpen : Bool
+  nativeDialog : Bool
+  mount : ℕ
+  nextMount : ℕ
+  version : ℕ
+  nextVersion : ℕ
+  sessionEpoch : ℕ
+  nextSession : ℕ
+  vpnFlowEpoch : ℕ
+  nextFlow : ℕ
+  vpnPending : Bool
+  appliedEdits : ℕ
+  appliedVpnReplies : ℕ
+  lastEditVal : ℕ
+  lastVpnVal : ℕ
+
+pub data EdVpnEvent : Type 0 where
+  evOpen : EdVpnEvent
+  evEditBump : EdVpnEvent
+  evEditCmd : ℕ → ℕ → ℕ → EdVpnEvent
+  evEnterNativeDialog : EdVpnEvent
+  evReturnFromNative : EdVpnEvent
+  evStartVpnAsync : EdVpnEvent
+  evPageOrReplaceEditor : EdVpnEvent
+  evVpnReply : ℕ → ℕ → ℕ → EdVpnEvent
+  evClose : ℕ → EdVpnEvent
+
+abbrev pub edVpnStart : EdVpnState
+edVpnStart = record {
+  isOpen = false;
+  nativeDialog = false;
+  mount = 0;
+  nextMount = 1;
+  version = 0;
+  nextVersion = 1;
+  sessionEpoch = 0;
+  nextSession = 1;
+  vpnFlowEpoch = 0;
+  nextFlow = 1;
+  vpnPending = false;
+  appliedEdits = 0;
+  appliedVpnReplies = 0;
+  lastEditVal = 0;
+  lastVpnVal = 0;
+}
+
+-- TSX Settings panel is visible only while open AND no native dialog holds handoff.
+abbrev pub tsxVisible : EdVpnState → Bool
+tsxVisible st =
+  cond st.isOpen (cond st.nativeDialog false true) false
+
+abbrev pub stepSafe : EdVpnEvent → EdVpnState → EdVpnState
+stepSafe evOpen st =
+  record st {
+    isOpen = true;
+    nativeDialog = false;
+    mount = st.nextMount;
+    nextMount = suc st.nextMount;
+    version = st.nextVersion;
+    nextVersion = suc st.nextVersion;
+    sessionEpoch = st.nextSession;
+    nextSession = suc st.nextSession;
+    vpnPending = false;
+  }
+stepSafe evEditBump st =
+  cond (tsxVisible st)
+    (record st { version = st.nextVersion; nextVersion = suc st.nextVersion })
+    st
+stepSafe (evEditCmd m v val) st =
+  cond (tsxVisible st)
+    (cond (eqb st.mount m)
+      (cond (eqb st.version v)
+        (record st {
+          version = st.nextVersion;
+          nextVersion = suc st.nextVersion;
+          appliedEdits = suc st.appliedEdits;
+          lastEditVal = val;
+        })
+        st)
+      st)
+    st
+stepSafe evEnterNativeDialog st =
+  cond st.isOpen
+    (record st {
+      nativeDialog = true;
+      vpnFlowEpoch = st.nextFlow;
+      nextFlow = suc st.nextFlow;
+      vpnPending = false;
+    })
+    st
+stepSafe evReturnFromNative st =
+  cond st.isOpen
+    (cond st.nativeDialog
+      (record st {
+        nativeDialog = false;
+        mount = st.nextMount;
+        nextMount = suc st.nextMount;
+        version = st.nextVersion;
+        nextVersion = suc st.nextVersion;
+      })
+      st)
+    st
+stepSafe evStartVpnAsync st =
+  cond st.isOpen
+    (record st {
+      vpnFlowEpoch = st.nextFlow;
+      nextFlow = suc st.nextFlow;
+      vpnPending = true;
+    })
+    st
+stepSafe evPageOrReplaceEditor st =
+  cond st.isOpen
+    (record st {
+      version = st.nextVersion;
+      nextVersion = suc st.nextVersion;
+      vpnFlowEpoch = st.nextFlow;
+      nextFlow = suc st.nextFlow;
+      vpnPending = false;
+    })
+    st
+stepSafe (evVpnReply sess flow val) st =
+  cond st.isOpen
+    (cond st.vpnPending
+      (cond (eqb st.sessionEpoch sess)
+        (cond (eqb st.vpnFlowEpoch flow)
+          (record st {
+            vpnPending = false;
+            appliedVpnReplies = suc st.appliedVpnReplies;
+            lastVpnVal = val;
+            version = st.nextVersion;
+            nextVersion = suc st.nextVersion;
+          })
+          st)
+        st)
+      st)
+    st
+stepSafe (evClose m) st =
+  cond st.isOpen
+    (cond (eqb st.mount m)
+      (record st {
+        isOpen = false;
+        nativeDialog = false;
+        mount = 0;
+        vpnPending = false;
+      })
+      st)
+    st
+
+-- Negative control 1: ignores `nativeDialog` handoff and `version`, letting stale TSX edit apply.
+abbrev pub stepUnsafeEdit : EdVpnEvent → EdVpnState → EdVpnState
+stepUnsafeEdit (evEditCmd m _ val) st =
+  cond st.isOpen
+    (cond (eqb st.mount m)
+      (record st {
+        appliedEdits = suc st.appliedEdits;
+        lastEditVal = val;
+      })
+      st)
+    st
+stepUnsafeEdit e st = stepSafe e st
+
+-- Negative control 2: ignores `VpnTicket` (`sessionEpoch`, `vpnFlowEpoch`) on deferred VPN reply.
+abbrev pub stepUnsafeVpn : EdVpnEvent → EdVpnState → EdVpnState
+stepUnsafeVpn (evVpnReply _ _ val) st =
+  cond st.isOpen
+    (record st {
+      vpnPending = false;
+      appliedVpnReplies = suc st.appliedVpnReplies;
+      lastVpnVal = val;
+    })
+    st
+stepUnsafeVpn e st = stepSafe e st
+
+pub runEvWith : (EdVpnEvent → EdVpnState → EdVpnState)
+  → EdVpnState → List EdVpnEvent → EdVpnState
+runEvWith _ st [] = st
+runEvWith step st (e ∷ es) = runEvWith step (step e st) es
+
+abbrev pub runEvSafe : List EdVpnEvent → EdVpnState
+runEvSafe es = runEvWith stepSafe edVpnStart es
+
+-- 1. Executable counterexamples.
+pub naive_stale_edit_applies_during_native_dialog :
+  let st = runEvWith stepUnsafeEdit edVpnStart
+        [ evOpen, evEditBump, evEnterNativeDialog, evEditCmd 1 1 99 ] in
+  (st.nativeDialog ≡ true) × (st.appliedEdits ≡ 1) × (st.lastEditVal ≡ 99)
+unfolding runEvWith
+naive_stale_edit_applies_during_native_dialog = (refl, refl, refl)
+
+pub naive_stale_vpn_reply_corrupts_reopened_surface :
+  let st = runEvWith stepUnsafeVpn edVpnStart
+        [ evOpen, evStartVpnAsync, evClose 1, evOpen, evVpnReply 1 1 77 ] in
+  (st.sessionEpoch ≡ 2) × (st.mount ≡ 2) × (st.appliedVpnReplies ≡ 1) × (st.lastVpnVal ≡ 77)
+unfolding runEvWith
+naive_stale_vpn_reply_corrupts_reopened_surface = (refl, refl, refl, refl)
+
+-- 2. Positive multi-step trace covering editor revision, native dialog handoff,
+--    fresh mount on return, close/reopen, stale cleanup, and deferred VPN ticket fencing.
+pub editor_native_handoff_reopen_and_vpn_positive :
+  let edited = runEvSafe [ evOpen, evEditBump, evEditCmd 1 1 10, evEditCmd 1 2 20 ] in
+  let inDialog = runEvWith stepSafe edited
+        [ evStartVpnAsync, evEnterNativeDialog, evEditCmd 1 3 30, evVpnReply 1 1 77 ] in
+  let returned = runEvWith stepSafe inDialog
+        [ evReturnFromNative, evEditCmd 1 3 40, evEditCmd 2 4 50 ] in
+  let reopened = runEvWith stepSafe returned
+        [ evClose 2, evOpen, evStartVpnAsync, evClose 2, evVpnReply 1 1 77, evVpnReply 2 3 88 ] in
+  (edited.appliedEdits ≡ 1) × (edited.lastEditVal ≡ 20) × (edited.version ≡ 3) ×
+  (inDialog.nativeDialog ≡ true) × (inDialog.appliedEdits ≡ 1) × (inDialog.appliedVpnReplies ≡ 0) ×
+  (returned.mount ≡ 2) × (returned.appliedEdits ≡ 2) × (returned.lastEditVal ≡ 50) ×
+  (reopened.isOpen ≡ true) × (reopened.mount ≡ 3) × (reopened.sessionEpoch ≡ 2) ×
+  (reopened.appliedVpnReplies ≡ 1) × (reopened.lastVpnVal ≡ 88)
+unfolding runEvWith
+editor_native_handoff_reopen_and_vpn_positive =
+  (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
+
+-- 3. Pending phone handoff fenced by page change or replacement editor.
+pub pending_phone_handoff_fenced_by_page_or_editor_replace :
+  let afterReplace = runEvSafe [ evOpen, evStartVpnAsync, evPageOrReplaceEditor ] in
+  let afterLateReply = stepSafe (evVpnReply 1 1 77) afterReplace in
+  (afterReplace.vpnPending ≡ false) × (afterReplace.vpnFlowEpoch ≡ 2) ×
+  (afterLateReply ≡ afterReplace) × (afterLateReply.appliedVpnReplies ≡ 0)
+unfolding runEvWith
+pending_phone_handoff_fenced_by_page_or_editor_replace = (refl, refl, refl, refl)
+
+-- 4. Universal safety guarantees.
+pub stale_edit_cmd_is_noop : (st : EdVpnState) (m v val : ℕ)
+  → ((eqb st.mount m ≡ false) → stepSafe (evEditCmd m v val) st ≡ st) ×
+    ((eqb st.version v ≡ false) → stepSafe (evEditCmd m v val) st ≡ st) ×
+    ((st.nativeDialog ≡ true) → stepSafe (evEditCmd m v val) st ≡ st)
+stale_edit_cmd_is_noop st m v val = (λ h. grind (h), λ h. grind (h), λ h. grind (h))
+
+pub stale_vpn_reply_is_noop : (st : EdVpnState) (sess flow val : ℕ)
+  → ((eqb st.sessionEpoch sess ≡ false) → stepSafe (evVpnReply sess flow val) st ≡ st) ×
+    ((eqb st.vpnFlowEpoch flow ≡ false) → stepSafe (evVpnReply sess flow val) st ≡ st) ×
+    ((st.isOpen ≡ false) → stepSafe (evVpnReply sess flow val) st ≡ st)
+stale_vpn_reply_is_noop st sess flow val = (λ h. grind (h), λ h. grind (h), λ h. grind (h))
+
+pub stale_close_preserves_reopened_surface : (st : EdVpnState) (m : ℕ)
+  → eqb st.mount m ≡ false
+  → stepSafe (evClose m) st ≡ st
+stale_close_preserves_reopened_surface st m mismatch = grind (mismatch)
+
+abbrev pub EdVpnInv : EdVpnState → Type 0
+EdVpnInv st =
+  (eqb st.nextMount 0 ≡ false) ×
+  (eqb st.nextVersion 0 ≡ false) ×
+  (eqb st.nextSession 0 ≡ false) ×
+  (eqb st.nextFlow 0 ≡ false) ×
+  ((st.isOpen ≡ true) →
+    (eqb st.mount 0 ≡ false) × (ltb st.mount st.nextMount ≡ true) ×
+    (eqb st.version 0 ≡ false) × (ltb st.version st.nextVersion ≡ true) ×
+    (eqb st.sessionEpoch 0 ≡ false) × (ltb st.sessionEpoch st.nextSession ≡ true)) ×
+  ((st.vpnPending ≡ true) →
+    (st.isOpen ≡ true) × (eqb st.vpnFlowEpoch 0 ≡ false) × (ltb st.vpnFlowEpoch st.nextFlow ≡ true))
+
+step_ev_safe_inv : (e : EdVpnEvent) (st : EdVpnState)
+  → EdVpnInv st → EdVpnInv (stepSafe e st)
+step_ev_safe_inv evOpen st h = grind (h)
+step_ev_safe_inv evEditBump st h = grind (h)
+step_ev_safe_inv (evEditCmd m v val) st h = grind (h)
+step_ev_safe_inv evEnterNativeDialog st h = grind (h)
+step_ev_safe_inv evReturnFromNative st h = grind (h)
+step_ev_safe_inv evStartVpnAsync st h = grind (h)
+step_ev_safe_inv evPageOrReplaceEditor st h = grind (h)
+step_ev_safe_inv (evVpnReply sess flow val) st h = grind (h)
+step_ev_safe_inv (evClose m) st h = grind (h)
+
+run_ev_safe_inv : (es : List EdVpnEvent) (st : EdVpnState)
+  → EdVpnInv st → EdVpnInv (runEvWith stepSafe st es)
+unfolding runEvWith
+run_ev_safe_inv [] st h = h
+run_ev_safe_inv (e ∷ es) st h = run_ev_safe_inv es (stepSafe e st) (step_ev_safe_inv e st h)
+
+pub settings_editor_vpn_safe : (es : List EdVpnEvent) → EdVpnInv (runEvSafe es)
+settings_editor_vpn_safe es =
+  run_ev_safe_inv es edVpnStart
+    (refl, refl, refl, refl,
+     λ p. absurd (grind_qf only (p)),
+     λ p. absurd (grind_qf only (p)))

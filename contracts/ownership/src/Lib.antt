@@ -9,3 +9,4 @@ pub mod CastControls
 pub mod SportsReservation
 pub mod SportsAnswers
 pub mod ChromeFacts
+pub mod SettingsEditorVpn

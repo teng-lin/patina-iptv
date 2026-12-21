@@ -162,6 +162,16 @@ CLAIMS = {
         "failure_replace_equiv_current",
         "failure_notice_policy",
     ),
+    "SettingsEditorVpn": (
+        "naive_stale_edit_applies_during_native_dialog",
+        "naive_stale_vpn_reply_corrupts_reopened_surface",
+        "editor_native_handoff_reopen_and_vpn_positive",
+        "pending_phone_handoff_fenced_by_page_or_editor_replace",
+        "stale_edit_cmd_is_noop",
+        "stale_vpn_reply_is_noop",
+        "stale_close_preserves_reopened_surface",
+        "settings_editor_vpn_safe",
+    ),
 }
 MUTATIONS = (
     (
@@ -313,10 +323,42 @@ MUTATIONS = (
         "lookupLocalChild st = cond (eqb (resolveOwned st.childLive 2 st.childSlot) 0) (lookupLocalParent st) (resolveOwned st.childLive 2 st.childSlot)",
         "installing_hides_parent_store",
     ),
+    (
+        "SettingsEditorVpn",
+        "      (cond (eqb st.version v)",
+        "      (cond true",
+        "stale_edit_cmd_is_noop",
+    ),
+    (
+        "SettingsEditorVpn",
+        "  cond st.isOpen (cond st.nativeDialog false true) false",
+        "  st.isOpen",
+        "stale_edit_cmd_is_noop",
+    ),
+    (
+        "SettingsEditorVpn",
+        "      (cond (eqb st.sessionEpoch sess)",
+        "      (cond true",
+        "stale_vpn_reply_is_noop",
+    ),
 )
 
 # This is an inventory of executable examples. Rust CI runs the tests.
 COMPANIONS = {
+    "SettingsEditorVpn": [
+        (
+            "iptv-app/src/stores/settings_screen.rs",
+            "stale_settings_command_after_close_and_reopen_does_not_run",
+        ),
+        (
+            "iptv-app/src/stores/settings_screen.rs",
+            "phone_handoff_survives_remote_focus_moves",
+        ),
+        (
+            "iptv-app/src/screens/settings_view/editors.rs",
+            "a_vpn_link_is_checked_then_its_servers_are_picked_and_saved",
+        ),
+    ],
     "ChromeFacts": [
         (
             "iptv-app/src/root/panels.rs",
