@@ -22,7 +22,9 @@ https://github.com/teng-lin/patina-iptv/blob/master/docs/architecture.md#workflo
 <!-- Required for a refactor, and read before it is marked Ready. Give the five
 measures of the refactoring scorecard, before and after, with what you counted:
 change propagation, caller obligations, decision ownership, boundary correctness
-and independent testability. A measure you did not run is "unverified", with the
+and independent testability. For app ownership or wiring changes, compare root
+calls AND operation crossings (links, largest SCC and reachable pairs). Explain
+links lost and gained, new cycles and missing evidence. A measure you did not run is "unverified", with the
 reason. Write "not a refactor" for anything else. See
 https://github.com/teng-lin/patina-iptv/blob/master/docs/architecture.md#refactoring-scorecard -->
 

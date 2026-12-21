@@ -204,3 +204,51 @@ lifecycle. Keep graph counts advisory. A leaf dependency may be essential.
 This combines [information hiding](https://doi.org/10.1145/361598.361623),
 [design structure matrices](https://dash.harvard.edu/entities/publication/73120379-47f9-6bd4-e053-0100007fdf3b)
 and [mining joint changes](https://doi.org/10.1109/ICSE.2004.1317478).
+
+## Testing the predictions
+
+Both pilots started from `829b7e6c6`. The table gives directed links,
+largest SCC and reachable pairs in that order. Each row uses the same
+scanners. The combined row is a local merge of the two pilot heads.
+
+| Revision | Root calls | Operation crossings |
+| --- | --- | --- |
+| Base | 176 / 25 / 731 | 404 / 36 / 2,513 |
+| Sound handoff · `4d4f73488` | 175 / 24 / 704 | 404 / 36 / 2,513 |
+| Admission · `4fd86cbc5` | 176 / 25 / 731 | 404 / 36 / 2,513 |
+| Both pilots | 175 / 24 / 704 | 404 / 36 / 2,513 |
+
+**Sound handoff.** All 27 lost root paths started at Player Windows.
+Across operation boundaries, Player Windows → Multiview disappeared and
+Playback → Media appeared. Media already calls Playback through the audible
+and stop hooks. Neither the set of reachable crossing pairs nor the largest
+crossing component changed. The improvement is local to root wiring.
+
+**Admission.** Live TV and Sports share an entry decision. Forcing refusal
+in that decision broke both entry paths. Sports still needs Live Tune for
+epoch and staged work. The evidence supports policy reuse. Neither graph
+shows a structural reduction.
+
+### Next experiments
+
+These are independent deletion simulations against the sound pilot. They
+estimate the most the specified cuts alone could save. Before editing,
+add the proposed replacement links to each simulation and trace the real
+callers. The options overlap and their savings cannot be added.
+
+| Question | Remove for the simulation | Largest SCC | Reachable pairs lost |
+| --- | --- | ---: | ---: |
+| Can Favorites use the list from the opening action? | Crossings from Favorites Editor to Guide | 36 → 35 | 44 |
+| Can the session owner supply the playback facts used by secondary windows? | Crossings from Player Windows to Player and Playback | 36 → 35 | 46 |
+| Can one input operation own touch cleanup? | Root calls from Chrome to Player and Guide | 24 → 21 | 76 |
+
+* **Favorites.** Preserve the selected row and active list order. Test an
+  editor opened from another list, a changed catalog and a second window.
+  Reject passing a stale list or rebuilding it on every open to save a link.
+* **Window playback.** Trace stream key, picture-in-picture state and pause
+  state to their writers. Keep reactive updates scoped to session identity.
+  Reject a mirror of player state or a callback that recreates the cycle.
+* **Touch cleanup.** Follow `chrome::touched` through exit deadline, external
+  playback, zap, browse activity, guide selection and last input mode. Keep
+  the PIN overlay exception. Moving both commands to a helper that Chrome
+  calls back would invalidate the estimate.

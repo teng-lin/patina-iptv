@@ -10,15 +10,13 @@ import shutil
 import subprocess
 import tempfile
 
+from coupling_graph import endpoints, graph_stats, inventories, read, stats
+
 REVISIONS = ("6b39d8852", "821c48edf", "609283750", "fd2113345")
 HISTORY = "31cd5c1db"
 APP = "crates/iptv-app/src"
 SCANNER = Path("tools/ci/coupling-scan")
 PAIRS = (("live_tune", "sports_tune"), ("sports", "sports_watch"), ("sports_tune", "sports_watch"))
-
-
-def read(path):
-    return [line.split("\t") for line in path.read_text().splitlines()]
 
 
 def write(path, header, rows):
@@ -55,35 +53,6 @@ def scan(rev, report):
             subprocess.run([*cargo, "--example", "topology", "--", src], stdout=f, check=True)
 
 
-def graph_stats(nodes, edges):
-    reach = {a: {a} for a in nodes}
-    for a, b in edges:
-        reach[a].add(b)
-    for via in sorted(nodes):
-        for a in nodes:
-            if via in reach[a]:
-                reach[a].update(reach[via])
-    scc = {a: frozenset(b for b in reach[a] if a in reach[b]) for a in nodes}
-    pairs = {(a, b) for a in nodes for b in reach[a] if a != b}
-    return scc, pairs
-
-
-def endpoints(edges):
-    return {n for pair in edges for n in pair}
-
-
-def stats(edges, nodes=None):
-    nodes = endpoints(edges) if nodes is None else nodes
-    scc, pairs = graph_stats(nodes, edges)
-    return (
-        len(nodes),
-        len(edges),
-        sum((b, a) in edges for a, b in edges) // 2,
-        max(map(len, scc.values()), default=0),
-        len(pairs),
-    )
-
-
 def matrix(path, weights):
     nodes = endpoints(weights)
     components, _ = graph_stats(nodes, weights)
@@ -93,19 +62,6 @@ def matrix(path, weights):
         "caller " + " ".join(ordered),
         ([a, *(weights[a, b] for b in ordered)] for a in ordered),
     )
-
-
-def inventories(report):
-    legacy, syntax, cross = Counter(), Counter(), Counter()
-    for file, path, role, n in read(report / "root-call-sites.tsv"):
-        if role == "lateral":
-            legacy[file.split("/")[1].removesuffix(".rs"), path.split("::")[1]] += int(n)
-    for a, b, _, _, n in read(report / "syntax.tsv"):
-        syntax[a, b] += int(n)
-    for a, b, _, _ in read(report / "crossings.tsv"):
-        if a != b and "unresolved" not in (a, b):
-            cross[a, b] += 1
-    return {"legacy": legacy, "syntax": syntax, "crossings": cross}
 
 
 # Hypotheses, not changes to production. Include replacement dependencies.
