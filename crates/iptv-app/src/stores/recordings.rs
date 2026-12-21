@@ -996,6 +996,42 @@ mod tests {
     }
 
     #[test]
+    fn space_traces_match_record_now_admission() {
+        use iptv_core::recording::{SpaceRefusal, check_space};
+
+        const TRACES: &str = include_str!("../../../../contracts/stability/space-traces.tsv");
+        assert_eq!(TRACES.lines().count(), 6);
+        let now = 1_800_000_000;
+        for line in TRACES.lines() {
+            let [case, free_mb, remaining, seconds, admitted] =
+                line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+            // Zero remaining time gives Record now no usable airing end.
+            let mut request = Request {
+                source: 1,
+                channel: "generated-channel".into(),
+                channel_name: "Generated channel".into(),
+                title: "Generated program".into(),
+                start: now - 60,
+                end: now + remaining.parse::<i64>().unwrap(),
+            };
+            record_now_window(&mut request, now);
+            let duration = request.end - request.start;
+            assert_eq!(duration, seconds.parse::<i64>().unwrap(), "duration {case}");
+            let free = free_mb.parse::<u64>().unwrap() * 1_000_000;
+            let expected = match admitted {
+                "1" => Ok(()),
+                "0" => Err(SpaceRefusal::InsufficientFreeSpace),
+                _ => panic!("invalid admission {line}"),
+            };
+            assert_eq!(
+                check_space(duration, 0, Some(free)),
+                expected,
+                "space {case}"
+            );
+        }
+    }
+
+    #[test]
     fn channel_recording_matches_the_airing_and_owning_playlist() {
         let request = Request {
             source: 1,

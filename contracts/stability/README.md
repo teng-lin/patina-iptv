@@ -6,20 +6,35 @@ breaks the old rule. The positive control shows that the proposed rule still
 allows success. The safety theorem states what follows from the model's
 assumptions. AnTT checks these models independently of Rust and the OS.
 
-| Category | Decision to review | Scope or assumption |
-| --- | --- | --- |
-| 1 [Target](src/Target.antt) | Check identity at dispatch. | Replacement can occur after readiness. |
-| 2 [Teardown](src/Teardown.antt) | Require compact state on the same player. | UI idle alone says nothing about player identity. |
-| 3 [Clock](src/Clock.antt) | Freeze app time for external work. | Work that needs an app timer must advance it. |
-| 4 [Freshness](src/Freshness.antt) | Attribute completion to the current attempt. | A count needs sequential exactly-once completions. IDs must stay unique. |
-| 5 [Observer](src/Observer.antt) | Wait for the recorded tune. | A neighboring UI signal can arrive earlier. |
-| 6 [Release](src/Release.antt) | Serve held data only after explicit release. | Disconnect and timeout both fail closed. |
-| 7 [Socket](src/Socket.antt) | Advance the timeout only after a confirmed stall. | Assumes an accurate stall signal. No progress guarantee. |
-| 8 [Report](src/Report.antt) | Preserve a waiter's release across rearming. | Duplicate holds must preserve parking and accounting. |
-| 9 [Space](src/Space.antt) | Budget the fixture against available bytes. | Known synthetic capacity, empty library and fixed recording rate. |
-| 10 [Image](src/Image.antt) | Observe detach and deregistration before reuse. | Assumes exclusive access and stable release. |
-| 11 [Metadata](src/Metadata.antt) | Observe growing media through a current handle. | Directory metadata may lag. Assumes monotone growth. |
-| 12 [Hooks](src/Hooks.antt) | Keep concurrent registrations on distinct keys. | No live key reuse or wraparound. |
+## Coverage matrix
+
+The first column links to the model containing the counterexample, positive
+control and safety theorem. The second links to the table checked by AnTT
+and replayed by the implementation. The last two columns record experiments.
+Repeat them when the decision or its owner changes.
+
+| Proof | Shared replay | Mutation caught | Reachability and limits |
+| --- | --- | --- | --- |
+| 1 [Target](src/Target.antt) | [5 rows](target-traces.tsv) | Fall back to row zero | Guide key replaced after lookup. Gesture dispatch tested separately. |
+| 2 [Teardown](src/Teardown.antt) | [3 rows](teardown-traces.tsv) | Accept compact controls alone | Real compact entry, injected replacement player. |
+| 3 [Clock](src/Clock.antt) | [15 rows](clock-traces.tsv) | Advance time on an external poll | Controlled publication and real app timer. |
+| 4 [Freshness](src/Freshness.antt) | [5 rows](freshness-traces.tsv) | Accept a stale toast | Sequential attempts with unique IDs and one completion each. |
+| 5 [Observer](src/Observer.antt) | [3 rows](observer-traces.tsv) | Use engine readiness | Forced gap between engine acknowledgement and recorded batch. |
+| 6 [Release](src/Release.antt) | [3 rows](release-traces.tsv) | Serve after sender drop | Loopback HTTP with queued release, drop or forced expiry. |
+| 7 [Socket](src/Socket.antt) | [11 rows](socket-traces.tsv) | Return success on timeout | Controlled backpressure. The kernel socket pacer has separate tests. |
+| 8 [Report](src/Report.antt) | [121 rows](report-traces.tsv) | Lose release on rearm | Simulated wake for one worker. Threaded tests cover notifications. |
+| 9 [Space](src/Space.antt) | [6 rows](space-traces.tsv) | Refuse an exact fit | Synthetic free bytes and empty library, fixed estimate. |
+| 10 [Image](src/Image.antt) | [5 rows](image-traces.tsv) | Take a shared lock | Real file locks with simulated DiskImages. Native reuse requires macOS. |
+| 11 [Metadata](src/Metadata.antt) | [4 rows](metadata-traces.tsv) | Require more than 188 bytes | Open file with frozen directory snapshot. Native NTFS lag unconfirmed. |
+| 12 [Hooks](src/Hooks.antt) | [191 rows](hooks-traces.tsv) | Take the other key | Two registrations. Assumes no key reuse or wraparound. |
+
+All twelve replays passed 20 ordinary and 20 loaded runs each on Linux
+with four assigned CPUs and four busy processes in the loaded runs.
+A forced ordering shows the consequence of that ordering. Repetition
+measures stability under these conditions and cannot exclude other orders.
+The mutation column records temporary implementation changes across the
+series. The socket and storage mutations used isolated copies of the
+corresponding Rust functions. CI runs the intact replays and proofs.
 
 ## Check a change
 
@@ -34,7 +49,7 @@ The [inventory](../../tools/ci/stability-contracts.py) maps each category to
 its three claims and an executable example. Use `--inventory-only` on the
 first command for a quick check without Docker. This checks names and files.
 It also validates trace coverage, order and column values. Run the full
-checker to prove the expected states and the Rust tests to compare actual
+checker to prove the expected states and the Rust and Python tests to compare actual
 observations.
 
 The validation helpers check the inventory and run the proofs for changes to
@@ -132,6 +147,59 @@ Rust replay allocates two fresh keys for each row, checks the label
 delivered by each take against the preceding prefix and drains both
 slots to compare the final state. This assumes the allocator does not
 wrap around to a live key.
+
+## Network, recording and packaging replays
+
+```sh
+cargo test --locked -p iptv-runtime --features test-support --test it -- held_guide_requires_explicit_release
+cargo test --locked -p iptv-net --lib -- socket_traces_check_progress_and_stall
+cargo test --locked -p iptv-app --features test-support --lib -- space_traces_match_record_now_admission
+cargo test --locked -p iptv-app --features test-support --test app -- two_roots::metadata_traces
+python3 tools/ci/test-macos-dmg.py
+```
+
+### Category 6 — What authorizes a guide reply?
+
+Each row records the terminal event sequence, explicit release bit and
+HTTP status. A hold (`H`) sees a disconnected sender (`D`), a live silent
+sender at expiry (`T`) or release and reply (`RP`). The test arranges
+channel state before the request and checks the actual body. Only explicit
+release allows the guide XML. Both failures require an empty response body.
+
+### Category 7 — Has the writer actually stalled?
+
+The columns are virtual ticks, remaining bytes, stall flag and outcome
+(0 running, 1 completed, 2 timed out). The healthy path (`H`) reads two
+bytes (`PP`) and completes (`C`) without advancing time. The stalled path
+(`S`) fills a one-byte duplex stream and polls the pending relay write
+before each advance (`A`). The timeout (`T`) follows five ticks. This checks
+the writer given known backpressure. It cannot establish that a wall-clock
+pacer always detects kernel progress.
+
+### Category 9 — Does the recording fit?
+
+Cases A–F give free decimal MB, remaining airing seconds (0 for no usable
+end), effective seconds and admission. The app selects the window and
+the core checks space at 1 MB per second. The table compares 600 seconds
+and the 3600-second fallback on 700 MB, then checks both exact fits and
+one MB short. The replay bypasses OS free-space discovery.
+
+### Category 10 — When can the image be reused?
+
+Observe attachment, registration, backing lock and phase (0 active,
+1 detached, 2 reused). Detach (`D`), deregistration (`G`) and unlocking
+(`U`) precede reuse (`R`). The Python test runs the release helper and
+probes an actual file lock while controlling DiskImages responses. The
+macOS-only test also attaches the same temporary image twice without
+mounting a filesystem, with release between attempts.
+
+### Category 11 — Which size is current?
+
+The columns give written bytes, cached directory length, readiness and
+a missed packet. Keep the writer open, save a directory snapshot, write
+one packet (`W`) and compare polling the stale snapshot (`D`) with opening
+a fresh handle (`H`). The latter uses the recorder scenario's own helper.
+The real filesystem need not produce a stale directory entry on demand.
 
 ## Category 8 replay
 

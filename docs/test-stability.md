@@ -153,8 +153,11 @@ an account playlist too: only an account's provider reports one.
 Each category has an [AnTT contract](../contracts/stability/README.md)
 with a failing trace, a successful trace and a safety property. Use those
 traces to design a test. Establish separately whether the implementation
-can reach them. When adding a category, register its proof and executable
-example in [the inventory](../tools/ci/stability-contracts.py).
+can reach them. Use the [coverage matrix](../contracts/stability/README.md#coverage-matrix)
+to distinguish controlled schedules from native observations. When adding
+a category, register its proof, shared table and executable replay in
+[the inventory](../tools/ci/stability-contracts.py) and record which
+mutation the replay caught and how the schedule was exercised.
 
 ### 1. Container or action mounts before async data / state settles (`iptv-app`)
 - **Symptom:** `press(...)` or `assert!` fails immediately after `open_rail_item`, `right_click`, `drag`, or `scroll` because the shell mounted synchronously while SQLite/EPG/menu state was still loading on a worker thread.

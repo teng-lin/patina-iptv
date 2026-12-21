@@ -224,20 +224,135 @@ trace_clock_{line} = {val}
     return "\n".join(proofs)
 
 
+def _render_release(rows):
+    # Failure paths have the same status, but use different transition constructors.
+    steps = {
+        "HD": "rf_step held (sf_fail_on_drop h refl refl)",
+        "HT": "rf_step held (sf_fail_on_timeout h refl refl)",
+        "HRP": "rf_step (rf_step held (sf_explicit_release h refl)) (sf_reply_on_release (record h { explicitRelease = true }) refl refl)",
+    }
+    proofs = []
+    for i, (trace, released, status) in enumerate(rows, 1):
+        reply = {"503": "rep503Empty", "200": "rep200Xml"}[status]
+        proofs.append(f"""
+pub trace_release_{i} : ReachFailClosed (record {{ phase = spReplied; explicitRelease = {_BOOLS[released]}; reply = {reply} }})
+unfolding initGuide
+trace_release_{i} =
+  let h = record initGuide {{ phase = spHeld }} in
+  let held : ReachFailClosed h = rf_step rf_init (sf_enter_hold initGuide refl) in
+  {steps[trace]}
+""")
+    return "\n".join(proofs)
+
+
+def _render_socket(rows):
+    proofs = []
+    for i, (trace, ticks, remaining, stalled, outcome) in enumerate(rows, 1):
+        start = "initHealthyIo" if trace[0] == "H" else "initStalledIo"
+        value = f"rh_init {start}"
+        if len(trace) > 1:
+            prev = f"io_{i - 1}"
+            step = {
+                "P": f"sh_io_progress {prev} {remaining} refl refl refl",
+                "C": f"sh_io_complete {prev} refl refl",
+                "A": f"sh_stalled_advance {prev} refl refl",
+                "T": f"sh_timeout_fires {prev} refl omega",
+            }[trace[-1]]
+            value = f"rh_step trace_socket_{i - 1} ({step})"
+        result = {"0": "outRunning", "1": "outCompleted", "2": "outTimedOut"}[outcome]
+        proofs.append(f"""
+abbrev io_{i} : TokioIoState
+io_{i} = record {{ vTime = {ticks}; ioRemaining = {remaining}; ioStalled = {_BOOLS[stalled]}; outcome = {result} }}
+
+pub trace_socket_{i} : ReachHandshake {start} io_{i}
+unfolding {start}
+trace_socket_{i} = {value}
+""")
+    return "\n".join(proofs)
+
+
+def _render_space(rows):
+    proofs = []
+    for i, (_, free, airing, duration, admitted) in enumerate(rows, 1):
+        window = "durNone" if airing == "0" else f"(durSome {airing})"
+        start = f"(initCap {free} {window})"
+        step, outcome = ("sc_admit", "aoAdmitted") if admitted == "1" else ("sc_refuse", "aoRefused")
+        proofs.append(f"""
+pub trace_space_{i} : ReachableCap {start} (record {start} {{ outcome = {outcome} {duration} }})
+unfolding initCap effectiveDuration fallbackDuration
+trace_space_{i} = rcap_step (rcap_init {start}) ({step} {start} refl omega)
+""")
+    return "\n".join(proofs)
+
+
+def _render_image(rows):
+    proofs = []
+    for i, (trace, attached, registered, locked, phase) in enumerate(rows, 1):
+        prev = f"dmg_{i - 1}"
+        value = "rds_init initDmg"
+        if trace != "-":
+            step = {
+                "D": f"sds_detach {prev} refl refl",
+                "G": f"sds_os_deregister {prev} refl refl",
+                "U": f"sds_os_unlock {prev} refl refl",
+                "R": f"sds_reuse {prev} refl refl refl refl",
+            }[trace[-1]]
+            value = f"rds_step trace_image_{i - 1} ({step})"
+        result = {"0": "dpActive", "1": "dpDetached", "2": "dpReusedClean"}[phase]
+        proofs.append(f"""
+abbrev dmg_{i} : DmgState
+dmg_{i} = record {{ attached = {_BOOLS[attached]}; registered = {_BOOLS[registered]};
+                   backing_locked = {_BOOLS[locked]}; phase = {result} }}
+
+pub trace_image_{i} : ReachableDmgSafe initDmg dmg_{i}
+unfolding initDmg
+trace_image_{i} = {value}
+""")
+    return "\n".join(proofs)
+
+
+def _render_metadata(rows):
+    proofs = []
+    for i, (trace, written, cached, ready, missed) in enumerate(rows, 1):
+        # The shared write prefix must be reachable by both protocols.
+        directory = "ReachableDirObs initWinObs"
+        handle = "ReachableHandleObs initWinObs"
+        claim, value = {
+            "-": (f"{directory} win_{i} × {handle} win_{i}", "(rdo_init initWinObs, rho_init initWinObs)"),
+            "W": (f"{directory} win_{i} × {handle} win_{i}",
+                  "(rdo_step trace_metadata_1.0 (sdo_write_stale win_1 188 refl), "
+                  "rho_step trace_metadata_1.1 (sho_write_stale win_1 188 refl))"),
+            "WD": (f"{directory} win_{i}", "rdo_step trace_metadata_2.0 (sdo_poll_stale_miss win_2 omega omega)"),
+            "WH": (f"{handle} win_{i}", "rho_step trace_metadata_2.1 (sho_poll_handle_hit win_2 omega)"),
+        }[trace]
+        proofs.append(f"""
+abbrev win_{i} : WinObsState
+win_{i} = record {{ writer_open = true; written_bytes = {written}; dir_len = {cached};
+                   observed_ready = {_BOOLS[ready]}; stale_miss = {_BOOLS[missed]} }}
+
+pub trace_metadata_{i} : {claim}
+unfolding initWinObs
+trace_metadata_{i} = {value}
+""")
+    return "\n".join(proofs)
+
+
 def render(module, rows):
     """Return an AnTT appendix proving every row in `rows` against `module`'s existing definitions."""
-    if module == "Target":
-        return _render_target(rows)
-    if module == "Teardown":
-        return _render_teardown(rows)
-    if module == "Clock":
-        return _render_clock(rows)
-    if module == "Freshness":
-        return _render_freshness(rows)
-    if module == "Observer":
-        return _render_observer(rows)
-    if module == "Report":
-        return _render_report(rows)
-    if module == "Hooks":
-        return _render_hooks(rows)
-    raise ValueError(f"unsupported module {module!r}")
+    renderers = {
+        "Target": _render_target,
+        "Teardown": _render_teardown,
+        "Clock": _render_clock,
+        "Freshness": _render_freshness,
+        "Observer": _render_observer,
+        "Release": _render_release,
+        "Socket": _render_socket,
+        "Report": _render_report,
+        "Space": _render_space,
+        "Image": _render_image,
+        "Metadata": _render_metadata,
+        "Hooks": _render_hooks,
+    }
+    if module not in renderers:
+        raise ValueError(f"unsupported module {module!r}")
+    return renderers[module](rows)

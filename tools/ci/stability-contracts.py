@@ -32,15 +32,15 @@ CONTRACTS = [
      'crates/iptv-runtime/tests/it/foundation_repair_fences.rs',
      'held_guide_requires_explicit_release_and_fails_closed_on_drop_or_timeout'),
     (7, 'Socket', 'cat7_decoupled_pace_premature_timeout', 'cat7_handshake_healthy_completes', 'cat7_handshake_no_premature_timeout',
-     'crates/iptv-net/src/live/tests.rs', 'silent_ts_socket_triggers_in_place_reopen'),
+     'crates/iptv-net/src/live/tests.rs', 'socket_traces_check_progress_and_stall'),
     (8, 'Report', 'duplicate_breaks_accounting', 'rearm_control', 'report_order',
      'crates/iptv-runtime/src/workers.rs', 'report_hold_traces_match_shared_contract'),
     (9, 'Space', 'cat9_fallback_hour_refused', 'cat9_short_airing_admitted', 'cat9_budget_admitted_safe',
-     APP + 'sports_cast_pins.rs', 'a_sports_main_start_while_a_recording_holds_the_account_says_so'),
+     'crates/iptv-app/src/stores/recordings.rs', 'space_traces_match_record_now_admission'),
     (10, 'Image', 'cat10_reuse_after_detach_only_hits_busy', 'cat10_bounded_release_reuses_cleanly', 'cat10_bounded_release_safe',
-     'tools/ci/test-macos-dmg.py', 'test_verify_detaches_the_created_image_before_acquiring_the_lock'),
+     'tools/ci/test-macos-dmg.py', 'test_cleanup_waits_for_the_read_only_helper_to_release_its_lock'),
     (11, 'Metadata', 'cat11_dir_entry_misses_live_media', 'cat11_handle_observes_live_media', 'cat11_handle_protocol_safe',
-     APP + 'two_roots.rs', 'the_shared_recorder_keeps_its_inhibitor_until_capture_stops'),
+     APP + 'two_roots.rs', 'metadata_traces_observe_the_open_recording'),
     (12, 'Hooks', 'shared_overwrite', 'distinct_control', 'isolation',
      APP + 'headless_contract.rs', 'worker_gates_replay_hooks_contract_traces'),
 ]
@@ -50,17 +50,26 @@ def prefixes(events):
     return [''.join(seq) or '-' for size in range(5) for seq in itertools.product(events, repeat=size)]
 
 
-# Columns are single characters. Validate before interpolating anything into AnTT.
+# Whitelist complete tokens before interpolation. A string domain lists single characters.
+SPACE_INPUTS = dict(zip('ABCDEF', [
+    ('700', '0'), ('700', '600'), ('599', '600'), ('600', '600'), ('3599', '0'), ('3600', '0'),
+], strict=True))
 # Check all checkpoints along both clock paths, sharing the initial row.
 CLOCK_PATHS = ['-'] + [path[:i] for path in ('PPPPPWF', 'TTTTTWF') for i in range(1, len(path) + 1)]
-ORDERED = {'Target', 'Teardown', 'Clock', 'Freshness', 'Observer'}
+ORDERED = {'Target', 'Teardown', 'Clock', 'Freshness', 'Observer', 'Socket', 'Image', 'Metadata'}
 TABLES = {
     'Target': (['-', 'P', 'PC', 'PR', 'PCR'], ('012', '01', '01')),
     'Teardown': (['-', 'S', 'R'], ('12', '01', '01')),
     'Clock': (CLOCK_PATHS, ('012345', '01', '01', '01')),
     'Freshness': (['-', 'I', 'ID', 'IDI', 'IDID'], ('012', '012', '01', '01')),
     'Observer': (['-', 'O', 'OB'], ('12', '12', '01')),
+    'Release': (['HD', 'HT', 'HRP'], ('01', ('200', '503'))),
+    'Socket': (['H', 'HP', 'HPP', 'HPPC', 'S', 'SA', 'SAA', 'SAAA', 'SAAAA', 'SAAAAA', 'SAAAAAT'],
+               ('012345', '012', '01', '012')),
     'Report': (prefixes(trace_proofs.REPORT_EVENTS), ('01',) * 4),
+    'Space': (list(SPACE_INPUTS), (('599', '600', '700', '3599', '3600'), ('0', '600'), ('600', '3600'), '01')),
+    'Image': (['-', 'D', 'DG', 'DGU', 'DGUR'], ('01', '01', '01', '012')),
+    'Metadata': (['-', 'W', 'WD', 'WH'], (('0', '188'), ('0', '188'), '01', '01')),
     'Hooks': ([t for t in prefixes('ABXY') if t.count('A') <= 1 and t.count('B') <= 1], ('012', '012')),
 }
 
@@ -73,7 +82,8 @@ def read_traces(project, module):
     for number, line in enumerate(path.read_text(encoding='ascii').splitlines(), 1):
         trace, *values = line.split('\t')
         if (trace not in missing or len(values) != len(columns)
-                or any(len(v) != 1 or v not in domain for v, domain in zip(values, columns))):
+                or any(v not in tuple(domain) for v, domain in zip(values, columns))
+                or (module == 'Space' and tuple(values[:2]) != SPACE_INPUTS[trace])):
             raise ValueError(f'{path}:{number}: invalid or duplicate {module.lower()} trace {line!r}')
         missing.remove(trace)
         rows.append((trace, *values))
@@ -100,6 +110,8 @@ def inventory(root):
         src / f'{name}.antt' for name in ['Lib', *modules]
     }:
         raise ValueError('register every stability module in Lib.antt and CONTRACTS in guide order')
+    if set(modules) != set(TABLES):
+        raise ValueError('register a shared trace table for every category')
     for number, module, bad, good, safety, path, test in CONTRACTS:
         text = (src / f'{module}.antt').read_text()
         for claim in (bad, good, safety):
@@ -108,9 +120,16 @@ def inventory(root):
         source = (root / path).read_text()
         if not re.search(rf'^\s*(?:async )?(?:fn|def) {test}\(', source, re.M):
             raise ValueError(f'category {number} missing {path}::{test}')
-        if module in TABLES and f'contracts/stability/{module.lower()}-traces.tsv' not in source:
+        if f'contracts/stability/{module.lower()}-traces.tsv' not in source:
             raise ValueError(f'category {number} missing {module} replay input in {path}')
-    return {module: read_traces(project, module) for module in TABLES}
+    tables = {module: read_traces(project, module) for module in TABLES}
+    matrix = (project / 'README.md').read_text()
+    for number, module, *_ in CONTRACTS:
+        link = f'| {number} [{module}](src/{module}.antt) | [{len(tables[module])} rows]({module.lower()}-traces.tsv) |'
+        if not any(line.startswith(link) and len(line.split('|')) == 6
+                   and all(cell.strip() for cell in line.split('|')[3:5]) for line in matrix.splitlines()):
+            raise ValueError(f'update coverage matrix evidence for category {number} ({module})')
+    return tables
 
 
 def check(project):
