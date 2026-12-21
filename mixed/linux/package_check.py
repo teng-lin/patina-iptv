@@ -10,6 +10,8 @@ private D-Bus session, disposable Secret Service, and disposable HOME.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import mmap
 import os
 from pathlib import Path
@@ -72,6 +74,38 @@ def build_tsx_bundle(nsh_cli: Path, stage: Path) -> Path:
     if not bundle.is_file() or bundle.stat().st_size == 0:
         raise ValueError("nsh build did not produce a non-empty bundle.js")
     return bundle
+
+
+def snapshot_release_binary(binary: Path, bundle: Path, snapshot: Path) -> Path:
+    """Check builder evidence against a private copy of the exact input bytes."""
+    manifest_path = binary.parent / "artifact.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot read release evidence: {manifest_path}") from exc
+
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("profile") != "release"
+        or manifest.get("debug_assertions") is not False
+        or manifest.get("opt_level") not in ("1", "2", "3", "s", "z")
+        or manifest.get("binary") != binary.name
+    ):
+        raise ValueError("Expected matching optimized release artifact metadata")
+    features = manifest.get("features")
+    if not isinstance(features, list) or "mixed-ui" not in features or "test-support" in features:
+        raise ValueError("Expected Settings-only mixed-ui release artifact")
+
+    # The builder can replace the published executable while verification runs.
+    # Verify the private copy and use that same copy for the package.
+    shutil.copy2(binary, snapshot)
+    with snapshot.open("rb") as source:
+        binary_hash = hashlib.file_digest(source, "sha256").hexdigest()
+    if binary_hash != manifest.get("binary_sha256"):
+        raise ValueError("Release artifact binary SHA-256 does not match builder evidence")
+    if hashlib.sha256(bundle.read_bytes()).hexdigest() != manifest.get("bundle_sha256"):
+        raise ValueError("Release artifact bundle SHA-256 does not match builder evidence")
+    return snapshot
 
 
 def verify_embedded_binary(binary: Path, bundle: Path) -> list[str]:
@@ -255,8 +289,12 @@ def main() -> int:
     parser.add_argument(
         "--binary",
         type=Path,
-        default=Path(os.environ.get("PATINA_LINUX_MIXED_BINARY", ROOT / "target/mixed-desktop/patina")),
+        default=None,
         help="Path to the opt-in embedded Settings Linux binary (read-only).",
+    )
+    parser.add_argument(
+        "--profile", choices=("debug", "release"), default="debug",
+        help="Release requires an explicit --binary and matching builder artifact.json.",
     )
     parser.add_argument(
         "--mpv-lib",
@@ -279,24 +317,40 @@ def main() -> int:
     parser.add_argument("--run-ms", type=int, default=3500, help="Isolated launch dwell time in ms.")
     parser.add_argument("--skip-launch", action="store_true", help="Verify package/extract only.")
     args = parser.parse_args()
+    if args.profile == "release" and args.binary is None:
+        parser.error("--profile release requires explicit --binary")
+    if args.binary is None:
+        args.binary = Path(os.environ.get("PATINA_LINUX_MIXED_BINARY", ROOT / "target/mixed-desktop/patina"))
 
     def run_in(work: Path) -> int:
         tsx_dir = work / "tsx"
         stage_dir = work / "stage"
         extract_dir = work / "extract"
-        archive_path = work / "Patina-mixed-linux-x86_64.tar.gz"
+        archive_name = (
+            "Patina-mixed-release-linux-x86_64.tar.gz"
+            if args.profile == "release" else "Patina-mixed-linux-x86_64.tar.gz"
+        )
+        archive_path = work / archive_name
         tsx_dir.mkdir(parents=True, exist_ok=True)
         extract_dir.mkdir(parents=True, exist_ok=True)
 
         bundle = build_tsx_bundle(args.nsh_cli, tsx_dir)
-        needed = verify_embedded_binary(args.binary, bundle)
-        stage_package(args.binary, args.mpv_lib, stage_dir, archive_path)
+        binary = args.binary
+        if args.profile == "release":
+            binary = snapshot_release_binary(binary, bundle, work / "release-input")
+        needed = verify_embedded_binary(binary, bundle)
+        stage_package(binary, args.mpv_lib, stage_dir, archive_path)
         archive_bytes = archive_path.stat().st_size
 
         with tarfile.open(archive_path, "r:gz") as tar:
             tar.extractall(extract_dir, filter="data")
 
+        if args.profile == "release":
+            verify_embedded_binary(extract_dir / "opt/patina/patina", bundle)
         extracted = verify_extracted_package(extract_dir)
+        if args.profile == "release":
+            print("VERIFIED_PROFILE=release")
+            print(f"ARCHIVE_PATH={archive_path}")
         print(f"EMBEDDED_BUNDLE_BYTES={bundle.stat().st_size}")
         print(f"NEEDED_COUNT={len(needed)}")
         print(f"ARCHIVE_BYTES={archive_bytes}")
@@ -316,6 +370,9 @@ def main() -> int:
 
     if args.work_dir:
         args.work_dir.mkdir(parents=True, exist_ok=True)
+        if args.profile == "release":
+            # Never reuse a previous verification's stage, bundle or extraction.
+            return run_in(Path(tempfile.mkdtemp(prefix="release-", dir=args.work_dir)))
         return run_in(args.work_dir)
     with tempfile.TemporaryDirectory(prefix="patina-linux-pkg-") as tmp:
         return run_in(Path(tmp))
