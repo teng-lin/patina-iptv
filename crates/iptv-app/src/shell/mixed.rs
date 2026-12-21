@@ -36,7 +36,9 @@ pub struct MixedRootProps {
     pub peer_settings_2: Prop<Option<Slot>>,
     pub peer_settings_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-pilot")]
-    pub search_clear: Prop<Option<Slot>>,
+    pub search_controls: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-pilot")]
+    pub search_status: Prop<Option<Slot>>,
 }
 
 #[component]
@@ -135,15 +137,15 @@ pub fn registry() -> Registry {
 }
 
 #[cfg(feature = "mixed-pilot")]
-pub(crate) use search::bind as bind_search_clear;
+pub(crate) use search::bind as bind_search;
 pub(crate) use settings::{bind, forward_text_ok};
 
 #[cfg(feature = "mixed-pilot")]
-pub(crate) fn search_clear_slot(primary: bool) -> Option<Prop<Option<Slot>>> {
+pub(crate) fn search_slots(primary: bool) -> Option<(Prop<Option<Slot>>, Prop<Option<Slot>>)> {
     primary
         .then(|| global::<Option<MixedRootProps>>().get_untracked())
         .flatten()
-        .map(|props| props.search_clear)
+        .map(|props| (props.search_controls, props.search_status))
 }
 
 pub(crate) fn settings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {

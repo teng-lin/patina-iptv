@@ -251,10 +251,26 @@ fn search_clear_cancels_a_replacement_with_the_mounted_renderer() {
     let first = "id:search-screen >> role:button[/Desk 01/]";
     let replacement = "id:search-screen >> role:button[/Desk 02/]";
     let idle = "id:search-screen >> text:No recent searches yet";
-    let clear = if std::env::var_os("PATINA_MIXED_BUNDLE").is_some() {
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let clear = if mixed {
         "id:search-screen >> id:tsx-search-clear"
     } else {
         "id:search-screen >> role:button[/^Clear$/]"
+    };
+    let close = if mixed {
+        "id:search-screen >> id:tsx-search-close"
+    } else {
+        "id:search-screen >> role:button[/^Close$/]"
+    };
+    let searching = if mixed {
+        "id:search-screen >> id:tsx-search-status >> text:Searching…"
+    } else {
+        "id:search-screen >> text:Searching…"
+    };
+    let missing = if mixed {
+        "id:search-screen >> id:tsx-search-status >> text:Nothing found for “no matching channel”"
+    } else {
+        "id:search-screen >> text:Nothing found for “no matching channel”"
     };
     let debounce = Duration::from_millis(200);
 
@@ -279,4 +295,23 @@ fn search_clear_cancels_a_replacement_with_the_mounted_renderer() {
     step(app.run_for(debounce));
     assert!(app.screen().matches(idle).unwrap());
     assert!(!app.screen().matches(first).unwrap());
+
+    // The status follows the native editor's real debounce and result state.
+    step(app.type_text(field, "no matching channel"));
+    step(app.wait_for(searching));
+    step(app.run_for(debounce));
+    step(app.wait_for(missing));
+    assert!(!app.screen().matches(searching).unwrap());
+
+    // Select the mounted, accessible Close action; the store owns teardown.
+    step(app.wait_for_within(close, RESULTS));
+    let control = app.screen().accessibility(Some(close)).unwrap().unwrap();
+    assert_eq!(control.role, Some(nsh_core::AccessibilityRole::Button));
+    assert_eq!(control.name, "Close");
+    assert!(!control.disabled);
+    step(app.press(close));
+    step(app.wait_for_gone("id:search-screen", RESULTS));
+    step(app.press_key("mod+f"));
+    step(app.wait_for(idle));
+    assert!(!app.screen().matches(missing).unwrap());
 }

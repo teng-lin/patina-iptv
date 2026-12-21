@@ -2,7 +2,7 @@
 import { nativeModule } from "nsh";
 import { Recordings } from "./Recordings";
 import { Sports, sportsFrame } from "./Sports";
-import { Search } from "./Search";
+import { SearchControls, SearchStatus } from "./Search";
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { editorFor } from "./TextEditor";
@@ -11,7 +11,7 @@ import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
 const { RecordingsPilot, SearchPilot, NativeGuideGrid, NativeChannelList } =
   nativeModule<typeof import("./native")>("patina/desktop");
 const [
-  searchClear,
+  searchHeader,
   sportsMain,
   mainRecordings,
   peerRecordings,
@@ -35,7 +35,11 @@ mount(() => (
   <>
     <Window id="tsx-root" open={false}>{null}</Window>
     <MixedRoot
-      searchClear={<View style={{width:108,height:48}}>{() => Search(searchClear(), (mount, revision) => SearchPilot.clear(mount, revision))}</View>}
+      searchControls={<View>{() => SearchControls(searchHeader(),
+        (mount, revision) => SearchPilot.clear(mount, revision),
+        (mount, revision) => SearchPilot.close(mount, revision),
+      )}</View>}
+      searchStatus={<View>{() => SearchStatus(searchHeader())}</View>}
       sports={<View testID="tsx-sports" style={{flex:1}}>{() => Sports(sportsMain())}</View>}
       recordings={<View testID="tsx-recordings">{() => Recordings(mainRecordings())}</View>}
       peerRecordings={<View testID="tsx-peer-recordings">{() => Recordings(peerRecordings())}</View>}

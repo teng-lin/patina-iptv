@@ -103,10 +103,16 @@ export interface RecordingsFrame {
   confirmCancel: number;
 }
 
-export interface SearchClearFrame {
+export interface SearchHeaderFrame {
   mount: number;
   revision: number;
-  label: string;
+  clear?: string | null;
+  close?: string | null;
+  status: string;
+  scale: number;
+  buttonTextSize: number;
+  captionTextSize: number;
+  compact: boolean;
 }
 
 export interface SportsCommand {
@@ -149,7 +155,8 @@ export interface MixedRootProps extends ComponentHostProps {
   peerSettings?: JSX.Element;
   peerSettings2?: JSX.Element;
   peerSettings3?: JSX.Element;
-  searchClear?: JSX.Element;
+  searchControls?: JSX.Element;
+  searchStatus?: JSX.Element;
 }
 
 export declare const MixedRoot: ((props: MixedRootProps) => JSX.Element);
@@ -172,8 +179,9 @@ export interface RecordingsPilotModule {
 export declare const RecordingsPilot: RecordingsPilotModule;
 
 export interface SearchPilotModule {
-  frame(): Promise<Accessor<SearchClearFrame>>;
+  frame(): Promise<Accessor<SearchHeaderFrame>>;
   clear(mount: number, revision: number): void;
+  close(mount: number, revision: number): void;
 }
 
 export declare const SearchPilot: SearchPilotModule;

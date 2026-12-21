@@ -72,48 +72,75 @@ pub(crate) fn layer(
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    layer_with_clear(store, kit, touch, covered, move |size| {
-        native_clear(store, kit, touch, size).into_element()
-    })
+    when(
+        move || store.is_open(),
+        move || {
+            let size = Scale::new();
+            screen(
+                store,
+                kit,
+                touch,
+                covered,
+                size,
+                native_controls(store, kit, touch, size).into_element(),
+                move || native_status(store, size).into_element(),
+            )
+        },
+    )
 }
 
 #[cfg(feature = "mixed-pilot")]
 pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
-    bind: impl Fn(model::ClearModel) + Copy + 'static,
+    slots: Option<(Prop<Option<Slot>>, Prop<Option<Slot>>)>,
+    bind: impl Fn(model::HeaderModel) + Copy + 'static,
     store: SearchStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    let Some(slot) = slot else {
+    let Some((controls, status)) = slots else {
         return layer(store, kit, touch, covered).into_element();
     };
-    layer_with_clear(store, kit, touch, covered, move |size| {
-        when(
-            move || slot.get().is_some(),
-            move || {
-                bind(model::ClearModel::new(store, touch, computed(covered)));
-                slot.place(|slot| slot)
-            },
-        )
-        .otherwise(move || native_clear(store, kit, touch, size))
-        .into_element()
-    })
-    .into_element()
-}
-
-fn layer_with_clear(
-    store: SearchStore,
-    kit: Kit,
-    touch: TouchHook,
-    covered: impl Fn() -> bool + Copy + 'static,
-    clear: impl Fn(Scale) -> AnyElement + Copy + 'static,
-) -> impl IntoElement {
     when(
         move || store.is_open(),
-        move || screen(store, kit, touch, covered, clear),
+        move || {
+            let size = Scale::new();
+            let has_controls = computed(move || controls.get().is_some());
+            bind(model::HeaderModel::new(
+                store,
+                touch,
+                computed(covered),
+                has_controls,
+                computed(move || kit.back_controls()),
+                computed(move || model::HeaderLayout {
+                    scale: size.get(),
+                    button_text_size: size.text_px(ui_kit::BUTTON).0,
+                    caption_text_size: size.text_px(crate::kit::fonts::CAPTION).0,
+                    compact: compact_header(size),
+                }),
+            ));
+            let buttons = when(
+                move || has_controls.get(),
+                move || controls.place(|slot| slot),
+            )
+            .otherwise(move || native_controls(store, kit, touch, size))
+            .into_element();
+            screen(store, kit, touch, covered, size, buttons, move || {
+                when(
+                    move || status.get().is_some(),
+                    move || {
+                        status.place(move |slot| {
+                            slot.min_w(px(0.0))
+                                .style_when(move || !compact_header(size), |s| s.flex_1())
+                        })
+                    },
+                )
+                .otherwise(move || native_status(store, size))
+                .into_element()
+            })
+        },
     )
+    .into_element()
 }
 
 fn screen(
@@ -121,9 +148,10 @@ fn screen(
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
-    clear: impl Fn(Scale) -> AnyElement,
+    size: Scale,
+    controls: AnyElement,
+    result_status: impl Fn() -> AnyElement + Copy + 'static,
 ) -> impl IntoElement {
-    let size = Scale::new();
     let idle = computed(move || {
         store
             .read_screen(|s| s.state.phase() == Phase::Idle)
@@ -137,12 +165,12 @@ fn screen(
         .style_when(move || compact_header(size), move |s| s.px(size.px(16.0)))
         .test_id("search-screen")
         .accessibility_elements_hidden(covered)
-        .child(header(store, kit, touch, size, clear))
+        .child(header(store, kit, size, controls))
         .child(ui_kit::caption(size, move || hint(store, kit)))
         .child(
             view().flex_1().min_h(px(0.0)).child(
                 when(move || idle.get(), move || history(store, kit, touch, size))
-                    .otherwise(move || results(store, kit, touch, size)),
+                    .otherwise(move || results(store, kit, touch, size, result_status)),
             ),
         )
 }
@@ -195,24 +223,39 @@ fn hint(store: SearchStore, kit: Kit) -> &'static str {
     }
 }
 
-fn native_clear(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
-    ui_kit::button_kit(
-        kit,
-        touch,
-        size,
-        move || tr("Clear"),
-        || false,
-        move || store.apply(SearchAction::Clear),
-    )
-}
-
-fn header(
+fn native_controls(
     store: SearchStore,
     kit: Kit,
     touch: TouchHook,
     size: Scale,
-    clear: impl Fn(Scale) -> AnyElement,
 ) -> impl IntoElement {
+    view()
+        .flex_row()
+        .gap(move || size.px(8.0))
+        .child(ui_kit::button_kit(
+            kit,
+            touch,
+            size,
+            move || tr("Clear"),
+            || false,
+            move || store.apply(SearchAction::Clear),
+        ))
+        .child(when(
+            move || kit.back_controls(),
+            move || {
+                ui_kit::button_kit(
+                    kit,
+                    touch,
+                    size,
+                    move || tr("Close"),
+                    || false,
+                    move || store.close(),
+                )
+            },
+        ))
+}
+
+fn header(store: SearchStore, kit: Kit, size: Scale, controls: AnyElement) -> impl IntoElement {
     let field = element_ref();
     let want_keyboard = computed(move || {
         store
@@ -315,22 +358,7 @@ fn header(
             view()
                 .row_start(1)
                 .col_start(move || if compact() { 2_i16 } else { 3 })
-                .flex_row()
-                .gap(move || size.px(8.0))
-                .child(clear(size))
-                .child(when(
-                    move || kit.back_controls(),
-                    move || {
-                        ui_kit::button_kit(
-                            kit,
-                            touch,
-                            size,
-                            move || tr("Close"),
-                            || false,
-                            move || store.close(),
-                        )
-                    },
-                )),
+                .child(controls),
         )
 }
 
@@ -448,7 +476,19 @@ fn status(store: SearchStore) -> String {
         .unwrap_or_default()
 }
 
-fn results(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+fn native_status(store: SearchStore, size: Scale) -> impl IntoElement {
+    ui_kit::caption(size, move || status(store))
+        .style_when(move || !compact_header(size), |s| s.flex_1())
+        .number_of_lines(move || if compact_header(size) { 2_u32 } else { 1 })
+}
+
+fn results(
+    store: SearchStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    result_status: impl Fn() -> AnyElement + Copy + 'static,
+) -> impl IntoElement {
     let list = element_ref();
     let list_height = signal(0.0_f32);
     let count = move || {
@@ -498,14 +538,7 @@ fn results(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl 
                             move || tab_button(store, kit, touch, Tab::Sports, size),
                         )),
                 )
-                .child(when(
-                    move || !status(store).is_empty(),
-                    move || {
-                        ui_kit::caption(size, move || status(store))
-                            .style_when(move || !compact_header(size), |s| s.flex_1())
-                            .number_of_lines(move || if compact_header(size) { 2_u32 } else { 1 })
-                    },
-                )),
+                .child(when(move || !status(store).is_empty(), result_status)),
         )
         .child(when(
             move || {

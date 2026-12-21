@@ -1287,8 +1287,8 @@ fn ui_layers(
             #[cfg(feature = "mixed-pilot")]
             {
                 search_view::mixed_layer(
-                    crate::mixed::search_clear_slot(primary_surface),
-                    crate::mixed::bind_search_clear,
+                    crate::mixed::search_slots(primary_surface),
+                    crate::mixed::bind_search,
                     search,
                     kit,
                     touch,
