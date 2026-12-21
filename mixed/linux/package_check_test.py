@@ -314,6 +314,9 @@ class PinnedRuntimeTests(unittest.TestCase):
         ):
             package_check.verify_extracted_package(self.extract)
             ldd.assert_called_once()
+            ldd.return_value = f"libmpv.so.2 => {library.resolve()}.old (0x1234)"
+            with self.assertRaisesRegex(ValueError, "did not resolve"):
+                package_check.verify_extracted_package(self.extract)
             library.write_bytes(b"changed after extraction")
             ldd.reset_mock()
             with self.assertRaisesRegex(ValueError, "checksum mismatch"):
