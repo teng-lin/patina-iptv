@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 import trace_proofs
+from rust_test_source import mask_rust
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = Path("contracts/stability")
@@ -75,9 +76,12 @@ DISPATCH_CLAIMS = (
 TRACE_OWNERS = {'Overlap': 'Report', 'Dispatch': 'Observer'}
 OVERLAP_TEST = 'crates/iptv-runtime/src/imports/recovery_tests.rs'
 EXTRA_CLAIMS = {
+    'Clock': ('cat3_guide_gate_iff', 'cat3_guide_rejects_either_future',
+              'cat3_guide_allows_before_or_equal', 'cat3_guide_after_publication'),
     'Observer': NEGATIVE_CLAIMS + DISPATCH_CLAIMS,
     'Report': ('old_park_does_not_identify_new', 'old_receipt_does_not_identify_new',
-               'both_receipts_observed', 'import_identity_safe'),
+               'both_receipts_observed', 'import_identity_safe',
+               'cat8_skew_safe', 'cat8_skew_crosses', 'cat8_skew_finite_lead_fails'),
 }
 TABLES = {
     'Target': (['-', 'P', 'PC', 'PR', 'PCR'], ('012', '01', '01')),
@@ -117,6 +121,27 @@ def read_traces(project, module):
     if module in ORDERED and [row[0] for row in rows] != expected:
         raise ValueError(f'{path}: expected prefixes in order {expected}')
     return rows
+
+
+def check_clock_audit(app, matrix):
+    """Match direct environment tuples to their top-level Rust fixture or test."""
+    owners = []
+    for path in app.rglob('*.rs'):
+        source = path.read_text()
+        if 'IPTV_TEST_USE_ENGINE_WALL_CLOCK' not in source:
+            continue
+        code = mask_rust(source)
+        for setting in re.finditer(r'\(\s*"IPTV_TEST_USE_ENGINE_WALL_CLOCK"\s*,', source):
+            if code[setting.start()] != '(':  # comment or literal
+                continue
+            names = re.findall(r'^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)',
+                               code[:setting.start()], re.M)
+            owner = names[-1] if names else '<unknown>'
+            owners.append(f'{path.relative_to(app).as_posix()}::{owner}')
+    rows = re.findall(r'^\| `([\w/]+\.rs::\w+)` \| \S', matrix, re.M)
+    if sorted(owners) != sorted(rows):
+        raise ValueError(f'update the engine wall clock audit for {sorted(set(owners) ^ set(rows))} '
+                         f'({len(owners)} settings, {len(rows)} rows)')
 
 
 def inventory(root):
@@ -162,6 +187,7 @@ def inventory(root):
         raise ValueError('category 8 missing overlapping import replay')
     tables = {module: read_traces(project, module) for module in TABLES}
     matrix = (project / 'README.md').read_text()
+    check_clock_audit(root / APP, matrix)
     if '[5 rows](dispatch-traces.tsv)' not in matrix:
         raise ValueError('update coverage matrix evidence for surface dispatch')
     if '[8 rows](overlap-traces.tsv)' not in matrix:

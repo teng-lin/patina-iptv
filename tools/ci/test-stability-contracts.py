@@ -22,6 +22,21 @@ class Contracts(unittest.TestCase):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(contracts.ROOT / path, dest)
 
+        for path in (contracts.ROOT / contracts.APP).rglob('*.rs'):
+            if 'IPTV_TEST_USE_ENGINE_WALL_CLOCK' in path.read_text():
+                dest = self.root / path.relative_to(contracts.ROOT)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, dest)
+
+    def test_new_clock_owner_needs_review(self):
+        source = self.root / contracts.APP / 'new_clock.rs'
+        setting = '("IPTV_TEST_USE_ENGINE_WALL_CLOCK", "1")'
+        source.write_text(f'// {setting}\n')
+        contracts.inventory(self.root)
+        source.write_text(f'fn example() {{ let env = {setting}; }}\n')
+        with self.assertRaisesRegex(ValueError, 'new_clock.rs::example'):
+            contracts.inventory(self.root)
+
     def test_current_inventory(self):
         sizes = {name: len(rows) for name, rows in contracts.inventory(self.root).items()}
         self.assertEqual(sizes, {
