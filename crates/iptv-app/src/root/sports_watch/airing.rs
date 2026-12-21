@@ -279,7 +279,20 @@ pub(crate) fn reopen(ui: Owner, surface: usize, session: u64, kind: Reopen) -> b
         );
         return true;
     }
-    crate::root::sports_tune::retry(ui, surface, record.choice, record.playback, kind);
+    let event = record.choice.option.event.clone();
+    crate::root::sports_tune::retry(
+        ui,
+        surface,
+        record.choice,
+        record.playback,
+        kind,
+        move || {
+            if let Some(store) = crate::root::sports::store(ui) {
+                store.show_details(event, true);
+                store.reload();
+            }
+        },
+    );
     true
 }
 
