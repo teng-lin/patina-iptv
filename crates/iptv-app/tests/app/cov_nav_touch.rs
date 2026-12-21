@@ -352,13 +352,15 @@ fn search_by_touch(app: &mut Headless, data: &std::path::Path) {
     gone(app, FIELD);
     // The new query went on top of the saved ones, which an older build's
     // file had held: they are in the store now, and the file is gone.
-    assert!(!data.join("search-history.json").exists());
     let store = crate::isolated::open_database(data.join("iptv.sqlite")).unwrap();
-    step(
-        app.wait_outside("search history persisted", Duration::from_secs(10), || {
+    step(app.wait_outside(
+        "search history migrated and persisted",
+        Duration::from_secs(10),
+        || {
             store.search_history().unwrap() == ["Zebra", "weather"]
-        }),
-    );
+                && !data.join("search-history.json").exists()
+        },
+    ));
 
     // A program later (a channel matches too: the programs' tab
     // tapped): its details over the screen; Back closes them.

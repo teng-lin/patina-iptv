@@ -34,6 +34,8 @@ use crate::stores::sports::{
 };
 use crate::stores::surfaces::{Surface, SurfacesStore};
 use crate::stores::window::WindowSet;
+#[cfg(feature = "test-support")]
+use crate::test_support::sports_premier_league_fixture as pl_fixture_probe;
 
 #[derive(Clone, Copy)]
 struct SearchIndex(Signal<Option<Rc<SportsSnapshot>>>);
@@ -1049,6 +1051,13 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                         && ui.is_live()
                     {
                         store.restore_follows(revision, follows);
+                        #[cfg(feature = "test-support")]
+                        untracked(|| {
+                            pl_fixture_probe::record_follows_restored(
+                                true,
+                                &store.snapshot().follows,
+                            )
+                        });
                     }
                 });
             }
@@ -1073,6 +1082,13 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                         && ui.is_live()
                     {
                         store.restore_follows(follow_revision, follows);
+                        #[cfg(feature = "test-support")]
+                        untracked(|| {
+                            pl_fixture_probe::record_follows_restored(
+                                false,
+                                &store.snapshot().follows,
+                            )
+                        });
                     }
                     if let Ok(saved) = saved.await
                         && ui.is_live()
@@ -1136,6 +1152,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         } else {
             Vec::new()
         };
+        #[cfg(feature = "test-support")]
+        pl_fixture_probe::record_fixture_scope(browse_fixtures, &windows);
         let warm_saved_fixtures = warm_startup && !windows.is_empty();
         if warm_saved_fixtures {
             startup_fixtures_started.replace(true);
@@ -1152,6 +1170,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             fixture_scope.replace((browse_fixtures, windows.clone()));
         }
         if !needs_snapshot && windows.is_empty() {
+            #[cfg(feature = "test-support")]
+            pl_fixture_probe::record_fixture_fetch_plan(browse_fixtures, fixture_enabled, &[]);
             untracked(|| {
                 store.querying(
                     FixtureRequests {
@@ -1191,6 +1211,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             && cached_key.is_some()
             && last_good_query.with(|saved| *saved == cached_key)
         {
+            #[cfg(feature = "test-support")]
+            pl_fixture_probe::record_fixture_fetch_plan(browse_fixtures, fixture_enabled, &[]);
             untracked(|| {
                 store.set_time(now, today, window);
                 store.querying(
@@ -1374,6 +1396,12 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 .into_iter()
                 .filter(|w| runtime.sports_fixture_needs_refresh(w, now))
                 .collect();
+            #[cfg(feature = "test-support")]
+            pl_fixture_probe::record_fixture_fetch_plan(
+                browse_fixtures,
+                fixture_enabled,
+                &refresh_windows,
+            );
             requests.pending = refresh_windows.iter().map(|w| w.league().clone()).collect();
             let run_read = async |requests: &FixtureRequests, last: bool| {
                 let dispatched_key = current_query_key();

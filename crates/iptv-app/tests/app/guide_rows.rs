@@ -248,6 +248,7 @@ fn tapping_a_favorite_star_removes_the_row_and_undo_restores_its_place() {
         assert!(name.origin.x.0 + name.size.width.0 <= star.origin.x.0);
         assert!(star.origin.x.0 + star.size.width.0 <= width);
     }
+    let requests = iptv_app::main_tune_requests();
     step(app.press(star));
     step(app.wait_for_gone("id:guide-row >> label:Local B", Duration::from_secs(5)));
     step(app.wait_for("id:app-notice >> text:Removed from favorites"));
@@ -263,6 +264,8 @@ fn tapping_a_favorite_star_removes_the_row_and_undo_restores_its_place() {
     step(app.wait_for("id:guide-row >> nth=2 >> label:Local C"));
     step(app.wait_for_gone("id:toast-action", Duration::from_secs(5)));
     assert!(selected(&app), "Undo keeps the selected channel");
+    assert_eq!(iptv_app::main_tune_requests(), requests);
+    assert_eq!(iptv_app::player_opens(0), 0);
 }
 
 #[test]

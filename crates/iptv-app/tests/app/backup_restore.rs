@@ -192,17 +192,29 @@ fn backup_export_cancel_restore_and_restart_preserve_personalized_library() {
     step(app.wait_for(&message("Back up")));
     let archive = home.join("generated.patinabackup");
     step(app.on_pick_save_path(Some(archive.clone())));
+    let save_requests = |app: &Headless| {
+        app.screen()
+            .file_requests()
+            .iter()
+            .filter(|request| matches!(request, nsh_core::file_dialog::FileRequest::SaveDialog(_)))
+            .count()
+    };
+    let before = save_requests(&app);
     // Native dialogs default to Cancel: canceling export creates no archive.
     app.answer_dialogs_myself();
     step(app.press(&message("Back up")));
     step(app.wait_for_dialog(&word("Back up Patina"), Duration::from_secs(5)));
     let cancel = nsh_testing::default_answer(app.pending_dialog().unwrap()).unwrap();
     step(app.answer_dialog(cancel));
-    assert!(!archive.exists());
     step(app.press(&message("Back up")));
     step(app.wait_for_dialog(&word("Back up Patina"), Duration::from_secs(5)));
+    // Only one backup session can be busy. The new confirmation proves
+    // Cancel released the first session before we inspect its picker history.
+    assert_eq!(save_requests(&app), before);
+    assert!(!archive.exists());
     step(app.answer_dialog(DialogAnswer::Press(word("Choose file…"))));
     step(app.wait_for_within(&message("Backup saved"), Duration::from_secs(20)));
+    assert_eq!(save_requests(&app), before + 1);
     let bytes = std::fs::read(&archive).unwrap();
     assert!(!bytes.is_empty());
     step(app.on_pick_paths(vec![archive.clone()]));
@@ -210,8 +222,11 @@ fn backup_export_cancel_restore_and_restart_preserve_personalized_library() {
     review(&mut app);
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:restore-review", Duration::from_secs(3)));
+    // Review dismissal precedes delivery of the choice. The next review
+    // requires the first session to have released its exclusive guard.
+    review(&mut app);
     assert!(!pending.exists(), "Cancel is the initial restore focus");
-    schedule(&mut app);
+    confirm_schedule(&mut app);
     step(app.wait_for(&message("Scheduled for next launch")));
     assert!(pending.exists());
     {
@@ -431,6 +446,10 @@ fn review(app: &mut Headless) {
 
 fn schedule(app: &mut Headless) {
     review(app);
+    confirm_schedule(app);
+}
+
+fn confirm_schedule(app: &mut Headless) {
     step(app.press_key("left"));
     step(app.press_key("enter"));
     step(app.wait_for_within(
@@ -1247,14 +1266,19 @@ fn vpn_profile_import_cancel_save_and_delete() {
     });
     open_settings(app);
     step(app.press("role:tab[VPN]"));
-    for action in ["Cancel", "Save"] {
+    let import = |app: &mut Headless| {
         step(app.press("text:Import file"));
         step(app.wait_for("id:vpn-server-picker"));
-        step(app.press(&format!("id:vpn-server-picker >> text:{action}")));
-        if action == "Cancel" {
-            assert!(!path.exists());
-        }
-    }
+    };
+    import(app);
+    step(app.press("id:vpn-server-picker >> text:Cancel"));
+    step(app.wait_for_gone("id:vpn-server-picker", Duration::from_secs(5)));
+    assert!(!path.exists());
+    // Recheck after the next import has reached review, before Save
+    // can write to the same destination.
+    import(app);
+    assert!(!path.exists());
+    step(app.press("id:vpn-server-picker >> text:Save"));
     step(app.wait_for("text:Profile saved. VPN is off."));
     let sealed = std::fs::read(&path).unwrap();
     assert!(

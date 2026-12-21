@@ -4,7 +4,8 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-static MAIN_TUNE_REQUESTS: AtomicU64 = AtomicU64::new(0);
+static TUNE_REQUESTS: [AtomicU64; iptv_core::multiview::MAX_SURFACES] =
+    [const { AtomicU64::new(0) }; iptv_core::multiview::MAX_SURFACES];
 static DEFERRED_TILE_PROMPTS: AtomicU64 = AtomicU64::new(0);
 static SPORTS_REJECTIONS: AtomicU64 = AtomicU64::new(0);
 static SPORTS_HUB_RELOADED: AtomicU64 = AtomicU64::new(0);
@@ -13,7 +14,12 @@ static SPORTS_HUB_PUBLISHES: AtomicU64 = AtomicU64::new(0);
 
 /// Number of live tune requests dispatched to the main surface.
 pub fn main_tune_requests() -> u64 {
-    MAIN_TUNE_REQUESTS.load(Ordering::Acquire)
+    tune_requests(0)
+}
+
+/// Number of live tune requests dispatched to this surface, including pending opens.
+pub fn tune_requests(surface: usize) -> u64 {
+    TUNE_REQUESTS[surface].load(Ordering::Acquire)
 }
 
 /// Number of protected tile PIN prompts deferred while the main gate was busy.
@@ -62,9 +68,7 @@ pub(crate) fn record_deferred_tile_prompt() {
 }
 
 pub(crate) fn record_tune_request(surface: usize) {
-    if surface == 0 {
-        MAIN_TUNE_REQUESTS.fetch_add(1, Ordering::Release);
-    }
+    TUNE_REQUESTS[surface].fetch_add(1, Ordering::Release);
 }
 
 /// A test-visible decision or continuation in the playback workflow.
@@ -80,6 +84,8 @@ pub enum PlaybackContinuation {
     ReauthorizationRejected { token: u64 },
     /// The on-demand player accepted this position report.
     TimelineAccepted { token: u64, seek_id: u64, ms: u64 },
+    /// The main player processed an end event for its current stream.
+    PlaybackEnded { token: u64 },
     /// The VOD store dispatched a playlist refresh.
     VodRefreshDispatched { source: i64 },
     /// A hub reload reused the cached snapshot.

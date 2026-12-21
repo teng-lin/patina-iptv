@@ -193,6 +193,105 @@ async fn a_nearby_device_gets_the_library_once_approved_against_the_same_number(
 }
 
 #[tokio::test]
+async fn nearby_payload_is_withheld_until_approval_then_emits_sending() {
+    let mut sharer = Sharer::start(WAIT).await;
+
+    // A declined nearby request must never deliver the library or emit Sending.
+    // Because the QUIC stream is FIFO, any Library frame written before approval
+    // would be read ahead of Refusal::Declined.
+    let (declined_tx, declined_shown) = oneshot::channel();
+    let declined_import = tokio::spawn(import_as(
+        "Unapproved PC",
+        ImportSource::Nearby(sharer.nearby.clone()),
+        move |code| declined_tx.send(code).unwrap(),
+    ));
+    let declined_request = sharer.request().await;
+    assert_eq!(declined_request.device_name, "Unapproved PC");
+    assert_eq!(
+        timeout(WAIT, declined_shown).await.unwrap().unwrap(),
+        declined_request.code
+    );
+    assert!(
+        !declined_request.answer.is_closed(),
+        "sharer must remain parked on the approval answer"
+    );
+    assert!(
+        matches!(
+            sharer.events.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ),
+        "Sending must not be emitted before an approval decision"
+    );
+    declined_request.answer.send(false).unwrap();
+    assert_eq!(
+        timeout(WAIT, declined_import).await.unwrap().unwrap().err(),
+        Some(SyncError::Refused(Refusal::Declined)),
+        "unapproved peer must receive Declined, never a library payload"
+    );
+    assert!(
+        matches!(sharer.event().await, ShareEvent::Waiting),
+        "declined request must return directly to Waiting without Sending"
+    );
+
+    // An approved nearby request must remain withheld while pending, then emit
+    // Sending only after approval, and complete only after the peer confirms save.
+    let (approved_tx, approved_shown) = oneshot::channel();
+    let approved_import = tokio::spawn(import_as(
+        "Living Room",
+        ImportSource::Nearby(sharer.nearby.clone()),
+        move |code| approved_tx.send(code).unwrap(),
+    ));
+    let approved_request = sharer.request().await;
+    assert_eq!(approved_request.device_name, "Living Room");
+    assert_eq!(
+        timeout(WAIT, approved_shown).await.unwrap().unwrap(),
+        approved_request.code
+    );
+    let busy = import_as("Second", ImportSource::Nearby(sharer.nearby.clone()), drop).await;
+    assert_eq!(busy.err(), Some(SyncError::Refused(Refusal::Busy)));
+    assert!(
+        !approved_request.answer.is_closed(),
+        "sharer must still await approval"
+    );
+    assert!(
+        matches!(
+            sharer.events.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ),
+        "Sending must not be emitted before approval"
+    );
+    assert!(
+        !approved_import.is_finished(),
+        "peer must not complete import before approval"
+    );
+
+    approved_request.answer.send(true).unwrap();
+    assert!(
+        matches!(
+            sharer.event().await,
+            ShareEvent::Sending { device_name } if device_name == "Living Room"
+        ),
+        "approval must be followed by Sending for the approved device"
+    );
+    let import = timeout(WAIT, approved_import)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(import.state, library());
+    assert!(
+        !sharer.served.is_finished(),
+        "share session must not finish before the peer confirms saving"
+    );
+    import.finish(true).await;
+    assert!(
+        timeout(WAIT, sharer.events.recv()).await.unwrap().is_none(),
+        "approved share must end without returning to Waiting"
+    );
+    assert_eq!(sharer.served().await.unwrap().device_name, "Living Room");
+}
+
+#[tokio::test]
 async fn a_declined_device_gets_nothing_and_sharing_goes_on() {
     let mut sharer = Sharer::start(WAIT).await;
     let importing = tokio::spawn(import_as(

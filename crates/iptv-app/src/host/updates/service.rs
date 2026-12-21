@@ -57,6 +57,8 @@ mod platform {
             let token = self
                 .owner
                 .begin_app_update_check(now(), trigger, frequency)?;
+            #[cfg(feature = "test-support")]
+            crate::test_support::app_updates::record_app_update_check_admitted();
             let owner = self.owner.clone();
             let installed = super::super::package::installed(metadata);
             Some(async move {

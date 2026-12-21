@@ -205,6 +205,13 @@ pub fn on_state(ui: nsh_core::prelude::Owner, surface: usize, state: PlayerState
     if surface == 0 && state == PlayerState::Ended {
         stream.finished.set(true);
         crate::playback::on_demand::flush(ui, player, crate::playback::on_demand::Flush::Ended);
+        #[cfg(feature = "test-support")]
+        crate::test_support::playback::acknowledge_now(
+            surface,
+            crate::PlaybackContinuation::PlaybackEnded {
+                token: stream.token.get_untracked(),
+            },
+        );
     }
     let health = stream.health;
     let now = crate::root::shared::now_ms(ui);

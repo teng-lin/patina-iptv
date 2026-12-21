@@ -1079,6 +1079,7 @@ fn settings_clear_history_keeps_the_playing_source_and_the_pending_game() {
     assert_eq!(texts(app, "player-banner-hint"), ["Hold OK for Live games"]);
     let requests = iptv_app::main_tune_requests();
     step(app.remote_tap(RemoteKey::Right));
+    step(app.run_for(DELAY));
     assert_eq!(iptv_app::main_tune_requests(), requests);
     source.never("Previous replaced Local C", |s| s["token"] != next);
     assert_live_plays(fixture, &["Local C"]);

@@ -3,7 +3,9 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use iptv_app::{
-    PremierLeagueScenario, premier_league_fixture_requests, release_premier_league_fixtures,
+    PremierLeagueFixtureDecision::{FetchPlan, FollowsRestored, Scope},
+    PremierLeagueScenario, premier_league_fixture_decisions, premier_league_fixture_requests,
+    release_premier_league_fixtures,
 };
 use iptv_library::inspection::SportsPreference;
 use iptv_providers::SecretUrl;
@@ -109,6 +111,61 @@ fn launch(
     (fixture, server)
 }
 
+#[track_caller]
+fn assert_no_premier_league_work(app: &mut Headless, browsing: bool, consent: bool) -> usize {
+    let mut observed = Vec::new();
+    step(
+        app.wait_outside("Sports decides its fixture plan", WAIT, || {
+            observed = premier_league_fixture_decisions();
+            let follows_ready = match (browsing, consent) {
+                (false, true) => observed.contains(&FollowsRestored {
+                    startup: true,
+                    follows_league: false,
+                }),
+                (true, false) => observed.contains(&FollowsRestored {
+                    startup: false,
+                    follows_league: true,
+                }),
+                _ => true,
+            };
+            follows_ready
+                && observed.iter().any(|decision| {
+                    matches!(
+                        decision,
+                        FetchPlan { browsing: visible, enabled, .. }
+                            if *visible == browsing && *enabled == consent
+                    )
+                })
+        }),
+    );
+    assert!(
+        observed.iter().all(|decision| !matches!(
+            decision,
+            Scope {
+                includes_league: true,
+                ..
+            } | FetchPlan {
+                includes_league: true,
+                ..
+            }
+        )),
+        "Premier League work was selected before the permitted action: {observed:?}",
+    );
+    assert_eq!(premier_league_fixture_requests(), 0);
+    observed.len()
+}
+
+#[track_caller]
+fn wait_for_premier_league_fetch(app: &mut Headless, before: usize, what: &str) {
+    step(app.wait_outside(what, WAIT, || {
+        premier_league_fixture_decisions()[before..].contains(&FetchPlan {
+            browsing: true,
+            enabled: true,
+            includes_league: true,
+        }) && premier_league_fixture_requests() > 0
+    }));
+}
+
 fn wait_selected(app: &mut Headless, selector: &str) {
     let result = app.wait_until(selector, WAIT, |screen| {
         screen
@@ -187,15 +244,12 @@ fn opening_league_requests_its_fixtures_and_failure_focuses_retry() {
     };
     let (mut fixture, _server) = launch(home, scenario, false, true);
     let app = &mut fixture.app;
+    assert_no_premier_league_work(app, false, true);
     open_rail_item(app, "Sports hub");
     step(app.wait_for(LEAGUE_TAB));
-    assert_eq!(premier_league_fixture_requests(), 0);
+    let before = assert_no_premier_league_work(app, true, true);
     step(app.press(LEAGUE_TAB));
-    step(
-        app.wait_outside("selected league starts fetching", WAIT, || {
-            premier_league_fixture_requests() > 0
-        }),
-    );
+    wait_for_premier_league_fetch(app, before, "selected league starts fetching");
     release_premier_league_fixtures(false);
     wait_selected(app, "id:sports-screen >> role:button[Try again]");
     step(app.wait_for("text:Matches couldn't be loaded. Your channels still work."));
@@ -219,9 +273,10 @@ fn saved_club_without_fixture_consent_makes_no_request() {
     };
     let (mut fixture, _server) = launch(home, scenario, true, false);
     let app = &mut fixture.app;
+    assert_no_premier_league_work(app, false, false);
     open_rail_item(app, "Sports hub");
     step(app.wait_for("id:sports-empty"));
-    assert_eq!(premier_league_fixture_requests(), 0);
+    assert_no_premier_league_work(app, true, false);
     assert!(!app.screen().matches(LEAGUE_TAB).unwrap());
 }
 
@@ -350,6 +405,7 @@ fn saving_a_club_starts_discovery_in_today() {
     };
     let (mut fixture, _server) = launch(home, scenario, false, true);
     let app = &mut fixture.app;
+    assert_no_premier_league_work(app, false, true);
     open_rail_item(app, "Sports hub");
     let team = "role:button[Thornwick United]";
     // The guide names the club before its league has been fetched.
@@ -357,13 +413,9 @@ fn saving_a_club_starts_discovery_in_today() {
     step(app.long_press(team));
     let save = "id:menu-panel >> role:menuitem[Add Thornwick United to Favorites]";
     step(app.wait_for(save));
-    assert_eq!(premier_league_fixture_requests(), 0);
+    let before = assert_no_premier_league_work(app, true, true);
     step(app.press(save));
-    step(
-        app.wait_outside("saving the club requests its league", WAIT, || {
-            premier_league_fixture_requests() > 0
-        }),
-    );
+    wait_for_premier_league_fetch(app, before, "saving the club requests its league");
     release_premier_league_fixtures(true);
     step(app.wait_for("id:menu-panel >> role:menuitem[Remove Thornwick United from Favorites]"));
     step(app.press_key("escape"));

@@ -85,6 +85,9 @@ fn startup_and_periodic_refresh_skip_disabled_sources_and_failures_keep_the_cach
         },
     );
     store.set_active_source(a).unwrap();
+    let initial_a = store.import_status(a).unwrap();
+    let initial_b = store.import_status(b).unwrap();
+    let initial_c = store.import_status(c).unwrap();
     drop(store);
     std::fs::write(&file_a, playlist("A", 2)).unwrap();
     std::fs::write(&file_b, playlist("B", 2)).unwrap();
@@ -121,15 +124,29 @@ fn startup_and_periodic_refresh_skip_disabled_sources_and_failures_keep_the_cach
         },
     );
     let mut store = crate::isolated::open_database(&path).unwrap();
+    let startup_b = store.import_status(b).unwrap();
+    assert_eq!(startup_b.counts.channels, 2);
+    assert!(
+        startup_b.last_success_at > initial_b.last_success_at,
+        "startup refresh updated B"
+    );
+    let startup_a = store.import_status(a).unwrap();
     assert_eq!(
-        store.import_status(a).unwrap().counts.channels,
-        1,
+        startup_a.counts.channels, 1,
         "startup refresh is off; open the cached source"
     );
     assert_eq!(
-        store.import_status(c).unwrap().counts.channels,
-        1,
-        "disabled source is not refreshed on startup"
+        startup_a.last_success_at, initial_a.last_success_at,
+        "startup refresh must not update A"
+    );
+    assert_eq!(
+        startup_a.last_error, initial_a.last_error,
+        "startup refresh must not record a startup error on A"
+    );
+    assert_eq!(
+        store.import_status(c).unwrap(),
+        initial_c,
+        "disabled C at startup"
     );
     std::fs::write(&file_a, playlist("A", 3)).unwrap();
     store
@@ -176,7 +193,16 @@ fn startup_and_periodic_refresh_skip_disabled_sources_and_failures_keep_the_cach
     );
     step(app.wait_for_import("text:A 2")); // Store commit precedes application of the refreshed UI.
     let mut store = crate::isolated::open_database(&path).unwrap();
-    assert_eq!(store.import_status(c).unwrap().counts.channels, 1);
+    assert_eq!(
+        store.import_status(b).unwrap(),
+        startup_b,
+        "startup-only B at periodic tick"
+    );
+    assert_eq!(
+        store.import_status(c).unwrap(),
+        initial_c,
+        "disabled C at periodic tick"
+    );
     store
         .set_source_policy(
             a,

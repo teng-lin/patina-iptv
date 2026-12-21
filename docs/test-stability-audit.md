@@ -107,7 +107,67 @@ requests must leave every surface's open count unchanged, and sports
 navigation checks the previous-channel state through the debounce period.
 These ten scenarios passed three ordinary and three loaded runs under
 the same CPU conditions as the first 42. All 52 also passed together.
-The broader inventory still includes candidates awaiting semantic review.
+### Direct assertion review
+
+The [first-pass review](test-stability-direct.tsv) assigns all 1,933
+candidates to a class. IDs count data rows from one in the scanner output
+at `124e4a0f6`. The scanner itself came from `7d001e091`. Use the original
+checkout for the source locations. Of the 119 files scanned, 110 had
+candidates. Four reviewers split those files without overlap and compared
+the original assertions with `7d001e091`. Related checks in the same
+workflow can share a rationale.
+
+| Class | Rows | What the reviewer saw |
+| --- | ---: | --- |
+| snapshot | 1,104 | State at one checkpoint, such as the contents of a menu |
+| history | 393 | Evidence accumulating up to an observed action or result |
+| positive | 256 | Expected presence, increment or control |
+| bounded | 124 | An explicit observation interval |
+| risk | 30 | A plausible ordering in which the assertion misses a defect |
+| fixed | 25 | Stronger evidence already in `7d001e091` |
+| unsure | 1 | File removal and persistence may complete at different times |
+
+These are review judgments. A snapshot can be appropriate for visibility
+at one moment. It cannot establish that a command was never dispatched.
+A count is meaningful only when the intended action had time to reach
+the counted boundary. The classes preserve the first pass so the next
+reviewer can trace the reasons for the changes below. They do not
+certify the individual assertions against an AnTT model.
+
+- IDs 1638, 1640, 1642, 1645, 1646, 1652, 1669, 1692 and 1774 count TV
+  remote tune requests and player opens across the switch deadline.
+  IDs 743, 1360 and 1398 check tune requests through undo, the next
+  panel or the delayed Previous action.
+- IDs 92, 94 and 112 inspect the result of canceling export, restore or
+  VPN setup again when the next attempt reaches confirmation. Export
+  also checks the save dialog history before and after confirmation.
+- IDs 190 and 191 retain the Cast command sequence through idle and
+  resumed playback. For ID 1928 a test-only observer acknowledges the
+  end event on the current movie token before replay. The PiP button
+  label only reflects pause state.
+- ID 449 waits for both the migrated search rows and removal of the old
+  file. An early file read could fail while migration was still working.
+- ID 729 compares the auxiliary tune count just before and at 500 ms,
+  then checks both surfaces after replacement. ID 368 checks portal
+  reauthentication without a tune and uses explicit selection as a
+  positive control.
+- ID 1551 holds the original main portal connection until the auxiliary
+  player retries. The exact response must reach the main player with
+  one slow request. A disconnected client cannot pass by starting again.
+- IDs 837–839 check the persisted import results. A companion runtime
+  test records the selected sources through two complete scheduler
+  sweeps. Only B starts at launch and only A starts at the next tick.
+  C stays disabled. This tests the selection logic separately from
+  the app's explicit playlist switch.
+- IDs 1285, 1287 and 1290 inspect retained fixture decisions including
+  startup, hub entry and the absence of consent. The positive cases
+  require both a new Premier League fetch plan and provider activity.
+- ID 575 distinguishes peer receipt from confirmation that the import
+  was saved. A transport test also exercises decline and approval and
+  checks the order of the request and sending events.
+- IDs 31 and 44 distinguish evaluation of Android package metadata,
+  admission of a check and arrival at the HTTP fixture. The related
+  distribution checks at IDs 24, 25 and 28 use the same observations.
 
 ### Operation identity and real I/O
 
