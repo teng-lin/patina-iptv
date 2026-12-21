@@ -55,18 +55,25 @@ class WindowsPreflightTests(unittest.TestCase):
             exe_payload += b"\x00" + bundle_bytes + b"\x00"
             bundle_path = root / "bundle.js"
             bundle_path.write_bytes(bundle_bytes)
-            dep_path = root / "iptv-app.d"
+            target_release = root / "target" / "release"
+            staged_ui = target_release / "build" / "iptv-app-0123456789abcdef" / "out" / "patina-ui.js"
+            staged_ui.parent.mkdir(parents=True, exist_ok=True)
+            staged_ui.write_bytes(bundle_bytes)
+            dep_path = target_release / "iptv-app.d"
             dep_tokens = [
                 f"C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\{part}.rs"
                 for part in ("mixed", "device", "model\\contract")
             ]
-            dep_tokens.append("C:\\src\\target\\mixed-desktop\\bundle.js")
+            dep_tokens.append(
+                "C:\\src\\target\\release\\build\\iptv-app-0123456789abcdef\\out\\patina-ui.js"
+            )
             dep_path.write_text(
                 "C:\\src\\target\\release\\iptv-app.exe: " + " ".join(dep_tokens) + "\n",
                 encoding="utf-8",
             )
         elif native_dep_info:
-            dep_path = root / "iptv-app.d"
+            dep_path = root / "target" / "release" / "iptv-app.d"
+            dep_path.parent.mkdir(parents=True, exist_ok=True)
             dep_tokens = [
                 f"C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\{part}.rs"
                 for part in ("view", "editors", "device", "model\\contract")
@@ -347,7 +354,143 @@ class WindowsPreflightTests(unittest.TestCase):
                 dep_info_path=dep,
             )
             self.assertTrue(any("test_support fixture code" in e for e in errors), errors)
-            self.assertTrue(any("does not reference compiled bundle" in e for e in errors), errors)
+            self.assertTrue(any("patina-ui.js" in e for e in errors), errors)
+
+    def test_negative_control_mixed_ui_missing_or_stale_staged_patina_ui_fails_closed(self) -> None:
+        # 1. Staged OUT_DIR/patina-ui.js referenced in .d is missing on disk.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            staged_ui = (
+                root / "target" / "release" / "build" / "iptv-app-0123456789abcdef" / "out" / "patina-ui.js"
+            )
+            staged_ui.unlink()
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertTrue(any("staged" in e and "patina-ui.js" in e for e in errors), errors)
+
+        # 2. Staged OUT_DIR/patina-ui.js bytes are stale/different from supplied --bundle.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            staged_ui = (
+                root / "target" / "release" / "build" / "iptv-app-0123456789abcdef" / "out" / "patina-ui.js"
+            )
+            staged_ui.write_bytes(VALID_DESKTOP_BUNDLE + b" /* stale */")
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertTrue(any("patina-ui.js" in e and "do not match" in e for e in errors), errors)
+
+        # 3. Dep-info referencing external bundle.js instead of staged patina-ui.js is rejected.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            assert dep is not None
+            dep.write_text(
+                "C:\\src\\target\\release\\iptv-app.exe: "
+                "C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\mixed.rs "
+                "C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\device.rs "
+                "C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\model\\contract.rs "
+                "C:\\src\\target\\mixed-desktop\\bundle.js\n",
+                encoding="utf-8",
+            )
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertTrue(any("patina-ui.js" in e for e in errors), errors)
+
+        # 4. Symlinked staged patina-ui.js is rejected.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            assert bundle is not None
+            staged_ui = (
+                root / "target" / "release" / "build" / "iptv-app-0123456789abcdef" / "out" / "patina-ui.js"
+            )
+            staged_ui.unlink()
+            staged_ui.symlink_to(bundle)
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertTrue(any("symlink" in e and "patina-ui.js" in e for e in errors), errors)
+
+        # 5. Multiple distinct patina-ui.js entries in .d are rejected.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            assert dep is not None
+            dep.write_text(
+                dep.read_text(encoding="utf-8").strip()
+                + " C:\\src\\target\\release\\build\\iptv-app-fedcba9876543210\\out\\patina-ui.js\n",
+                encoding="utf-8",
+            )
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertTrue(any("multiple" in e and "patina-ui.js" in e for e in errors), errors)
+
+    def test_synthetic_mixed_ui_windows_paths_with_spaces_and_drive_case_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            assert dep is not None
+            dep.write_text(
+                "C:\\Users\\Build\\ Agent\\patina\\target\\release\\iptv-app.exe: "
+                "C:\\Users\\Build\\ Agent\\patina\\crates\\iptv-app\\src\\screens\\settings_view\\mixed.rs "
+                "C:\\Users\\Build\\ Agent\\patina\\crates\\iptv-app\\src\\screens\\settings_view\\device.rs "
+                "C:\\Users\\Build\\ Agent\\patina\\crates\\iptv-app\\src\\screens\\settings_view\\model\\contract.rs "
+                "c:\\Users\\Build\\ Agent\\patina\\target\\release\\build\\iptv-app-0123456789abcdef\\out\\patina-ui.js\n"
+                "c:\\Users\\Build\\ Agent\\patina\\target\\release\\build\\iptv-app-0123456789abcdef\\out\\patina-ui.js:\n",
+                encoding="utf-8",
+            )
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertEqual(errors, [])
 
     def test_negative_control_mixed_ui_leaked_rust_renderer_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -396,6 +539,33 @@ class WindowsPreflightTests(unittest.TestCase):
             )
             self.assertTrue(
                 any("still embeds TSX bundle bytes" in e for e in errors),
+                errors,
+            )
+            self.assertTrue(
+                any("still references staged TSX UI 'patina-ui.js'" in e for e in errors),
+                errors,
+            )
+
+        # Rollback dep-info referencing patina-ui.js must fail even without --bundle.
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, pin, _, dep = self._build_synthetic_stage(
+                Path(tmp), native_dep_info=True
+            )
+            assert dep is not None
+            dep.write_text(
+                dep.read_text(encoding="utf-8").strip()
+                + " C:\\src\\target\\release\\build\\iptv-app-0123456789abcdef\\out\\patina-ui.js\n",
+                encoding="utf-8",
+            )
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=False,
+                dep_info_path=dep,
+            )
+            self.assertTrue(
+                any("still references staged TSX UI 'patina-ui.js'" in e for e in errors),
                 errors,
             )
 
