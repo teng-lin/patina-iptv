@@ -1,0 +1,199 @@
+//! Feature-local model for the Recordings mixed-pilot vertical slice.
+//!
+//! Owns all [`RecordingsStore`] access so the NSH transport only handles
+//! versioned display frames and typed action indices.
+
+use iptv_core::recording::JobId;
+use iptv_presentation::recording::{DeleteChoice, RecordingAction};
+
+use crate::stores::recordings::RecordingsStore;
+
+#[cfg(feature = "mixed-pilot")]
+pub(crate) mod pilot;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Action {
+    Close,
+    RowAction(JobId, RecordingAction),
+    ConfirmDelete(DeleteChoice),
+    CancelDelete(DeleteChoice),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Model {
+    pub(super) store: RecordingsStore,
+}
+
+impl Model {
+    pub(crate) fn mount(store: RecordingsStore) -> Self {
+        Self { store }
+    }
+
+    pub(crate) fn visible(self) -> bool {
+        self.store.is_open()
+    }
+
+    pub(crate) fn apply(self, action: Action) {
+        match action {
+            Action::Close => self.store.close(),
+            Action::RowAction(id, action) => self.store.row_action(id, action),
+            Action::ConfirmDelete(choice) => self.store.confirm_delete(choice),
+            Action::CancelDelete(choice) => {
+                if self
+                    .store
+                    .read_screen(|s| s.delete_choice() == Some(choice))
+                {
+                    self.store.back();
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::task::{Context, Poll, Waker};
+
+    use iptv_core::recording::{Job, JobId, Request, Status};
+    use nsh_core::element::create_root;
+    use nsh_core::prelude::Owner;
+
+    use super::Model;
+    use crate::stores::fakes::recordings::{FakeRecordingsPort, FakeRecordingsState};
+    use crate::stores::ports::{BoxFuture, NoticePort, StoreNotice, TaskPort};
+    use crate::stores::recordings::{RecordingsHooks, RecordingsStore};
+
+    struct ReadyTasks;
+    impl TaskPort for ReadyTasks {
+        fn spawn(&self, mut task: BoxFuture<()>) {
+            assert!(matches!(
+                task.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+                Poll::Ready(())
+            ));
+        }
+    }
+
+    struct LogNotices(Rc<FakeRecordingsState>);
+    impl NoticePort for LogNotices {
+        fn notify(&self, notice: StoreNotice) {
+            self.0.notices.borrow_mut().push(notice);
+        }
+    }
+
+    pub(crate) struct RecordingsHarness {
+        pub(crate) owner: Owner,
+        pub(crate) model: Model,
+        state: Rc<FakeRecordingsState>,
+    }
+
+    impl RecordingsHarness {
+        pub(crate) fn open(jobs: Vec<Job>) -> Self {
+            let state = Rc::new(FakeRecordingsState::default());
+            *state.jobs.borrow_mut() = jobs;
+            let state_for_root = Rc::clone(&state);
+            let (owner, store) = create_root(move || {
+                let played = Rc::clone(&state_for_root);
+                RecordingsStore::new(
+                    FakeRecordingsPort {
+                        state: Rc::clone(&state_for_root),
+                    },
+                    ReadyTasks,
+                    LogNotices(Rc::clone(&state_for_root)),
+                    RecordingsHooks {
+                        request_parental: Rc::new(|_, current, done| {
+                            if current() {
+                                done();
+                            }
+                        }),
+                        playing_recorded: Rc::new(|| None),
+                        playing_live_channel: Rc::new(|| None),
+                        checkpoint_before_playback: Rc::new(|| true),
+                        play_recording: Rc::new(move |_, _, _| {
+                            played.played.set(played.played.get() + 1)
+                        }),
+                        stop_playback: Rc::new(|| {}),
+                        return_to_player: Rc::new(|| {}),
+                        now_minute: Rc::new(|| 100),
+                        close_description: Rc::new(|| {}),
+                    },
+                )
+            });
+            store.open();
+            Self {
+                owner,
+                model: Model::mount(store),
+                state,
+            }
+        }
+
+        pub(crate) fn replace_jobs(&self, jobs: Vec<Job>) {
+            *self.state.jobs.borrow_mut() = jobs;
+            self.model.store.open();
+        }
+
+        pub(crate) fn set_status(&self, id: JobId, status: Status) {
+            for job in self.state.jobs.borrow_mut().iter_mut() {
+                if job.id == id {
+                    job.status = status;
+                }
+            }
+            self.model.store.open();
+        }
+
+        pub(crate) fn calls(&self) -> Vec<String> {
+            self.state.calls.borrow().clone()
+        }
+
+        pub(crate) fn clear_calls(&self) {
+            self.state.calls.borrow_mut().clear();
+        }
+
+        pub(crate) fn has_delete_confirmation(&self) -> bool {
+            self.model
+                .store
+                .read_screen(|s| s.delete_choice().is_some())
+        }
+
+        pub(crate) fn visible_count(&self) -> usize {
+            self.model.store.read_screen(|s| s.visible().count())
+        }
+
+        pub(crate) fn is_open(&self) -> bool {
+            self.model.store.is_open()
+        }
+
+        pub(crate) fn touch_hook() -> (crate::kit::facts::TouchHook, Rc<Cell<usize>>) {
+            let count = Rc::new(Cell::new(0usize));
+            let c = Rc::clone(&count);
+            (
+                crate::kit::facts::TouchHook::new(move || c.set(c.get() + 1)),
+                count,
+            )
+        }
+
+        pub(crate) fn dispose(self) {
+            self.owner.dispose();
+        }
+    }
+
+    pub(crate) fn sample_job(id: i64, title: &str, status: Status) -> Job {
+        Job {
+            id: JobId(id),
+            request: Request {
+                source: 1,
+                channel: format!("ch-{id}"),
+                channel_name: "Alpha".to_owned(),
+                title: title.to_owned(),
+                start: 1_700_000_000,
+                end: 1_700_003_600,
+            },
+            status,
+            series_start: None,
+            message: String::new(),
+            bytes: 1024 * 1024,
+            source_current: true,
+        }
+    }
+}

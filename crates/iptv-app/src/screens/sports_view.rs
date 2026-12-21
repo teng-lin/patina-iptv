@@ -1,6 +1,8 @@
 //! The Sports destination uses the normal window's video rectangle and guide style.
 
 mod agenda;
+#[cfg(feature = "mixed-pilot")]
+pub(crate) mod model;
 mod timeline;
 
 use iptv_core::sports::leagues::GameNoun;
@@ -109,6 +111,41 @@ pub(crate) fn layer(
             move || modal.get(),
             move || dialog(store, kit, touch, size),
         ))
+}
+
+#[cfg(feature = "mixed-pilot")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(model::Model) + Copy + 'static,
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    preview: Preview<
+        impl Fn() -> GuideHeader + Copy + 'static,
+        impl Fn() -> bool + Copy + 'static,
+        impl Fn() -> String + Copy + 'static,
+    >,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    if let Some(slot) = slot {
+        return when(
+            move || slot.get().is_some() && model::Model::mount(store).visible(),
+            move || {
+                bind(model::Model::mount(store));
+                view()
+                    .test_id("sports-screen")
+                    .absolute()
+                    .inset_0()
+                    .pt_safe_area()
+                    .pb_safe_area()
+                    .accessibility_elements_hidden(covered)
+                    .child(slot.place(|s| s.absolute().inset_0()))
+            },
+        )
+        .otherwise(move || layer(store, kit, touch, preview.clone(), covered))
+        .into_element();
+    }
+    layer(store, kit, touch, preview, covered).into_element()
 }
 
 fn wide_content(

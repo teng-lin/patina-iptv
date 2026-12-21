@@ -1162,7 +1162,7 @@ fn mixed_settings_transport_only_dispatches_the_mounted_model() {
         if name == "shell/mixed.rs" || name.starts_with("shell/mixed/") {
             checked |= name == "shell/mixed/settings.rs";
             let source = std::fs::read_to_string(file).unwrap();
-            let mut found = forbidden_settings_transport_dependencies(&source);
+            let mut found = forbidden_settings_transport_dependencies(&shipped(&source));
             if name == "shell/mixed.rs" {
                 found.remove("stores");
             } // Native Channel List is wired here.

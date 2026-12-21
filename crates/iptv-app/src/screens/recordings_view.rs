@@ -17,6 +17,8 @@ fn action_label(action: RecordingAction) -> &'static str {
     tr(action.label())
 }
 
+#[cfg(feature = "mixed-pilot")]
+pub(crate) mod model;
 mod rows;
 mod style;
 
@@ -296,6 +298,49 @@ pub(crate) fn layer(
                 .child(rows::delete_confirmation(store, kit, touch, size))
         },
     )
+}
+
+#[cfg(feature = "mixed-pilot")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(model::Model) + Copy + 'static,
+    covered: impl Fn() -> bool + Copy + 'static,
+    store: RecordingsStore,
+    kit: Kit,
+    touch: TouchHook,
+) -> impl IntoElement {
+    if let Some(slot) = slot {
+        let size = Scale::new();
+        return when(
+            move || slot.get().is_some() && store.is_open(),
+            move || {
+                bind(model::Model::mount(store));
+                view()
+                    .absolute()
+                    .inset_0()
+                    .test_id("recordings-screen")
+                    .accessibility_elements_hidden(covered)
+                    .pt_safe_area()
+                    .pb_safe_area()
+                    .bg(rgb(style::WINDOW))
+                    .child(slot.place(|s| s))
+                    .child(rows::now_playing(store, touch, size))
+                    .child(when(
+                        move || store.read_screen(|s| !s.retired.is_empty()),
+                        move || retired_schedules(store, size),
+                    ))
+                    .child(recording_list(store, kit, touch, size))
+                    .child(
+                        ui_kit::caption(size, requirements(store))
+                            .px(move || size.px(24.0))
+                            .py(move || size.px(16.0)),
+                    )
+            },
+        )
+        .otherwise(move || layer(store, kit, touch, covered))
+        .into_element();
+    }
+    layer(store, kit, touch, covered).into_element()
 }
 
 fn recording_list(

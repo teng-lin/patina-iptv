@@ -1177,6 +1177,8 @@ fn ui_layers(
         crate::root::play_bar::visible_height(ui).map_or(40.0, |height| height + pad)
     };
     let primary_surface = stores.player.surface() == 0;
+    #[cfg(feature = "mixed-pilot")]
+    let sports_surface = stores.player.surface();
     let shown = move || pip::ui_shown(ui) && !pip::in_window(ui);
     let gesture = touch_zap::Gesture::new();
     view()
@@ -1206,22 +1208,35 @@ fn ui_layers(
                 when(
                     move || crate::root::sports::visible(ui),
                     move || {
-                        crate::screens::sports_view::layer(
-                            store,
-                            kit,
-                            touch,
-                            crate::screens::sports_view::Preview {
-                                layout: crate::root::guide::guide_header_now,
-                                playing: move || crate::root::player::can_return(ui),
-                                label: move || {
-                                    crate::root::player::playing(ui)
-                                        .map(crate::channel_name)
-                                        .unwrap_or_default()
-                                },
-                                fixture: None,
+                        let preview = crate::screens::sports_view::Preview {
+                            layout: crate::root::guide::guide_header_now,
+                            playing: move || crate::root::player::can_return(ui),
+                            label: move || {
+                                crate::root::player::playing(ui)
+                                    .map(crate::channel_name)
+                                    .unwrap_or_default()
                             },
-                            move || Overlay::Sports.accessibility_covered(ui),
-                        )
+                            fixture: None,
+                        };
+                        let covered = move || Overlay::Sports.accessibility_covered(ui);
+                        #[cfg(feature = "mixed-pilot")]
+                        {
+                            crate::screens::sports_view::mixed_layer(
+                                crate::mixed::sports_slot(sports_surface),
+                                move |model| {
+                                    crate::mixed::bind_sports(sports_surface, model, touch)
+                                },
+                                store,
+                                kit,
+                                touch,
+                                preview,
+                                covered,
+                            )
+                        }
+                        #[cfg(not(feature = "mixed-pilot"))]
+                        {
+                            crate::screens::sports_view::layer(store, kit, touch, preview, covered)
+                        }
                     },
                 )
             })
@@ -1339,9 +1354,25 @@ fn ui_layers(
         .child(vod_view::layer(vod, kit, touch, move || {
             Overlay::Vod.accessibility_covered(ui)
         }))
-        .child(recordings_view::layer(recordings, kit, touch, move || {
-            Overlay::Recordings.accessibility_covered(ui)
-        }))
+        .child({
+            let covered = move || Overlay::Recordings.accessibility_covered(ui);
+            #[cfg(feature = "mixed-pilot")]
+            {
+                let surface = stores.player.surface();
+                recordings_view::mixed_layer(
+                    crate::mixed::recordings_slot(surface),
+                    move |model| crate::mixed::bind_recordings(surface, model, touch),
+                    covered,
+                    recordings,
+                    kit,
+                    touch,
+                )
+            }
+            #[cfg(not(feature = "mixed-pilot"))]
+            {
+                recordings_view::layer(recordings, kit, touch, covered)
+            }
+        })
         .child(guide_assign_view::layer(
             guide_assign,
             kit,

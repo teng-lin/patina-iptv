@@ -1,8 +1,10 @@
 //! Opt-in integration pilot. The Rust root still owns windows and player surfaces.
 use crate::kit::facts::{Kit, TouchHook};
+mod recordings;
 mod search;
 mod session;
 mod settings;
+mod sports;
 
 use crate::screens::channels_view;
 use settings::SettingsPilot;
@@ -14,6 +16,9 @@ use nsh_core::prelude::*;
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct MixedRootProps {
     pub channels: Prop<Option<Slot>>,
+    pub sports: Prop<Option<Slot>>,
+    pub recordings: Prop<Option<Slot>>,
+    pub peer_recordings: Prop<Option<Slot>>,
     pub settings: Prop<Option<Slot>>,
     pub peer_settings: Prop<Option<Slot>>,
     pub search_clear: Prop<Option<Slot>>,
@@ -65,6 +70,8 @@ pub fn registry() -> Registry {
     r.register::<MixedRoot>()
         .register::<NativeChannelList>()
         .module::<search::SearchPilot>()
+        .module::<sports::SportsPilot>()
+        .module::<recordings::RecordingsPilot>()
         .module::<SettingsPilot>();
     r
 }
@@ -85,6 +92,22 @@ pub(crate) fn settings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
         .and_then(|props| match surface {
             0 => Some(props.settings),
             1 => Some(props.peer_settings),
+            _ => None,
+        })
+}
+pub(crate) use sports::bind as bind_sports;
+pub(crate) fn sports_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .and_then(|props| (surface == 0).then_some(props.sports))
+}
+pub(crate) use recordings::bind as bind_recordings;
+pub(crate) fn recordings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .and_then(|props| match surface {
+            0 => Some(props.recordings),
+            1 => Some(props.peer_recordings),
             _ => None,
         })
 }
