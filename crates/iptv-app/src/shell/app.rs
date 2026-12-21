@@ -822,14 +822,7 @@ fn regular_window_stores(
                 crate::wiring::navigation::open_playlist_order(ui, id);
             }),
             return_to_browse: std::rc::Rc::new(move || {
-                if crate::root::chrome::mode_untracked(ui) == ViewMode::Fullscreen {
-                    crate::root::chrome::apply(
-                        ui,
-                        crate::root::chrome::ChromeCommand::ApplyMode(
-                            crate::kit::mode::Action::ReturnToBrowse,
-                        ),
-                    );
-                }
+                crate::root::chrome::return_to_browse_from_fullscreen(ui, || {});
             }),
         },
     );

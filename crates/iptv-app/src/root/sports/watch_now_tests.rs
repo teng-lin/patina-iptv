@@ -45,7 +45,7 @@ fn ok_on_a_row(
             ui.run(|| {
                 LiveTuneEpoch::new(0).provide();
                 crate::root::sports_tune::provide(ui);
-                crate::root::sports_watch::provide(ui);
+                crate::root::sports_watch::provide(ui, Rc::clone(&env.runtime));
             });
             let now = now_unix();
             let channel = iptv_guide::combined::live_identity(&*env.runtime.schedule(), 1)

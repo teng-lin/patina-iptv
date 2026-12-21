@@ -1,9 +1,10 @@
 //! Window-local playback decisions over the main window's cast store.
 //! A secondary window has local transport even if its parent is casting.
 
-use crate::stores::cast::CastStore;
+use crate::stores::cast::{CastStore, PauseDisposition};
+use iptv_core::cast::Command;
 use iptv_presentation::cast::LocalPlaybackRestriction;
-use nsh_core::prelude::{Owner, untracked};
+use nsh_core::prelude::untracked;
 
 /// The play bar and transport toggle must agree during interruption.
 /// Without a cast override the local player owns the pause state.
@@ -16,7 +17,7 @@ pub(crate) fn pause_override(store: &CastStore) -> Option<bool> {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct CastPlayback(Option<(Owner, CastStore)>);
+pub(crate) struct CastPlayback(Option<CastStore>);
 
 impl CastPlayback {
     /// Whether this handle reaches a cast store at all.
@@ -25,16 +26,13 @@ impl CastPlayback {
         self.0.is_some()
     }
 
-    pub(crate) fn new(owner: Owner, store: CastStore) -> Self {
-        Self(Some((owner, store)))
+    pub(crate) fn new(store: CastStore) -> Self {
+        Self(Some(store))
     }
 
     // A handoff can outlive its window. Never read a retired store's memos.
     fn live(&self) -> Option<&CastStore> {
-        self.0
-            .as_ref()
-            .filter(|(owner, _)| owner.is_live())
-            .map(|(_, store)| store)
+        self.0.as_ref().filter(|store| store.owner.is_live())
     }
 
     /// Delegate restriction inputs and presentation policy to `CastStore`.
@@ -54,8 +52,25 @@ impl CastPlayback {
         self.live().is_some_and(CastStore::is_remote)
     }
 
-    /// Dispatch Play, Pause, or a toggle. Return the local pause target only
-    /// when the receiver and any pending transfer declined the command.
+    pub(crate) fn has_pause_intent(&self) -> bool {
+        self.live()
+            .is_some_and(|store| store.paused_intent().is_some())
+    }
+
+    pub(crate) fn paused(&self, local_paused: impl FnOnce() -> bool) -> bool {
+        self.live()
+            .and_then(pause_override)
+            .unwrap_or_else(local_paused)
+    }
+
+    /// The button tracks the same override and target as a transport toggle.
+    pub(crate) fn can_toggle_pause(&self, local_paused: impl FnOnce() -> bool) -> bool {
+        let target = !self.paused(local_paused);
+        self.live()
+            .is_none_or(|store| store.supports(Command::set_paused(target)))
+    }
+
+    /// A pending handoff can retain the intent and still return a local target.
     pub(crate) fn route_pause(
         &self,
         requested: Option<bool>,
@@ -70,9 +85,12 @@ impl CastPlayback {
             {
                 return false;
             }
-            untracked(|| !store.and_then(pause_override).unwrap_or_else(local_paused))
+            untracked(|| !self.paused(local_paused))
         });
-        (!store.is_some_and(|s| s.set_paused(paused))).then_some(paused)
+        match store.map_or(PauseDisposition::Local, |s| s.set_paused(paused)) {
+            PauseDisposition::Local | PauseDisposition::HeldAndLocal => Some(paused),
+            PauseDisposition::Held | PauseDisposition::Remote => None,
+        }
     }
 
     pub(crate) fn stop_if_casting(&self) -> bool {

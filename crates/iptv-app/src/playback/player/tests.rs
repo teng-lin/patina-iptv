@@ -182,3 +182,131 @@ fn archive_guide() -> (iptv_guide::EpgSchedule, Playback) {
     };
     (schedule, playback)
 }
+
+fn synthetic_guide(channels: &[(&str, &str)]) -> iptv_guide::EpgSchedule {
+    let now = crate::kit::clock::wall_unix().div_euclid(60) * 60;
+    let mut m3u = String::from("#EXTM3U\n");
+    for (id, name) in channels {
+        m3u.push_str(&format!(
+            "#EXTINF:-1 tvg-id=\"{id}\",{name}\nhttps://stream.example.test/{id}.ts\n"
+        ));
+    }
+    let playlist = iptv_providers::m3u::parse_m3u(&m3u);
+    iptv_guide::EpgSchedule::from_catalog(
+        &playlist.groups,
+        &playlist.channels.items,
+        GuideStore::new(),
+        now,
+    )
+}
+
+#[test]
+fn reconcile_playing_channel_preserves_follow_and_row_dropped_contracts() {
+    use std::cell::Cell;
+
+    use iptv_presentation::multiview::Limits;
+
+    use crate::ViewMode;
+    use crate::kit::facts::SettingsFacts;
+    use crate::kit::mode;
+    use crate::root::chrome::{self, ChromeCommand};
+    use crate::root::multiview;
+    use crate::root::player::PlayerCommand;
+    use crate::stores::multiview::MultiviewCommand;
+
+    run_headless_async(|runtime| {
+        Box::pin(async move {
+            let initial = synthetic_guide(&[("alpha", "Alpha"), ("beta", "Beta")]);
+            let reordered = synthetic_guide(&[("beta", "Beta"), ("alpha", "Alpha")]);
+            let alpha_only = synthetic_guide(&[("alpha", "Alpha")]);
+            let beta_key = initial.channel_key(1).expect("beta channel key");
+            runtime.set_test_schedule(Rc::new(initial));
+
+            let (owner, (host_player, multiview_store)) = create_root(|| {
+                let ui = Owner::current();
+                let (store, host_player) = player::build_player_store();
+                let chrome_store = chrome::build_chrome_store(ui, SettingsFacts::new(signal(0)));
+                let multiview_store = multiview::build_multiview_store(ui);
+                FixtureStores::default()
+                    .with(store)
+                    .with(chrome_store)
+                    .with(multiview_store)
+                    .provide();
+                (host_player, multiview_store)
+            });
+
+            // 1. row_dropped remaps by committed key and keeps the stable key.
+            player::command(owner, PlayerCommand::SetPlaying(Some(1)));
+            host_player.main().key.set(Some(beta_key.clone()));
+            chrome::apply(
+                owner,
+                ChromeCommand::ApplyMode(mode::Action::EnterFullscreen),
+            );
+            super::row_dropped(owner, &reordered);
+            assert_eq!(player::playing_untracked(owner), Some(0));
+            assert_eq!(
+                host_player.main().key.get_untracked(),
+                Some(beta_key.clone())
+            );
+            assert_eq!(chrome::mode_untracked(owner), ViewMode::Fullscreen);
+
+            // 2. follow_playing avoids redundant SetPlaying writes when the row already matches.
+            runtime.set_test_schedule(Rc::new(reordered));
+            let reads = Rc::new(Cell::new(0));
+            let seen = Rc::clone(&reads);
+            owner.run(move || {
+                effect(move || {
+                    player::playing(owner);
+                    seen.set(seen.get() + 1);
+                });
+            });
+            let before = reads.get();
+            super::follow_playing(owner);
+            assert_eq!(
+                reads.get(),
+                before,
+                "unchanged row must not rewrite playing"
+            );
+
+            // 3. Negative control: follow_playing does nothing when stopped, even with a stale key.
+            player::command(owner, PlayerCommand::SetPlaying(None));
+            host_player.main().key.set(Some("missing-key".to_owned()));
+            super::follow_playing(owner);
+            assert_eq!(player::playing_untracked(owner), None);
+            assert_eq!(
+                host_player.main().key.get_untracked().as_deref(),
+                Some("missing-key"),
+                "stopped playback must not trigger gone()"
+            );
+            assert_eq!(chrome::mode_untracked(owner), ViewMode::Fullscreen);
+
+            // 4. row_dropped with a missing channel during multiview clears playing without gone().
+            multiview_store.command(MultiviewCommand::Open {
+                channel: 0,
+                limits: Limits { decoders: 4 },
+                windows: Vec::new(),
+            });
+            player::command(owner, PlayerCommand::SetPlaying(Some(1)));
+            host_player.main().key.set(Some(beta_key.clone()));
+            super::row_dropped(owner, &alpha_only);
+            assert_eq!(player::playing_untracked(owner), None);
+            assert_eq!(
+                host_player.main().key.get_untracked(),
+                Some(beta_key.clone()),
+                "multiview missing-row branch clears the row without forgetting the key"
+            );
+            assert!(multiview::session(owner));
+
+            // 5. row_dropped with a missing channel outside multiview stops to guide and forgets key.
+            multiview_store.command(MultiviewCommand::Clear { keep: 0 });
+            player::command(owner, PlayerCommand::SetPlaying(Some(1)));
+            host_player.main().key.set(Some(beta_key));
+            super::row_dropped(owner, &alpha_only);
+            assert_eq!(player::playing_untracked(owner), None);
+            assert_eq!(host_player.main().key.get_untracked(), None);
+            assert_eq!(chrome::mode_untracked(owner), ViewMode::Guide);
+
+            owner.dispose();
+        })
+    });
+}

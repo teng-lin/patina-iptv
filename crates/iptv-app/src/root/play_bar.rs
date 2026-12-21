@@ -87,9 +87,11 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                 }),
                 cast_is_busy: Rc::new(move || crate::root::cast::is_busy(owner)),
                 cast_paused_intent: Rc::new(move || {
-                    crate::root::cast::paused_intent(owner).is_some()
+                    crate::root::cast::playback(owner).has_pause_intent()
                 }),
-                cast_paused: Rc::new(move || crate::root::cast::paused(owner)),
+                cast_paused: Rc::new(move || {
+                    crate::root::cast::playback(owner).paused(|| crate::root::player::paused(owner))
+                }),
                 cast_destination: Rc::new(move |button| {
                     crate::root::cast::destination(owner, button)
                 }),
@@ -316,14 +318,9 @@ impl PlayBarCoord {
                     && idiom() == Idiom::Desktop
                     && crate::playback::player_windows::can_open_window(ui)
             }
-            Control::PlayPause => crate::root::cast::supports(
-                ui,
-                if crate::root::cast::paused(ui) {
-                    Command::Play
-                } else {
-                    Command::Pause
-                },
-            ),
+            Control::PlayPause => {
+                crate::root::cast::playback(ui).can_toggle_pause(|| crate::root::player::paused(ui))
+            }
             Control::Mute => crate::root::cast::supports(ui, Command::ToggleMute),
             Control::Volume => {
                 desktop_controls() && crate::root::cast::supports(ui, Command::Volume(0))

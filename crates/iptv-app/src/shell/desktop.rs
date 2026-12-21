@@ -444,22 +444,33 @@ pub(crate) fn application_menu_items(
     ]
 }
 
+fn bind_application_menu(ui: nsh_core::prelude::Owner, apply: impl Fn(Vec<MenuItem>) + 'static) {
+    // Read apart, so the menu is not rebuilt on every change of the player
+    // windows (a volume step), of multiview (a focus move), or of unrelated
+    // settings bumps during startup and preference edits.
+    let new_window =
+        nsh_core::prelude::computed(move || crate::playback::player_windows::can_open_window(ui));
+    let language = nsh_core::prelude::computed(move || crate::kit::i18n::language().tag);
+    effect(move || {
+        let new_window_enabled = new_window.get();
+        let _language = language.get();
+        let items = untracked(|| {
+            application_menu_items(
+                new_window_enabled,
+                move || crate::root::settings_screen::open(ui),
+                move || crate::playback::player_windows::open_window_from_focused(ui),
+            )
+        });
+        apply(items);
+    });
+}
+
 /// window. Call while the app renders.
 pub fn menus(ui: nsh_core::prelude::Owner) {
     if !crate::host::MACOS {
         return;
     }
-    // Read apart, so the menu is not rebuilt on every change of the player
-    // windows (a volume step) or of multiview (a focus move).
-    let new_window =
-        nsh_core::prelude::computed(move || crate::playback::player_windows::can_open_window(ui));
-    effect(move || {
-        set_application_menu(application_menu_items(
-            new_window.get(),
-            move || crate::root::settings_screen::open(ui),
-            move || crate::playback::player_windows::open_window_from_focused(ui),
-        ));
-    });
+    bind_application_menu(ui, set_application_menu);
 }
 
 pub fn set_fullscreen(on: bool) {
@@ -649,5 +660,73 @@ mod tests {
         );
         // No display reported: never moved.
         assert!(recovery(&state(-1400.0, 0.0, WindowMode::Normal, false), &[]).is_none());
+    }
+
+    #[test]
+    fn application_menu_ignores_unrelated_settings_bumps_and_tracks_window_availability() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use nsh_core::element::{Owner, Runtime, create_root};
+
+        use crate::stores::player_windows::{PlayerWindowsStore, WindowCommand};
+        use crate::stores::shared::{SharedCommand, SharedStore};
+        use crate::stores::window::FixtureStores;
+
+        struct ClearRevision;
+        impl Drop for ClearRevision {
+            fn drop(&mut self) {
+                crate::wiring::settings::clear_revision();
+            }
+        }
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let _clear = ClearRevision;
+        let builds = Rc::new(Cell::new(0usize));
+        let (owner, (shared, windows)) = create_root(|| {
+            let ui = Owner::current();
+            let shared = SharedStore::new();
+            let windows = PlayerWindowsStore::new();
+            crate::wiring::settings::bind_revision(shared.settings_facts());
+            FixtureStores::default()
+                .with(shared)
+                .with(windows)
+                .provide();
+            let builds = Rc::clone(&builds);
+            super::bind_application_menu(ui, move |_| {
+                builds.set(builds.get() + 1);
+            });
+            (shared, windows)
+        });
+
+        assert_eq!(builds.get(), 1, "initial menu build");
+
+        // Unrelated settings bumps (e.g. startup refresh or toggling another
+        // preference) must not rebuild the macOS menu and drop in-flight item IDs.
+        shared.apply(SharedCommand::BumpSettings);
+        shared.apply(SharedCommand::BumpSettings);
+        assert_eq!(
+            builds.get(),
+            1,
+            "unrelated settings bumps must not rebuild the application menu"
+        );
+
+        // Filling all secondary surfaces flips `can_open_window` from true to
+        // false (on desktop builds where PLAYER_POPUPS is true), rebuilding once.
+        let mut opened = 0usize;
+        while crate::playback::player_windows::can_open_window(owner) {
+            opened += 1;
+            windows.command(WindowCommand::OpenIdle(format!("ch-{opened}")));
+        }
+        if crate::host::PLAYER_POPUPS {
+            assert_eq!(
+                builds.get(),
+                2,
+                "losing the last free secondary surface rebuilds the menu once"
+            );
+        }
+
+        owner.dispose();
     }
 }

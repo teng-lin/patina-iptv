@@ -6,6 +6,8 @@ authoritative and put one operation beside that state. Keep the window's
 identity and the lifetime of the request explicit. A feature can own many
 operations. A shared operation need not become a new service.
 
+The tables preserve that baseline. See [the six extracted operations](../async-ownership.md#operation-pilots) for the implementation and remaining limits.
+
 ## What the scanner found
 
 | Inventory | Review result | How to use it |

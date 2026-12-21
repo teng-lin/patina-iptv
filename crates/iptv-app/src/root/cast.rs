@@ -27,8 +27,10 @@ pub(crate) fn is_busy(owner: Owner) -> bool {
     store(owner).is_some_and(|s| s.is_busy())
 }
 
-pub(crate) fn paused_intent(owner: Owner) -> Option<bool> {
-    store(owner).and_then(|s| s.paused_intent())
+pub(crate) fn playback(owner: Owner) -> crate::wiring::cast_playback::CastPlayback {
+    store(owner)
+        .map(crate::wiring::cast_playback::CastPlayback::new)
+        .unwrap_or_default()
 }
 
 pub(crate) fn picker_open(owner: Owner) -> bool {
@@ -83,13 +85,6 @@ pub(crate) fn local_playback_restriction(
 /// Reject a blocked action with the standard notice, without subscribing to the store.
 pub(crate) fn refuse_local_playback(owner: Owner) -> bool {
     crate::playback::player::cast_playback(owner).refuse_local_playback()
-}
-
-pub(crate) fn paused(owner: Owner) -> bool {
-    store(owner)
-        .as_ref()
-        .and_then(crate::wiring::cast_playback::pause_override)
-        .unwrap_or_else(|| crate::root::player::paused(owner))
 }
 
 pub(crate) fn open(owner: Owner) {

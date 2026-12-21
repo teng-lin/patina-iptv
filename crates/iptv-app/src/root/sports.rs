@@ -842,7 +842,7 @@ pub(crate) fn install(
     provide_context(store);
     open_games_from_search(ui, surfaces);
     // After the store: the games over video read it.
-    crate::root::sports_watch::provide(ui);
+    crate::root::sports_watch::provide(ui, Rc::clone(&runtime));
     crate::kit::listing_labels::provide_sports_scores(
         move |event| store.scores(Some(event)),
         move || crate::root::sports_watch::score_privacy(ui),

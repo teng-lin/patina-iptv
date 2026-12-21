@@ -978,9 +978,8 @@ fn assert_missing_main_only_features(window: Owner) {
     root::recordings::invalidate_context(window, |_| panic!("no recording store can check shifts"));
     root::recordings::subscribe(window);
     assert!(!root::recordings::library_offered(window));
-    assert!(!root::recordings::available(window, 0));
+    assert!(!root::recordings::record_control_enabled(window));
     assert!(!root::recordings::recording_active(window));
-    assert!(!root::recordings::is_busy_or_starting(window));
     assert!(!root::recordings::details_can_record(window, origin, 0));
     assert!(root::recordings::channel_menu_action(window, origin).is_none());
     assert!(!root::recordings::perform_channel_action(

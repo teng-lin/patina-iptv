@@ -60,7 +60,7 @@ fn rig(env: &SeededEnv) -> (FixtureStores, LiveTuneEpoch) {
         let epoch = LiveTuneEpoch::new(0);
         epoch.provide();
         crate::root::sports_tune::provide(ui);
-        provide(ui);
+        provide(ui, Rc::clone(&env.runtime));
         epoch
     });
     (fx, epoch)

@@ -14,14 +14,13 @@ from std.Path use refl, ◌≡◌
 --   (`supports`, `hold_paused`, `set_paused`, `control`, `finish_pending_stop`)
 -- * `crates/iptv-app/src/playback/player.rs:995-1025` (`set_paused`, `toggle_pause`, `apply_pause`)
 --
--- Separation of current behavior vs. proposed strict policy:
--- * Branch abstraction (`stepCurrentSplitPause`):
---   - `CastStore::control` already fences async control replies by `(ticket, command)`.
---   - However, `CastStore::hold_paused` (`stores/cast.rs:545-552`) writes `paused_intent`
---     without checking `supports(command)`, and when `busy && !remote` returns `false`,
---     so `CastPlayback::route_pause` (`wiring/cast_playback.rs:73`) can request local
---     playback while leaving `paused_intent` queued for `finish_pending_stop`.
--- * Proposed strict policy (`stepStrict`):
+-- Separation of current behavior vs. conditional strict policy:
+-- * Behavior-preserving disposition refactor (`PauseDisposition`, `classifyPause`, `applyDisposition`):
+--   - Explicitly names the four routing dispositions of `set_paused` + `hold_paused` + `route_pause`:
+--     `pdLocal`, `pdHeld`, `pdHeldAndLocal` (`!remote && busy` stores intent AND returns local),
+--     and `pdRemote` (consumed by cast).
+--   - Proves exact case-by-case equivalence with legacy boolean routing (`disposition_preserves_legacy_routing`).
+-- * Conditional strict alternative (`stepStrict` — only if product confirms suppressing local pause during handoff):
 --   - Eligibility governs both queued intent and immediate execution (`supportsCmd`).
 --   - While `busy`, pause requests never mutate `localPaused` (single-owner exclusivity).
 --   - Async control replies apply only when `pendingCtrl && remote && pendingTicket == ticket`.
@@ -117,7 +116,7 @@ stepStrict (ceRequestPause p) st =
       (record st { localPaused = p; hasIntent = false }))
 stepStrict (ceCtrlReply t ok) st =
   cond st.pendingCtrl
-    (cond st.remote
+    (cond st.remote -- live remote required for control reply
       (cond (eqb st.pendingTicket t)
         (cond ok
           (record st {
@@ -305,3 +304,97 @@ run_strict_inv (e ∷ es) st h = run_strict_inv es (stepStrict e st) (step_stric
 
 pub cast_controls_safe : (es : List CastCtrlEvent) → CastCtrlInv (runStrict es)
 cast_controls_safe es = run_strict_inv es startCastCtrl (refl, λ p. absurd (grind_qf only (p)), λ p. absurd (grind_qf only (p)))
+
+-- ============================================================================
+-- 4. Behavior-preserving disposition refactor & disconnected reply guard.
+--    Proves exact case-by-case equivalence between existing boolean routing
+--    (`CastStore::set_paused` + `hold_paused` + `CastPlayback::route_pause`)
+--    and explicitly named dispositions (`Local`, `Held`, `HeldAndLocal`, `Remote`).
+-- ============================================================================
+
+pub data PauseDisposition : Type 0 where
+  pdLocal : PauseDisposition
+  pdHeld : PauseDisposition
+  pdHeldAndLocal : PauseDisposition
+  pdRemote : PauseDisposition
+
+pub record PauseEffect : Type 0 where
+  returnLocal : Bool
+  storeIntent : Bool
+  dispatchRpc : Bool
+  triggerPlayHere : Bool
+
+-- Existing boolean routing (`stores/cast.rs:545-552,796-820` + `wiring/cast_playback.rs:73`).
+abbrev pub legacyPauseEffect : Bool → Bool → Bool → Bool → Bool → Bool → PauseEffect
+legacyPauseEffect interrupted busy remote differs supported paused =
+  cond interrupted
+    (record {
+      returnLocal = false;
+      storeIntent = false;
+      dispatchRpc = false;
+      triggerPlayHere = cond paused false (cond busy false true);
+    })
+    (cond busy
+      (cond remote
+        (record { returnLocal = false; storeIntent = true; dispatchRpc = false; triggerPlayHere = false })
+        (record { returnLocal = true; storeIntent = true; dispatchRpc = false; triggerPlayHere = false }))
+      (cond remote
+        (cond differs
+          (cond supported
+            (record { returnLocal = false; storeIntent = true; dispatchRpc = true; triggerPlayHere = false })
+            (record { returnLocal = false; storeIntent = false; dispatchRpc = false; triggerPlayHere = false }))
+          (record { returnLocal = false; storeIntent = false; dispatchRpc = false; triggerPlayHere = false }))
+        (record { returnLocal = true; storeIntent = false; dispatchRpc = false; triggerPlayHere = false })))
+
+-- Proposed Rust disposition classifier (explicitly names every routing outcome).
+abbrev pub classifyPause : Bool → Bool → Bool → PauseDisposition
+classifyPause true _ _ = pdRemote
+classifyPause false true true = pdHeld
+classifyPause false true false = pdHeldAndLocal
+classifyPause false false true = pdRemote
+classifyPause false false false = pdLocal
+
+abbrev pub applyDisposition : PauseDisposition → Bool → Bool → Bool → Bool → Bool → PauseEffect
+applyDisposition pdLocal _ _ _ _ _ =
+  record { returnLocal = true; storeIntent = false; dispatchRpc = false; triggerPlayHere = false }
+applyDisposition pdHeld _ _ _ _ _ =
+  record { returnLocal = false; storeIntent = true; dispatchRpc = false; triggerPlayHere = false }
+applyDisposition pdHeldAndLocal _ _ _ _ _ =
+  record { returnLocal = true; storeIntent = true; dispatchRpc = false; triggerPlayHere = false }
+applyDisposition pdRemote interrupted busy differs supported paused =
+  cond interrupted
+    (record {
+      returnLocal = false;
+      storeIntent = false;
+      dispatchRpc = false;
+      triggerPlayHere = cond paused false (cond busy false true);
+    })
+    (cond differs
+      (cond supported
+        (record { returnLocal = false; storeIntent = true; dispatchRpc = true; triggerPlayHere = false })
+        (record { returnLocal = false; storeIntent = false; dispatchRpc = false; triggerPlayHere = false }))
+      (record { returnLocal = false; storeIntent = false; dispatchRpc = false; triggerPlayHere = false }))
+
+-- Exhaustive equivalence by cases across all 6 boolean inputs.
+pub disposition_preserves_legacy_routing :
+  (interrupted busy remote differs supported paused : Bool)
+  → applyDisposition (classifyPause interrupted busy remote) interrupted busy differs supported paused
+    ≡ legacyPauseEffect interrupted busy remote differs supported paused
+disposition_preserves_legacy_routing true _ _ _ _ _ = refl
+disposition_preserves_legacy_routing false true true _ _ _ = refl
+disposition_preserves_legacy_routing false true false _ _ _ = refl
+disposition_preserves_legacy_routing false false true _ _ _ = refl
+disposition_preserves_legacy_routing false false false _ _ _ = refl
+
+-- Busy + !remote explicitly classifies as `pdHeldAndLocal` (stores intent AND returns local).
+pub busy_non_remote_holds_and_returns_local : (differs supported paused : Bool)
+  → let d = classifyPause false true false in
+    let e = applyDisposition d false true differs supported paused in
+    (d ≡ pdHeldAndLocal) × (e.returnLocal ≡ true) × (e.storeIntent ≡ true) × (e.dispatchRpc ≡ false)
+busy_non_remote_holds_and_returns_local differs supported paused = (refl, refl, refl, refl)
+
+-- Disconnected (`!remote`) control reply is always a no-op regardless of ticket.
+pub disconnected_reply_is_noop : (st : CastCtrlState) (t : ℕ) (ok : Bool)
+  → st.remote ≡ false
+  → stepStrict (ceCtrlReply t ok) st ≡ st
+disconnected_reply_is_noop st t ok disconnected = grind

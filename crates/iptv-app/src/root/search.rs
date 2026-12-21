@@ -89,14 +89,7 @@ pub(crate) fn hooks(ui: nsh_core::prelude::Owner) -> SearchHooks {
         playing_channel: Rc::new(move || crate::root::player::playing(ui)),
         now_minute: Rc::new(crate::wiring::schedule_clock::now_minute),
         return_to_browse: Rc::new(move || {
-            if crate::root::chrome::mode_untracked(ui) == crate::ViewMode::Fullscreen {
-                crate::root::chrome::apply(
-                    ui,
-                    crate::root::chrome::ChromeCommand::ApplyMode(
-                        crate::kit::mode::Action::ReturnToBrowse,
-                    ),
-                );
-            }
+            crate::root::chrome::return_to_browse_from_fullscreen(ui, || {});
         }),
         multiview_list_closed: Rc::new(move || {
             crate::playback::multiview::list_closed(ui);

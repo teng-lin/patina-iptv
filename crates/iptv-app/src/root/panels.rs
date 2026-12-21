@@ -210,15 +210,7 @@ pub(crate) fn enabled(owner: Owner, control: Control) -> bool {
     };
     match control {
         Control::Multiview => crate::playback::multiview::availability(owner).available(),
-        Control::Record => {
-            crate::root::player::surface(owner).is_some()
-                && crate::root::player::playback(owner) == crate::Playback::Live
-                && !crate::root::recordings::is_busy_or_starting(owner)
-                && (crate::root::recordings::recording_active(owner)
-                    || (crate::wiring::capabilities::record_now().offered()
-                        && crate::root::player::playing(owner)
-                            .is_some_and(|ch| crate::root::recordings::available(owner, ch))))
-        }
+        Control::Record => crate::root::recordings::record_control_enabled(owner),
         Control::Recordings => {
             crate::root::player::surface(owner).is_some()
                 && crate::wiring::capabilities::recordings_library(owner)

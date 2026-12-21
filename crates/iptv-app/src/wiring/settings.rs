@@ -29,6 +29,11 @@ pub(crate) fn bind_revision(revision: SettingsFacts) {
     REVISION.set(Some(revision));
 }
 
+#[cfg(test)]
+pub(crate) fn clear_revision() {
+    REVISION.set(None);
+}
+
 pub fn observe() {
     REVISION.with(|v| {
         if let Some(s) = v.get() {

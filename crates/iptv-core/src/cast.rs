@@ -31,6 +31,13 @@ pub enum Command {
     Stop,
 }
 
+impl Command {
+    /// The receiver command for an absolute pause target.
+    pub const fn set_paused(paused: bool) -> Self {
+        if paused { Self::Pause } else { Self::Play }
+    }
+}
+
 /// Controls currently offered for the owned media. Local retirement remains
 /// available even when a receiver offers no remote stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +113,8 @@ mod tests {
 
     #[test]
     fn controls_supports_matches_each_command() {
+        assert_eq!(Command::set_paused(true), Command::Pause);
+        assert_eq!(Command::set_paused(false), Command::Play);
         for command in [
             Command::Play,
             Command::Pause,
