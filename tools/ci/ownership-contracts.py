@@ -347,6 +347,14 @@ MUTATIONS = (
 COMPANIONS = {
     "SettingsEditorVpn": [
         (
+            "iptv-app/src/stores/settings_screen/vpn.rs",
+            "stale_phone_handoff_and_blocked_switch_do_not_hijack_other_tabs_or_duplicate_starts",
+        ),
+        (
+            "iptv-app/src/shell/mixed/session.rs",
+            "surface_reuse_fences_stale_mount_stale_version_and_late_cleanup",
+        ),
+        (
             "iptv-app/src/stores/settings_screen.rs",
             "stale_settings_command_after_close_and_reopen_does_not_run",
         ),

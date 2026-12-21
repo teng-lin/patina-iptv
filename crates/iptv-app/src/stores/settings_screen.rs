@@ -785,6 +785,19 @@ impl SettingsStore {
         self.sync_draft_conflict();
     }
 
+    // Retire pending VPN replies at the transition. A completion-time page
+    // comparison alone cannot distinguish leaving a tab and coming back.
+    fn update_screen(&self, update: impl FnOnce(&mut Option<Screen>)) {
+        self.screen.update(|screen| {
+            let origin = |s: &Screen| (s.page().key, s.editor().is_some());
+            let before = screen.as_ref().map(origin);
+            update(screen);
+            if screen.as_ref().map(origin) != before {
+                self.next_vpn_flow();
+            }
+        });
+    }
+
     pub(crate) fn refresh_screen(&self) {
         if !self.screen.with_untracked(Option::is_some) {
             return;
@@ -797,7 +810,7 @@ impl SettingsStore {
             settings: &settings,
             offer: &offer,
         };
-        self.screen.update(|s| {
+        self.update_screen(|s| {
             if let Some(s) = s {
                 s.refresh(&ctx);
             }
@@ -825,7 +838,7 @@ impl SettingsStore {
             settings: &settings,
             offer: &offer,
         };
-        self.screen.update(|s| {
+        self.update_screen(|s| {
             if let Some(s) = s {
                 s.set_playlists(rows);
                 s.refresh(&ctx);
@@ -970,7 +983,7 @@ impl SettingsStore {
             settings: &settings,
             offer: &offer,
         };
-        self.screen.update(|s| {
+        self.update_screen(|s| {
             if let Some(s) = s {
                 effect = s.key(key, &ctx);
             }
@@ -991,7 +1004,7 @@ impl SettingsStore {
     pub(crate) fn tap_page(&self, index: usize) {
         self.mapping.set(None);
         self.draft.set(None);
-        self.screen.update(|s| {
+        self.update_screen(|s| {
             if let Some(s) = s {
                 s.tap_page(index);
             }
@@ -1047,7 +1060,7 @@ impl SettingsStore {
             settings: &settings,
             offer: &offer,
         };
-        self.screen.update(|s| {
+        self.update_screen(|s| {
             if let Some(s) = s {
                 effect = s.tap(id, &ctx);
             }
@@ -1071,7 +1084,7 @@ impl SettingsStore {
             settings: &settings,
             offer: &offer,
         };
-        self.screen.update(|s| {
+        self.update_screen(|s| {
             if let Some(s) = s {
                 effect = s.hold_row(id, &ctx);
             }
@@ -1088,7 +1101,7 @@ impl SettingsStore {
             settings: &settings,
             offer: &offer,
         };
-        self.screen.update(|screen| {
+        self.update_screen(|screen| {
             if let Some(screen) = screen {
                 effect = screen.tap_playlist_control(id, control, &ctx);
             }
@@ -1118,7 +1131,7 @@ impl SettingsStore {
         }
         let typing = self.editing_text();
         let mut effect = Effect::None;
-        self.screen.update(|s| {
+        self.update_screen(|s| {
             if let Some(s) = s {
                 match action {
                     EditorAction::Cancel => s.cancel(),
@@ -1171,7 +1184,6 @@ impl SettingsStore {
         })
     }
 
-    #[cfg(any(test, not(patina_embedded_ui)))]
     pub(crate) fn current_page_key(&self) -> Option<&'static str> {
         self.screen.with(|s| s.as_ref().map(|s| s.page().key))
     }

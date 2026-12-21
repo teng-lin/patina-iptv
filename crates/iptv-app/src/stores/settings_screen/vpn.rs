@@ -179,12 +179,12 @@ impl SettingsStore {
         self.vpn_version.update(|v| *v = v.wrapping_add(1));
     }
 
-    fn next_vpn_flow(&self) {
+    pub(super) fn next_vpn_flow(&self) {
         self.vpn_flow_epoch.try_with(|e| *e = e.wrapping_add(1));
     }
 
     /// True only when `ticket` is still current, Settings is still on the same
-    /// page (`page`), and no other editor (VPN or non-VPN) opened in the meantime.
+    /// page (`page`), and the original editor kind still matches.
     fn can_open_vpn_overlay(
         &self,
         ticket: super::VpnTicket,
@@ -2133,6 +2133,9 @@ mod tests {
                 store.tap_page(general_idx);
                 assert_eq!(store.current_page_key(), Some("general"));
 
+                // Even returning to the same tab must not revive the abandoned request.
+                store.tap_page(vpn_idx);
+                assert_eq!(store.current_page_key(), Some("vpn"));
                 let tx = handoff_txs.borrow_mut().pop_front().expect("handoff 1");
                 let (_sub_tx, sub_rx) = futures_channel::mpsc::unbounded();
                 let (_exp_tx, exp_rx) = futures_channel::oneshot::channel();

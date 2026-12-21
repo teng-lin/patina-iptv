@@ -6,6 +6,7 @@ source mixed/env.sh
 unset PATINA_LAB_SLOTS
 python3 mixed/parity.py
 python3 mixed/parity_test.py
+python3 mixed/build_desktop_test.py
 "$cli" build mixed/App.tsx -o target/mixed
 cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run --message-format=json >target/mixed/build.jsonl
 bin=$(app_binary)
