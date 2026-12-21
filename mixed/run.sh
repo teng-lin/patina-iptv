@@ -11,7 +11,7 @@ python3 mixed/parity_test.py
 python3 mixed/build_desktop_test.py
 "$cli" build mixed/App.tsx -o target/mixed
 cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run --message-format=json >target/mixed/build.jsonl
-bin=$(app_binary)
+bin=$(app_binary target/mixed/build.jsonl)
 check_workflows "$bin" desktop_workflows::mixed_settings_types_follow_registry
 "$bin" --exact desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/App.tsx
