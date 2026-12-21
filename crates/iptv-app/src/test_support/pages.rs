@@ -238,7 +238,7 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
                 .flex_1()
                 .bg(rgb(theme.background.window))
                 .child(page)
-                .child(toast::layer(|| Placement::Bottom, |_| true))
+                .child(toast::layer(0, || Placement::Bottom, |_| true))
         })
 }
 
@@ -260,6 +260,7 @@ fn mount_vod(state: State, tasks: FixtureTasks, kit: Kit, touch: TouchHook) -> i
         ..Default::default()
     })));
     let store = VodStore::new(
+        0,
         port,
         tasks,
         VodHooks {
@@ -475,21 +476,24 @@ fn mount_sync(state: State, tasks: FixtureTasks, kit: Kit, touch: TouchHook) -> 
         };
         (phase, vec!["Synthetic study", "Synthetic tablet"])
     };
-    let store = DeviceSyncStore::new(Rc::new(FixtureSyncPort {
-        status: SyncStatus {
-            phase,
-            scope: SyncScope::default(),
-            nearby: found
-                .into_iter()
-                .map(|name| SyncDevice {
-                    id: name.into(),
-                    device_name: name.into(),
-                })
-                .collect(),
-            searching: true,
-        },
-        tasks,
-    }));
+    let store = DeviceSyncStore::new(
+        None,
+        Rc::new(FixtureSyncPort {
+            status: SyncStatus {
+                phase,
+                scope: SyncScope::default(),
+                nearby: found
+                    .into_iter()
+                    .map(|name| SyncDevice {
+                        id: name.into(),
+                        device_name: name.into(),
+                    })
+                    .collect(),
+                searching: true,
+            },
+            tasks,
+        }),
+    );
     if share {
         store.open_share();
         if matches!(state, State::SyncSetup) {

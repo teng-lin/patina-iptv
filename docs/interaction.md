@@ -712,7 +712,7 @@ Live games tiles and Recently Watched lists show scores too. Replays and
 **Watch from kickoff** keep scores hidden for the duration of that playback,
 in every window. Back from such a replay keeps that game's score hidden in the
 hub, its preview caption and Search, and the game panel withholds **Show the
-score** for it. Player windows follow the main window's replay.
+score** for it. Each window protects its own replay. The Scores display choice is shared.
 Back from a replay started in Sports returns to its game. Back from the same
 programme opened through Live TV returns to the guide.
 A replay banner names kickoff when the archive opens there. If the archive
@@ -1422,12 +1422,12 @@ opens a player window beside the main one; each has its own sound.
   on its channel; Back, Escape, G and its "TV guide" show its own guide,
   with its video in the preview, as in the main window. A channel picked
   there, in its channel list, by a channel number typed in it or from its
-  Search plays in that window only. Its guide is live TV: its rail has
-  Search and Live TV alone, its menus leave out Settings, group settings,
-  the favorites editor, guide assignment and parental management (all the
-  main window's), and a past program (in its guide or its Search) shows its
-  details rather than a replay. A protected channel asks for its PIN in
-  that window. Stop stops its player (leaving compact first) and leaves
+  Search plays in that window only. Each guide offers Settings and the
+  same destinations for the available catalog, including Movies, Shows,
+  Sports and Recordings. A past program with available catch-up can play
+  in the window that selected it. Settings changes reach the other
+  windows while navigation and unfinished edits stay local. A protected
+  channel asks for its PIN in that window. Stop stops its player (leaving compact first) and leaves
   the window open on its guide, titled "Patina", until a channel is picked
   there again. So does a stream that ends otherwise (a refused or locked
   channel, or one gone from the guide). A stopped window holds no stream
@@ -1529,7 +1529,7 @@ closes; an explicit Quit closes everything.
 | A player window's compact ✕, or the system closing it | That window closes and its stream stops |
 | The main window's compact ✕, or the system closing it | Playback stops; the main window comes back on its guide. Patina never quits from it |
 | Minimizing the main window | Everything keeps playing |
-| Closing the main window while player windows are open | The main window hides and its own playback stops (main and multiview): nothing plays or holds a connection out of sight. The player windows play on, and nothing is asked during a recording, since a window remains. New window (Ctrl+N, Cmd+N on macOS) or, on macOS, the Dock brings the main window back on its guide, playing nothing; guide autoplay waits until the viewer moves to another channel. While the main window is hidden, New window brings it back rather than opening another player window |
+| Closing the main window while player windows are open | The original scene hides and releases its playback connections. The remaining windows keep playing. Recording prompts wait until the last window closes. New window from a surviving window opens a fresh guide. On macOS, the Dock can still restore the original scene. |
 | Closing the last player window while the main window is hidden | As closing the main window when it is Patina's last window, below. A minimized main window is not hidden: Patina goes on. Patina closing the player windows itself (another playlist shown) shows the main window again |
 | Closing the main window, its last window, no recording running | Patina quits |
 | Closing the main window, its last window, while a recording runs, on macOS | The main window hides and its playback stops. The recorder runs on with the Dock icon; opening Patina again shows the main window. Nothing plays meanwhile, and guide autoplay waits until the viewer moves to another channel |

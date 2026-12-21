@@ -115,7 +115,7 @@ fn capture(ui: nsh_core::prelude::Owner) -> Option<Capture> {
         .map(Capture::Pin)
         .or_else(|| {
             ui.run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.remote_editor)
+                .regular(|main| main.remote_editor)
                 .is_some_and(|store| store.capturing())
                 .then_some(Capture::Editor)
         })
@@ -854,7 +854,7 @@ fn key_event(
                     }
                 } else if let Some(store) = ui
                     .run(crate::stores::window::WindowSet::lookup)
-                    .main(|main| main.remote_editor)
+                    .regular(|main| main.remote_editor)
                 {
                     store.capture(key);
                 }
@@ -1239,9 +1239,6 @@ fn apply(ui: nsh_core::prelude::Owner, key: RemoteKey, press: Press, action: Act
     }
     if action != Action::Ignore {
         crate::playback::external_player::cancel_pending(ui);
-    }
-    if player_actions::auxiliary(ui, action) {
-        return;
     }
     if !matches!(action, Action::ChannelUp | Action::ChannelDown) {
         crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);

@@ -10,7 +10,7 @@ use crate::stores::playlists::PlaylistsStore;
 use crate::stores::window::WindowSet;
 
 fn store(owner: Owner) -> Option<PlaylistsStore> {
-    owner.run(WindowSet::lookup).main(|main| main.playlists)
+    owner.run(WindowSet::lookup).regular(|main| main.playlists)
 }
 
 pub(crate) fn open(ui: nsh_core::prelude::Owner) {

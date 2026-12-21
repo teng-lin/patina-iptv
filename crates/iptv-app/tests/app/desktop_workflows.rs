@@ -1257,8 +1257,7 @@ fn main_visible(app: &mut Headless) -> bool {
 
 /// Rule 3 of #459 (#475): with nothing recording, closing the main window
 /// while a player window is open hides it instead of quitting, and the
-/// player window plays on. New window brings the main window back rather
-/// than opening another player window. Patina quits with its last window.
+/// player window plays on. New window starts a fresh guide. Patina quits with its last window.
 #[test]
 fn closing_the_main_window_keeps_player_windows_and_the_last_window_quits() {
     let Some(home) = isolated!() else { return };
@@ -1287,8 +1286,7 @@ fn closing_the_main_window_keeps_player_windows_and_the_last_window_quits() {
     assert!(iptv_app::player_has_source(1), "the player window plays on");
     assert_eq!(iptv_app::player_opens(1), opens, "without reopening");
 
-    // New window in the player window (Ctrl+N, Cmd+N on macOS): the main
-    // window comes back, and no other player window opens.
+    // New window opens a fresh guide without restoring the closed session.
     step(app.press("id:auxiliary-player-1 >> label:Video"));
     assert!(
         app.window_state("player-window-1")
@@ -1297,18 +1295,14 @@ fn closing_the_main_window_keeps_player_windows_and_the_last_window_quits() {
             .focused
     );
     step(app.press_key("mod+n"));
-    wait_main_visible(app, true);
-    assert!(main_visible(app), "New window brings the main window back");
-    assert!(app.window_state("player-window-2").unwrap().is_none());
-    assert!(
-        !iptv_app::player_has_source(0),
-        "showing again plays nothing"
-    );
+    step(app.wait_for("id:auxiliary-player-2 >> id:guide-ui"));
+    assert!(!main_visible(app));
+    assert!(!iptv_app::player_has_source(0));
+    assert!(!iptv_app::player_has_source(2));
     assert!(iptv_app::player_has_source(1));
-
-    // Hidden again, then the last window closes: Patina quits.
-    step(app.press_window_close("main"));
-    wait_main_visible(app, false);
+    assert_eq!(iptv_app::player_opens(1), opens);
+    step(app.press_window_close("player-window-2"));
+    step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(5)));
     assert!(!main_visible(app));
     fixture.seen.never("hiding is no quit", |s| s.quit);
     step(app.press_window_close("player-window-1"));
@@ -2088,4 +2082,302 @@ fn close_while_recorder_starts_yields_to_system_shutdown() {
     assert!(!app.screen().matches("id:quit-confirm").unwrap());
     pending.release();
     reply.release();
+}
+
+/// Opens the guide's navigation rail in `root` (`id:app-ui` or
+/// `id:auxiliary-player-1`) and presses `label` (`Settings`, `Movies`, ...).
+fn open_window_rail_item(app: &mut Headless, root: &str, label: &str) {
+    let back = format!("{root} >> id:guide-corner-back >> label:Groups");
+    if app.screen().matches(&back).unwrap() {
+        step(app.press(&back));
+    }
+    let item = format!("{root} >> id:navigation-rail >> label:{label}");
+    step(app.wait_for(&item));
+    step(app.press(&item));
+}
+
+/// Waits for `settings.json` under `home` to persist `key = expected`.
+fn wait_for_saved_global_setting(
+    app: &mut Headless,
+    home: &crate::isolated::Home,
+    key: &str,
+    expected: Setting,
+) {
+    let path = home.data_dir().join("settings.json");
+    step(app.wait_outside(
+        &format!("settings.json persists {key}"),
+        Duration::from_secs(10),
+        || {
+            std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|json| iptv_settings::Settings::from_json(&json).ok())
+                .is_some_and(|(settings, report)| {
+                    report.is_clean()
+                        && settings.stored(key, &iptv_settings::Target::Global) == Some(&expected)
+                })
+        },
+    ));
+}
+
+/// Secondary regular desktop windows own an independent Settings editor
+/// while sharing committed preferences with peer windows (`docs/window-symmetry.md`).
+#[test]
+fn secondary_window_opens_settings_and_syncs_preferences_independently() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+
+    // Open Settings in the secondary window without opening it in main.
+    open_window_rail_item(app, "id:auxiliary-player-1", "Settings");
+    let secondary_screen = "id:auxiliary-player-1 >> id:settings-screen";
+    let main_screen = "id:app-ui >> id:settings-screen";
+    let secondary_switch = "id:auxiliary-player-1 >> id:settings-content >> role:switch[/Play the last channel on start/]";
+    let main_switch =
+        "id:app-ui >> id:settings-content >> role:switch[/Play the last channel on start/]";
+    step(app.wait_for(secondary_screen));
+    step(app.wait_for(secondary_switch));
+    assert!(
+        !app.screen().matches(main_screen).unwrap(),
+        "opening Settings in the secondary window leaves main on its guide"
+    );
+    assert_eq!(
+        app.screen()
+            .accessibility_state(secondary_switch)
+            .unwrap()
+            .checked,
+        Some(nsh_core::Checked::False)
+    );
+
+    // Toggle a preference in the secondary window and verify durable persistence.
+    step(app.press(secondary_switch));
+    step(app.wait_until(
+        "secondary Settings switch reflects the new preference",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .accessibility_state(secondary_switch)
+                .is_ok_and(|state| state.checked == Some(nsh_core::Checked::True))
+        },
+    ));
+    wait_for_saved_global_setting(
+        app,
+        &fixture._home,
+        "general.resume_last_channel",
+        Setting::Bool(true),
+    );
+
+    // Opening Settings in main reflects the committed value, and closing the
+    // secondary editor leaves main's editor open.
+    open_window_rail_item(app, "id:app-ui", "Settings");
+    step(app.wait_for(main_screen));
+    step(app.wait_for(main_switch));
+    step(app.wait_until(
+        "main Settings switch shows the preference saved from the secondary window",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .accessibility_state(main_switch)
+                .is_ok_and(|state| state.checked == Some(nsh_core::Checked::True))
+        },
+    ));
+
+    step(app.press("id:auxiliary-player-1 >> id:settings-content >> role:button[Close]"));
+    step(app.wait_for_gone(secondary_screen, Duration::from_secs(5)));
+    assert!(
+        app.screen().matches(main_screen).unwrap(),
+        "closing the secondary Settings editor leaves main's editor open"
+    );
+
+    step(app.press("id:app-ui >> id:settings-content >> role:button[Close]"));
+    step(app.wait_for_gone(main_screen, Duration::from_secs(5)));
+}
+
+/// Secondary regular desktop windows browse and play Movies independently
+/// without disturbing the main window's guide or live preview.
+#[test]
+fn secondary_window_browses_movies_independently_of_main_window() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let seen = fixture.seen.clone();
+    let app = &mut fixture.app;
+
+    play_then_guide(app, &seen, 3);
+    let main_opens = iptv_app::player_opens(0);
+
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+
+    // Open Movies in the secondary window; main stays on its guide and preview.
+    open_window_rail_item(app, "id:auxiliary-player-1", "Movies");
+    let secondary_vod = "id:auxiliary-player-1 >> id:vod-screen";
+    let movie_card = "id:auxiliary-player-1 >> label:/^Generated film 01 ·/";
+    step(app.wait_for(secondary_vod));
+    step(app.wait_for(movie_card));
+    assert!(
+        !app.screen().matches("id:app-ui >> id:vod-screen").unwrap(),
+        "opening Movies in the secondary window leaves main on its guide"
+    );
+    assert!(iptv_app::player_has_source(0));
+    assert_eq!(iptv_app::player_opens(0), main_opens);
+
+    // Start the movie in the secondary window and confirm surface 1 plays it
+    // without reopening or stopping main's preview on surface 0.
+    step(app.press(movie_card));
+    step(app.wait_for("id:auxiliary-player-1 >> text:Play from beginning"));
+    step(app.press("id:auxiliary-player-1 >> text:Play"));
+    step(app.wait_for_gone(secondary_vod, Duration::from_secs(5)));
+    seen.wait(
+        app,
+        "secondary window plays the selected movie",
+        Duration::from_secs(5),
+        |state| iptv_app::player_has_source(1) && state.has_published_source(1),
+    );
+    assert!(iptv_app::player_has_source(0));
+    assert_eq!(iptv_app::player_opens(0), main_opens);
+}
+
+/// Wave 0 desktop window symmetry (`docs/window-symmetry.md`):
+/// open B from A's play bar, play a different channel, close A, then from
+/// surviving B open Settings, change a preference, browse and play Movies,
+/// open C without reviving A, and quit only when the final regular window closes.
+#[test]
+fn closing_main_leaves_secondary_window_usable_for_settings_movies_and_new_window() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let seen = fixture.seen.clone();
+    let app = &mut fixture.app;
+
+    // Play Desk 03 in A, expand to full screen, and open B from A's play bar.
+    play_then_guide(app, &seen, 3);
+    step(app.press(&format!("id:guide-ui >> text:{}", channel(3))));
+    step(app.hover("id:app-ui >> label:Video"));
+    step(app.play_bar_option("New window"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+
+    // Play a different channel in B, then close A.
+    step(app.press(&format!(
+        "id:auxiliary-player-1 >> id:guide-row >> text:{}",
+        channel(6)
+    )));
+    step(app.run_for(SWITCH_DELAY));
+    seen.wait(
+        app,
+        "secondary window plays Desk 06",
+        Duration::from_secs(5),
+        |state| iptv_app::player_has_source(1) && state.has_published_source(1),
+    );
+
+    step(app.press_window_close("main"));
+    step(app.wait_outside(
+        "main playback stopped on close",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(0),
+    ));
+    wait_main_visible(app, false);
+    assert!(!main_visible(app));
+    assert!(
+        iptv_app::player_has_source(1),
+        "B keeps playing after A closes"
+    );
+    seen.never("no quit while B survives", |s| s.quit);
+
+    // From surviving B, open Settings and change a preference.
+    open_window_rail_item(app, "id:auxiliary-player-1", "Settings");
+    let secondary_settings = "id:auxiliary-player-1 >> id:settings-screen";
+    let resume_switch = "id:auxiliary-player-1 >> id:settings-content >> role:switch[/Play the last channel on start/]";
+    step(app.wait_for(secondary_settings));
+    step(app.wait_for(resume_switch));
+    step(app.press(resume_switch));
+    wait_for_saved_global_setting(
+        app,
+        &fixture._home,
+        "general.resume_last_channel",
+        Setting::Bool(true),
+    );
+    step(app.press("id:auxiliary-player-1 >> id:settings-content >> role:button[Close]"));
+    step(app.wait_for_gone(secondary_settings, Duration::from_secs(5)));
+
+    // From surviving B, browse Movies and start a movie.
+    let b_opens = iptv_app::player_opens(1);
+    open_window_rail_item(app, "id:auxiliary-player-1", "Movies");
+    let secondary_vod = "id:auxiliary-player-1 >> id:vod-screen";
+    let movie_card = "id:auxiliary-player-1 >> label:/^Generated film 01 ·/";
+    step(app.wait_for(secondary_vod));
+    step(app.wait_for(movie_card));
+    step(app.press(movie_card));
+    step(app.wait_for("id:auxiliary-player-1 >> text:Play from beginning"));
+    step(app.press("id:auxiliary-player-1 >> text:Play"));
+    step(app.wait_for_gone(secondary_vod, Duration::from_secs(5)));
+    seen.wait(
+        app,
+        "surviving B plays the movie",
+        Duration::from_secs(5),
+        |state| {
+            iptv_app::player_opens(1) > b_opens
+                && iptv_app::player_has_source(1)
+                && state.has_published_source(1)
+        },
+    );
+
+    // From surviving B, open C without reviving A's closed session.
+    step(app.press("id:auxiliary-player-1 >> label:Video"));
+    assert!(
+        app.window_state("player-window-1")
+            .unwrap()
+            .unwrap()
+            .focused
+    );
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-2 >> id:guide-ui"));
+    assert!(app.window_state("player-window-2").unwrap().is_some());
+    assert!(
+        !main_visible(app),
+        "opening C from surviving B must not revive A's closed session"
+    );
+
+    // Closing C leaves B running; closing B (the last regular window) quits.
+    step(app.press_window_close("player-window-2"));
+    step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(5)));
+    seen.never("no quit while B remains open", |s| s.quit);
+    step(app.press_window_close("player-window-1"));
+    seen.wait(
+        app,
+        "Patina quits when the last regular window closes",
+        Duration::from_secs(15),
+        |s| s.quit,
+    );
+}
+
+#[test]
+fn a_split_guide_can_open_a_peer_that_outlives_its_opener() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    play_then_guide(app, &fixture.seen, 3);
+    let initial_opens = iptv_app::player_opens(0);
+    step(app.press_key("mod+n"));
+    let row = format!(
+        "id:auxiliary-player-1 >> id:guide-ui >> text:{}",
+        channel(6)
+    );
+    step(app.wait_for(&row));
+    step(app.right_click(&row));
+    step(app.press("id:auxiliary-player-1 >> id:menu-panel >> text:Open in new window"));
+    fixture.seen.wait(
+        app,
+        "the third window owns playback",
+        Duration::from_secs(5),
+        |state| iptv_app::player_has_source(2) && state.has_published_source(2),
+    );
+    assert!(!iptv_app::player_has_source(1));
+    let peer_opens = iptv_app::player_opens(2);
+    step(app.press_window_close("player-window-1"));
+    step(app.wait_for_gone("id:auxiliary-player-1", Duration::from_secs(5)));
+    assert!(iptv_app::player_has_source(2));
+    assert_eq!(iptv_app::player_opens(2), peer_opens);
+    assert_eq!(iptv_app::player_opens(0), initial_opens);
+    assert!(iptv_app::player_has_source(0));
 }

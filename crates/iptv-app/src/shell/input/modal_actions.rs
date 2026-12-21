@@ -21,7 +21,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::Vod) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.vod)
+                .regular(|main| main.vod)
             {
                 store.key(action);
             }
@@ -35,7 +35,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::DeviceSync) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.device_sync)
+                .regular(|main| main.device_sync)
             {
                 store.key(action);
             }
@@ -43,7 +43,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::RestoreReview) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.backup)
+                .regular(|main| main.backup)
             {
                 store.key(action);
             }
@@ -51,7 +51,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::Recordings) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.recordings)
+                .regular(|main| main.recordings)
             {
                 store.key(action);
             }
@@ -59,7 +59,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::Wizard) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.wizard)
+                .regular(|main| main.wizard)
             {
                 store.key(action);
             }
@@ -67,7 +67,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::GuideRepair) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.guide_repair)
+                .regular(|main| main.guide_repair)
             {
                 store.key(action);
             }
@@ -75,7 +75,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::GuideInspection) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.guide_inspect)
+                .regular(|main| main.guide_inspect)
             {
                 store.key(action);
             }
@@ -83,7 +83,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::GuideSources) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.epg_sources)
+                .regular(|main| main.epg_sources)
             {
                 store.key(action);
             }
@@ -91,7 +91,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::RemoteEditor) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.remote_editor)
+                .regular(|main| main.remote_editor)
             {
                 store.key(action);
             }
@@ -107,7 +107,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::CustomGroups) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.custom_groups)
+                .regular(|main| main.custom_groups)
             {
                 store.key(action);
             }
@@ -115,7 +115,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::Playlists) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.playlists)
+                .regular(|main| main.playlists)
             {
                 store.key(action);
             }
@@ -128,7 +128,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::GuideAssign) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.guide_assign)
+                .regular(|main| main.guide_assign)
             {
                 store.key(action);
             }
@@ -136,7 +136,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::FavoritesEditor) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.favorites_editor)
+                .regular(|main| main.favorites_editor)
             {
                 store.key(action);
             }

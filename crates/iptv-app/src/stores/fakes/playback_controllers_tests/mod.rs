@@ -177,7 +177,6 @@ impl FixtureStores {
                 chooser::hooks(),
             );
             let menu = MenuStore::new(
-                0,
                 menu::FakeMenuPort::default(),
                 NoTasks,
                 QuietUi,
@@ -210,6 +209,7 @@ impl FixtureStores {
             );
             let player_windows = root::player_windows::build_player_windows_store();
             let vod = VodStore::new(
+                0,
                 super::vod::FakeVodPort(Rc::new(RefCell::new(super::vod::FakeVodState::default()))),
                 NoTasks,
                 crate::stores::vod::VodHooks::default(),

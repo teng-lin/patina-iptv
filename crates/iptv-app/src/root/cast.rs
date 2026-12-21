@@ -12,7 +12,7 @@ use crate::stores::window::WindowSet;
 use crate::wiring::navigation::ChooserKind;
 
 pub(crate) fn store(owner: Owner) -> Option<CastStore> {
-    owner.run(WindowSet::lookup).main(|main| main.cast)
+    owner.run(WindowSet::lookup).regular(|main| main.cast)
 }
 
 pub(crate) fn airplay_ports() -> (u16, u16) {

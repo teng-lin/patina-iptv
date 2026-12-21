@@ -425,8 +425,8 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.wait_for_gone(channel_menu, Duration::from_secs(3)));
     step(app.right_click("id:guide-ui >> id:guide-header-program"));
     step(app.press("id:menu-panel >> text:Manage favorites…"));
-    step(app.wait_for("text:Tap a channel to add or remove it"));
-    step(app.hover("text:Tap a channel to add or remove it"));
+    step(app.wait_for("id:app-ui >> text:Tap a channel to add or remove it"));
+    step(app.hover("id:app-ui >> text:Tap a channel to add or remove it"));
     // The auxiliary play bar hides on its idle timer once the pointer leaves.
     let idle = Duration::from_millis(iptv_presentation::play_bar::HIDE_AFTER_MS);
     step(
@@ -443,7 +443,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     expect_prop(&mut app, &props, 0, "paused", json!(false));
     step(app.press_key("space"));
     expect_prop(&mut app, &props, 1, "paused", json!(false));
-    step(app.press("text:Done"));
+    step(app.press("id:app-ui >> text:Done"));
     step(app.hover("id:auxiliary-player-1 >> label:Video"));
     if !app
         .screen()
@@ -975,8 +975,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     assert!(iptv_app::player_has_source(1));
     assert!(app.screen().matches("id:app-ui >> id:guide-ui").unwrap());
     assert_eq!(iptv_app::player_opens(0), main_opens);
-    // Live TV only: the main window keeps Search, Movies, Shows,
-    // Recordings and Settings.
+    // Opening the guide leaves the window’s Settings overlay closed.
     assert!(
         !app.screen()
             .matches(&format!("{window} >> label:Settings"))

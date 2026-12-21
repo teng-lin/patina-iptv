@@ -8,7 +8,3 @@ playback/player_keys.rs	guide::favorites
 playback/player_keys.rs	guide::lists
 playback/player_windows.rs	guide::lists
 playback/player_windows.rs	guide::panels
-playback/player_windows.rs	library_ui::organization_view
-playback/player_windows.rs	screens::channels_view
-playback/player_windows.rs	screens::parental_view
-playback/player_windows.rs	screens::search_view

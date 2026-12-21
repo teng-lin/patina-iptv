@@ -68,14 +68,7 @@ fn modal_stores(
         chooser::hooks(),
     );
     let surfaces = crate::stores::surfaces::SurfacesStore::new();
-    let menu = MenuStore::new(
-        surface,
-        menu_port,
-        ReadyTasks,
-        NoUi,
-        surfaces,
-        menu::hooks(),
-    );
+    let menu = MenuStore::new(menu_port, ReadyTasks, NoUi, surfaces, menu::hooks());
     let search = SearchStore::new(
         surface,
         registry,
@@ -322,16 +315,19 @@ fn a_secondary_cannot_resolve_the_main_store_set() {
     let (main, nested) = create_root(|| {
         let main = windows.adopt(Owner::current());
         crate::shell::app::install_main_for_window_test();
-        assert!(matches!(WindowSet::of(main), Some(WindowSet::Main(_))));
+        assert!(matches!(WindowSet::of(main), Some(WindowSet::Regular(_))));
         assert!(
             main.run(WindowSet::lookup)
-                .main(|main| main.backup)
+                .regular(|main| main.backup)
                 .is_some()
         );
         assert!(WindowSet::picker(main).is_some());
         let (secondary, ()) = create_root(|| {
             let secondary = windows.adopt(Owner::current());
-            assert!(matches!(WindowSet::of(secondary), Some(WindowSet::Main(_))));
+            assert!(matches!(
+                WindowSet::of(secondary),
+                Some(WindowSet::Regular(_))
+            ));
             let observed = Rc::new(Cell::new(false));
             let during_construction = Rc::clone(&observed);
             crate::shell::app::install_secondary_for_window_test(
@@ -349,25 +345,9 @@ fn a_secondary_cannot_resolve_the_main_store_set() {
                 },
             );
             assert!(observed.get(), "the production installer ran the probe");
-            assert!(matches!(
-                WindowSet::of(secondary),
-                Some(WindowSet::Secondary(_))
-            ));
-            assert!(
-                secondary
-                    .run(WindowSet::lookup)
-                    .main(|main| main.backup)
-                    .is_none()
-            );
-            assert!(
-                secondary
-                    .run(WindowSet::lookup)
-                    .main(|main| main.settings)
-                    .is_none()
-            );
+            assert_regular_window(secondary);
             assert_installed_pickers(main, secondary);
             assert_construction_binds(main, secondary, 1);
-            assert_missing_main_only_features(secondary);
             let before = crate::root::shared::settings_version(secondary);
             runtime.bind(move |event| {
                 crate::wiring::runtime_events::apply(main, event);
@@ -399,7 +379,7 @@ fn a_secondary_cannot_resolve_the_main_store_set() {
         sibling.dispose();
         assert!(WindowSet::of(sibling).is_none());
         assert!(root::live_tune::LiveTuneEpoch::of(sibling).is_none());
-        assert!(matches!(WindowSet::of(main), Some(WindowSet::Main(_))));
+        assert!(matches!(WindowSet::of(main), Some(WindowSet::Regular(_))));
         main.dispose();
         drop(windows);
         CONSTRUCTION_CHECKS_RAN.store(true, std::sync::atomic::Ordering::Release);
@@ -437,7 +417,7 @@ fn assert_construction_binds(main: Owner, secondary: Owner, surface: usize) {
     );
     let recordings = main
         .run(WindowSet::lookup)
-        .main(|main| main.recordings)
+        .regular(|main| main.recordings)
         .expect("main window recordings store");
     assert!(recordings.is_bound(), "main window started recordings");
 }
@@ -477,14 +457,24 @@ fn sibling_window_installs_its_own_binds(main: Owner, windows: &mut Windows) -> 
         );
         crate::shell::app::install_secondary_for_window_test(secondary, main, 2, |_| {});
     });
-    assert!(matches!(WindowSet::of(main), Some(WindowSet::Main(_))));
-    assert!(matches!(
-        WindowSet::of(secondary),
-        Some(WindowSet::Secondary(_))
-    ));
+    assert!(matches!(WindowSet::of(main), Some(WindowSet::Regular(_))));
+    assert_regular_window(secondary);
     assert_construction_binds(main, secondary, 2);
-    assert_missing_main_only_features(secondary);
     secondary
+}
+
+fn assert_regular_window(owner: Owner) {
+    let Some(WindowSet::Regular(stores)) = WindowSet::of(owner) else {
+        panic!("every regular window has the complete set of stores")
+    };
+    assert!(stores.recordings.is_bound());
+    assert!(stores.vod.is_live());
+    assert!(
+        owner
+            .run(WindowSet::lookup)
+            .regular(|s| s.settings)
+            .is_some()
+    );
 }
 
 fn assert_installed_pickers(main: Owner, secondary: Owner) {
@@ -564,7 +554,6 @@ fn playlist_pin_follows_reordering_and_rejects_id_reuse() {
         let waiting = pending.clone();
         hooks.settings_guarded = Rc::new(move |run| waiting.set(Some(run)));
         let store = MenuStore::new(
-            0,
             port.clone(),
             ReadyTasks,
             NoUi,

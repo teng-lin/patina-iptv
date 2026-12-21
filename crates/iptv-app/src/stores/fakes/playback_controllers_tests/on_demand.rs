@@ -430,3 +430,104 @@ fn on_demand_observe_applies_resume_ms_once_and_flush_handles_disposed_owner() {
         })
     });
 }
+
+#[test]
+fn secondary_window_vod_plays_observes_seeks_ends_and_cleans_up_independently() {
+    super::seeded::run_seeded_async(super::seeded::SeedOptions::default(), |env| {
+        Box::pin(async move {
+            let fx = FixtureStores::new(Rc::clone(&env.runtime));
+            let main_ui = fx.owner;
+            let main_stream = fx.player.main();
+
+            // Main window plays a movie on surface 0 (publish via local recording,
+            // then attach VOD as the other fixture tests do without a seeded VOD catalog).
+            let (main_job, main_recording) = sample_job("Main Recording");
+            player::play_recording(main_ui, main_job, main_recording, 0);
+            wait_native_published(main_ui, main_stream).await;
+            fx.player.recorded.set(None);
+            let (main_movie, main_source) = sample_vod("Main Movie");
+            fx.player.vod.set(Some((main_movie, main_source)));
+            let main_token = main_stream.token.get_untracked();
+
+            // Secondary regular window binds physical surface 1 via Player::for_window(1).
+            let (secondary_ui, secondary_player) = nsh_core::element::create_root(|| {
+                let (store, local_player) = crate::root::player::build_secondary_player_store_with(
+                    main_ui,
+                    1,
+                    crate::stores::player::PlayerListener::default(),
+                );
+                let shared = crate::root::shared::share_from(main_ui);
+                let chrome = crate::stores::chrome::ChromeStore::new(
+                    shared.settings_facts(),
+                    crate::stores::chrome::ChromeHooks::default(),
+                );
+                crate::stores::window::FixtureStores::default()
+                    .with(store)
+                    .with(shared)
+                    .with(chrome)
+                    .provide();
+                local_player
+            });
+            let secondary_stream = secondary_player.main();
+
+            // Publish surface 1 natively via the seeded channel without touching surface 0,
+            // then attach secondary VOD.
+            assert!(player::open_tile(main_ui, 1, 1));
+            wait_native_published(secondary_ui, secondary_stream).await;
+            secondary_stream.play.set_row(None);
+            secondary_stream.key.set(None);
+            let (mut secondary_movie, secondary_source) = sample_vod("Secondary Movie");
+            secondary_movie.key.id = "m-2".to_owned();
+            secondary_player
+                .vod
+                .set(Some((secondary_movie, secondary_source)));
+            let secondary_token = secondary_stream.token.get_untracked();
+
+            assert_eq!(main_stream.token.get_untracked(), main_token);
+            assert_eq!(on_demand::vod_title(main_ui), Some("Main Movie".to_owned()));
+            assert_eq!(
+                on_demand::vod_title(secondary_ui),
+                Some("Secondary Movie".to_owned())
+            );
+
+            // Native timeline events arrive on main_ui with physical surface 1 and route to secondary_ui.
+            on_demand::observe(main_ui, 1, secondary_token, 0, 15_000, Some(90_000), true);
+            assert!(untracked(|| on_demand::seekable(secondary_ui)));
+            assert_eq!(
+                secondary_stream.timeline.get_untracked().position_ms,
+                15_000
+            );
+            assert_eq!(main_stream.timeline.get_untracked().position_ms, 0);
+
+            // Seeking on secondary_ui writes seek props only to surface 1.
+            assert!(on_demand::seek_to(secondary_ui, 45_000, true));
+            assert_eq!(
+                secondary_stream.seek.get_untracked().map(|s| s.ms),
+                Some(45_000)
+            );
+            assert_eq!(main_stream.seek.get_untracked(), None);
+
+            // Native EOF on surface 1 ends only secondary_ui's VOD and leaves main_ui playing.
+            player::on_state(main_ui, 1, iptv_core::playback::PlayerState::Ended);
+            assert!(secondary_stream.finished.get_untracked());
+            assert!(
+                secondary_player
+                    .vod
+                    .with_untracked(|v| v.as_ref().is_some_and(|(p, _)| p.ended))
+            );
+            assert!(!main_stream.finished.get_untracked());
+            assert!(untracked(|| on_demand::can_replay(secondary_ui)));
+            assert!(!untracked(|| on_demand::can_replay(main_ui)));
+
+            // Stopping surface 1 clears secondary VOD without touching surface 0.
+            player::stop_surface(main_ui, 1);
+            assert!(secondary_player.vod.with_untracked(Option::is_none));
+            assert_eq!(main_stream.token.get_untracked(), main_token);
+            assert_eq!(on_demand::vod_title(main_ui), Some("Main Movie".to_owned()));
+
+            secondary_ui.dispose();
+            player::stop(main_ui);
+            fx.dispose();
+        })
+    });
+}

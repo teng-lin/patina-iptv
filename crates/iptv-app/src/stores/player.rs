@@ -399,7 +399,6 @@ impl PlayerStore {
             PlayerCommand::ClearPendingZap => self.pending_zap.set(None),
             PlayerCommand::StartSecondaryAdmitted => {
                 self.interruptions.update(Interruptions::viewer_acted);
-                self.play.set_mode(Playback::Live);
                 self.paused.set(false);
             }
             PlayerCommand::SetCastRemoteKey(key) => {

@@ -53,10 +53,10 @@ pub(crate) fn reorder_playlists(ui: nsh_core::prelude::Owner) {
 pub(crate) use crate::root::chooser::{
     close as close_chooser, open as open_chooser, open_remove_missing,
 };
-pub(crate) use crate::shell::app::guide_layer;
-pub(crate) use crate::shell::app::{guide_chrome_pointer_events, pointer_moved, toggle_panels};
+
+pub(crate) use crate::shell::app::{guide_chrome_pointer_events, pointer_moved};
 pub(crate) use crate::shell::back::ask_before_leaving;
-pub(crate) use crate::shell::chooser::layer as chooser_layer;
+
 pub(crate) use iptv_presentation::chooser::Kind as ChooserKind;
 
 /// Stable source-scoped identity; on-demand content uses the global size.
@@ -100,6 +100,6 @@ pub(crate) use crate::shell::input::{
     bind as bind_input, context as input_context, window as input_window,
 };
 pub(crate) use crate::shell::keymap::media_toggle_override;
-pub(crate) use crate::shell::menu_view::{layer as menu_layer, playlist_layer};
+
 pub(crate) use crate::shell::overlays::{any_overlay_open, overlay_open, top_overlay};
 pub(crate) use crate::shell::startup_view::set_restore_available;

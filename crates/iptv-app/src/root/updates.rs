@@ -10,7 +10,7 @@ use crate::stores::updates::{UpdatesHooks, UpdatesStore};
 use crate::stores::window::WindowSet;
 
 fn store(owner: Owner) -> Option<UpdatesStore> {
-    owner.run(WindowSet::lookup).main(|main| main.updates)
+    owner.run(WindowSet::lookup).regular(|main| main.updates)
 }
 
 pub(crate) fn open(owner: Owner) {

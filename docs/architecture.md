@@ -155,7 +155,7 @@ independence from the UI are separate properties.
 | Several surfaces ask the same question | A named query on the owner, backed by a pure rule when possible | Whether each caller needs a notice, a disabled control or a silent refusal |
 | Callers must pair or order effects | A single command with a typed result | Acceptance, cancellation and who owns cleanup |
 | A workflow can pause and resume | Named state transitions and a request or session identity | Which transition may publish, restore or supersede the result |
-| A feature needs another feature’s operation | A narrow port or hook supplied at construction | The dependency and its lifetime, including intentional absence on secondary windows |
+| A feature needs another feature’s operation | A narrow port or hook supplied at construction | The dependency and its lifetime, including which capabilities the host provides |
 | A rule depends on a platform fact | A host adapter supplying a typed capability | Policy in the feature and resource ownership in the host |
 
 Start with a real caller. Keep a direct call when it already expresses
@@ -276,26 +276,26 @@ shorter or longer than 24 hours.
 
 ### Windows and the window set
 
-**Design direction.** [Desktop window symmetry](window-symmetry.md) means
-any regular window can be the last one and still offer Settings and the full
-feature set. Share application services explicitly. Keep presentation and
-pending input local. The current implementation below still has two roles.
+[Desktop window symmetry](window-symmetry.md) is a composition rule. Every
+regular desktop window uses `regular_window_stores` and `ui_layers` in
+[the shell](../crates/iptv-app/src/shell/app.rs). Add a feature there once.
+An NSH `Owner` identifies a scope in the view tree. A window publishes
+`WindowSet::Regular` with its own [WindowStores](../crates/iptv-app/src/stores/window.rs).
+Use `WindowLookup::regular` to project a handle from the calling window.
+The smaller set exists only in isolated tests.
 
-An NSH `Owner` identifies a scope in the view tree. The window root publishes
-a typed [WindowSet](../crates/iptv-app/src/stores/window.rs). The main window
-has every feature. A secondary desktop player window has its own guide,
-search and player presentation over a surface in the main window. It has
-no Settings, recording manager or Cast store.
+During construction, `WindowSet::begin_secondary` masks inherited stores.
+Share handles explicitly and document them in the
+[sharing inventory](../crates/iptv-app/tests/app/architecture-data/window-sharing.tsv).
+Test both nested roots and sibling scenes. A nested fixture can inherit a
+context that a real sibling cannot see.
 
-During secondary construction, `WindowSet::begin_secondary` masks the
-parent's set until the secondary set is ready. A lookup must never fall
-through to the parent's stores. Share handles explicitly. A search in one
-window must not cancel a debounce in another.
-
-The window store test in `stores/fakes/window_tests.rs` builds the
-secondary root inside the main one. Production mounts a desktop player
-window beside the main window. A context the main window provides resolves
-in that test but not in a real player window.
+The first native scene hosts shared services and persistent video surfaces.
+Closing its visible window stops its playback and leaves the host mounted
+while peers remain. New window creates a fresh peer. Route native reports
+by physical surface and verify owner liveness and stream token before
+publishing. Scope editor drafts, navigation, prompts and transport to the
+window while the application owns settings revisions and recording jobs.
 
 Keep `root/` entry points that check the window's role, availability or
 liveness. Decide in one place what a missing store means. Remove a forwarder
@@ -714,7 +714,7 @@ evidence of the kind it cites.
   ([#651](https://github.com/teng-lin/patina-iptv/pull/651)) removed no
   dependency and added nine public `root/` functions and 654 lines. Callers
   hold only their window, so 37 of 53 call sites needed a named operation.
-  `root/` is the window boundary. A secondary window omits some stores.
+  `root/` is the window boundary. Each regular window resolves its own stores.
 - **The context menu stays a hub** (project owner, 2026-12-05). Letting
   Recordings and Favorites register their own items added 185 shipped
   lines and removed no recorded dependency
