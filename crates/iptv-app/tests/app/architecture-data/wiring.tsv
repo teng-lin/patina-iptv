@@ -25,7 +25,6 @@ callback	root/play_bar.rs	open_more	3
 callback	root/player.rs	build_hooks	14
 callback	root/playlists.rs	summary	1
 callback	root/recordings.rs	hooks	9
-callback	root/recordings.rs	record_sports	1
 callback	root/recordings.rs	subscribe	1
 callback	root/search.rs	hooks	13
 callback	root/settings_screen.rs	build_settings_store	20

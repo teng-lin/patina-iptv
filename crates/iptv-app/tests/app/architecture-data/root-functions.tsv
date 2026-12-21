@@ -451,13 +451,12 @@ root/recordings.rs	library_offered	decision	-
 root/recordings.rs	on_startup_recovered	command	-
 root/recordings.rs	open	entry-point	-
 root/recordings.rs	perform_channel_action	entry-point	Both windows bind menu effects and hooks with their own Owner. The production entry must handle an absent or closed store.
+root/recordings.rs	record_airing	forwarder	-
 root/recordings.rs	record_control_enabled	builder-or-workflow	-
 root/recordings.rs	record_details	entry-point	Both windows bind menu effects and hooks with their own Owner. The production entry must handle an absent or closed store.
 root/recordings.rs	record_origin	entry-point	Both windows bind menu effects and hooks with their own Owner. The production entry must handle an absent or closed store.
-root/recordings.rs	record_sports	builder-or-workflow	-
 root/recordings.rs	recording_active	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
 root/recordings.rs	remember	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
-root/recordings.rs	sports_recordable	builder-or-workflow	-
 root/recordings.rs	subscribe	entry-point	Both windows bind menu effects and hooks with their own Owner. The production entry must handle an absent or closed store.
 root/recordings.rs	toggle_current	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
 root/remote_editor.rs	build_remote_editor_store	builder-or-workflow	-
