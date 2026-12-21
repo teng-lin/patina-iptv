@@ -10,6 +10,8 @@ import tarfile
 import tempfile
 from typing import NamedTuple
 
+from coupling_graph import endpoints, graph_stats, inventories, read, stats
+
 ROOT = Path(__file__).resolve().parents[2]
 DATA = "crates/iptv-app/tests/app/architecture-data"
 
@@ -162,7 +164,7 @@ def scan_tree(tree, output):
     )
 
 
-def scan_revision(ref, output):
+def scan_revision(ref, output, *, topology=False):
     """Scan an archived revision using the records from that revision."""
     paths = ("crates/iptv-app/src", "crates/iptv-app/tests/app", "crates/iptv-runtime/src")
     with tempfile.TemporaryDirectory(prefix="patina-coupling-") as temporary:
@@ -187,6 +189,15 @@ def scan_revision(ref, output):
                 cwd=ROOT, check=True, stdout=sys.stderr,
             )
         scan_tree(tree, output)
+        src = tree / "crates/iptv-app/src"
+        if topology and (src / "root.rs").is_file():
+            scanner = ROOT / "tools/ci/coupling-scan/Cargo.toml"
+            with (output / "syntax.tsv").open("w") as target:
+                subprocess.run(
+                    ["cargo", "run", "--quiet", "--locked", "--manifest-path", scanner,
+                     "--example", "topology", "--", src],
+                    cwd=ROOT, check=True, stdout=target,
+                )
         (output / "revision.txt").write_text(f"{ref}\n", encoding="utf-8")
 
 
@@ -367,6 +378,12 @@ def architecture_changes(out, head, base):
             delta,
         ))
     heading(out, "Architecture", ("Measure", "Head", "Merge base", "Delta"), rows)
+    out.extend([
+        "",
+        "Rows marked `(checked-in)` and category edge counts come from each revision's checked-in "
+        "`architecture-data/*.tsv`; bless inventories (`IPTV_ARCHITECTURE_BLESS=1`) before comparing "
+        "an unblessed prototype against freshly scanned counts.",
+    ])
 
 
 def pair_budgets(out, ref):
@@ -482,12 +499,12 @@ def render(ref, label, *, required=False):
         pairs = Counter((consumer, owner) for consumer, owner, _ in inventory)
         out.append("The scanner reports source dependencies for review.")
     architecture = [
-        ("Converted stores", len(stores)),
+        ("Converted stores (checked-in)", len(stores)),
         ("Checked-in needs" if inventory is None else "Scanned crossings",
          len(needs) if inventory is None else len(inventory)),
-        ("Files outside shell, root and stores that name WindowStores", len(windows)),
-        ("Store and root operation edges", len(edges)),
-        ("Lateral import pairs", len(lateral)),
+        ("Files outside shell, root and stores that name WindowStores (checked-in)", len(windows)),
+        ("Store and root operation edges (checked-in)", len(edges)),
+        ("Lateral import pairs (checked-in)", len(lateral)),
     ]
     if counts is None:
         # Only a fresh scan counts; the checked-in limits of older revisions are not read.
@@ -495,6 +512,12 @@ def render(ref, label, *, required=False):
     else:
         architecture.extend(count_measures(counts))
     heading(out, "Architecture", ("Measure", "Count"), architecture)
+    out.extend([
+        "",
+        "Rows marked `(checked-in)` and category edge counts come from each revision's checked-in "
+        "`architecture-data/*.tsv`; bless inventories (`IPTV_ARCHITECTURE_BLESS=1`) before comparing "
+        "an unblessed prototype against freshly scanned counts.",
+    ])
     category_tables(out, classified)
     heading(out, "Needs by consumer", ("Consumer", "Needs"), sorted(consumers.items()))
     heading(out, "Needs by owner", ("Owner", "Needs"), sorted(owners.items()))
@@ -574,9 +597,46 @@ def count_changes(out, head, base):
         heading(out, "Architecture count changes", ("Measure", "Tree or file", "Head", "Merge base", "Delta"), rows)
 
 
-def compare(head, base, head_label, base_label):
+def dependency_scorecard(base, head, output):
+    """Compare both scopes and preserve link swaps even when totals stay flat."""
+    required = ("syntax.tsv", "crossings.tsv", "root-call-sites.tsv")
+    if any(not (folder / name).is_file() for folder in (base, head) for name in required):
+        return ["", "Dependency comparison unavailable for these revisions."]
+    before, after = inventories(base), inventories(head)
+    lines, rows, links = [], [], []
+    with (output / "dependency-changes.tsv").open("w") as changes:
+        print("scope", "kind", "change", "caller", "owner", sep="\t", file=changes)
+        for scope, label in (("syntax", "Root calls"), ("crossings", "Operation crossings")):
+            old, new = set(before[scope]), set(after[scope])
+            old_nodes, new_nodes = endpoints(old), endpoints(new)
+            _, old_reach = graph_stats(old_nodes, old)
+            _, new_reach = graph_stats(new_nodes, new)
+            for kind, previous, current in (("link", old, new), ("reachable", old_reach, new_reach)):
+                for a, b in sorted(previous ^ current):
+                    action = "add" if (a, b) in current else "remove"
+                    print(scope, kind, action, a, b, sep="\t", file=changes)
+                    if kind == "link":
+                        links.append((label, action, a, b))
+            metrics = [f"{x} → {y}" for x, y in zip(stats(old), stats(new))]
+            rows.append((label, *metrics, len(old - new), len(new - old),
+                         len(old_reach - new_reach), len(new_reach - old_reach)))
+    heading(lines, "Dependency comparison · base → head",
+            ("Scope", "Nodes", "Links", "Reciprocal pairs", "Largest SCC", "Reachable pairs",
+             "Links lost", "Links gained", "Pairs lost", "Pairs gained"), rows)
+    if links:
+        heading(lines, "Changed links (first 20)", ("Scope", "Change", "Caller", "Owner"), links[:20])
+    unresolved = [sum("unresolved" in (a, b) for a, b, _, _ in read(folder / "crossings.tsv"))
+                  for folder in (base, head)]
+    lines.extend(["", f"Excluded {unresolved[0]} → {unresolved[1]} unresolved crossing rows.",
+                  "See `dependency-changes.tsv` in the coupling report for changed links and reachable pairs. "
+                  "Check renamed or moved owners and callbacks before claiming a reduction."])
+    return lines
+
+
+def compare(head, base, head_label, base_label, *, scorecard=()):
     parts = [f"## {head_label} · {base_label}"]
     workflow_section(parts, head.workflow, base.workflow)
+    parts.extend(scorecard)
     crossing_changes(parts, head.inventory, base.inventory)
     architecture_changes(parts, head.architecture, base.architecture)
     count_changes(parts, head.counts, base.counts)
@@ -616,8 +676,8 @@ def main():
                 output = args.scan_output.resolve()
                 args.head_data = output / "head"
                 args.base_data = output / "base"
-                scan_revision(head, args.head_data)
-                scan_revision(base, args.base_data)
+                scan_revision(head, args.head_data, topology=True)
+                scan_revision(base, args.base_data, topology=True)
             head_data = args.head_data or report_data(head, Path(temporary) / "head")
             head_label = f"Head ({head[:12]})" if head else "Working tree"
             head_report = render(head_data, head_label, required=True)
@@ -634,7 +694,8 @@ def main():
                 if args.scan_output:
                     record_details(args.head_data, head_report)
                     record_details(args.base_data, base_report)
-                parts = compare(head_report, base_report, head_label, base_label)
+                scorecard = dependency_scorecard(args.base_data, args.head_data, output) if args.scan_output else ()
+                parts = compare(head_report, base_report, head_label, base_label, scorecard=scorecard)
             print("\n".join(parts))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"coupling report: {error}\n")

@@ -37,6 +37,36 @@ class CouplingReportTests(unittest.TestCase):
     def rows(self, name, content):
         (self.data / f"{name}.tsv").write_text(content, encoding="utf-8")
 
+    def test_scorecard_keeps_link_swaps_separate_from_reachability(self):
+        base, head = self.data / "base", self.data / "head"
+        for folder in (base, head):
+            folder.mkdir()
+            (folder / "root-call-sites.tsv").write_text("")
+            (folder / "syntax.tsv").write_text("a\tb\tm\tf\t3\n")
+            # a -> c and b -> a are both redundant in this cycle.
+            extra = "a\tc" if folder == base else "b\ta"
+            (folder / "crossings.tsv").write_text(
+                "a\tb\tf\tcallback\nb\tc\tg\ttrigger\nc\ta\th\tworkflow\n"
+                f"{extra}\ti\ttrigger\na\tunresolved\tj\ttrigger\n"
+            )
+        (base / "syntax.tsv").write_text("a\tb\tm\tf\t3\nb\ta\tn\tg\t1\n")
+        lines = REPORT.dependency_scorecard(base, head, self.data)
+        self.assertIn("| Root calls | 2 → 2 | 2 → 1 | 1 → 0 | 2 → 1 | 2 → 1 | 1 | 0 | 1 | 0 |", lines)
+        self.assertIn("| Operation crossings | 3 → 3 | 4 → 4 | 1 → 1 | 3 → 3 | 6 → 6 | 1 | 1 | 0 | 0 |", lines)
+        self.assertIn("Excluded 1 → 1 unresolved crossing rows.", lines)
+        self.assertIn("| Operation crossings | remove | a | c |", lines)
+        self.assertIn("| Operation crossings | add | b | a |", lines)
+        self.assertEqual((self.data / "dependency-changes.tsv").read_text().splitlines()[1:], [
+            "syntax\tlink\tremove\tb\ta",
+            "syntax\treachable\tremove\tb\ta",
+            "crossings\tlink\tremove\ta\tc",
+            "crossings\tlink\tadd\tb\ta",
+        ])
+
+    def test_missing_scan_is_not_a_zero_graph(self):
+        self.assertIn("unavailable", REPORT.dependency_scorecard(self.data, self.data, self.data)[-1])
+        self.assertFalse((self.data / "dependency-changes.tsv").exists())
+
     def test_tables_use_checked_in_revision_and_expose_bootstrap_base(self):
         self.rows("converted-store-needs", "a\tfind\tb\nb\tread\ta\n")
         self.rows("converted-stores", "a\tstores/a.rs\t\t\nb\tstores/b.rs\t\t\n")
@@ -47,6 +77,8 @@ class CouplingReportTests(unittest.TestCase):
         self.rows("converted-store-needs", "")
         report = "\n".join(REPORT.render(head, "Head").lines)
         self.assertIn("| Checked-in needs | 2 |", report)
+        self.assertIn("| Store and root operation edges (checked-in) | 1 |", report)
+        self.assertIn("IPTV_ARCHITECTURE_BLESS=1", report)
         self.assertIn("| a | b | 1 | 1 |", report)
         self.assertIn("Architecture counts are not available without a scan", report)
         self.assertNotIn("| Root forwarders |", report)
@@ -84,6 +116,8 @@ class CouplingReportTests(unittest.TestCase):
 
         base = report._replace(counts={**report.counts, ("root-call-sites", "crate"): 0, ("owner-parameters", "kit"): 1})
         lines = "\n".join(REPORT.compare(report, base, "Head", "Base"))
+        self.assertIn("| Store and root operation edges (checked-in) | 0 | 0 | 0 |", lines)
+        self.assertIn("IPTV_ARCHITECTURE_BLESS=1", lines)
         self.assertIn("### Architecture count changes", lines)
         self.assertIn("| root-call-sites | crate | 1 | 0 | +1 |", lines)
         self.assertIn("| owner-parameters | kit | 0 | 1 | -1 |", lines)

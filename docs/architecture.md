@@ -169,6 +169,8 @@ genuine variation. An event bus makes a required sequence harder to see.
 
 The [operation audit](coupling-audit/README.md) traces repeated decisions,
 including cases where two callers need different behavior on absence.
+The [dependency study](coupling-audit/topology.md) shows how to check whether
+a proposed operation breaks a cycle or moves it to another caller.
 
 A feature commands another feature only by calling a workflow's owner, or
 from a registered leave. A **workflow site** is a function (a hook closure
@@ -814,6 +816,37 @@ An authorization regression rules out adoption regardless of the call count.
    missing. **Narrow or discard** a design that adds competing authority,
    loses a check or introduces fragile ordering.
 
+### Check both dependency graphs
+
+For a change to app ownership or wiring, use the **Dependency comparison**
+in the PR coupling report alongside the five measures. The report compares
+the merge base and head using the same scanner. To reproduce it locally,
+run this from the repository root with a fresh output directory.
+
+```sh
+python3 tools/ci/coupling-report.py --base origin/master --head HEAD \
+  --scan-output target/refactor-review
+```
+
+1. Before editing, name the decision, its writer and the links you expect
+   to remove **and add**. Include callbacks and any replacement owner.
+2. Compare the root call graph and the resolved operation crossings separately.
+   Record the largest strongly connected component (SCC), reachable ordered
+   pairs and direct links for each. Inspect `dependency-changes.tsv` in the
+   output directory or CI artifact. It records additions and removals even
+   when totals stay flat. Check renamed owners, changed node counts, unresolved
+   rows and routes through callbacks by hand.
+3. **Accept a structural claim only at the scope demonstrated.** If the root
+   cycle shrinks but crossing reachability stays flat, describe the gain as
+   local and explain the new dependencies. For a policy change, demonstrate
+   the shared decision through real callers even if both graphs stay flat.
+   Hold when a required path is unverified or a new cycle is unexplained.
+   Never remove a necessary dependency to meet a count.
+
+The [pilot comparison](coupling-audit/topology.md#testing-the-predictions)
+shows both cases. Graph reachability describes possible paths through
+modules. It cannot establish runtime recursion or the cost of a policy edit.
+
 ### Reading a coupling report
 
 Use the same scanner revision and scope on both trees. Inspect the target
@@ -856,6 +889,8 @@ unverified and give the reason.
 ```text
 Decision and owner
 Base and candidate commits, scope and entry points
+Root calls and operation crossings, links / largest SCC / reachable pairs before → after
+Predicted and actual links lost and gained, including callbacks and unresolved evidence
 Policy replay and local control
 Production files / consumer files / predicates edited, before → after
 Longest caller sequence and repeated steps, before → after
