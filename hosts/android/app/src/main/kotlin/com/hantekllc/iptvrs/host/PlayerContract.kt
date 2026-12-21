@@ -285,8 +285,9 @@ internal sealed class PlayerEvent(
     /** Where the stream is, from where it opened. */
     data class Position(
         val ms: Long,
+        val token: Long,
     ) : PlayerEvent("position") {
-        override fun data(): Map<String, Any?> = mapOf("ms" to ms)
+        override fun data(): Map<String, Any?> = mapOf("ms" to ms, "token" to token)
     }
 
     data class Timeline(

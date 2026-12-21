@@ -2684,3 +2684,101 @@ async fn prepared_recording_rejects_wrong_surface_and_close_or_replacement_super
     owner.delete_recording(id_b).await.unwrap();
     assert!(owner.drain_services());
 }
+
+#[tokio::test]
+async fn a_drained_ui_cannot_close_or_invalidate_its_successors_recording_playback_lease() {
+    use iptv_core::on_demand::Progress;
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut ports = crate::Ports::new(directory.path().join("generated-app"), |_| {
+        Ok(iptv_store_sqlite::DatabaseKey::from_bytes([17; 32]))
+    });
+    ports.background_recordings = true;
+
+    let old = Runtime::new(ports.clone());
+    old.start_services();
+    let mut request_a = seed(&old, "https://example.test/generated-a.ts").await;
+    request_a.start = now() - 120;
+    request_a.end = now() - 60;
+    let mut request_b = request_a.clone();
+    request_b.start = now() - 60;
+    request_b.end = now();
+    let id_a = JobId(97);
+    let id_b = JobId(98);
+    seed_completed_recording(&old, id_a, &request_a).await;
+    seed_completed_recording(&old, id_b, &request_b).await;
+
+    let _old_source = old.open_recording_for(0, id_a).await.unwrap();
+    assert!(old.drain_services());
+
+    let new = Runtime::new(ports);
+    new.start_services();
+
+    // Active lease on surface 0 must survive late closes from the drained UI.
+    let current = new.open_recording_for(0, id_a).await.unwrap();
+    old.close_recording_playback_for(0);
+    assert!(!old.close_recording_playback_source(0, &current));
+    assert!(
+        new.delete_recording(id_a).await.is_err(),
+        "a drained UI must not release its successor's active recording lease"
+    );
+    let p1 = Progress::observed(14_000, Some(60_000), false);
+    new.save_recording_progress_for(0, id_a, &current, p1);
+    assert_eq!(new.recording_progress(id_a).await.unwrap(), p1);
+
+    // A prepared recording on surface 1 must survive late close or prepare calls
+    // from the drained UI before activation.
+    let prepared = new.prepare_recording_for(1, id_b).await.unwrap();
+    old.close_recording_playback_for(1);
+    assert!(old.prepare_recording_for(1, id_a).await.is_err());
+    let activated = new
+        .activate_recording_for(1, prepared)
+        .expect("a drained UI must not invalidate its successor's prepared recording");
+    let p2 = Progress::observed(22_000, Some(60_000), false);
+    new.save_recording_progress_for(1, id_b, &activated, p2);
+    assert_eq!(new.recording_progress(id_b).await.unwrap(), p2);
+    assert!(new.delete_recording(id_b).await.is_err());
+
+    drop(old);
+    new.close_recording_playback_for(0);
+    new.close_recording_playback_for(1);
+    new.delete_recording(id_a).await.unwrap();
+    new.delete_recording(id_b).await.unwrap();
+    assert!(new.drain_services());
+}
+
+#[tokio::test]
+async fn closing_previous_recording_source_preserves_a_pending_replacement_preparation() {
+    use iptv_core::on_demand::Progress;
+
+    let directory = tempfile::tempdir().unwrap();
+    let owner = owner(&directory.path().join("catalog"));
+    let mut request_a = seed(&owner, "https://example.test/generated-a.ts").await;
+    request_a.start = now() - 120;
+    request_a.end = now() - 60;
+    let mut request_b = request_a.clone();
+    request_b.start = now() - 60;
+    request_b.end = now();
+    let id_a = JobId(99);
+    let id_b = JobId(100);
+    seed_completed_recording(&owner, id_a, &request_a).await;
+    seed_completed_recording(&owner, id_b, &request_b).await;
+
+    let first = owner.open_recording_for(1, id_a).await.unwrap();
+    let prepared_second = owner.prepare_recording_for(1, id_b).await.unwrap();
+
+    // Closing the departing source frees id_a without invalidating id_b's pending handoff.
+    assert!(owner.close_recording_playback_source(1, &first));
+    let second = owner
+        .activate_recording_for(1, prepared_second)
+        .expect("closing the previous source must not invalidate the prepared replacement");
+    owner.delete_recording(id_a).await.unwrap();
+    assert!(owner.delete_recording(id_b).await.is_err());
+
+    let p = Progress::observed(19_000, Some(60_000), false);
+    owner.save_recording_progress_for(1, id_b, &second, p);
+    assert_eq!(owner.recording_progress(id_b).await.unwrap(), p);
+    assert!(owner.close_recording_playback_source(1, &second));
+    owner.delete_recording(id_b).await.unwrap();
+    assert!(owner.drain_services());
+}

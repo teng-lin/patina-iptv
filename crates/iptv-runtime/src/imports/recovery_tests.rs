@@ -811,3 +811,424 @@ async fn exhausted_guide_identity_planning_preserves_the_retained_catalog() {
     server.join().unwrap();
     assert!(owner.drain_services());
 }
+
+fn held_http_server(
+    status: &'static str,
+    body: String,
+) -> (
+    String,
+    mpsc::Receiver<()>,
+    mpsc::Sender<()>,
+    std::thread::JoinHandle<()>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/guide.xml", listener.local_addr().unwrap());
+    let (entered, observed) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let wait = iptv_net::testing::scaled_duration(LIMIT);
+    let task = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(wait)).unwrap();
+        stream.set_write_timeout(Some(wait)).unwrap();
+        let mut request = Vec::new();
+        while !request.windows(4).any(|part| part == b"\r\n\r\n") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+            assert!(request.len() < 8192);
+        }
+        let _ = entered.send(());
+        let _ = resume.recv_timeout(wait);
+        write!(
+            stream,
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    (url, observed, release, task)
+}
+
+fn xmltv_guide(now: i64, title: &str) -> String {
+    format!(
+        "<tv><channel id=\"amber.main\"><display-name>Generated Amber</display-name></channel>\
+<programme channel=\"amber.main\" start=\"{}\" stop=\"{}\"><title>{title}</title></programme></tv>",
+        iptv_epg::format_xmltv_time(now - 60),
+        iptv_epg::format_xmltv_time(now + 3600),
+    )
+}
+
+async fn cached_guide_fixture(
+    root: &Path,
+    guide_url: Option<&str>,
+) -> (Runtime, Job, iptv_epg::ChannelKey) {
+    let owner = Runtime::new(crate::Ports::new(root.into(), |_| {
+        Ok(crate::model::DatabaseKey::from_bytes(KEY))
+    }));
+    owner.start_services();
+    let original = source("https://example.test/cached.m3u", "Generated cached source");
+    let copy = original.clone();
+    let guide_url = guide_url.map(str::to_owned);
+    let (id, key) = owner
+        .services()
+        .call(move |store| {
+            let id = store.add_source(&copy)?;
+            let parsed = iptv_providers::m3u::parse_m3u(
+                "#EXTM3U\n#EXTINF:-1 tvg-id=\"amber.main\",Generated Amber\nhttps://media.example.test/amber.ts\n",
+            );
+            let key = iptv_epg::ChannelKey::new(parsed.channels.items[0].id.as_str());
+            store.replace_catalog(id, &parsed.groups, &parsed.channels.items, &[], &[])?;
+            if let Some(url) = guide_url {
+                let feed = guides::user_source(guides::FIRST_USER_FEED, SecretUrl::new(url), None);
+                store.set_guide_sources(id, &[feed])?;
+            }
+            Ok((id, key))
+        })
+        .await
+        .unwrap();
+    let job = Job {
+        source: original,
+        stored: Some(id),
+        epg_url: None,
+        purpose: Purpose::Switch,
+        edit: false,
+    };
+    (owner, job, key)
+}
+
+#[tokio::test]
+async fn cached_guide_refresh_cannot_overwrite_a_recreated_sources_guide_and_fresh_still_commits() {
+    let directory = tempfile::tempdir().unwrap();
+    let now = now_unix();
+    let wait = iptv_net::testing::scaled_duration(LIMIT);
+    let (stale_url, observed, release, stale_server) =
+        held_http_server("200 OK", xmltv_guide(now, "Generated stale program"));
+    let (owner, job, key) = cached_guide_fixture(directory.path(), Some(&stale_url)).await;
+    let id = job.stored.unwrap();
+    let original = job.source.clone();
+
+    let (task, mut rx) = start(&owner, job, &CancelToken::new());
+    observed.recv_timeout(wait).unwrap();
+
+    // Delete and recreate the source with the same numeric SourceId while the
+    // cached-guide HTTP download is in flight.
+    let successor_key = key.clone();
+    let (fresh_url, fresh_observed, fresh_release, fresh_server) =
+        held_http_server("200 OK", xmltv_guide(now, "Generated fresh program"));
+    let fresh_feed_url = fresh_url.clone();
+    owner
+        .services()
+        .call(move |store| {
+            let before = store.source_incarnation(id)?;
+            store.delete_source(id)?;
+            let mut replacement = original;
+            replacement.name = "Generated successor source".into();
+            assert_eq!(store.add_source(&replacement)?, id);
+            assert_ne!(store.source_incarnation(id)?, before);
+            let parsed = iptv_providers::m3u::parse_m3u(
+                "#EXTM3U\n#EXTINF:-1 tvg-id=\"amber.main\",Generated Amber\nhttps://media.example.test/amber.ts\n",
+            );
+            store.replace_catalog(id, &parsed.groups, &parsed.channels.items, &[], &[])?;
+            stored::seed_program_in(store, id, &successor_key, now, "Generated successor program")?;
+            let feed = guides::user_source(
+                guides::FIRST_USER_FEED,
+                SecretUrl::new(fresh_feed_url),
+                None,
+            );
+            store.set_guide_sources(id, &[feed])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    release.send(()).unwrap();
+    tokio::time::timeout(wait, task).await.unwrap().unwrap();
+    stale_server.join().unwrap();
+
+    let mut saw_stale_guide = false;
+    while let Ok(message) = rx.try_recv() {
+        if matches!(message, Msg::Guide(_)) {
+            saw_stale_guide = true;
+        }
+    }
+    assert!(
+        !saw_stale_guide,
+        "a superseded cached guide download must not publish Msg::Guide"
+    );
+
+    let check_key = key.clone();
+    let stored_title = owner
+        .services()
+        .read(move |store| stored::program_title_at(store, id, &check_key, now))
+        .await
+        .unwrap();
+    assert_eq!(
+        stored_title.as_deref(),
+        Some("Generated successor program"),
+        "a stale cached guide refresh must not overwrite a recreated source's guide"
+    );
+
+    // Positive control: a fresh cached-guide refresh on the current incarnation commits.
+    let fresh_source = owner
+        .services()
+        .read(move |store| Ok(store.source(id)?.unwrap().source))
+        .await
+        .unwrap();
+    let fresh_job = Job {
+        source: fresh_source,
+        stored: Some(id),
+        epg_url: None,
+        purpose: Purpose::Switch,
+        edit: false,
+    };
+    let (fresh_task, mut fresh_rx) = start(&owner, fresh_job, &CancelToken::new());
+    fresh_observed.recv_timeout(wait).unwrap();
+    fresh_release.send(()).unwrap();
+    tokio::time::timeout(wait, fresh_task)
+        .await
+        .unwrap()
+        .unwrap();
+    fresh_server.join().unwrap();
+
+    let mut saw_fresh_guide = false;
+    while let Ok(message) = fresh_rx.try_recv() {
+        if matches!(message, Msg::Guide(_)) {
+            saw_fresh_guide = true;
+        }
+    }
+    assert!(
+        saw_fresh_guide,
+        "a fresh cached guide refresh must publish Msg::Guide"
+    );
+    let updated_title = owner
+        .services()
+        .read(move |store| stored::program_title_at(store, id, &key, now))
+        .await
+        .unwrap();
+    assert_eq!(updated_title.as_deref(), Some("Generated fresh program"));
+    assert!(owner.drain_services());
+}
+
+#[tokio::test]
+async fn cached_guide_failure_cannot_record_an_error_on_an_edited_source() {
+    let directory = tempfile::tempdir().unwrap();
+    let now = now_unix();
+    let wait = iptv_net::testing::scaled_duration(LIMIT);
+    let (fail_url, observed, release, fail_server) =
+        held_http_server("404 Not Found", String::new());
+    let (owner, job, key) = cached_guide_fixture(directory.path(), Some(&fail_url)).await;
+    let id = job.stored.unwrap();
+    let mut edited = job.source.clone();
+    let SourceConfig::M3u(config) = &mut edited.config else {
+        unreachable!()
+    };
+    config.user_agent = Some("GeneratedEdited/2".into());
+
+    let (task, _rx) = start(&owner, job, &CancelToken::new());
+    observed.recv_timeout(wait).unwrap();
+
+    // Edit the source while the cached-guide download is in flight, changing
+    // its incarnation while keeping the same numeric SourceId.
+    owner
+        .services()
+        .call(move |store| {
+            let before = store.source_incarnation(id)?;
+            store.update_source(id, &edited)?;
+            assert_ne!(store.source_incarnation(id)?, before);
+            stored::seed_program_in(store, id, &key, now, "Generated clean program")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    release.send(()).unwrap();
+    tokio::time::timeout(wait, task).await.unwrap().unwrap();
+    fail_server.join().unwrap();
+
+    owner
+        .services()
+        .read(move |store| {
+            let state = store.epg_guide(id)?.expect("seeded guide state");
+            assert_eq!(
+                state.last_error, None,
+                "a stale cached guide failure must not taint an edited source"
+            );
+            let feed_results = store.epg_feed_results(id)?;
+            assert!(
+                feed_results.iter().all(|result| result.error.is_none()),
+                "a stale cached guide failure must not taint edited feed statuses: {feed_results:?}"
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(owner.drain_services());
+}
+
+#[tokio::test]
+async fn cached_guide_discard_cannot_delete_a_recreated_sources_guide() {
+    let directory = tempfile::tempdir().unwrap();
+    let now = now_unix();
+    let (owner, job, key) = cached_guide_fixture(directory.path(), None).await;
+    let id = job.stored.unwrap();
+    let original = job.source.clone();
+
+    // Seed a stored guide on incarnation 1 with a disabled guide feed so
+    // refresh_cached_guide takes Decision::Discard.
+    let first_key = key.clone();
+    owner
+        .services()
+        .call(move |store| {
+            let mut disabled_feed = guides::user_source(
+                guides::FIRST_USER_FEED,
+                SecretUrl::new("https://guide.example.test/disabled.xml"),
+                None,
+            );
+            disabled_feed.enabled = false;
+            store.set_guide_sources(id, &[disabled_feed])?;
+            stored::seed_program_in(store, id, &first_key, now, "Generated old program")
+        })
+        .await
+        .unwrap();
+
+    let services = owner.services();
+    let cancel = CancelToken::new();
+    let revoked = CancelToken::new();
+    let auth = owner.parental_snapshot();
+    let stale_publication = {
+        let worker = services.clone();
+        let job = job.clone();
+        let cancel = cancel.clone();
+        let auth = auth.clone();
+        services
+            .spawn_blocking(move || Publication::capture(&worker, &job, &cancel, &auth, None))
+            .await
+            .unwrap()
+            .unwrap()
+    };
+
+    // Recreate the same numeric SourceId with a new incarnation and a fresh guide.
+    let second_key = key.clone();
+    owner
+        .services()
+        .call(move |store| {
+            let before = store.source_incarnation(id)?;
+            store.delete_source(id)?;
+            let mut replacement = original;
+            replacement.name = "Generated successor source".into();
+            assert_eq!(store.add_source(&replacement)?, id);
+            assert_ne!(store.source_incarnation(id)?, before);
+            let parsed = iptv_providers::m3u::parse_m3u(
+                "#EXTM3U\n#EXTINF:-1 tvg-id=\"amber.main\",Generated Amber\nhttps://media.example.test/amber.ts\n",
+            );
+            store.replace_catalog(id, &parsed.groups, &parsed.channels.items, &[], &[])?;
+            let mut disabled_feed = guides::user_source(
+                guides::FIRST_USER_FEED,
+                SecretUrl::new("https://guide.example.test/disabled.xml"),
+                None,
+            );
+            disabled_feed.enabled = false;
+            store.set_guide_sources(id, &[disabled_feed])?;
+            stored::seed_program_in(store, id, &second_key, now, "Generated successor program")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    // Run refresh_cached_guide with the stale publication captured before recreation.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    {
+        let worker = services.clone();
+        let job = job.clone();
+        let cancel = cancel.clone();
+        let revoked = revoked.clone();
+        services
+            .spawn_blocking(move || {
+                let stale_pipeline = CatalogPipeline {
+                    services: &worker,
+                    job: &job,
+                    tx: &tx,
+                    cancel: &cancel,
+                    revoked: &revoked,
+                    publication: &stale_publication,
+                    now,
+                };
+                tokio::runtime::Handle::current().block_on(stale_pipeline.refresh_cached_guide(id));
+            })
+            .await
+            .unwrap();
+    }
+
+    let mut saw_discard_msg = false;
+    while let Ok(message) = rx.try_recv() {
+        if matches!(message, Msg::Guide(_)) {
+            saw_discard_msg = true;
+        }
+    }
+    assert!(
+        !saw_discard_msg,
+        "a stale cached guide discard must not publish an empty Msg::Guide"
+    );
+
+    let check_key = key.clone();
+    let retained = owner
+        .services()
+        .read(move |store| stored::program_title_at(store, id, &check_key, now))
+        .await
+        .unwrap();
+    assert_eq!(
+        retained.as_deref(),
+        Some("Generated successor program"),
+        "a stale cached guide discard must not delete a recreated source's guide"
+    );
+
+    // Positive control: a fresh publication on the current incarnation still discards.
+    let fresh_source = owner
+        .services()
+        .read(move |store| Ok(store.source(id)?.unwrap().source))
+        .await
+        .unwrap();
+    let fresh_job = Job {
+        source: fresh_source,
+        ..job
+    };
+    let (fresh_tx, mut fresh_rx) = tokio::sync::mpsc::unbounded_channel();
+    {
+        let worker = services.clone();
+        services
+            .spawn_blocking(move || {
+                let fresh_publication =
+                    Publication::capture(&worker, &fresh_job, &cancel, &auth, None).unwrap();
+                let fresh_pipeline = CatalogPipeline {
+                    services: &worker,
+                    job: &fresh_job,
+                    tx: &fresh_tx,
+                    cancel: &cancel,
+                    revoked: &revoked,
+                    publication: &fresh_publication,
+                    now,
+                };
+                tokio::runtime::Handle::current().block_on(fresh_pipeline.refresh_cached_guide(id));
+            })
+            .await
+            .unwrap();
+    }
+
+    let mut saw_fresh_discard = false;
+    while let Ok(message) = fresh_rx.try_recv() {
+        if matches!(message, Msg::Guide(_)) {
+            saw_fresh_discard = true;
+        }
+    }
+    assert!(saw_fresh_discard);
+    let after_discard = owner
+        .services()
+        .read(move |store| store.epg_guide(id))
+        .await
+        .unwrap();
+    assert!(
+        after_discard.is_none(),
+        "a fresh cached guide discard must still remove the stored guide"
+    );
+    assert!(owner.drain_services());
+}

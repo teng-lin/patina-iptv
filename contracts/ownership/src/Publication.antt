@@ -1,0 +1,432 @@
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Async operation publication and cancellation model for wizard playlist imports
+-- (`Runtime::start_wizard_import`, `cancel_wizard_import`, `finish_wizard_import`,
+-- paired with `Wizard::on_processing` in presentation):
+-- * Monotonic operation IDs (`nextId`) and storage epochs (`storeEpoch`).
+-- * Supersession (`startOp` while active) and immediate cancellation (`cancelImmediate`)
+--   retire the old slot so late progress or terminal callbacks become no-ops.
+-- * Wait-for-commit cancellation (`cancelWaitCommit`) keeps the slot open for the
+--   matching terminal reply while suppressing further progress updates.
+-- * Terminal publication (`publishDone`) and owner drain (`drainServices`) retire the
+--   slot, permitting a clean retry with a fresh operation ID.
+
+pub data Outcome : Type 0 where
+  noneOut : Outcome
+  succeeded : Outcome
+  failed : Outcome
+  canceled : Outcome
+  busy : Outcome
+
+pub record PubState : Type 0 where
+  storeOpen : Bool
+  storeEpoch : ℕ
+  nextId : ℕ
+  active : Bool
+  activeId : ℕ
+  activeEpoch : ℕ
+  waitingCommit : Bool
+  publishedId : ℕ
+  publishedEpoch : ℕ
+  lastOutcome : Outcome
+  progressCount : ℕ
+  terminalCount : ℕ
+
+pub data PubEvent : Type 0 where
+  startOp : PubEvent
+  cancelImmediate : ℕ → PubEvent
+  cancelWaitCommit : ℕ → PubEvent
+  publishProgress : ℕ → ℕ → PubEvent
+  publishDone : ℕ → ℕ → Outcome → PubEvent
+  drainServices : PubEvent
+  restartServices : PubEvent
+
+-- Initial state: storage epoch 1 is open, no active import, next ticket is 1.
+abbrev pub startState : PubState
+startState = record {
+  storeOpen = true;
+  storeEpoch = 1;
+  nextId = 1;
+  active = false;
+  activeId = 0;
+  activeEpoch = 0;
+  waitingCommit = false;
+  publishedId = 0;
+  publishedEpoch = 0;
+  lastOutcome = noneOut;
+  progressCount = 0;
+  terminalCount = 0;
+}
+
+-- Helper predicates for publication admission.
+abbrev pub isCurrentOp : PubState → ℕ → Bool
+isCurrentOp st oid = cond st.active (eqb st.activeId oid) false
+
+abbrev pub isCurrentEpoch : PubState → ℕ → Bool
+isCurrentEpoch st ep = cond st.storeOpen (cond (eqb st.storeEpoch ep) (eqb st.activeEpoch ep) false) false
+
+abbrev pub canPublishDone : PubState → ℕ → ℕ → Bool
+canPublishDone st oid ep = cond (isCurrentOp st oid) (isCurrentEpoch st ep) false
+
+abbrev pub canPublishProgress : PubState → ℕ → ℕ → Bool
+canPublishProgress st oid ep = cond (not st.waitingCommit) (canPublishDone st oid ep) false
+
+-- Corrected fenced transition function.
+abbrev pub stepFixed : PubEvent → PubState → PubState
+stepFixed startOp st =
+  cond st.storeOpen
+    (record st {
+      nextId = suc st.nextId;
+      active = true;
+      activeId = st.nextId;
+      activeEpoch = st.storeEpoch;
+      waitingCommit = false;
+    })
+    (record st {
+      nextId = suc st.nextId;
+      active = false;
+      waitingCommit = false;
+      publishedId = st.nextId;
+      publishedEpoch = st.storeEpoch;
+      lastOutcome = failed;
+      terminalCount = suc st.terminalCount;
+    })
+stepFixed (cancelImmediate oid) st =
+  cond (isCurrentOp st oid)
+    (record st { active = false; waitingCommit = false })
+    st
+stepFixed (cancelWaitCommit oid) st =
+  cond (isCurrentOp st oid)
+    (record st { waitingCommit = true })
+    st
+stepFixed (publishProgress oid ep) st =
+  cond (canPublishProgress st oid ep)
+    (record st {
+      publishedId = oid;
+      publishedEpoch = ep;
+      progressCount = suc st.progressCount;
+    })
+    st
+stepFixed (publishDone oid ep out) st =
+  cond (canPublishDone st oid ep)
+    (record st {
+      active = false;
+      waitingCommit = false;
+      publishedId = oid;
+      publishedEpoch = ep;
+      lastOutcome = out;
+      terminalCount = suc st.terminalCount;
+    })
+    st
+stepFixed drainServices st =
+  record st { storeOpen = false; active = false; waitingCommit = false }
+stepFixed restartServices st =
+  record st { storeOpen = true; storeEpoch = suc st.storeEpoch; active = false; waitingCommit = false }
+
+-- Naive transition function (negative witness): omits operation-ID fencing on
+-- terminal publication, checking only that some operation is active in an open store.
+abbrev pub stepNaive : PubEvent → PubState → PubState
+stepNaive (publishDone oid ep out) st =
+  cond st.active
+    (cond st.storeOpen
+      (record st {
+        active = false;
+        waitingCommit = false;
+        publishedId = oid;
+        publishedEpoch = ep;
+        lastOutcome = out;
+        terminalCount = suc st.terminalCount;
+      })
+      st)
+    st
+stepNaive e st = stepFixed e st
+
+pub runWith : (PubEvent → PubState → PubState) → PubState → List PubEvent → PubState
+runWith _ st [] = st
+runWith step st (e ∷ es) = runWith step (step e st) es
+
+abbrev pub runFixed : PubState → List PubEvent → PubState
+runFixed st es = runWith stepFixed st es
+
+-- ============================================================================
+-- 1. Negative witness for naive design:
+--    Op 1 starts, is immediately canceled, retry starts Op 2, then Op 1's late
+--    failure arrives. Without ID fencing, Op 1's late failure retires Op 2 and
+--    publishes a stale failure.
+-- ============================================================================
+
+pub naive_unkeyed_late_publish_corrupts_retry :
+  let st = runWith stepNaive startState [ startOp, cancelImmediate 1, startOp, publishDone 1 1 failed ] in
+  (st.active ≡ false) × (st.activeId ≡ 2) × (st.publishedId ≡ 1) × (st.lastOutcome ≡ failed) × (st.terminalCount ≡ 1)
+unfolding runWith
+naive_unkeyed_late_publish_corrupts_retry = (refl, refl, refl, refl, refl)
+
+-- ============================================================================
+-- 2. Positive progress examples:
+--    * After immediate cancel and retry, Op 1's late publish is ignored while
+--      Op 2 publishes progress, completes, and retires cleanly.
+--    * After failure/retirement, a third retry starts cleanly with ID 3.
+--    * Under wait-for-commit cancellation, progress is suppressed but the
+--      matching terminal outcome still delivers and retires the slot.
+-- ============================================================================
+
+pub retry_after_cancel_and_failure_progresses :
+  let afterCancelAndRetry = runFixed startState [ startOp, cancelImmediate 1, startOp ] in
+  let afterStaleLate = stepFixed (publishDone 1 1 failed) afterCancelAndRetry in
+  let afterFailure = runFixed afterStaleLate [ publishProgress 2 1, publishDone 2 1 failed ] in
+  let afterSecondRetry = runFixed afterFailure [ startOp, publishProgress 3 1, publishDone 3 1 succeeded ] in
+  (afterStaleLate ≡ afterCancelAndRetry) ×
+  (afterFailure.active ≡ false) × (afterFailure.publishedId ≡ 2) × (afterFailure.lastOutcome ≡ failed) ×
+  (afterSecondRetry.active ≡ false) × (afterSecondRetry.publishedId ≡ 3) ×
+  (afterSecondRetry.lastOutcome ≡ succeeded) × (afterSecondRetry.progressCount ≡ 2) ×
+  (afterSecondRetry.terminalCount ≡ 2)
+unfolding runWith
+retry_after_cancel_and_failure_progresses = (refl, refl, refl, refl, refl, refl, refl, refl, refl)
+
+pub wait_for_commit_cancel_delivers_terminal_and_retires :
+  let canceling = runFixed startState [ startOp, cancelWaitCommit 1 ] in
+  let ignoredProg = stepFixed (publishProgress 1 1) canceling in
+  let settled = stepFixed (publishDone 1 1 succeeded) ignoredProg in
+  (canceling.active ≡ true) × (canceling.waitingCommit ≡ true) ×
+  (ignoredProg ≡ canceling) ×
+  (settled.active ≡ false) × (settled.waitingCommit ≡ false) ×
+  (settled.publishedId ≡ 1) × (settled.lastOutcome ≡ succeeded) ×
+  (settled.progressCount ≡ 0) × (settled.terminalCount ≡ 1)
+unfolding runWith
+wait_for_commit_cancel_delivers_terminal_and_retires = (refl, refl, refl, refl, refl, refl, refl, refl, refl)
+
+-- ============================================================================
+-- 3. General safety theorems for the corrected policy.
+-- ============================================================================
+
+-- Any publish whose operation ID does not match the active slot is a no-op.
+pub stale_id_publish_is_noop :
+  (st : PubState) (oid ep : ℕ) (out : Outcome) →
+  eqb st.activeId oid ≡ false →
+  (stepFixed (publishProgress oid ep) st ≡ st) ×
+  (stepFixed (publishDone oid ep out) st ≡ st)
+stale_id_publish_is_noop st oid ep out h = grind_qf
+
+-- Any publish arriving when no operation is active (retired, canceled, or drained) is a no-op.
+pub retired_publish_is_noop :
+  (st : PubState) (oid ep : ℕ) (out : Outcome) →
+  st.active ≡ false →
+  (stepFixed (publishProgress oid ep) st ≡ st) ×
+  (stepFixed (publishDone oid ep out) st ≡ st)
+retired_publish_is_noop st oid ep out h = grind_qf
+
+-- Any publish from a stale or closed storage epoch is a no-op.
+pub stale_epoch_publish_is_noop :
+  (st : PubState) (oid ep : ℕ) (out : Outcome) →
+  eqb st.storeEpoch ep ≡ false →
+  (stepFixed (publishProgress oid ep) st ≡ st) ×
+  (stepFixed (publishDone oid ep out) st ≡ st)
+stale_epoch_publish_is_noop st oid ep out h = grind_qf
+
+-- A late cancel for a non-matching operation ID cannot retire or alter the active slot.
+pub stale_cancel_is_noop :
+  (st : PubState) (oid : ℕ) →
+  eqb st.activeId oid ≡ false →
+  (stepFixed (cancelImmediate oid) st ≡ st) ×
+  (stepFixed (cancelWaitCommit oid) st ≡ st)
+stale_cancel_is_noop st oid h = grind_qf
+
+-- Starting a new operation in an open store supersedes any older ID so late
+-- publishes from any strictly older ID are no-ops.
+pub supersede_fences_older_publish :
+  (st : PubState) (oldId ep : ℕ) (out : Outcome) →
+  st.storeOpen ≡ true →
+  oldId < st.nextId →
+  let next = stepFixed startOp st in
+  (next.active ≡ true) ×
+  (next.activeId ≡ st.nextId) ×
+  (stepFixed (publishProgress oldId ep) next ≡ next) ×
+  (stepFixed (publishDone oldId ep out) next ≡ next)
+supersede_fences_older_publish st oldId ep out hOpen hLt =
+  (grind_qf, grind_qf, grind, grind)
+
+-- A valid terminal publish records the outcome and retires the slot.
+pub terminal_publish_retires_slot :
+  (st : PubState) (oid ep : ℕ) (out : Outcome) →
+  canPublishDone st oid ep ≡ true →
+  let next = stepFixed (publishDone oid ep out) st in
+  (next.active ≡ false) ×
+  (next.waitingCommit ≡ false) ×
+  (next.publishedId ≡ oid) ×
+  (next.lastOutcome ≡ out)
+terminal_publish_retires_slot st oid ep out h = grind_qf
+
+-- Trace-level invariant preserved by every step and arbitrary trace from `startState`.
+abbrev pub PubInv : PubState → Type 0
+PubInv st =
+  (st.active ≡ true → st.activeId < st.nextId) ×
+  (st.active ≡ true → st.activeEpoch ≤ st.storeEpoch) ×
+  (st.active ≡ false → st.waitingCommit ≡ false) ×
+  (st.publishedId < st.nextId) ×
+  (st.publishedEpoch ≤ st.storeEpoch)
+
+pub startState_inv : PubInv startState
+startState_inv = (grind_qf, grind_qf, grind_qf, omega, omega)
+
+pub stepFixed_preserves_inv :
+  (e : PubEvent) (st : PubState) → PubInv st → PubInv (stepFixed e st)
+stepFixed_preserves_inv startOp st (hActId, hActEp, hWait, hPubId, hPubEp) =
+  (grind, grind, grind, grind, grind)
+stepFixed_preserves_inv (cancelImmediate oid) st (hActId, hActEp, hWait, hPubId, hPubEp) =
+  (grind, grind, grind, grind, grind)
+stepFixed_preserves_inv (cancelWaitCommit oid) st (hActId, hActEp, hWait, hPubId, hPubEp) =
+  (grind, grind, grind, grind, grind)
+stepFixed_preserves_inv (publishProgress oid ep) st (hActId, hActEp, hWait, hPubId, hPubEp) =
+  (grind, grind, grind, grind, grind)
+stepFixed_preserves_inv (publishDone oid ep out) st (hActId, hActEp, hWait, hPubId, hPubEp) =
+  (grind, grind, grind, grind, grind)
+stepFixed_preserves_inv drainServices st (hActId, hActEp, hWait, hPubId, hPubEp) =
+  (grind, grind, grind, grind, grind)
+stepFixed_preserves_inv restartServices st (hActId, hActEp, hWait, hPubId, hPubEp) =
+  (grind, grind, grind, grind, grind)
+
+pub publication_safe : (es : List PubEvent) → PubInv (runFixed startState es)
+unfolding runWith
+publication_safe es = go startState es startState_inv
+  where
+    go : (st : PubState) (xs : List PubEvent) → PubInv st → PubInv (runWith stepFixed st xs)
+    go st [] h = h
+    go st (e ∷ xs) h = go (stepFixed e st) xs (stepFixed_preserves_inv e st h)
+
+-- ============================================================================
+-- 4. Two-window busy-admission policy (`stepBusy`):
+--    Two independent UI windows (A and B) share one runtime `wizard_import` slot.
+--    Under replacement (`stepFixed`), B silently replaces A so A's terminal reply
+--    is dropped and A is stranded. Under busy admission (`stepBusy`), an occupied
+--    slot synchronously rejects B as `busy` with a fresh unique ID while keeping
+--    A (including its `waitingCommit` cancellation state) intact. Once A retires,
+--    B can retry with a fresh ID while stale progress/terminal replies are ignored.
+-- ============================================================================
+
+-- Witness that replacement (`stepFixed`) strands Window A:
+-- A starts (id 1), B starts (id 2, silently replacing A), then A's terminal
+-- `succeeded` reply is dropped (`terminalCount == 0`, `lastOutcome == noneOut`).
+pub naive_replacement_strands_window_a :
+  let afterA = stepFixed startOp startState in
+  let afterB = stepFixed startOp afterA in
+  let afterALateDone = stepFixed (publishDone 1 1 succeeded) afterB in
+  (afterA.activeId ≡ 1) ×
+  (afterB.active ≡ true) × (afterB.activeId ≡ 2) ×
+  (afterALateDone ≡ afterB) ×
+  (afterALateDone.terminalCount ≡ 0) × (afterALateDone.lastOutcome ≡ noneOut)
+naive_replacement_strands_window_a = (refl, refl, refl, refl, refl, refl)
+
+-- Actual busy-admission policy: when the store is open and `st.active` is true,
+-- `startOp` mints a fresh refused ID (`st.nextId`), reports `busy`, and leaves
+-- the active occupant (including `waitingCommit`) untouched.
+abbrev pub busyOccupied : PubState → Bool
+busyOccupied st = st.active
+
+abbrev pub stepBusy : PubEvent → PubState → PubState
+stepBusy startOp st =
+  cond st.storeOpen
+    (cond (busyOccupied st)
+      (record st {
+        nextId = suc st.nextId;
+        publishedId = st.nextId;
+        publishedEpoch = st.storeEpoch;
+        lastOutcome = busy;
+        terminalCount = suc st.terminalCount;
+      })
+      (record st {
+        nextId = suc st.nextId;
+        active = true;
+        activeId = st.nextId;
+        activeEpoch = st.storeEpoch;
+        waitingCommit = false;
+      }))
+    (record st {
+      nextId = suc st.nextId;
+      active = false;
+      waitingCommit = false;
+      publishedId = st.nextId;
+      publishedEpoch = st.storeEpoch;
+      lastOutcome = failed;
+      terminalCount = suc st.terminalCount;
+    })
+stepBusy e st = stepFixed e st
+
+abbrev pub runBusy : PubState → List PubEvent → PubState
+runBusy st es = runWith stepBusy st es
+
+-- General theorem: when a slot is occupied in an open store, `stepBusy startOp`
+-- rejects the newcomer as `busy` with a fresh unique ID (distinct from activeId
+-- under `PubInv`) and preserves the active occupant including `waitingCommit`.
+pub busy_reject_preserves_active_and_admits_fresh_id :
+  (st : PubState) →
+  PubInv st →
+  st.storeOpen ≡ true →
+  st.active ≡ true →
+  let next = stepBusy startOp st in
+  (next.active ≡ true) ×
+  (next.activeId ≡ st.activeId) ×
+  (next.activeEpoch ≡ st.activeEpoch) ×
+  (next.waitingCommit ≡ st.waitingCommit) ×
+  (next.nextId ≡ suc st.nextId) ×
+  (next.publishedId ≡ st.nextId) ×
+  (next.publishedEpoch ≡ st.storeEpoch) ×
+  (next.lastOutcome ≡ busy) ×
+  (next.terminalCount ≡ suc st.terminalCount) ×
+  (eqb next.activeId next.publishedId ≡ false)
+busy_reject_preserves_active_and_admits_fresh_id st (hActId, hActEp, hWait, hPubId, hPubEp) hOpen hAct =
+  (grind_qf, grind_qf, grind_qf, grind_qf, grind_qf, grind_qf, grind_qf, grind_qf, grind_qf, grind)
+
+-- Positive two-window example:
+-- A starts (id 1) and enters wait-for-commit cancellation; B attempts to start
+-- and is rejected synchronously as `busy` with fresh id 2 while A's canceling
+-- state is preserved; A finishes and retires; B retries with fresh id 3; stale
+-- progress/terminal from A (id 1) and refused B (id 2) are ignored; B succeeds.
+pub busy_rejected_then_retry_after_retire_succeeds :
+  let aCanceling = runBusy startState [ startOp, cancelWaitCommit 1 ] in
+  let bRejected = stepBusy startOp aCanceling in
+  let aDone = stepBusy (publishDone 1 1 canceled) bRejected in
+  let bRetry = stepBusy startOp aDone in
+  let afterStale = runBusy bRetry [ publishProgress 1 1, publishDone 1 1 succeeded, publishProgress 2 1, publishDone 2 1 failed ] in
+  let bDone = runBusy afterStale [ publishProgress 3 1, publishDone 3 1 succeeded ] in
+  (bRejected.active ≡ true) × (bRejected.activeId ≡ 1) × (bRejected.waitingCommit ≡ true) ×
+  (bRejected.publishedId ≡ 2) × (bRejected.lastOutcome ≡ busy) ×
+  (aDone.active ≡ false) × (aDone.publishedId ≡ 1) × (aDone.lastOutcome ≡ canceled) ×
+  (bRetry.active ≡ true) × (bRetry.activeId ≡ 3) ×
+  (afterStale ≡ bRetry) ×
+  (bDone.active ≡ false) × (bDone.publishedId ≡ 3) × (bDone.lastOutcome ≡ succeeded) ×
+  (bDone.progressCount ≡ 1) × (bDone.terminalCount ≡ 3)
+unfolding runWith
+busy_rejected_then_retry_after_retire_succeeds =
+  (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
+
+-- Stale progress and terminal publishes remain no-ops under `stepBusy`.
+pub busy_stale_publish_is_noop :
+  (st : PubState) (oid ep : ℕ) (out : Outcome) →
+  eqb st.activeId oid ≡ false →
+  (stepBusy (publishProgress oid ep) st ≡ st) ×
+  (stepBusy (publishDone oid ep out) st ≡ st)
+busy_stale_publish_is_noop st oid ep out h = grind_qf
+
+-- `stepBusy` preserves `PubInv` for every event and arbitrary trace from `startState`.
+pub stepBusy_preserves_inv :
+  (e : PubEvent) (st : PubState) → PubInv st → PubInv (stepBusy e st)
+stepBusy_preserves_inv startOp st (hActId, hActEp, hWait, hPubId, hPubEp) =
+  (grind, grind, grind, grind, grind)
+stepBusy_preserves_inv (cancelImmediate oid) st h = stepFixed_preserves_inv (cancelImmediate oid) st h
+stepBusy_preserves_inv (cancelWaitCommit oid) st h = stepFixed_preserves_inv (cancelWaitCommit oid) st h
+stepBusy_preserves_inv (publishProgress oid ep) st h = stepFixed_preserves_inv (publishProgress oid ep) st h
+stepBusy_preserves_inv (publishDone oid ep out) st h = stepFixed_preserves_inv (publishDone oid ep out) st h
+stepBusy_preserves_inv drainServices st h = stepFixed_preserves_inv drainServices st h
+stepBusy_preserves_inv restartServices st h = stepFixed_preserves_inv restartServices st h
+
+pub busy_admission_safe : (es : List PubEvent) → PubInv (runBusy startState es)
+unfolding runWith
+busy_admission_safe es = go startState es startState_inv
+  where
+    go : (st : PubState) (xs : List PubEvent) → PubInv st → PubInv (runWith stepBusy st xs)
+    go st [] h = h
+    go st (e ∷ xs) h = go (stepBusy e st) xs (stepBusy_preserves_inv e st h)

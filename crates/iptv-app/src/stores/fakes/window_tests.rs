@@ -198,6 +198,7 @@ fn WindowStoreFixture(props: WindowStoreFixtureProps) -> impl IntoElement {
         "construction" => a_secondary_cannot_resolve_the_main_store_set(),
         "sports" => a_sibling_player_window_follows_settings_sports(),
         "window-limit" => every_secondary_surface_held_closes_new_window_and_multiview(),
+        "startup-notice" => main_window_registers_its_notice_layer_before_first_commit(),
         "sports-off" => a_sibling_player_window_has_no_sports_when_settings_turn_them_off(),
         "absent-bindings" => moved_playback_bindings_handle_absent_stores(),
         "failed-first" => a_failed_test_holds_its_main_window(),
@@ -324,10 +325,10 @@ fn a_secondary_cannot_resolve_the_main_store_set() {
         assert!(WindowSet::picker(main).is_some());
         let (secondary, ()) = create_root(|| {
             let secondary = windows.adopt(Owner::current());
-            assert!(matches!(
-                WindowSet::of(secondary),
-                Some(WindowSet::Regular(_))
-            ));
+            // An ambient lookup still sees the enclosing root. An explicit
+            // request for the new root must never return that inherited set.
+            assert_eq!(secondary.run(WindowSet::lookup).owner(), Some(main));
+            assert!(WindowSet::of(secondary).is_none());
             let observed = Rc::new(Cell::new(false));
             let during_construction = Rc::clone(&observed);
             crate::shell::app::install_secondary_for_window_test(
@@ -1531,6 +1532,11 @@ fn w_every_secondary_surface_held_closes_new_window_and_multiview() {
 }
 
 #[test]
+fn w_main_window_registers_its_notice_layer_before_first_commit() {
+    run_window_store_fixture("startup-notice");
+}
+
+#[test]
 fn w_a_sibling_player_window_follows_settings_sports() {
     run_window_store_fixture("sports");
 }
@@ -1554,6 +1560,30 @@ fn a_sibling_player_window_follows_settings_sports() {
 /// run inside this synchronous fixture, so the off state is set up front.
 fn a_sibling_player_window_has_no_sports_when_settings_turn_them_off() {
     sibling_player_window(false);
+}
+
+/// Startup tasks (`watch_vpn`, runtime events) can run in
+/// `run_component_tasks()` before the root's first `commit()` mounts lazy
+/// `when(...)` children. The main window's notice layer must already be
+/// registered as soon as `ready_app` builds `ui_layers`, so an immediate
+/// startup toast is never silently dropped.
+fn main_window_registers_its_notice_layer_before_first_commit() {
+    let _main_window = one_main_window();
+    let directory = tempfile::tempdir().unwrap();
+    let ports = iptv_runtime::Ports::new(directory.path().to_owned(), |_| {
+        Ok(iptv_runtime::model::DatabaseKey::from_bytes([0x45; 32]))
+    });
+    let runtime = Rc::new(iptv_runtime::Runtime::new(ports));
+    crate::wiring::runtime_owner::with_runtime(runtime, || {
+        let (main, ()) = create_root(crate::shell::app::install_main_for_window_test);
+        crate::kit::toast::notify("VPN disconnected. Traffic blocked.");
+        assert_eq!(
+            crate::kit::toast::shown_for_test().as_deref(),
+            Some("VPN disconnected. Traffic blocked."),
+            "main window notice layer must be registered before the first commit"
+        );
+        main.dispose();
+    });
 }
 
 /// New window and multiview's second tile both end when player windows

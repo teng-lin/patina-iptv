@@ -1,0 +1,234 @@
+"""Check async ownership models, Rust examples and deliberate policy regressions."""
+
+import argparse
+from pathlib import Path
+import re
+
+import antt_contracts
+
+ROOT = Path(__file__).resolve().parents[2]
+PROJECT = Path("contracts/ownership")
+CLAIMS = {
+    "Playback": (
+        "naive_stale_publish_hijacks_retune",
+        "tokenless_delayed_event_corrupts_retuned_session",
+        "strict_retune_and_retry_positive",
+        "strict_stop_fences_late_events",
+        "strict_stale_publish_is_noop",
+        "strict_stale_token_is_noop",
+        "strict_playback_safe",
+    ),
+    "Recording": (
+        "naive_delete_races_inflight_prepare",
+        "multi_surface_release_and_delete_progress",
+        "startCapturing_inv",
+        "startCompleted_inv",
+        "stepSafe_preserves_inv",
+        "runSafe_preserves_inv",
+        "safe_trace_invariant",
+        "stale_close_blocks_activation",
+        "delete_succeeds_after_legitimate_release",
+        "naive_detached_close_breaks_successor_leases",
+        "detached_close_preserves_successor_active_and_pending_progress",
+        "detached_caller_is_noop",
+        "stepOwned_preserves_inv",
+        "runOwned_preserves_inv",
+        "canDeleteSafe_implies_idle",
+    ),
+    "Publication": (
+        "naive_unkeyed_late_publish_corrupts_retry",
+        "retry_after_cancel_and_failure_progresses",
+        "wait_for_commit_cancel_delivers_terminal_and_retires",
+        "stale_id_publish_is_noop",
+        "retired_publish_is_noop",
+        "stale_epoch_publish_is_noop",
+        "stale_cancel_is_noop",
+        "supersede_fences_older_publish",
+        "terminal_publish_retires_slot",
+        "startState_inv",
+        "stepFixed_preserves_inv",
+        "publication_safe",
+        "naive_replacement_strands_window_a",
+        "busy_reject_preserves_active_and_admits_fresh_id",
+        "busy_rejected_then_retry_after_retire_succeeds",
+        "busy_stale_publish_is_noop",
+        "stepBusy_preserves_inv",
+        "busy_admission_safe",
+    ),
+    "Persistence": (
+        "naive_stale_save_regresses_disk",
+        "superseded_save_preserves_newer_disk_positive",
+        "older_save_after_newer_fail_reconciles_live",
+        "failed_write_rolls_back_to_disk",
+        "stale_save_is_noop",
+        "stale_failure_preserves_current",
+        "persistence_safe",
+    ),
+    "Catalog": (
+        "naive_id_and_op_only_corrupts_recreated_source",
+        "stale_rejected_and_fresh_refresh_commits_progress",
+        "startSeeded_inv",
+        "stepSafe_preserves_inv",
+        "runSafe_preserves_inv",
+        "safe_trace_invariant",
+        "recreated_source_rejects_stale_commit",
+        "edited_source_rejects_stale_failure",
+    ),
+    "RootStore": (
+        "ambient_lookup_leaks_parent_during_install",
+        "child_install_and_replace_positive",
+        "installing_hides_parent_store",
+        "foreign_owner_tag_rejected",
+        "parent_events_preserve_child_lookup",
+        "root_store_safe",
+    ),
+}
+MUTATIONS = (
+    ("Playback", "(cond (eqb st.session s)", "(cond true", "strict_stale_publish_is_noop"),
+    ("Playback", "(cond (eqb st.pubToken tok)", "(cond true", "strict_stale_token_is_noop"),
+    (
+        "Recording",
+        "(andb (notb st.s1Active) (prepEmpty st.prepOwner))))",
+        "(andb (notb st.s1Active) true)))",
+        "canDeleteSafe_implies_idle",
+    ),
+    ("Recording", "(cond (andb (eqb st.s0Gen t) st.exists)", "(cond st.exists", "stale_close_blocks_activation"),
+    (
+        "Recording",
+        "  | detached \u21a6 st",
+        "  | detached \u21a6 stepSafe oe.event st",
+        "detached_caller_is_noop",
+    ),
+    ("Publication", "cond st.active (eqb st.activeId oid) false", "st.active", "stale_id_publish_is_noop"),
+    (
+        "Publication",
+        "cond (eqb st.storeEpoch ep) (eqb st.activeEpoch ep) false",
+        "true",
+        "stale_epoch_publish_is_noop",
+    ),
+    ("Publication", "(busyOccupied st)", "false", "busy_reject_preserves_active_and_admits_fresh_id"),
+    ("Persistence", "cond (ltb ver st.published) st", "cond false st", "stale_save_is_noop"),
+    (
+        "Persistence",
+        "cond (eqb st.revision ver)\n    (record st { pending = false; current = st.saved })",
+        "cond true\n    (record st { pending = false; current = st.saved })",
+        "stale_failure_preserves_current",
+    ),
+    (
+        "Catalog",
+        "canCommitSafe st = andb st.slotAlive (eqb st.slotInc st.jobInc)",
+        "canCommitSafe st = st.slotAlive",
+        "recreated_source_rejects_stale_commit",
+    ),
+    (
+        "Catalog",
+        "canFailSafe st = andb (eqb st.slotInc st.jobInc) st.slotAlive",
+        "canFailSafe st = st.slotAlive",
+        "edited_source_rejects_stale_failure",
+    ),
+    ("RootStore", "cond (eqb reqOwner instOwner) sid 0", "cond true sid 0", "foreign_owner_tag_rejected"),
+    (
+        "RootStore",
+        "lookupLocalChild st = resolveOwned st.childLive 2 st.childSlot",
+        "lookupLocalChild st = cond (eqb (resolveOwned st.childLive 2 st.childSlot) 0) (lookupLocalParent st) (resolveOwned st.childLive 2 st.childSlot)",
+        "installing_hides_parent_store",
+    ),
+)
+
+# This is an inventory of executable examples. Rust CI runs the tests.
+COMPANIONS = {
+    "Playback": [
+        ("iptv-player-mpv/src/mpv/mod.rs", "position_carries_originating_token_and_drops_stale_tokens"),
+        ("iptv-player-mpv/src/mpv/mod.rs", "stop_idle_carries_retiring_source_token"),
+        ("iptv-app/src/playback/player.rs", "delayed_position_cannot_advance_a_replacement_stream"),
+        (
+            "iptv-app/src/playback/player/tests.rs",
+            "a_reused_player_surface_accepts_only_the_new_windows_archive_events",
+        ),
+        ("iptv-core/src/playback.rs", "callbacks_belong_to_published_session_and_token"),
+    ],
+    "Recording": [
+        (
+            "iptv-runtime/src/recordings/tests.rs",
+            "a_drained_ui_cannot_close_or_invalidate_its_successors_recording_playback_lease",
+        ),
+        (
+            "iptv-runtime/src/recordings/tests.rs",
+            "concurrent_surfaces_keep_independent_recording_relays_progress_and_delete_guards",
+        ),
+        (
+            "iptv-runtime/src/recordings/tests.rs",
+            "closing_a_surface_while_preparing_rejects_stale_completion_and_preserves_other_surfaces",
+        ),
+    ],
+    "Publication": [
+        (
+            "iptv-app/src/stores/wizard.rs",
+            "disposing_owner_cancels_active_import_without_affecting_completed_or_later_attempts",
+        ),
+        (
+            "iptv-runtime/src/data.rs",
+            "wizard_import_rejects_simultaneous_owner_with_busy_and_preserves_cancel_retry",
+        ),
+        ("iptv-presentation/src/wizard.rs", "cancel_stops_the_import_and_returns_to_submit_with_values_kept"),
+        ("iptv-presentation/src/wizard.rs", "cancel_with_a_typed_guide_waits_for_the_matching_commit_result"),
+    ],
+    "Persistence": [
+        ("iptv-runtime/src/settings.rs", "failed_write_keeps_the_previous_settings_after_restart"),
+        (
+            "iptv-runtime/src/settings.rs",
+            "a_superseded_playlist_save_reports_failure_and_preserves_the_newer_sports_choice",
+        ),
+    ],
+    "Catalog": [
+        (
+            "iptv-runtime/src/imports/recovery_tests.rs",
+            "cached_guide_refresh_cannot_overwrite_a_recreated_sources_guide_and_fresh_still_commits",
+        ),
+        (
+            "iptv-runtime/src/imports/recovery_tests.rs",
+            "cached_guide_failure_cannot_record_an_error_on_an_edited_source",
+        ),
+        (
+            "iptv-runtime/src/imports/recovery_tests.rs",
+            "cached_guide_discard_cannot_delete_a_recreated_sources_guide",
+        ),
+        (
+            "iptv-runtime/src/imports/recovery_tests.rs",
+            "an_old_staged_completion_cannot_replace_a_recreated_source_with_the_same_config",
+        ),
+        (
+            "iptv-runtime/src/imports/recovery_tests.rs",
+            "a_configuration_edit_fences_an_old_stage_without_reusing_the_source_id",
+        ),
+    ],
+    "RootStore": [
+        (
+            "iptv-app/src/stores/fakes/window_tests.rs",
+            "w_typed_main_stores_are_hidden_during_secondary_construction",
+        ),
+    ],
+}
+
+
+def inventory(root):
+    antt_contracts.inventory(root / PROJECT, CLAIMS)
+    if COMPANIONS.keys() != CLAIMS.keys():
+        raise ValueError("every model needs Rust examples")
+    for module, examples in COMPANIONS.items():
+        if not examples:
+            raise ValueError(f"no Rust examples for {module}")
+        for source, name in examples:
+            text = (root / "crates" / source).read_text()
+            pattern = rf"^\s*#\[(?:tokio::)?test\]\s+(?:async )?fn {re.escape(name)}\("
+            if not re.search(pattern, text, re.M):
+                raise ValueError(f"missing Rust test for {module} in {source}: {name}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--inventory-only", action="store_true")
+    args = parser.parse_args()
+    inventory(ROOT)
+    if not args.inventory_only:
+        antt_contracts.verify(ROOT / PROJECT, antt_contracts.checker(), CLAIMS, MUTATIONS)

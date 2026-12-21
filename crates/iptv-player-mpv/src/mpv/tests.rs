@@ -1493,7 +1493,7 @@ fn notes_of_the_current_file_become_events() {
     assert!(p.note(Note::Restarted { audio_out: None }).is_empty());
     assert!(p.note(Note::Fps(25.0)).is_empty());
     assert!(p.note(Note::Channels(2)).is_empty());
-    assert!(p.note(Note::Position(3.0)).is_empty());
+    assert!(p.note(Note::Position(23, 3.0)).is_empty());
 
     p.current(URL, 7);
     p.inner.state.borrow_mut().token = 23;
@@ -1528,20 +1528,24 @@ fn notes_of_the_current_file_become_events() {
         [("state", json!({ "state": "buffering", "token": 23 }))]
     );
     assert!(
-        p.note(Note::Position(3.0)).is_empty(),
+        p.note(Note::Position(23, 3.0)).is_empty(),
         "no position while buffering"
     );
     assert_eq!(
         p.note(Note::Buffering(false)),
         [("state", json!({ "state": "ready", "token": 23 }))]
     );
-    assert_eq!(
-        p.note(Note::Position(-1.0)),
-        [("position", json!({ "ms": 0 }))]
+    assert!(
+        p.note(Note::Position(22, 9.0)).is_empty(),
+        "stale token position is dropped, not stamped with 23"
     );
     assert_eq!(
-        p.note(Note::Position(2.0004)),
-        [("position", json!({ "ms": 2000 }))]
+        p.note(Note::Position(23, -1.0)),
+        [("position", json!({ "ms": 0, "token": 23 }))]
+    );
+    assert_eq!(
+        p.note(Note::Position(23, 2.0004)),
+        [("position", json!({ "ms": 2000, "token": 23 }))]
     );
 
     assert!(p.note(Note::Width(0)).is_empty());

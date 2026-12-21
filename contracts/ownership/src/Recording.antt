@@ -1,0 +1,602 @@
+from Prim.Native.Nat use suc, ℕ, ◌<◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Recording playback lifecycle and resource-lease model (standalone).
+-- Mirrors `crates/iptv-runtime/src/recordings.rs`:
+-- * `PlaybackRegistry` (per-surface generation tickets and active playback leases),
+-- * `PreparedRecording` holding `media_ops` across `prepare_recording_for` -> `activate_recording_for` / drop,
+-- * `delete_recording` serialized on `media_ops` and gated by active capture (`job.status.active()`)
+--   and all surfaces' active playback leases (`PlaybackRegistry::has_job`).
+
+abbrev pub notb : Bool → Bool
+notb false = true
+notb true = false
+
+abbrev pub andb : Bool → Bool → Bool
+andb false _ = false
+andb true b = b
+
+abbrev pub orb : Bool → Bool → Bool
+orb true _ = true
+orb false b = b
+
+-- In-flight `PreparedRecording` holding the `media_ops` guard between prepare and activate/drop.
+pub data PrepOwner : Type 0 where
+  noPrep : PrepOwner
+  prep0 : ℕ → PrepOwner
+  prep1 : ℕ → PrepOwner
+
+abbrev pub prepEmpty : PrepOwner → Bool
+prepEmpty noPrep = true
+prepEmpty (prep0 _) = false
+prepEmpty (prep1 _) = false
+
+abbrev pub isPrep0 : ℕ → PrepOwner → Bool
+isPrep0 _ noPrep = false
+isPrep0 t (prep0 k) = eqb t k
+isPrep0 _ (prep1 _) = false
+
+abbrev pub isPrep1 : ℕ → PrepOwner → Bool
+isPrep1 _ noPrep = false
+isPrep1 _ (prep0 _) = false
+isPrep1 t (prep1 k) = eqb t k
+
+pub record RecState : Type 0 where
+  exists : Bool
+  capturing : Bool
+  s0Gen : ℕ
+  s1Gen : ℕ
+  nextTicket : ℕ
+  s0Active : Bool
+  s0Ticket : ℕ
+  s1Active : Bool
+  s1Ticket : ℕ
+  prepOwner : PrepOwner
+  deletedWhileHeld : Bool
+  activatedAfterDelete : Bool
+  activatedStale : Bool
+
+pub data RecEvent : Type 0 where
+  finishCapture : RecEvent
+  prepare0 : RecEvent
+  prepare1 : RecEvent
+  activate0 : ℕ → RecEvent
+  activate1 : ℕ → RecEvent
+  dropPrep : RecEvent
+  close0 : RecEvent
+  close1 : RecEvent
+  closeSource0 : ℕ → RecEvent
+  closeSource1 : ℕ → RecEvent
+  deleteRec : RecEvent
+
+-- Initial state: active capture in progress, no playback leases or in-flight preparations.
+abbrev pub startCapturing : RecState
+startCapturing = record {
+  exists = true;
+  capturing = true;
+  s0Gen = 0;
+  s1Gen = 0;
+  nextTicket = 1;
+  s0Active = false;
+  s0Ticket = 0;
+  s1Active = false;
+  s1Ticket = 0;
+  prepOwner = noPrep;
+  deletedWhileHeld = false;
+  activatedAfterDelete = false;
+  activatedStale = false;
+}
+
+-- Initial state: completed retained recording ready for playback or deletion.
+abbrev pub startCompleted : RecState
+startCompleted = record startCapturing { capturing = false }
+
+-- Any owner currently holding the recording (active capture, active surface playback, or in-flight prepare).
+abbrev pub anyHeld : RecState → Bool
+anyHeld st =
+  orb st.capturing
+    (orb st.s0Active
+      (orb st.s1Active (notb (prepEmpty st.prepOwner))))
+
+-- Safe deletion guard: recording exists, no active capture, no active playback on any surface,
+-- and `media_ops` is free (no in-flight `PreparedRecording`).
+abbrev pub canDeleteSafe : RecState → Bool
+canDeleteSafe st =
+  andb st.exists
+    (andb (notb st.capturing)
+      (andb (notb st.s0Active)
+        (andb (notb st.s1Active) (prepEmpty st.prepOwner))))
+
+-- Corrected policy transition (`media_ops` held across prepare -> activate/drop,
+-- generation-fenced per-surface activation, multi-surface deletion protection).
+abbrev pub stepSafe : RecEvent → RecState → RecState
+stepSafe finishCapture st = record st { capturing = false }
+stepSafe prepare0 st =
+  cond (andb st.exists (andb (notb st.capturing) (prepEmpty st.prepOwner)))
+    (record st {
+      s0Gen = st.nextTicket;
+      nextTicket = suc st.nextTicket;
+      prepOwner = prep0 st.nextTicket;
+    })
+    st
+stepSafe prepare1 st =
+  cond (andb st.exists (andb (notb st.capturing) (prepEmpty st.prepOwner)))
+    (record st {
+      s1Gen = st.nextTicket;
+      nextTicket = suc st.nextTicket;
+      prepOwner = prep1 st.nextTicket;
+    })
+    st
+stepSafe (activate0 t) st =
+  cond (isPrep0 t st.prepOwner)
+    (cond (andb (eqb st.s0Gen t) st.exists)
+      (record st {
+        s0Active = true;
+        s0Ticket = t;
+        prepOwner = noPrep;
+        activatedAfterDelete = orb st.activatedAfterDelete (notb st.exists);
+        activatedStale = orb st.activatedStale (notb (eqb st.s0Gen t));
+      })
+      (record st { prepOwner = noPrep }))
+    st
+stepSafe (activate1 t) st =
+  cond (isPrep1 t st.prepOwner)
+    (cond (andb (eqb st.s1Gen t) st.exists)
+      (record st {
+        s1Active = true;
+        s1Ticket = t;
+        prepOwner = noPrep;
+        activatedAfterDelete = orb st.activatedAfterDelete (notb st.exists);
+        activatedStale = orb st.activatedStale (notb (eqb st.s1Gen t));
+      })
+      (record st { prepOwner = noPrep }))
+    st
+stepSafe dropPrep st = record st { prepOwner = noPrep }
+stepSafe close0 st =
+  record st {
+    s0Active = false;
+    s0Gen = st.nextTicket;
+    nextTicket = suc st.nextTicket;
+  }
+stepSafe close1 st =
+  record st {
+    s1Active = false;
+    s1Gen = st.nextTicket;
+    nextTicket = suc st.nextTicket;
+  }
+stepSafe (closeSource0 t) st =
+  cond (andb st.s0Active (eqb st.s0Ticket t))
+    (cond (eqb st.s0Gen t)
+      (record st { s0Active = false; s0Gen = st.nextTicket; nextTicket = suc st.nextTicket })
+      (record st { s0Active = false }))
+    st
+stepSafe (closeSource1 t) st =
+  cond (andb st.s1Active (eqb st.s1Ticket t))
+    (cond (eqb st.s1Gen t)
+      (record st { s1Active = false; s1Gen = st.nextTicket; nextTicket = suc st.nextTicket })
+      (record st { s1Active = false }))
+    st
+stepSafe deleteRec st =
+  cond (canDeleteSafe st)
+    (record st {
+      exists = false;
+      deletedWhileHeld = orb st.deletedWhileHeld (anyHeld st);
+    })
+    st
+
+-- Naive policy: omits `media_ops` serialization between in-flight `PreparedRecording` and `deleteRec`,
+-- and `activate` does not re-check existence (just as `activate_recording_for` does not re-stat disk).
+abbrev pub stepNaive : RecEvent → RecState → RecState
+stepNaive deleteRec st =
+  cond (andb st.exists (andb (notb st.capturing) (andb (notb st.s0Active) (notb st.s1Active))))
+    (record st {
+      exists = false;
+      deletedWhileHeld = orb st.deletedWhileHeld (anyHeld st);
+    })
+    st
+stepNaive (activate0 t) st =
+  cond (isPrep0 t st.prepOwner)
+    (cond (eqb st.s0Gen t)
+      (record st {
+        s0Active = true;
+        s0Ticket = t;
+        prepOwner = noPrep;
+        activatedAfterDelete = orb st.activatedAfterDelete (notb st.exists);
+        activatedStale = orb st.activatedStale (notb (eqb st.s0Gen t));
+      })
+      (record st { prepOwner = noPrep }))
+    st
+stepNaive e st = stepSafe e st
+
+pub runWith : (RecEvent → RecState → RecState) → RecState → List RecEvent → RecState
+runWith _ st [] = st
+runWith step st (e ∷ es) = runWith step (step e st) es
+
+abbrev pub runSafe : RecState → List RecEvent → RecState
+runSafe st es = runWith stepSafe st es
+
+-- ============================================================================
+-- 1. Minimal negative witness for naive design (missing prepare-vs-delete lock).
+--    Deleting while `prepare0` is in-flight removes the recording, then `activate0 1`
+--    installs an active playback lease on a deleted recording.
+-- ============================================================================
+
+pub naive_delete_races_inflight_prepare :
+  let st = runWith stepNaive startCompleted [ prepare0, deleteRec, activate0 1 ] in
+  (st.exists ≡ false) ×
+  (st.s0Active ≡ true) ×
+  (st.deletedWhileHeld ≡ true) ×
+  (st.activatedAfterDelete ≡ true)
+unfolding runWith
+naive_delete_races_inflight_prepare = (refl, refl, refl, refl)
+
+-- ============================================================================
+-- 2. Positive progress example (multi-surface protection + liveness after release).
+--    * Delete refused during active capture.
+--    * After capture finishes, surface 0 and surface 1 both open the recording.
+--    * Closing surface 0 leaves surface 1 protected (delete still refused).
+--    * A canceled/dropped prepare on surface 0 releases `media_ops`.
+--    * Once surface 1 releases via `closeSource1`, deletion succeeds cleanly.
+-- ============================================================================
+
+pub multi_surface_release_and_delete_progress :
+  let duringCapture = runSafe startCapturing [ deleteRec ] in
+  let bothActive = runSafe duringCapture [ finishCapture, prepare0, activate0 1, prepare1, activate1 2 ] in
+  let afterClose0 = runSafe bothActive [ close0, deleteRec ] in
+  let afterDropPrep = runSafe afterClose0 [ prepare0, dropPrep ] in
+  let afterAllReleased = runSafe afterDropPrep [ closeSource1 2, deleteRec ] in
+  (duringCapture.exists ≡ true) ×
+  (bothActive.s0Active ≡ true) ×
+  (bothActive.s1Active ≡ true) ×
+  (afterClose0.exists ≡ true) ×
+  (afterClose0.s0Active ≡ false) ×
+  (afterClose0.s1Active ≡ true) ×
+  (afterDropPrep.prepOwner ≡ noPrep) ×
+  (afterAllReleased.exists ≡ false) ×
+  (afterAllReleased.deletedWhileHeld ≡ false) ×
+  (afterAllReleased.activatedAfterDelete ≡ false) ×
+  (afterAllReleased.activatedStale ≡ false)
+unfolding runWith
+multi_surface_release_and_delete_progress =
+  (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
+
+-- ============================================================================
+-- 3. General safety invariant for the corrected policy (`stepSafe` / `runSafe`).
+-- ============================================================================
+
+abbrev pub PrepTicketBounded : PrepOwner → ℕ → Type 0
+PrepTicketBounded noPrep _ = true ≡ true
+PrepTicketBounded (prep0 k) n = k < n
+PrepTicketBounded (prep1 k) n = k < n
+
+abbrev pub Inv : RecState → Type 0
+Inv st =
+  (st.deletedWhileHeld ≡ false) ×
+  (st.activatedAfterDelete ≡ false) ×
+  (st.activatedStale ≡ false) ×
+  (st.s0Gen < st.nextTicket) ×
+  (st.s1Gen < st.nextTicket) ×
+  (PrepTicketBounded st.prepOwner st.nextTicket) ×
+  (st.exists ≡ false →
+    (st.capturing ≡ false) ×
+    (st.s0Active ≡ false) ×
+    (st.s1Active ≡ false) ×
+    (st.prepOwner ≡ noPrep))
+
+pub startCapturing_inv : Inv startCapturing
+startCapturing_inv = (refl, refl, refl, omega, omega, refl, λ h. grind_qf)
+
+pub startCompleted_inv : Inv startCompleted
+startCompleted_inv = (refl, refl, refl, omega, omega, refl, λ h. grind_qf)
+
+-- Ticket bound helper when `nextTicket` advances by 1.
+prep_bound_suc : (p : PrepOwner) (n : ℕ) → PrepTicketBounded p n → PrepTicketBounded p (suc n)
+prep_bound_suc noPrep _ _ = refl
+prep_bound_suc (prep0 _) _ h = omega h
+prep_bound_suc (prep1 _) _ h = omega h
+
+-- Helper: `canDeleteSafe st ≡ true` implies `anyHeld st ≡ false` and all owners are idle.
+pub canDeleteSafe_implies_idle :
+  (st : RecState) → canDeleteSafe st ≡ true →
+  (anyHeld st ≡ false) ×
+  (st.capturing ≡ false) ×
+  (st.s0Active ≡ false) ×
+  (st.s1Active ≡ false) ×
+  (st.prepOwner ≡ noPrep)
+canDeleteSafe_implies_idle st h = go st.exists st.capturing st.s0Active st.s1Active st.prepOwner h
+  where
+    go :
+      (ex cap a0 a1 : Bool) (p : PrepOwner) →
+      andb ex (andb (notb cap) (andb (notb a0) (andb (notb a1) (prepEmpty p)))) ≡ true →
+      (orb cap (orb a0 (orb a1 (notb (prepEmpty p)))) ≡ false) ×
+      (cap ≡ false) × (a0 ≡ false) × (a1 ≡ false) × (p ≡ noPrep)
+    go true false false false noPrep _ = (refl, refl, refl, refl, refl)
+    go true false false false (prep0 _) h = grind_qf
+    go true false false false (prep1 _) h = grind_qf
+    go true false false true _ h = grind_qf
+    go true false true _ _ h = grind_qf
+    go true true _ _ _ h = grind_qf
+    go false _ _ _ _ h = grind_qf
+
+-- Helper: `stepSafe` preserves `Inv` for every event.
+pub stepSafe_preserves_inv : (e : RecEvent) (st : RecState) → Inv st → Inv (stepSafe e st)
+stepSafe_preserves_inv finishCapture st inv =
+  (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, λ ex.
+    let d = inv.6 ex in (refl, d.1, d.2, d.3))
+stepSafe_preserves_inv prepare0 st inv = go (andb st.exists (andb (notb st.capturing) (prepEmpty st.prepOwner))) refl
+  where
+    go :
+      (b : Bool) →
+      andb st.exists (andb (notb st.capturing) (prepEmpty st.prepOwner)) ≡ b →
+      Inv (cond b (record st { s0Gen = st.nextTicket; nextTicket = suc st.nextTicket; prepOwner = prep0 st.nextTicket }) st)
+    go false _ = inv
+    go true h =
+      (inv.0, inv.1, inv.2, omega, omega inv.4, omega, λ ex. grind_qf)
+stepSafe_preserves_inv prepare1 st inv = go (andb st.exists (andb (notb st.capturing) (prepEmpty st.prepOwner))) refl
+  where
+    go :
+      (b : Bool) →
+      andb st.exists (andb (notb st.capturing) (prepEmpty st.prepOwner)) ≡ b →
+      Inv (cond b (record st { s1Gen = st.nextTicket; nextTicket = suc st.nextTicket; prepOwner = prep1 st.nextTicket }) st)
+    go false _ = inv
+    go true h =
+      (inv.0, inv.1, inv.2, omega inv.3, omega, omega, λ ex. grind_qf)
+stepSafe_preserves_inv (activate0 t) st inv = go (isPrep0 t st.prepOwner) (eqb st.s0Gen t) st.exists refl refl refl
+  where
+    go :
+      (ip eg ex : Bool) →
+      isPrep0 t st.prepOwner ≡ ip →
+      eqb st.s0Gen t ≡ eg →
+      st.exists ≡ ex →
+      Inv (cond ip
+        (cond (andb eg ex)
+          (record st {
+            s0Active = true;
+            s0Ticket = t;
+            prepOwner = noPrep;
+            activatedAfterDelete = orb st.activatedAfterDelete (notb ex);
+            activatedStale = orb st.activatedStale (notb eg);
+          })
+          (record st { prepOwner = noPrep }))
+        st)
+    go false _ _ _ _ _ = inv
+    go true true true _ _ hex =
+      (inv.0, rw inv.1 refl, rw inv.2 refl, inv.3, inv.4, refl, λ h. grind_qf)
+    go true true false _ _ _ =
+      (inv.0, inv.1, inv.2, inv.3, inv.4, refl, λ h.
+        let d = inv.6 h in (d.0, d.1, d.2, refl))
+    go true false _ _ _ _ =
+      (inv.0, inv.1, inv.2, inv.3, inv.4, refl, λ h.
+        let d = inv.6 h in (d.0, d.1, d.2, refl))
+stepSafe_preserves_inv (activate1 t) st inv = go (isPrep1 t st.prepOwner) (eqb st.s1Gen t) st.exists refl refl refl
+  where
+    go :
+      (ip eg ex : Bool) →
+      isPrep1 t st.prepOwner ≡ ip →
+      eqb st.s1Gen t ≡ eg →
+      st.exists ≡ ex →
+      Inv (cond ip
+        (cond (andb eg ex)
+          (record st {
+            s1Active = true;
+            s1Ticket = t;
+            prepOwner = noPrep;
+            activatedAfterDelete = orb st.activatedAfterDelete (notb ex);
+            activatedStale = orb st.activatedStale (notb eg);
+          })
+          (record st { prepOwner = noPrep }))
+        st)
+    go false _ _ _ _ _ = inv
+    go true true true _ _ hex =
+      (inv.0, rw inv.1 refl, rw inv.2 refl, inv.3, inv.4, refl, λ h. grind_qf)
+    go true true false _ _ _ =
+      (inv.0, inv.1, inv.2, inv.3, inv.4, refl, λ h.
+        let d = inv.6 h in (d.0, d.1, d.2, refl))
+    go true false _ _ _ _ =
+      (inv.0, inv.1, inv.2, inv.3, inv.4, refl, λ h.
+        let d = inv.6 h in (d.0, d.1, d.2, refl))
+stepSafe_preserves_inv dropPrep st inv =
+  (inv.0, inv.1, inv.2, inv.3, inv.4, refl, λ ex.
+    let d = inv.6 ex in (d.0, d.1, d.2, refl))
+stepSafe_preserves_inv close0 st inv =
+  (inv.0, inv.1, inv.2, omega, omega inv.4, prep_bound_suc st.prepOwner st.nextTicket inv.5, λ ex.
+    let d = inv.6 ex in (d.0, refl, d.2, d.3))
+stepSafe_preserves_inv close1 st inv =
+  (inv.0, inv.1, inv.2, omega inv.3, omega, prep_bound_suc st.prepOwner st.nextTicket inv.5, λ ex.
+    let d = inv.6 ex in (d.0, d.1, refl, d.3))
+stepSafe_preserves_inv (closeSource0 t) st inv = go (andb st.s0Active (eqb st.s0Ticket t)) (eqb st.s0Gen t)
+  where
+    go :
+      (m g : Bool) →
+      Inv (cond m
+        (cond g
+          (record st { s0Active = false; s0Gen = st.nextTicket; nextTicket = suc st.nextTicket })
+          (record st { s0Active = false }))
+        st)
+    go false _ = inv
+    go true true =
+      (inv.0, inv.1, inv.2, omega, omega inv.4, prep_bound_suc st.prepOwner st.nextTicket inv.5, λ ex.
+        let d = inv.6 ex in (d.0, refl, d.2, d.3))
+    go true false =
+      (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, λ ex.
+        let d = inv.6 ex in (d.0, refl, d.2, d.3))
+stepSafe_preserves_inv (closeSource1 t) st inv = go (andb st.s1Active (eqb st.s1Ticket t)) (eqb st.s1Gen t)
+  where
+    go :
+      (m g : Bool) →
+      Inv (cond m
+        (cond g
+          (record st { s1Active = false; s1Gen = st.nextTicket; nextTicket = suc st.nextTicket })
+          (record st { s1Active = false }))
+        st)
+    go false _ = inv
+    go true true =
+      (inv.0, inv.1, inv.2, omega inv.3, omega, prep_bound_suc st.prepOwner st.nextTicket inv.5, λ ex.
+        let d = inv.6 ex in (d.0, d.1, refl, d.3))
+    go true false =
+      (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, λ ex.
+        let d = inv.6 ex in (d.0, d.1, refl, d.3))
+stepSafe_preserves_inv deleteRec st inv = go (canDeleteSafe st) refl
+  where
+    go :
+      (c : Bool) →
+      canDeleteSafe st ≡ c →
+      Inv (cond c (record st { exists = false; deletedWhileHeld = orb st.deletedWhileHeld (anyHeld st) }) st)
+    go false _ = inv
+    go true h =
+      let idle = canDeleteSafe_implies_idle st h in
+      (rw (inv.0, idle.0) refl, inv.1, inv.2, inv.3, inv.4, inv.5, λ _.
+        (idle.1, idle.2, idle.3, idle.4))
+
+-- General safety theorem over arbitrary traces from any invariant state (and from `startCapturing`).
+pub runSafe_preserves_inv : (st : RecState) (es : List RecEvent) → Inv st → Inv (runSafe st es)
+unfolding runWith
+runSafe_preserves_inv st [] inv = inv
+runSafe_preserves_inv st (e ∷ es) inv =
+  runSafe_preserves_inv (stepSafe e st) es (stepSafe_preserves_inv e st inv)
+
+pub safe_trace_invariant : (es : List RecEvent) → Inv (runSafe startCapturing es)
+safe_trace_invariant es = runSafe_preserves_inv startCapturing es startCapturing_inv
+
+-- ============================================================================
+-- 4. General stale-prepare rejection & liveness-after-release theorems.
+-- ============================================================================
+
+-- Closing surface 0 while a `prep0 t` is in-flight bumps `s0Gen` strictly past `t`,
+-- so activating `t` afterward never activates surface 0 and releases `prepOwner`.
+pub stale_close_blocks_activation :
+  (st : RecState) (t : ℕ) →
+  Inv st →
+  st.prepOwner ≡ prep0 t →
+  let afterClose = stepSafe close0 st in
+  let afterAct = stepSafe (activate0 t) afterClose in
+  (afterAct.s0Active ≡ false) × (afterAct.prepOwner ≡ noPrep)
+stale_close_blocks_activation st t inv hp =
+  let bound : t < st.nextTicket = rw hp at inv.5 in
+  let neq : eqb st.nextTicket t ≡ false = grind in
+  let ip : isPrep0 t st.prepOwner ≡ true = rw hp (grind) in
+  (rw (ip, neq) refl, rw (ip, neq) refl)
+
+-- Liveness after legitimate release: from ANY state where the recording still exists,
+-- releasing capture, in-flight preparation, and both surfaces allows `deleteRec` to succeed.
+pub delete_succeeds_after_legitimate_release :
+  (st : RecState) →
+  st.exists ≡ true →
+  (runSafe st [ finishCapture, dropPrep, close0, close1, deleteRec ]).exists ≡ false
+unfolding runWith
+delete_succeeds_after_legitimate_release st hex = rw hex refl
+
+-- ============================================================================
+-- 5. Owner-level UI attachment guard (`is_detached()`, paired with 7369f02c4).
+--    When `background_recordings = true`, a drained/detached UI shares `Arc<State>`
+--    with its successor UI and must be a strict no-op on every playback/delete step,
+--    preserving the successor's active lease, pending `PreparedRecording`, and tickets.
+-- ============================================================================
+
+pub data Caller : Type 0 where
+  attached : Caller
+  detached : Caller
+
+pub record OwnedEvent : Type 0 where
+  caller : Caller
+  event : RecEvent
+
+-- Guarded owner-level step: only an `attached` UI invokes `stepSafe`;
+-- a `detached` UI is a strict no-op (`if self.recordings.is_detached() { return }`).
+abbrev pub stepOwned : OwnedEvent → RecState → RecState
+stepOwned oe st =
+  elim oe.caller [
+    attached ↦ stepSafe oe.event st
+  | detached ↦ st
+  ]
+
+-- Naive owner-level step (pre-7369f02c4): omits `is_detached()`, so a detached UI's
+-- late `close0` or `prepare0` mutates the successor UI's active and pending leases.
+abbrev pub stepOwnedNaive : OwnedEvent → RecState → RecState
+stepOwnedNaive oe st = stepSafe oe.event st
+
+pub runOwnedWith : (OwnedEvent → RecState → RecState) → RecState → List OwnedEvent → RecState
+runOwnedWith _ st [] = st
+runOwnedWith step st (e ∷ es) = runOwnedWith step (step e st) es
+
+abbrev pub runOwned : RecState → List OwnedEvent → RecState
+runOwned st es = runOwnedWith stepOwned st es
+
+-- Naive detached-close witness (paired with p8 red test
+-- `a_drained_ui_cannot_close_or_invalidate_its_successors_recording_playback_lease`):
+-- 1) Detached `close0` clears the successor's active lease, allowing `deleteRec` to delete it.
+-- 2) Detached `close0` bumps `s0Gen`, invalidating the successor's pending `PreparedRecording`.
+pub naive_detached_close_breaks_successor_leases :
+  let succActive = runOwned startCompleted [
+    record { caller = attached; event = prepare0 },
+    record { caller = attached; event = activate0 1 }
+  ] in
+  let naiveActive = runOwnedWith stepOwnedNaive succActive [
+    record { caller = detached; event = close0 },
+    record { caller = attached; event = deleteRec }
+  ] in
+  let succPending = runOwned startCompleted [
+    record { caller = attached; event = prepare0 }
+  ] in
+  let naivePending = runOwnedWith stepOwnedNaive succPending [
+    record { caller = detached; event = close0 },
+    record { caller = attached; event = activate0 1 }
+  ] in
+  (naiveActive.s0Active ≡ false) ×
+  (naiveActive.exists ≡ false) ×
+  (naivePending.s0Active ≡ false) ×
+  (naivePending.prepOwner ≡ noPrep)
+unfolding runOwnedWith
+naive_detached_close_breaks_successor_leases = (refl, refl, refl, refl)
+
+-- Positive progress under `stepOwned`: detached `close0` and `prepare0` leave the
+-- successor's active lease delete-protected and its pending preparation activatable;
+-- legitimate `attached` release then permits deletion.
+pub detached_close_preserves_successor_active_and_pending_progress :
+  let afterDetachedActive = runOwned startCompleted [
+    record { caller = attached; event = prepare0 },
+    record { caller = attached; event = activate0 1 },
+    record { caller = detached; event = close0 },
+    record { caller = attached; event = deleteRec }
+  ] in
+  let afterDetachedPending = runOwned afterDetachedActive [
+    record { caller = attached; event = prepare0 },
+    record { caller = detached; event = close0 },
+    record { caller = detached; event = prepare0 },
+    record { caller = attached; event = activate0 2 }
+  ] in
+  let afterLegitRelease = runOwned afterDetachedPending [
+    record { caller = attached; event = close0 },
+    record { caller = attached; event = deleteRec }
+  ] in
+  (afterDetachedActive.s0Active ≡ true) ×
+  (afterDetachedActive.exists ≡ true) ×
+  (afterDetachedPending.s0Active ≡ true) ×
+  (afterDetachedPending.s0Ticket ≡ 2) ×
+  (afterLegitRelease.exists ≡ false)
+unfolding runOwnedWith
+detached_close_preserves_successor_active_and_pending_progress =
+  (refl, refl, refl, refl, refl)
+
+-- General theorem: any event from a detached caller is a strict no-op on shared state.
+pub detached_caller_is_noop :
+  (e : RecEvent) (st : RecState) →
+  stepOwned (record { caller = detached; event = e }) st ≡ st
+detached_caller_is_noop _ _ = refl
+
+-- General invariant preservation for `stepOwned` / `runOwned` (reusing `stepSafe_preserves_inv`).
+pub stepOwned_preserves_inv : (oe : OwnedEvent) (st : RecState) → Inv st → Inv (stepOwned oe st)
+stepOwned_preserves_inv oe st inv = go oe.caller oe.event
+  where
+    go : (c : Caller) (e : RecEvent) → Inv (elim c [ attached ↦ stepSafe e st | detached ↦ st ])
+    go attached e = stepSafe_preserves_inv e st inv
+    go detached _ = inv
+
+pub runOwned_preserves_inv : (st : RecState) (es : List OwnedEvent) → Inv st → Inv (runOwned st es)
+unfolding runOwnedWith
+runOwned_preserves_inv st [] inv = inv
+runOwned_preserves_inv st (e ∷ es) inv =
+  runOwned_preserves_inv (stepOwned e st) es (stepOwned_preserves_inv e st inv)

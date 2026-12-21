@@ -258,7 +258,7 @@ fn a_superseded_download_cannot_replace_a_newer_guide() {
                             &[meta.config],
                             matching,
                             NOW,
-                            &[&stop]
+                            stored::Stops::of(&[&stop])
                         )
                         .is_err()
                     );

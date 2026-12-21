@@ -39,6 +39,9 @@ remote shortcut while each keeps its own selection and recovery behavior.
    Preserve the selected target and intended action. Refresh facts that can
    expire. Check whether a result still belongs to the requesting window
    before displaying it, independently of whether a write committed.
+   A caller waiting for a terminal result needs an explicit outcome
+   before another caller can take its place. See the
+   [async ownership contracts](async-ownership.md).
 5. **Measure what callers still have to know.** Trace setup, the normal
    path, refusal, cancellation, replacement and disposal. Include new
    callbacks, ordering, state and lifetime obligations in the comparison.
@@ -284,6 +287,9 @@ An NSH `Owner` identifies a scope in the view tree. A window publishes
 Use `WindowLookup::regular` to project a handle from the calling window.
 The smaller set exists only in isolated tests.
 
+An explicit `WindowSet::of(owner)` or `WindowSet::picker(owner)` request
+must match the live owner that installed the stores. Descendant views
+can still find their enclosing window through ambient lookup.
 During construction, `WindowSet::begin_secondary` masks inherited stores.
 Share handles explicitly and document them in the
 [sharing inventory](../crates/iptv-app/tests/app/architecture-data/window-sharing.tsv).

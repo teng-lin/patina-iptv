@@ -148,6 +148,12 @@ impl Publication {
         publication
     }
 
+    fn incarnation(&self) -> Option<&str> {
+        self.source
+            .as_ref()
+            .map(|source| source.incarnation.as_str())
+    }
+
     fn current(&self, store: &Store) -> Result<bool, StoreError> {
         if self.cancel.is_canceled() {
             return Ok(false);
@@ -635,10 +641,14 @@ impl CatalogPipeline<'_> {
             tx,
             cancel,
             revoked,
+            publication,
             now,
-            ..
         } = *self;
         let stops = self.stops();
+        let Some(expected) = publication.incarnation() else {
+            return;
+        };
+        let write = || stored::Stops::of(&stops).for_incarnation(expected);
         let stored::GuideInputs {
             state,
             guides,
@@ -677,33 +687,43 @@ impl CatalogPipeline<'_> {
                     .await
                     {
                         Ok(import) => {
-                            let guide =
-                                keep_guide(services, id, import, &guides, matching, now, &stops)
-                                    .await;
-                            let _ = tx.send(Msg::Guide(Box::new(Imported {
-                                groups,
-                                channels: channels.clone(),
-                                guide,
+                            if let Some(guide) = keep_guide_for(
+                                services,
+                                id,
+                                import,
+                                &guides,
+                                matching,
                                 now,
-                                source: id,
-                                resume: false,
-                                playback: Streams::Current,
-                                #[cfg(feature = "test-support")]
-                                fresh_playlist: false,
-                            })));
+                                write(),
+                            )
+                            .await
+                            {
+                                let _ = tx.send(Msg::Guide(Box::new(Imported {
+                                    groups,
+                                    channels: channels.clone(),
+                                    guide,
+                                    now,
+                                    source: id,
+                                    resume: false,
+                                    playback: Streams::Current,
+                                    #[cfg(feature = "test-support")]
+                                    fresh_playlist: false,
+                                })));
+                            }
                         }
                         Err(ImportError::Canceled) => {}
                         Err(_) if stops.iter().any(|stop| stop.is_canceled()) => {}
-                        Err(e) => stored::record_failure(services, id, &e, &guides, &stops),
+                        Err(e) => {
+                            stored::record_failure_for(services, id, &e, &guides, write());
+                        }
                     }
                 }
                 Err(e) => {
                     log::warn!("iptv data: network client setup failed: {e}");
-                    stored::record_client_failure(services, id, &guides, &stops);
+                    stored::record_client_failure_for(services, id, &guides, write());
                 }
             },
-            Decision::Discard => {
-                stored::discard(services, id, &stops);
+            Decision::Discard if stored::discard_for(services, id, write()) => {
                 let _ = tx.send(Msg::Guide(Box::new(Imported {
                     groups,
                     channels: channels.clone(),
@@ -718,7 +738,9 @@ impl CatalogPipeline<'_> {
             }
             _ => {}
         }
-        send_next_check(services, tx, id, &guides, matching);
+        if stored::source_incarnation_matches(services, id, Some(expected)) {
+            send_next_check(services, tx, id, &guides, matching);
+        }
     }
 
     async fn run_fresh_catalog(&self) {
@@ -1287,12 +1309,43 @@ pub(crate) async fn keep_guide(
     now: i64,
     stops: &[&CancelToken],
 ) -> GuideStore {
-    if let Err(e) =
-        stored::replace_published(services, id, guide, guides, matching, now, stops).await
+    if let Err(e) = stored::replace_published(
+        services,
+        id,
+        guide,
+        guides,
+        matching,
+        now,
+        stored::Stops::of(stops),
+    )
+    .await
     {
         log::warn!("iptv data: could not store the guide: {e}");
     }
     stored::load_guide(services, id, now).unwrap_or_default()
+}
+
+/// Like [`keep_guide`], with a source incarnation check on the writer.
+/// Returns `None` when the write was superseded so the caller does not
+/// publish a stale `Msg::Guide` for a replaced or edited source.
+async fn keep_guide_for(
+    services: &Services,
+    id: SourceId,
+    guide: Downloaded,
+    guides: &[EpgSourceConfig],
+    matching: stored::Matching<'_>,
+    now: i64,
+    stops: stored::Stops,
+) -> Option<GuideStore> {
+    if let Err(error) =
+        stored::replace_published(services, id, guide, guides, matching, now, stops).await
+    {
+        if matches!(error, StoreError::Unavailable(stored::GUIDE_SUPERSEDED)) {
+            return None;
+        }
+        log::warn!("iptv data: could not store the guide: {error}");
+    }
+    Some(stored::load_guide(services, id, now).unwrap_or_default())
 }
 
 /// Downloads `guides` for the catalog's channels with the user's guide

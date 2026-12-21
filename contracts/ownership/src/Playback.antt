@@ -1,0 +1,201 @@
+from Prim.Native.Nat use suc, ℕ
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Playback session ownership & native callback fencing model (`5a25883f2`):
+-- * `crates/iptv-core/src/playback.rs`: `Publication { published: Option<(session, token)>, .. }`
+-- * `crates/iptv-app/src/playback/player.rs`: `Stream::is_current`, `Stream::accepts_native`,
+--   `publish_source`, `close`, `mint_session`
+-- * `crates/iptv-app/src/root/player.rs`: `on_event` (token-bearing vs `accepts_native(None)`)
+--
+-- Models a single persistent playback surface across retunes (new `session`),
+-- same-session retries (new `pubToken`), stops (`close()`), async `publish_source`,
+-- token-bearing native callbacks, and delayed tokenless callbacks.
+
+pub record PlayState : Type 0 where
+  session : ℕ        -- current `Health::session()` (0 when stopped)
+  nextSession : ℕ    -- monotonic session allocator (starts at 1)
+  published : Bool   -- `Publication.published.is_some()`
+  pubSession : ℕ     -- published session ID
+  pubToken : ℕ       -- published native source token (monotonic per publish)
+  nextToken : ℕ      -- monotonic token allocator (starts at 1)
+  appliedToken : ℕ   -- latest accepted token-bearing native event (0 = none)
+  tokenlessFrom : ℕ  -- origin session of latest accepted tokenless event (0 = none)
+
+pub data PlayEvent : Type 0 where
+  evStart : PlayEvent                -- retune / `Health::start`: mints new session, clears publication
+  evPublish : ℕ → PlayEvent          -- async `publish_source(s)`: publishes source for session `s`
+  evStop : PlayEvent                 -- `close()`: stops health, clears publication
+  evNativeToken : ℕ → PlayEvent      -- native callback carrying wire `token`
+  evNativeTokenless : ℕ → PlayEvent  -- delayed tokenless native callback from `originSession`
+
+abbrev pub startPlay : PlayState
+startPlay = record {
+  session = 0;
+  nextSession = 1;
+  published = false;
+  pubSession = 0;
+  pubToken = 0;
+  nextToken = 1;
+  appliedToken = 0;
+  tokenlessFrom = 0;
+}
+
+-- Corrected strict policy:
+-- * `evStart` mints a fresh nonzero session and clears `published` (fencing callbacks during prep).
+-- * `evPublish s` requires live session (`session != 0`) AND `session == s`; mints fresh `pubToken`.
+-- * `evStop` clears `session = 0`, `published = false`, and resets `appliedToken`.
+-- * `evNativeToken tok` requires `published == true`, `pubSession == session`, AND `pubToken == tok`.
+-- * `evNativeTokenless _` is rejected (all stream callbacks must carry a source token).
+abbrev pub stepStrict : PlayEvent → PlayState → PlayState
+stepStrict evStart st =
+  record st {
+    session = st.nextSession;
+    nextSession = suc st.nextSession;
+    published = false;
+    pubSession = 0;
+    pubToken = 0;
+    appliedToken = 0;
+  }
+stepStrict (evPublish s) st =
+  cond (eqb st.session 0) st
+    (cond (eqb st.session s)
+      (record st {
+        published = true;
+        pubSession = s;
+        pubToken = st.nextToken;
+        nextToken = suc st.nextToken;
+        appliedToken = 0;
+      })
+      st)
+stepStrict evStop st =
+  record st {
+    session = 0;
+    published = false;
+    pubSession = 0;
+    pubToken = 0;
+    appliedToken = 0;
+  }
+stepStrict (evNativeToken tok) st =
+  cond st.published
+    (cond (eqb st.pubSession st.session)
+      (cond (eqb st.pubToken tok)
+        (record st { appliedToken = tok })
+        st)
+      st)
+    st
+stepStrict (evNativeTokenless _) st = st
+
+-- Naive design (hypothetical negative control): `evPublish` skips `is_current(session)` check,
+-- allowing a stale async open from session 1 to publish over retuned session 2.
+abbrev pub stepNaive : PlayEvent → PlayState → PlayState
+stepNaive (evPublish s) st =
+  record st {
+    published = true;
+    pubSession = s;
+    pubToken = st.nextToken;
+    nextToken = suc st.nextToken;
+    appliedToken = 0;
+  }
+stepNaive e st = stepStrict e st
+
+-- Existing-gap model (`root/player.rs:472-473` `accepts_native(None)`):
+-- Token-bearing events and `publish_source` are fenced, but tokenless events (`Position`,
+-- or tokenless `State`/`Error`) are accepted whenever `published && pubSession == session`.
+abbrev pub stepTokenlessGap : PlayEvent → PlayState → PlayState
+stepTokenlessGap (evNativeTokenless orig) st =
+  cond st.published
+    (cond (eqb st.pubSession st.session)
+      (record st { tokenlessFrom = orig })
+      st)
+    st
+stepTokenlessGap e st = stepStrict e st
+
+pub runPlayWith : (PlayEvent → PlayState → PlayState) → PlayState → List PlayEvent → PlayState
+runPlayWith _ st [] = st
+runPlayWith step st (e ∷ es) = runPlayWith step (step e st) es
+
+abbrev pub runStrict : List PlayEvent → PlayState
+runStrict es = runPlayWith stepStrict startPlay es
+
+-- ============================================================================
+-- 1. Negative witnesses: naive stale publish & existing tokenless callback gap.
+-- ============================================================================
+
+pub naive_stale_publish_hijacks_retune :
+  let st = runPlayWith stepNaive startPlay [ evStart, evStart, evPublish 1 ] in
+  (st.session ≡ 2) × (st.published ≡ true) × (st.pubSession ≡ 1) × (eqb st.pubSession st.session ≡ false)
+unfolding runPlayWith
+naive_stale_publish_hijacks_retune = (refl, refl, refl, refl)
+
+pub tokenless_delayed_event_corrupts_retuned_session :
+  let st = runPlayWith stepTokenlessGap startPlay
+        [ evStart, evPublish 1, evStart, evPublish 2, evNativeTokenless 1 ] in
+  (st.session ≡ 2) × (st.pubSession ≡ 2) × (st.tokenlessFrom ≡ 1) ×
+  (eqb st.tokenlessFrom st.session ≡ false)
+unfolding runPlayWith
+tokenless_delayed_event_corrupts_retuned_session = (refl, refl, refl, refl)
+
+-- ============================================================================
+-- 2. Positive progress examples & stop fencing control.
+-- ============================================================================
+
+pub strict_retune_and_retry_positive :
+  let st = runStrict [ evStart, evPublish 1, evNativeToken 1,
+                       evStart, evPublish 1, evPublish 2,
+                       evNativeToken 1, evNativeToken 2,
+                       evPublish 2, evNativeToken 2, evNativeToken 3 ] in
+  (st.session ≡ 2) × (st.published ≡ true) × (st.pubSession ≡ 2) ×
+  (st.pubToken ≡ 3) × (st.appliedToken ≡ 3) × (st.tokenlessFrom ≡ 0)
+unfolding runPlayWith
+strict_retune_and_retry_positive = (refl, refl, refl, refl, refl, refl)
+
+pub strict_stop_fences_late_events :
+  let stopped = runStrict [ evStart, evPublish 1, evStop ] in
+  let late = stepStrict (evNativeToken 1) stopped in
+  (late ≡ stopped) × (stopped.session ≡ 0) × (stopped.published ≡ false) × (stopped.appliedToken ≡ 0)
+unfolding runPlayWith
+strict_stop_fences_late_events = (refl, refl, refl, refl)
+
+-- ============================================================================
+-- 3. Exact no-op lemmas & general safety theorem over arbitrary traces.
+-- ============================================================================
+
+pub strict_stale_publish_is_noop : (st : PlayState) (s : ℕ)
+  → eqb st.session s ≡ false → stepStrict (evPublish s) st ≡ st
+strict_stale_publish_is_noop st s mismatch = grind
+
+pub strict_stale_token_is_noop : (st : PlayState) (tok : ℕ)
+  → eqb st.pubToken tok ≡ false → stepStrict (evNativeToken tok) st ≡ st
+strict_stale_token_is_noop st tok mismatch = grind
+
+abbrev pub PlaySafe : PlayState → Type 0
+PlaySafe st =
+  (eqb st.nextSession 0 ≡ false) ×
+  (eqb st.nextToken 0 ≡ false) ×
+  ((st.published ≡ true) →
+    (st.pubSession ≡ st.session) × (eqb st.session 0 ≡ false) × (eqb st.pubToken 0 ≡ false)) ×
+  ((eqb st.appliedToken 0 ≡ false) →
+    (st.published ≡ true) × (st.pubSession ≡ st.session) × (st.appliedToken ≡ st.pubToken)) ×
+  (st.tokenlessFrom ≡ 0)
+
+strict_step_safe : (e : PlayEvent) (st : PlayState) → PlaySafe st → PlaySafe (stepStrict e st)
+strict_step_safe evStart st h = grind (h)
+strict_step_safe (evPublish s) st h = grind (h)
+strict_step_safe evStop st h = grind (h)
+strict_step_safe (evNativeToken tok) st h = grind (h)
+strict_step_safe (evNativeTokenless orig) st h = h
+
+strict_run_safe : (es : List PlayEvent) (st : PlayState) → PlaySafe st → PlaySafe (runPlayWith stepStrict st es)
+unfolding runPlayWith
+strict_run_safe [] st h = h
+strict_run_safe (e ∷ es) st h = strict_run_safe es (stepStrict e st) (strict_step_safe e st h)
+
+-- General safety theorem over arbitrary traces `es : List PlayEvent`:
+-- Every published source belongs to the live current session with a nonzero token;
+-- every accepted native event matches the currently published session and token;
+-- and no untokened stale callback can ever be applied.
+pub strict_playback_safe : (es : List PlayEvent) → PlaySafe (runStrict es)
+strict_playback_safe es = strict_run_safe es startPlay (refl, refl, λ p. absurd (grind_qf only (p)), λ p. absurd (grind_qf only (p)), refl)

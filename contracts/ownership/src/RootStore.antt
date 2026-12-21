@@ -1,0 +1,269 @@
+from Prim.Native.Nat use suc, ℕ
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Root store ownership & lookup isolation model:
+-- * Models a parent root (`owner = 1`) and a nested child/secondary root (`owner = 2`)
+--   in a reactive context tree (as in `crates/iptv-app/src/stores/window.rs` and
+--   `crates/iptv-app/src/shell/app.rs`).
+-- * Contrasts naive ambient parent fallback (`lookupAmbientChild`) against explicit
+--   shadowed, owner-tagged local ownership (`lookupLocalChild`, `resolveOwned`).
+-- * Proves:
+--   1. Naive ambient fallback leaks the parent's store during child construction/absence
+--      and silently switches when the parent replaces its store.
+--   2. Shadowing (`reBeginChild`) hides the parent store during construction; publishing
+--      and replacing grant distinct local store IDs that survive parent replacement/disposal.
+--   3. Owner-tag verification (`reqOwner == instOwner`) rejects misattributed ancestor
+--      stores even if visible in a nested owner.
+--   4. Over arbitrary traces, parent and child never alias the same store ID.
+
+pub data SlotPhase : Type 0 where
+  rsAbsent : SlotPhase
+  rsInstalling : SlotPhase
+  rsReady : ℕ → ℕ → SlotPhase
+
+pub record RootState : Type 0 where
+  parentLive : Bool
+  parentSlot : SlotPhase
+  childLive : Bool
+  childSlot : SlotPhase
+  nextStore : ℕ
+
+pub data RootEvent : Type 0 where
+  reBeginChild : RootEvent
+  rePublishChild : RootEvent
+  reReplaceChild : RootEvent
+  reDisposeChild : RootEvent
+  reReplaceParent : RootEvent
+  reDisposeParent : RootEvent
+
+abbrev pub rsStart : RootState
+rsStart = record {
+  parentLive = true;
+  parentSlot = rsReady 1 1;
+  childLive = true;
+  childSlot = rsAbsent;
+  nextStore = 2;
+}
+
+-- Owner-tagged local resolution: requires the queried root to be live, ready,
+-- and tagged with the querying owner's own ID (models `WindowSet::picker`).
+abbrev pub resolveOwned : Bool → ℕ → SlotPhase → ℕ
+resolveOwned false _ _ = 0
+resolveOwned true _ rsAbsent = 0
+resolveOwned true _ rsInstalling = 0
+resolveOwned true reqOwner (rsReady instOwner sid) =
+  cond (eqb reqOwner instOwner) sid 0
+
+abbrev pub lookupLocalParent : RootState → ℕ
+lookupLocalParent st = resolveOwned st.parentLive 1 st.parentSlot
+
+abbrev pub lookupLocalChild : RootState → ℕ
+lookupLocalChild st = resolveOwned st.childLive 2 st.childSlot
+
+-- Naive ambient lookup (negative control): when child has no ready local store,
+-- falls back to the ancestor root's store (models unshadowed `use_context`).
+abbrev pub lookupAmbientChild : RootState → ℕ
+lookupAmbientChild st =
+  cond st.childLive
+    (cond (eqb (resolveOwned st.childLive 2 st.childSlot) 0)
+      (lookupLocalParent st)
+      (resolveOwned st.childLive 2 st.childSlot))
+    0
+
+-- Transitions for shadowed, owner-tagged local store ownership.
+abbrev pub stepRoot : RootEvent → RootState → RootState
+stepRoot reBeginChild st =
+  cond st.childLive (record st { childSlot = rsInstalling }) st
+stepRoot rePublishChild st =
+  cond st.childLive
+    (record st { childSlot = rsReady 2 st.nextStore; nextStore = suc st.nextStore })
+    st
+stepRoot reReplaceChild st =
+  cond st.childLive
+    (record st { childSlot = rsInstalling })
+    st
+stepRoot reDisposeChild st =
+  record st { childLive = false; childSlot = rsAbsent }
+stepRoot reReplaceParent st =
+  cond st.parentLive
+    (record st { parentSlot = rsReady 1 st.nextStore; nextStore = suc st.nextStore })
+    st
+stepRoot reDisposeParent st =
+  record st { parentLive = false; parentSlot = rsAbsent }
+
+pub runRoot : RootState → List RootEvent → RootState
+runRoot st [] = st
+runRoot st (e ∷ es) = runRoot (stepRoot e st) es
+
+-- ============================================================================
+-- 1. Negative witness: ambient lookup leaks parent store before child publish
+--    and silently follows parent replacement.
+-- ============================================================================
+
+pub ambient_lookup_leaks_parent_during_install :
+  let duringInstall = runRoot rsStart [ reBeginChild ] in
+  let afterParentReplace = runRoot rsStart [ reBeginChild, reReplaceParent ] in
+  (lookupAmbientChild rsStart ≡ 1) ×
+  (lookupAmbientChild duringInstall ≡ 1) ×
+  (lookupAmbientChild afterParentReplace ≡ 2) ×
+  (lookupAmbientChild afterParentReplace ≡ lookupLocalParent afterParentReplace)
+unfolding runRoot
+ambient_lookup_leaks_parent_during_install = (refl, refl, refl, refl)
+
+-- ============================================================================
+-- 2. Positive progress example: shadowed construction, distinct local publish,
+--    replacement, and survival across parent disposal.
+-- ============================================================================
+
+pub child_install_and_replace_positive :
+  let installing = runRoot rsStart [ reBeginChild ] in
+  let published = runRoot installing [ rePublishChild ] in
+  let replaced = runRoot published [ reReplaceChild, rePublishChild ] in
+  let afterParentDispose = runRoot replaced [ reDisposeParent ] in
+  (lookupLocalChild installing ≡ 0) ×
+  (lookupLocalChild published ≡ 2) ×
+  (lookupLocalParent published ≡ 1) ×
+  (lookupLocalChild replaced ≡ 3) ×
+  (lookupLocalParent afterParentDispose ≡ 0) ×
+  (lookupLocalChild afterParentDispose ≡ 3)
+unfolding runRoot
+child_install_and_replace_positive = (refl, refl, refl, refl, refl, refl)
+
+-- ============================================================================
+-- 3. General isolation & safety theorems.
+-- ============================================================================
+
+-- Shadowing during child construction or replacement always hides parent stores.
+pub installing_hides_parent_store : (st : RootState)
+  → lookupLocalChild (stepRoot reBeginChild st) ≡ 0
+installing_hides_parent_store st = grind
+
+-- Owner-tag check rejects any store published by a different owner.
+pub foreign_owner_tag_rejected : (live : Bool) (reqOwner instOwner sid : ℕ)
+  → eqb reqOwner instOwner ≡ false
+  → resolveOwned live reqOwner (rsReady instOwner sid) ≡ 0
+foreign_owner_tag_rejected live reqOwner instOwner sid mismatch = grind
+
+-- Parent replacement and disposal never alter child's local lookup.
+pub parent_events_preserve_child_lookup : (st : RootState)
+  → (lookupLocalChild (stepRoot reReplaceParent st) ≡ lookupLocalChild st) ×
+    (lookupLocalChild (stepRoot reDisposeParent st) ≡ lookupLocalChild st)
+parent_events_preserve_child_lookup st = (grind, grind)
+
+-- Arithmetic helpers for disjoint store ID invariant.
+ltb_ne : (a b : ℕ) → ltb a b ≡ true → eqb a b ≡ false
+ltb_ne a b h = grind (h)
+
+ltb_suc : (a b : ℕ) → ltb a b ≡ true → ltb a (suc b) ≡ true
+ltb_suc a b h = grind (h)
+
+ltb_self_suc : (n : ℕ) → ltb n (suc n) ≡ true
+ltb_self_suc n = grind
+
+eqb_sym_false : (a b : ℕ) → eqb a b ≡ false → eqb b a ≡ false
+eqb_sym_false a b h = grind (h)
+
+abbrev pub SlotBound : ℕ → ℕ → SlotPhase → Type 0
+SlotBound _ _ rsAbsent = (true ≡ true)
+SlotBound _ _ rsInstalling = (true ≡ true)
+SlotBound expectedOwner bound (rsReady instOwner sid) =
+  (instOwner ≡ expectedOwner) × (eqb sid 0 ≡ false) × (ltb sid bound ≡ true)
+
+abbrev pub DisjointStores : SlotPhase → SlotPhase → Type 0
+DisjointStores (rsReady _ ps) (rsReady _ cs) = (eqb ps cs ≡ false)
+DisjointStores _ _ = (true ≡ true)
+
+abbrev pub RootInv : RootState → Type 0
+RootInv st =
+  (eqb st.nextStore 0 ≡ false) ×
+  SlotBound 1 st.nextStore st.parentSlot ×
+  SlotBound 2 st.nextStore st.childSlot ×
+  DisjointStores st.parentSlot st.childSlot
+
+slot_bound_weaken : (o n : ℕ) (sl : SlotPhase)
+  → SlotBound o n sl → SlotBound o (suc n) sl
+slot_bound_weaken _ _ rsAbsent _ = refl
+slot_bound_weaken _ _ rsInstalling _ = refl
+slot_bound_weaken _ n (rsReady _ sid) h = (h.0, h.1, ltb_suc sid n h.2)
+
+disjoint_new_child : (ps n : ℕ) (po : ℕ)
+  → ltb ps n ≡ true
+  → DisjointStores (rsReady po ps) (rsReady 2 n)
+disjoint_new_child ps n _ h = ltb_ne ps n h
+
+disjoint_new_parent : (cs n : ℕ) (co : ℕ)
+  → ltb cs n ≡ true
+  → DisjointStores (rsReady 1 n) (rsReady co cs)
+disjoint_new_parent cs n _ h = eqb_sym_false cs n (ltb_ne cs n h)
+
+disjoint_with_child : (n : ℕ) (psl : SlotPhase)
+  → SlotBound 1 n psl
+  → DisjointStores psl (rsReady 2 n)
+disjoint_with_child _ rsAbsent _ = refl
+disjoint_with_child _ rsInstalling _ = refl
+disjoint_with_child n (rsReady po ps) h = disjoint_new_child ps n po h.2
+
+disjoint_with_parent : (n : ℕ) (csl : SlotPhase)
+  → SlotBound 2 n csl
+  → DisjointStores (rsReady 1 n) csl
+disjoint_with_parent _ rsAbsent _ = refl
+disjoint_with_parent _ rsInstalling _ = refl
+disjoint_with_parent n (rsReady co cs) h = disjoint_new_parent cs n co h.2
+
+disjoint_installing_child : (psl : SlotPhase) → DisjointStores psl rsInstalling
+disjoint_installing_child rsAbsent = refl
+disjoint_installing_child rsInstalling = refl
+disjoint_installing_child (rsReady _ _) = refl
+
+disjoint_absent_child : (psl : SlotPhase) → DisjointStores psl rsAbsent
+disjoint_absent_child rsAbsent = refl
+disjoint_absent_child rsInstalling = refl
+disjoint_absent_child (rsReady _ _) = refl
+
+step_begin_child_inv : (live : Bool) (st : RootState)
+  → RootInv st
+  → RootInv (cond live (record st { childSlot = rsInstalling }) st)
+step_begin_child_inv false st h = h
+step_begin_child_inv true st h = (h.0, h.1, refl, disjoint_installing_child st.parentSlot)
+
+step_publish_child_inv : (live : Bool) (st : RootState)
+  → RootInv st
+  → RootInv (cond live (record st { childSlot = rsReady 2 st.nextStore; nextStore = suc st.nextStore }) st)
+step_publish_child_inv false st h = h
+step_publish_child_inv true st h =
+  (grind,
+   slot_bound_weaken 1 st.nextStore st.parentSlot h.1,
+   (refl, h.0, ltb_self_suc st.nextStore),
+   disjoint_with_child st.nextStore st.parentSlot h.1)
+
+step_replace_parent_inv : (live : Bool) (st : RootState)
+  → RootInv st
+  → RootInv (cond live (record st { parentSlot = rsReady 1 st.nextStore; nextStore = suc st.nextStore }) st)
+step_replace_parent_inv false st h = h
+step_replace_parent_inv true st h =
+  (grind,
+   (refl, h.0, ltb_self_suc st.nextStore),
+   slot_bound_weaken 2 st.nextStore st.childSlot h.2,
+   disjoint_with_parent st.nextStore st.childSlot h.2)
+
+step_root_inv : (e : RootEvent) (st : RootState) → RootInv st → RootInv (stepRoot e st)
+step_root_inv reBeginChild st h = step_begin_child_inv st.childLive st h
+step_root_inv rePublishChild st h = step_publish_child_inv st.childLive st h
+step_root_inv reReplaceChild st h = step_begin_child_inv st.childLive st h
+step_root_inv reDisposeChild st h = (h.0, h.1, refl, disjoint_absent_child st.parentSlot)
+step_root_inv reReplaceParent st h = step_replace_parent_inv st.parentLive st h
+step_root_inv reDisposeParent st h = (h.0, refl, h.2, refl)
+
+run_root_inv : (es : List RootEvent) (st : RootState) → RootInv st → RootInv (runRoot st es)
+unfolding runRoot
+run_root_inv [] st h = h
+run_root_inv (e ∷ es) st h = run_root_inv es (stepRoot e st) (step_root_inv e st h)
+
+-- General safety theorem over arbitrary traces:
+-- Every ready parent/child slot carries its own owner tag, a non-zero store ID < nextStore,
+-- and parent and child never alias the same store ID.
+pub root_store_safe : (es : List RootEvent) → RootInv (runRoot rsStart es)
+root_store_safe es = run_root_inv es rsStart (refl, (refl, refl, refl), refl, refl)

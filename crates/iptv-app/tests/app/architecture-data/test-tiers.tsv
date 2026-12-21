@@ -214,6 +214,7 @@ fake-store	stores/wizard.rs	tests::a_second_choice_before_the_first_copy_ends_re
 fake-store	stores/wizard.rs	tests::add_pressed_for_a_copy_does_not_start_once_the_form_is_being_edited
 fake-store	stores/wizard.rs	tests::closing_the_wizard_while_the_copy_is_pending_drops_the_copy
 fake-store	stores/wizard.rs	tests::delayed_form_actions_cannot_change_a_new_draft
+fake-store	stores/wizard.rs	tests::disposing_owner_cancels_active_import_without_affecting_completed_or_later_attempts
 fake-store	stores/wizard.rs	tests::editing_clipboard_and_import_lifecycle_work_end_to_end
 fake-store	stores/wizard.rs	tests::failed_import_exposes_failure_state
 fake-store	stores/wizard.rs	tests::first_run_back_leaves_and_unavailable_imports_notify

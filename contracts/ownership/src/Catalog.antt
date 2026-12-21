@@ -1,0 +1,362 @@
+from Prim.Native.Nat use suc, ℕ, ◌<◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Catalog refresh and source replacement model (standalone).
+-- Mirrors `crates/iptv-runtime/src/imports.rs` (`Publication::capture`, `Publication::current`,
+-- `Publication::stage_publication`, `record_failure`) and
+-- `crates/iptv-store-sqlite/src/catalog_replacement.rs` (`StagePublication::expect_source`).
+--
+-- Key distinction:
+-- * `jobOpId` models an ephemeral operation/wizard `ImportId`: it identifies one UI/import attempt
+--   but does NOT fence durable source deletion/recreation or configuration edits.
+-- * `slotInc` / `jobInc` models durable `Store::source_incarnation(id)`: freshly allocated on
+--   `addSource` (even when a numeric `SourceId` is reused) and rotated on `editSource`.
+
+abbrev pub notb : Bool → Bool
+notb false = true
+notb true = false
+
+abbrev pub andb : Bool → Bool → Bool
+andb false _ = false
+andb true b = b
+
+abbrev pub orb : Bool → Bool → Bool
+orb true _ = true
+orb false b = b
+
+pub record CatState : Type 0 where
+  slotAlive : Bool
+  slotInc : ℕ
+  catalogVer : ℕ
+  failureVer : ℕ
+  nextInc : ℕ
+  jobActive : Bool
+  jobOpId : ℕ
+  jobInc : ℕ
+  nextOpId : ℕ
+  corruptedCatalog : Bool
+  corruptedFailure : Bool
+
+pub data CatEvent : Type 0 where
+  addSource : CatEvent
+  deleteSource : CatEvent
+  editSource : CatEvent
+  startRefresh : CatEvent
+  commitRefresh : ℕ → CatEvent
+  recordFailure : ℕ → CatEvent
+
+-- Initial state: one seeded playlist occupying this numeric `SourceId` at incarnation 1.
+abbrev pub startSeeded : CatState
+startSeeded = record {
+  slotAlive = true;
+  slotInc = 1;
+  catalogVer = 1;
+  failureVer = 0;
+  nextInc = 2;
+  jobActive = false;
+  jobOpId = 0;
+  jobInc = 0;
+  nextOpId = 1;
+  corruptedCatalog = false;
+  corruptedFailure = false;
+}
+
+-- Incarnation-fenced writer admission for catalog commit (`StagePublication::expect_source`).
+abbrev pub canCommitSafe : CatState → Bool
+canCommitSafe st = andb st.slotAlive (eqb st.slotInc st.jobInc)
+
+-- Incarnation-fenced writer admission for failure recording (`Publication::current`).
+abbrev pub canFailSafe : CatState → Bool
+canFailSafe st = andb (eqb st.slotInc st.jobInc) st.slotAlive
+
+-- Corrected policy: checks both operation match (`jobOpId == op`) and durable `(SourceId, incarnation)`.
+abbrev pub stepSafe : CatEvent → CatState → CatState
+stepSafe addSource st =
+  cond st.slotAlive st
+    (record st {
+      slotAlive = true;
+      slotInc = st.nextInc;
+      catalogVer = st.nextInc;
+      failureVer = 0;
+      nextInc = suc st.nextInc;
+    })
+stepSafe deleteSource st =
+  record st {
+    slotAlive = false;
+    catalogVer = 0;
+    failureVer = 0;
+  }
+stepSafe editSource st =
+  cond st.slotAlive
+    (record st {
+      slotInc = st.nextInc;
+      catalogVer = st.nextInc;
+      failureVer = 0;
+      nextInc = suc st.nextInc;
+    })
+    st
+stepSafe startRefresh st =
+  cond st.slotAlive
+    (record st {
+      jobActive = true;
+      jobOpId = st.nextOpId;
+      jobInc = st.slotInc;
+      nextOpId = suc st.nextOpId;
+    })
+    st
+stepSafe (commitRefresh op) st =
+  cond (andb st.jobActive (eqb st.jobOpId op))
+    (cond (canCommitSafe st)
+      (record st {
+        catalogVer = st.jobInc;
+        jobActive = false;
+        corruptedCatalog = orb st.corruptedCatalog (notb (andb st.slotAlive (eqb st.slotInc st.jobInc)));
+      })
+      (record st { jobActive = false }))
+    st
+stepSafe (recordFailure op) st =
+  cond (andb st.jobActive (eqb st.jobOpId op))
+    (cond (canFailSafe st)
+      (record st {
+        failureVer = st.jobInc;
+        jobActive = false;
+        corruptedFailure = orb st.corruptedFailure (notb (andb st.slotAlive (eqb st.slotInc st.jobInc)));
+      })
+      (record st { jobActive = false }))
+    st
+
+-- Naive policy: checks numeric `SourceId` liveness (`slotAlive`) and operation ID (`jobOpId == op`),
+-- omitting durable `incarnation` fencing at commit/failure time.
+abbrev pub stepNaive : CatEvent → CatState → CatState
+stepNaive (commitRefresh op) st =
+  cond (andb st.jobActive (eqb st.jobOpId op))
+    (cond st.slotAlive
+      (record st {
+        catalogVer = st.jobInc;
+        jobActive = false;
+        corruptedCatalog = orb st.corruptedCatalog (notb (andb st.slotAlive (eqb st.slotInc st.jobInc)));
+      })
+      (record st { jobActive = false }))
+    st
+stepNaive (recordFailure op) st =
+  cond (andb st.jobActive (eqb st.jobOpId op))
+    (cond st.slotAlive
+      (record st {
+        failureVer = st.jobInc;
+        jobActive = false;
+        corruptedFailure = orb st.corruptedFailure (notb (andb st.slotAlive (eqb st.slotInc st.jobInc)));
+      })
+      (record st { jobActive = false }))
+    st
+stepNaive e st = stepSafe e st
+
+pub runWith : (CatEvent → CatState → CatState) → CatState → List CatEvent → CatState
+runWith _ st [] = st
+runWith step st (e ∷ es) = runWith step (step e st) es
+
+abbrev pub runSafe : CatState → List CatEvent → CatState
+runSafe st es = runWith stepSafe st es
+
+-- ============================================================================
+-- 1. Minimal negative witness for naive design.
+--    Even with a matching operation ID (`op = 1`), deleting and recreating a source
+--    reuses the numeric `SourceId` at a new incarnation (2). Without incarnation
+--    fencing, the stale refresh overwrites the successor's catalog.
+-- ============================================================================
+
+pub naive_id_and_op_only_corrupts_recreated_source :
+  let st = runWith stepNaive startSeeded [ startRefresh, deleteSource, addSource, commitRefresh 1 ] in
+  (st.slotAlive ≡ true) ×
+  (st.slotInc ≡ 2) ×
+  (st.catalogVer ≡ 1) ×
+  (st.corruptedCatalog ≡ true)
+unfolding runWith
+naive_id_and_op_only_corrupts_recreated_source = (refl, refl, refl, refl)
+
+-- ============================================================================
+-- 2. Positive progress example.
+--    * Stale refresh (inc 1, op 1) is rejected after delete + recreate (inc 2).
+--    * A fresh refresh (inc 2, op 2) on the replacement source commits cleanly.
+--    * Editing the source rotates incarnation to 3; a stale failure from inc 2
+--      (op 3) is rejected without tainting the edited source.
+-- ============================================================================
+
+pub stale_rejected_and_fresh_refresh_commits_progress :
+  let afterStale = runSafe startSeeded [ startRefresh, deleteSource, addSource, commitRefresh 1 ] in
+  let afterFresh = runSafe afterStale [ startRefresh, commitRefresh 2 ] in
+  let afterEditFailure = runSafe afterFresh [ startRefresh, editSource, recordFailure 3 ] in
+  (afterStale.slotInc ≡ 2) ×
+  (afterStale.catalogVer ≡ 2) ×
+  (afterStale.jobActive ≡ false) ×
+  (afterStale.corruptedCatalog ≡ false) ×
+  (afterFresh.slotInc ≡ 2) ×
+  (afterFresh.catalogVer ≡ 2) ×
+  (afterFresh.jobActive ≡ false) ×
+  (afterFresh.corruptedCatalog ≡ false) ×
+  (afterEditFailure.slotInc ≡ 3) ×
+  (afterEditFailure.failureVer ≡ 0) ×
+  (afterEditFailure.corruptedFailure ≡ false)
+unfolding runWith
+stale_rejected_and_fresh_refresh_commits_progress =
+  (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
+
+-- ============================================================================
+-- 3. General safety invariant for the corrected policy (`stepSafe` / `runSafe`).
+-- ============================================================================
+
+abbrev pub Inv : CatState → Type 0
+Inv st =
+  (st.corruptedCatalog ≡ false) ×
+  (st.corruptedFailure ≡ false) ×
+  (st.slotInc < st.nextInc) ×
+  (st.jobInc < st.nextInc) ×
+  (st.slotAlive ≡ true → st.catalogVer ≡ st.slotInc)
+
+pub startSeeded_inv : Inv startSeeded
+startSeeded_inv = (refl, refl, omega, omega, λ _. refl)
+
+-- Helper: `canCommitSafe st ≡ true` implies `slotAlive ≡ true` and `slotInc ≡ jobInc`.
+canCommitSafe_implies_match :
+  (st : CatState) → canCommitSafe st ≡ true →
+  (st.slotAlive ≡ true) × (eqb st.slotInc st.jobInc ≡ true) × (st.jobInc ≡ st.slotInc)
+canCommitSafe_implies_match st h =
+  let alive : st.slotAlive ≡ true = goAlive st.slotAlive (eqb st.slotInc st.jobInc) h in
+  let eqTrue : eqb st.slotInc st.jobInc ≡ true = goEq st.slotAlive (eqb st.slotInc st.jobInc) h in
+  (alive, eqTrue, grind)
+  where
+    goAlive : (a b : Bool) → andb a b ≡ true → a ≡ true
+    goAlive true _ _ = refl
+    goAlive false _ h = grind_qf
+
+    goEq : (a b : Bool) → andb a b ≡ true → b ≡ true
+    goEq true true _ = refl
+    goEq true false h = grind_qf
+    goEq false _ h = grind_qf
+
+-- Helper: `canFailSafe st ≡ true` implies `slotAlive ≡ true` and `eqb slotInc jobInc ≡ true`.
+canFailSafe_implies_match :
+  (st : CatState) → canFailSafe st ≡ true →
+  (st.slotAlive ≡ true) × (eqb st.slotInc st.jobInc ≡ true)
+canFailSafe_implies_match st h = go (eqb st.slotInc st.jobInc) st.slotAlive h
+  where
+    go : (b a : Bool) → andb b a ≡ true → (a ≡ true) × (b ≡ true)
+    go true true _ = (refl, refl)
+    go true false h = grind_qf
+    go false _ h = grind_qf
+
+pub stepSafe_preserves_inv : (e : CatEvent) (st : CatState) → Inv st → Inv (stepSafe e st)
+stepSafe_preserves_inv addSource st inv = go st.slotAlive refl
+  where
+    go :
+      (a : Bool) → st.slotAlive ≡ a →
+      Inv (cond a st (record st { slotAlive = true; slotInc = st.nextInc; catalogVer = st.nextInc; failureVer = 0; nextInc = suc st.nextInc }))
+    go true _ = inv
+    go false _ = (inv.0, inv.1, omega, omega inv.3, λ _. refl)
+stepSafe_preserves_inv deleteSource st inv =
+  (inv.0, inv.1, inv.2, inv.3, λ h. grind_qf)
+stepSafe_preserves_inv editSource st inv = go st.slotAlive refl
+  where
+    go :
+      (a : Bool) → st.slotAlive ≡ a →
+      Inv (cond a (record st { slotInc = st.nextInc; catalogVer = st.nextInc; failureVer = 0; nextInc = suc st.nextInc }) st)
+    go false _ = inv
+    go true _ = (inv.0, inv.1, omega, omega inv.3, λ _. refl)
+stepSafe_preserves_inv startRefresh st inv = go st.slotAlive refl
+  where
+    go :
+      (a : Bool) → st.slotAlive ≡ a →
+      Inv (cond a (record st { jobActive = true; jobOpId = st.nextOpId; jobInc = st.slotInc; nextOpId = suc st.nextOpId }) st)
+    go false _ = inv
+    go true _ = (inv.0, inv.1, inv.2, inv.2, inv.4)
+stepSafe_preserves_inv (commitRefresh op) st inv =
+  go (andb st.jobActive (eqb st.jobOpId op)) (canCommitSafe st) refl
+  where
+    go :
+      (m c : Bool) → canCommitSafe st ≡ c →
+      Inv (cond m
+        (cond c
+          (record st {
+            catalogVer = st.jobInc;
+            jobActive = false;
+            corruptedCatalog = orb st.corruptedCatalog (notb (andb st.slotAlive (eqb st.slotInc st.jobInc)));
+          })
+          (record st { jobActive = false }))
+        st)
+    go false _ _ = inv
+    go true false _ = (inv.0, inv.1, inv.2, inv.3, inv.4)
+    go true true hc =
+      let mt = canCommitSafe_implies_match st hc in
+      (rw (inv.0, mt.0, mt.1) refl, inv.1, inv.2, inv.3, λ _. mt.2)
+stepSafe_preserves_inv (recordFailure op) st inv =
+  go (andb st.jobActive (eqb st.jobOpId op)) (canFailSafe st) refl
+  where
+    go :
+      (m c : Bool) → canFailSafe st ≡ c →
+      Inv (cond m
+        (cond c
+          (record st {
+            failureVer = st.jobInc;
+            jobActive = false;
+            corruptedFailure = orb st.corruptedFailure (notb (andb st.slotAlive (eqb st.slotInc st.jobInc)));
+          })
+          (record st { jobActive = false }))
+        st)
+    go false _ _ = inv
+    go true false _ = (inv.0, inv.1, inv.2, inv.3, inv.4)
+    go true true hc =
+      let mt = canFailSafe_implies_match st hc in
+      (inv.0, rw (inv.1, mt.0, mt.1) refl, inv.2, inv.3, inv.4)
+
+pub runSafe_preserves_inv : (st : CatState) (es : List CatEvent) → Inv st → Inv (runSafe st es)
+unfolding runWith
+runSafe_preserves_inv st [] inv = inv
+runSafe_preserves_inv st (e ∷ es) inv =
+  runSafe_preserves_inv (stepSafe e st) es (stepSafe_preserves_inv e st inv)
+
+pub safe_trace_invariant : (es : List CatEvent) → Inv (runSafe startSeeded es)
+safe_trace_invariant es = runSafe_preserves_inv startSeeded es startSeeded_inv
+
+-- ============================================================================
+-- 4. General fencing theorems across source recreation and configuration edit.
+-- ============================================================================
+
+-- Deleting and recreating a source at the same numeric `SourceId` allocates `nextInc`,
+-- strictly greater than any prior `jobInc`. A stale `commitRefresh op` (even with
+-- matching `jobOpId`) is rejected and leaves the successor's catalog intact.
+pub recreated_source_rejects_stale_commit :
+  (st : CatState) (op : ℕ) →
+  Inv st →
+  st.jobActive ≡ true →
+  st.jobOpId ≡ op →
+  let after = runSafe st [ deleteSource, addSource, commitRefresh op ] in
+  (after.slotInc ≡ st.nextInc) ×
+  (after.catalogVer ≡ st.nextInc) ×
+  (after.jobActive ≡ false) ×
+  (after.corruptedCatalog ≡ false)
+unfolding runWith
+recreated_source_rejects_stale_commit st op inv ha hop =
+  let neq : eqb st.nextInc st.jobInc ≡ false = grind in
+  let opEq : eqb st.jobOpId op ≡ true = rw hop (grind) in
+  (rw (ha, opEq, neq) refl, rw (ha, opEq, neq) refl, rw (ha, opEq, neq) refl, rw (ha, opEq, neq, inv.0) refl)
+
+-- Editing a live source rotates `slotInc` to `nextInc` without changing numeric `SourceId`.
+-- A stale `recordFailure op` from the prior incarnation is rejected cleanly.
+pub edited_source_rejects_stale_failure :
+  (st : CatState) (op : ℕ) →
+  Inv st →
+  st.slotAlive ≡ true →
+  st.jobActive ≡ true →
+  st.jobOpId ≡ op →
+  let after = runSafe st [ editSource, recordFailure op ] in
+  (after.slotInc ≡ st.nextInc) ×
+  (after.failureVer ≡ 0) ×
+  (after.jobActive ≡ false) ×
+  (after.corruptedFailure ≡ false)
+unfolding runWith
+edited_source_rejects_stale_failure st op inv hsl ha hop =
+  let neq : eqb st.nextInc st.jobInc ≡ false = grind in
+  let opEq : eqb st.jobOpId op ≡ true = rw hop (grind) in
+  (rw (hsl, ha, opEq, neq) refl, rw (hsl, ha, opEq, neq) refl, rw (hsl, ha, opEq, neq) refl, rw (hsl, ha, opEq, neq, inv.1) refl)

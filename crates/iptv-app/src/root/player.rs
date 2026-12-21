@@ -404,16 +404,16 @@ impl VideoCoord {
         }
         match PlayerEvent::decode(&e.name, &e.data) {
             Ok(event) => self.on_event(surface, event, e.data["token"].as_u64()),
-            Err(error) => self.on_unread(surface, error),
+            Err(error) => self.on_unread(surface, error, e.data["token"].as_u64()),
         }
     }
 
-    fn on_unread(self, surface: usize, error: PlayerEventError) {
+    fn on_unread(self, surface: usize, error: PlayerEventError, source_token: Option<u64>) {
         let Some(player) = try_player(self.0) else {
             return;
         };
         let stream = player.stream(surface);
-        if !stream.accepts_native(None) {
+        if !stream.accepts_native(source_token) {
             return;
         }
         let (kind, status) = match error {
@@ -465,12 +465,8 @@ impl VideoCoord {
             | PlayerEvent::FirstRender { token } => stream.accepts_native(Some(*token)),
             PlayerEvent::Pip { .. } | PlayerEvent::PipAction(_) | PlayerEvent::Audio(_) => true,
             PlayerEvent::Pacing(_) => true,
-            PlayerEvent::State(_)
-            | PlayerEvent::Error { .. }
-            | PlayerEvent::Tracks(_)
-            | PlayerEvent::Size { .. }
-            | PlayerEvent::Format { .. } => stream.accepts_native(source_token),
-            _ => stream.accepts_native(None),
+            // Hosts may carry the source token outside the typed event payload.
+            _ => stream.accepts_native(source_token),
         };
         if !accepts {
             #[cfg(feature = "test-support")]
