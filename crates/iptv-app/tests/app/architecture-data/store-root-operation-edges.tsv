@@ -703,7 +703,6 @@ root/menu.rs	root::organization::open_sort
 root/menu.rs	root::organization::rename_channel
 root/menu.rs	root::organization::rename_group
 root/menu.rs	root::organization::set_block
-root/menu.rs	root::play_bar::open_live_games
 root/menu.rs	root::player::playing_untracked
 root/menu.rs	root::player_windows::subscribe
 root/menu.rs	root::playlists::open_only
@@ -722,8 +721,8 @@ root/menu.rs	root::shared::library_shown_untracked
 root/menu.rs	root::shared::library_version
 root/menu.rs	root::shared::settings_version
 root/menu.rs	root::shared::with_favorites
+root/menu.rs	root::sports::panel_choose
 root/menu.rs	root::sports::store
-root/menu.rs	root::sports_watch::stop_rejected_candidate
 root/menu.rs	stores::menu::MenuActivation
 root/menu.rs	stores::menu::MenuHooks
 root/menu.rs	stores::menu::MenuOrgAction
@@ -1027,6 +1026,7 @@ root/sports.rs	root::guide::facts
 root/sports.rs	root::guide::focus_now
 root/sports.rs	root::menu::is_sports_program_details
 root/sports.rs	root::menu::open_sports
+root/sports.rs	root::play_bar::open_live_games
 root/sports.rs	root::play_bar::strip_open
 root/sports.rs	root::player::playing
 root/sports.rs	root::player::surface
@@ -1063,6 +1063,7 @@ root/sports.rs	root::sports_watch::provide
 root/sports.rs	root::sports_watch::release
 root/sports.rs	root::sports_watch::returns_to_hub
 root/sports.rs	root::sports_watch::score_privacy
+root/sports.rs	root::sports_watch::stop_rejected_candidate
 root/sports.rs	root::sports_watch::unconfirm
 root/sports.rs	root::sports_watch::watch
 root/sports.rs	root::sports_watch::watch_club_listing
@@ -1116,8 +1117,6 @@ root/sports_tune.rs	root::player::PlayerCommand
 root/sports_tune.rs	root::player::command
 root/sports_tune.rs	root::player::playing_untracked
 root/sports_tune.rs	root::player::surface
-root/sports_tune.rs	root::sports::has_own_hub
-root/sports_tune.rs	root::sports::store
 root/sports_tune.rs	root::sports_watch::admitted
 root/sports_tune.rs	root::sports_watch::can_reuse
 root/sports_tune.rs	root::sports_watch::event_playing
@@ -1180,6 +1179,7 @@ root/sports_watch.rs	stores::sports::ChoiceOrder
 root/sports_watch/airing.rs	root::chrome::mode
 root/sports_watch/airing.rs	root::live_tune::start_main
 root/sports_watch/airing.rs	root::player::playback
+root/sports_watch/airing.rs	root::sports::store
 root/sports_watch/airing.rs	root::sports_tune::SportsPlaybackAction
 root/sports_watch/airing.rs	root::sports_tune::retry
 root/sports_watch/airing_orders_tests.rs	root::live_tune::LiveTuneEpoch

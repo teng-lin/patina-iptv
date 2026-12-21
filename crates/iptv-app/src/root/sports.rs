@@ -121,6 +121,28 @@ pub(crate) fn exploring(ui: Owner) -> bool {
     store(ui).is_some_and(SportsStore::exploring)
 }
 
+/// Handles a Sports panel row choice for `ui`, including exhausted-candidate
+/// cleanup or Live Games handoff before delegating to [`SportsStore::panel_choose`].
+pub(crate) fn panel_choose(
+    ui: Owner,
+    panel: &Panel,
+    item: iptv_presentation::menu::SportsItem,
+) -> iptv_presentation::sports::PanelOutcome {
+    if let Panel::CandidatesExhausted(event) = panel {
+        use iptv_presentation::menu::SportsItem;
+        match item {
+            SportsItem::Guide => {
+                crate::root::sports_watch::stop_rejected_candidate(ui, event);
+            }
+            SportsItem::LiveGames => crate::root::play_bar::open_live_games(ui),
+            _ => {}
+        }
+    }
+    store(ui).map_or(iptv_presentation::sports::PanelOutcome::Close, |store| {
+        store.panel_choose(panel, item)
+    })
+}
+
 pub(crate) fn explore(ui: Owner) {
     if fixture_explore_offered(ui)
         && let Some(store) = store(ui)
@@ -2099,8 +2121,59 @@ mod one_game_tests {
             assert!(!watch_notice_allowed(ui));
             assert!(back(ui));
             key(ui, iptv_nav::Action::Back);
+            assert_eq!(
+                panel_choose(
+                    ui,
+                    &Panel::CandidatesExhausted(EventKey("disabled-event".into())),
+                    iptv_presentation::menu::SportsItem::Guide,
+                ),
+                iptv_presentation::sports::PanelOutcome::Close
+            );
+            assert_eq!(
+                panel_choose(
+                    ui,
+                    &Panel::CandidatesExhausted(EventKey("disabled-event".into())),
+                    iptv_presentation::menu::SportsItem::LiveGames,
+                ),
+                iptv_presentation::sports::PanelOutcome::Close
+            );
         });
         owner.dispose();
+    }
+
+    #[test]
+    fn panel_choose_exhausted_guards_stale_event_and_routes_live_games_without_stopping() {
+        use iptv_presentation::menu::SportsItem;
+        use iptv_presentation::sports::PanelOutcome;
+
+        crate::stores::fakes::playback_controllers_tests::with_fixture(|fx| {
+            let ui = fx.owner;
+            let event = EventKey("exhausted-game".into());
+            let other = EventKey("other-game".into());
+            crate::root::player::command(
+                ui,
+                crate::root::player::PlayerCommand::SetPlaying(Some(0)),
+            );
+
+            // Stale/unmatched event on Guide must not stop surface 0.
+            assert_eq!(
+                panel_choose(ui, &Panel::CandidatesExhausted(other), SportsItem::Guide),
+                PanelOutcome::Close
+            );
+            assert_eq!(crate::root::player::playing_untracked(ui), Some(0));
+
+            // LiveGames must not stop surface 0 and still returns Close.
+            assert_eq!(
+                panel_choose(
+                    ui,
+                    &Panel::CandidatesExhausted(event),
+                    SportsItem::LiveGames,
+                ),
+                PanelOutcome::Close
+            );
+            assert_eq!(crate::root::player::playing_untracked(ui), Some(0));
+            fx.dispose();
+        });
     }
 
     #[test]

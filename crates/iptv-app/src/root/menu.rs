@@ -29,20 +29,7 @@ pub(crate) fn build_menu_store(
     let hooks = MenuHooks {
         sports_rows: Rc::new(move |panel| crate::root::sports::store(ui)?.panel_rows(panel)),
         sports_choose: Rc::new(move |panel, item| {
-            if let iptv_presentation::sports::Panel::CandidatesExhausted(event) = panel {
-                use iptv_presentation::menu::SportsItem;
-                match item {
-                    SportsItem::Guide => {
-                        crate::root::sports_watch::stop_rejected_candidate(ui, event)
-                    }
-                    SportsItem::LiveGames => crate::root::play_bar::open_live_games(ui),
-                    _ => {}
-                }
-            }
-            crate::root::sports::store(ui)
-                .map_or(iptv_presentation::sports::PanelOutcome::Close, |store| {
-                    store.panel_choose(panel, item)
-                })
+            crate::root::sports::panel_choose(ui, panel, item)
         }),
         clock_text: Rc::new(crate::clock),
         guide_context: Rc::new(move || {

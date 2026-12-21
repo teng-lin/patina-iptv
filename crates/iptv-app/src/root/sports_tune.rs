@@ -306,12 +306,12 @@ pub(crate) fn retry(
     choice: SportsOption,
     playback: Playback,
     kind: Reopen,
+    rejected: impl FnOnce() + 'static,
 ) {
     let action = match playback {
         Playback::Live => SportsPlaybackAction::WatchLive,
         Playback::CatchUp { .. } => SportsPlaybackAction::StartOver,
     };
-    let event = choice.option.event.clone();
     let destination = if surface == 0 {
         Destination::Main
     } else {
@@ -323,12 +323,7 @@ pub(crate) fn retry(
         action,
         destination,
         TuneKind::Reopen(kind),
-        move || {
-            if let Some(store) = crate::root::sports::store(ui) {
-                store.show_details(event, true);
-                store.reload();
-            }
-        },
+        rejected,
     ) {
         dispatch(request, true);
     }
@@ -539,9 +534,6 @@ fn choose(
     rejected: impl FnOnce() + 'static,
 ) -> Option<Rc<Request>> {
     let epoch = LiveTuneEpoch::of(ui)?;
-    if !crate::root::sports::has_own_hub(ui) && crate::root::player::surface(ui).is_some() {
-        return None;
-    }
     let surface = destination.slot();
     let pending = Pending::on(ui, surface)?;
     let active = epoch
@@ -3318,6 +3310,175 @@ mod tests {
                     yield_once().await;
                 }
                 assert_eq!(queued(), 0, "the waiting tile prompt was woken and drained");
+                fx.dispose();
+            })
+        });
+    }
+
+    #[test]
+    fn choose_and_retry_reject_preserve_secondary_regular_window_and_disposal() {
+        use crate::stores::fakes::playback_controllers_tests::FixtureStores;
+        use crate::stores::fakes::playback_controllers_tests::seeded::{
+            SeedOptions, run_seeded_async,
+        };
+
+        struct DropWitness(Option<futures_channel::oneshot::Sender<()>>);
+
+        impl Drop for DropWitness {
+            fn drop(&mut self) {
+                if let Some(tx) = self.0.take() {
+                    let _ = tx.send(());
+                }
+            }
+        }
+
+        fn secondary_window(main_ui: Owner, surface: usize, with_sports_tune: bool) -> Owner {
+            let (owner, ()) = nsh_core::element::create_root(|| {
+                let (store, _local_player) = crate::root::player::build_secondary_player_store_with(
+                    main_ui,
+                    surface,
+                    crate::stores::player::PlayerListener::default(),
+                );
+                let shared = crate::root::shared::share_from(main_ui);
+                let chrome = crate::stores::chrome::ChromeStore::new(
+                    shared.settings_facts(),
+                    crate::stores::chrome::ChromeHooks::default(),
+                );
+                let fixture = crate::stores::window::FixtureStores::default()
+                    .with(store)
+                    .with(shared)
+                    .with(chrome);
+                if with_sports_tune {
+                    fixture.provide();
+                    LiveTuneEpoch::new(surface).provide();
+                } else {
+                    fixture
+                        .with(crate::stores::tune::TuneStore::new(surface))
+                        .provide();
+                }
+            });
+            assert_eq!(crate::root::player::surface(owner), Some(surface));
+            owner
+        }
+
+        run_seeded_async(SeedOptions::default(), |env| {
+            Box::pin(async move {
+                let fx = FixtureStores::new(Rc::clone(&env.runtime));
+                let main_ui = fx.owner;
+                assert_eq!(crate::root::player::surface(main_ui), Some(0));
+
+                // 1. A secondary window (surface 1, live tune present) without
+                //    sports_tune::provide refuses admission cleanly via Pending::on
+                //    without a sports::has_own_hub guard.
+                let unprovided = secondary_window(main_ui, 1, false);
+                assert!(LiveTuneEpoch::of(unprovided).is_some());
+                assert!(Pending::of(unprovided).is_none());
+                let choice = SportsOption::without_evidence(watch_option("generated-game"));
+                assert!(
+                    choose(
+                        unprovided,
+                        choice.clone(),
+                        SportsPlaybackAction::WatchLive,
+                        Destination::Main,
+                        TuneKind::Reopen(Reopen::Retry),
+                        || {},
+                    )
+                    .is_none(),
+                    "a window without sports_tune::provide cannot admit a Sports choice"
+                );
+                unprovided.dispose();
+
+                // 2. A secondary regular window (actual root::player::surface == Some(1),
+                //    sports_tune provided) admits real retry and runs the caller-supplied
+                //    rejected callback once when revalidation fails while current.
+                let secondary_ui = secondary_window(main_ui, 1, true);
+                let (called_tx, called_rx) = futures_channel::oneshot::channel();
+                let (dropped_tx, dropped_rx) = futures_channel::oneshot::channel();
+                let mut called_tx = Some(called_tx);
+                let witness = DropWitness(Some(dropped_tx));
+                let rejected_calls = Rc::new(Cell::new(0usize));
+                let calls = Rc::clone(&rejected_calls);
+                retry(
+                    secondary_ui,
+                    0,
+                    choice.clone(),
+                    Playback::Live,
+                    Reopen::Retry,
+                    move || {
+                        let _keep = witness;
+                        calls.set(calls.get() + 1);
+                        if let Some(tx) = called_tx.take() {
+                            let _ = tx.send(());
+                        }
+                    },
+                );
+                assert!(
+                    LiveTuneEpoch::of(secondary_ui)
+                        .and_then(|epoch| epoch.pending_at(1))
+                        .is_some(),
+                    "retry must hold pending tune work on secondary surface 1"
+                );
+                assert_eq!(
+                    Pending::on(secondary_ui, 0).and_then(|slot| slot.try_with(|w| w.is_some())),
+                    Some(true),
+                    "retry must hold pending work in slot 0 on secondary surface 1"
+                );
+                called_rx
+                    .await
+                    .expect("real retry on secondary surface 1 must invoke rejected callback");
+                dropped_rx
+                    .await
+                    .expect("rejected closure must drop after live retry completes");
+                assert_eq!(
+                    rejected_calls.get(),
+                    1,
+                    "real retry on secondary surface 1 invokes caller presentation callback once"
+                );
+                assert!(
+                    LiveTuneEpoch::of(secondary_ui)
+                        .and_then(|epoch| epoch.pending_at(1))
+                        .is_none(),
+                    "completed rejected retry clears pending tune work on secondary surface 1"
+                );
+
+                // 3. Negative control: disposing the secondary owner while a pending
+                //    retry is in flight drops the rejected closure without invoking it.
+                let (dropped_tx, dropped_rx) = futures_channel::oneshot::channel();
+                let witness = DropWitness(Some(dropped_tx));
+                let stale_calls = Rc::new(Cell::new(0usize));
+                let calls = Rc::clone(&stale_calls);
+                retry(
+                    secondary_ui,
+                    0,
+                    choice,
+                    Playback::Live,
+                    Reopen::Retry,
+                    move || {
+                        let _keep = witness;
+                        calls.set(calls.get() + 1);
+                    },
+                );
+                assert!(
+                    LiveTuneEpoch::of(secondary_ui)
+                        .and_then(|epoch| epoch.pending_at(1))
+                        .is_some(),
+                    "disposal negative control must start with pending tune work on secondary surface 1"
+                );
+                assert_eq!(
+                    Pending::on(secondary_ui, 0).and_then(|slot| slot.try_with(|w| w.is_some())),
+                    Some(true),
+                    "disposal negative control must hold pending slot-0 work before disposal"
+                );
+                secondary_ui.dispose();
+                dropped_rx
+                    .await
+                    .expect("disposed retry task must complete and drop rejected closure");
+                assert_eq!(
+                    stale_calls.get(),
+                    0,
+                    "disposed secondary owner must not run rejected presentation callback"
+                );
+
                 fx.dispose();
             })
         });
