@@ -112,6 +112,13 @@ CLAIMS = {
         "busy_non_remote_holds_and_returns_local",
         "disconnected_reply_is_noop",
     ),
+    "SportsReservation": (
+        "surface_only_stale_release_clobbers_successor",
+        "stage_inherit_stale_inert_and_current_restores_once",
+        "stale_revision_release_is_noop",
+        "supersede_inherits_parked_and_advances_rev",
+        "reservation_owner_safe",
+    ),
     "SportsAnswers": (
         "ambient_runtime_misroutes_across_roots",
         "scoped_two_root_linked_unconfirm_and_expiry_positive",
@@ -199,6 +206,18 @@ MUTATIONS = (
         "(cond (supportsCmd st p)\n        (record st {",
         "(cond true\n        (record st {",
         "ineligible_remote_pause_is_noop",
+    ),
+    (
+        "SportsReservation",
+        "    (cond (eqb st.activeRev r)\n      (cond (eqb st.parkedSession 0)",
+        "    (cond true\n      (cond (eqb st.parkedSession 0)",
+        "stale_revision_release_is_noop",
+    ),
+    (
+        "SportsReservation",
+        "    (record st {\n      activeRev = st.nextRev;",
+        "    (record st {\n      parkedSession = 0;\n      activeRev = st.nextRev;",
+        "supersede_inherits_parked_and_advances_rev",
     ),
     ("SportsAnswers", "targetScoped r _ = r", "targetScoped r st = st.ambientRt", "scoped_roots_isolated_confirm"),
     (
@@ -292,6 +311,11 @@ COMPANIONS = {
             "iptv-app/src/stores/fakes/window_tests.rs",
             "w_chrome_defaults_do_not_grant_key_hints_or_commands_to_a_missing_window",
         ),
+    ],
+    "SportsReservation": [
+        ("iptv-presentation/src/playback/tune.rs", "a_release_answer_for_another_reservation_restores_nothing"),
+        ("iptv-presentation/src/playback/tune.rs", "a_choice_over_a_reservation_already_released_still_takes_its_ticket"),
+        ("iptv-app/src/root/sports_watch.rs", "row45_abandon_unstarted_resumes_parked_session_for_unpublished_verified_choice"),
     ],
     "SportsAnswers": [
         (
