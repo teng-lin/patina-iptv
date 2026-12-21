@@ -127,10 +127,13 @@ impl<M: Panel> Sessions<M> {
     pub(super) fn inspect<R>(surface: usize, read: impl FnOnce(&M::Projection) -> R) -> Option<R> {
         let (active, snapshot) = global::<Self>()
             .with_untracked(|s| s.slots.get(surface).map(|w| (w.active, w.snapshot)))?;
-        let _b = active
-            .get_untracked()
-            .filter(|b| b.owner.is_live() && b.model.visible())?;
-        snapshot.with_untracked(|p| p.as_ref().map(|(_, projection)| read(projection)))
+        let b = active.get_untracked().filter(|b| b.owner.is_live())?;
+        // Read the snapshot even when hidden. Otherwise a hide observed here
+        // can coalesce with a reappearance without retiring the old version.
+        snapshot.with_untracked(|p| {
+            let (stamp, projection) = p.as_ref()?;
+            (stamp.mount == b.mount && b.model.visible()).then(|| read(projection))
+        })
     }
     #[cfg(any(test, feature = "mixed-screens"))]
     pub(super) fn send<F, R>(stamp: Stamp, resolve: impl FnOnce(&M::Projection) -> Option<F>) -> R
@@ -161,13 +164,15 @@ impl<M: Panel> Sessions<M> {
         };
         let Some(b) = active
             .get_untracked()
-            .filter(|b| b.mount == stamp.mount && b.owner.is_live() && b.model.visible())
+            .filter(|b| b.mount == stamp.mount && b.owner.is_live())
         else {
             return R::default();
         };
+        // As in inspect, observing a hidden binding must refresh its snapshot
+        // before rejecting the input, including inside a reactive batch.
         let apply = snapshot.with_untracked(|p| {
             let (current, projection) = p.as_ref()?;
-            if *current != stamp {
+            if *current != stamp || !b.model.visible() {
                 return None;
             }
             resolve(projection)
@@ -193,6 +198,7 @@ mod tests {
     #[derive(Clone, Copy)]
     struct FakePanel {
         visible: Signal<bool>,
+        covered: Memo<bool>,
         value: Signal<u32>,
     }
 
@@ -206,7 +212,7 @@ mod tests {
         type Projection = u32;
         type Frame = FakeFrame;
         fn visible(self) -> bool {
-            self.visible.get()
+            self.visible.get() && !self.covered.get()
         }
         fn project(self) -> u32 {
             self.value.get()
@@ -226,6 +232,199 @@ mod tests {
         root.dispose();
     }
 
+    fn visibility_fixture() -> (Owner, FakePanel, Signal<bool>, Memo<FakeFrame>) {
+        let (owner, (panel, covered, frame)) = nsh_core::element::create_root(|| {
+            let covered = signal(false);
+            let panel = FakePanel {
+                visible: signal(true),
+                covered: computed(move || covered.get()),
+                value: signal(10),
+            };
+            Sessions::bind(0, panel, None);
+            (panel, covered, Sessions::<FakePanel>::frame(0))
+        });
+        (owner, panel, covered, frame)
+    }
+
+    fn send(stamp: Stamp) -> bool {
+        Sessions::<FakePanel>::send(stamp, |_| Some(|_: FakePanel| true))
+    }
+
+    #[test]
+    fn flushed_hide_and_observed_same_batch_hide_fence_old_commands() {
+        let rt = nsh_core::element::Runtime::default();
+        let _guard = rt.enter();
+        let (owner, panel, _covered, frame) = visibility_fixture();
+        let first = frame.get_untracked().stamp.expect("open frame");
+        assert!(send(first));
+
+        // Separate reactive rounds, with no intermediate frame read.
+        panel.visible.set(false);
+        panel.visible.set(true);
+        let reopened = frame.get_untracked().stamp.expect("reopened frame");
+        assert!(reopened.version > first.version);
+        assert!(!send(first));
+        assert!(send(reopened));
+
+        // A frame read inside the batch observes the hidden state explicitly.
+        nsh_core::element::batch(|| {
+            panel.visible.set(false);
+            assert_eq!(frame.get_untracked(), FakeFrame::default());
+            assert!(!send(reopened));
+            panel.visible.set(true);
+        });
+        let latest = frame.get_untracked().stamp.expect("visible frame");
+        assert!(latest.version > reopened.version);
+        assert!(!send(reopened));
+        assert!(send(latest));
+        owner.dispose();
+        assert_eq!(frame.get_untracked(), FakeFrame::default());
+        assert!(!send(latest));
+    }
+
+    #[test]
+    fn dispatch_observes_hidden_state_before_same_batch_reappearance() {
+        let rt = nsh_core::element::Runtime::default();
+        let _guard = rt.enter();
+        let (owner, _panel, covered, frame) = visibility_fixture();
+        let first = frame.get_untracked().stamp.expect("open frame");
+        nsh_core::element::batch(|| {
+            covered.set(true);
+            assert!(!send(first));
+            covered.set(false);
+        });
+        let reopened = frame.get_untracked().stamp.expect("reopened frame");
+        assert!(
+            reopened.version > first.version,
+            "dispatch observed the cover"
+        );
+        assert!(!send(first));
+        assert!(send(reopened));
+        owner.dispose();
+    }
+
+    #[test]
+    fn inspect_observes_hidden_state_before_same_batch_reappearance() {
+        let rt = nsh_core::element::Runtime::default();
+        let _guard = rt.enter();
+        let (owner, panel, _covered, frame) = visibility_fixture();
+        let first = frame.get_untracked().stamp.expect("open frame");
+        nsh_core::element::batch(|| {
+            panel.visible.set(false);
+            assert_eq!(Sessions::<FakePanel>::inspect(0, |p| *p), None);
+            panel.visible.set(true);
+        });
+        let latest = frame.get_untracked().stamp.expect("visible frame");
+        assert!(latest.version > first.version, "inspect observed the hide");
+        assert!(!send(first));
+        assert_eq!(Sessions::<FakePanel>::inspect(0, |p| *p), Some(10));
+        assert!(send(latest));
+        owner.dispose();
+    }
+
+    #[cfg(feature = "mixed-pilot")]
+    #[test]
+    fn search_close_captured_before_observed_cover_cannot_close_uncovered_search() {
+        use crate::screens::search_view::model::{Control, HeaderLayout, HeaderModel};
+        use crate::stores::{
+            fakes::search::{FakeSearchPort, hooks},
+            ports::{BoxFuture, KeyboardPort, NoticePort, StoreNotice, TaskPort},
+            search::{SearchRegistry, SearchStore},
+            surfaces::SurfacesStore,
+        };
+
+        struct Quiet;
+        impl TaskPort for Quiet {
+            fn spawn(&self, _task: BoxFuture<()>) {}
+        }
+        impl NoticePort for Quiet {
+            fn notify(&self, _notice: StoreNotice) {}
+        }
+        impl KeyboardPort for Quiet {
+            fn dismiss_keyboard(&self) {}
+        }
+
+        let rt = nsh_core::element::Runtime::default();
+        let _guard = rt.enter();
+        let (owner, (search, covered, touches, frame)) = nsh_core::element::create_root(|| {
+            let search = SearchStore::new(
+                0,
+                SearchRegistry::new(),
+                FakeSearchPort::default(),
+                Quiet,
+                Quiet,
+                Quiet,
+                SurfacesStore::new(),
+                hooks(),
+            );
+            search.open();
+            let covered = signal(false);
+            let touches = signal(0);
+            let model = HeaderModel::new(
+                search,
+                TouchHook::new(move || touches.update(|n| *n += 1)),
+                computed(move || covered.get()),
+                computed(|| true),
+                computed(|| true),
+                computed(|| HeaderLayout {
+                    scale: 1.0,
+                    button_text_size: 16.0,
+                    caption_text_size: 15.0,
+                    compact: false,
+                }),
+            );
+            Sessions::bind(0, model, None);
+            (search, covered, touches, Sessions::<HeaderModel>::frame(0))
+        });
+        let stamp = || {
+            let f = frame.get_untracked();
+            assert!(f.close.is_some());
+            Stamp {
+                surface: 0,
+                mount: f.mount,
+                version: f.revision,
+            }
+        };
+        let close = |stamp| {
+            Sessions::<HeaderModel>::send(stamp, |p| {
+                let query_revision = p.as_ref()?.query_revision;
+                Some(move |model: HeaderModel| model.dispatch(Control::Close, query_revision))
+            });
+        };
+        let first = stamp();
+        nsh_core::element::batch(|| {
+            covered.set(true);
+            close(first);
+            assert!(search.is_open());
+            assert_eq!(touches.get_untracked(), 0);
+            covered.set(false);
+        });
+        close(first);
+        assert!(search.is_open(), "the pre-cover command must be retired");
+        assert_eq!(touches.get_untracked(), 0);
+        close(stamp());
+        assert!(!search.is_open());
+        assert_eq!(touches.get_untracked(), 1);
+        owner.dispose();
+    }
+
+    #[test]
+    fn unobserved_same_batch_toggle_has_no_new_published_identity() {
+        let rt = nsh_core::element::Runtime::default();
+        let _guard = rt.enter();
+        let (owner, panel, _covered, frame) = visibility_fixture();
+        let first = frame.get_untracked();
+        nsh_core::element::batch(|| {
+            panel.visible.set(false);
+            panel.visible.set(true);
+        });
+        // Neither the projection nor the visibility seen by the reactive
+        // graph changed. Transition history belongs to the feature's owner.
+        assert_eq!(frame.get_untracked(), first);
+        assert!(send(first.stamp.expect("open frame")));
+        owner.dispose();
+    }
+
     #[test]
     fn all_desktop_surfaces_bind_dispatch_and_guard_out_of_range_indices() {
         run_in_runtime(|| {
@@ -235,6 +434,7 @@ mod tests {
                 let (owner, panel) = nsh_core::element::create_root(|| {
                     let panel = FakePanel {
                         visible: signal(true),
+                        covered: computed(|| false),
                         value: signal((surface as u32 + 1) * 10),
                     };
                     Sessions::bind(surface, panel, None);
@@ -248,6 +448,7 @@ mod tests {
             let (bad_owner, ()) = nsh_core::element::create_root(|| {
                 let panel = FakePanel {
                     visible: signal(true),
+                    covered: computed(|| false),
                     value: signal(999),
                 };
                 Sessions::bind(crate::playback::player::SURFACES, panel, None);
@@ -312,6 +513,7 @@ mod tests {
             let (first_owner, first_panel) = nsh_core::element::create_root(|| {
                 let panel = FakePanel {
                     visible: signal(true),
+                    covered: computed(|| false),
                     value: signal(100),
                 };
                 Sessions::bind(
@@ -352,6 +554,7 @@ mod tests {
             let (second_owner, second_panel) = nsh_core::element::create_root(|| {
                 let panel = FakePanel {
                     visible: signal(true),
+                    covered: computed(|| false),
                     value: signal(200),
                 };
                 Sessions::bind(surface, panel, None);
