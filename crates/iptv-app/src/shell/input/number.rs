@@ -100,8 +100,13 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action) -> bool {
             arm(ui);
             true
         }
-        Action::Select if crate::root::panels::channel_number_active(ui) => {
-            let target = crate::root::panels::take_channel_number(ui);
+        Action::Select => {
+            let Some(target) = crate::root::panels::take_active_channel_number(ui) else {
+                // Inactive Select falls through to the same reset as other
+                // non-digit keys. Back leaves an inactive buffer untouched.
+                crate::root::panels::take_channel_number(ui);
+                return false;
+            };
             commit(ui, target);
             true
         }

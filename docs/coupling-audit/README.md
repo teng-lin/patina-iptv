@@ -100,3 +100,40 @@ eligibility, run the sequence, handle stale results or repeat a fallback.
 The operation should remove a caller obligation without adding an ambient
 lookup. Run the Rust examples, try a deliberately broken transition and
 compare the scanner report. Only then decide which forwarders can disappear.
+
+## Follow-up on the 29 remaining pairs
+
+At `6b39d8852`, 29 of the 44 rows marked `repeated` still matched by file,
+caller and both callees. The table groups those rows by decision. A changed
+name can remove a match, so review the surviving code as well as the count.
+
+| Rows | Callers | Decision and limits |
+| ---: | --- | --- |
+| 2 | Guide rebuild and settle | `group_preview_owed_untracked` compares focus with the mounted list in one window, without subscribing. |
+| 2 | Shift+F10 and Guide menu | The desktop shortcut checks the exact Groups input owner, then settles before reading the group. Menu dispatch retains pane-specific behavior for Groups, Rail and Guide. |
+| 2 | Browse target and pending zap | `guide_source` tracks guide and library changes together. A matching pending target that disappeared must not fall back to a different channel. |
+| 2 | Fullscreen playback and PiP entry | `close_if_open` avoids firing the close hook for a closed list. Both paths are commands and check visibility without subscribing. |
+| 2 | Recording and VOD starts | `admit_on_demand` checks the player and Cast before departure. Only recording releases live viewing here. Each caller retains its resume and fullscreen order. |
+| 2 | Retry and reauthorization | `continue_surface_reopen` offers the old session to the opener first. Retry clears parked state before starting a session. Reauthorization clears it only on success. Retry reports for a window's primary surface, reauthorization for surface zero. |
+| 2 | Touch zap and key down | `keep_if_shown` refreshes a visible bar. Only touch zap shows the playing banner instead when the bar is hidden. |
+| 2 | Play bar binding and visibility | `surface_allows` owns the fullscreen and key-hint rule. |
+| 2 | Toast and layer placement | `visible_height` reads size only while visible. Each caller still owns its placement fallback. |
+| 2 | Sports pick and previous | `watch_confirmed_live` resolves a current choice and validates the airing. A failed lookup leaves each caller's own fallback intact. |
+| 2 | Sports Back and modal input | `input_target` gives a permitted notice first refusal. Back retains its consumed result when the store is absent. |
+| 2 | Host Back binding and dispatch | `back_controls` reads common panel and menu facts. Only the host binding subscribes. The rail test also checks hints, lists and the picker. |
+| 2 | Channel-number Back and Select | An active unmatched number consumes the key. Inactive Select still resets the buffer once. Inactive Back leaves it alone. |
+| 2 | Key down and pending long press | `keep_controls` checks visibility once per control. A deadline extends the hold. Key down alone counts as use. |
+| 1 | Startup failure installation | `store_failed_in` can install or replace a failure and preserve an in-progress retry. Existing-failure edits cannot create a failure. |
+
+Three original keys remain. The checks in `keep_controls` and Guide menu
+dispatch now have one caller sequence each. Installation deliberately stays
+separate from editing a failure. The new pairs inside the shared playback
+operations are expected. Check that callers cannot bypass them.
+
+For a local comparison, intersect the first four tab-separated fields of
+the audited `repeated` rows with the scanner's `protocol-candidates.tsv`
+at each revision. The full candidate set went from 280 to 244 (43 removed,
+7 added). The scanner counted 35 fewer root call sites but five more root
+forwarders and 13 more owner parameters. Those costs matter when deciding
+whether to extract another operation. Prefer an existing boundary when
+only one caller needs the decision.

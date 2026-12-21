@@ -640,8 +640,7 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
             if crate::playback::pip::in_window(ui) {
                 return;
             }
-            if context(&ui) == Context::Groups && crate::root::guide::focus_pane(ui) == Pane::Groups
-            {
+            if owner(ui) == InputOwner::Pane(Pane::Groups) {
                 crate::root::chrome::apply(
                     ui,
                     crate::root::chrome::ChromeCommand::SetInput(Input::Keys),
@@ -879,7 +878,7 @@ fn key_event(
     // A key going down keeps the panels and the play bar up: a press that
     // waits to tell short from long must not find them gone on release.
     if phase != Phase::Up {
-        keep_controls(ui);
+        keep_controls(ui, None);
     }
     let t = nsh_core::time::Instant::now();
     let here = surface(ui, key);
@@ -931,7 +930,7 @@ fn key_event(
     let waiting = nav.borrow().presses.long_deadline_ms();
     // (Another key's release leaves a waiting press as it is.)
     match waiting {
-        Some(at) if phase != Phase::Up => keep_controls_until(ui, at + 50),
+        Some(at) if phase != Phase::Up => keep_controls(ui, Some(at + 50)),
         Some(_) => {}
         None => {
             let ending = nav
@@ -1163,15 +1162,16 @@ fn details_on_top(ui: nsh_core::prelude::Owner) -> bool {
     }
 }
 
-/// A key going down counts as use of the panels and the play bar on
-/// screen, as an applied key does (`apply`).
-fn keep_controls(ui: nsh_core::prelude::Owner) {
+/// A key down counts as use. While waiting to distinguish a long press,
+/// extend the same visible controls to the deadline without revealing any.
+fn keep_controls(ui: nsh_core::prelude::Owner, until_ms: Option<u64>) {
+    use crate::root::panels::PanelCommand;
+
     if crate::root::panels::shown_untracked(ui) != iptv_presentation::panels::Shown::Hidden {
-        crate::root::panels::command(ui, crate::root::panels::PanelCommand::Touch);
+        let command = until_ms.map_or(PanelCommand::Touch, PanelCommand::KeepUntil);
+        crate::root::panels::command(ui, command);
     }
-    if untracked(|| crate::root::play_bar::shows(ui)) {
-        crate::root::play_bar::used(ui);
-    }
+    crate::root::play_bar::keep_if_shown(ui, until_ms);
 }
 
 /// The release of a key a prompt took or cut short: it is no longer
@@ -1208,16 +1208,6 @@ fn release_controls(ui: nsh_core::prelude::Owner) {
     }
     if crate::root::play_bar::holding_untracked(ui) {
         crate::root::play_bar::release_hold(ui);
-    }
-}
-
-/// Keeps a shown card or play bar until at least `at` (ms).
-fn keep_controls_until(ui: nsh_core::prelude::Owner, at: u64) {
-    if crate::root::panels::shown_untracked(ui) != iptv_presentation::panels::Shown::Hidden {
-        crate::root::panels::command(ui, crate::root::panels::PanelCommand::KeepUntil(at));
-    }
-    if untracked(|| crate::root::play_bar::shows(ui)) {
-        crate::root::play_bar::keep_until(ui, at);
     }
 }
 

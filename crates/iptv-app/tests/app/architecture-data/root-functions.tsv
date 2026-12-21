@@ -30,9 +30,10 @@ root/cast.rs	volume	entry-point	The root workflow is invoked with a live or reti
 root/channels_list.rs	back	entry-point	-
 root/channels_list.rs	build_channels_list_store	builder-or-workflow	-
 root/channels_list.rs	close	command	-
+root/channels_list.rs	close_if_open	builder-or-workflow	-
 root/channels_list.rs	follow	command	-
 root/channels_list.rs	is_open	entry-point	-
-root/channels_list.rs	is_open_untracked	fact	-
+root/channels_list.rs	is_open_untracked	builder-or-workflow	-
 root/channels_list.rs	key	entry-point	-
 root/channels_list.rs	open	command	-
 root/channels_list.rs	pane	entry-point	Input surface routing accepts either window and sees absent startup/closed owners.
@@ -112,6 +113,7 @@ root/guide.rs	focus_now_untracked	fact	-
 root/guide.rs	focus_pane	entry-point	-
 root/guide.rs	focus_preview	command	-
 root/guide.rs	focus_untracked	builder-or-workflow	-
+root/guide.rs	group_preview_owed_untracked	builder-or-workflow	-
 root/guide.rs	groups_width	entry-point	Organization is mounted for both windows and its edits/settings hooks can outlive a surface callback.
 root/guide.rs	guide_header_now	forwarder	-
 root/guide.rs	header_now	forwarder	-
@@ -232,6 +234,7 @@ root/menu.rs	has_focused_channel_answer	builder-or-workflow	-
 root/menu.rs	has_group_options	entry-point	Main and secondary both build the channel-list hooks.
 root/menu.rs	has_horizontal_stepper	entry-point	-
 root/menu.rs	invalidate_shifted_context	command	-
+root/menu.rs	is_any_open	builder-or-workflow	-
 root/menu.rs	is_description_open	entry-point	-
 root/menu.rs	is_description_open_untracked	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
 root/menu.rs	is_menu_open	entry-point	-
@@ -318,6 +321,7 @@ root/panels.rs	show_playing	builder-or-workflow	-
 root/panels.rs	shown	entry-point	-
 root/panels.rs	shown_untracked	entry-point	-
 root/panels.rs	snapshot_untracked	entry-point	-
+root/panels.rs	take_active_channel_number	builder-or-workflow	-
 root/panels.rs	take_channel_number	builder-or-workflow	-
 root/panels.rs	touch_zap_act	forwarder	-
 root/panels.rs	touch_zap_changes_channel	forwarder	-
@@ -351,11 +355,10 @@ root/play_bar.rs	back_from	builder-or-workflow	-
 root/play_bar.rs	bind	builder-or-workflow	-
 root/play_bar.rs	build_play_bar_store	builder-or-workflow	-
 root/play_bar.rs	captures	decision	-
-root/play_bar.rs	height	forwarder	-
 root/play_bar.rs	hide	entry-point	-
 root/play_bar.rs	holding_untracked	entry-point	-
 root/play_bar.rs	hover	command	-
-root/play_bar.rs	keep_until	builder-or-workflow	-
+root/play_bar.rs	keep_if_shown	forwarder	-
 root/play_bar.rs	key	builder-or-workflow	-
 root/play_bar.rs	label	builder-or-workflow	-
 root/play_bar.rs	open_live_games	builder-or-workflow	-
@@ -368,6 +371,7 @@ root/play_bar.rs	shows	builder-or-workflow	-
 root/play_bar.rs	strip_open	builder-or-workflow	-
 root/play_bar.rs	tapped	builder-or-workflow	-
 root/play_bar.rs	used	command	-
+root/play_bar.rs	visible_height	builder-or-workflow	-
 root/player.rs	backdrop_clear	builder-or-workflow	-
 root/player.rs	build_player_store_with	builder-or-workflow	-
 root/player.rs	build_secondary_player_store_with	builder-or-workflow	-
@@ -490,10 +494,11 @@ root/shared.rs	favorites	entry-point	Both windows build search hooks with distin
 root/shared.rs	favorites_contains	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
 root/shared.rs	guide_data	fact	-
 root/shared.rs	guide_pages	entry-point	Both windows install guide hooks; guide and layout evaluation use the originating Owner.
+root/shared.rs	guide_source	builder-or-workflow	-
 root/shared.rs	has_vod	fact	-
 root/shared.rs	library_catalog_shown	fact	-
 root/shared.rs	library_catalog_shown_untracked	fact	-
-root/shared.rs	library_shown	fact	-
+root/shared.rs	library_shown	forwarder	-
 root/shared.rs	library_shown_untracked	fact	-
 root/shared.rs	library_version	fact	-
 root/shared.rs	list_version	fact	-
@@ -504,6 +509,7 @@ root/shared.rs	settings_version	entry-point	-
 root/shared.rs	share_from	builder-or-workflow	-
 root/shared.rs	theme_facts	builder-or-workflow	-
 root/shared.rs	with_favorites	builder-or-workflow	-
+root/sports.rs	back	builder-or-workflow	-
 root/sports.rs	choice_for	forwarder	-
 root/sports.rs	explore	builder-or-workflow	-
 root/sports.rs	exploring	entry-point	-
@@ -511,6 +517,7 @@ root/sports.rs	fixture_explore_offered	builder-or-workflow	-
 root/sports.rs	has_own_hub	builder-or-workflow	-
 root/sports.rs	in_panel	builder-or-workflow	-
 root/sports.rs	install	builder-or-workflow	-
+root/sports.rs	key	builder-or-workflow	-
 root/sports.rs	live_tv_chosen	builder-or-workflow	-
 root/sports.rs	main_window	builder-or-workflow	-
 root/sports.rs	mappings_changed	builder-or-workflow	-
@@ -526,7 +533,7 @@ root/sports.rs	search_offered	builder-or-workflow	-
 root/sports.rs	store	fact	-
 root/sports.rs	verified_live_listing	builder-or-workflow	-
 root/sports.rs	visible	builder-or-workflow	-
-root/sports.rs	watch_notice_allowed	entry-point	-
+root/sports.rs	watch_notice_allowed	builder-or-workflow	-
 root/sports/artwork.rs	Artwork::configured	builder-or-workflow	-
 root/sports/artwork.rs	Artwork::retire	builder-or-workflow	-
 root/sports/artwork.rs	Artwork::source	builder-or-workflow	-

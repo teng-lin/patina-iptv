@@ -450,9 +450,15 @@ impl PlayBarCoord {
     }
 }
 
-pub(crate) fn shows(owner: Owner) -> bool {
+/// Whether the current view mode and input presentation allow the play bar to
+/// show (fullscreen, and on non-TV devices not hidden behind key navigation).
+fn surface_allows(owner: Owner) -> bool {
     crate::root::chrome::mode(owner) == ViewMode::Fullscreen
         && (idiom() == Idiom::Tv || !crate::root::chrome::keys_shown(owner))
+}
+
+pub(crate) fn shows(owner: Owner) -> bool {
+    surface_allows(owner)
         && shown(owner)
         && !crate::playback::multiview::is_open(owner)
         && available()
@@ -469,9 +475,7 @@ pub(crate) fn bind(owner: Owner) {
         bar.bind_strip();
     }
     effect(move || {
-        let away = crate::root::chrome::mode(owner) != ViewMode::Fullscreen
-            || (idiom() != Idiom::Tv && crate::root::chrome::keys_shown(owner));
-        if away && store(owner).is_some_and(PlayBarStore::shown_untracked) {
+        if !surface_allows(owner) && store(owner).is_some_and(PlayBarStore::shown_untracked) {
             hide(owner);
         }
     });
@@ -497,11 +501,16 @@ pub(crate) fn bind(owner: Owner) {
     });
 }
 
-pub(crate) fn height(owner: Owner) -> f32 {
+fn height(owner: Owner) -> f32 {
     if let Some(size) = store(owner).and_then(PlayBarStore::size) {
         return size.height.0;
     }
     estimated_height(PlayBarCoord(owner).show_timeline())
+}
+
+/// The play bar's height while it is visible on screen (tracked).
+pub(crate) fn visible_height(owner: Owner) -> Option<f32> {
+    shows(owner).then(|| height(owner))
 }
 
 pub(crate) fn pointer_moved(owner: Owner) {
@@ -519,8 +528,14 @@ pub(crate) fn remote(owner: Owner) {
     PlayBarCoord(owner).show(PlayBarCommand::Remote);
 }
 
-pub(crate) fn keep_until(owner: Owner, at: u64) {
-    PlayBarCoord(owner).command(PlayBarCommand::KeepUntil(at));
+/// Refresh only a visible bar. A pending long press extends its deadline.
+pub(crate) fn keep_if_shown(owner: Owner, until_ms: Option<u64>) -> bool {
+    let visible = untracked(|| shows(owner));
+    if visible {
+        PlayBarCoord(owner)
+            .command(until_ms.map_or(PlayBarCommand::Used, PlayBarCommand::KeepUntil));
+    }
+    visible
 }
 
 pub(crate) fn release_hold(owner: Owner) {
@@ -952,5 +967,83 @@ mod classification_tests {
             );
         });
         owner.dispose();
+    }
+
+    #[test]
+    fn play_bar_surface_allows_visible_height_and_keep_if_shown_preserve_subscriptions() {
+        use std::cell::Cell;
+
+        use crate::stores::chrome::ChromeCommand;
+        use crate::stores::fakes::playback_controllers_tests::with_fixture;
+
+        with_fixture(|fx| {
+            let ui = fx.owner;
+            bind(ui);
+
+            // Initially in Guide mode: surface_allows is false, visible_height is None.
+            assert!(!surface_allows(ui));
+            assert_eq!(visible_height(ui), None);
+            assert!(!keep_if_shown(ui, None));
+
+            // Track visible_height reactively across mode, bar visibility, and size.
+            let height_runs = Rc::new(Cell::new(0usize));
+            let height_runs_inner = Rc::clone(&height_runs);
+            let tracked_height = computed(move || {
+                height_runs_inner.set(height_runs_inner.get() + 1);
+                visible_height(ui)
+            });
+            assert_eq!(tracked_height.get(), None);
+            assert_eq!(height_runs.get(), 1);
+
+            // Enter Fullscreen and show the play bar via pointer.
+            fx.chrome.apply(ChromeCommand::ApplyMode(
+                crate::kit::mode::Action::EnterFullscreen,
+            ));
+            fx.chrome.apply(ChromeCommand::SetInput(crate::Input::Keys));
+            assert_eq!(surface_allows(ui), idiom() == Idiom::Tv);
+            fx.chrome
+                .apply(ChromeCommand::SetInput(crate::Input::Pointer));
+            assert!(surface_allows(ui));
+            fx.play_bar.command(PlayBarCommand::PointerMoved);
+            assert!(shows(ui));
+            assert!(tracked_height.get().is_some());
+
+            // Measured size updates visible_height reactively while shown.
+            fx.play_bar.set_size(Some(Size::new(px(1280.0), px(96.0))));
+            assert_eq!(tracked_height.get(), Some(96.0));
+
+            // keep_if_shown returns true when shown and does NOT subscribe an
+            // outer computed to play bar visibility changes.
+            let used_runs = Rc::new(Cell::new(0usize));
+            let used_runs_inner = Rc::clone(&used_runs);
+            let used_probe = computed(move || {
+                used_runs_inner.set(used_runs_inner.get() + 1);
+                keep_if_shown(ui, None)
+            });
+            assert!(used_probe.get());
+            assert_eq!(used_runs.get(), 1);
+
+            assert!(keep_if_shown(ui, Some(1000)));
+            assert!(holding_untracked(ui));
+            release_hold(ui);
+            assert!(!holding_untracked(ui));
+
+            // Leaving Fullscreen triggers bind's effect to hide the bar and
+            // collapses visible_height back to None without re-running used_probe.
+            fx.chrome.apply(ChromeCommand::ApplyMode(
+                crate::kit::mode::Action::ShowGuide,
+            ));
+            assert!(!surface_allows(ui));
+            assert!(!fx.play_bar.shown_untracked());
+            assert_eq!(tracked_height.get(), None);
+            assert!(used_probe.get(), "the untracked result stays cached");
+            assert_eq!(
+                used_runs.get(),
+                1,
+                "keep_if_shown must read shows() untracked"
+            );
+            assert!(!keep_if_shown(ui, None));
+            fx.dispose();
+        });
     }
 }

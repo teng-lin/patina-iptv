@@ -1544,6 +1544,24 @@ pub(crate) fn watch_club_listing(ui: Owner, cup: iptv_runtime::sports::GuideCupA
     );
 }
 
+/// Resolves a confirmed live option to its published choice and starts
+/// watching it from the player.
+fn watch_confirmed_live(ui: Owner, event: &EventKey, option: &WatchOption, at: i64) -> bool {
+    let Some(choice) = crate::root::sports::choice_for(ui, option)
+        .filter(|choice| choice.option.confirms_live(event, at))
+    else {
+        return false;
+    };
+    watch(
+        ui,
+        choice,
+        SportsPlaybackAction::WatchLive,
+        From::Player,
+        || {},
+    );
+    true
+}
+
 /// The previous channel (Right): a game it played comes back as a game,
 /// through the game's own path; anything else, or a game whose verified
 /// airing is gone, plays as a channel. Returns whether it took the key.
@@ -1570,19 +1588,7 @@ pub(crate) fn previous(ui: Owner, key: &str) -> bool {
         tune_listing(ui, row, Playback::Live, selection);
         return true;
     }
-    let Some(choice) = crate::root::sports::choice_for(ui, &game.option)
-        .filter(|choice| choice.option.confirms_live(&game.event, now()))
-    else {
-        return false;
-    };
-    watch(
-        ui,
-        choice,
-        SportsPlaybackAction::WatchLive,
-        From::Player,
-        || {},
-    );
-    true
+    watch_confirmed_live(ui, &game.event, &game.option, now())
 }
 
 // --- The viewer's answers ---------------------------------------------
@@ -2205,18 +2211,10 @@ pub(crate) fn pick(ui: Owner, event: &EventKey) {
         .into_iter()
         .map(|choice| choice.option)
         .collect();
-    if let Some(option) = lineup
+    if lineup
         .first()
-        .filter(|option| option.confirms_live(event, now))
-        && let Some(choice) = crate::root::sports::choice_for(ui, option)
+        .is_some_and(|option| watch_confirmed_live(ui, event, option, now))
     {
-        watch(
-            ui,
-            choice,
-            SportsPlaybackAction::WatchLive,
-            From::Player,
-            || {},
-        );
         return;
     }
     // The order the tile named one from: the viewer's confirmed lead it.

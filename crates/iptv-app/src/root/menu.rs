@@ -278,6 +278,11 @@ pub(crate) fn is_description_open_untracked(owner: Owner) -> bool {
     store(owner).is_some_and(|s| s.is_description_open_untracked())
 }
 
+/// Whether the context menu or program description popup is open (tracked).
+pub(crate) fn is_any_open(owner: Owner) -> bool {
+    store(owner).is_some_and(|s| s.is_menu_open() || s.is_description_open())
+}
+
 pub(crate) fn has_horizontal_stepper(owner: Owner) -> bool {
     store(owner).is_some_and(|s| s.has_horizontal_stepper())
 }
@@ -419,4 +424,38 @@ pub(crate) fn has_focused_channel_answer(ui: Owner) -> bool {
             .then_some(())
     })
     .is_some()
+}
+
+#[cfg(test)]
+mod is_any_open_tests {
+    use super::*;
+    use crate::stores::fakes::playback_controllers_tests::with_fixture;
+    use crate::stores::window::FixtureStores;
+
+    #[test]
+    fn is_any_open_tracks_description_and_handles_missing_and_disposed_owners() {
+        with_fixture(|fx| {
+            let (empty, ()) = nsh_core::element::create_root(|| {
+                FixtureStores::default().provide();
+            });
+            assert!(!is_any_open(empty));
+            empty.dispose();
+            let owner = fx.owner;
+            let open = owner.run(move || computed(move || is_any_open(owner)));
+            assert!(!open.get());
+            let origin = Origin {
+                channel: 0,
+                program_start: 0,
+            };
+            open_description(owner, origin);
+            assert!(open.get());
+            assert!(untracked(|| is_any_open(owner)));
+            close_description(owner);
+            assert!(!open.get());
+            open_description(owner, origin);
+            assert!(open.get());
+            fx.dispose();
+            assert!(!is_any_open(owner));
+        });
+    }
 }

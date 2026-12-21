@@ -310,3 +310,105 @@ fn reconcile_playing_channel_preserves_follow_and_row_dropped_contracts() {
         })
     });
 }
+
+#[test]
+fn continue_surface_reopen_respects_opener_refusal_aborts_and_report_scope() {
+    use crate::root::player::{PlayerListener, PlayerReport, build_player_store_with};
+    use crate::stores::shared::SharedStore;
+    use crate::stores::window::FixtureStores;
+    use iptv_presentation::playback::Reopen;
+    use std::cell::{Cell, RefCell};
+
+    run_headless_async(|_runtime| {
+        Box::pin(async move {
+            let reports = Rc::new(RefCell::new(Vec::new()));
+            let reopen_claims: Rc<Cell<bool>> = Rc::new(Cell::new(true));
+            let seen_reopens: Rc<RefCell<Vec<(usize, u64, Reopen)>>> = Rc::default();
+
+            let (owner, host_player) = create_root(|| {
+                let reports_cb = Rc::clone(&reports);
+                let claim = Rc::clone(&reopen_claims);
+                let seen = Rc::clone(&seen_reopens);
+                let listener = PlayerListener {
+                    report: Rc::new(move |report| {
+                        if let PlayerReport::SessionContinued {
+                            surface,
+                            previous,
+                            next,
+                            kind,
+                        } = report
+                        {
+                            reports_cb
+                                .borrow_mut()
+                                .push((surface, previous, next, kind));
+                        }
+                    }),
+                    reopen: Rc::new(move |surface, session, kind| {
+                        seen.borrow_mut().push((surface, session, kind));
+                        claim.get()
+                    }),
+                    ..PlayerListener::default()
+                };
+                let (store, host_player) = build_player_store_with(listener);
+                let shared = SharedStore::new();
+                FixtureStores::default().with(store).with(shared).provide();
+                host_player
+            });
+
+            let stream = host_player.main();
+            let mut initial = 0;
+            stream.health.update(|h| initial = h.start(false, 100));
+
+            // 1. Opener claims reopen: mint_session is skipped and no SessionContinued is emitted.
+            let minted = Cell::new(false);
+            let next =
+                super::continue_surface_reopen(owner, 0, stream, Reopen::Reauthorize, || {
+                    minted.set(true);
+                    Some(999)
+                });
+            assert_eq!(next, None);
+            assert!(!minted.get(), "opener refusal must bypass generic mint");
+            assert!(reports.borrow().is_empty());
+            assert_eq!(
+                seen_reopens.borrow().as_slice(),
+                &[(0, initial, Reopen::Reauthorize)]
+            );
+
+            // 2. Opener declines, mint_session aborts (None): no SessionContinued report.
+            reopen_claims.set(false);
+            let next = super::continue_surface_reopen(owner, 0, stream, Reopen::Retry, || None);
+            assert_eq!(next, None);
+            assert!(reports.borrow().is_empty());
+
+            // 3. Non-zero surface Reauthorize suppresses SessionContinued (Reauthorize scope is surface 0).
+            let aux = host_player.stream(1);
+            let mut aux_initial = 0;
+            aux.health.update(|h| aux_initial = h.start(false, 100));
+            let next = super::continue_surface_reopen(owner, 1, aux, Reopen::Reauthorize, || {
+                let mut s = 0;
+                aux.health.update(|h| s = h.retry_now(200));
+                Some(s)
+            });
+            let s1 = next.expect("minted auxiliary session");
+            assert_ne!(s1, aux_initial);
+            assert!(
+                reports.borrow().is_empty(),
+                "Reauthorize on non-zero surface must not emit SessionContinued"
+            );
+
+            // 4. Primary Retry emits SessionContinued with exact (surface, previous, next, kind).
+            let next = super::continue_surface_reopen(owner, 0, stream, Reopen::Retry, || {
+                let mut s = 0;
+                stream.health.update(|h| s = h.retry_now(300));
+                Some(s)
+            });
+            let s2 = next.expect("minted primary session");
+            assert_eq!(
+                reports.borrow().as_slice(),
+                &[(0, initial, s2, Reopen::Retry)]
+            );
+
+            owner.dispose();
+        })
+    });
+}
