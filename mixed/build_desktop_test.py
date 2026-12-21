@@ -157,6 +157,22 @@ class DesktopArtifact(unittest.TestCase):
             publish(self.stage, self.output, profile="release")
         self.assertEqual(self.output.read_bytes(), b"known good")
 
+    def test_profile_uses_the_cargo_output_directory_only(self):
+        # The checkout or target directory may itself be named debug or release.
+        for ancestor, profile in (("debug", "release"), ("release", "debug")):
+            binary = self.root / ancestor / "target" / profile / "iptv-app"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(self.binary.read_bytes())
+            binary.with_suffix(".d").write_text(self.dep.read_text())
+            self.artifact["executable"] = str(binary)
+            self.artifact["profile"] = {
+                "opt_level": "3" if profile == "release" else "0",
+                "debug_assertions": profile == "debug",
+                "test": False,
+            }
+            (self.stage / "build.jsonl").write_text(json.dumps(self.artifact))
+            self.assertEqual(publish(self.stage, self.output, profile)["profile"], profile)
+
     def test_debug_publish_rejects_release_artifact_masquerading_as_debug(self):
         release_dir = self.root / "cargo" / "release"
         release_dir.mkdir(parents=True)
