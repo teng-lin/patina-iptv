@@ -1,5 +1,6 @@
 //! Opt-in integration pilot. The Rust root still owns windows and player surfaces.
 use crate::kit::facts::{Kit, TouchHook};
+mod session;
 mod settings;
 
 use crate::screens::channels_view;
