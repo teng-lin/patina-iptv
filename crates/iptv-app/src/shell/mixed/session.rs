@@ -132,7 +132,7 @@ impl<M: Panel> Sessions<M> {
             .filter(|b| b.owner.is_live() && b.model.visible())?;
         snapshot.with_untracked(|p| p.as_ref().map(|(_, projection)| read(projection)))
     }
-    #[cfg(any(test, feature = "mixed-pilot"))]
+    #[cfg(any(test, feature = "mixed-screens"))]
     pub(super) fn send<F, R>(stamp: Stamp, resolve: impl FnOnce(&M::Projection) -> Option<F>) -> R
     where
         F: FnOnce(M) -> R,

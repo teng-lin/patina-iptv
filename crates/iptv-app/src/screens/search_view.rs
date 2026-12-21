@@ -19,7 +19,7 @@ use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::stores::search::{LIMIT, ProgramSearch, SearchStore};
 
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) mod model;
 
 /// The airing and replay marker of a program result.
@@ -89,9 +89,9 @@ pub(crate) fn layer(
     )
 }
 
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    slots: Option<(Prop<Option<Slot>>, Prop<Option<Slot>>)>,
+    slots: Option<crate::mixed::SearchSlots>,
     bind: impl Fn(model::HeaderModel) + Copy + 'static,
     store: SearchStore,
     kit: Kit,

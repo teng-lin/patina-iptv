@@ -17,7 +17,7 @@ fn action_label(action: RecordingAction) -> &'static str {
     tr(action.label())
 }
 
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) mod model;
 mod rows;
 mod style;
@@ -300,7 +300,7 @@ pub(crate) fn layer(
     )
 }
 
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
     slot: Option<Prop<Option<Slot>>>,
     bind: impl Fn(model::Model) + Copy + 'static,

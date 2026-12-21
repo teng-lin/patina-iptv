@@ -1,13 +1,13 @@
 //! Desktop UI integration. The Rust root still owns windows and player surfaces.
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 use std::rc::Rc;
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 mod recordings;
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 mod search;
 mod session;
 mod settings;
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 mod sports;
 
 use settings::SettingsBridge;
@@ -21,27 +21,27 @@ const _: () = assert!(
 
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct MixedRootProps {
-    #[cfg(feature = "mixed-pilot")]
+    #[cfg(feature = "mixed-screens")]
     pub guide: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-pilot")]
+    #[cfg(feature = "mixed-screens")]
     pub channels: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-pilot")]
+    #[cfg(feature = "mixed-screens")]
     pub sports: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-pilot")]
+    #[cfg(feature = "mixed-screens")]
     pub recordings: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-pilot")]
+    #[cfg(feature = "mixed-screens")]
     pub peer_recordings: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-pilot")]
+    #[cfg(feature = "mixed-screens")]
     pub peer_recordings_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-pilot")]
+    #[cfg(feature = "mixed-screens")]
     pub peer_recordings_3: Prop<Option<Slot>>,
     pub settings: Prop<Option<Slot>>,
     pub peer_settings: Prop<Option<Slot>>,
     pub peer_settings_2: Prop<Option<Slot>>,
     pub peer_settings_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-pilot")]
+    #[cfg(feature = "mixed-screens")]
     pub search_controls: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-pilot")]
+    #[cfg(feature = "mixed-screens")]
     pub search_status: Prop<Option<Slot>>,
 }
 
@@ -54,16 +54,16 @@ pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
 
 // TSX slots run outside the window's reactive context. Register only a
 // factory for each primary surface. A late cleanup must keep its successor.
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 #[derive(Clone)]
 struct Channels;
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 #[derive(Clone)]
 struct Guide;
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 type Native<T> = (T, Rc<dyn Fn() -> AnyElement>);
 
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 fn install<T: Clone + 'static>(kind: T, render: impl Fn() -> AnyElement + 'static) {
     let host = global::<Option<Native<T>>>();
     let binding: Native<T> = (kind, Rc::new(render));
@@ -78,7 +78,7 @@ fn install<T: Clone + 'static>(kind: T, render: impl Fn() -> AnyElement + 'stati
     });
 }
 
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 #[component]
 pub fn NativeChannelList() -> impl IntoElement {
     let (_, render) = global::<Option<Native<Channels>>>()
@@ -91,7 +91,7 @@ pub fn NativeChannelList() -> impl IntoElement {
         .pointer_events(PointerEvents::BoxNone)
         .child(render())
 }
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 #[component]
 pub fn NativeGuideGrid() -> impl IntoElement {
     let (_, render) = global::<Option<Native<Guide>>>()
@@ -100,7 +100,7 @@ pub fn NativeGuideGrid() -> impl IntoElement {
     view().flex_1().test_id("native-guide-host").child(render())
 }
 
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn channels(primary: bool, render: impl Fn() -> AnyElement + 'static) -> AnyElement {
     if primary
         && let Some(props) = global::<Option<MixedRootProps>>().get_untracked()
@@ -116,7 +116,7 @@ pub(crate) fn channels(primary: bool, render: impl Fn() -> AnyElement + 'static)
     render()
 }
 
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn guide(primary: bool, render: impl Fn() -> AnyElement + 'static) -> AnyElement {
     if primary
         && let Some(props) = global::<Option<MixedRootProps>>().get_untracked()
@@ -131,7 +131,7 @@ pub(crate) fn guide(primary: bool, render: impl Fn() -> AnyElement + 'static) ->
 pub fn registry() -> Registry {
     let mut r = Registry::ui_set("patina/desktop");
     r.register::<MixedRoot>().module::<SettingsBridge>();
-    #[cfg(feature = "mixed-pilot")]
+    #[cfg(feature = "mixed-screens")]
     r.register::<NativeChannelList>()
         .register::<NativeGuideGrid>()
         .module::<search::SearchPilot>()
@@ -140,12 +140,15 @@ pub fn registry() -> Registry {
     r
 }
 
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) use search::bind as bind_search;
 pub(crate) use settings::{bind, forward_text_ok};
 
-#[cfg(feature = "mixed-pilot")]
-pub(crate) fn search_slots(primary: bool) -> Option<(Prop<Option<Slot>>, Prop<Option<Slot>>)> {
+#[cfg(feature = "mixed-screens")]
+pub(crate) type SearchSlots = (Prop<Option<Slot>>, Prop<Option<Slot>>);
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn search_slots(primary: bool) -> Option<SearchSlots> {
     primary
         .then(|| global::<Option<MixedRootProps>>().get_untracked())
         .flatten()
@@ -163,17 +166,17 @@ pub(crate) fn settings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
             _ => None,
         })
 }
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) use sports::bind as bind_sports;
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn sports_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     global::<Option<MixedRootProps>>()
         .get_untracked()
         .and_then(|props| (surface == 0).then_some(props.sports))
 }
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) use recordings::bind as bind_recordings;
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn recordings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     global::<Option<MixedRootProps>>()
         .get_untracked()
@@ -196,14 +199,25 @@ mod tests {
         let components: Vec<String> = r.specs().iter().map(|s| s.export.clone()).collect();
         let modules: Vec<&str> = r.module_specs().iter().map(|m| m.name).collect();
 
-        #[cfg(not(feature = "mixed-pilot"))]
+        #[cfg(not(feature = "mixed-screens"))]
         {
+            assert!(
+                !cfg!(feature = "test-support"),
+                "mixed-ui Settings-only build must not pull in test-support"
+            );
             assert_eq!(components, vec!["MixedRoot"]);
             assert_eq!(modules, vec!["SettingsBridge"]);
         }
 
-        #[cfg(feature = "mixed-pilot")]
+        #[cfg(feature = "mixed-screens")]
         {
+            #[cfg(not(feature = "mixed-pilot"))]
+            assert!(
+                !cfg!(feature = "test-support"),
+                "mixed-screens must not pull in test-support"
+            );
+            #[cfg(feature = "mixed-pilot")]
+            assert!(cfg!(feature = "test-support"));
             assert_eq!(
                 components,
                 vec!["MixedRoot", "NativeChannelList", "NativeGuideGrid"]
