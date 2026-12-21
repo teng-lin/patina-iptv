@@ -2577,6 +2577,7 @@ mod tests {
     /// - `evaluate_entry` reads the explicitly bound `owner.schedule()`, not the
     ///   ambient `runtime_owner`, verified in both directions with differing owners.
     /// - `present_entry_refusal` shows the channel vs. group notice once.
+    ///
     /// (Does not itself prove callers route through the helpers; see
     /// `live_tv_and_sports_production_entry_paths_enforce_shared_admission` and
     /// headless `sports_watch` tests for end-to-end caller coverage.)
