@@ -635,6 +635,45 @@ fn ok_on_the_second_teams_row_and_the_strip() {
     );
 }
 
+fn launch_game_guide(home: crate::isolated::Home, server: &Server) -> Fixture {
+    let now = crate::support::now();
+    let listed = two_live_games(now, true);
+    let unnamed = "NBA Basketball</title><category>Sports";
+    let guide = listed.replace("Northport vs Lake City</title><category>NBA", unnamed);
+    assert!(guide.contains(unnamed), "the generated guide changed");
+    let mut fixture = launch_prepared(
+        home,
+        server,
+        false,
+        guide,
+        |path, _| {
+            let file = path.parent().unwrap().join("settings.json");
+            let (mut settings, _) =
+                iptv_settings::Settings::from_json(&std::fs::read_to_string(&file).unwrap())
+                    .unwrap();
+            settings
+                .set("guide.espn_fixtures", iptv_settings::Value::Bool(true))
+                .unwrap();
+            std::fs::write(file, settings.to_json_string()).unwrap();
+        },
+        |config| {
+            // Exercise a guide imported after the paused consumer's second.
+            config.clock = nsh_core::time::Clock::manual(
+                std::time::UNIX_EPOCH
+                    + std::time::Duration::from_secs((now - 5).try_into().unwrap()),
+            );
+        },
+    );
+    // launch_prepared has observed the startup publication. Catch up once
+    // before Sports checks fetched_at and advanced_at, then stay paused.
+    step(
+        fixture
+            .app
+            .fast_forward_to(crate::support::now() as f64 * 1000.0),
+    );
+    fixture
+}
+
 /// The listings name no channel for the game; the viewer finds it in the
 /// guide and says yes, then watches the other game on Local C.
 ///
@@ -658,27 +697,7 @@ fn a_channel_confirmed_from_the_guide_and_the_strip() {
         return;
     };
     let server = streams();
-    let listed = two_live_games(crate::support::now(), true);
-    let unnamed = "NBA Basketball</title><category>Sports";
-    let guide = listed.replace("Northport vs Lake City</title><category>NBA", unnamed);
-    assert!(guide.contains(unnamed), "the generated guide changed");
-    let mut fixture = launch_prepared(
-        home,
-        &server,
-        false,
-        guide,
-        |path, _| {
-            let file = path.parent().unwrap().join("settings.json");
-            let (mut settings, _) =
-                iptv_settings::Settings::from_json(&std::fs::read_to_string(&file).unwrap())
-                    .unwrap();
-            settings
-                .set("guide.espn_fixtures", iptv_settings::Value::Bool(true))
-                .unwrap();
-            std::fs::write(file, settings.to_json_string()).unwrap();
-        },
-        |_| {},
-    );
+    let mut fixture = launch_game_guide(home, &server);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     step(app.long_press("id:sports-timeline >> role:cell[/^Northport – Lake City ·/] >> nth=0"));
@@ -727,27 +746,7 @@ fn a_sports_refresh_keeps_the_groups_column_open_in_a_games_guide() {
         return;
     };
     let server = streams();
-    let listed = two_live_games(crate::support::now(), true);
-    let unnamed = "NBA Basketball</title><category>Sports";
-    let guide = listed.replace("Northport vs Lake City</title><category>NBA", unnamed);
-    assert!(guide.contains(unnamed), "the generated guide changed");
-    let mut fixture = launch_prepared(
-        home,
-        &server,
-        false,
-        guide,
-        |path, _| {
-            let file = path.parent().unwrap().join("settings.json");
-            let (mut settings, _) =
-                iptv_settings::Settings::from_json(&std::fs::read_to_string(&file).unwrap())
-                    .unwrap();
-            settings
-                .set("guide.espn_fixtures", iptv_settings::Value::Bool(true))
-                .unwrap();
-            std::fs::write(file, settings.to_json_string()).unwrap();
-        },
-        |_| {},
-    );
+    let mut fixture = launch_game_guide(home, &server);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     step(app.long_press("id:sports-timeline >> role:cell[/^Northport – Lake City ·/] >> nth=0"));
