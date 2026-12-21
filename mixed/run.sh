@@ -4,6 +4,8 @@ cd "$(dirname "$0")/.."
 test "$(cat nsh.rev)" = "$(git -C ../nsh-patina rev-parse HEAD)"
 source mixed/env.sh
 unset PATINA_LAB_SLOTS
+python3 mixed/retirement.py
+python3 mixed/retirement_test.py
 python3 mixed/parity.py
 python3 mixed/parity_test.py
 python3 mixed/build_desktop_test.py
@@ -59,7 +61,7 @@ lab=(
     search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
 )
 "$bin" --list >target/mixed/tests.txt
-for workflow in "${desktop[@]}" "${lab[@]}"; do
+for workflow in "${settings[@]}" "${desktop[@]}" "${lab[@]}"; do
     grep -Fxq "$workflow: test" target/mixed/tests.txt
 done
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"

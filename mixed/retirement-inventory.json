@@ -111,7 +111,7 @@
         }
       ],
       "settings_renderer": "tsx-embedded",
-      "compile_status": "tsx-unverified",
+      "compile_status": "tsx-verified",
       "artifact_status": "tsx-debug-only",
       "runtime_status": "tsx-headless-only",
       "retirement_ready": false,
@@ -120,7 +120,7 @@
       ],
       "blocking_evidence": [
         "No CI verification of macOS embedded TSX compilation or packaged .app bundle",
-        "No macOS VoiceOver/IME/multiwindow runtime verification"
+        "No release-host verification for VoiceOver, IME or multiple windows"
       ]
     },
     {
@@ -164,8 +164,8 @@
       ],
       "settings_renderer": "tsx-embedded",
       "compile_status": "tsx-unverified",
-      "artifact_status": "tsx-debug-only",
-      "runtime_status": "tsx-headless-only",
+      "artifact_status": "tsx-unverified",
+      "runtime_status": "tsx-unverified",
       "retirement_ready": false,
       "evidence_paths": [
         "mixed/build_desktop.py"
@@ -196,7 +196,7 @@
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "Android host and build.rs do not support patina_embedded_ui",
+        "Shipping Android runners launch the Rust root",
         "Android phone/tablet/TV APKs require Rust Settings view.rs and editors.rs"
       ]
     },

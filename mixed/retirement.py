@@ -18,8 +18,8 @@ import sys
 VALID_KINDS = {"platform-release", "pilot-build", "test-host", "tooling"}
 VALID_RENDERERS = {"rust-native", "tsx-embedded"}
 VALID_COMPILE = {"rust-native", "tsx-verified", "tsx-unverified"}
-VALID_ARTIFACT = {"rust-native", "tsx-debug-only", "tsx-release-verified"}
-VALID_RUNTIME = {"rust-native", "tsx-headless-only", "tsx-device-verified"}
+VALID_ARTIFACT = {"rust-native", "tsx-unverified", "tsx-debug-only", "tsx-release-verified"}
+VALID_RUNTIME = {"rust-native", "tsx-unverified", "tsx-headless-only", "tsx-device-verified"}
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_INVENTORY = Path(__file__).resolve().parent / "retirement-inventory.json"
