@@ -549,9 +549,9 @@ root/channels_list.rs	stores::window::WindowSet.channels_list
 root/chooser.rs	root::cast::destination_selected
 root/chooser.rs	root::cast::is_busy
 root/chooser.rs	root::cast::store
+root/chooser.rs	root::chrome::touch_zap_touched
 root/chooser.rs	root::guide::focus_now_untracked
 root/chooser.rs	root::live_tune::play_recent
-root/chooser.rs	root::panels::touch_zap_touched
 root/chooser.rs	root::player::playing_untracked
 root/chooser.rs	root::shared::data_version
 root/chooser.rs	root::shared::list_version
@@ -659,8 +659,6 @@ root/live_tune.rs	stores::window::WindowSet.regular
 root/live_tune.rs	stores::window::WindowSet.tune
 root/live_tune/admission.rs	root::cast::is_busy
 root/live_tune/admission.rs	root::cast::refuse_local_playback
-root/live_tune/selection.rs	root::guide::GuideCommand
-root/live_tune/selection.rs	root::guide::command
 root/live_tune/selection.rs	root::panels::Started
 root/live_tune/selection.rs	root::panels::present_started
 root/live_tune/selection.rs	root::player::playback
@@ -798,6 +796,7 @@ root/panels.rs	root::chrome::apply
 root/panels.rs	root::chrome::keys_shown
 root/panels.rs	root::chrome::mode
 root/panels.rs	root::chrome::mode_untracked
+root/panels.rs	root::chrome::touch_zap_touched
 root/panels.rs	root::guide::focus_now
 root/panels.rs	root::media::delay_ms
 root/panels.rs	root::media::sleep_remaining_minutes
@@ -874,6 +873,7 @@ root/play_bar.rs	root::chrome::apply
 root/play_bar.rs	root::chrome::back_controls
 root/play_bar.rs	root::chrome::keys_shown
 root/play_bar.rs	root::chrome::mode
+root/play_bar.rs	root::chrome::touch_zap_touched
 root/play_bar.rs	root::guide::focus_now
 root/play_bar.rs	root::live_tune::play_recent
 root/play_bar.rs	root::media::audible_volume
@@ -889,7 +889,6 @@ root/play_bar.rs	root::panels::command
 root/play_bar.rs	root::panels::enabled
 root/play_bar.rs	root::panels::snapshot_untracked
 root/play_bar.rs	root::panels::touch_zap_live
-root/play_bar.rs	root::panels::touch_zap_touched
 root/play_bar.rs	root::panels::touch_zap_zap
 root/play_bar.rs	root::player::kind
 root/play_bar.rs	root::player::paused
@@ -963,13 +962,9 @@ root/rate_match.rs	stores::window::WindowSet.regular
 root/recordings.rs	root::cast::refuse_local_playback
 root/recordings.rs	root::chrome::ChromeCommand
 root/recordings.rs	root::chrome::apply
-root/recordings.rs	root::chrome::mode_untracked
 root/recordings.rs	root::menu::close_description
-root/recordings.rs	root::menu::is_sports_program_details
 root/recordings.rs	root::play_bar::tapped
 root/recordings.rs	root::player::live_surface
-root/recordings.rs	root::sports::store
-root/recordings.rs	root::sports::visible
 root/recordings.rs	stores::recordings::RecordingsHooks
 root/recordings.rs	stores::recordings::RecordingsStore
 root/recordings.rs	stores::window::WindowSet
@@ -1027,15 +1022,17 @@ root/shared.rs	stores::window::WindowSet.shared
 root/sports.rs	root::chrome::ChromeCommand
 root/sports.rs	root::chrome::apply
 root/sports.rs	root::chrome::mode
+root/sports.rs	root::chrome::mode_untracked
 root/sports.rs	root::guide::facts
 root/sports.rs	root::guide::focus_now
+root/sports.rs	root::menu::is_sports_program_details
 root/sports.rs	root::menu::open_sports
 root/sports.rs	root::play_bar::strip_open
 root/sports.rs	root::player::playing
 root/sports.rs	root::player::surface
 root/sports.rs	root::player::try_player
-root/sports.rs	root::recordings::record_sports
-root/sports.rs	root::recordings::sports_recordable
+root/sports.rs	root::recordings::details_can_record
+root/sports.rs	root::recordings::record_airing
 root/sports.rs	root::search::picking
 root/sports.rs	root::search::refresh_sports
 root/sports.rs	root::settings_screen::is_open

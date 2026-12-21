@@ -53,7 +53,7 @@ pub(crate) fn build_chooser_store(ui: nsh_core::prelude::Owner, rt: Rc<Runtime>)
                 CastAction::Retry => cast.open(),
             }
         }),
-        touch_zap: Rc::new(move || crate::root::panels::touch_zap_touched(ui)),
+        touch_zap: Rc::new(move || crate::root::chrome::touch_zap_touched(ui)),
     };
     let score_privacy = move || crate::root::sports_watch::score_privacy(ui);
     ChooserStore::new(

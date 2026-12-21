@@ -628,12 +628,11 @@ pub(crate) fn install(
             });
         }),
         can_record: Rc::new(move |option| {
-            find_choice(index, option)
-                .is_some_and(|choice| crate::root::recordings::sports_recordable(ui, &choice))
+            find_choice(index, option).is_some_and(|choice| sports_recordable(ui, &choice))
         }),
         record: Rc::new(move |option| {
             if let Some(choice) = find_choice(index, &option) {
-                crate::root::recordings::record_sports(ui, choice);
+                record_sports(ui, choice);
             }
         }),
         reminders: Rc::new(move || reminders.get()),
@@ -1914,6 +1913,104 @@ fn now_unix() -> i64 {
     }
 }
 
+/// Offers recording only for a verified program airing on the current guide.
+fn sports_recordable(ui: Owner, choice: &SportsOption) -> bool {
+    let owner = crate::wiring::runtime_owner::runtime();
+    let at = crate::kit::clock::wall_unix();
+    let Some((origin, now)) = sports_origin(&owner, choice, at) else {
+        return false;
+    };
+    crate::root::recordings::details_can_record(ui, origin, now)
+}
+
+/// Whether the Sports origin that started a recording is still active on `ui`
+/// (live owner, and either the Sports hub is visible or the same fullscreen
+/// session still has an enabled Sports store).
+fn sports_recording_still_here(ui: Owner, fullscreen_session: Option<u64>) -> bool {
+    if !ui.is_live() {
+        return false;
+    }
+    ui.run(|| match fullscreen_session {
+        Some(session) => {
+            crate::root::chrome::mode_untracked(ui) == crate::ViewMode::Fullscreen
+                && store(ui).is_some()
+                && crate::playback::player::main_session(ui) == Some(session)
+        }
+        None => visible(ui),
+    })
+}
+
+/// Sends a verified game to the regular recorder and keeps its airing check
+/// attached to the existing parental continuation.
+fn record_sports(ui: Owner, choice: SportsOption) {
+    let fullscreen_session = if crate::root::menu::is_sports_program_details(ui) {
+        let Some(session) = crate::playback::player::main_session(ui) else {
+            return;
+        };
+        Some(session)
+    } else {
+        None
+    };
+    let owner = crate::wiring::runtime_owner::runtime();
+    let now = crate::kit::clock::wall_unix();
+    let Some(target) = owner.sports_recording_target(&choice) else {
+        crate::kit::toast::notify(tr("Channel unavailable"));
+        return;
+    };
+    let request = owner.revalidate_sports(choice.clone(), now, InspectionControl::default());
+    crate::wiring::tasks::spawn_in_app(async move {
+        let Ok(admission) = request.await else {
+            if ui.is_live() {
+                ui.run(|| crate::kit::toast::notify(tr("Channel unavailable")));
+            }
+            return;
+        };
+        #[cfg(feature = "test-support")]
+        let test_owner = Rc::clone(&owner);
+        let valid_origin = move || {
+            if !sports_recording_still_here(ui, fullscreen_session) {
+                return None;
+            }
+            let now = crate::kit::clock::wall_unix();
+            let (origin, minute) = sports_origin(&owner, &choice, now)?;
+            (owner.sports_live_row(&admission, now).ok() == Some(origin.channel)
+                && crate::root::recordings::details_can_record(ui, origin, minute))
+            .then_some(origin)
+        };
+        if let Some(origin) = valid_origin() {
+            ui.run(|| {
+                crate::root::recordings::record_airing(
+                    ui,
+                    target,
+                    Rc::new(move || valid_origin() == Some(origin)),
+                );
+            });
+        } else {
+            // Let a retune test observe the refusal before checking the job store.
+            #[cfg(feature = "test-support")]
+            test_owner
+                .wait_boundary_hold("sports_recording", "origin_declined")
+                .await;
+        }
+    });
+}
+
+fn sports_origin(
+    owner: &iptv_runtime::Runtime,
+    choice: &SportsOption,
+    now: i64,
+) -> Option<(iptv_presentation::menu::Origin, i32)> {
+    let occurrence =
+        owner.sports_recording_occurrence(choice, now, crate::kit::clock::shown_secs)?;
+    Some((
+        iptv_presentation::menu::Origin {
+            channel: occurrence.row,
+            program_start: occurrence.program_start,
+        },
+        occurrence.now_minute,
+    ))
+}
+
 #[cfg(test)]
 mod watch_now_tests;
 
@@ -2004,5 +2101,78 @@ mod one_game_tests {
             key(ui, iptv_nav::Action::Back);
         });
         owner.dispose();
+    }
+
+    #[test]
+    fn sports_recording_still_here_checks_owner_liveness_and_enabled_sports_store() {
+        use crate::stores::fakes::playback_controllers_tests::{
+            FixtureStores,
+            seeded::{SeedOptions, run_seeded_async},
+        };
+        use crate::stores::sports::Hooks;
+
+        run_seeded_async(SeedOptions::default(), |env| {
+            Box::pin(async move {
+                let fx = FixtureStores::new(Rc::clone(&env.runtime));
+                let ui = fx.owner;
+                // Enter Fullscreen and start a main player session.
+                crate::root::chrome::apply(
+                    ui,
+                    crate::root::chrome::ChromeCommand::ApplyMode(
+                        crate::kit::mode::Action::EnterFullscreen,
+                    ),
+                );
+                let mut session = 0;
+                fx.player
+                    .main()
+                    .health
+                    .update(|h| session = h.start(true, 1_000));
+                assert_eq!(crate::playback::player::main_session(ui), Some(session));
+
+                // Missing SportsStore on the same fullscreen session -> false.
+                assert!(
+                    !sports_recording_still_here(ui, Some(session)),
+                    "missing SportsStore on same fullscreen session must decline"
+                );
+
+                // Provide SportsStore with enabled=true -> positive control true.
+                let enabled = ui.run(|| {
+                    let enabled = signal(true);
+                    let sports_store = SportsStore::new(
+                        Hooks::default(),
+                        SurfacesStore::new(),
+                        0,
+                        Interval::new(0, 1).unwrap(),
+                        Interval::new(0, 1).unwrap(),
+                    );
+                    provide_context(SportsPreference {
+                        enabled,
+                        watch_enabled: true,
+                    });
+                    provide_context(sports_store);
+                    enabled
+                });
+                assert!(
+                    sports_recording_still_here(ui, Some(session)),
+                    "positive control: same fullscreen session with enabled SportsStore is valid"
+                );
+
+                // Disabling Sports on the exact same fullscreen session -> false.
+                enabled.set(false);
+                assert!(
+                    !sports_recording_still_here(ui, Some(session)),
+                    "disabled SportsStore on same fullscreen session must decline"
+                );
+
+                // Re-enable, then dispose Owner -> both fullscreen and hub return false
+                // without panicking or touching disposed UI state.
+                enabled.set(true);
+                assert!(sports_recording_still_here(ui, Some(session)));
+                fx.dispose();
+                assert!(!ui.is_live());
+                assert!(!sports_recording_still_here(ui, Some(session)));
+                assert!(!sports_recording_still_here(ui, None));
+            })
+        });
     }
 }

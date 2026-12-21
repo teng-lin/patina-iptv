@@ -165,6 +165,14 @@ pub(crate) fn return_to_browse_from_fullscreen(owner: Owner, before: impl FnOnce
     true
 }
 
+/// Touch activity from a touch-zap control (swipe commit, play bar, or chooser
+/// zap row): notes browse activity and applies `UseLastPress` without cancelling
+/// pending zap or claiming a guide row.
+pub(crate) fn touch_zap_touched(owner: Owner) {
+    crate::playback::browse_playback::activity(owner);
+    apply(owner, ChromeCommand::UseLastPress);
+}
+
 #[cfg(test)]
 mod return_to_browse_tests {
     use std::cell::Cell;
@@ -261,6 +269,35 @@ mod return_to_browse_tests {
                 assert!(!return_to_browse_from_fullscreen(disposed, || panic!(
                     "unexpected cleanup"
                 )));
+            })
+        });
+    }
+
+    #[test]
+    fn touch_zap_touched_applies_use_last_press_without_panels_store() {
+        use iptv_presentation::input_mode::InputMode;
+
+        crate::stores::fakes::playback_controllers_tests::run_headless_async(|_| {
+            Box::pin(async {
+                let (owner, chrome) = nsh_core::element::create_root(|| {
+                    let shared = SharedStore::new();
+                    let chrome = ChromeStore::new(shared.settings_facts(), ChromeHooks::default());
+                    FixtureStores::default().with(chrome).provide();
+                    chrome
+                });
+                apply(owner, ChromeCommand::SetInput(InputMode::Keys));
+                assert_eq!(input_untracked(owner), InputMode::Keys);
+                apply(owner, ChromeCommand::SetLastPress(InputMode::Pointer));
+
+                // Works with only ChromeStore mounted (no PanelsStore needed).
+                touch_zap_touched(owner);
+                assert_eq!(input_untracked(owner), InputMode::Pointer);
+
+                // Disposed owner teardown path is a safe no-op.
+                apply(owner, ChromeCommand::SetLastPress(InputMode::Keys));
+                owner.dispose();
+                touch_zap_touched(owner);
+                let _ = chrome;
             })
         });
     }

@@ -76,7 +76,7 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                 control_enabled: Rc::new(move |c| coord.enabled(c)),
                 control_label: Rc::new(move |c| label(owner, c)),
                 activate: Rc::new(move |c, w| activate(owner, c, w)),
-                touch_zap_touched: Rc::new(move || crate::root::panels::touch_zap_touched(owner)),
+                touch_zap_touched: Rc::new(move || crate::root::chrome::touch_zap_touched(owner)),
                 apple_airplay_picker: Rc::new(|| {
                     crate::wiring::runtime_owner::runtime()
                         .native_cast_view()

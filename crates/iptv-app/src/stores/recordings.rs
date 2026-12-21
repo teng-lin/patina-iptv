@@ -1558,6 +1558,82 @@ mod tests {
     }
 
     #[test]
+    fn sports_recording_first_guide_row_zero_submits_and_disposed_owner_during_pin_drops_silently()
+    {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let now = 1_800_000_000;
+
+        // 1. Valid first guide row index 0 (Origin { channel: 0, .. }) is a normal
+        //    Some(Origin) in Rust (never a 0 sentinel) and submits cleanly.
+        let (root_ok, ()) = create_root(|| {
+            let state = Rc::new(FakeState::default());
+            let store = fake_store(&state);
+            let origin = Origin {
+                channel: 0,
+                program_start: 600,
+            };
+            assert!(store.details_can_record(origin, 600));
+            let mut original = sample_recording(1).request;
+            original.start = now;
+            original.end = now + 3_600;
+            store.record_airing(
+                AiringTarget {
+                    listing: iptv_core::recording::AiringListing::Title(original.title.clone()),
+                    original,
+                    incarnation: "generated-incarnation".into(),
+                },
+                Rc::new(move || {
+                    Some(origin)
+                        == Some(Origin {
+                            channel: 0,
+                            program_start: 600,
+                        })
+                }),
+            );
+            state.drain();
+            assert_eq!(
+                state.scheduled.borrow().len(),
+                1,
+                "valid first guide row index 0 must submit normally"
+            );
+        });
+        root_ok.dispose();
+
+        // 2. Disposing the live owner while PIN is pending yields no submission
+        //    and no UI notices.
+        let state = Rc::new(FakeState::default());
+        let (release, reply) = oneshot::channel();
+        *state.parental_reply.borrow_mut() = Some(reply);
+        let (root_disposed, ()) = create_root(|| {
+            let store = fake_store(&state);
+            let mut original = sample_recording(2).request;
+            original.start = now;
+            original.end = now + 3_600;
+            store.record_airing(
+                AiringTarget {
+                    listing: iptv_core::recording::AiringListing::Title(original.title.clone()),
+                    original,
+                    incarnation: "generated-incarnation".into(),
+                },
+                Rc::new(|| true),
+            );
+        });
+        root_disposed.dispose();
+        release.send(()).unwrap();
+        state.drain();
+        assert_eq!(
+            state.scheduled.borrow().len(),
+            0,
+            "disposed owner during PIN must not submit a recording"
+        );
+        assert!(
+            state.notices.borrow().is_empty(),
+            "disposed owner during PIN must emit no UI notices"
+        );
+    }
+
+    #[test]
     fn back_retires_the_recording_choice_before_a_late_parental_check() {
         let rt = nsh_core::element::Runtime::default();
         let _entered = rt.enter();

@@ -4,7 +4,6 @@ use std::rc::Rc;
 
 use iptv_core::guide::Program;
 use iptv_presentation::menu::{MenuItem, Origin};
-use iptv_runtime::{Runtime, inspection::InspectionControl, sports::SportsOption};
 use nsh_core::prelude::*;
 
 use crate::stores::recordings::{RecordingsHooks, RecordingsStore};
@@ -66,92 +65,14 @@ pub(crate) fn record_details(owner: Owner, origin: Origin) {
     }
 }
 
-/// Offers recording only for a verified program airing on the current guide.
-pub(crate) fn sports_recordable(ui: Owner, choice: &SportsOption) -> bool {
-    let owner = crate::wiring::runtime_owner::runtime();
-    let at = crate::kit::clock::wall_unix();
-    let Some((origin, now)) = sports_origin(&owner, choice, at) else {
-        return false;
-    };
-    details_can_record(ui, origin, now)
-}
-
-/// Sends a verified game to the regular recorder and keeps its airing check
-/// attached to the existing parental continuation.
-pub(crate) fn record_sports(ui: Owner, choice: SportsOption) {
-    let fullscreen_session = if crate::root::menu::is_sports_program_details(ui) {
-        let Some(session) = crate::playback::player::main_session(ui) else {
-            return;
-        };
-        Some(session)
-    } else {
-        None
-    };
-    let owner = crate::wiring::runtime_owner::runtime();
-    let now = crate::kit::clock::wall_unix();
-    let Some(target) = owner.sports_recording_target(&choice) else {
-        crate::kit::toast::notify(crate::kit::i18n::tr("Channel unavailable"));
-        return;
-    };
-    let request = owner.revalidate_sports(choice.clone(), now, InspectionControl::default());
-    crate::wiring::tasks::spawn_in_app(async move {
-        let Ok(admission) = request.await else {
-            if ui.is_live() {
-                ui.run(|| crate::kit::toast::notify(crate::kit::i18n::tr("Channel unavailable")));
-            }
-            return;
-        };
-        #[cfg(feature = "test-support")]
-        let test_owner = Rc::clone(&owner);
-        let valid_origin = move || {
-            if !ui.is_live() {
-                return None;
-            }
-            // The action closes Program details immediately. The intent
-            // belongs to the session that opened them, including during PIN entry.
-            let still_here = ui.run(|| match fullscreen_session {
-                Some(session) => {
-                    crate::root::chrome::mode_untracked(ui) == crate::ViewMode::Fullscreen
-                        && crate::root::sports::store(ui).is_some()
-                        && crate::playback::player::main_session(ui) == Some(session)
-                }
-                None => crate::root::sports::visible(ui),
-            });
-            if !still_here {
-                return None;
-            }
-            let now = crate::kit::clock::wall_unix();
-            let (origin, minute) = sports_origin(&owner, &choice, now)?;
-            (owner.sports_live_row(&admission, now).ok() == Some(origin.channel)
-                && details_can_record(ui, origin, minute))
-            .then_some(origin)
-        };
-        if let Some(origin) = valid_origin()
-            && let Some(store) = store(ui)
-        {
-            ui.run(|| {
-                store.record_airing(target, Rc::new(move || valid_origin() == Some(origin)));
-            });
-        } else {
-            // Let a retune test observe the refusal before checking the job store.
-            #[cfg(feature = "test-support")]
-            test_owner
-                .wait_boundary_hold("sports_recording", "origin_declined")
-                .await;
-        }
-    });
-}
-
-fn sports_origin(owner: &Runtime, choice: &SportsOption, now: i64) -> Option<(Origin, i32)> {
-    let occurrence =
-        owner.sports_recording_occurrence(choice, now, crate::kit::clock::shown_secs)?;
-    Some((
-        Origin {
-            channel: occurrence.row,
-            program_start: occurrence.program_start,
-        },
-        occurrence.now_minute,
-    ))
+pub(crate) fn record_airing(
+    owner: Owner,
+    target: iptv_core::recording::AiringTarget,
+    current: Rc<dyn Fn() -> bool>,
+) {
+    if let Some(s) = store(owner) {
+        s.record_airing(target, current);
+    }
 }
 
 pub(crate) fn record_origin(owner: Owner, origin: Origin) {

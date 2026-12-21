@@ -890,13 +890,66 @@ fn sports_absence_checks_leave_coverage_and_suppressed_evidence_to_runtime() {
 #[test]
 fn sports_recording_leaves_guide_cell_matching_to_runtime() {
     let (root, _) = app_sources();
-    let source = shipped(&code(&root.join("root/recordings.rs")));
-    let tokens = rust_tokens(&source);
-    assert!(tokens.contains(&"sports_recording_occurrence"));
+    let sports_source = shipped(&code(&root.join("root/sports.rs")));
+    let start = sports_source
+        .find("fn sports_recordable(")
+        .expect("sports_recordable must live in root/sports.rs");
+    let recording_section = &sports_source[start..];
+    let sports_tokens = rust_tokens(recording_section);
+    assert!(sports_tokens.contains(&"sports_recording_occurrence"));
     assert!(
-        !tokens.contains(&"sports_option_current_row"),
+        !sports_tokens.contains(&"sports_option_current_row"),
         "Sports recording must resolve the channel and cell together"
     );
+    let recordings_source = shipped(&code(&root.join("root/recordings.rs")));
+    let recordings_tokens = rust_tokens(&recordings_source);
+    assert!(
+        !recordings_tokens.contains(&"sports_recording_occurrence")
+            && !recordings_tokens.contains(&"sports_option_current_row"),
+        "Sports recording guide matching belongs in root/sports.rs, not root/recordings.rs"
+    );
+    assert!(
+        !references_root_sports(&recordings_source),
+        "root/recordings.rs must stay one-way and not depend on root::sports"
+    );
+}
+
+fn references_root_sports(source: &str) -> bool {
+    let stripped = rust_tokens(source).join(" ");
+    ["root", "super"].iter().any(|prefix| {
+        paths_from(&stripped, prefix)
+            .iter()
+            .any(|path| path.first() == Some(&"sports"))
+    })
+}
+
+#[test]
+fn recordings_sports_guard_catches_imports_aliases_super_and_ignores_unrelated() {
+    for forbidden in [
+        "fn f() { crate::root::sports::visible(ui); }",
+        "use crate::root::sports; fn f() { sports::visible(ui); }",
+        "use crate::root::{sports, guide}; fn f() { sports::visible(ui); }",
+        "use crate::root::sports as games; fn f() { games::visible(ui); }",
+        "fn f() { super::sports::visible(ui); }",
+        "use super::{sports, guide}; fn f() { sports::visible(ui); }",
+    ] {
+        assert!(
+            references_root_sports(forbidden),
+            "guard must reject: {forbidden}"
+        );
+    }
+    for allowed in [
+        "fn f() { crate::root::sports_watch::visible(ui); }",
+        "fn f() { super::sports_watch::visible(ui); }",
+        "// crate::root::sports::visible(ui)",
+        "/* super::sports::visible(ui) */",
+        r#"fn f() { let _ = "crate::root::sports::visible(ui)"; }"#,
+    ] {
+        assert!(
+            !references_root_sports(allowed),
+            "guard must ignore unrelated/comment/string: {allowed}"
+        );
+    }
 }
 
 #[test]

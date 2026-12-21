@@ -144,7 +144,7 @@ fn a_catch_up_start_writes_the_mode_with_the_row_and_stop_leaves_the_mode() {
     run(|env, fx| {
         let ui = fx.owner;
         let alpha = env.runtime.schedule().channel_key(0).expect("alpha's key");
-        let begun = super::begin_main(ui, 0, catch_up(), || {}).expect("a player");
+        let begun = super::begin_main(ui, 0, catch_up()).expect("a player");
         assert_eq!(begun.previous, 0);
         assert_eq!(
             written(&fx),
