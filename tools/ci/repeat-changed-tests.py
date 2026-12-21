@@ -18,6 +18,7 @@ import signal
 import subprocess
 import sys
 import time
+import tomllib
 
 from rust_test_source import mask_rust
 
@@ -77,7 +78,44 @@ class TargetEnv:
     is_test: bool = True
 
 
-def host_target_env(suite: Suite) -> TargetEnv:
+def _expand_crate_features(repo: Path | None, package: str, initial: tuple[str, ...]) -> frozenset[str]:
+    """Expand default and transitive same-crate Cargo features from `crates/<package>/Cargo.toml`."""
+    active = set(initial)
+    manifest = repo / "crates" / package / "Cargo.toml" if repo is not None else None
+    features_table: dict[str, list[str]] = {}
+    if manifest is not None and manifest.is_file():
+        try:
+            data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+            raw = data.get("features", {})
+            if isinstance(raw, dict):
+                features_table = {
+                    k: [item for item in v if isinstance(item, str)]
+                    for k, v in raw.items()
+                    if isinstance(k, str) and isinstance(v, list)
+                }
+        except (OSError, tomllib.TOMLDecodeError):
+            features_table = {}
+
+    if "default" in features_table:
+        active.add("default")
+    elif package == "iptv-runtime":
+        # Fallback when Cargo.toml is absent in minimal synthetic test repos.
+        active.add("native")
+
+    queue = list(active)
+    while queue:
+        feat = queue.pop()
+        for dep in features_table.get(feat, ()):
+            if "/" in dep or dep.startswith("dep:"):
+                continue
+            if dep not in active:
+                active.add(dep)
+                queue.append(dep)
+    active.discard("default")
+    return frozenset(active)
+
+
+def host_target_env(suite: Suite, repo: Path | None = None) -> TargetEnv:
     """Build the active target environment for `suite` on the current host."""
     if sys.platform.startswith("linux"):
         target_os, target_family = "linux", "unix"
@@ -87,11 +125,8 @@ def host_target_env(suite: Suite) -> TargetEnv:
         target_os, target_family = "windows", "windows"
     else:
         target_os, target_family = sys.platform, "unix" if os.name == "posix" else sys.platform
-    features = set(suite.features)
-    if suite.package == "iptv-runtime":
-        # crates/iptv-runtime/Cargo.toml sets `default = ["native"]`.
-        features.add("native")
-    return TargetEnv(target_os=target_os, target_family=target_family, features=frozenset(features))
+    features = _expand_crate_features(repo, suite.package, suite.features)
+    return TargetEnv(target_os=target_os, target_family=target_family, features=features)
 
 
 def _split_top_level_csv(expr: str) -> list[str]:
@@ -670,7 +705,7 @@ def select_changed_tests(
         if not full_path.is_file():
             continue
         source = full_path.read_text(encoding="utf-8")
-        env = target_env_override if target_env_override is not None else host_target_env(suite)
+        env = target_env_override if target_env_override is not None else host_target_env(suite, repo)
 
         if suite not in suite_mounts_cache:
             suite_mounts_cache[suite] = resolve_suite_modules(repo, suite, env)

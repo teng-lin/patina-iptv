@@ -594,6 +594,57 @@ class RepeatChangedTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertFalse(alive, f"SIGTERM-ignoring grandchild {grandchild_pid} survived timeout")
 
+    def test_host_target_env_expands_transitive_and_default_cargo_features(self):
+        _commit_files(
+            self.repo,
+            {
+                "crates/iptv-runtime/Cargo.toml": """\
+                    [package]
+                    name = "iptv-runtime"
+                    version = "0.1.0"
+
+                    [features]
+                    default = ["native"]
+                    native = ["dep:tokio"]
+                    test-support = ["work-ledger", "test-pin-cost", "iptv-net?/test-support"]
+                    work-ledger = []
+                    test-pin-cost = []
+                """,
+                "crates/iptv-runtime/src/lib.rs": """\
+                    #[cfg(feature = "work-ledger")]
+                    mod ledger_tests;
+                    #[cfg(feature = "test-pin-cost")]
+                    mod pin_tests;
+                    #[cfg(feature = "disabled-feat")]
+                    mod disabled_tests;
+                """,
+                "crates/iptv-runtime/src/ledger_tests.rs": "#[test]\nfn ledger_case() {}\n",
+                "crates/iptv-runtime/src/pin_tests.rs": "#[test]\nfn pin_case() {}\n",
+                "crates/iptv-runtime/src/disabled_tests.rs": "#[test]\nfn disabled_case() {}\n",
+            },
+            "base",
+        )
+        base = _git(self.repo, "rev-parse", "HEAD")
+        _commit_files(
+            self.repo,
+            {
+                "crates/iptv-runtime/src/ledger_tests.rs": "#[test]\nfn ledger_case() { assert!(true); }\n",
+                "crates/iptv-runtime/src/pin_tests.rs": "#[test]\nfn pin_case() { assert!(true); }\n",
+                "crates/iptv-runtime/src/disabled_tests.rs": "#[test]\nfn disabled_case() { assert!(true); }\n",
+            },
+            "edit feature-gated tests",
+        )
+
+        suite = mod.Suite("iptv-runtime", "--lib", None, ("test-support",))
+        env = mod.host_target_env(suite, self.repo)
+        self.assertTrue({"native", "test-support", "work-ledger", "test-pin-cost"}.issubset(env.features))
+        self.assertNotIn("disabled-feat", env.features)
+
+        selection = mod.select_changed_tests(self.repo, base, max_tests=50)
+        selected = [name for names in selection.by_suite.values() for name in names]
+        self.assertEqual(selected, ["ledger_tests::ledger_case", "pin_tests::pin_case"])
+        self.assertEqual(selection.inactive_target_tests, ("iptv-runtime:lib::disabled_tests::disabled_case",))
+
 
 if __name__ == "__main__":
     unittest.main()
