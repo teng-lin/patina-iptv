@@ -27,9 +27,18 @@ function scrollStateFor(panel: Frame): ScrollState {
   return state;
 }
 
-export function revealOnMount(vertical: "center" | "nearest") {
-  return (node: ViewRef | null) => {
-    node?.reveal({ vertical, animated: false });
+// An editor commit can produce several frames before the next layout.
+// Reveal only a mounted node that actually made it to layout.
+export function revealAfterLayout(vertical?: "center" | "nearest") {
+  let node: ViewRef | null = null;
+  return {
+    ref: (current: ViewRef | null) => { node = current; },
+    onLayout: () => {
+      if (vertical && node) {
+        node.reveal({ vertical, animated: false });
+        node = null;
+      }
+    },
   };
 }
 
@@ -52,14 +61,13 @@ function pageTab(panel: Frame, item: Item, send: SendAction, anyPageFocused: boo
       : item.disabled
         ? PATINA_THEME.disabledText
         : PATINA_THEME.listText;
-  const ref = focused
-    ? revealOnMount("center")
-    : item.active && !anyPageFocused
-      ? revealOnMount("nearest")
-      : () => {};
+  const reveal = revealAfterLayout(
+    focused ? "center" : item.active && !anyPageFocused ? "nearest" : undefined,
+  );
   return (
     <View
-      ref={ref}
+      ref={reveal.ref}
+      onLayout={reveal.onLayout}
       testID={item.id}
       accessible
       role="tab"
@@ -129,9 +137,11 @@ function rowItem(panel: Frame, item: Item, send: SendAction) {
       ? { checked: item.active, disabled: item.disabled }
       : { selected: focused, disabled: item.disabled };
 
+  const reveal = revealAfterLayout(rowFocused ? "center" : undefined);
   const mainRow = (
     <View
-      ref={!item.playlist && rowFocused ? revealOnMount("center") : () => {}}
+      ref={item.playlist ? () => {} : reveal.ref}
+      onLayout={item.playlist ? () => {} : reveal.onLayout}
       testID={item.id}
       accessible
       role={role}
@@ -246,7 +256,8 @@ function rowItem(panel: Frame, item: Item, send: SendAction) {
 
   return (
     <View
-      ref={rowFocused ? revealOnMount("center") : () => {}}
+      ref={reveal.ref}
+      onLayout={reveal.onLayout}
       style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
     >
       {mainRow}

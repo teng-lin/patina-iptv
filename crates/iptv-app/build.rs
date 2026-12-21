@@ -10,6 +10,7 @@ fn main() {
         std::env::var("TARGET").unwrap_or_default()
     );
     build_version::emit();
+    println!("cargo:rustc-check-cfg=cfg(patina_embedded_ui)");
     println!("cargo:rustc-check-cfg=cfg(patina_airplay_probe)");
     println!("cargo:rerun-if-env-changed=PATINA_AIRPLAY_PROBE");
     let probe = std::env::var("PATINA_AIRPLAY_PROBE").as_deref() == Ok("1");

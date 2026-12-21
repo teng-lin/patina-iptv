@@ -5,13 +5,13 @@ use crate::stores::settings_screen::{
 };
 use nsh_core::prelude::*;
 
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-ui")]
 pub(crate) mod pilot;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Model {
     store: SettingsStore,
-    #[cfg(feature = "mixed-pilot")]
+    #[cfg(feature = "mixed-ui")]
     kit: Option<crate::kit::facts::Kit>,
     pub(super) rows: Memo<Vec<SettingsRowView>>,
     pub(super) pages: Memo<(Vec<SettingsPageView>, Option<usize>, bool)>,
@@ -22,7 +22,7 @@ pub(super) enum Action {
     Page(usize),
     Row(SettingsRowView, Option<PlaylistControl>),
     Close,
-    #[cfg(feature = "mixed-pilot")]
+    #[cfg(feature = "mixed-ui")]
     Editor(pilot::Edit),
 }
 
@@ -35,7 +35,7 @@ impl Model {
         });
         Self {
             store,
-            #[cfg(feature = "mixed-pilot")]
+            #[cfg(feature = "mixed-ui")]
             kit: None,
             rows: computed(move || store.rows_view()),
             pages: computed(move || store.pages_view()),
@@ -50,7 +50,7 @@ impl Model {
             Action::Page(index) => self.store.tap_page(index),
             Action::Row(row, control) => self.store.press_row(&row, control),
             Action::Close => self.store.close(),
-            #[cfg(feature = "mixed-pilot")]
+            #[cfg(feature = "mixed-ui")]
             Action::Editor(edit) => edit.apply(self.store),
         }
     }

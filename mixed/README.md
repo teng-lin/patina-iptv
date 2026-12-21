@@ -1,8 +1,22 @@
 # Patina mixed desktop pilot
 
-Local experiment on the tree merged in #1343 (8030341d4). This is a headless test entry. No release launcher, packaging or platform defaults change.
+Local experiment on the tree merged in #1343 (8030341d4). The headless harness and opt-in Linux desktop executable share one TSX root. Standard Cargo launches and release packages retain the Rust root.
 
-## Run
+## Desktop preview on Linux
+
+Use the pinned sibling NSH checkout, its release CLI, the normal Patina desktop build dependencies, Python 3, D-Bus, gdbus and gnome-keyring. Set the player runtime directory if it lives outside this worktree.
+
+```sh
+export PATINA_MPV_LIB="$HOME/src/patina-iptv/target/mpv-runtime-linux/lib"
+./mixed/build-desktop.sh
+./mixed/preview-linux.py
+```
+
+The preview command verifies the pinned player runtime and starts a private session bus, disposable Secret Service and temporary home. Use generated playlists only. The profile and all changes are discarded on exit. Launch through the preview script. Starting the executable directly would use the normal desktop profile and library search path. This preview uses your display and the app's normal network stack.
+
+The build script type-checks the TSX and embeds its generated JavaScript in `target/mixed-desktop/patina`. Rerun the build script after changes. The JS file is unnecessary at runtime. The executable still needs the Linux desktop libraries and pinned mpv. It is a debug executable, with no installer or updater. The script builds with `mixed-ui` and verifies that the selected artifact excludes `test-support`. Only the explicit binary compilation sets `patina_embedded_ui`. The headless feature `mixed-pilot` adds the declaration generator and test fixtures.
+
+## Headless checks
 
 Use the normal Patina development setup, with the pinned sibling nsh-patina checkout and its release nsh CLI. On Linux provide the pinned Patina mpv library directory if it lives outside this worktree.
 
@@ -69,7 +83,7 @@ In a disposable copy at d0c837369, we removed the native screen body and its hea
 | Peer slot omitted | Opening Settings required the removed renderer |
 | Rust control with no JS bundle | Opening Settings required the removed renderer |
 
-The retained branch keeps the shared native renderer. Additional windows, phone pairing, QR scanning and standalone native builds still use it. The mixed build has no packaged launcher. A future retirement decision needs coverage of every supported window and the remaining native-only editors plus device, remote and accessibility validation.
+The retained branch keeps the shared native renderer. Additional windows, phone pairing, QR scanning and standalone native builds still use it. The Wave 23 build had no packaged launcher. A future retirement decision needs coverage of every supported window and the remaining native-only editors plus device, remote and accessibility validation.
 
 ### Native surfaces and coupling
 
@@ -91,6 +105,14 @@ Three rounds of the final Linux debug build gave the following medians.
 | Channel List peak RSS, MiB | 200.13 | 206.50 |
 
 Timing ranges overlap. Relative to Wave 22, the combined Appearance and native-surface changes added a net 74 Rust source lines and six handwritten TypeScript lines, plus 11 generated declaration lines. These counts exclude test files, scripts and inventories. The strongest benefit is a clearer rendering boundary. A page-by-page rollout still carries the maintenance cost of two renderers. Use the entire Settings surface as the unit for deciding when the native renderer can be retired.
+
+## Wave 24
+
+The embedded Linux build ran under private Xvfb and Sway displays. In a disposable profile it imported 24 synthetic channels from a loopback M3U, opened the native Guide and changed the accent to Amber in TSX Settings. A second process in that same test profile reopened the saved selection. This restart check used a single disposable profile for both processes. Two separate invocations of the preview script intentionally start fresh.
+
+The original TSX ref callback could ask to reveal a row before layout. Saving an accent produced two such warnings under Sway. The updated code waits for layout and drops the reference after scrolling. The desktop test checks that keyboard navigation leaves the last choice fully visible. The bundle checks deliberately remove the reveal call and require that assertion to fail. Recordings also reuses the native action, status and error translations.
+
+The renderer remains opt-in. Desktop validation covers the selected interactions with generated data. It does not cover physical devices, live playback, complete Settings parity, native-only editors or a packaged release.
 
 ## Foundation observations
 

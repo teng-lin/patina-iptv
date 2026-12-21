@@ -8,7 +8,7 @@ import { editorFor } from "./TextEditor";
 
 import type { Frame, Item } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
-import { SettingsPagesLayout, revealOnMount } from "./SettingsPageView";
+import { SettingsPagesLayout, revealAfterLayout } from "./SettingsPageView";
 
 const { RecordingsPilot, SearchPilot, SettingsPilot, MixedRoot, NativeGuideGrid, NativeChannelList } =
   nativeModule<typeof import("./native")>("patina/pilot");
@@ -36,42 +36,46 @@ function Settings(panel: Frame) {
   if (panel.form === "pages") {
     return <SettingsPagesLayout panel={panel} send={send} />;
   }
-  const option = (item: Item) => (
-    <View
-      testID={item.id}
-      ref={item.focused ? revealOnMount("center") : () => {}}
-      accessible
-      role="option"
-      accessibilityState={{ selected: item.active, disabled: item.disabled }}
-      accessibilityLabel={item.title}
-      disabled={item.disabled}
-      onPress={() => send(item.action, item.id)}
-      style={{
-        backgroundColor: item.focused ? PATINA_THEME.focusedCell : panel.altBg,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        padding: 10,
-        borderRadius: SETTINGS_LAYOUT.rowRadius,
-      }}
-    >
-      <View testID={(item.focused ? "focused-" : "resting-") + item.id} style={{ flex: 1 }}>
-        <Text
-          testID={(item.active ? "active-" : "plain-") + item.id}
-          style={{ fontSize: 16 * panel.textFactor, color: item.focused ? PATINA_THEME.focusedText : PATINA_THEME.listText }}
-        >
-          {(item.active ? "✓  " : "    ") + item.title}
-        </Text>
+  const option = (item: Item) => {
+    const reveal = revealAfterLayout(item.focused ? "center" : undefined);
+    return (
+      <View
+        testID={item.id}
+        ref={reveal.ref}
+        onLayout={reveal.onLayout}
+        accessible
+        role="option"
+        accessibilityState={{ selected: item.active, disabled: item.disabled }}
+        accessibilityLabel={item.title}
+        disabled={item.disabled}
+        onPress={() => send(item.action, item.id)}
+        style={{
+          backgroundColor: item.focused ? PATINA_THEME.focusedCell : panel.altBg,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          padding: 10,
+          borderRadius: SETTINGS_LAYOUT.rowRadius,
+        }}
+      >
+        <View testID={(item.focused ? "focused-" : "resting-") + item.id} style={{ flex: 1 }}>
+          <Text
+            testID={(item.active ? "active-" : "plain-") + item.id}
+            style={{ fontSize: 16 * panel.textFactor, color: item.focused ? PATINA_THEME.focusedText : PATINA_THEME.listText }}
+          >
+            {(item.active ? "✓  " : "    ") + item.title}
+          </Text>
+        </View>
+        {item.swatch ? (
+          <View
+            testID={"swatch-" + item.id}
+            style={{ width: SETTINGS_LAYOUT.swatchSize, height: SETTINGS_LAYOUT.swatchSize,
+              backgroundColor: item.swatch, borderRadius: 3 }}
+          />
+        ) : null}
       </View>
-      {item.swatch ? (
-        <View
-          testID={"swatch-" + item.id}
-          style={{ width: SETTINGS_LAYOUT.swatchSize, height: SETTINGS_LAYOUT.swatchSize,
-            backgroundColor: item.swatch, borderRadius: 3 }}
-        />
-      ) : null}
-    </View>
-  );
+    );
+  };
   const actionBtn = (id: string, title: string, action: number) => (
     <View testID={id} accessible role="button" accessibilityLabel={title}
       onPress={() => send(action, id)}

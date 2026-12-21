@@ -4,9 +4,9 @@
 //! stay private on the Rust side.
 
 use iptv_core::recording::Status;
-use iptv_presentation::recording::status_label;
 use nsh_core::prelude::*;
 
+use super::super::{action_label, status, translated_reason};
 use super::{Action, Model};
 use crate::kit::i18n::tr;
 
@@ -76,16 +76,14 @@ impl Model {
             let error = s
                 .error
                 .as_ref()
-                .map(|message| tr(message).to_owned())
+                .map(|message| translated_reason(message).to_owned())
                 .unwrap_or_default();
             let focused = s.focused().map(|job| (job.clone(), s.row_busy(job.id)));
             let delete_choice = s.delete_choice();
             (total, active, error, focused, delete_choice, s.actions)
         });
 
-        let status_summary = if total == 0 {
-            tr("No recordings").to_owned()
-        } else if active > 0 {
+        let status_summary = if active > 0 {
             format!(
                 "{active} {} · {total} {}",
                 tr("Recording"),
@@ -118,7 +116,7 @@ impl Model {
 
         if let Some((job, busy)) = focused {
             frame.focused_title = job.request.title.clone();
-            frame.focused_status = tr(status_label(job.status)).to_owned();
+            frame.focused_status = status(store, &job).to_owned();
             frame.focused_busy = busy;
             if actions_open && !frame.confirming_delete {
                 for recording_action in store.actions_for(&job) {
@@ -131,7 +129,7 @@ impl Model {
                     );
                     frame.actions.push(RecordingsActionItem {
                         id: format!("rec-action-{action_id}"),
-                        title: tr(recording_action.label()).to_owned(),
+                        title: action_label(recording_action).to_owned(),
                         disabled: busy,
                         destructive,
                         action: action_id,

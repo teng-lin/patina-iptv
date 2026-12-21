@@ -17,7 +17,7 @@ pub mod guide;
 mod host;
 mod kit;
 mod library_ui;
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-ui")]
 pub use shell::mixed;
 mod playback;
 pub(crate) mod root;

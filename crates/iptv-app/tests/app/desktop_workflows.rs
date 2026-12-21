@@ -2551,6 +2551,24 @@ fn mixed_appearance_distinguishes_focused_and_saved_colors_across_windows() {
     step(app.press_key("up"));
     step(app.wait_for("id:tsx-settings >> id:focused-option-1"));
     step(app.wait_for("id:tsx-settings >> id:active-option-2"));
+    // Moving focus far enough to scroll must reveal the entire option.
+    // A mounted option can still be outside the viewport.
+    for _ in 1..15 {
+        step(app.press_key("down"));
+    }
+    step(app.wait_until(
+        "last accent visible after keyboard navigation",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .layout("id:tsx-settings >> id:focused-option-15")
+                .ok()
+                .flatten()
+                .is_some_and(|item| {
+                    !item.hidden && !item.clipped && item.bounds.size.height.0 > 0.0
+                })
+        },
+    ));
     step(app.press("id:tsx-settings >> id:editor-backdrop"));
     step(app.press(row));
     step(app.wait_for("id:tsx-settings >> id:active-option-2"));

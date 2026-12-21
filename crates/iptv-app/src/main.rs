@@ -12,8 +12,18 @@ fn main() -> impl std::process::Termination {
     iptv_app::exit_background_recorder_launch();
     use nsh_platform_linux as platform;
     platform::set_components(iptv_app::components);
+    // Only the explicit desktop pilot build supplies this cfg and bundle.
+    #[cfg(patina_embedded_ui)]
+    let source = {
+        platform::set_ui_sets(vec![nsh_base::registry(), iptv_app::mixed::registry()]);
+        platform::AppSource::Bundle(platform::Bundle::source(
+            include_str!(env!("PATINA_COMPILED_UI")).to_owned(),
+        ))
+    };
+    #[cfg(not(patina_embedded_ui))]
+    let source = platform::AppSource::Rust(platform::Root::of::<iptv_app::App>());
     let code = platform::run_app(
-        platform::AppSource::Rust(platform::Root::of::<iptv_app::App>()),
+        source,
         platform::AppOptions {
             title: "Patina".to_owned(),
             app_id: "com.hantekllc.iptvrs".to_owned(),

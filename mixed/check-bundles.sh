@@ -44,3 +44,15 @@ PATINA_STALE_PROBE=1 PATINA_MIXED_BUNDLE="$dir/probe/bundle.js" "$bin" --exact "
 sed '/guide={<NativeGuideGrid/d; /channels={<NativeChannelList/d' mixed/App.tsx >"$dir/no-native-slots.tsx"
 "$cli" build "$dir/no-native-slots.tsx" -o "$dir/no-native-slots"
 PATINA_MIXED_BUNDLE="$dir/no-native-slots/bundle.js" "$bin" --exact "$settings" desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows --test-threads=1
+
+# A mounted choice outside the scroll viewport is unusable by keyboard.
+sed 's/node.reveal({ vertical, animated: false });/\/\/ Deliberately omit scrolling./' \
+    mixed/SettingsPageView.tsx >"$dir/SettingsPageView.tsx"
+grep -q 'Deliberately omit scrolling' "$dir/SettingsPageView.tsx"
+"$cli" build "$dir/App.tsx" -o "$dir/no-reveal"
+appearance=desktop_workflows::mixed_appearance_distinguishes_focused_and_saved_colors_across_windows
+if PATINA_MIXED_BUNDLE="$dir/no-reveal/bundle.js" "$bin" --exact "$appearance" --nocapture >"$dir/no-reveal.log" 2>&1; then
+    echo "Missing keyboard reveal escaped detection" >&2
+    exit 1
+fi
+grep -F 'last accent visible after keyboard navigation never happened' "$dir/no-reveal.log"

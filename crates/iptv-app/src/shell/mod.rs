@@ -9,7 +9,7 @@ pub(crate) mod exit_confirmation;
 pub(crate) mod input;
 pub(crate) mod keymap;
 pub(crate) mod menu_view;
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-ui")]
 pub mod mixed;
 pub(crate) mod overlays;
 pub(crate) mod ports;

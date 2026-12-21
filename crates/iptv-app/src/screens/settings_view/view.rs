@@ -572,7 +572,7 @@ fn footer(store: SettingsStore, size: Scale) -> impl IntoElement {
         .number_of_lines(4)
 }
 
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-ui")]
 pub(crate) fn mixed_layer(
     slot: Option<Prop<Option<Slot>>>,
     bind: impl Fn(super::model::Model) + Copy + 'static,

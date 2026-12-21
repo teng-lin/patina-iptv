@@ -4,8 +4,9 @@ mod editors;
 pub(crate) mod model;
 mod view;
 
+#[cfg(any(not(feature = "mixed-ui"), test, feature = "test-support"))]
 pub(crate) use view::layer;
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-ui")]
 pub(crate) use view::mixed_layer;
 
 const WHITE: u32 = 0xFFFFFF;

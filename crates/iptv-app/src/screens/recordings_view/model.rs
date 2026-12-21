@@ -8,7 +8,7 @@ use iptv_presentation::recording::{DeleteChoice, RecordingAction};
 
 use crate::stores::recordings::RecordingsStore;
 
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-ui")]
 pub(crate) mod pilot;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
