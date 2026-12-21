@@ -3,15 +3,17 @@ import { nativeModule } from "nsh";
 import { Recordings } from "./Recordings";
 import { Sports, sportsFrame } from "./Sports";
 import { SearchControls, SearchStatus } from "./Search";
+import { Updates } from "./Updates";
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { editorFor } from "./TextEditor";
 import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
 
-const { RecordingsPilot, SearchPilot, NativeGuideGrid, NativeChannelList } =
+const { RecordingsPilot, SearchPilot, UpdatesPilot, NativeGuideGrid, NativeChannelList } =
   nativeModule<typeof import("./native")>("patina/desktop");
 const [
   searchHeader,
+  updatesNotes,
   sportsMain,
   mainRecordings,
   peerRecordings,
@@ -23,6 +25,7 @@ const [
   peer3,
 ] = await Promise.all([
   SearchPilot.frame(),
+  UpdatesPilot.frame(),
   sportsFrame(0),
   RecordingsPilot.frame(0),
   RecordingsPilot.frame(1),
@@ -49,6 +52,7 @@ mount(() => (
       peerRecordings={<View testID="tsx-peer-recordings">{() => Recordings(peerRecordings())}</View>}
       peerRecordings2={<View testID="tsx-peer-recordings-2">{() => Recordings(peerRecordings2())}</View>}
       peerRecordings3={<View testID="tsx-peer-recordings-3">{() => Recordings(peerRecordings3())}</View>}
+      updatesNotes={<View testID="tsx-update-notes" style={{width:"100%"}}>{() => Updates(updatesNotes())}</View>}
       guide={<NativeGuideGrid />}
       channels={<NativeChannelList />}
       settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View>}

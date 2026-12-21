@@ -244,6 +244,15 @@ fn a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enab
     step(
         app.wait_for("id:app-update-panel >> text:/Update available|A newer version is available/"),
     );
+    let lab = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    if lab {
+        step(app.wait_for(
+            "id:app-update-notes >> id:tsx-update-notes >> text:/Generated release notes/",
+        ));
+    } else {
+        step(app.wait_for("id:app-update-notes >> text:/Generated release notes/"));
+        assert!(!app.screen().matches("id:tsx-update-notes").unwrap());
+    }
     let requests = api.requests();
     api.hold();
     refresh(app);
@@ -282,8 +291,22 @@ fn a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enab
     );
     step(app.press_key("right"));
     assert_eq!(app.screen().span_style(later).unwrap().color, focused);
-    api.serve(200, release("9.8.8", true));
+    let replacement =
+        release("9.8.8", true).replace("Generated release notes", "Generated replacement notes");
+    api.serve(200, replacement);
     step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.8/"));
+    let notes = if lab {
+        "id:app-update-notes >> id:tsx-update-notes >> text:/Generated replacement notes/"
+    } else {
+        "id:app-update-notes >> text:/Generated replacement notes/"
+    };
+    step(app.wait_for(notes));
+    assert!(
+        !app.screen()
+            .matches("id:app-update-notes >> text:/Generated release notes/")
+            .unwrap(),
+        "the prior release notes must disappear on the new revision"
+    );
     step(
         app.wait_for("id:app-update-panel >> text:/Update available|A newer version is available/"),
     );
@@ -302,6 +325,11 @@ fn a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enab
             .color,
         focused
     );
+    step(app.press(later));
+    step(app.wait_for_gone("id:app-update-panel", Duration::from_secs(5)));
+    step(app.press("id:settings-content >> text:Check for updates"));
+    step(app.wait_for(notes));
+    assert!(app.screen().opened_urls().is_empty());
 }
 
 fn android_distribution(app: &mut super::Headless, data: serde_json::Value) {

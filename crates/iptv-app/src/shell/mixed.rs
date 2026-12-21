@@ -9,6 +9,8 @@ mod session;
 mod settings;
 #[cfg(feature = "mixed-screens")]
 mod sports;
+#[cfg(feature = "mixed-screens")]
+mod updates;
 
 use settings::SettingsBridge;
 
@@ -43,10 +45,18 @@ pub struct MixedRootProps {
     pub search_controls: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub search_status: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub updates_notes: Prop<Option<Slot>>,
 }
 
 #[component]
 pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
+    #[cfg(feature = "mixed-screens")]
+    provide_context(crate::screens::updates_view::UpdatesNotesSlot {
+        slot: props.updates_notes,
+        is_primary: || nsh_core::element::desktop::current_window().id() == "main",
+        bind: updates::bind,
+    });
     global::<Option<MixedRootProps>>().set(Some(props));
     cleanup(|| global::<Option<MixedRootProps>>().set(None));
     crate::shell::app::app_content()
@@ -136,7 +146,8 @@ pub fn registry() -> Registry {
         .register::<NativeGuideGrid>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
-        .module::<recordings::RecordingsPilot>();
+        .module::<recordings::RecordingsPilot>()
+        .module::<updates::UpdatesPilot>();
     r
 }
 
@@ -229,6 +240,7 @@ mod tests {
                     "SearchPilot",
                     "SettingsBridge",
                     "SportsPilot",
+                    "UpdatesPilot",
                 ]
             );
         }
