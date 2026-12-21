@@ -1,4 +1,4 @@
-import { Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
+import { cleanup, effect, Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
 
 import type { Frame, Item } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT, valueColor } from "./settingsTheme";
@@ -51,48 +51,60 @@ function restoreScroll(getY: () => number) {
   };
 }
 
-function pageTab(panel: Frame, item: Item, send: SendAction, anyPageFocused: boolean) {
-  const focused = Boolean(item.focused);
-  const label = item.label || item.title;
-  const textColor = focused
-    ? PATINA_THEME.focusedText
-    : item.active
-      ? panel.accentLight
-      : item.disabled
-        ? PATINA_THEME.disabledText
-        : PATINA_THEME.listText;
-  const reveal = revealAfterLayout(
-    focused ? "center" : item.active && !anyPageFocused ? "nearest" : undefined,
-  );
+type Sender = (panel: Frame) => SendAction;
+
+function pageTab(read: () => Frame, item: () => Item, sender: Sender) {
+  let node: ViewRef | null = null;
+  let live = true;
+  cleanup(() => { live = false; });
+  const textColor = () => item().focused ? PATINA_THEME.focusedText
+    : item().active ? read().accentLight
+    : item().disabled ? PATINA_THEME.disabledText : PATINA_THEME.listText;
+  let laidOut = false;
+  const reveal = () => {
+    const vertical = item().focused ? "center"
+      : item().active && !read().pages.some(p => p.focused) ? "nearest" : undefined;
+    if (laidOut && node && vertical) {
+      node.reveal({ vertical, animated: false });
+    }
+  };
+  effect(reveal);
+  // A keyboard can insert a tab, renumbering every following action.
+  const select = () => {
+    if (!live) return;
+    const panel = read();
+    const current = panel.pages.find(p => p.id === item().id);
+    if (current && !current.disabled) sender(panel)(current.action, current.id);
+  };
   return (
     <View
-      ref={reveal.ref}
-      onLayout={reveal.onLayout}
-      testID={item.id}
+      ref={(current) => { node = current; }}
+      onLayout={() => { laidOut = true; reveal(); }}
+      testID={item().id}
       accessible
       role="tab"
-      accessibilityState={{ selected: item.active, disabled: item.disabled }}
-      accessibilityLabel={label}
-      disabled={item.disabled}
-      onPress={() => send(item.action, item.id)}
+      accessibilityState={{ selected: item().active, disabled: item().disabled }}
+      accessibilityLabel={item().label || item().title}
+      disabled={item().disabled}
+      onPress={select}
       style={{
         minHeight: 44,
         justifyContent: "center",
         paddingHorizontal: 12,
         paddingVertical: 8,
         borderRadius: SETTINGS_LAYOUT.rowRadius,
-        backgroundColor: focused
+        backgroundColor: item().focused
           ? PATINA_THEME.focusedCell
-          : item.active
-            ? panel.altBg
+          : item().active
+            ? read().altBg
             : "transparent",
       }}
     >
       <Text
-        testID={(item.active ? "active-" : "plain-") + item.id}
-        style={{ fontSize: 16 * panel.textFactor, color: textColor }}
+        testID={(item().active ? "active-" : "plain-") + item().id}
+        style={{ fontSize: 16 * read().textFactor, color: textColor() }}
       >
-        {item.title}
+        {item().title}
       </Text>
     </View>
   );
@@ -273,22 +285,44 @@ function rowItem(panel: Frame, item: Item, send: SendAction) {
   );
 }
 
+function rowsFor(panel: Frame, sender: Sender) {
+  const send = sender(panel);
+  const mapping = panel.rows.some((r) => r.id.startsWith("mapping-"));
+  const scrollState = scrollStateFor(panel);
+  return (
+    <Scroll
+      ref={restoreScroll(() => scrollState.rowsY)}
+      onScroll={(e) => {
+        scrollState.rowsY = e.offset.y;
+      }}
+      testID={mapping ? "mapping-list" : "row-list"}
+      style={{ flex: 1 }}
+      contentStyle={{ gap: 4 }}
+    >
+      {panel.rows.map((r) => rowItem(panel, r, send))}
+    </Scroll>
+  );
+}
+
 export function SettingsPagesLayout(props: {
-  panel: Frame;
-  send: SendAction;
+  read: () => Frame;
+  sender: Sender;
   probeSlot?: JSX.Element;
 }) {
-  const { panel, send, probeSlot } = props;
-  const mapping = panel.rows.some((r) => r.id.startsWith("mapping-"));
-  const closeLabel = panel.closeLabel || "Close";
-  const scrollState = scrollStateFor(panel);
-  const anyPageFocused = panel.pages.some((p) => Boolean(p.focused));
-
+  const { read, sender, probeSlot } = props;
+  const closeLabel = () => read().closeLabel || "Close";
+  let live = true;
+  cleanup(() => { live = false; });
+  const close = (id: string) => {
+    if (!live) return;
+    const panel = read();
+    if (panel.form === "pages") sender(panel)(panel.close, id);
+  };
   return (
     <View style={{ flex: 1, flexDirection: "row" }}>
       <View
         style={{ flex: 1, backgroundColor: PATINA_THEME.scrim }}
-        onPress={() => send(panel.close, "scrim-close")}
+        onPress={() => close("scrim-close")}
       />
       <View
         testID="settings-content"
@@ -298,23 +332,23 @@ export function SettingsPagesLayout(props: {
           paddingHorizontal: SETTINGS_LAYOUT.panelPaddingX,
           paddingVertical: SETTINGS_LAYOUT.panelPaddingY,
           gap: SETTINGS_LAYOUT.panelGap,
-          backgroundColor: panel.panelBg,
+          backgroundColor: read().panelBg,
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-          <Text style={{ fontSize: 22 * panel.textFactor, color: PATINA_THEME.brightText }}>
-            {panel.title || "Settings"}
+          <Text style={{ fontSize: 22 * read().textFactor, color: PATINA_THEME.brightText }}>
+            {read().title || "Settings"}
           </Text>
-          <Text style={{ flex: 1, fontSize: 13 * panel.textFactor, color: PATINA_THEME.secondaryText }}>
-            {panel.hint || ""}
+          <Text style={{ flex: 1, fontSize: 13 * read().textFactor, color: PATINA_THEME.secondaryText }}>
+            {read().hint || ""}
           </Text>
           {probeSlot ?? null}
           <View
             testID="close"
             accessible
             role="button"
-            accessibilityLabel={closeLabel}
-            onPress={() => send(panel.close, "close")}
+            accessibilityLabel={closeLabel()}
+            onPress={() => close("close")}
             style={{
               paddingHorizontal: 14,
               paddingVertical: 8,
@@ -322,43 +356,35 @@ export function SettingsPagesLayout(props: {
               backgroundColor: PATINA_THEME.restingBg,
             }}
           >
-            <Text style={{ fontSize: 15 * panel.textFactor, color: PATINA_THEME.listText }}>{closeLabel}</Text>
+            <Text style={{ fontSize: 15 * read().textFactor, color: PATINA_THEME.listText }}>{closeLabel()}</Text>
           </View>
         </View>
 
         <View style={{ flex: 1, flexDirection: "row", gap: SETTINGS_LAYOUT.columnsGap }}>
           <Scroll
-            ref={restoreScroll(() => scrollState.pagesY)}
+            ref={restoreScroll(() => scrollStateFor(read()).pagesY)}
             onScroll={(e) => {
-              scrollState.pagesY = e.offset.y;
+              scrollStateFor(read()).pagesY = e.offset.y;
             }}
             style={{ width: SETTINGS_LAYOUT.pagesWidth, maxWidth: "42%" }}
             contentStyle={{ gap: 4 }}
           >
-            {panel.pages.map((p) => pageTab(panel, p, send, anyPageFocused))}
+            <Each of={read().pages} key={(p: Item) => p.id}>
+              {(item) => pageTab(read, item, sender)}
+            </Each>
           </Scroll>
-          <Scroll
-            ref={restoreScroll(() => scrollState.rowsY)}
-            onScroll={(e) => {
-              scrollState.rowsY = e.offset.y;
-            }}
-            testID={mapping ? "mapping-list" : "row-list"}
-            style={{ flex: 1 }}
-            contentStyle={{ gap: 4 }}
-          >
-            {panel.rows.map((r) => rowItem(panel, r, send))}
-          </Scroll>
+          {rowsFor(read(), sender)}
         </View>
 
         <View
           style={{
-            height: SETTINGS_LAYOUT.footerHeight * Math.max(1, panel.textFactor),
+            height: SETTINGS_LAYOUT.footerHeight * Math.max(1, read().textFactor),
             paddingHorizontal: 4,
             justifyContent: "center",
           }}
         >
-          <Text testID="settings-help" style={{ fontSize: 15 * panel.textFactor, color: PATINA_THEME.secondaryText }}>
-            {panel.message}
+          <Text testID="settings-help" style={{ fontSize: 15 * read().textFactor, color: PATINA_THEME.secondaryText }}>
+            {read().message}
           </Text>
         </View>
       </View>

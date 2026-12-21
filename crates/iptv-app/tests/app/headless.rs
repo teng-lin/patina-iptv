@@ -756,6 +756,16 @@ impl ScreenState {
     }
 }
 
+pub(crate) fn settings_config(config: nsh_engine::EngineConfig) -> nsh_engine::EngineConfig {
+    #[cfg(feature = "mixed-pilot")]
+    let config = {
+        let mut config = config;
+        mount_mixed_bundle(&mut config);
+        config
+    };
+    config
+}
+
 /// Select the same TSX application and registry for every opt-in desktop fixture.
 #[cfg(feature = "mixed-pilot")]
 pub(crate) fn mount_mixed_bundle(config: &mut nsh_engine::EngineConfig) -> bool {

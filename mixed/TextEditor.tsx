@@ -4,12 +4,15 @@ import type { Frame, SettingsPilotModule } from "./native";
 
 // One input per open editor. A keystroke publishes a new revision, not a new
 // input node. Only callbacks from this still-mounted editor can use it.
-export function editorFor(read: () => Frame, api: SettingsPilotModule, render: (panel: Frame) => JSX.Element) {
+export function editorFor(read: () => Frame, api: SettingsPilotModule, render: (panel: Frame) => JSX.Element, pages: (read: () => Frame) => JSX.Element) {
   const editing = computed(() => {
     const p = read();
     return p.form === "text" ? JSON.stringify([p.surface, p.mount, p.subject]) : "";
   });
-  return () => editing() ? <TextSheet read={read} api={api} /> : render(read());
+  // Keep the tab list mounted through new revisions and device changes.
+  const pageMount = computed(() => read().form === "pages" ? String(read().mount) : "");
+  return () => editing() ? <TextSheet read={read} api={api} />
+    : pageMount() ? pages(read) : render(read());
 }
 
 function TextSheet(props: {read: () => Frame; api: SettingsPilotModule}) {

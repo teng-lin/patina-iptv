@@ -332,6 +332,10 @@ impl Model {
             f.save = e.subject.into();
         } else if let Some(e) = store.number_editor() {
             f.form = "number".into();
+            f.message = store
+                .hint(self.kit.is_none_or(|kit| kit.keys_shown()))
+                .into();
+            f.save = tr("Keep").into();
             f.commit = register(Action::Editor(Edit::Commit));
             f.plus = register(Action::Editor(Edit::Step(1)));
             f.minus = register(Action::Editor(Edit::Step(-1)));
@@ -340,6 +344,9 @@ impl Model {
             f.range = e.range;
         } else if let Some(e) = store.choice_editor() {
             f.form = "choice".into();
+            f.message = store
+                .hint(self.kit.is_none_or(|kit| kit.keys_shown()))
+                .into();
             f.subject = e.subject.into();
             f.options = e
                 .options

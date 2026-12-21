@@ -2693,3 +2693,58 @@ fn native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_ide
     });
     assert_eq!(iptv_app::player_opens(0), opens_after);
 }
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_settings_pages_route_other_and_cancel_vpn_import() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_TEST_VPN", "1")],
+    ) else {
+        return;
+    };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    open_window_rail_item(app, "id:app-ui", "Settings");
+    for page in [
+        "general",
+        "playlists",
+        "epg",
+        "appearance",
+        "playback",
+        "remote",
+        "parental",
+        "advanced",
+        "sports",
+        "about",
+        "other",
+    ] {
+        step(app.press(&format!("id:tsx-settings >> id:page-{page}")));
+        step(app.wait_for(&format!("id:tsx-settings >> id:active-page-{page}")));
+    }
+    let history = "id:tsx-settings >> id:row-search.show_history";
+    step(app.wait_for(history));
+    let checked = app
+        .screen()
+        .accessibility_state(history)
+        .unwrap()
+        .checked
+        .unwrap();
+    step(app.press(history));
+    wait_for_saved_global_setting(
+        app,
+        &fixture._home,
+        "search.show_history",
+        Setting::Bool(checked == nsh_core::Checked::False),
+    );
+    step(app.press("id:tsx-settings >> id:page-vpn"));
+    step(app.wait_for("id:tsx-settings >> id:active-page-vpn"));
+    step(app.press("id:tsx-settings >> id:row-vpn.enter_link"));
+    step(app.wait_for("id:tsx-settings >> id:vpn-link-input"));
+    step(app.press("id:tsx-settings >> id:vpn-link-cancel"));
+    step(app.wait_for("id:tsx-settings >> id:row-vpn.enter_link"));
+}

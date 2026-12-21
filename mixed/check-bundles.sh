@@ -56,3 +56,24 @@ if PATINA_MIXED_BUNDLE="$dir/no-reveal/bundle.js" "$bin" --exact "$appearance" -
     exit 1
 fi
 grep -F 'last accent visible after keyboard navigation never happened' "$dir/no-reveal.log"
+
+# Exercise the TSX Sports settings against the complete native hub.
+# The pilot hub only renders a subset of the native fixture states.
+cp mixed/SettingsPageView.tsx "$dir/"
+sed '/sports={<View/d' mixed/App.tsx >"$dir/native-hub.tsx"
+"$cli" build "$dir/native-hub.tsx" -o "$dir/native-hub"
+sports=sports_ui::sports_master_setting_defaults_off_and_updates_the_live_rail
+"$bin" --list --exact "$sports" | grep -Fx "$sports: test"
+PATINA_MIXED_BUNDLE="$dir/native-hub/bundle.js" "$bin" --exact "$sports"
+
+# Inserting Keyboard must preserve the identity of later tabs.
+sed 's/key={(p: Item) => p.id}/key={(p: Item) => p.action}/' \
+    mixed/SettingsPageView.tsx >"$dir/SettingsPageView.tsx"
+grep -Fq 'key={(p: Item) => p.action}' "$dir/SettingsPageView.tsx"
+"$cli" build "$dir/App.tsx" -o "$dir/unstable-tabs"
+keyboard=keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once
+if PATINA_MIXED_BUNDLE="$dir/unstable-tabs/bundle.js" "$bin" --exact "$keyboard" --nocapture >"$dir/unstable-tabs.log" 2>&1; then
+    echo "Unstable tab identity escaped detection" >&2
+    exit 1
+fi
+grep -F 'assertion `left == right` failed' "$dir/unstable-tabs.log"

@@ -168,7 +168,7 @@ fn the_wizard_and_the_choosers() {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
-    let mut app = Headless::start_controlled(config).unwrap();
+    let mut app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
     app.answer_picks_myself();
 
     // Back on welcome is handed to the host. OK opens the default form,
@@ -399,7 +399,7 @@ fn a_late_result_from_a_closed_wizard_cannot_complete_its_reopened_successor() {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
-    let mut app = Headless::start_controlled(config).unwrap();
+    let mut app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
     app.answer_picks_myself();
     step(app.wait_for("id:wizard-welcome"));
 

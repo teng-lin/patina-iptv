@@ -63,7 +63,7 @@ fn playlists_and_their_guide_sources() {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
-    let mut t = T::new_controlled(config);
+    let mut t = T::new_controlled(crate::headless::settings_config(config));
     let picked = playlist(&srv.url("/guide.xml"));
     t.app.on_pick(move |_| support::picked(picked.clone()));
     t.wait("id:wizard-welcome", 5);
@@ -132,10 +132,12 @@ fn manage_playlists_is_offered_for_hidden_sources_and_disappears_when_empty() {
     store.set_all_playlists(true).unwrap();
     drop(store);
 
-    let mut app = crate::headless::Headless::start_controlled(EngineConfig {
-        viewport: Size::new(px(1920.0), px(1080.0)),
-        ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
+    let mut app = crate::headless::Headless::start_controlled(crate::headless::settings_config(
+        EngineConfig {
+            viewport: Size::new(px(1920.0), px(1080.0)),
+            ..EngineConfig::new(Root::of::<iptv_app::App>())
+        },
+    ))
     .unwrap();
     step(app.wait_for("id:guide-header-details >> text:Synthetic personalization · News"));
     step(app.open_settings_playlists());
@@ -779,7 +781,7 @@ fn reusing_existing_guide_source_across_playlists_shares_download() {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
-    let mut t = T::new_controlled(config);
+    let mut t = T::new_controlled(crate::headless::settings_config(config));
 
     // Wait for Playlist Alpha's startup guide import to finish (1 HTTP hit).
     let alpha_ready = t.app.wait_for_import("text:Alpha Morning");

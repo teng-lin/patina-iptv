@@ -8,7 +8,28 @@ cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run --mes
 bin=$(app_binary)
 "$bin" --exact desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/App.tsx
+settings=(
+    cov_settings_screen::menus_favorites_and_settings
+    cov_sources::playlists_and_their_guide_sources
+    cov_sources::manage_playlists_is_offered_for_hidden_sources_and_disappears_when_empty
+    cov_sources::reusing_existing_guide_source_across_playlists_shares_download
+    cov_settings_wizard::the_wizard_and_the_choosers
+    cov_settings_wizard::a_late_result_from_a_closed_wizard_cannot_complete_its_reopened_successor
+    keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once
+    keyboard_remote_settings::handheld_replay_jumps_are_editable_in_advanced_without_connected_keys
+    keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
+    play_bar_customization::tv_customizes_the_bar_and_opens_search_from_more
+    parental::aggregate_playlist_reorder_requires_the_settings_pin
+    parental::guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store
+    parental::number_key_entry_protects_settings_and_changes_an_existing_pin
+    parental::parental_setting_without_pin_requires_setup_under_default_policy
+    personalization_appearance::the_about_page_shows_the_privacy_address_before_opening_and_after_browser_failure
+    personalization_appearance::the_about_update_action_keeps_manual_downloads_viewer_initiated
+    personalization_overlay::disabling_the_playing_playlist_keeps_the_overlay_and_player_surface
+)
 workflows=(
+    "${settings[@]}"
+    desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import
     personalization_appearance::changing_the_guide_layout_preference_retires_the_keyboard_override
     personalization_appearance::category_switches_remap_focus_to_the_same_channel_and_preserve_favorites
     personalization_appearance::appearance_controls_apply_live_persist_and_change_actual_guide_geometry
@@ -24,5 +45,6 @@ workflows=(
 for workflow in "${workflows[@]}"; do
     grep -Fxq "$workflow: test" target/mixed/tests.txt
 done
+env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${workflows[@]}"
 python3 mixed/compare.py "$bin" "$PWD/target/mixed/bundle.js" "${1:-1}"

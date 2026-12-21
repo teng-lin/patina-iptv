@@ -114,6 +114,25 @@ The original TSX ref callback could ask to reveal a row before layout. Saving an
 
 The renderer remains opt-in. Desktop validation covers the selected interactions with generated data. It does not cover physical devices, live playback, complete Settings parity, native-only editors or a packaged release.
 
+## Wave 25
+
+The desktop pilot can navigate all 12 Settings pages when the host offers them. One desktop test scopes each tab and its selected state to the TSX root. It uses a disposable test VPN host with no profile, opens link entry and cancels without importing or connecting. The usual host may hide VPN. The same test changes search history under Other and checks the saved setting on disk.
+
+| Pages | Additional evidence |
+|---|---|
+| General, Appearance | Main and peer preferences, persisted values, keyboard focus, choice and number editors |
+| Playlists, TV guide data | Generated playlists, shared guide sources, wizard cancellation and protected mutations |
+| Playback, Keyboard or Remote, Advanced | Play bar customization, keyboard attachment, remote keys and replay step sizes |
+| Parental control | Setup, PIN change and protected operations with the native PIN pad |
+| Sports | Settings toggles and rail changes with the native hub in the alternate bundle |
+| About | Browser failure and manual update behavior |
+
+Run `./mixed/run.sh 1` for 17 shared scenarios first with the Rust root and then as part of 28 mixed scenarios, followed by the two desktop comparisons. These counts include native work behind TSX actions. A mixed root alone cannot establish which controls rendered. The explicit TSX selectors and the mutations in `./mixed/check-bundles.sh` provide additional evidence.
+
+The tab list stays mounted across revisions. Each tab uses the page key for identity and resolves its current action on press. Inserting Keyboard can renumber actions. Using the action number as a key loses the screen reader's place on Parental control. The negative control reproduces this in the headless accessibility tree. Rows still capture the revision that rendered them.
+
+Keep the native fallbacks. The partial TSX Sports hub fails the full fixture-status scenario after the Settings switch succeeds. The alternate bundle removes only the hub slot to exercise that workflow. Native overlays, QR and phone setup, actual VPN connections, physical assistive technology and every combination of offers remain outside this parity check.
+
 ## Foundation observations
 
 The component accepting NSH slots must also place them. Nesting the Rust App component under MixedRoot delivered both props and projected 18 Settings rows, yet neither slot rendered. Sharing the Rust app_content body between the two roots fixed both cases. Rust owns real window creation and the existing player tree. The native list test requires a native host ancestor, scrolls through new rows, opens row and group menus and verifies stable player identity and open count.

@@ -18,13 +18,8 @@ const mainRecordings = await RecordingsPilot.frame(0);
 const peerRecordings = await RecordingsPilot.frame(1);
 const main = await SettingsPilot.frame(0);
 const peer = await SettingsPilot.frame(1);
-function Settings(panel: Frame) {
-  const label = (s: string) => (
-    <Text style={{ color: PATINA_THEME.listText, fontSize: 17 * panel.textFactor }}>{s}</Text>
-  );
-  if (!panel.form) return null;
-  if (panel.form.startsWith("vpn-")) return Vpn(panel, SettingsPilot.send);
-  const send = (action: number, _id?: string) => {
+function sender(panel: Frame) {
+  return (action: number, _id?: string) => {
     SettingsPilot.send({
       surface: panel.surface,
       mount: panel.mount,
@@ -33,9 +28,19 @@ function Settings(panel: Frame) {
       input: "",
     });
   };
-  if (panel.form === "pages") {
-    return <SettingsPagesLayout panel={panel} send={send} />;
-  }
+}
+
+function Pages(read: () => Frame) {
+  return <SettingsPagesLayout read={read} sender={sender} />;
+}
+
+function Settings(panel: Frame) {
+  const label = (s: string) => (
+    <Text style={{ color: PATINA_THEME.listText, fontSize: 17 * panel.textFactor }}>{s}</Text>
+  );
+  if (!panel.form) return null;
+  if (panel.form.startsWith("vpn-")) return Vpn(panel, SettingsPilot.send);
+  const send = sender(panel);
   const option = (item: Item) => {
     const reveal = revealAfterLayout(item.focused ? "center" : undefined);
     return (
@@ -108,7 +113,7 @@ function Settings(panel: Frame) {
             <>
               <View style={{ flexDirection: "row", gap: 16, alignItems: "center" }}>
                 {actionBtn("minus", "−", panel.minus)}
-                {label(panel.amount)}
+                {label("◀  " + panel.amount + "  ▶")}
                 {actionBtn("plus", "+", panel.plus)}
               </View>
               {label(panel.range)}
@@ -137,8 +142,8 @@ mount(() => (
       peerRecordings={<View testID="tsx-peer-recordings">{() => Recordings(peerRecordings())}</View>}
       guide={<NativeGuideGrid />}
       channels={<NativeChannelList />}
-      settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsPilot, Settings)}</View>}
-      peerSettings={<View testID="tsx-peer" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer, SettingsPilot, Settings)}</View>}
+      settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsPilot, Settings, Pages)}</View>}
+      peerSettings={<View testID="tsx-peer" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer, SettingsPilot, Settings, Pages)}</View>}
     />
   </>
 ));

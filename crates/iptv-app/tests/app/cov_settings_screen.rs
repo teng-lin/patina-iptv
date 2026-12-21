@@ -74,7 +74,7 @@ fn menus_favorites_and_settings() {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
-    let mut app = Headless::start_controlled(config).unwrap();
+    let mut app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
     app.answer_picks_myself();
     step(app.wait_for("id:wizard-welcome"));
     step(app.press("id:wizard-welcome-add"));

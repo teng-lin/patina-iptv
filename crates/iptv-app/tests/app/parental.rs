@@ -226,11 +226,15 @@ fn aggregate_playlist_reorder_requires_the_settings_pin() {
         .set_parental_credential(&crate::parental::pin_2468())
         .unwrap();
     drop(store);
-    let mut app = Headless::start_controlled(nsh_engine::EngineConfig {
-        viewport: nsh_core::Size::new(nsh_core::prelude::px(1920.0), nsh_core::prelude::px(1080.0)),
-        ..nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    let mut app =
+        Headless::start_controlled(crate::headless::settings_config(nsh_engine::EngineConfig {
+            viewport: nsh_core::Size::new(
+                nsh_core::prelude::px(1920.0),
+                nsh_core::prelude::px(1080.0),
+            ),
+            ..nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
+        }))
+        .unwrap();
     step(app.wait_for("id:guide-header-details >> text:First playlist · News"));
     let app = &mut app;
     step(app.open_guide_groups());

@@ -4,11 +4,12 @@ import sys
 
 source = Path("mixed/App.tsx").read_text()
 source = source.replace("import { mount,", "import { signal, mount,")
-source = source.replace("function Settings(panel: Frame) {", """
+source = source.replace("function Pages(read: () => Frame) {", """
 let previous: {surface: number; mount: number; version: number; action: number; input: string} | undefined;
-function Settings(panel: Frame) {
+function Pages(read: () => Frame) {
   const tested = signal(false);
   const probe = () => {
+    const panel = read();
     const close = {surface: panel.surface, mount: panel.mount, version: panel.version,
                    action: panel.close, input: ""};
     if (previous) SettingsPilot.send(previous);
@@ -24,11 +25,11 @@ function Settings(panel: Frame) {
     tested.set(true);
   };
 """)
-anchor = "return <SettingsPagesLayout panel={panel} send={send} />;"
+anchor = "return <SettingsPagesLayout read={read} sender={sender} />;"
 replacement = """return (
       <SettingsPagesLayout
-        panel={panel}
-        send={send}
+        read={read}
+        sender={sender}
         probeSlot={
           <View testID="probe" onPress={probe} style={{ height: 30 }}>
             {() => (tested() ? <Text testID="probed">done</Text> : <Text>probe</Text>)}
