@@ -38,6 +38,8 @@ pub(crate) enum ProgramSearch {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SearchScreen {
     pub(crate) state: SearchState,
+    #[cfg(feature = "mixed-pilot")]
+    pub(crate) clear_revision: u32,
     // Only explicit interaction since the last save, never the displayed
     // snapshot. One clear invalidates pending edits in every window.
     history_epoch: (u64, u64),
@@ -208,6 +210,8 @@ pub(crate) struct SearchStore {
     owner: Owner,
     screen: Signal<Option<SearchScreen>>,
     debounce_generation: Stored<u64>,
+    #[cfg(feature = "mixed-pilot")]
+    clear_revision: Stored<u32>,
     /// Whether the screen is open under another surface, so that being on
     /// top again is a return to resume, not a first opening.
     covered: Stored<bool>,
@@ -233,6 +237,8 @@ impl SearchStore {
             owner: Owner::current(),
             screen: signal(None),
             debounce_generation: stored(0),
+            #[cfg(feature = "mixed-pilot")]
+            clear_revision: stored(0),
             covered: stored(false),
             #[cfg(test)]
             data_checks: stored(0),
@@ -510,6 +516,14 @@ impl SearchStore {
         })
     }
 
+    #[cfg(feature = "mixed-pilot")]
+    fn next_clear_revision(&self) -> u32 {
+        self.clear_revision.with(|revision| {
+            *revision = revision.checked_add(1).expect("search revision exhausted");
+            *revision
+        })
+    }
+
     fn debounce(&self, query: String) {
         let ticket = self.invalidate_debounce();
         let store = *self;
@@ -547,6 +561,8 @@ impl SearchStore {
             };
             let state = SearchState::new(history);
             self.screen.set(Some(SearchScreen {
+                #[cfg(feature = "mixed-pilot")]
+                clear_revision: self.next_clear_revision(),
                 history_epoch: self.port().search_history_epoch(),
                 edits: SearchHistory::default(),
                 state: if scope == SearchScope::Library {
@@ -577,6 +593,8 @@ impl SearchStore {
         };
         log::info!("iptv search: picking for multiview");
         self.screen.set(Some(SearchScreen {
+            #[cfg(feature = "mixed-pilot")]
+            clear_revision: self.next_clear_revision(),
             history_epoch: self.port().search_history_epoch(),
             edits: SearchHistory::default(),
             state: SearchState::new(history),
@@ -672,6 +690,8 @@ impl SearchStore {
         self.screen.update(|s| {
             if let Some(s) = s {
                 s.replay = None;
+                #[cfg(feature = "mixed-pilot")]
+                let query = s.state.query().to_owned();
                 effect = s.state.apply_with_history(action, |query| {
                     let epoch = self.port().search_history_epoch();
                     if s.history_epoch != epoch {
@@ -680,6 +700,10 @@ impl SearchStore {
                     }
                     s.edits.push(query);
                 });
+                #[cfg(feature = "mixed-pilot")]
+                if s.state.query() != query {
+                    s.clear_revision = self.next_clear_revision();
+                }
             }
         });
         match effect {

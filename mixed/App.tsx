@@ -1,3 +1,4 @@
+import { Search } from "./Search";
 import { mount, nativeModule, Scroll, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { editorFor } from "./TextEditor";
@@ -6,8 +7,9 @@ import type { Frame, Item } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
 import { SettingsPagesLayout } from "./SettingsPageView";
 
-const { SettingsPilot, MixedRoot, NativeChannelList } =
+const { SearchPilot, SettingsPilot, MixedRoot, NativeChannelList } =
   nativeModule<typeof import("./native")>("patina/pilot");
+const searchClear = await SearchPilot.frame();
 const main = await SettingsPilot.frame(0);
 const peer = await SettingsPilot.frame(1);
 const label = (s: string) => (
@@ -107,6 +109,7 @@ mount(() => (
   <>
     <Window id="tsx-root" open={false}>{null}</Window>
     <MixedRoot
+      searchClear={<View style={{width:108,height:48}}>{() => Search(searchClear(), (mount, revision) => SearchPilot.clear(mount, revision))}</View>}
       channels={<NativeChannelList />}
       settings={<View testID="tsx-settings" style={{ flex: 1 }}>{editorFor(main, SettingsPilot, Settings)}</View>}
       peerSettings={<View testID="tsx-peer" style={{ flex: 1 }}>{editorFor(peer, SettingsPilot, Settings)}</View>}

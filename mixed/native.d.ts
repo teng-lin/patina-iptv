@@ -61,10 +61,17 @@ export interface Item {
   delete: number;
 }
 
+export interface SearchClearFrame {
+  mount: number;
+  revision: number;
+  label: string;
+}
+
 export interface MixedRootProps extends ComponentHostProps {
   channels?: JSX.Element;
   settings?: JSX.Element;
   peerSettings?: JSX.Element;
+  searchClear?: JSX.Element;
 }
 
 export declare const MixedRoot: ((props: MixedRootProps) => JSX.Element);
@@ -73,6 +80,13 @@ export interface NativeChannelListProps extends ComponentHostProps {
 }
 
 export declare const NativeChannelList: ((props: NativeChannelListProps) => JSX.Element);
+
+export interface SearchPilotModule {
+  frame(): Promise<Accessor<SearchClearFrame>>;
+  clear(mount: number, revision: number): void;
+}
+
+export declare const SearchPilot: SearchPilotModule;
 
 export interface SettingsPilotModule {
   frame(surface: number): Promise<Accessor<Frame>>;

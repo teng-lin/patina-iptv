@@ -1266,9 +1266,24 @@ fn ui_layers(
         .child(multiview_picker::layer(multiview, kit, touch, move || {
             Overlay::ChannelPicker.accessibility_covered(ui)
         }))
-        .child(search_view::layer(search, kit, touch, move || {
-            Overlay::Search.accessibility_covered(ui)
-        }))
+        .child({
+            let covered = move || Overlay::Search.accessibility_covered(ui);
+            #[cfg(feature = "mixed-pilot")]
+            {
+                search_view::mixed_layer(
+                    crate::mixed::search_clear_slot(primary_surface),
+                    crate::mixed::bind_search_clear,
+                    search,
+                    kit,
+                    touch,
+                    covered,
+                )
+            }
+            #[cfg(not(feature = "mixed-pilot"))]
+            {
+                search_view::layer(search, kit, touch, covered)
+            }
+        })
         .child(menu_view::layer(
             menu,
             kit,

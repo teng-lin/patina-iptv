@@ -19,6 +19,9 @@ use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::stores::search::{LIMIT, ProgramSearch, SearchStore};
 
+#[cfg(feature = "mixed-pilot")]
+pub(crate) mod model;
+
 /// The airing and replay marker of a program result.
 fn badge(hit: &ProgramHit) -> String {
     let when = match hit.airing {
@@ -69,9 +72,47 @@ pub(crate) fn layer(
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
+    layer_with_clear(store, kit, touch, covered, move |size| {
+        native_clear(store, kit, touch, size).into_element()
+    })
+}
+
+#[cfg(feature = "mixed-pilot")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(model::ClearModel) + Copy + 'static,
+    store: SearchStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    let Some(slot) = slot else {
+        return layer(store, kit, touch, covered).into_element();
+    };
+    layer_with_clear(store, kit, touch, covered, move |size| {
+        when(
+            move || slot.get().is_some(),
+            move || {
+                bind(model::ClearModel::new(store, touch, computed(covered)));
+                slot.place(|slot| slot)
+            },
+        )
+        .otherwise(move || native_clear(store, kit, touch, size))
+        .into_element()
+    })
+    .into_element()
+}
+
+fn layer_with_clear(
+    store: SearchStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+    clear: impl Fn(Scale) -> AnyElement + Copy + 'static,
+) -> impl IntoElement {
     when(
         move || store.is_open(),
-        move || screen(store, kit, touch, covered),
+        move || screen(store, kit, touch, covered, clear),
     )
 }
 
@@ -80,6 +121,7 @@ fn screen(
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
+    clear: impl Fn(Scale) -> AnyElement,
 ) -> impl IntoElement {
     let size = Scale::new();
     let idle = computed(move || {
@@ -95,7 +137,7 @@ fn screen(
         .style_when(move || compact_header(size), move |s| s.px(size.px(16.0)))
         .test_id("search-screen")
         .accessibility_elements_hidden(covered)
-        .child(header(store, kit, touch, size))
+        .child(header(store, kit, touch, size, clear))
         .child(ui_kit::caption(size, move || hint(store, kit)))
         .child(
             view().flex_1().min_h(px(0.0)).child(
@@ -153,7 +195,24 @@ fn hint(store: SearchStore, kit: Kit) -> &'static str {
     }
 }
 
-fn header(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+fn native_clear(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+    ui_kit::button_kit(
+        kit,
+        touch,
+        size,
+        move || tr("Clear"),
+        || false,
+        move || store.apply(SearchAction::Clear),
+    )
+}
+
+fn header(
+    store: SearchStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    clear: impl Fn(Scale) -> AnyElement,
+) -> impl IntoElement {
     let field = element_ref();
     let want_keyboard = computed(move || {
         store
@@ -258,14 +317,7 @@ fn header(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
                 .col_start(move || if compact() { 2_i16 } else { 3 })
                 .flex_row()
                 .gap(move || size.px(8.0))
-                .child(ui_kit::button_kit(
-                    kit,
-                    touch,
-                    size,
-                    move || tr("Clear"),
-                    || false,
-                    move || store.apply(SearchAction::Clear),
-                ))
+                .child(clear(size))
                 .child(when(
                     move || kit.back_controls(),
                     move || {

@@ -23,7 +23,7 @@ pub(super) trait Panel: Copy + 'static {
 struct Binding<M> {
     owner: Owner,
     model: M,
-    touch: TouchHook,
+    touch: Option<TouchHook>,
     mount: u32,
 }
 
@@ -93,7 +93,7 @@ impl<M: Panel> Default for Sessions<M> {
     }
 }
 impl<M: Panel> Sessions<M> {
-    pub(super) fn bind(surface: usize, model: M, touch: TouchHook) {
+    pub(super) fn bind(surface: usize, model: M, touch: Option<TouchHook>) {
         let (active, mount) =
             global::<Self>().with_untracked(|s| (s.slots[surface].active, next(&s.mounts)));
         active.set(Some(Binding {
@@ -144,7 +144,9 @@ impl<M: Panel> Sessions<M> {
         });
         match apply {
             Some(apply) => b.owner.run(|| {
-                b.touch.notify();
+                if let Some(touch) = b.touch {
+                    touch.notify();
+                }
                 apply(b.model)
             }),
             None => R::default(),

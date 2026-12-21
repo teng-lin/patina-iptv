@@ -1,11 +1,48 @@
-import { Scroll, Text, View, type JSX } from "nsh";
+import { Scroll, Text, View, type JSX, type ScrollRef, type ViewRef } from "nsh";
 
 import type { Frame, Item } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT, valueColor } from "./settingsTheme";
 
 export type SendAction = (action: number, id?: string) => void;
 
-function pageTab(item: Item, send: SendAction) {
+type ScrollState = {
+  mount: number;
+  activePageId: string;
+  pagesY: number;
+  rowsY: number;
+};
+
+const scrollStates = new Map<number, ScrollState>();
+
+function scrollStateFor(panel: Frame): ScrollState {
+  const activePageId = panel.pages.find((p) => p.active)?.id ?? "";
+  let state = scrollStates.get(panel.surface);
+  if (!state || state.mount !== panel.mount) {
+    state = { mount: panel.mount, activePageId, pagesY: 0, rowsY: 0 };
+    scrollStates.set(panel.surface, state);
+  } else if (state.activePageId !== activePageId) {
+    state.activePageId = activePageId;
+    state.rowsY = 0;
+  }
+  return state;
+}
+
+function revealOnMount(vertical: "center" | "nearest") {
+  return (node: ViewRef | null) => {
+    node?.reveal({ vertical, animated: false });
+  };
+}
+
+function restoreScroll(getY: () => number) {
+  return (node: ScrollRef | null) => {
+    const y = getY();
+    if (node && y > 0) {
+      node.scrollTo({ y, animated: false });
+    }
+  };
+}
+
+function pageTab(item: Item, send: SendAction, anyPageFocused: boolean) {
   const focused = Boolean(item.focused);
   const label = item.label || item.title;
   const textColor = focused
@@ -15,8 +52,14 @@ function pageTab(item: Item, send: SendAction) {
       : item.disabled
         ? PATINA_THEME.disabledText
         : PATINA_THEME.listText;
+  const ref = focused
+    ? revealOnMount("center")
+    : item.active && !anyPageFocused
+      ? revealOnMount("nearest")
+      : () => {};
   return (
     <View
+      ref={ref}
       testID={item.id}
       accessible
       role="tab"
@@ -66,6 +109,9 @@ function rowItem(item: Item, send: SendAction) {
   }
 
   const focused = Boolean(item.focused);
+  const moreFocused = Boolean(item.focusedMore);
+  const deleteFocused = Boolean(item.focusedDelete);
+  const rowFocused = focused || moreFocused || deleteFocused;
   const titleColor = focused
     ? item.disabled
       ? PATINA_THEME.focusedDisabled
@@ -85,6 +131,7 @@ function rowItem(item: Item, send: SendAction) {
 
   const mainRow = (
     <View
+      ref={!item.playlist && rowFocused ? revealOnMount("center") : () => {}}
       testID={item.id}
       accessible
       role={role}
@@ -92,6 +139,11 @@ function rowItem(item: Item, send: SendAction) {
       accessibilityLabel={label}
       disabled={item.disabled}
       onPress={() => send(item.action, item.id)}
+      onLongPress={
+        item.playlist && !item.disabled && item.more
+          ? () => send(item.more, "more-" + item.id)
+          : undefined
+      }
       style={{
         flex: 1,
         flexDirection: "row",
@@ -157,8 +209,6 @@ function rowItem(item: Item, send: SendAction) {
     return mainRow;
   }
 
-  const moreFocused = Boolean(item.focusedMore);
-  const deleteFocused = Boolean(item.focusedDelete);
   const roundBtn = (
     id: string,
     glyph: string,
@@ -195,7 +245,10 @@ function rowItem(item: Item, send: SendAction) {
   );
 
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+    <View
+      ref={rowFocused ? revealOnMount("center") : () => {}}
+      style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+    >
       {mainRow}
       {roundBtn("more-" + item.id, "…", item.moreLabel || item.title, moreFocused, item.more)}
       {roundBtn(
@@ -217,6 +270,8 @@ export function SettingsPagesLayout(props: {
   const { panel, send, probeSlot } = props;
   const mapping = panel.rows.some((r) => r.id.startsWith("mapping-"));
   const closeLabel = panel.closeLabel || "Close";
+  const scrollState = scrollStateFor(panel);
+  const anyPageFocused = panel.pages.some((p) => Boolean(p.focused));
 
   return (
     <View style={{ flex: 1, flexDirection: "row" }}>
@@ -262,12 +317,20 @@ export function SettingsPagesLayout(props: {
 
         <View style={{ flex: 1, flexDirection: "row", gap: SETTINGS_LAYOUT.columnsGap }}>
           <Scroll
+            ref={restoreScroll(() => scrollState.pagesY)}
+            onScroll={(e) => {
+              scrollState.pagesY = e.offset.y;
+            }}
             style={{ width: SETTINGS_LAYOUT.pagesWidth, maxWidth: "42%" }}
             contentStyle={{ gap: 4 }}
           >
-            {panel.pages.map((p) => pageTab(p, send))}
+            {panel.pages.map((p) => pageTab(p, send, anyPageFocused))}
           </Scroll>
           <Scroll
+            ref={restoreScroll(() => scrollState.rowsY)}
+            onScroll={(e) => {
+              scrollState.rowsY = e.offset.y;
+            }}
             testID={mapping ? "mapping-list" : "row-list"}
             style={{ flex: 1 }}
             contentStyle={{ gap: 4 }}

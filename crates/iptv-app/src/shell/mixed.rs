@@ -1,5 +1,6 @@
 //! Opt-in integration pilot. The Rust root still owns windows and player surfaces.
 use crate::kit::facts::{Kit, TouchHook};
+mod search;
 mod session;
 mod settings;
 
@@ -15,6 +16,7 @@ pub struct MixedRootProps {
     pub channels: Prop<Option<Slot>>,
     pub settings: Prop<Option<Slot>>,
     pub peer_settings: Prop<Option<Slot>>,
+    pub search_clear: Prop<Option<Slot>>,
 }
 
 #[component]
@@ -62,11 +64,21 @@ pub fn registry() -> Registry {
     let mut r = Registry::ui_set("patina/pilot");
     r.register::<MixedRoot>()
         .register::<NativeChannelList>()
+        .module::<search::SearchPilot>()
         .module::<SettingsPilot>();
     r
 }
 
+pub(crate) use search::bind as bind_search_clear;
 pub(crate) use settings::bind;
+
+pub(crate) fn search_clear_slot(primary: bool) -> Option<Prop<Option<Slot>>> {
+    primary
+        .then(|| global::<Option<MixedRootProps>>().get_untracked())
+        .flatten()
+        .map(|props| props.search_clear)
+}
+
 pub(crate) fn settings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     global::<Option<MixedRootProps>>()
         .get_untracked()

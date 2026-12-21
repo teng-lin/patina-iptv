@@ -186,6 +186,69 @@ mod tests {
         fn dismiss_keyboard(&self) {}
     }
 
+    #[cfg(feature = "mixed-pilot")]
+    #[test]
+    fn search_clear_rejects_replaced_queries_and_openings() {
+        use crate::kit::facts::TouchHook;
+        use crate::screens::search_view::model::ClearModel;
+        use iptv_presentation::search::Phase;
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let touched = Rc::new(Cell::new(0));
+        let touches = Rc::clone(&touched);
+        let (owner, (search, model)) = create_root(|| {
+            let search = SearchStore::new(
+                0,
+                SearchRegistry::new(),
+                FakeSearchPort::default(),
+                Quiet,
+                Quiet,
+                Quiet,
+                crate::stores::surfaces::SurfacesStore::new(),
+                hooks(),
+            );
+            let touch = TouchHook::new(move || touches.set(touches.get() + 1));
+            (search, ClearModel::new(search, touch, computed(|| false)))
+        });
+        let query = || search.read_screen(|screen| screen.state.query().to_owned());
+        let type_query = |text: &str| search.apply(SearchAction::Type(text.into()));
+        let clear = || model.control().unwrap().0;
+
+        search.open();
+        type_query("first");
+        let first = clear();
+        type_query("replacement");
+        model.dispatch(first);
+        assert_eq!(query().as_deref(), Some("replacement"));
+        type_query("first");
+        model.dispatch(first);
+        assert_eq!(query().as_deref(), Some("first"), "same text is a new edit");
+        assert_eq!(touched.get(), 0);
+
+        let before_close = clear();
+        search.close();
+        assert!(model.control().is_none());
+        search.open();
+        type_query("first");
+        model.dispatch(before_close);
+        assert_eq!(
+            query().as_deref(),
+            Some("first"),
+            "same text is a new opening"
+        );
+
+        let current = clear();
+        model.dispatch(current);
+        assert_eq!(query().as_deref(), Some(""));
+        assert_eq!(
+            search.read_screen(|screen| screen.state.phase()),
+            Some(Phase::Idle)
+        );
+        assert_eq!(touched.get(), 1);
+        owner.dispose();
+    }
+
     #[test]
     fn tap_and_remote_recheck_the_program_clock_before_playback() {
         use crate::Playback;

@@ -27,7 +27,7 @@ impl Panel for Model {
 }
 
 pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
-    Sessions::bind(surface, model, touch)
+    Sessions::bind(surface, model, Some(touch))
 }
 #[derive(JsObject)]
 pub struct Command {

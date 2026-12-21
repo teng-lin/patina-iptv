@@ -238,3 +238,45 @@ fn keyboard_search_keeps_the_editor_and_reaches_named_results_at_narrow_width() 
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:search-screen", RESULTS));
 }
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn search_clear_cancels_a_replacement_with_the_mounted_renderer() {
+    use crate::personalization::step;
+
+    let Some(home) = isolated!() else { return };
+    let mut fixture = crate::desktop_workflows::start(home, |_| {});
+    let app = &mut fixture.app;
+    let field = "id:search-field";
+    let first = "id:search-screen >> role:button[/Desk 01/]";
+    let replacement = "id:search-screen >> role:button[/Desk 02/]";
+    let idle = "id:search-screen >> text:No recent searches yet";
+    let clear = if std::env::var_os("PATINA_MIXED_BUNDLE").is_some() {
+        "id:search-screen >> id:tsx-search-clear"
+    } else {
+        "id:search-screen >> role:button[/^Clear$/]"
+    };
+    let debounce = Duration::from_millis(200);
+
+    step(app.press_key("mod+f"));
+    step(app.wait_for(field));
+    step(app.wait_for(clear));
+    step(app.type_text(field, "Desk 01"));
+    step(app.run_for(debounce));
+    step(app.wait_for(first));
+    step(app.clear(field));
+    step(app.type_text(field, "Desk 02"));
+    step(app.run_for(debounce));
+    step(app.wait_for(replacement));
+    assert!(!app.screen().matches(first).unwrap());
+
+    // Cancel a query before its debounce expires. The history branch is
+    // the visible transition, and advancing app time exercises the old timer.
+    step(app.clear(field));
+    step(app.type_text(field, "Desk 01"));
+    step(app.press(clear));
+    step(app.wait_for(idle));
+    step(app.run_for(debounce));
+    assert!(app.screen().matches(idle).unwrap());
+    assert!(!app.screen().matches(first).unwrap());
+}
