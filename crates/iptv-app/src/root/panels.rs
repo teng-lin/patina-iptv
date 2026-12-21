@@ -282,11 +282,6 @@ fn touch_zap_takes_swipes(owner: Owner) -> bool {
         && crate::wiring::settings::flag(keys::SWIPE_TO_ZAP)
 }
 
-pub(crate) fn touch_zap_touched(owner: Owner) {
-    crate::playback::browse_playback::activity(owner);
-    crate::root::chrome::apply(owner, crate::root::chrome::ChromeCommand::UseLastPress);
-}
-
 pub(crate) fn touch_zap_zap(owner: Owner, direction: SwipeDirection) {
     if !untracked(|| touch_zap_live(owner)) {
         log::info!("iptv touch zap: {direction:?}: no live channel");
@@ -341,7 +336,7 @@ fn touch_zap_apply(owner: Owner, outcome: SwipeOutcome, y: f32) {
         SwipeOutcome::Commit(direction) => {
             log::info!("iptv swipe: {direction:?}");
             set_swipe(None);
-            touch_zap_touched(owner);
+            crate::root::chrome::touch_zap_touched(owner);
             haptic(Haptic::Impact(HapticImpact::Light));
             touch_zap_zap(owner, direction);
         }

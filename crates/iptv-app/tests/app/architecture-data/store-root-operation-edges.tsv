@@ -549,9 +549,9 @@ root/channels_list.rs	stores::window::WindowSet.channels_list
 root/chooser.rs	root::cast::destination_selected
 root/chooser.rs	root::cast::is_busy
 root/chooser.rs	root::cast::store
+root/chooser.rs	root::chrome::touch_zap_touched
 root/chooser.rs	root::guide::focus_now_untracked
 root/chooser.rs	root::live_tune::play_recent
-root/chooser.rs	root::panels::touch_zap_touched
 root/chooser.rs	root::player::playing_untracked
 root/chooser.rs	root::shared::data_version
 root/chooser.rs	root::shared::list_version
@@ -798,6 +798,7 @@ root/panels.rs	root::chrome::apply
 root/panels.rs	root::chrome::keys_shown
 root/panels.rs	root::chrome::mode
 root/panels.rs	root::chrome::mode_untracked
+root/panels.rs	root::chrome::touch_zap_touched
 root/panels.rs	root::guide::focus_now
 root/panels.rs	root::media::delay_ms
 root/panels.rs	root::media::sleep_remaining_minutes
@@ -874,6 +875,7 @@ root/play_bar.rs	root::chrome::apply
 root/play_bar.rs	root::chrome::back_controls
 root/play_bar.rs	root::chrome::keys_shown
 root/play_bar.rs	root::chrome::mode
+root/play_bar.rs	root::chrome::touch_zap_touched
 root/play_bar.rs	root::guide::focus_now
 root/play_bar.rs	root::live_tune::play_recent
 root/play_bar.rs	root::media::audible_volume
@@ -889,7 +891,6 @@ root/play_bar.rs	root::panels::command
 root/play_bar.rs	root::panels::enabled
 root/play_bar.rs	root::panels::snapshot_untracked
 root/play_bar.rs	root::panels::touch_zap_live
-root/play_bar.rs	root::panels::touch_zap_touched
 root/play_bar.rs	root::panels::touch_zap_zap
 root/play_bar.rs	root::player::kind
 root/play_bar.rs	root::player::paused
