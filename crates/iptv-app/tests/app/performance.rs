@@ -89,6 +89,7 @@ fn channel_selection_has_one_identified_player_acceptance() {
             }
         }
     });
+    let requests = iptv_app::main_tune_requests();
     let opens = iptv_app::player_opens(0);
     let reads = iptv_app::store_reads();
     let journey = Sample::start("selection", 1);
@@ -109,6 +110,11 @@ fn channel_selection_has_one_identified_player_acceptance() {
     // Check that a second debounce interval cannot submit another token.
     fixture.app.run_for(delay).unwrap();
     crate::personalization::observe_native_workers(&mut fixture.app);
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests + 1,
+        "one main tune request"
+    );
     seen.never("another submission after the debounce", |counts| {
         counts != &evidence
     });

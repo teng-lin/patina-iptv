@@ -1,0 +1,196 @@
+file	baseline_line	function	assertion	evidence_class	observation_and_limits
+archive_external.rs	263	both_archive_entries_fall_back_once_without_an_external_handler	never	history	Guide selection and prior replay publication establish the URL count before each action.
+archive_external.rs	339	a_menu_archive_waits_for_parental_pin_and_cancel_opens_nothing	never	history	Parental check reached the discarded gate after switching groups. Check open count and source history.
+archive_external.rs	418	fullscreen_restart_keeps_the_playing_channel_outside_the_browse_group	never	history	Replay menu visible and previous publication accounted for before the next press.
+casting.rs	3847	airplay_host_stays_main_owned_across_auxiliary_window_transitions	never	history	Auxiliary video visible with a source. Retained detector identities and retirement flag cover replacement.
+casting.rs	3857	airplay_host_stays_main_owned_across_auxiliary_window_transitions	never	history	PiP video mounted. Detector identity and retirement flag survive remounts.
+casting.rs	3866	airplay_host_stays_main_owned_across_auxiliary_window_transitions	never	history	PiP video disappeared. Check retained detector identities and retirement flag.
+casting.rs	3877	airplay_host_stays_main_owned_across_auxiliary_window_transitions	never	history	Window gone and engine released its source. Check retained detector identities and retirement flag.
+casting.rs	3924	airplay_host_stays_main_owned_across_auxiliary_window_transitions	never	snapshot	Receiver load held and busy. Latest finished choice checked before release, then require acknowledgement of choice 41.
+casting.rs	4388	chromecast_fails_fast_without_relay_fallback_when_receiver_is_unreachable	never	history	Replacement scan started but held. Rows retained through release and checked again at fresh receiver publication.
+combined_playlists.rs	1749	leaving_combined_mode_cancels_a_missing_startup_channel_before_manual_return	never	bounded	Beta row and bulletin visible on manual return. Now compare tune requests and URL history through that point.
+combined_resume.rs	286	exercise	never	history	Other import ready while portal authentication held. Now check dispatch as well as open and publication history.
+cov_settings_screen.rs	593	leaving	assert_quiet	bounded	Top-level Back declined. Check alert absence after Backspace and 100 ms quiet.
+cov_settings_wizard.rs	182	the_wizard_and_the_choosers	assert_quiet	bounded	Welcome Back declined. Check welcome after Backspace and 100 ms quiet, then verify Enter opens the form.
+cov_settings_wizard.rs	546	choosers	assert_quiet	bounded	Off selected. Remote Back leaves chooser open through 100 ms quiet before platform Back closes it.
+cov_sources_assign.rs	275	choices	assert_quiet	bounded	Old save committed and guide_assign_done reached after done callback. Quiet covers UI delivery before checking reopened picker.
+cov_sources_assign.rs	639	guide_assign_handoff_held_key_cover_ime_and_accessibility	assert_quiet	bounded	Retired save committed and callback issued before quiet. Verify reopened dialog content and absence of stale message.
+desktop_workflows.rs	395	the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows	assert_quiet	bounded	Guide wheel events then 50 ms quiet and unchanged open count. Does not cover later tune work.
+desktop_workflows.rs	520	the_wheel_scrolls_posters_and_a_right_click_on_one_plays_nothing	assert_quiet	bounded	Poster scroll changes visible titles before sideways wheel and right click. Open count checked through 50 ms quiet.
+desktop_workflows.rs	610	window_full_screen_resizing_and_display_scale_keep_the_stream_and_the_channel	never	snapshot	After resize or environment update, full-screen layout and open count accompany current player and source checks.
+desktop_workflows.rs	613	window_full_screen_resizing_and_display_scale_keep_the_stream_and_the_channel	never	snapshot	After resize or environment update, full-screen layout and open count accompany current player and source checks.
+desktop_workflows.rs	663	window_full_screen_resizing_and_display_scale_keep_the_stream_and_the_channel	never	snapshot	Desk 03 selected in the restored guide. Current player identity and open count checked.
+desktop_workflows.rs	704	window_full_screen_resizing_and_display_scale_keep_the_stream_and_the_channel	never	snapshot	Reorder menu closed. Current player identity and open count checked.
+desktop_workflows.rs	780	typing_shortcut_characters_in_a_field_edits_it_and_controls_no_player	never	snapshot	Search paste visible and numeric timeout elapsed. Final volume and pause values cannot expose temporary toggles.
+desktop_workflows.rs	783	typing_shortcut_characters_in_a_field_edits_it_and_controls_no_player	never	snapshot	Search paste visible and numeric timeout elapsed. Final volume and pause values cannot expose temporary toggles.
+desktop_workflows.rs	1038	new_window_opens_a_window_on_its_own_guide_playing_nothing	assert_quiet	bounded	New-window key from PiP followed by 50 ms quiet. Fourth window absence sampled at end.
+desktop_workflows.rs	1107	closing_the_main_window_during_recordings_hides_it_while_player_windows_play_on	never	snapshot	Window 1 unmounted and engine source released. Immediate recheck adds no later observation.
+desktop_workflows.rs	1114	closing_the_main_window_during_recordings_hides_it_while_player_windows_play_on	never	history	Last auxiliary unmounted while main hidden. Sticky quit flag covers commands through close.
+desktop_workflows.rs	1306	closing_the_main_window_keeps_player_windows_and_the_last_window_quits	never	history	Main hidden with auxiliary still open. Sticky quit flag checked before closing auxiliary.
+desktop_workflows.rs	1351	a_minimized_main_window_is_not_hidden_by_closing	never	history	Both auxiliaries closed with main minimized. Require recorded player 1 unmount alongside engine release before reading sticky quit.
+desktop_workflows.rs	1392	with_a_player_window_open_the_recording_question_waits_for_the_last_window	never	history	Keep recording dismisses quit prompt. Sticky quit covers dismissal.
+desktop_workflows.rs	1572	back_from_a_movie_restores_the_window_then_its_details_and_continue_watching	never	snapshot	Movie details restored with Resume selected. Player identity and open count checked.
+desktop_workflows.rs	1622	back_from_a_movie_restores_the_window_then_its_details_and_continue_watching	never	snapshot	Continue watching refreshed to empty. Player identity and open count checked.
+desktop_workflows.rs	1762	back_from_a_movie_keeps_a_deep_continue_watching_title_focused	never	snapshot	Deep movie visible and selected after refresh. Player identity and open count checked.
+desktop_workflows.rs	1839	with_autoplay_dismissing_a_right_clicked_menu_tunes_nothing	never	snapshot	Context menu closed, switch delay and worker observation completed. Final URL paired with open count.
+desktop_workflows.rs	1884	with_autoplay_dismissing_a_right_clicked_menu_tunes_nothing	never	snapshot	Require Desk 10 published to auxiliary before checking main still shows Desk 08. URL alone cannot detect a same-channel reload.
+desktop_workflows.rs	1978	close_while_recorder_starts_asks_after_the_jobs_arrive	never	history	Job reply held across close request. Sticky quit captures commands processed before release. Prompt required after release.
+desktop_workflows.rs	1994	explicit_quit_replaces_the_window_close_while_the_recorder_starts	never	history	Job reply held across close request. Sticky quit captures commands processed before release. Prompt required after release.
+desktop_workflows.rs	2009	close_while_recorder_starts_quits_if_the_jobs_do_not_arrive	never	risk	Held reply, close input then immediate quit check. Subsequent quit wait cannot distinguish an early delayed quit from expiry.
+desktop_workflows.rs	2038	close_while_recorder_starts_is_cancelled_by_a_new_window	never	history	New window established then removed after job release. Sticky quit through removal plus confirmation required on next close.
+desktop_workflows.rs	2057	close_while_recorder_starts_yields_to_system_shutdown	never	risk	Job reply held across native request. Later quit wait alone cannot attribute a queued quit to system shutdown.
+foundation_repair.rs	44	assert_playback_unchanged	never	history	Selected viewer visible with repaired label. Scan commands after baseline for original player.
+foundation_repair.rs	47	assert_playback_unchanged	never	history	Selected viewer visible with repaired label. Scan structural operations against original ancestry.
+foundation_repair.rs	55	assert_playback_unchanged	never	history	Selected viewer visible with repaired label. Scan hidden nodes against original ancestry.
+guide_player_windows.rs	481	guide_context_menu_scenario	never	snapshot	Auxiliary paused then resumed in observed props. Compare current source tokens and popup identity after resume.
+guide_player_windows.rs	484	guide_context_menu_scenario	never	snapshot	Auxiliary paused then resumed in observed props. Compare current source tokens and popup identity after resume.
+guide_player_windows.rs	487	guide_context_menu_scenario	never	snapshot	Auxiliary paused then resumed in observed props. Compare current source tokens and popup identity after resume.
+guide_player_windows.rs	672	guide_context_menu_scenario	never	snapshot	Main unmute observed, then TV guide press. Current source and host checks cover applied input batches only.
+guide_player_windows.rs	675	guide_context_menu_scenario	never	snapshot	Main unmute observed, then TV guide press. Current source and host checks cover applied input batches only.
+guide_player_windows.rs	678	guide_context_menu_scenario	never	snapshot	Main unmute observed, then TV guide press. Current source and host checks cover applied input batches only.
+guide_player_windows.rs	829	guide_context_menu_scenario	never	snapshot	Compact flag restored after double click. Compare current native and popup identities alongside open counts.
+guide_player_windows.rs	832	guide_context_menu_scenario	never	snapshot	Compact flag restored after double click. Compare current native and popup identities alongside open counts.
+guide_player_windows.rs	835	guide_context_menu_scenario	never	snapshot	Compact flag restored after double click. Compare current native and popup identities alongside open counts.
+guide_player_windows.rs	838	guide_context_menu_scenario	never	snapshot	Compact flag restored after double click. Compare current native and popup identities alongside open counts.
+guide_player_windows.rs	912	guide_context_menu_scenario	never	snapshot	Original node removed and engine source released. Recheck only covers old node ID.
+guide_player_windows.rs	917	guide_context_menu_scenario	never	snapshot	Auxiliary 1 unmounted and freed. Compare surviving sources and popup identity at close.
+guide_player_windows.rs	920	guide_context_menu_scenario	never	snapshot	Auxiliary 1 unmounted and freed. Compare surviving sources and popup identity at close.
+guide_player_windows.rs	923	guide_context_menu_scenario	never	snapshot	Auxiliary 1 unmounted and freed. Compare surviving sources and popup identity at close.
+guide_player_windows.rs	946	guide_context_menu_scenario	never	snapshot	Distinct replacement mounted with published source. Compare surviving popup ID.
+guide_player_windows.rs	986	guide_context_menu_scenario	never	snapshot	Auxiliary tune changed recorded source and open count. Main source and open count checked.
+guide_player_windows.rs	1040	guide_context_menu_scenario	never	snapshot	Window guide visible after Stop or guide key. Check current third popup ID.
+guide_player_windows.rs	1091	guide_context_menu_scenario	never	snapshot	Require stopped source cleared then republished after retirement gate release before checking main source.
+guide_player_windows.rs	1140	guide_context_menu_scenario	never	snapshot	Both popup surfaces absent in recorded state. Immediate identical recheck adds no later observation.
+guide_player_windows.rs	1248	a_player_window_takes_numbers_and_search_and_multiview_opens_beside_it	never	snapshot	Tile 2 published a source and appeared in multiview. Compare window source and open count.
+guide_player_windows.rs	1261	a_player_window_takes_numbers_and_search_and_multiview_opens_beside_it	assert_quiet	bounded	New-window shortcut while multiview owns remaining surfaces. Window absence checked through 300 ms quiet.
+guide_player_windows.rs	1263	a_player_window_takes_numbers_and_search_and_multiview_opens_beside_it	never	snapshot	After 300 ms quiet and no new window, compare final tile source.
+guide_player_windows.rs	1282	a_player_window_takes_numbers_and_search_and_multiview_opens_beside_it	never	snapshot	Tile gone and engine source 2 stopped. Check surviving window source in applied batches.
+guide_player_windows.rs	1627	closing_during_live_authorization_does_not_publish_to_the_reused_surface	never	snapshot	Old authorization continuation completed and app settled. Compare replacement source and open count.
+guide_player_windows.rs	1669	a_closed_windows_digit_timeout_does_not_tune_its_replacement	never	bounded	Replacement published then three seconds advanced. Check source and open count through that interval.
+guide_player_windows.rs	1693	a_closed_windows_browse_timer_does_not_tune_its_replacement	never	bounded	Inspect last applied source at 499 ms, require changed source after final millisecond. Engine may lead publication.
+guide_player_windows.rs	1723	a_closed_windows_browse_timer_does_not_tune_its_replacement	never	bounded	Replacement published then one second advanced. Compare source and open counts through that interval.
+headless_contract.rs	420	asserting_quiescence_keeps_controlled_time_fixed	assert_quiet	bounded	Static screen ready. Test that quiet itself leaves the clock unchanged.
+ipad_windows.rs	474	kept	never	history	Mount, removal and insertion history across layout changes. Hidden state checked only on current layout.
+ipad_windows.rs	563	ipad_full_screen_and_details_keep_progress_and_episode_in_every_window	never	history	Movie presentation and play bar restored. Distinct URL history paired with open count.
+ipad_windows.rs	567	ipad_full_screen_and_details_keep_progress_and_episode_in_every_window	never	snapshot	Play bar after resize. Current source token paired with open count and progress.
+ipad_windows.rs	699	ipad_full_screen_and_details_keep_progress_and_episode_in_every_window	never	history	Preview width restored after Back. Deduplicated URL history covers distinct streams.
+ipad_windows.rs	709	ipad_full_screen_and_details_keep_progress_and_episode_in_every_window	never	history	VOD screen gone after closing. Deduplicated URL history covers distinct streams.
+ipad_windows.rs	738	ipad_full_screen_and_details_keep_progress_and_episode_in_every_window	never	history	Selected episode and show details retained through resize. URL history excludes consecutive repeats.
+ipad_windows.rs	751	ipad_full_screen_and_details_keep_progress_and_episode_in_every_window	never	history	VOD screen gone after closing. Deduplicated URL history covers distinct streams.
+ipad_windows.rs	913	ipad_another_app_beside_changes_nothing_and_a_reauthorized_return_reopens_once	never	snapshot	First recorded source observed. Pause check treats a missing prop as unpaused.
+ipad_windows.rs	927	ipad_another_app_beside_changes_nothing_and_a_reauthorized_return_reopens_once	never	snapshot	Lifecycle and layout applied. Current pause prop cannot detect transient pauses.
+ipad_windows.rs	932	ipad_another_app_beside_changes_nothing_and_a_reauthorized_return_reopens_once	never	history	Lifecycle and layout applied. Deduplicated URL history paired with open count.
+ipad_windows.rs	953	ipad_another_app_beside_changes_nothing_and_a_reauthorized_return_reopens_once	never	false-pass	Require fresh source token after reauthorization and one extra open. Deduplicated history checks URL continuity.
+performance.rs	112	channel_selection_has_one_identified_player_acceptance	never	history	One accepted token then another debounce interval. Compare all submissions, opens and now main request count.
+personalization_groups.rs	853	a_channel_blocked_through_its_group_reads_blocked_by_group_and_cannot_be_toggled	assert_quiet	bounded	Group refusal notice acknowledged before quiet and blocked-row check.
+personalization_playback.rs	234	rapid_navigation_cancels_tuning_menus_cancel_preview_and_input_extends_fullscreen_timeout	never	history	499 ms after last navigation. Check requests and URLs before the last millisecond then require C alone.
+personalization_playback.rs	246	rapid_navigation_cancels_tuning_menus_cancel_preview_and_input_extends_fullscreen_timeout	never	history	Future cell selected for 600 ms. Compare dispatch count and URLs before Home.
+personalization_playback.rs	266	rapid_navigation_cancels_tuning_menus_cancel_preview_and_input_extends_fullscreen_timeout	never	history	Menu shown and one app second elapsed. Check request and URL history before closing.
+personalization_playback.rs	270	rapid_navigation_cancels_tuning_menus_cancel_preview_and_input_extends_fullscreen_timeout	never	history	500 ms after closing menu. Check dispatch and URL history before explicit Enter.
+personalization_selection.rs	44	explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves	never	history	499 ms before first open. Check request and URL history then require A at the deadline.
+personalization_selection.rs	62	explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves	never	history	Focus left for one app second. Preview remains and request count and URL history stay fixed.
+personalization_selection.rs	73	explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves	never	false-pass	Full screen with B last allowed duplicate B. Now compare complete history and dispatch count against the matched selection.
+personalization_selection.rs	90	explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves	never	history	Card acknowledged and list dismissed. Compare full selection and request history after one app second.
+personalization_zapping.rs	38	repeated_player_zaps_skip_intermediate_streams_and_menu_cancels_the_last	never	history	499 ms after last zap. Compare request and URL history then require C alone at the deadline.
+personalization_zapping.rs	48	repeated_player_zaps_skip_intermediate_streams_and_menu_cancels_the_last	never	history	One app second after menu cancellation. Compare dispatch count and entire source history.
+rate_match.rs	70	no_request	never	snapshot	Callers inject display or player reports and settle. Check current displayMode only. A transient request followed by a clear is invisible.
+recordings_transport.rs	249	saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfaces	never	snapshot	Zero seek and timeline labels confirm the seek. Final paused state loses any resume followed by pause. Now count resumes after pause.
+recordings_transport.rs	296	saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfaces	never	risk	Touch seek to 60000 ms proves the drag only. Now wait for playback to pause before changing input mode and count resumes.
+recordings_transport.rs	490	tv_saved_playback_returns_through_guide_preview_without_reopening_the_player	never	false-pass	Guide navigation and unchanged open count cover the return to All channels. Now count source changes including clears.
+recordings_transport.rs	505	tv_saved_playback_returns_through_guide_preview_without_reopening_the_player	never	snapshot	Player panels and timeline return with unchanged open count. Now count source changes through the return.
+recordings_transport.rs	538	back_returns_to_the_library_and_delete_handles_the_playing_file_after_consent	never	snapshot	Recording list and return button confirm Back. Now count intervening source changes.
+recordings_transport.rs	591	back_returns_to_the_library_and_delete_handles_the_playing_file_after_consent	never	snapshot	Other recording disappears after deletion. Now count source changes through removal.
+recordings_transport.rs	596	back_returns_to_the_library_and_delete_handles_the_playing_file_after_consent	never	risk	Cancel press alone gave no confirmation of dismissal. Now wait for the dialog to disappear and check source history.
+recordings_transport.rs	687	a_saved_recording_grant_revoked_during_preparation_never_reaches_the_native_player	never	history	Return control disappears following revoked preparation. Sticky publication evidence survives a clear, now via transition count.
+recordings_transport.rs	743	foreground_before_ready_reauthorizes_retained_recording_without_transport_error	assert_quiet	risk	The new token precedes a stale foreground event. UI quiet cannot prove a later reauthorization worker has finished.
+recordings_transport.rs	744	foreground_before_ready_reauthorizes_retained_recording_without_transport_error	never	risk	Now count changes since renewed token, including restore. A delayed worker after UI quiet remains outside the observation.
+sports_pl_clubs.rs	912	check_near_term_reminder	assert_quiet	bounded	Passive delivery reaches its finished gate after clock expiry. Quiet drains UI before the notice check.
+sports_pl_clubs.rs	914	check_near_term_reminder	never	history	After passive delivery finishes and UI drains, all collected announcements are checked for expired speech.
+sports_pl_clubs.rs	971	check_near_term_reminder	never	risk	Initial delivery and toast expiry are observed. Advancing 30 app seconds after Update guide does not acknowledge refresh completion.
+sports_pl_hub.rs	571	reopening_sports_hub_with_fixtures_reuses_cached_matches	assert_quiet	risk	Thornwick focus confirms cached rendering. UI quiet cannot exclude a later fixture request or hub publication.
+sports_playback.rs	1060	a_committed_guide_change_rejects_a_prepared_sports_stream	never	history	Preparation continuation finishes and player reports a source. All URLs through that point must match the prior channel.
+sports_playback.rs	1788	check_due_reminder	assert_quiet	snapshot	Expiry checks Show or finished before draining UI. Now recheck retained Show history after the drain as well as the fallback screen.
+sports_playback.rs	1848	check_due_reminder	assert_quiet	bounded	Late rejection reaches delivery finished. Quiet precedes the final fallback check and cannot detect a transient toast.
+sports_playback.rs	1973	a_saved_sports_notification_opens_details_without_a_delivery_receipt	never	history	Menu disappears then reopens for the pressed reminder. All notification commands are checked by saved ID through reopening.
+sports_state_regressions.rs	776	check_replay_window	never	history	Replacement ready clears the seek preview. All secondary titles through that transition are checked.
+sports_state_regressions.rs	1073	settings_clear_history_keeps_the_playing_source_and_the_pending_game	never	snapshot	History empties and Settings closes while preparation is held. Open count and current Local B token checked.
+sports_state_regressions.rs	1083	settings_clear_history_keeps_the_playing_source_and_the_pending_game	never	snapshot	Right tap leaves request count unchanged after Local C banner. Current token and persisted plays checked.
+sports_state_regressions.rs	1162	only_the_last_game_to_start_enters_history_and_announces_once	never	history	First announcement observed. Speech log counts duplicates through ready, buffering and ready dispatches.
+sports_state_regressions.rs	1387	back_cancels_preparation	never	history	Second preparation continuation returns after Back. Applied URL history checked for canceled game.
+sports_state_regressions.rs	2669	reopening_sports_hub_after_live_tv_reuses_cached_snapshot	assert_quiet	risk	Cached game focus acknowledges display. Quiet does not exclude a later asynchronous hub publication.
+sports_tune_lifecycle.rs	156	lifecycle	assert_quiet	bounded	Stale preparation returns and a new Local A token arrives. Quiet follows its ready event.
+sports_tune_lifecycle.rs	157	lifecycle	never	history	Source suffix after restoration and ready must contain exactly one Local A and no other URL.
+sports_watch.rs	1175	a_game_started_in_preview_is_announced_on_entering_fullscreen	never	history	Open counter advances and ready is dispatched in preview. Speech history checked before fullscreen press.
+sports_watch.rs	1727	a_covered_game_question_is_announced_when_it_becomes_visible	never	history	Playback announcement under Channels acknowledges ready. No question in speech history through that announcement.
+sports_watch.rs	1743	a_covered_game_question_is_announced_when_it_becomes_visible	never	history	First question heard and game check returns after Back. Speech history checked through redisplay.
+tablet_gestures.rs	192	nothing_activated	never	history	Autoplay URL history after guide input. Dispatch count checked at selected drag checkpoints only.
+tablet_gestures.rs	605	tablet_drags_scroll_and_pan_without_playing_or_recording	never	history	Post-drag settle interval plus unchanged main request count and chosen URL history.
+tablet_journey.rs	136	persistent	never	history	Player ID verified on screen plus accumulated mount, remove and insertion records through each presentation.
+tablet_journey.rs	362	touch_alone_plays_a_channel_and_a_past_program_and_returns	never	history	Guide visible after live Back. Distinct URL history through this point.
+tablet_journey.rs	363	touch_alone_plays_a_channel_and_a_past_program_and_returns	never	history	Guide visible after live Back. Every non-null source assignment including repeat tokens through this point.
+tablet_journey.rs	404	touch_alone_plays_a_channel_and_a_past_program_and_returns	never	history	Guide restored from replay. Repeated source assignments retained through return.
+tablet_journey.rs	418	touch_alone_plays_a_channel_and_a_past_program_and_returns	never	history	Future program description visible. Distinct URL history through this point.
+tablet_journey.rs	419	touch_alone_plays_a_channel_and_a_past_program_and_returns	never	history	Future program description visible. Every non-null source assignment including repeat tokens through this point.
+tablet_journey.rs	474	touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text	never	history	Movie progress shown after resizing and restoring controls. Distinct URL history through this point.
+tablet_journey.rs	475	touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text	never	history	Movie progress shown after resizing and restoring controls. Every non-null source assignment including repeat tokens through this point.
+tablet_journey.rs	522	touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text	never	history	Observed resumed player prop after pause. Distinct URL history through this point.
+tablet_journey.rs	523	touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text	never	history	Observed resumed player prop after pause. Every non-null source assignment including repeat tokens through this point.
+tablet_journey.rs	549	touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text	never	history	Movie Resume selected after Back and bounded worker observation. Distinct URL history through this point.
+tablet_journey.rs	550	touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text	never	history	Movie Resume selected after Back and bounded worker observation. Every non-null source assignment including repeat tokens through this point.
+tablet_journey.rs	566	touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text	never	history	Shelf closed to preview and bounded worker observation. Distinct URL history through this point.
+tablet_journey.rs	567	touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text	never	history	Shelf closed to preview and bounded worker observation. Every non-null source assignment including repeat tokens through this point.
+tablet_journey.rs	621	touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text	never	history	Episode details restored after Back. Distinct URL history through this point.
+tablet_journey.rs	624	touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text	never	history	Episode details restored after Back. Every non-null source assignment including repeat tokens through this point.
+tablet_journey.rs	652	touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text	never	history	Episode selection retained through presentation change. Distinct URL history through this point.
+tablet_journey.rs	655	touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text	never	history	Episode selection retained through presentation change. Every non-null source assignment including repeat tokens through this point.
+tablet_journey.rs	699	touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text	never	history	Shelf gone and bounded worker observation. Distinct URL history through this point.
+tablet_journey.rs	702	touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text	never	history	Shelf gone and bounded worker observation. Every non-null source assignment including repeat tokens through this point.
+tablet_journey.rs	776	a_keyboard_over_search_edits_text_without_reaching_the_player	never	snapshot	Search field present after shortcuts. Latest mute and pause props cannot exclude a transient toggle.
+tablet_journey.rs	779	a_keyboard_over_search_edits_text_without_reaching_the_player	never	history	After typing in search field, distinct URL history only. Same URL reopens coalesce.
+tablet_journey.rs	794	a_keyboard_over_search_edits_text_without_reaching_the_player	never	history	After search results and category press, distinct URL history only.
+tablet_journey.rs	910	calls_and_unplugged_headphones_pause_by_policy_and_never_restart_a_stop	never	history	Observed unpaused prop after interruption and manual resume. Distinct URL history only.
+tablet_journey.rs	921	calls_and_unplugged_headphones_pause_by_policy_and_never_restart_a_stop	never	risk	Stopped player and one second after focus gain. Same URL restart then stop can escape deduplicated URL history. Now check tune and open counters too.
+tablet_journey.rs	925	calls_and_unplugged_headphones_pause_by_policy_and_never_restart_a_stop	never	history	Removal and insert records since observer installation through stop and focus gain.
+tablet_journey.rs	1104	a_split_screen_tablet_keeps_every_play_bar_button_inside_the_window	never	history	Reachable controls after each movie layout. Distinct URL history excludes changes but coalesces reopens.
+touch_zap.rs	493	swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video	never	bounded	Channel four banner. Added synchronous dispatch count to URL history at this checkpoint.
+touch_zap.rs	569	swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video	never	bounded	Rejected gestures. Cross switch deadline and check dispatch count plus distinct URL history.
+touch_zap.rs	589	swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video	never	bounded	Chooser interruption. Cross switch deadline and check dispatch count plus distinct URL history.
+touch_zap.rs	617	swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video	never	bounded	Wrapped burst banner. Added synchronous dispatch count to URL history at this checkpoint.
+touch_zap.rs	623	swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video	never	bounded	Swipe burst. Cross switch deadline and check dispatch count plus distinct URL history.
+touch_zap.rs	641	swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video	never	bounded	Mixed burst 100 ms before switch deadline. Added synchronous dispatch count to URL history at this checkpoint.
+touch_zap.rs	648	swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video	never	bounded	Mixed burst. Cross switch deadline and check dispatch count plus distinct URL history.
+touch_zap.rs	664	swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video	never	bounded	Multiview picker. Cross switch deadline and check dispatch count plus distinct URL history.
+touch_zap.rs	701	swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video	never	bounded	Two active tiles. Cross switch deadline and check dispatch count plus distinct URL history.
+touch_zap.rs	738	a_swipe_over_a_replay_keeps_its_place	never	bounded	Replay swipes. Cross switch deadline and check dispatch count plus distinct URL history.
+touch_zap.rs	756	with_swiping_off_the_buttons_and_accessibility_actions_still_zap	never	bounded	Disabled swiping. Cross switch deadline and check dispatch count plus distinct URL history.
+touch_zap.rs	771	with_swiping_off_the_buttons_and_accessibility_actions_still_zap	never	bounded	Next button changes bar title. Added synchronous dispatch count to URL history at this checkpoint.
+touch_zap.rs	797	with_swiping_off_the_buttons_and_accessibility_actions_still_zap	never	bounded	Double Next before advancing time. Added synchronous dispatch count to URL history at this checkpoint.
+touch_zap.rs	887	a_second_finger_on_the_play_bar_cancels_the_video_swipe	never	bounded	Two fingers. Cross switch deadline and check dispatch count plus distinct URL history.
+touch_zap.rs	947	a_second_finger_on_the_play_bar_cancels_the_video_swipe	never	bounded	Held control. Cross switch deadline and check dispatch count plus distinct URL history.
+touch_zap.rs	971	a_reused_pointer_recovers_after_both_multitouch_lifts_are_lost	never	risk	Preview disappearance precedes debounce. Added deadline crossing and unchanged dispatch count before pointer reuse.
+touch_zap.rs	1047	a_new_pointer_tap_clears_a_swipe_whose_lift_was_lost	never	false-pass	Bar appearance precedes debounce. Added deadline crossing and unchanged dispatch count before a fresh swipe can mask the pending tune.
+tune_sequences.rs	170	go_live_from_a_replay_replaces_the_archive_with_one_live_tune	assert_quiet	bounded	Live URL, request and open acknowledged before second key. UI quiet bounds the check after that key.
+tune_sequences.rs	172	go_live_from_a_replay_replaces_the_archive_with_one_live_tune	never	history	After second Go Live the request counter and entire appended opening history are checked through UI quiet.
+tune_sequences_sports.rs	105	strip_game_preparing	assert_quiet	bounded	Preparation continuation acknowledges completion after release. Control also waits for Local C before draining UI.
+tune_sequences_sports.rs	106	strip_game_preparing	never	history	After continuation and drain count all Local C publications since the baseline, zero with Stop or one in control.
+tv_remote_journey.rs	191	still_plays	never	snapshot	Last URL after menus, browsing or recent strip. Some callers also check open counts. URL alone misses an intervening switch back.
+tv_shared_controls.rs	44	persistent	never	history	Mount IDs accumulated through each caller checkpoint and checked against the visible player.
+tv_shared_controls.rs	45	persistent	never	history	Remove records for the original player through each caller checkpoint.
+tv_shared_controls.rs	46	persistent	never	history	Insertion total through each caller checkpoint detects repeated placement.
+tv_shared_controls.rs	540	numeric_channel_entry_commits_corrected_identity_and_invalid_input_does_not_zap	never	history	Unknown number leaves playing marker, tune requests, player opens and source history unchanged.
+tv_shared_controls.rs	886	preview_autoplay_waits_for_the_stored_library_and_the_last_channel_resumes	never	risk	Held startup read plus three app seconds. Added dispatch count before release to catch pending placeholder requests.
+two_roots.rs	206	mounting_an_idle_root_preserves_the_live_player_source	never	history	Second root loads the shared guide and navigates groups. Its source log covers mount through navigation.
+vod_episode_end.rs	695	explicit_next_episode_rechecks_its_pin_and_only_then_publishes_the_selected_source	never	history	PIN gone and first item selected after Back. Episode history empty through selection check.
+vod_episode_end.rs	768	up_and_down_during_vod_open_controls_instead_of_switching_to_live_tv	never	bounded	Episode controls shown after Down and two app seconds. Added dispatch count alongside opens and URL history.
+vod_episode_end.rs	791	up_and_down_during_vod_open_controls_instead_of_switching_to_live_tv	assert_quiet	bounded	Two app seconds after keys followed by 50 ms quiet. Dispatch and player evidence checked separately.
+vod_episode_end.rs	797	up_and_down_during_vod_open_controls_instead_of_switching_to_live_tv	never	bounded	Channel keys crossed switch delay. Added dispatch count alongside opens and URL history.
+vod_library.rs	168	replay_ended_movie	never	snapshot	Play again visible at EOF. Latest paused prop checks current state only.
+vod_library.rs	205	replay_ended_movie	never	snapshot	Replay timeline text updated. Latest seek value cannot detect a cleared command.
+vod_library.rs	873	rebind	never	snapshot	Unavailable message and Retry gone after credential change. Current player source only.
+vod_library.rs	1249	recover	never	risk	Engine settle after timeline event lacks explicit handling acknowledgement. Latest seek can miss a transient resume.
+vod_library.rs	1773	exercise_admission	never	bounded	One app second crosses the switch delay. Added live dispatch count alongside open count, surface and current source.
+vod_library.rs	1886	exercise_admission	never	snapshot	Preparation gate entered and library gone. Current source compared while gate held.
+vod_library.rs	1949	exercise_admission	never	snapshot	Old native events while preparation held. Compare current source before gate release.
+vod_library.rs	1953	exercise_admission	never	snapshot	Previous seek compared while preparation held. Later resume supplies positive control.
+vod_library.rs	2110	exercise_admission	never	risk	Latest seek after engine settle or end does not show all commands or establish timeline handling.
+vod_library.rs	2805	tv_remote_never_moves_onto_another_playlists_action	assert_quiet	risk	Retry focus selected plus 50 ms quiet tests provider arrivals only. A late request may coincide with the next Enter.

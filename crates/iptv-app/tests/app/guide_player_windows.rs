@@ -1041,6 +1041,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
             node_for(state, "popupSurface", 2) != Some(third_node)
         });
         if session == 4 {
+            expect_prop(&mut app, &props, 1, "source", Value::Null);
             // Stopped, it holds no stream: with the account's three in use
             // (main, C and another window), its guide plays nothing.
             step(app.right_click("id:app-ui >> id:guide-row >> text:Local B"));
@@ -1083,11 +1084,12 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
             ));
             waiting.release();
             close.release();
-            step(app.wait_outside(
-                "the stopped window plays again",
+            props.wait(
+                &mut app,
+                "the stopped window publishes its stream again",
                 Duration::from_secs(5),
-                || iptv_app::player_has_source(1),
-            ));
+                |state| iptv_app::player_has_source(1) && has_published_source(state, 1),
+            );
             props.never("surface 0 source changed", |state| {
                 value(state, 0, "source") != Some(&main_source)
             });

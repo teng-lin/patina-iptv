@@ -20,7 +20,8 @@ use std::time::Duration;
 #[derive(Clone, Debug, Default)]
 struct Playback {
     source: Value,
-    published: bool,
+    source_changes: usize,
+    resumes: usize,
     seek: Value,
     paused: Value,
 }
@@ -141,11 +142,16 @@ fn saved_fixture_with_protection(
                             let value = value.as_ref().unwrap_or(&Value::Null);
                             match name.as_ref() {
                                 "source" => {
-                                    state.published |= !value.is_null();
+                                    // A clear followed by a restore must stay visible.
+                                    state.source_changes += usize::from(state.source != *value);
                                     state.source = value.clone();
                                 }
                                 "seek" => state.seek = value.clone(),
-                                "paused" => state.paused = value.clone(),
+                                "paused" => {
+                                    state.resumes +=
+                                        usize::from(state.paused == true && *value != true);
+                                    state.paused = value.clone();
+                                }
                                 _ => {}
                             }
                         }
@@ -230,7 +236,7 @@ fn saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfac
     );
     let before = iptv_app::player_opens(0);
     step(app.press_key("space"));
-    props.wait(
+    let paused = props.wait(
         &mut app,
         "the recording pauses",
         Duration::from_secs(5),
@@ -246,7 +252,9 @@ fn saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfac
         before,
         "native seek keeps the open stream"
     );
-    props.never("seek resumed playback", |state| state.paused != true);
+    props.never("seek resumed playback", |state| {
+        state.resumes != paused.resumes || state.paused != true
+    });
     send(
         &mut app,
         "timeline",
@@ -284,6 +292,12 @@ fn saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfac
     );
     // Touch users get the same recording timeline and can seek without reopening.
     step(app.press_key("space"));
+    let paused = props.wait(
+        &mut app,
+        "the recording pauses",
+        Duration::from_secs(5),
+        |state| state.paused == true,
+    );
     step(app.set_environment("a tablet", |e| {
         e.idiom = Idiom::Pad;
         e.window = Size::new(px(1920.), px(1080.));
@@ -293,7 +307,9 @@ fn saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfac
     let touch_opens = iptv_app::player_opens(0);
     step(app.drag("id:play-bar-seek", Point::new(px(0.0), px(0.0))));
     let touch_seek = wait_for_seek(&mut app, &props, 60_000);
-    props.never("seek resumed playback", |state| state.paused != true);
+    props.never("seek resumed playback", |state| {
+        state.resumes != paused.resumes || state.paused != true
+    });
     assert_eq!(iptv_app::player_opens(0), touch_opens);
     send(
         &mut app,
@@ -487,7 +503,9 @@ fn tv_saved_playback_returns_through_guide_preview_without_reopening_the_player(
         step(app.press("id:guide-groups >> text:All channels"));
         step(app.press_key("right"));
         assert_eq!(iptv_app::player_opens(0), opens);
-        props.never("recording source changed", |state| state.source != source);
+        props.never("recording source changed", |state| {
+            state.source_changes != 1 || state.source != source
+        });
     }
     step(app.press_key("tab"));
     step(app.press_key("left"));
@@ -502,7 +520,9 @@ fn tv_saved_playback_returns_through_guide_preview_without_reopening_the_player(
     step(app.wait_for("id:player-panels >> text:Generated saved program"));
     step(app.wait_for("id:player-time-line"));
     assert_eq!(iptv_app::player_opens(0), opens);
-    props.never("recording source changed", |state| state.source != source);
+    props.never("recording source changed", |state| {
+        state.source_changes != 1 || state.source != source
+    });
     assert!(
         app.screen()
             .layout_nodes()
@@ -535,7 +555,9 @@ fn back_returns_to_the_library_and_delete_handles_the_playing_file_after_consent
     step(app.press("id:play-bar-back"));
     step(app.wait_for("id:recordings-screen"));
     step(app.wait_for("id:recording-return-to-player"));
-    props.never("recording source changed", |state| state.source != source);
+    props.never("recording source changed", |state| {
+        state.source_changes != 1 || state.source != source
+    });
     step(app.press("id:recording-return-to-player"));
     step(app.wait_for_gone("id:recordings-screen", Duration::from_secs(2)));
     assert_eq!(iptv_app::player_opens(0), opens);
@@ -588,12 +610,17 @@ fn back_returns_to_the_library_and_delete_handles_the_playing_file_after_consent
         "label:/^Delete recording · Generated other program/",
         Duration::from_secs(10),
     ));
-    props.never("recording source changed", |state| state.source != source);
+    props.never("recording source changed", |state| {
+        state.source_changes != 1 || state.source != source
+    });
     assert_eq!(iptv_app::player_opens(0), opens);
     step(app.press("label:/^Delete recording · Generated saved program/"));
     step(app.wait_for("id:recording-delete-confirmation"));
     step(app.press("id:recording-delete-confirmation >> text:Cancel"));
-    props.never("recording source changed", |state| state.source != source);
+    step(app.wait_for_gone("id:recording-delete-confirmation", Duration::from_secs(2)));
+    props.never("recording source changed", |state| {
+        state.source_changes != 1 || state.source != source
+    });
     assert!(
         crate::isolated::open_database(&database)
             .unwrap()
@@ -684,7 +711,9 @@ fn a_saved_recording_grant_revoked_during_preparation_never_reaches_the_native_p
         "no native source may be submitted after revocation"
     );
     // A later clear must not erase evidence of a transient publication.
-    props.never("revoked recording was published", |state| state.published);
+    props.never("revoked recording was published", |state| {
+        state.source_changes != 0
+    });
 }
 
 #[test]
@@ -742,6 +771,7 @@ fn foreground_before_ready_reauthorizes_retained_recording_without_transport_err
     );
     app.assert_quiet(Duration::from_millis(100));
     props.never("old foreground event reopened a newer source", |state| {
-        state.source["token"].as_u64() != Some(next)
+        state.source_changes != renewed.source_changes
+            || state.source["token"].as_u64() != Some(next)
     });
 }

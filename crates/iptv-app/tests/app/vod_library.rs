@@ -1764,12 +1764,18 @@ fn exercise_admission(
             node.id == surface && node.bounds.size == Size::new(px(1920.0), px(1080.0))
         }));
         let opens = iptv_app::player_opens(0);
+        let requests = iptv_app::main_tune_requests();
         for dy in [-300.0, 300.0] {
             crate::touch_zap::swipe_without_preview(&mut app, dy);
             // Cross the 500 ms live switch delay before ruling out a zap.
             step(app.run_for(Duration::from_secs(1)));
             assert_eq!(player(&app), surface);
             assert_eq!(iptv_app::player_opens(0), opens);
+            assert_eq!(
+                iptv_app::main_tune_requests(),
+                requests,
+                "live tune dispatched during movie"
+            );
             props.never("swipe changed movie", |p| p["source"] != opened);
         }
     }

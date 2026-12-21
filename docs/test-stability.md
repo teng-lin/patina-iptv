@@ -325,6 +325,13 @@ mutation the replay caught and how the schedule was exercised.
   `wait` and `run_until` calls. A matching value must acknowledge the
   event. Negative checks need an independent completion signal and history
   that survives a later clear.
+- **Choose the evidence for a negative claim.** A final value answers
+  “what is playing now?” To show that nothing reopened, compare the
+  dispatch count before the action and after its deadline or acknowledgement.
+  To show that a source never disappeared, retain transitions including
+  clears. To show that the same URL reopened, require a fresh source
+  token. UI quiet alone cannot tell whether a worker has finished.
+  See the [negative assertion audit](test-stability-audit.md#negative-assertions).
 - **Historical examples:** `tv_remote_journey.rs` (#792), `recordings_transport.rs`, `casting.rs`.
 
 ### 6. Debug-build CPU spikes, unscaled waits, and timing assertions

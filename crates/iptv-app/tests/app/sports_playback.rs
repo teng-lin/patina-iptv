@@ -1780,12 +1780,13 @@ fn check_due_reminder(test: &str, case: AdvanceCase) {
     );
     let fallback = "id:app-notice >> text:/Red Valley.*Summit.*Airing at/";
     if case == AdvanceCase::Expired {
-        assert!(
-            !shown
+        // Delivery can finish before the last notification batch is applied.
+        app.assert_quiet(Duration::from_millis(50));
+        commands.never("expired reminder requested a notification", |items| {
+            items
                 .iter()
                 .any(|item| matches!(item, NotificationCommand::Show { .. }))
-        );
-        app.assert_quiet(Duration::from_millis(50));
+        });
         assert!(!app.screen().matches(fallback).unwrap());
         return;
     }

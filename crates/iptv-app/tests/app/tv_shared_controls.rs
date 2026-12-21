@@ -839,6 +839,7 @@ fn preview_autoplay_waits_for_the_stored_library_and_the_last_channel_resumes() 
     let lifetime = Players::default();
     let recorder = lifetime.clone();
     let observed = lifetime.clone();
+    let requests = iptv_app::main_tune_requests();
     let mut settings = Settings::new();
     settings
         .set("guide.stay_on_guide", Value::Bool(true))
@@ -883,6 +884,11 @@ fn preview_autoplay_waits_for_the_stored_library_and_the_last_channel_resumes() 
             // The manual clock passes the switch delay several times over
             // while the placeholder guide is on screen.
             step(app.run_for(Duration::from_secs(3)));
+            assert_eq!(
+                iptv_app::main_tune_requests(),
+                requests,
+                "placeholder tune dispatched"
+            );
             observed.never("preview autoplay tuned the placeholder guide", |l| {
                 !l.sources.is_empty()
             });

@@ -739,6 +739,7 @@ fn up_and_down_during_vod_open_controls_instead_of_switching_to_live_tv() {
     assert_eq!(played.sources.len(), 1);
     let opens = iptv_app::player_opens(0);
 
+    let requests = iptv_app::main_tune_requests();
     // Dismiss any initial info card so keys arrive over bare full-screen VOD.
     if app.screen().matches("id:player-card").unwrap() {
         step(app.back());
@@ -764,6 +765,11 @@ fn up_and_down_during_vod_open_controls_instead_of_switching_to_live_tv() {
         iptv_app::player_opens(0),
         opens,
         "Down must not tune a live channel"
+    );
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "live tune dispatched during VOD"
     );
     lifetime.never("Down switched away from VOD", |l| {
         l.sources.iter().any(|url| !episode_url(url))
@@ -793,6 +799,11 @@ fn up_and_down_during_vod_open_controls_instead_of_switching_to_live_tv() {
         iptv_app::player_opens(0),
         opens,
         "channel keys must not leave VOD for live TV"
+    );
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "live tune dispatched during VOD"
     );
     lifetime.never("any key switched away from VOD", |l| {
         l.sources.iter().any(|url| !episode_url(url))
