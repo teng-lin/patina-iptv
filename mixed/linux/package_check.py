@@ -182,7 +182,7 @@ def verify_extracted_package(extract_root: Path) -> dict[str, str]:
     if shutil.which("desktop-file-validate"):
         subprocess.run(["desktop-file-validate", str(desktop)], check=True)
 
-    env = dict(os.environ, LD_LIBRARY_PATH=str(lib_dir))
+    env = dict(os.environ, LD_LIBRARY_PATH=str(lib_dir.resolve()))
     ldd_out = subprocess.check_output(["ldd", str(binary)], env=env, text=True)
     mpv_line = next((line.strip() for line in ldd_out.splitlines() if "libmpv.so.2" in line), "")
     expected_resolved = str(libmpv.resolve())
