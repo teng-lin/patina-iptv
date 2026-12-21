@@ -1,0 +1,163 @@
+from Prim.Native.Nat use suc, ℕ
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Settings persistence & multi-writer rollback coordination model (`5a25883f2`):
+-- * `crates/iptv-runtime/src/settings.rs:17-115` (`SportsPreference::{admit, failed}`)
+-- * Paired tests: `settings.rs:928` (`failed_write_keeps_the_previous_settings_after_restart`),
+--                 `settings.rs:989` (`a_superseded_playlist_save_reports_failure_and_preserves_the_newer_sports_choice`).
+--
+-- Models optimistic UI admission (`current`, `revision`, `pending`), out-of-order
+-- background `file_writer` publication (`disk`, `published`, `saved`), and conditional
+-- rollback on write failure.
+
+pub record PersistState : Type 0 where
+  revision : ℕ     -- latest admitted revision (starts at 0)
+  current : ℕ      -- live in-memory effective value
+  saved : ℕ        -- last durably published value known to memory
+  published : ℕ    -- highest version durably written to disk (monotonic watermark)
+  disk : ℕ         -- actual value on `settings.json` (what a restart reads)
+  pending : Bool   -- whether the latest admitted revision is still unsettled
+  regressed : Bool -- whether an older version overwrote a newer durable `published` version
+
+pub data PersistEvent : Type 0 where
+  peAdmit : ℕ → PersistEvent        -- UI admits new value `val`, bumping `revision`
+  peSaveOk : ℕ → ℕ → PersistEvent   -- background writer for `(ver, val)` finishes save
+  peSaveFail : ℕ → PersistEvent     -- background writer for `ver` fails
+
+abbrev pub startPersist : PersistState
+startPersist = record {
+  revision = 0;
+  current = 0;
+  saved = 0;
+  published = 0;
+  disk = 0;
+  pending = false;
+  regressed = false;
+}
+
+-- Corrected policy matching `SportsPreference::{admit, failed}` (`settings.rs:45-115`):
+-- 1. `peAdmit val`: bumps `revision`, sets `current = val`, `pending = true`.
+-- 2. `peSaveOk ver val`: rejects if `ver < published` (`*published > version` fence);
+--    otherwise writes `disk = val`, `published = ver`, `saved = val`, clears `pending`
+--    if `revision == ver`, and reconciles `current = val` when `!pending` (older write
+--    succeeding after newer write failed).
+-- 3. `peSaveFail ver`: rolls back `current = saved` and clears `pending` ONLY if
+--    `revision == ver` (preserving newer admitted edits).
+abbrev pub stepPersistFixed : PersistEvent → PersistState → PersistState
+stepPersistFixed (peAdmit val) st =
+  record st { revision = suc st.revision; current = val; pending = true }
+stepPersistFixed (peSaveOk ver val) st =
+  cond (ltb ver st.published) st
+    (let nextPending = cond (eqb st.revision ver) false st.pending in
+     let nextCurrent = cond nextPending st.current val in
+     record st {
+       published = ver;
+       disk = val;
+       saved = val;
+       pending = nextPending;
+       current = nextCurrent;
+     })
+stepPersistFixed (peSaveFail ver) st =
+  cond (eqb st.revision ver)
+    (record st { pending = false; current = st.saved })
+    st
+
+-- Naive writer (negative control): omits `ver < published` watermark fence, allowing
+-- a delayed older write (`ver = 1`) to overwrite a newer durable disk snapshot (`ver = 2`).
+abbrev pub stepPersistNaive : PersistEvent → PersistState → PersistState
+stepPersistNaive (peSaveOk ver val) st =
+  let bad = ltb ver st.published in
+  let nextPending = cond (eqb st.revision ver) false st.pending in
+  let nextCurrent = cond nextPending st.current val in
+  record st {
+    published = ver;
+    disk = val;
+    saved = val;
+    pending = nextPending;
+    current = nextCurrent;
+    regressed = cond st.regressed true bad;
+  }
+stepPersistNaive e st = stepPersistFixed e st
+
+pub runPersistWith : (PersistEvent → PersistState → PersistState) → PersistState → List PersistEvent → PersistState
+runPersistWith _ st [] = st
+runPersistWith step st (e ∷ es) = runPersistWith step (step e st) es
+
+abbrev pub runPersistFixed : List PersistEvent → PersistState
+runPersistFixed es = runPersistWith stepPersistFixed startPersist es
+
+-- ============================================================================
+-- 1. Negative witness: naive writer regresses disk after a newer save committed.
+-- ============================================================================
+
+pub naive_stale_save_regresses_disk :
+  let st = runPersistWith stepPersistNaive startPersist
+        [ peAdmit 1, peAdmit 2, peSaveOk 2 2, peSaveOk 1 1 ] in
+  (st.disk ≡ 1) × (st.published ≡ 1) × (st.regressed ≡ true)
+unfolding runPersistWith
+naive_stale_save_regresses_disk = (refl, refl, refl)
+
+-- ============================================================================
+-- 2. Positive progress examples:
+--    * Superseded older save is fenced (`disk` and `current` stay at newer `2`).
+--    * Older save succeeding after newer save failed reconciles `current = disk = 1`.
+--    * Single failed write rolls back `current` to `saved = disk = 0`.
+-- ============================================================================
+
+pub superseded_save_preserves_newer_disk_positive :
+  let st = runPersistFixed [ peAdmit 1, peAdmit 2, peSaveOk 2 2, peSaveOk 1 1 ] in
+  (st.disk ≡ 2) × (st.published ≡ 2) × (st.current ≡ 2) × (st.saved ≡ 2) × (st.pending ≡ false)
+unfolding runPersistWith
+superseded_save_preserves_newer_disk_positive = (refl, refl, refl, refl, refl)
+
+pub older_save_after_newer_fail_reconciles_live :
+  let st = runPersistFixed [ peAdmit 1, peAdmit 2, peSaveFail 2, peSaveOk 1 1 ] in
+  (st.disk ≡ 1) × (st.saved ≡ 1) × (st.current ≡ 1) × (st.pending ≡ false)
+unfolding runPersistWith
+older_save_after_newer_fail_reconciles_live = (refl, refl, refl, refl)
+
+pub failed_write_rolls_back_to_disk :
+  let st = runPersistFixed [ peAdmit 1, peSaveFail 1 ] in
+  (st.disk ≡ 0) × (st.saved ≡ 0) × (st.current ≡ 0) × (st.pending ≡ false)
+unfolding runPersistWith
+failed_write_rolls_back_to_disk = (refl, refl, refl, refl)
+
+-- ============================================================================
+-- 3. Exact fence lemmas & general safety theorem over arbitrary traces.
+-- ============================================================================
+
+pub stale_save_is_noop : (st : PersistState) (ver val : ℕ)
+  → ltb ver st.published ≡ true → stepPersistFixed (peSaveOk ver val) st ≡ st
+stale_save_is_noop st ver val stale = grind
+
+pub stale_failure_preserves_current : (st : PersistState) (ver : ℕ)
+  → eqb st.revision ver ≡ false → stepPersistFixed (peSaveFail ver) st ≡ st
+stale_failure_preserves_current st ver stale = grind
+
+-- General safety invariant over arbitrary traces:
+-- 1. `saved` always equals durable `disk` (what a restart reads).
+-- 2. Whenever no edit is pending (`pending == false`), live `current` equals durable `disk`
+--    (live settings never stay ahead of what a restart reads).
+-- 3. `regressed` is always `false`.
+abbrev pub PersistSafe : PersistState → Type 0
+PersistSafe st =
+  (st.saved ≡ st.disk) ×
+  ((st.pending ≡ false) → st.current ≡ st.disk) ×
+  (st.regressed ≡ false)
+
+persist_step_safe : (e : PersistEvent) (st : PersistState) → PersistSafe st → PersistSafe (stepPersistFixed e st)
+persist_step_safe (peAdmit val) st h = grind (h)
+persist_step_safe (peSaveOk ver val) st h = grind (h)
+persist_step_safe (peSaveFail ver) st h = grind (h)
+
+persist_run_safe : (es : List PersistEvent) (st : PersistState) → PersistSafe st
+  → PersistSafe (runPersistWith stepPersistFixed st es)
+unfolding runPersistWith
+persist_run_safe [] st h = h
+persist_run_safe (e ∷ es) st h = persist_run_safe es (stepPersistFixed e st) (persist_step_safe e st h)
+
+pub persistence_safe : (es : List PersistEvent) → PersistSafe (runPersistFixed es)
+persistence_safe es = persist_run_safe es startPersist (refl, λ _. refl, refl)
