@@ -31,6 +31,17 @@ CLAIMS = {
         "strict_stale_token_is_noop",
         "strict_playback_safe",
     ),
+    "SoundHandoff": (
+        "naive_unverified_prior_hands_sound_to_removed_tile",
+        "naive_surface_only_close_steals_replacement_sound",
+        "prior_live_tile_regains_sound_on_close",
+        "removed_prior_tile_skipped_to_fallback",
+        "muted_fallback_stays_silent_when_prior_gone",
+        "stale_close_on_reused_surface_preserves_replacement",
+        "stopped_window_cannot_take_sound",
+        "stale_window_id_preserves_surface_occupant",
+        "sound_handoff_safe",
+    ),
     "Recording": (
         "naive_delete_races_inflight_prepare",
         "multi_surface_release_and_delete_progress",
@@ -214,6 +225,18 @@ MUTATIONS = (
         "narrow_equiv_current",
     ),
     ("ChromeFacts", "narrowMode clInstalling = vmGuide", "narrowMode clInstalling = vmOverlay", "narrow_equiv_current"),
+    (
+        "SoundHandoff",
+        "(cond (cond scrubbed.hasBefore (isEligible scrubbed scrubbed.beforeOwner) false)",
+        "(cond scrubbed.hasBefore",
+        "removed_prior_tile_skipped_to_fallback",
+    ),
+    (
+        "SoundHandoff",
+        "cond (cond st.surf1Open (eqb st.surf1Id wid) false)\n      (record st { surf1Playing = false })",
+        "cond st.surf1Open\n      (record st { surf1Playing = false })",
+        "stale_window_id_preserves_surface_occupant",
+    ),
     ("Playback", "(cond (eqb st.session s)", "(cond true", "strict_stale_publish_is_noop"),
     ("Playback", "(cond (eqb st.pubToken tok)", "(cond true", "strict_stale_token_is_noop"),
     (
@@ -353,6 +376,10 @@ COMPANIONS = {
             "a_reused_player_surface_accepts_only_the_new_windows_archive_events",
         ),
         ("iptv-core/src/playback.rs", "callbacks_belong_to_published_session_and_token"),
+    ],
+    "SoundHandoff": [
+        ("iptv-app/src/stores/player_windows.rs", "a_closed_window_hands_its_sound_to_the_tile_it_came_from"),
+        ("iptv-app/src/stores/player_windows.rs", "a_stopped_window_gives_up_its_sound_and_cannot_take_one"),
     ],
     "Recording": [
         (
