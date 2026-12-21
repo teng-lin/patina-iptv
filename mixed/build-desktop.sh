@@ -9,16 +9,21 @@ dir=$PWD/target/mixed-desktop
 mkdir -p "$dir"
 "$cli" check mixed/App.tsx
 "$cli" build mixed/App.tsx -o "$dir"
-PATINA_COMPILED_UI="$dir/bundle.js" cargo rustc --locked -p iptv-app --bin iptv-app \
-    --features mixed-ui --message-format=json-render-diagnostics \
-    -- --cfg patina_embedded_ui >"$dir/build.jsonl"
+PATINA_COMPILED_UI="$dir/bundle.js" cargo build --locked -p iptv-app --bin iptv-app \
+    --features mixed-ui --message-format=json-render-diagnostics >"$dir/build.jsonl"
 bin=$(python3 - "$dir/build.jsonl" <<'PY'
-import json, sys
+import json, pathlib, sys
 with open(sys.argv[1]) as log:
     app = next(x for x in map(json.loads, log)
                if x.get("executable") and x["target"]["name"] == "iptv-app")
 if "test-support" in app["features"] or "mixed-ui" not in app["features"]:
     sys.exit("Unexpected features for desktop pilot")
+# Check rustc's actual input set, not just the requested Cargo features.
+inputs = pathlib.Path(app["executable"]).with_suffix(".d").read_text()
+for component in ("mixed", "device", "model/pilot", "view", "editors"):
+    present = f"/screens/settings_view/{component}.rs" in inputs
+    if present != (component not in ("view", "editors")):
+        sys.exit(f"Unexpected Settings renderer dependency: {component}")
 print(app["executable"])
 PY
 )

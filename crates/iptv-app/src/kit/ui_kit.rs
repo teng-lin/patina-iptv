@@ -113,6 +113,7 @@ pub(crate) fn touch_surface() -> bool {
     matches!(idiom(), Idiom::Phone | Idiom::Pad) && !crate::kit::scale::tv()
 }
 /// A heading's row in a list (settings, the key list).
+#[cfg(any(not(patina_embedded_ui), test))]
 pub const HEADING_ROW: f32 = 40.0;
 /// A row with three lines (a playlist, a guide source): name, summary,
 /// status.

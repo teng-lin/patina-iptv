@@ -21,6 +21,7 @@ pub(crate) struct Model {
 pub(super) enum Action {
     Page(usize),
     Row(SettingsRowView, Option<PlaylistControl>),
+    Hold(SettingsRowView),
     Close,
     #[cfg(feature = "mixed-ui")]
     Editor(pilot::Edit),
@@ -49,6 +50,7 @@ impl Model {
         match action {
             Action::Page(index) => self.store.tap_page(index),
             Action::Row(row, control) => self.store.press_row(&row, control),
+            Action::Hold(row) => self.store.hold_row(&row),
             Action::Close => self.store.close(),
             #[cfg(feature = "mixed-ui")]
             Action::Editor(edit) => edit.apply(self.store),

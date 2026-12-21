@@ -1,15 +1,23 @@
 //! Pure view module for the settings screen (`SettingsStore`).
 
+mod device;
+#[cfg(any(test, not(patina_embedded_ui)))]
 mod editors;
+#[cfg(feature = "mixed-ui")]
+mod mixed;
 pub(crate) mod model;
+#[cfg(any(test, not(patina_embedded_ui)))]
 mod view;
 
-#[cfg(any(not(feature = "mixed-ui"), test, feature = "test-support"))]
-pub(crate) use view::layer;
 #[cfg(feature = "mixed-ui")]
-pub(crate) use view::mixed_layer;
+pub(crate) use mixed::mixed_layer;
+#[cfg(any(test, not(patina_embedded_ui)))]
+pub(crate) use view::layer;
 
 const WHITE: u32 = 0xFFFFFF;
+const DIALOG_W: f32 = 480.0;
+#[cfg(any(test, not(patina_embedded_ui)))]
 /// Titles of rows the app does not act on.
 const DIM_ALPHA: u8 = 0x80;
+#[cfg(any(test, not(patina_embedded_ui)))]
 const PANEL_ALPHA: u8 = 0xE0;

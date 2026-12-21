@@ -30,7 +30,18 @@ if PATINA_MIXED_BUNDLE="$dir/broken/bundle.js" "$bin" --exact "$settings" --noca
 fi
 grep -F 'settings.json persists general.resume_last_channel never happened' "$dir/broken.log"
 
-# 3. Single-slot peer fallback bundle.
+# 3. Production type checking must reject a missing Settings slot. Also
+# exercise the deliberate Rust fallback in the test-only control host.
+mkdir -p "$dir/required"
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$dir/required/"
+for slot in settings peerSettings; do
+    sed "/^ *$slot={/d" mixed/App.tsx >"$dir/required/App.tsx"
+    if "$cli" check "$dir/required/App.tsx" >"$dir/missing-$slot.log" 2>&1; then
+        echo "Missing $slot escaped bundle validation" >&2
+        exit 1
+    fi
+    grep -Fq "Property '$slot' is missing" "$dir/missing-$slot.log"
+done
 sed '/peerSettings={/d' mixed/App.tsx >"$dir/single.tsx"
 "$cli" build "$dir/single.tsx" -o "$dir/single"
 PATINA_RUST_PEER=1 PATINA_MIXED_BUNDLE="$dir/single/bundle.js" "$bin" --exact "$settings"
@@ -77,3 +88,13 @@ if PATINA_MIXED_BUNDLE="$dir/unstable-tabs/bundle.js" "$bin" --exact "$keyboard"
     exit 1
 fi
 grep -F 'assertion `left == right` failed' "$dir/unstable-tabs.log"
+
+# A long press and the More button cannot substitute for desktop right-click.
+sed '/onContextMenu={hold}/d' mixed/SettingsPageView.tsx >"$dir/SettingsPageView.tsx"
+"$cli" build "$dir/App.tsx" -o "$dir/no-context"
+playlist=desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility
+if PATINA_MIXED_BUNDLE="$dir/no-context/bundle.js" "$bin" --exact "$playlist" --nocapture >"$dir/no-context.log" 2>&1; then
+    echo "Missing playlist context action escaped detection" >&2
+    exit 1
+fi
+grep -Fq 'playlist-menu-panel' "$dir/no-context.log"

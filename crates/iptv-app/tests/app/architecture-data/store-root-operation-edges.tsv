@@ -1264,11 +1264,17 @@ screens/search_view.rs	stores::search::LIMIT
 screens/search_view.rs	stores::search::ProgramSearch
 screens/search_view.rs	stores::search::SearchStore
 screens/search_view/model.rs	stores::search::SearchStore
+screens/settings_view/device.rs	stores::settings_screen::EditorAction
+screens/settings_view/device.rs	stores::settings_screen::SettingsStore
+screens/settings_view/device.rs	stores::settings_screen::VpnAction
+screens/settings_view/device.rs	stores::settings_screen::VpnEditorView
 screens/settings_view/editors.rs	stores::settings_screen::EditorAction
 screens/settings_view/editors.rs	stores::settings_screen::EditorKind
 screens/settings_view/editors.rs	stores::settings_screen::SettingsStore
 screens/settings_view/editors.rs	stores::settings_screen::VpnAction
 screens/settings_view/editors.rs	stores::settings_screen::VpnEditorView
+screens/settings_view/mixed.rs	stores::settings_screen::EditorKind
+screens/settings_view/mixed.rs	stores::settings_screen::SettingsStore
 screens/settings_view/model.rs	stores::settings_screen::PlaylistControl
 screens/settings_view/model.rs	stores::settings_screen::SettingsPageView
 screens/settings_view/model.rs	stores::settings_screen::SettingsRowView

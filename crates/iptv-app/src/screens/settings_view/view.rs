@@ -320,7 +320,6 @@ fn rows_list(
                     };
                     row_view(
                         model,
-                        store,
                         kit,
                         touch,
                         rendered,
@@ -351,7 +350,6 @@ fn playlist_key(row: &SettingsRowView) -> Option<(i64, String)> {
 #[allow(clippy::too_many_arguments)]
 fn row_view(
     model: Model,
-    store: SettingsStore,
     kit: Kit,
     touch: TouchHook,
     rendered: ReadSignal<SettingsRowView>,
@@ -382,7 +380,7 @@ fn row_view(
     let open_actions = move || {
         touch.notify();
         if let Some(row) = current() {
-            store.hold_row(&row);
+            model.apply(Action::Hold(row));
         }
     };
     let title = move || row().map_or_else(String::new, |r| r.title);
@@ -570,59 +568,4 @@ fn footer(store: SettingsStore, size: Scale) -> impl IntoElement {
         .flex_shrink_0()
         .px(move || size.px(4.0))
         .number_of_lines(4)
-}
-
-#[cfg(feature = "mixed-ui")]
-pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
-    bind: impl Fn(super::model::Model) + Copy + 'static,
-    covered: impl Fn() -> bool + Copy + 'static,
-    store: SettingsStore,
-    kit: Kit,
-    touch: TouchHook,
-) -> impl IntoElement {
-    if let Some(slot) = slot {
-        return when(
-            move || {
-                slot.get().is_some()
-                    && store.is_open()
-                    && super::model::pilot::supports_mixed(store)
-            },
-            move || {
-                bind(super::model::Model::mount(store).with_kit(kit));
-                view()
-                    .absolute()
-                    .inset_0()
-                    .test_id("settings-screen")
-                    .accessibility_elements_hidden(covered)
-                    .child(slot.place(|s| s.absolute().inset_0()))
-            },
-        )
-        .otherwise(move || {
-            when(
-                move || {
-                    slot.get().is_some()
-                        && !store.is_open()
-                        && super::model::pilot::supports_mixed(store)
-                },
-                move || {
-                    bind(super::model::Model::mount(store).with_kit(kit));
-                    view()
-                        .absolute()
-                        .inset_0()
-                        .pointer_events(PointerEvents::BoxNone)
-                        .test_id("settings-layer")
-                        .accessibility_elements_hidden(covered)
-                        .child(slot.place(|s| {
-                            s.absolute()
-                                .inset_0()
-                                .pointer_events(PointerEvents::BoxNone)
-                        }))
-                },
-            )
-            .otherwise(move || layer(store, kit, touch, covered))
-        })
-        .into_element();
-    }
-    layer(store, kit, touch, covered).into_element()
 }

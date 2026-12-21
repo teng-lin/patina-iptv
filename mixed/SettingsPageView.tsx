@@ -150,6 +150,7 @@ function rowItem(panel: Frame, item: Item, send: SendAction) {
       : { selected: focused, disabled: item.disabled };
 
   const reveal = revealAfterLayout(rowFocused ? "center" : undefined);
+  const hold = item.hold ? () => send(item.hold, item.id) : undefined;
   const mainRow = (
     <View
       ref={item.playlist ? () => {} : reveal.ref}
@@ -161,11 +162,8 @@ function rowItem(panel: Frame, item: Item, send: SendAction) {
       accessibilityLabel={label}
       disabled={item.disabled}
       onPress={() => send(item.action, item.id)}
-      onLongPress={
-        item.playlist && !item.disabled && item.more
-          ? () => send(item.more, "more-" + item.id)
-          : undefined
-      }
+      onLongPress={hold}
+      onContextMenu={hold}
       style={{
         flex: 1,
         flexDirection: "row",

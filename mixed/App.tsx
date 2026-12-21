@@ -6,12 +6,20 @@ import { mount, nativeModule, Scroll, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { editorFor } from "./TextEditor";
 
-import type { Frame, Item } from "./native";
+import type { Frame, Item, MixedRootProps } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
 import { SettingsPagesLayout, revealAfterLayout } from "./SettingsPageView";
 
-const { RecordingsPilot, SearchPilot, SettingsPilot, MixedRoot, NativeGuideGrid, NativeChannelList } =
+const { RecordingsPilot, SearchPilot, SettingsPilot, MixedRoot: RootHost, NativeGuideGrid, NativeChannelList } =
   nativeModule<typeof import("./native")>("patina/pilot");
+// The NSH registry also serves Rust control fixtures with optional slots.
+// Every Settings slot in the desktop bundle is mandatory.
+type SettingsSlots = Extract<keyof MixedRootProps, "settings" | `peerSettings${string}`>;
+type DesktopProps = MixedRootProps & {
+  [K in SettingsSlots]: import("nsh").JSX.Element;
+};
+const MixedRoot: (props: DesktopProps) => ReturnType<typeof RootHost> = RootHost;
+
 const searchClear = await SearchPilot.frame();
 const sportsMain = await sportsFrame(0);
 const mainRecordings = await RecordingsPilot.frame(0);

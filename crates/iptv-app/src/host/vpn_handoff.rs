@@ -56,7 +56,7 @@ impl HandoffSession {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "mixed-pilot"))]
 impl HandoffSession {
     /// A session fed by the test instead of a LAN listener.
     pub(crate) fn for_test(
@@ -101,6 +101,15 @@ pub(crate) async fn start(runtime: &Runtime) -> Option<HandoffSession> {
 
     if runtime.check_setting_write("general.vpn_profile").is_err() {
         return None;
+    }
+
+    // The synthetic desktop VPN fixture must never open a LAN listener.
+    #[cfg(feature = "mixed-pilot")]
+    if std::env::var_os("PATINA_TEST_VPN").is_some() {
+        return Some(HandoffSession::for_test(
+            futures_channel::mpsc::unbounded().1,
+            futures_channel::oneshot::channel().1,
+        ));
     }
 
     let mut token_bytes = [0u8; 16];

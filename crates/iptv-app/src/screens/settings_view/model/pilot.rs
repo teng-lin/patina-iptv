@@ -108,6 +108,7 @@ pub struct Item {
     pub playlist: bool,
     pub toggle: bool,
     pub action: u32,
+    pub hold: u32,
     pub more: u32,
     pub delete: u32,
 }
@@ -212,7 +213,7 @@ impl Model {
                 f.accent_main = format!("#{:06X}", theme.accent.main);
                 f.accent_light = format!("#{:06X}", theme.accent.light);
             });
-            f.text_factor = crate::kit::scale::text_factor();
+            f.text_factor = store.text_factor();
         }
         if !store.is_open() {
             let Some(focus) = blocked else {
@@ -425,6 +426,7 @@ impl Model {
                         trf("Delete “{name}”", &[("name", row.title.as_str().into())]);
                 }
                 if !item.disabled {
+                    item.hold = register(Action::Hold(row.clone()));
                     if item.playlist {
                         item.more = register(Action::Row(row.clone(), Some(PlaylistControl::More)));
                         item.delete =

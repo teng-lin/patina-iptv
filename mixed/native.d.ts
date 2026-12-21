@@ -62,6 +62,7 @@ export interface Item {
   playlist: boolean;
   toggle: boolean;
   action: number;
+  hold: number;
   more: number;
   delete: number;
 }

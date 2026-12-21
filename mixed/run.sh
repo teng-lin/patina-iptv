@@ -9,6 +9,7 @@ bin=$(app_binary)
 "$bin" --exact desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/App.tsx
 settings=(
+    desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility
     cov_settings_screen::menus_favorites_and_settings
     cov_sources::playlists_and_their_guide_sources
     cov_sources::manage_playlists_is_offered_for_hidden_sources_and_disappears_when_empty

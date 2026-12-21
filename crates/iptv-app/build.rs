@@ -10,7 +10,17 @@ fn main() {
         std::env::var("TARGET").unwrap_or_default()
     );
     build_version::emit();
+    // Set the same mode for the library and desktop binary. A binary-only
+    // rustc flag leaves the complete native Settings renderer in the library.
     println!("cargo:rustc-check-cfg=cfg(patina_embedded_ui)");
+    println!("cargo:rerun-if-env-changed=PATINA_COMPILED_UI");
+    if std::env::var_os("CARGO_FEATURE_MIXED_UI").is_some()
+        && std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none()
+        && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+        && std::env::var_os("PATINA_COMPILED_UI").is_some()
+    {
+        println!("cargo:rustc-cfg=patina_embedded_ui");
+    }
     println!("cargo:rustc-check-cfg=cfg(patina_airplay_probe)");
     println!("cargo:rerun-if-env-changed=PATINA_AIRPLAY_PROBE");
     let probe = std::env::var("PATINA_AIRPLAY_PROBE").as_deref() == Ok("1");

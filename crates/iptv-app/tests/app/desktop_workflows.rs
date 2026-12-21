@@ -2694,6 +2694,25 @@ fn native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_ide
     assert_eq!(iptv_app::player_opens(0), opens_after);
 }
 
+#[test]
+fn settings_secondary_click_opens_playlist_actions_without_toggling_visibility() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    open_window_rail_item(app, "id:app-ui", "Settings");
+    step(app.press("id:settings-content >> role:tab[Playlists]"));
+    let row = "id:settings-content >> role:checkbox[/^Generated desktop playlist/]";
+    step(app.wait_for(row));
+    step(app.right_click(row));
+    step(app.wait_for("id:playlist-menu-panel >> text:Hide"));
+    step(app.back());
+    step(app.wait_for_gone("id:playlist-menu-panel", Duration::from_secs(5)));
+    assert_eq!(
+        app.screen().accessibility_state(row).unwrap().checked,
+        Some(nsh_core::Checked::True)
+    );
+}
+
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_settings_pages_route_other_and_cancel_vpn_import() {
@@ -2746,5 +2765,20 @@ fn mixed_settings_pages_route_other_and_cancel_vpn_import() {
     step(app.press("id:tsx-settings >> id:row-vpn.enter_link"));
     step(app.wait_for("id:tsx-settings >> id:vpn-link-input"));
     step(app.press("id:tsx-settings >> id:vpn-link-cancel"));
+    step(app.wait_for("id:tsx-settings >> id:row-vpn.enter_link"));
+    // Phone setup must retire the TSX lease while its private modal is
+    // present, then return to the same window's link editor and page.
+    step(app.press("id:tsx-settings >> id:row-vpn.setup_phone"));
+    step(app.wait_for("id:settings-screen >> id:vpn-phone-setup"));
+    step(app.wait_for_gone(
+        "id:tsx-settings >> id:row-vpn.enter_link",
+        Duration::from_secs(5),
+    ));
+    step(app.press("id:vpn-phone-setup >> role:button[Enter link on TV]"));
+    step(app.wait_for("id:tsx-settings >> id:vpn-link-input"));
+    step(app.press("id:tsx-settings >> id:vpn-link-cancel"));
+    step(app.wait_for("id:tsx-settings >> id:active-page-vpn"));
+    step(app.press("id:tsx-settings >> id:row-vpn.setup_phone"));
+    step(app.press("id:vpn-phone-setup >> role:button[Cancel]"));
     step(app.wait_for("id:tsx-settings >> id:row-vpn.enter_link"));
 }

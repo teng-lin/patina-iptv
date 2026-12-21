@@ -1171,6 +1171,7 @@ impl SettingsStore {
         })
     }
 
+    #[cfg(any(test, not(patina_embedded_ui)))]
     pub(crate) fn current_page_key(&self) -> Option<&'static str> {
         self.screen.with(|s| s.as_ref().map(|s| s.page().key))
     }
