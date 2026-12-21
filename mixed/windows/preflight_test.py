@@ -200,6 +200,75 @@ class WindowsPreflightTests(unittest.TestCase):
             )
             self.assertEqual(errors, [], errors)
 
+    def test_opt_in_release_stage_requires_matching_builder_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            exe = stage / "Patina.exe"
+            release_bytes = exe.read_bytes()
+            manifest = root / "artifact.json"
+            release = {
+                "profile": "release",
+                "opt_level": "3",
+                "debug_assertions": False,
+                "features": ["mixed-ui"],
+                "binary": "patina.exe",
+                "binary_sha256": _sha(release_bytes),
+                "bundle_sha256": _sha(VALID_DESKTOP_BUNDLE),
+            }
+            args = [
+                "inspect-stage", str(stage), "--runtime-pin", str(pin),
+                "--expected-icon", str(REAL_ICO), "--bundle", str(bundle),
+                "--dep-info", str(dep), "--release-artifact", str(manifest), "--json",
+            ]
+
+            def inspect(expected_error: str | None = None) -> None:
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    code = preflight.main(args)
+                payload = json.loads(output.getvalue())
+                self.assertEqual(payload["expected_profile"], "release")
+                self.assertTrue(payload["expect_mixed_ui"])
+                if expected_error is None:
+                    self.assertEqual(code, 0, payload)
+                    self.assertTrue(payload["ok"], payload)
+                else:
+                    self.assertEqual(code, 1, payload)
+                    self.assertFalse(payload["ok"], payload)
+                    self.assertTrue(any(expected_error in e for e in payload["errors"]), payload)
+
+            inspect("invalid JSON in release artifact manifest")
+            manifest.write_text(json.dumps(release), encoding="utf-8")
+            inspect()
+
+            # A debug build can embed the same bundle and have the same renderer dependencies.
+            debug_bytes = release_bytes + b"synthetic debug build"
+            exe.write_bytes(debug_bytes)
+            inspect("Patina.exe SHA-256")
+            manifest.write_text(json.dumps(dict(
+                release, profile="debug", opt_level="0", debug_assertions=True,
+                binary_sha256=_sha(debug_bytes),
+            )), encoding="utf-8")
+            inspect("optimized Windows release artifact")
+
+            exe.write_bytes(release_bytes)
+            for overrides, error in (
+                ({"opt_level": "0"}, "optimized Windows release artifact"),
+                ({"debug_assertions": True}, "optimized Windows release artifact"),
+                ({"binary": "patina"}, "optimized Windows release artifact"),
+                ({"features": ["mixed-ui", "test-support"]}, "Settings-only mixed-ui"),
+                ({"bundle_sha256": _sha(b"another bundle")}, "bundle.js SHA-256"),
+            ):
+                with self.subTest(overrides=overrides):
+                    manifest.write_text(json.dumps(release | overrides), encoding="utf-8")
+                    inspect(error)
+
+            manifest.write_text(json.dumps(release), encoding="utf-8")
+            assert dep is not None
+            dep.unlink()
+            inspect("requires --dep-info")
+
     def test_negative_control_missing_angle_dll_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             stage, pin, _, _ = self._build_synthetic_stage(Path(tmp))
