@@ -331,3 +331,194 @@ fn a_hold_is_offered_where_keys_report_their_release() {
     step(app.press("id:remote-Press"));
     step(app.wait_for("text:Press: Hold"));
 }
+
+fn visible_in_viewport(app: &Headless, selector: &str) -> bool {
+    app.screen()
+        .layout(selector)
+        .ok()
+        .flatten()
+        .is_some_and(|item| {
+            !item.hidden && !item.clipped && item.bounds.size.height.0 > 0.0
+        })
+}
+
+fn repeat_remote(app: &mut Headless, key: nsh_tv::RemoteKey, repeats: usize) {
+    use crate::headless::KeyPhase;
+    step(app.remote_phase(key, KeyPhase::Down));
+    for _ in 0..repeats {
+        step(app.run_for(Duration::from_millis(50)));
+        step(app.remote_phase(key, KeyPhase::Repeat));
+    }
+    step(app.remote_phase(key, KeyPhase::Up));
+}
+
+/// Wave 34 TV remote compatibility in Settings at 960×540 TV layout:
+/// exercises real synthetic D-pad navigation, key-repeat scrolling, visible
+/// focus vs active choice distinction, Back cancel vs Back-to-pages vs
+/// Back-to-close, and persisted choice commit on both the native Rust
+/// reference and the TSX Settings bundle (`PATINA_MIXED_BUNDLE`).
+#[test]
+fn tv_remote_dpad_repeat_focus_choice_and_back_in_settings() {
+    use nsh_core::platform::{Idiom, Os};
+    use nsh_tv::RemoteKey;
+
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_DEVICE_SIGNALS", "1")],
+    ) else {
+        return;
+    };
+    let mixed = std::env::var_os("PATINA_MIXED_BUNDLE").is_some();
+    iptv_app::use_remote_key_phases();
+    let mut settings = Settings::new();
+    settings.set("guide.autoplay", Value::Bool(false)).unwrap();
+    let mut fixture = personalization::launch(
+        home,
+        settings,
+        |config| {
+            config.environment.idiom = Idiom::Tv;
+            config.environment.os = Os::Android;
+            config.viewport = Size::new(px(960.0), px(540.0));
+        },
+        |_| {},
+    );
+    let path = fixture.path.with_file_name("settings.json");
+    let app = &mut fixture.app;
+    device_signals::report(app, "tv", false, true);
+
+    // Open Settings via the navigation rail, then drive every step inside
+    // Settings purely by synthetic TV remote D-pad, key-repeat, OK and Back.
+    open_settings(app);
+    if mixed {
+        step(app.wait_for_within("id:tsx-settings >> id:settings-content", WAIT));
+    } else {
+        step(app.wait_for_within("id:settings-content", WAIT));
+    }
+    assert!(!shows(app, KEYBOARD), "TV keeps Remote control, not Keyboard");
+    assert!(shows(app, REMOTE), "TV shows Remote control tab");
+
+    // 1. D-pad Down + key-repeat across page tabs:
+    //    General (0) -> Playlists (1) -> TV guide data (2) -> Appearance (3)
+    //    via 1 Down + 2 Repeats; then repeat Down x1 (2 steps) -> Remote control (5),
+    //    then repeat Up x1 (2 steps) back to Appearance (3).
+    repeat_remote(app, RemoteKey::Down, 2);
+    step(app.wait_for_within("text:Accent color", WAIT));
+    if mixed {
+        step(app.wait_for_within("id:tsx-settings >> id:active-page-appearance", WAIT));
+    }
+    repeat_remote(app, RemoteKey::Down, 1);
+    step(app.wait_for_within("text:Edit remote bindings", WAIT));
+    if mixed {
+        step(app.wait_for_within("id:tsx-settings >> id:active-page-remote", WAIT));
+    }
+    repeat_remote(app, RemoteKey::Up, 1);
+    step(app.wait_for_within("text:Accent color", WAIT));
+    assert!(
+        visible_in_viewport(app, "role:tab[Appearance]"),
+        "Appearance tab must stay visible in TV viewport"
+    );
+
+    // 2. D-pad Right enters the Rows pane (Accent color focused), OK opens
+    //    the 16-option Accent color choice editor.
+    step(app.remote_tap(RemoteKey::Right));
+    step(app.remote_tap(RemoteKey::Ok));
+    if mixed {
+        step(app.wait_for_within("id:tsx-settings >> id:active-option-2", WAIT));
+        step(app.wait_for_within("id:tsx-settings >> id:focused-option-2", WAIT));
+    } else {
+        step(app.wait_for_within("id:settings-editor >> text:/Blue/", WAIT));
+    }
+
+    // 3. Key-repeat Down through all 13 remaining accents to the last option
+    //    (Yellow, index 15): focus must visibly reveal inside the 540px TV
+    //    viewport while active saved choice remains Blue (index 2).
+    repeat_remote(app, RemoteKey::Down, 12);
+    if mixed {
+        step(app.wait_until(
+            "last TV accent option visibly revealed after D-pad repeat",
+            WAIT,
+            |screen| {
+                screen
+                    .layout("id:tsx-settings >> id:focused-option-15")
+                    .ok()
+                    .flatten()
+                    .is_some_and(|item| {
+                        !item.hidden && !item.clipped && item.bounds.size.height.0 > 0.0
+                    })
+            },
+        ));
+        assert!(
+            shows(app, "id:tsx-settings >> id:active-option-2"),
+            "active saved choice must stay Blue while Yellow is focused"
+        );
+    } else {
+        step(app.wait_until(
+            "last TV accent option visibly revealed in native editor",
+            WAIT,
+            |screen| {
+                screen
+                    .layout("id:settings-editor >> text:/Yellow/")
+                    .ok()
+                    .flatten()
+                    .is_some_and(|item| {
+                        !item.hidden && !item.clipped && item.bounds.size.height.0 > 0.0
+                    })
+            },
+        ));
+    }
+
+    // 4. Back cancels the choice editor without saving; Settings stays open
+    //    on Appearance with Accent color still Blue.
+    step(app.back());
+    if mixed {
+        step(app.wait_for_gone("id:tsx-settings >> id:option-0", WAIT));
+        step(app.wait_for_within("id:tsx-settings >> id:row-appearance.accent >> text:Blue", WAIT));
+    } else {
+        step(app.wait_for_gone("id:settings-editor", WAIT));
+        step(app.wait_for_within("text:Accent color", WAIT));
+    }
+    assert!(shows(app, "id:settings-content"), "Back from editor keeps Settings open");
+
+    // 5. Re-open Accent color with OK, move Up twice to Amber (index 0), and
+    //    commit with OK. Verify visible update and persisted settings.json.
+    step(app.remote_tap(RemoteKey::Ok));
+    if mixed {
+        step(app.wait_for_within("id:tsx-settings >> id:active-option-2", WAIT));
+    } else {
+        step(app.wait_for_within("id:settings-editor >> text:/Blue/", WAIT));
+    }
+    repeat_remote(app, RemoteKey::Up, 1);
+    if mixed {
+        step(app.wait_for_within("id:tsx-settings >> id:focused-option-0", WAIT));
+        assert!(
+            visible_in_viewport(app, "id:tsx-settings >> id:focused-option-0"),
+            "Amber option must be visible in TV viewport"
+        );
+    }
+    step(app.remote_tap(RemoteKey::Ok));
+    if mixed {
+        step(app.wait_for_gone("id:tsx-settings >> id:option-0", WAIT));
+        step(app.wait_for_within("id:tsx-settings >> id:row-appearance.accent >> text:Amber", WAIT));
+    } else {
+        step(app.wait_for_gone("id:settings-editor", WAIT));
+    }
+    personalization::saved_settings(app, &path, |s| {
+        s.get(iptv_settings::keys::ACCENT.as_str()).ok() == Some(Value::Color("amber".into()))
+    });
+
+    // 6. Back from Rows returns focus to Pages (Settings remains open);
+    //    second Back closes Settings cleanly.
+    step(app.back());
+    assert!(
+        shows(app, "id:settings-content"),
+        "Back from Rows returns to Pages without closing Settings"
+    );
+    if mixed {
+        // Confirm Back moved focus to the Pages pane by stepping Down to Playback.
+        step(app.remote_tap(RemoteKey::Down));
+        step(app.wait_for_within("id:tsx-settings >> id:active-page-playback", WAIT));
+    }
+    step(app.back());
+    step(app.wait_for_gone("id:settings-content", WAIT));
+}
