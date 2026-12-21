@@ -222,6 +222,14 @@ pub(crate) fn playback_untracked(owner: Owner) -> Playback {
     store(owner).map_or(Playback::Live, |s| s.playback_untracked())
 }
 
+/// A live surface can still have no selected row. Let callers opt in to
+/// tracking the playing channel only after checking the recording state.
+pub(crate) fn live_surface(owner: Owner) -> Option<PlaybackFacts> {
+    store(owner)
+        .filter(|s| s.playback() == Playback::Live)
+        .map(|s| s.facts())
+}
+
 pub(crate) fn paused(owner: Owner) -> bool {
     store(owner).is_some_and(|s| s.paused())
 }
@@ -581,5 +589,86 @@ impl VideoCoord {
             }
         };
         self.report(surface, kind, status);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use nsh_core::element::{Runtime, create_root};
+
+    use super::*;
+
+    #[test]
+    fn live_channel_facts_short_circuit_when_missing_or_catchup() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let (owner, ()) = create_root(|| {
+            let ui = Owner::current();
+            crate::stores::window::FixtureStores::default().provide();
+            assert!(live_surface(ui).is_none());
+            assert_eq!(
+                live_surface(ui).and_then(PlaybackFacts::playing_channel),
+                None
+            );
+
+            let (player, _) = build_player_store();
+            crate::stores::window::FixtureStores::default()
+                .with(player)
+                .provide();
+
+            let catchup = Playback::CatchUp {
+                start: 60,
+                offset: 15,
+                window: None,
+            };
+            player.command(PlayerCommand::SetPlayback(catchup));
+            player.command(PlayerCommand::SetPlaying(Some(1)));
+
+            let live_runs = Rc::new(Cell::new(0usize));
+            let live_runs_in = Rc::clone(&live_runs);
+            let live = computed(move || {
+                live_runs_in.set(live_runs_in.get() + 1);
+                live_surface(ui).is_some()
+            });
+
+            let channel_runs = Rc::new(Cell::new(0usize));
+            let channel_runs_in = Rc::clone(&channel_runs);
+            let live_channel = computed(move || {
+                channel_runs_in.set(channel_runs_in.get() + 1);
+                live_surface(ui).and_then(PlaybackFacts::playing_channel)
+            });
+
+            assert!(!live.get());
+            assert_eq!(live_channel.get(), None);
+            assert_eq!(live_runs.get(), 1);
+            assert_eq!(channel_runs.get(), 1);
+
+            // While in CatchUp, channel changes must not wake either computed.
+            player.command(PlayerCommand::SetPlaying(Some(2)));
+            assert!(!live.get());
+            assert_eq!(live_channel.get(), None);
+            assert_eq!(live_runs.get(), 1);
+            assert_eq!(channel_runs.get(), 1);
+
+            // Returning to Live wakes both and tracks channel updates.
+            player.command(PlayerCommand::SetPlayback(Playback::Live));
+            assert!(live.get());
+            assert_eq!(live_channel.get(), Some(2));
+            assert_eq!(live_runs.get(), 2);
+            assert_eq!(channel_runs.get(), 2);
+
+            player.command(PlayerCommand::SetPlaying(Some(3)));
+            assert!(live.get());
+            assert_eq!(live_channel.get(), Some(3));
+            assert_eq!(live_runs.get(), 2, "live_surface must not track playing");
+            assert_eq!(channel_runs.get(), 3);
+
+            player.command(PlayerCommand::SetPlaying(None));
+            assert_eq!(live_channel.get(), None);
+        });
+        owner.dispose();
     }
 }
