@@ -1045,3 +1045,171 @@ fn mixed_text_editor_remote_ok_commits_live_draft_without_stale_submission() {
         "RemoteKey::Ok after blur must commit live draft 'local c', not stale 'local a'"
     );
 }
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_tablet_touch_settings_rotation_draft_keyboard_and_stale_mount_safety() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_DEVICE_SIGNALS", "1")],
+    ) else {
+        return;
+    };
+    let mut fixture = crate::personalization::start(home, iptv_settings::Settings::default());
+    let settings_path = fixture.path.with_file_name("settings.json");
+    let app = &mut fixture.app;
+
+    let landscape = Size::new(px(1280.0), px(800.0));
+    let portrait = Size::new(px(800.0), px(1280.0));
+    crate::device_signals::report(app, "tablet", false, false);
+    step(app.set_viewport(landscape));
+
+    // Open Settings via touch on the navigation rail.
+    step(app.open_guide_groups());
+    step(app.press("id:navigation-rail >> role:tab[Settings]"));
+    step(app.wait_for("id:tsx-settings >> id:settings-content"));
+    assert!(
+        !app.screen()
+            .matches("id:tsx-settings >> role:tab[Keyboard]")
+            .unwrap(),
+        "touch-only tablet must not show Keyboard settings before a keyboard is attached"
+    );
+
+    // 1. Rotate during an active number draft: Back/cancel discards, Keep commits across rotation.
+    step(app.press("id:tsx-settings >> id:page-appearance"));
+    let trans_row = "id:tsx-settings >> id:row-appearance.ui_transparency";
+    step(app.wait_for(trans_row));
+    row_value(app, "Video showing through screens", "20 %");
+    step(app.press(trans_row));
+    step(app.wait_for("id:tsx-settings >> id:settings-editor"));
+    step(app.wait_for("id:tsx-settings >> text:◀  20 %  ▶"));
+    step(app.press("id:tsx-settings >> role:button[+]"));
+    step(app.wait_for("id:tsx-settings >> text:◀  25 %  ▶"));
+
+    // Rotate landscape -> portrait mid-draft: editor and stepped draft value must survive.
+    step(app.set_viewport(portrait));
+    step(app.wait_for("id:tsx-settings >> id:settings-editor"));
+    step(app.wait_for("id:tsx-settings >> text:◀  25 %  ▶"));
+    step(app.press("id:tsx-settings >> role:button[+]"));
+    step(app.wait_for("id:tsx-settings >> text:◀  30 %  ▶"));
+
+    // Back cancels in portrait and leaves the saved value at 20 %.
+    step(app.back());
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    row_value(app, "Video showing through screens", "20 %");
+
+    // Reopen in portrait, step down to 15 %, rotate back to landscape, then commit with Keep.
+    step(app.press(trans_row));
+    step(app.wait_for("id:tsx-settings >> role:button[−]"));
+    step(app.press("id:tsx-settings >> role:button[−]"));
+    step(app.wait_for("id:tsx-settings >> text:◀  15 %  ▶"));
+    step(app.set_viewport(landscape));
+    step(app.wait_for("id:tsx-settings >> id:settings-editor"));
+    step(app.wait_for("id:tsx-settings >> text:◀  15 %  ▶"));
+    step(app.press("id:tsx-settings >> id:save"));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    row_value(app, "Video showing through screens", "15 %");
+    crate::personalization::saved_settings(app, &settings_path, |s| {
+        s.stored("appearance.ui_transparency", &iptv_settings::Target::Global)
+            == Some(&Value::Int(15))
+    });
+
+    // 2. Rotate during an active text draft: Input node and typed text survive rotation,
+    //    and Done commits the live draft.
+    step(app.press("id:tsx-settings >> id:page-sports"));
+    let mappings_row = "id:tsx-settings >> id:row-sports.mappings";
+    step(app.wait_for(mappings_row));
+    step(app.press(mappings_row));
+    step(app.wait_for("id:tsx-settings >> text:All channels"));
+    step(app.press("id:tsx-settings >> text:All channels"));
+    step(app.wait_for("id:tsx-settings >> text:Search"));
+    step(app.press("id:tsx-settings >> text:Search"));
+    let edit_sel = "id:tsx-settings >> id:edit";
+    step(app.wait_for(edit_sel));
+    let edit_id = field_id(app.screen()).expect("tablet mixed text input mounted");
+    step(app.type_text(edit_sel, "local b"));
+    assert_eq!(
+        app.screen().input_field_text(edit_sel).unwrap(),
+        Some("local b")
+    );
+    step(app.set_viewport(portrait));
+    step(app.wait_for(edit_sel));
+    assert_eq!(
+        field_id(app.screen()),
+        Some(edit_id),
+        "rotating a tablet mid-text-draft must keep the same Input node mounted"
+    );
+    assert_eq!(
+        app.screen().input_field_text(edit_sel).unwrap(),
+        Some("local b"),
+        "rotating a tablet mid-text-draft must preserve the typed draft"
+    );
+    step(app.press("id:tsx-settings >> id:save"));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    step(app.wait_for("id:tsx-settings >> text:Local B"));
+    assert!(
+        !app.screen()
+            .matches("id:tsx-settings >> text:Local A")
+            .unwrap(),
+        "committing the rotated text draft must filter out Local A"
+    );
+    step(app.press("id:tsx-settings >> text:Back"));
+    step(app.wait_for("id:tsx-settings >> text:Review mappings"));
+    step(app.press("id:tsx-settings >> text:Back"));
+    step(app.wait_for(mappings_row));
+
+    // 3. Keyboard attach/detach on tablet while Settings is open preserves later tab identity.
+    step(app.set_viewport(landscape));
+    let parental_node = |screen: &Screen| {
+        screen
+            .layout_nodes()
+            .into_iter()
+            .find(|n| {
+                n.text
+                    .as_ref()
+                    .is_some_and(|t| t.text.text == "Parental control")
+            })
+            .expect("Parental control tab mounted")
+            .id
+    };
+    let parental_before = parental_node(app.screen());
+    crate::device_signals::report(app, "tablet", true, false);
+    step(app.wait_for("id:tsx-settings >> role:tab[Keyboard]"));
+    assert_eq!(
+        parental_node(app.screen()),
+        parental_before,
+        "attaching a keyboard on tablet must preserve the identity of tabs after Keyboard"
+    );
+    step(app.press("id:tsx-settings >> role:tab[Keyboard]"));
+    step(app.wait_for("id:tsx-settings >> text:Edit keyboard shortcuts"));
+    crate::device_signals::report(app, "tablet", false, false);
+    step(app.wait_for_gone("id:tsx-settings >> role:tab[Keyboard]", GONE));
+    step(app.wait_for("id:tsx-settings >> role:tab[Parental control]"));
+
+    // 4. Stale mount safety across close, rotation, and reopen (active under PATINA_STALE_PROBE=1).
+    let probing = std::env::var_os("PATINA_STALE_PROBE").is_some();
+    if probing {
+        step(app.press("id:tsx-settings >> id:probe"));
+        step(app.wait_for("id:tsx-settings >> id:probed"));
+        step(app.wait_for("id:tsx-settings >> id:settings-content"));
+    }
+    step(app.press("id:tsx-settings >> role:button[Close]"));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-content", GONE));
+    step(app.set_viewport(portrait));
+    step(app.open_guide_groups());
+    step(app.press("id:navigation-rail >> role:tab[Settings]"));
+    step(app.wait_for("id:tsx-settings >> id:settings-content"));
+    if probing {
+        // Replays the previous mount's Close command plus stale version/mount/action commands;
+        // Settings must remain open on the fresh binding.
+        step(app.press("id:tsx-settings >> id:probe"));
+        step(app.wait_for("id:tsx-settings >> id:probed"));
+        step(app.wait_for("id:tsx-settings >> id:settings-content"));
+    }
+    step(app.press("id:tsx-settings >> id:page-appearance"));
+    row_value(app, "Video showing through screens", "15 %");
+}
