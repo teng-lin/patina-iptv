@@ -1,3 +1,4 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
 from std.Path use ap, refl, ◌≡◌
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
@@ -194,3 +195,39 @@ pub both_receipts_observed :
     ≡ (false, false, true, true)
 unfolding runImports
 both_receipts_observed = refl
+
+-- Category 8, wall-clock scheduler crossing: host import stamps real wall time
+-- `t0 + d` while the consumer's frozen app clock sits at `t0 + L`.
+-- Limitations: assumes monotonic `ℕ` clocks (no NTP step-back) and models only
+-- the timestamp ordering, not downstream UI/guide/Enter routing.
+abbrev pub cat8_skew_appNow : ℕ → ℕ → ℕ
+cat8_skew_appNow t0 L = t0 + L
+
+abbrev pub cat8_skew_importStamp : ℕ → ℕ → ℕ
+cat8_skew_importStamp t0 d = t0 + d
+
+abbrev pub cat8_skew_NoFuture : ℕ → ℕ → ℕ → Type 0
+cat8_skew_NoFuture t0 L d = cat8_skew_importStamp t0 d ≤ cat8_skew_appNow t0 L
+
+abbrev pub cat8_skew_Future : ℕ → ℕ → ℕ → Type 0
+cat8_skew_Future t0 L d = cat8_skew_appNow t0 L < cat8_skew_importStamp t0 d
+
+pub cat8_skew_safe : (t0 L d : ℕ) → d ≤ L → cat8_skew_NoFuture t0 L d
+cat8_skew_safe t0 L d h = omega h
+
+pub cat8_skew_crosses : (t0 L d : ℕ) → L < d →
+  cat8_skew_Future t0 L d × ¬ (cat8_skew_NoFuture t0 L d)
+cat8_skew_crosses t0 L d h = (omega h, λ nf. omega (h, nf))
+
+-- Every finite lead `L` is beaten by scheduler delay `d = L + 1`.
+pub cat8_skew_finite_lead_fails : (t0 L : ℕ) →
+  (d : ℕ) × (L < d) × cat8_skew_Future t0 L d × ¬ (cat8_skew_NoFuture t0 L d)
+cat8_skew_finite_lead_fails t0 L = (L + 1, omega, omega, λ nf. omega nf)
+
+pub cat8_skew_zero_lead_cx : (t0 : ℕ) →
+  cat8_skew_Future t0 0 1 × ¬ (cat8_skew_NoFuture t0 0 1)
+cat8_skew_zero_lead_cx t0 = cat8_skew_crosses t0 0 1 omega
+
+pub cat8_skew_finite_cx : (t0 : ℕ) →
+  cat8_skew_Future t0 60 61 × ¬ (cat8_skew_NoFuture t0 60 61)
+cat8_skew_finite_cx t0 = cat8_skew_crosses t0 60 61 omega

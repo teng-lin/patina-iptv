@@ -1,5 +1,7 @@
 from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
-from std.Bool use Bool, false, true
+from native.Bool use leb
+from std.Bool use Bool, cond, false, true
+from std.Logic use ◌↔◌
 from std.Path use refl, ◌≡◌
 -- Category 3: Manual Clocks — App Time Advancing vs Frozen Amid Worker Latency
 --   Refs: `crates/iptv-app/tests/app/guide_check_recovery.rs`, `docs/test-stability.md` Rule 3.
@@ -107,3 +109,40 @@ inv_c3f_time_frozen (rc3f_step r (c3f_finish _ _ _)) = inv_c3f_time_frozen r
 
 pub cat3_frozen_cannot_trigger_timer_dependent_work : (s : Cat3State) → ReachableCat3Frozen s → ¬ (5 ≤ s.appTime)
 cat3_frozen_cannot_trigger_timer_dependent_work s r ge = omega (inv_c3f_time_frozen r, ge)
+
+-- 3D. Guide timestamp gate (`crates/iptv-store-sqlite/src/inspection/sports.rs:752`):
+--     `if fetched > self.now || advanced > self.now { return None; }`
+--     Models `fetched` and `advanced` independently relative to paused `now`
+--     (before `<`, equal `=`, after `>`). Constrains only this gate, not full verification.
+abbrev pub cat3_guide_accepts : ℕ → ℕ → ℕ → Bool
+cat3_guide_accepts fetched advanced now = cond (leb fetched now) (leb advanced now) false
+
+-- Exact safe condition: gate accepts iff neither `fetched` nor `advanced` is in the future
+-- (equality `fetched == now` and `advanced == now` are allowed).
+pub cat3_guide_gate_iff : (fetched advanced now : ℕ)
+  → (cat3_guide_accepts fetched advanced now ≡ true) ↔ ((fetched ≤ now) × (advanced ≤ now))
+cat3_guide_gate_iff fetched advanced now = (λ h. (grind, grind), λ h. grind)
+
+-- Nonvacuous counterexamples: either future timestamp (e.g. paused `now` before real guide
+-- timestamps) is rejected independently.
+pub cat3_guide_rejects_either_future :
+  (cat3_guide_accepts 101 100 100 ≡ false) ×
+  (cat3_guide_accepts 100 101 100 ≡ false) ×
+  (cat3_guide_accepts 105 105 100 ≡ false)
+cat3_guide_rejects_either_future = (refl, refl, refl)
+
+-- Nonvacuous positive controls: before and equal timestamps on both axes are accepted.
+pub cat3_guide_allows_before_or_equal :
+  (cat3_guide_accepts 100 100 100 ≡ true) ×
+  (cat3_guide_accepts 99 100 100 ≡ true) ×
+  (cat3_guide_accepts 100 99 100 ≡ true) ×
+  (cat3_guide_accepts 99 99 100 ≡ true)
+cat3_guide_allows_before_or_equal = (refl, refl, refl, refl)
+
+-- launch_game_guide samples host time after publication. Both writes must
+-- precede that publication and the host clock must not step backwards.
+pub cat3_guide_after_publication : (fetched advanced published sampled : ℕ)
+  → fetched ≤ published → advanced ≤ published → published ≤ sampled
+  → cat3_guide_accepts fetched advanced sampled ≡ true
+cat3_guide_after_publication f a p s hf ha hp =
+  (cat3_guide_gate_iff f a s).1 (omega (hf, hp), omega (ha, hp))

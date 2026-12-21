@@ -343,3 +343,29 @@ It simulates the handoff at the condition variable. Keep the threaded
 duplicate-hold and shutdown tests to exercise notifications and draining.
 Neither a successful replay nor the model's general theorem establishes
 that the OS schedules a wake or that every caller reaches these sequences.
+
+## Engine wall clock audit
+
+`IPTV_TEST_USE_ENGINE_WALL_CLOCK` changes the app's wall-time reader. Guide imports still use host time. Follow [runtime imports](../../crates/iptv-runtime/src/imports.rs) and [guide replacement](../../crates/iptv-store-sqlite/src/epg_replacement.rs) to the [Sports reader](../../crates/iptv-store-sqlite/src/inspection/sports.rs). It checks both the fetch time and the time the guide horizon advanced. A successful check alone cannot establish a verified game. Expiry, errors, identity and airing evidence still matter.
+
+[Clock](src/Clock.antt) proves the exact future-timestamp predicate and checks both stamps independently. If both writes precede publication, and the consumer samples the same nondecreasing host clock after publication, neither stamp is in the future. [Report](src/Report.antt) shows how any fixed lead can be exceeded. The mutation suite drops the progress check and separately freezes the import stamp. These are model results. The two lineup tests exercise the handoff in Rust with the consumer initially five seconds behind. The assumptions exclude backward host clock jumps and a new publication between synchronization and the read.
+
+The table covers all 15 direct settings in `crates/iptv-app/tests/app`. Each helper entry includes its callers. Recheck affected callers when adding a setting or changing a fixture. A scheduled fixture's lead is a conditional assumption, including on relaunch.
+
+| File and setting owner | Clock relationship and review finding |
+| --- | --- |
+| `recordings.rs::stationary_long_press_keeps_the_airing_across_guide_rollover` | Local fixture starts before noon. The assertion concerns guide rollover and has no Sports freshness dependency. |
+| `sports_admission_pins.rs::a_parental_lock_during_an_in_flight_read_does_not_cache_the_old_snapshot` | Initial banner publication can precede clock alignment. It checks receipt only. The parked read follows a 300 s jump and tests parental revision invalidation. |
+| `sports_final_cutoffs.rs::check` | Generated final scenarios use UTC kickoff or 24-hour boundaries. They test final visibility independently of live guide verification. |
+| `sports_lineup.rs::a_channel_confirmed_from_the_guide_and_the_strip` | The former startup clock could leave Game Check in control. Synchronize after guide publication, before selecting a feed. |
+| `sports_lineup.rs::a_sports_refresh_keeps_the_groups_column_open_in_a_games_guide` | Same startup helper. Keep the subsequent 61 s refresh jump separate. |
+| `sports_nba.rs::home` | Generated evening slot at least 300 s ahead. Import must finish before that slot for verified feeds. |
+| `sports_pl_clubs.rs::home` | Generated morning slot at least 300 s ahead. Reminder relaunches use their own kickoff-relative clock. |
+| `sports_pl_clubs.rs::abandoned_club_fixture_does_not_keep_a_finished_row_or_replay` | Uses the same club launch and scenario-specific status transition. |
+| `sports_pl_hub.rs::home` | Morning slot at least 300 s ahead. Keep the fixture publication wait before clock jumps. |
+| `sports_playback.rs::watch_live_promotes_a_verified_preview_after_reopening_sports` | Minute-aligned preview starts 120 s plus 20 s after the host minute began. Verification depends on startup completing within that lead. |
+| `sports_playback.rs::watch_live_can_restart_after_canceling_preparation_and_reopening_sports` | Same preview constraint. A later reopen must still refer to the selected airing. |
+| `sports_playback.rs::check_due_reminder` | The clock starts 120 s after the host minute began. The reminder needs its precise interval, leaving 61–120 s for startup. |
+| `sports_playback.rs::kickoff_test_home` | Kickoff scenarios start 45 minutes after the minute boundary and use separate relaunch and notification times. |
+| `sports_premier_league.rs::isolated` | Matchday slot at least 300 s ahead. Preserve guide and matchday time together. |
+| `sports_state_regressions.rs::slow_read_home` | The first channel check follows a 120 s advance. Controlled read expirations test cache behavior. The advance assumes a shorter import. |

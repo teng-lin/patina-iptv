@@ -19,7 +19,7 @@ input and contrasting expected outputs.
 3. Which event or revision proves the operation finished? Before asserting
    absence, identify what prevents a later event from invalidating the check.
 4. Which concrete defect would make this assertion fail?
-5. Which clock, platform, fixture and isolation assumptions does it rely on?
+5. Which clocks timestamp the data and evaluate it? Which platform, fixture and isolation assumptions does the test rely on?
 
 ## Verification tiers (L1-L3)
 
@@ -282,6 +282,8 @@ mutation the replay caught and how the schedule was exercised.
 - **Historical examples:** `guide_player_windows.rs`, `desktop_workflows.rs`, `pip_control.rs`, `parental.rs`, `multiview_heard.rs`, `cov_mpv_pip_window.rs`.
 
 ### 3. Manual clock advancing while waiting on async workers (`iptv-app`)
+- **Trace both clocks.** A paused app can read a future timestamp from a real worker. Identify who writes each timestamp, who compares it, their units and what publishes the write. If possible, inject one clock into both. Otherwise wait for publication and align the consumer once before the first freshness check, while advancing timers is safe. Keep the clock paused during the interaction.
+- **Guide example.** In [the lineup fixture](../crates/iptv-app/tests/app/sports_lineup.rs), startup writes both `fetched_at` and `advanced_at`. If either is ahead of Sports, Local C can appear unverified and Game Check takes the next OK. The fixture deliberately starts behind, waits for the guide and catches up before opening Sports. A later import needs its own check. See the [clock audit](../contracts/stability/README.md#engine-wall-clock-audit).
 - **Symptom:** On an unpaused manual clock or in a `for _ in 0..N { run_for(100ms) }` loop, waiting spins simulated app time faster than real workers complete, exhausting the wait budget or expiring unrelated app timers (400 ms long-press, 5 s play bar auto-hide, 4.8 s rate-match dwell).
 - **Anti-pattern:**
   ```rust
@@ -437,6 +439,8 @@ mutation the replay caught and how the schedule was exercised.
 - **Historical examples:** `crates/iptv-net/src/live/tests.rs` (`#671`, `#672`, `#684`), `crates/iptv-net/tests/it/recording.rs`.
 
 ### 8. Wall-clock & OS-scheduler races in runtime/network mocks (`iptv-runtime`, `iptv-net`, `iptv-cast`)
+- **Force the boundary.** For each independent producer timestamp, place the consumer one tick before, exactly at and one tick after it. Check the decision that owns the next action. For guide freshness, equality passes the future-timestamp check. At expiry the comparison is strict. Include an ordinary run and a loaded run, but use a forced crossing to show that a faulty implementation fails.
+- **State the scheduling assumption.** A fixed clock lead only covers delays within that lead. If the scenario requires a precise kickoff or cutoff, preserve that time and document how import timestamps relate to it. Check for a host clock moving backwards when sampling after publication. See [category 3](#3-manual-clock-advancing-while-waiting-on-async-workers-iptv-app).
 - **Common hazards:**
   - **Pending work can precede queue insertion.** In the [import shutdown
     failure on #1027](https://github.com/teng-lin/patina-iptv/actions/runs/49605324236/job/152775187770),
