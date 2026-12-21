@@ -98,6 +98,25 @@ The [operation audit](coupling-audit/README.md) connects the Cast controls,
 Sports answers and Chrome facts models to their callers and Rust examples.
 It distinguishes proposed policy from behavior observed in the app.
 
+| Operation | Where the decision lives | What callers can rely on |
+| --- | --- | --- |
+| Edit a startup failure | `shell::startup_view::edit_failure` | Four recovery actions edit only an existing failure. The private helper reads without subscribing and publishes once. Only the installation path can create a failure. |
+| Enable recording | `root::recordings::record_control_enabled` | The panel asks one question. Playback supplies live facts. A busy job blocks the action and an active job can still be stopped when a new recording cannot start. |
+| Leave fullscreen | `root::chrome::return_to_browse_from_fullscreen` | Search, organization and shell share the untracked mode check. Organization cleanup runs only when leaving fullscreen and before the mode changes. |
+| Reconcile the playing channel | `playback::player::reconcile_playing_channel` | A schedule change resolves the channel by identity. A dropped row carries different multiview rules from a current row. An unchanged row needs no publication. |
+| Confirm or undo a Sports answer | `root::sports_watch` | The window keeps a weak reference to the accepting runtime. Answers and expiry use its schedule. A late undo after disposal does nothing. Two live windows sharing one runtime still share its answers. |
+| Route pause | `wiring::cast_playback::CastPlayback` and `stores::cast` | The button and transport share the pause target. During connection the store can both retain intent and allow a local pause. Secondary windows keep local control. |
+
+The scanner still sees a read and a command together in `edit_failure` and
+`reconcile_playing_channel`. Each pair now has one implementation. Check who
+owns the sequence before trying to remove a reported pair.
+
+AnTT checks the modeled Chrome transitions, Sports isolation and Cast routing.
+The stricter Cast policy remains an experiment. Rust tests exercise the actual
+owners, including disposal and callback ordering. The proofs do not establish
+that every caller uses those operations or that an external receiver executed
+a command.
+
 ## Checking a change
 
 Run `python3 tools/ci/ownership-contracts.py` to check all nine models

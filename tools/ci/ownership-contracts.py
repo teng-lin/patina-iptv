@@ -91,6 +91,9 @@ CLAIMS = {
         "stale_reply_is_noop",
         "busy_pause_never_mutates_local",
         "cast_controls_safe",
+        "disposition_preserves_legacy_routing",
+        "busy_non_remote_holds_and_returns_local",
+        "disconnected_reply_is_noop",
     ),
     "SportsAnswers": (
         "ambient_runtime_misroutes_across_roots",
@@ -109,9 +112,40 @@ CLAIMS = {
         "live_preserves_input_facts",
         "narrow_equiv_current",
         "tracked_vs_untracked_limits",
+        "unguarded_return_to_browse_clobbers_overlay",
+        "return_to_browse_equiv",
+        "return_to_browse_guards_non_fullscreen",
+        "conditional_edit_vs_replacement_on_empty",
+        "failure_edit_equiv_current",
+        "failure_replace_equiv_current",
+        "failure_notice_policy",
     ),
 }
 MUTATIONS = (
+    (
+        "CastControls",
+        "classifyPause false true false = pdHeldAndLocal",
+        "classifyPause false true false = pdHeld",
+        "disposition_preserves_legacy_routing",
+    ),
+    (
+        "CastControls",
+        "    (cond st.remote -- live remote required for control reply",
+        "    (cond true -- live remote required for control reply",
+        "disconnected_reply_is_noop",
+    ),
+    (
+        "ChromeFacts",
+        "cond (isFullscreen s.vm) (clReady (applyLive (ccSetMode bdef) s)) (clReady s)",
+        "clReady (applyLive (ccSetMode bdef) s)",
+        "return_to_browse_equiv",
+    ),
+    (
+        "ChromeFacts",
+        "shouldClearNotice hasEffect confirmingFresh = cond hasEffect true confirmingFresh",
+        "shouldClearNotice hasEffect confirmingFresh = hasEffect",
+        "failure_notice_policy",
+    ),
     ("CastControls", "(cond (eqb t st.pendingTicket)", "(cond true", "newer_toggle_returns_to_router_once"),
     ("CastControls", "      (cond (eqb st.pendingTicket t)", "      (cond true", "stale_reply_is_noop"),
     (
@@ -189,11 +223,31 @@ MUTATIONS = (
 COMPANIONS = {
     "ChromeFacts": [
         (
+            "iptv-app/src/shell/startup_view.rs",
+            "recovery_edits_preserve_effects_notices_and_the_current_failure",
+        ),
+        (
+            "iptv-app/src/shell/startup_view.rs",
+            "recovery_edits_skip_absent_windows_and_do_not_subscribe_or_republish_noops",
+        ),
+        (
+            "iptv-app/src/root/chrome.rs",
+            "return_to_browse_from_fullscreen_transitions_only_fullscreen_without_subscribing",
+        ),
+        (
+            "iptv-app/src/root/chrome.rs",
+            "return_to_browse_from_fullscreen_handles_missing_and_disposed_owners",
+        ),
+        (
             "iptv-app/src/stores/fakes/window_tests.rs",
             "w_chrome_defaults_do_not_grant_key_hints_or_commands_to_a_missing_window",
         ),
     ],
     "SportsAnswers": [
+        (
+            "iptv-app/src/root/sports_watch.rs",
+            "two_roots_bind_confirmations_reads_and_deferred_undo_to_accepting_runtime",
+        ),
         ("iptv-app/src/root/sports_watch.rs", "a_viewers_answer_follows_a_merged_game_across_its_listings"),
         (
             "iptv-runtime/src/sports.rs",
@@ -201,6 +255,10 @@ COMPANIONS = {
         ),
     ],
     "CastControls": [
+        (
+            "iptv-app/src/stores/cast.rs",
+            "connecting_cast_holds_pause_without_taking_it_from_the_local_player",
+        ),
         (
             "iptv-app/src/stores/cast.rs",
             "play_pause_capability_gates_dispatch_and_busy_toggles_hold_intent",

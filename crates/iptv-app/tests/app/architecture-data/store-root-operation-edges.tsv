@@ -321,7 +321,7 @@ playback/play_bar/progress.rs	stores::play_bar::PlayBarCommand
 playback/play_bar/progress.rs	stores::play_bar::PlayBarStore
 playback/play_bar/strip.rs	stores::play_bar::PlayBarCommand
 playback/play_bar/strip.rs	stores::play_bar::PlayBarStore
-playback/player.rs	root::cast::store
+playback/player.rs	root::cast::playback
 playback/player.rs	root::chrome::ChromeCommand
 playback/player.rs	root::chrome::apply
 playback/player.rs	root::guide::GuideCommand
@@ -519,7 +519,6 @@ root/cast.rs	root::player::PlaybackFacts
 root/cast.rs	root::player::PlayerCommand
 root/cast.rs	root::player::command
 root/cast.rs	root::player::facts
-root/cast.rs	root::player::paused
 root/cast.rs	root::player::surface
 root/cast.rs	stores::cast::CastChooserAction
 root/cast.rs	stores::cast::CastHooks
@@ -773,6 +772,7 @@ root/organization.rs	root::channels_list::close
 root/organization.rs	root::chrome::ChromeCommand
 root/organization.rs	root::chrome::apply
 root/organization.rs	root::chrome::mode_untracked
+root/organization.rs	root::chrome::return_to_browse_from_fullscreen
 root/organization.rs	root::guide::GuideCommand
 root/organization.rs	root::guide::command
 root/organization.rs	root::guide::focus_now_untracked
@@ -817,8 +817,7 @@ root/panels.rs	root::player::playing
 root/panels.rs	root::player::seek_target
 root/panels.rs	root::player::surface
 root/panels.rs	root::player::try_player
-root/panels.rs	root::recordings::available
-root/panels.rs	root::recordings::is_busy_or_starting
+root/panels.rs	root::recordings::record_control_enabled
 root/panels.rs	root::recordings::recording_active
 root/panels.rs	root::shared::favorites_contains
 root/panels.rs	root::shared::guide_data
@@ -862,9 +861,8 @@ root/play_bar.rs	root::cast::destination
 root/play_bar.rs	root::cast::is_busy
 root/play_bar.rs	root::cast::is_remote
 root/play_bar.rs	root::cast::open
-root/play_bar.rs	root::cast::paused
-root/play_bar.rs	root::cast::paused_intent
 root/play_bar.rs	root::cast::picker_open
+root/play_bar.rs	root::cast::playback
 root/play_bar.rs	root::cast::select_airplay
 root/play_bar.rs	root::cast::store
 root/play_bar.rs	root::cast::supports
@@ -973,9 +971,7 @@ root/recordings.rs	root::chrome::mode_untracked
 root/recordings.rs	root::menu::close_description
 root/recordings.rs	root::menu::is_sports_program_details
 root/recordings.rs	root::play_bar::tapped
-root/recordings.rs	root::player::playback
-root/recordings.rs	root::player::playing
-root/recordings.rs	root::player::surface
+root/recordings.rs	root::player::live_surface
 root/recordings.rs	root::sports::store
 root/recordings.rs	root::sports::visible
 root/recordings.rs	stores::recordings::RecordingsHooks
@@ -985,9 +981,7 @@ root/recordings.rs	stores::window::WindowSet.regular
 root/remote_editor.rs	stores::remote_editor::RemoteEditorStore
 root/remote_editor.rs	stores::window::WindowSet
 root/remote_editor.rs	stores::window::WindowSet.regular
-root/search.rs	root::chrome::ChromeCommand
-root/search.rs	root::chrome::apply
-root/search.rs	root::chrome::mode_untracked
+root/search.rs	root::chrome::return_to_browse_from_fullscreen
 root/search.rs	root::guide::focus_now
 root/search.rs	root::live_tune::enter_after
 root/search.rs	root::live_tune::tune_scoped
@@ -1320,6 +1314,7 @@ shell/app.rs	root::chrome::keys_shown
 shell/app.rs	root::chrome::kit
 shell/app.rs	root::chrome::mode
 shell/app.rs	root::chrome::mode_untracked
+shell/app.rs	root::chrome::return_to_browse_from_fullscreen
 shell/app.rs	root::chrome::touched
 shell/app.rs	root::external_player::build_external_player_store
 shell/app.rs	root::favorites_editor::build_favorites_editor_store
@@ -1832,6 +1827,7 @@ stores/wizard.rs	stores::ports::StoreNotice
 stores/wizard.rs	stores::ports::TaskPort
 wiring/capabilities.rs	root::recordings::library_offered
 wiring/cast_playback.rs	stores::cast::CastStore
+wiring/cast_playback.rs	stores::cast::PauseDisposition
 wiring/data/pages.rs	root::guide::focus
 wiring/data/pages.rs	root::player::surface
 wiring/data/pages.rs	root::player::surface_channel_mode
