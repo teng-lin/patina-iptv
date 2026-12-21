@@ -59,6 +59,20 @@ pub fn rounds() -> usize {
     ROUNDS.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+/// The deterministic points in [`crate::Headless`]'s ledger wait where a
+/// contract test can synchronize with off-engine workers to force a valid
+/// concurrent ordering without sleeps or retries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitPoint {
+    /// After the loop's engine drive and before checking whether the ledger is
+    /// empty.
+    BeforeEmptyCheck,
+    /// After the empty check succeeded and before the post-empty engine drive.
+    BeforePostEmptyDrive,
+    /// After the post-empty engine drive and before rechecking the ledger.
+    BeforeRecheck,
+}
+
 /// The exclusions: modules and scenarios that do not wait, each with a reason
 /// (a shrink-only list, `architecture::ledger_wait`).
 const EXCLUSIONS: &str = include_str!("../ledger-wait-modules.tsv");

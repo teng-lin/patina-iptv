@@ -361,16 +361,24 @@ impl VideoCoord {
                 || p.vod.with(Option::is_some)
         } else {
             p.stream(surface).play.row().is_some()
+                || crate::playback::player::surface_context(self.0, surface).is_some_and(
+                    |(owner, local)| {
+                        crate::playback::player::is_window_primary(owner, surface)
+                            && (local.vod.with(Option::is_some)
+                                || local.recorded.with(Option::is_some))
+                    },
+                )
         }
     }
 
     fn source_prop(self, surface: usize) -> Option<SourceProps> {
         let p = try_player(self.0)?;
         let stream = p.stream(surface);
+        // A new token can belong to a newly mounted regular window.
+        let token = stream.token.get();
         if !self.plays(surface) {
             return None;
         }
-        let token = stream.token.get();
         let live = stream.live.get_untracked();
         let reconnect = stream.reconnect.get_untracked();
         stream.source.with(|s| {

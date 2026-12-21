@@ -40,10 +40,10 @@ pub(crate) fn refresh(owner: Owner) {
     crate::root::shared::apply(owner, crate::root::shared::SharedCommand::BumpSettings);
 }
 
-/// Applies the settings that live in presentation state: colors and panel
-/// timeouts, now and after every change.
-pub fn bind(ui: nsh_core::prelude::Owner) -> Signal<bool> {
-    let playback_diagnostics = signal(false);
+/// Binds app-wide settings projections once on the application-lifetime owner:
+/// the shared settings revision handle, host language updates, and shared
+/// theme/play-bar appearance.
+pub fn bind_app(ui: nsh_core::prelude::Owner) {
     if let Some(rev) = crate::root::shared::settings_facts(ui) {
         settings::bind_revision(rev);
     }
@@ -52,9 +52,26 @@ pub fn bind(ui: nsh_core::prelude::Owner) -> Signal<bool> {
     }
     effect(move || {
         let s = read(ui);
-        playback_diagnostics.set(s.bool(keys::PLAYBACK_DIAGNOSTICS, &Target::Global));
         let theme = crate::theme::theme_of(&s);
         let play_bar = play_bar_visibility(&s);
+        untracked(|| {
+            crate::root::shared::apply(
+                ui,
+                crate::root::shared::SharedCommand::SetAppearance { theme, play_bar },
+            );
+        });
+    });
+}
+
+/// Binds per-window settings projections for an independent regular window:
+/// playback diagnostics, guide visible span, and player panel timeouts.
+/// Does not overwrite the app-wide settings revision binding or duplicate
+/// global appearance effects.
+pub fn bind_window(ui: nsh_core::prelude::Owner) -> Signal<bool> {
+    let playback_diagnostics = signal(false);
+    effect(move || {
+        let s = read(ui);
+        playback_diagnostics.set(s.bool(keys::PLAYBACK_DIAGNOSTICS, &Target::Global));
         let timeouts = timeouts_of(
             &s,
             crate::wiring::device::recommended(),
@@ -62,10 +79,6 @@ pub fn bind(ui: nsh_core::prelude::Owner) -> Signal<bool> {
         );
         let span = s.int(iptv_settings::keys::GUIDE_VISIBLE_MINUTES, &Target::Global) as i32;
         untracked(|| {
-            crate::root::shared::apply(
-                ui,
-                crate::root::shared::SharedCommand::SetAppearance { theme, play_bar },
-            );
             if crate::root::guide::focus_untracked(ui).visible != span {
                 let view = crate::guide::lists::view(ui);
                 crate::root::guide::command(
@@ -80,6 +93,13 @@ pub fn bind(ui: nsh_core::prelude::Owner) -> Signal<bool> {
         });
     });
     playback_diagnostics
+}
+
+/// Applies the settings that live in presentation state: app-wide appearance
+/// and language plus this window's guide span and panel timeouts.
+pub fn bind(ui: nsh_core::prelude::Owner) -> Signal<bool> {
+    bind_app(ui);
+    bind_window(ui)
 }
 
 fn play_bar_visibility(settings: &Settings) -> Visibility {

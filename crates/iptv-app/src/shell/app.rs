@@ -259,18 +259,232 @@ fn ready_app(
     startup::mark("settings loaded");
     // Establish host-report signals before eager feature bindings subscribe.
     let device_bridge = device_wiring::bridge();
-    let shared = crate::root::shared::build_shared_store();
     let ui = nsh_core::prelude::Owner::current();
     main_ui.set(Some(ui));
     cleanup(move || {
         main_ui.try_set(None);
     });
+    let (stores, main_player) = regular_window_stores(ui, None, 0);
+    let crate::stores::window::WindowStores {
+        backup,
+        cast,
+        chrome,
+        guide: guide_store,
+        player: player_store,
+        shared,
+        settings: settings_store,
+        rate_match,
+        pip,
+        search,
+        updates,
+        ..
+    } = *stores;
+    let controls = crate::wiring::playback_chrome::PlaybackChrome::new(chrome);
+    let touch = TouchHook::new(move || crate::root::chrome::touched(ui));
+    let playback_diagnostics = settings_wiring::bind(ui);
+    let desktop_buffer = settings_wiring::bind_player_buffer(ui);
+    browse_playback::bind(ui);
+    let desktop_refresh = crate::root::rate_match::bind(ui, rate_match);
+    crate::root::multiview::bind_picker(ui);
+    interruption::bind(ui);
+    desktop::bind(ui);
+    desktop::menus(ui);
+    // Leaving full screen closes the panels and any fullscreen-only search.
+    effect(move || {
+        if !controls.fullscreen_controls() {
+            log::info!("iptv panels hidden: left full screen");
+            crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
+            search.on_left_fullscreen();
+        } else if startup_pending.get_untracked() && main_player.startup_channel().is_some() {
+            startup_pending.set(false);
+        }
+    });
+    // A cast firewall prompt still waiting to continue has nothing to send once playback ends.
+    effect(move || {
+        let facts = crate::root::player::facts(ui);
+        if facts.is_some_and(|facts| facts.has_active_playback()) {
+            cast.clear_interruption();
+        }
+        if facts.and_then(|facts| facts.playing_channel()).is_none() {
+            cast.pairing_action(crate::stores::cast::PairingAction::PlayingEnded);
+        }
+    });
+    favorites::reset();
+    input.replace(Some(input::bind(ui)));
+    #[cfg(feature = "test-support")]
+    performance_probe::bind(ui);
+    runtime_wiring::start(ui, diagnostics, startup_pending, settings_store);
+    guide_clock::start(ui);
+    updates.bind();
+    player::bind(ui);
+    player::watch_time::bind(ui);
+    data::pages::bind(ui);
+    crate::root::play_bar::bind(ui);
+    lists::bind(ui);
+    multiview::bind(ui);
+    pip::bind(ui);
+    pip_window::bind_main(pip);
+    player_windows::bind(ui);
+    bind_back(ui);
+    #[cfg(feature = "test-support")]
+    guide_window_walkthrough::bind(ui);
+
+    view()
+        .flex_1()
+        .test_id("main-ui")
+        .bg(move || {
+            if crate::root::player::backdrop_clear(ui) {
+                rgba(0)
+            } else {
+                shared
+                    .theme_facts()
+                    .with(|theme| rgb(theme.background.window))
+            }
+        })
+        // A moving mouse over full-screen video shows the player panels.
+        .on_mouse_move(move |e: &MouseEvent| pointer_moved(ui, e))
+        // The mouse's back button goes back as Escape does (`bind_back`).
+        .on_mouse_up(move |e: &MouseEvent| {
+            if desktop::DESKTOP
+                && e.button == Some(nsh_core::MouseButton::Back)
+                && !input::swallow_back(ui)
+            {
+                go_back(ui);
+            }
+        })
+        .on_mouse_enter(move |e: &MouseEvent| {
+            if let Some(surface) = crate::root::player::surface(ui) {
+                desktop::pointer_entered(surface, e.page_position.x.0, e.page_position.y.0);
+            }
+        })
+        // Which pointer presses the controls: touch or pointer mode.
+        .on_touch(move |e: &nsh_core::TouchEvent| {
+            // What a press here says shows here (not in a player window).
+            if e.phase == nsh_core::TouchPhase::Start {
+                toast::set_active(0);
+            }
+            controls.pointer_down(e)
+        })
+        // Layers, bottom to top: opaque backdrop, video (multiview's other
+        // surfaces while their tiles play), UI, full-screen tap catcher.
+        // The picture-in-picture window shows only the video (`pip.rs`).
+        .child(host::backup_documents::layer(move |create, open| {
+            if let Some((found, restore)) = backup.report_pickers(create, open) {
+                if let Some(wizard) = ui.run(WindowSet::lookup).regular(|main| main.wizard) {
+                    wizard.set_pickers(found.open, restore);
+                }
+                if let Some(playlists) = ui.run(WindowSet::lookup).regular(|main| main.playlists) {
+                    playlists.set_files(found.open);
+                }
+                crate::wiring::navigation::set_restore_available(
+                    ui,
+                    crate::host::HAS_WORKERS && found.open,
+                );
+            }
+        }))
+        .child(keyboard::bridge())
+        .child(device_bridge)
+        .child(panels::backdrop(
+            guide_store,
+            crate::kit::facts::Kit::new(shared.theme_facts(), chrome.input_facts()),
+        ))
+        .child(video::layer(
+            player_store,
+            0,
+            playback_diagnostics,
+            desktop_refresh,
+            desktop_buffer,
+        ))
+        .children((1..player::SURFACES).map(move |s| {
+            when(
+                move || multiview::mounted(ui, s) || player_windows::mounted(ui, s),
+                move || {
+                    video::layer(
+                        player_store,
+                        s,
+                        playback_diagnostics,
+                        desktop_refresh,
+                        desktop_buffer,
+                    )
+                },
+            )
+        }))
+        .child(ui_layers(ui, stores, touch))
+        // The iPad's picture in picture: the video plays in the system's
+        // window only; the app shows where it went.
+        .child(when(
+            move || pip::beside_app(ui),
+            move || {
+                pip_placeholder(crate::kit::facts::Kit::new(
+                    shared.theme_facts(),
+                    chrome.input_facts(),
+                ))
+            },
+        ))
+        // A desktop's picture in picture: this window made compact, its
+        // controls over the video (the UI above is hidden meanwhile).
+        .child(when(
+            move || pip::in_window(ui),
+            move || {
+                view()
+                    .test_id("main-pip")
+                    .absolute()
+                    .inset_0()
+                    .child(pip_window::chrome(pip, touch))
+            },
+        ))
+}
+
+#[cfg(test)]
+pub(crate) use window_test::{
+    dispose_main_windows_for_window_test, install_main_for_window_test,
+    install_secondary_for_window_test,
+};
+
+fn install_secondary_window_stores(
+    local: nsh_core::prelude::Owner,
+    parent: nsh_core::prelude::Owner,
+    surface: usize,
+) -> crate::playback::player_windows::InstalledWindow {
+    let (stores, _) = regular_window_stores(local, Some(parent), surface);
+    let crate::stores::window::WindowStores { chrome, search, .. } = *stores;
+    effect(move || {
+        if !chrome.fullscreen_controls() {
+            search.on_left_fullscreen();
+        }
+    });
+    settings_wiring::bind_window(local);
+    crate::root::recordings::bind(local);
+    (stores, player_window_layers)
+}
+
+fn regular_window_stores(
+    ui: nsh_core::prelude::Owner,
+    parent: Option<nsh_core::prelude::Owner>,
+    surface: usize,
+) -> (
+    Rc<crate::stores::window::WindowStores>,
+    crate::playback::player::Player,
+) {
+    let shared = if let Some(parent) = parent {
+        WindowSet::begin_secondary(ui);
+        crate::root::shared::share_from(parent)
+    } else {
+        crate::root::shared::build_shared_store()
+    };
     let chrome = crate::root::chrome::build_chrome_store(ui, shared.settings_facts());
-    let tune_store = crate::stores::tune::TuneStore::new(0);
-    let (player_store, main_player) = crate::root::player::build_player_store_with(
-        crate::root::window_wiring::player_listener(ui),
-    );
-    let guide_store = crate::root::guide::build_guide_store(ui);
+    let tune_store = crate::stores::tune::TuneStore::new(surface);
+    let listener = crate::root::window_wiring::player_listener(ui);
+    let (player_store, main_player) = match parent {
+        Some(parent) => {
+            crate::root::player::build_secondary_player_store_with(parent, surface, listener)
+        }
+        None => crate::root::player::build_player_store_with(listener),
+    };
+    let guide_store = match parent {
+        Some(parent) => crate::root::guide::build_secondary_guide_store(parent, ui),
+        None => crate::root::guide::build_guide_store(ui),
+    };
     let external_player_store = crate::root::external_player::build_external_player_store();
     let rt = runtime();
     let guide_assign = GuideAssignStore::new(
@@ -296,7 +510,12 @@ fn ready_app(
             })),
         },
     );
+    let parental = match parent.and_then(|parent| parent.run(WindowSet::lookup).parental()) {
+        Some(fallback) => parental.with_fallback(fallback),
+        None => parental,
+    };
     let vod = VodStore::new(
+        surface,
         LiveVodPort::new(Rc::clone(&rt)),
         LiveTaskPort,
         VodHooks {
@@ -354,7 +573,7 @@ fn ready_app(
                 crate::root::wizard::open_add(ui);
             }),
             open_playlist_on_demand: std::rc::Rc::new(move |source| {
-                if let Some(store) = ui.run(WindowSet::lookup).main(|main| main.playlists) {
+                if let Some(store) = ui.run(WindowSet::lookup).regular(|main| main.playlists) {
                     store.open_on_demand(source);
                 }
             }),
@@ -371,7 +590,7 @@ fn ready_app(
         },
     );
     let recordings = crate::stores::recordings::RecordingsStore::new(
-        crate::shell::ports::recordings::LiveRecordingsPort::new(Rc::clone(&rt)),
+        crate::shell::ports::recordings::LiveRecordingsPort::new(Rc::clone(&rt), surface),
         LiveTaskPort,
         LiveNoticePort,
         crate::root::recordings::hooks(ui, main_player),
@@ -379,7 +598,10 @@ fn ready_app(
     let surfaces = crate::stores::surfaces::SurfacesStore::new();
     let search = crate::stores::search::SearchStore::new(
         player_store.surface(),
-        crate::stores::search::SearchRegistry::new(),
+        parent
+            .and_then(|p| p.run(WindowSet::lookup).search())
+            .map(|s| s.registry())
+            .unwrap_or_default(),
         crate::shell::ports::search::LiveSearchPort::new(Rc::clone(&rt)),
         LiveTaskPort,
         LiveNoticePort,
@@ -413,7 +635,7 @@ fn ready_app(
         LiveNoticePort,
         BackupHooks {
             on_imported: Rc::new(move || {
-                if let Some(wizard) = ui.run(WindowSet::lookup).main(|main| main.wizard)
+                if let Some(wizard) = ui.run(WindowSet::lookup).regular(|main| main.wizard)
                     && wizard.is_open_untracked()
                 {
                     first_library.set(Some(FirstLibrary::Backup));
@@ -463,17 +685,17 @@ fn ready_app(
         LiveKeyboardPort,
         GuideInspectHooks {
             add_repair: std::rc::Rc::new(move |channel, target, window| {
-                if let Some(repair) = ui.run(WindowSet::lookup).main(|main| main.guide_repair) {
+                if let Some(repair) = ui.run(WindowSet::lookup).regular(|main| main.guide_repair) {
                     repair.add(channel, target, window);
                 }
             }),
             reopen_repair: std::rc::Rc::new(move || {
-                if let Some(repair) = ui.run(WindowSet::lookup).main(|main| main.guide_repair) {
+                if let Some(repair) = ui.run(WindowSet::lookup).regular(|main| main.guide_repair) {
                     repair.reopen();
                 }
             }),
             open_repair_history: std::rc::Rc::new(move |source, window| {
-                if let Some(repair) = ui.run(WindowSet::lookup).main(|main| main.guide_repair) {
+                if let Some(repair) = ui.run(WindowSet::lookup).regular(|main| main.guide_repair) {
                     repair.history(source, window);
                 }
             }),
@@ -534,17 +756,17 @@ fn ready_app(
             }),
             explore_sports: std::rc::Rc::new(move || crate::root::sports::explore(ui)),
             request_sync: std::rc::Rc::new(move || {
-                if let Some(store) = ui.run(WindowSet::lookup).main(|main| main.device_sync) {
+                if let Some(store) = ui.run(WindowSet::lookup).regular(|main| main.device_sync) {
                     store.open_import();
                 }
             }),
             on_playlist_added: std::rc::Rc::new(move |browse| {
-                if let Some(playlists) = ui.run(WindowSet::lookup).main(|main| main.playlists) {
+                if let Some(playlists) = ui.run(WindowSet::lookup).regular(|main| main.playlists) {
                     playlists.close();
                 }
                 crate::root::settings_screen::close(ui);
                 if let Some(kind) = browse
-                    && let Some(vod) = ui.run(WindowSet::lookup).main(|main| main.vod)
+                    && let Some(vod) = ui.run(WindowSet::lookup).regular(|main| main.vod)
                 {
                     vod.open(kind);
                 }
@@ -647,9 +869,11 @@ fn ready_app(
     let media = crate::root::media::build_media_store(ui, player_store.surface(), shared.epoch());
     let multiview = crate::root::multiview::build_multiview_store(ui);
     let panels = crate::root::panels::build_panels_store(shared.epoch());
-    let pip = crate::root::pip::build_pip_store(ui, true);
+    let pip = crate::root::pip::build_pip_store(ui, parent.is_none());
     let play_bar = crate::root::play_bar::build_play_bar_store(ui, shared.epoch());
-    let player_windows = crate::root::player_windows::build_player_windows_store();
+    let player_windows = parent
+        .and_then(|p| p.run(WindowSet::lookup).player_windows())
+        .unwrap_or_else(crate::root::player_windows::build_player_windows_store);
     let rate_match = crate::root::rate_match::build_rate_match_store(ui, shared.epoch());
     let channels_list = crate::root::channels_list::build_channels_list_store(ui, chrome);
     let chooser = crate::root::chooser::build_chooser_store(ui, Rc::clone(&rt));
@@ -668,8 +892,7 @@ fn ready_app(
         playlists,
         main_player,
     );
-    let menu =
-        crate::root::menu::build_menu_store(ui, Rc::clone(&rt), player_store.surface(), surfaces);
+    let menu = crate::root::menu::build_menu_store(ui, Rc::clone(&rt), surfaces);
     effect(move || {
         shared.settings_version();
         untracked(|| {
@@ -687,25 +910,32 @@ fn ready_app(
         });
     });
     #[cfg(feature = "test-support")]
-    rt.set_sync_network_for_test(
-        std::env::var("IPTV_TEST_SYNC_NETWORK")
-            .ok()
-            .map(|tag| iptv_sync::nearby::NearbyNetwork::loopback(&tag)),
+    if parent.is_none() {
+        rt.set_sync_network_for_test(
+            std::env::var("IPTV_TEST_SYNC_NETWORK")
+                .ok()
+                .map(|tag| iptv_sync::nearby::NearbyNetwork::loopback(&tag)),
+        );
+    }
+    let device_sync = DeviceSyncStore::new(
+        parent.and_then(|p| p.run(WindowSet::lookup).regular(|m| m.device_sync)),
+        Rc::new(LiveDeviceSyncPort::new(Rc::clone(&rt))),
     );
-    let device_sync = DeviceSyncStore::new(Rc::new(LiveDeviceSyncPort::new(Rc::clone(&rt))));
-    rt.on_sync_status(Rc::new(move |status| {
-        if let SyncPhase::Imported {
-            device_name,
-            counts,
-        } = &status.phase
-            && counts.playlists > 0
-            && wizard.is_open_untracked()
-        {
-            first_library.set(Some(FirstLibrary::Device(device_name.clone())));
-            device_sync.wait_for_channels();
-        }
-        device_sync.on_runtime_status(status);
-    }));
+    if parent.is_none() {
+        rt.on_sync_status(Rc::new(move |status| {
+            if let SyncPhase::Imported {
+                device_name,
+                counts,
+            } = &status.phase
+                && counts.playlists > 0
+                && wizard.is_open_untracked()
+            {
+                first_library.set(Some(FirstLibrary::Device(device_name.clone())));
+                device_sync.wait_for_channels();
+            }
+            device_sync.on_runtime_status(status);
+        }));
+    }
     // A first run is over with its first channels: go and watch. Without any,
     // the playlists say what went wrong.
     let catalog = Rc::clone(&rt);
@@ -748,7 +978,7 @@ fn ready_app(
             }
         });
     });
-    let stores = Rc::new(crate::stores::window::MainStores {
+    let stores = Rc::new(crate::stores::window::WindowStores {
         backup,
         cast,
         channels_list,
@@ -787,295 +1017,18 @@ fn ready_app(
         vod,
         wizard,
     });
-    WindowSet::Main(Rc::clone(&stores)).provide(ui);
+    #[cfg(test)]
+    if parent.is_some() {
+        window_test::before_publish(ui);
+    }
+    WindowSet::Regular(Rc::clone(&stores)).provide(ui);
     bind_window(ui, menu, search);
-    crate::root::sports::install(ui, Rc::clone(&rt));
+    crate::root::sports::install(ui, parent, Rc::clone(&rt));
     // Sports is for a wide window on every device that can turn (owner,
     // 2026-12-16): ask the host for landscape while the hub is on screen.
     effect(move || crate::wiring::device::request_landscape(crate::root::sports::visible(ui)));
     effect(move || wizard.refresh_sports_availability());
-    let controls = crate::wiring::playback_chrome::PlaybackChrome::new(chrome);
-    let touch = TouchHook::new(move || crate::root::chrome::touched(ui));
-    let playback_diagnostics = settings_wiring::bind(ui);
-    let desktop_buffer = settings_wiring::bind_player_buffer(ui);
-    browse_playback::bind(ui);
-    let desktop_refresh = crate::root::rate_match::bind(ui, rate_match);
-    crate::root::multiview::bind_picker(ui);
-    interruption::bind(ui);
-    desktop::bind(ui);
-    desktop::menus(ui);
-    // Leaving full screen closes the panels and any fullscreen-only search.
-    effect(move || {
-        if !controls.fullscreen_controls() {
-            log::info!("iptv panels hidden: left full screen");
-            crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
-            search.on_left_fullscreen();
-        } else if startup_pending.get_untracked() && main_player.startup_channel().is_some() {
-            startup_pending.set(false);
-        }
-    });
-    // A cast firewall prompt still waiting to continue has nothing to send once playback ends.
-    effect(move || {
-        let facts = crate::root::player::facts(ui);
-        if facts.is_some_and(|facts| facts.has_active_playback()) {
-            cast.clear_interruption();
-        }
-        if facts.and_then(|facts| facts.playing_channel()).is_none() {
-            cast.pairing_action(crate::stores::cast::PairingAction::PlayingEnded);
-        }
-    });
-    favorites::reset();
-    input.replace(Some(input::bind(ui)));
-    #[cfg(feature = "test-support")]
-    performance_probe::bind(ui);
-    runtime_wiring::start(ui, diagnostics, startup_pending, settings_store);
-    guide_clock::start(ui);
-    updates.bind();
-    player::bind(ui);
-    player::watch_time::bind(ui);
-    data::pages::bind(ui);
-    crate::root::play_bar::bind(ui);
-    lists::bind(ui);
-    multiview::bind(ui);
-    pip::bind(ui);
-    pip_window::bind_main(pip);
-    player_windows::bind(ui);
-    bind_back(ui);
-    #[cfg(feature = "test-support")]
-    guide_window_walkthrough::bind(ui);
-
-    view()
-        .flex_1()
-        .test_id("main-ui")
-        .bg(move || {
-            if crate::root::player::backdrop_clear(ui) {
-                rgba(0)
-            } else {
-                shared
-                    .theme_facts()
-                    .with(|theme| rgb(theme.background.window))
-            }
-        })
-        // A moving mouse over full-screen video shows the player panels.
-        .on_mouse_move(move |e: &MouseEvent| pointer_moved(ui, e))
-        // The mouse's back button goes back as Escape does (`bind_back`).
-        .on_mouse_up(move |e: &MouseEvent| {
-            if desktop::DESKTOP
-                && e.button == Some(nsh_core::MouseButton::Back)
-                && !input::swallow_back(ui)
-            {
-                go_back(ui);
-            }
-        })
-        .on_mouse_enter(move |e: &MouseEvent| {
-            if let Some(surface) = crate::root::player::surface(ui) {
-                desktop::pointer_entered(surface, e.page_position.x.0, e.page_position.y.0);
-            }
-        })
-        // Which pointer presses the controls: touch or pointer mode.
-        .on_touch(move |e: &nsh_core::TouchEvent| {
-            // What a press here says shows here (not in a player window).
-            if e.phase == nsh_core::TouchPhase::Start {
-                toast::set_active(0);
-            }
-            controls.pointer_down(e)
-        })
-        // Layers, bottom to top: opaque backdrop, video (multiview's other
-        // surfaces while their tiles play), UI, full-screen tap catcher.
-        // The picture-in-picture window shows only the video (`pip.rs`).
-        .child(host::backup_documents::layer(move |create, open| {
-            if let Some((found, restore)) = backup.report_pickers(create, open) {
-                if let Some(wizard) = ui.run(WindowSet::lookup).main(|main| main.wizard) {
-                    wizard.set_pickers(found.open, restore);
-                }
-                if let Some(playlists) = ui.run(WindowSet::lookup).main(|main| main.playlists) {
-                    playlists.set_files(found.open);
-                }
-                crate::wiring::navigation::set_restore_available(
-                    ui,
-                    crate::host::HAS_WORKERS && found.open,
-                );
-            }
-        }))
-        .child(keyboard::bridge())
-        .child(device_bridge)
-        .child(panels::backdrop(
-            guide_store,
-            crate::kit::facts::Kit::new(shared.theme_facts(), chrome.input_facts()),
-        ))
-        .child(video::layer(
-            player_store,
-            0,
-            playback_diagnostics,
-            desktop_refresh,
-            desktop_buffer,
-        ))
-        .children((1..player::SURFACES).map(move |s| {
-            when(
-                move || multiview::mounted(ui, s) || player_windows::mounted(ui, s),
-                move || {
-                    video::layer(
-                        player_store,
-                        s,
-                        playback_diagnostics,
-                        desktop_refresh,
-                        desktop_buffer,
-                    )
-                },
-            )
-        }))
-        .child(ui_layers(ui, stores, touch))
-        // The iPad's picture in picture: the video plays in the system's
-        // window only; the app shows where it went.
-        .child(when(
-            move || pip::beside_app(ui),
-            move || {
-                pip_placeholder(crate::kit::facts::Kit::new(
-                    shared.theme_facts(),
-                    chrome.input_facts(),
-                ))
-            },
-        ))
-        // A desktop's picture in picture: this window made compact, its
-        // controls over the video (the UI above is hidden meanwhile).
-        .child(when(
-            move || pip::in_window(ui),
-            move || {
-                view()
-                    .test_id("main-pip")
-                    .absolute()
-                    .inset_0()
-                    .child(pip_window::chrome(pip, touch))
-            },
-        ))
-}
-
-#[cfg(test)]
-pub(crate) use window_test::{
-    dispose_main_windows_for_window_test, install_main_for_window_test,
-    install_secondary_for_window_test,
-};
-
-fn install_secondary_window_stores(
-    local: nsh_core::prelude::Owner,
-    parent: nsh_core::prelude::Owner,
-    surface: usize,
-) -> Rc<crate::stores::window::SecondaryStores> {
-    WindowSet::begin_secondary(local);
-    // The main window answers this window's replay protection.
-    crate::root::sports::follow_main_window(local, parent);
-    crate::root::sports::share_with(parent, local);
-    let rt = runtime();
-    let local_shared = crate::root::shared::share_from(parent);
-    let local_chrome =
-        crate::root::chrome::build_chrome_store(local, local_shared.settings_facts());
-    let local_tune = crate::stores::tune::TuneStore::new(surface);
-    let (local_player, local_native_player) =
-        crate::root::player::build_secondary_player_store_with(
-            parent,
-            surface,
-            crate::root::window_wiring::player_listener(local),
-        );
-    let local_guide = crate::root::guide::build_secondary_guide_store(parent, local);
-    let mut local_parental = ParentalStore::new(
-        LiveParentalPort::new(Rc::clone(&rt)),
-        LiveTaskPort,
-        LiveNoticePort,
-        LiveKeyboardPort,
-        ParentalHooks {
-            on_abort: Some(std::rc::Rc::new(move || {
-                crate::playback::external_player::cancel_pending(local);
-            })),
-            on_policy_changed: Some(std::rc::Rc::new(move || {
-                crate::root::live_tune::enforce(parent);
-            })),
-            on_settings_changed: Some(std::rc::Rc::new(move || {
-                settings_wiring::refresh(parent);
-            })),
-        },
-    );
-    if let Some(main_parental) = parent.run(WindowSet::lookup).parental() {
-        local_parental = local_parental.with_fallback(main_parental);
-    }
-    let local_organization = OrganizationStore::new(
-        LiveOrganizationPort::new(Rc::clone(&rt)),
-        LiveTaskPort,
-        LiveNoticePort,
-        LiveKeyboardPort,
-        crate::root::organization::hooks(local),
-    );
-    effect(move || {
-        local_shared.library_version();
-        local_shared.settings_version();
-        untracked(|| local_organization.reload());
-    });
-    let search_registry = parent
-        .run(WindowSet::lookup)
-        .search()
-        .map(|s| s.registry())
-        .unwrap_or_default();
-    let local_surfaces = crate::stores::surfaces::SurfacesStore::new();
-    let local_search = crate::stores::search::SearchStore::new(
-        local_player.surface(),
-        search_registry,
-        crate::shell::ports::search::LiveSearchPort::new(Rc::clone(&rt)),
-        LiveTaskPort,
-        LiveNoticePort,
-        LiveKeyboardPort,
-        local_surfaces,
-        crate::root::search::hooks(local),
-    );
-    let local_media =
-        crate::root::media::build_media_store(local, local_player.surface(), local_shared.epoch());
-    let local_panels = crate::root::panels::build_panels_store(local_shared.epoch());
-    let local_pip = crate::root::pip::build_pip_store(local, false);
-    let local_play_bar = crate::root::play_bar::build_play_bar_store(local, local_shared.epoch());
-    let local_player_windows = parent
-        .run(WindowSet::lookup)
-        .player_windows()
-        .unwrap_or_else(crate::root::player_windows::build_player_windows_store);
-    let local_channels_list =
-        crate::root::channels_list::build_channels_list_store(local, local_chrome);
-    let local_chooser = crate::root::chooser::build_chooser_store(local, Rc::clone(&rt));
-    let picker = crate::playback::picker::Picker::new(
-        local_native_player.main(),
-        local_player.facts(),
-        local_media,
-        local_chooser,
-        local_shared,
-        Rc::new(crate::shell::ports::picker::LivePickerPort(Rc::clone(&rt))),
-    );
-    let local_menu =
-        crate::root::menu::build_menu_store(local, rt, local_player.surface(), local_surfaces);
-    let stores = Rc::new(crate::stores::window::SecondaryStores {
-        channels_list: local_channels_list,
-        chooser: local_chooser,
-        chrome: local_chrome,
-        guide: local_guide,
-        media: local_media,
-        menu: local_menu,
-        organization: local_organization,
-        panels: local_panels,
-        parental: local_parental,
-        picker,
-        pip: local_pip,
-        play_bar: local_play_bar,
-        player: local_player,
-        player_windows: local_player_windows,
-        search: local_search,
-        shared: local_shared,
-        tune: local_tune,
-    });
-    #[cfg(test)]
-    window_test::before_publish(local);
-    WindowSet::Secondary(Rc::clone(&stores)).provide(local);
-    bind_window(local, local_menu, local_search);
-    effect(move || {
-        if !local_chrome.fullscreen_controls() {
-            local_search.on_left_fullscreen();
-        }
-    });
-    stores
+    (stores, main_player)
 }
 
 /// The binds every window runs, in one order, right after its store set is
@@ -1125,12 +1078,70 @@ pub(crate) fn guide_chrome_pointer_events() -> PointerEvents {
     }
 }
 
-fn ui_layers(
+fn notice_layer(
     ui: nsh_core::prelude::Owner,
-    stores: Rc<crate::stores::window::MainStores>,
+    surface: usize,
+    menu: crate::stores::menu::MenuStore,
+    updates: crate::stores::updates::UpdatesStore,
+) -> View {
+    let size = crate::kit::scale::Scale::new();
+
+    view()
+        .absolute()
+        .inset_0()
+        .pointer_events(PointerEvents::BoxNone)
+        .accessibility_elements_hidden(move || input::InputOwner::game_check(ui))
+        .child(toast::layer(
+            surface,
+            move || {
+                if updates.overlay_open()
+                    || updates.notice_open()
+                    || input::InputOwner::game_check(ui)
+                {
+                    toast::Placement::Top
+                } else if crate::kit::scale::tv() && menu.sports_panel().is_some() {
+                    toast::Placement::BottomBeside(menu_view::panel_width(size))
+                } else if !pip::in_window(ui) && crate::root::play_bar::shows(ui) {
+                    toast::Placement::BottomAbove(crate::root::play_bar::height(ui))
+                } else {
+                    toast::Placement::Bottom
+                }
+            },
+            move |sports_watch| {
+                use crate::kit::overlay::Overlay;
+                let top = crate::wiring::navigation::top_overlay(ui);
+                !input::InputOwner::game_check(ui)
+                    && (top.is_none()
+                        || (sports_watch
+                            && top == Some(Overlay::Sports)
+                            && crate::root::sports::watch_notice_allowed(ui)))
+            },
+        ))
+}
+
+fn player_window_layers(
+    ui: nsh_core::prelude::Owner,
+    stores: Rc<crate::stores::window::WindowStores>,
     touch: TouchHook,
 ) -> View {
-    let crate::stores::window::MainStores {
+    let notice = notice_layer(ui, stores.player.surface(), stores.menu, stores.updates);
+    view()
+        .absolute()
+        .inset_0()
+        .pointer_events(PointerEvents::BoxNone)
+        .child(when(
+            move || !pip::in_window(ui),
+            move || ui_layers(ui, Rc::clone(&stores), touch),
+        ))
+        .child(notice)
+}
+
+fn ui_layers(
+    ui: nsh_core::prelude::Owner,
+    stores: Rc<crate::stores::window::WindowStores>,
+    touch: TouchHook,
+) -> View {
+    let crate::stores::window::WindowStores {
         backup,
         cast,
         channels_list,
@@ -1161,7 +1172,6 @@ fn ui_layers(
         ..
     } = *stores;
     let kit = crate::root::chrome::kit(ui);
-    let size = crate::kit::scale::Scale::new();
     let bar_bottom = move |pad: f32| {
         if crate::root::play_bar::shows(ui) {
             crate::root::play_bar::height(ui) + pad
@@ -1169,10 +1179,15 @@ fn ui_layers(
             40.0
         }
     };
-    let shown = move || pip::ui_shown(ui);
+    let primary_surface = stores.player.surface() == 0;
+    let shown = move || pip::ui_shown(ui) && !pip::in_window(ui);
     let gesture = touch_zap::Gesture::new();
     view()
-        .test_id("app-ui")
+        .test_id(if stores.player.surface() == 0 {
+            "app-ui"
+        } else {
+            "window-ui"
+        })
         .on_touch(move |event: &nsh_core::TouchEvent| gesture.observe(panels, event))
         .absolute()
         .inset_0()
@@ -1185,7 +1200,10 @@ fn ui_layers(
                 PointerEvents::None
             }
         })
-        .child(guide_layer(ui))
+        .child(when(
+            move || primary_surface || !chrome.fullscreen_controls(),
+            move || view().absolute().inset_0().child(guide_layer(ui)),
+        ))
         .child(dynamic(move || {
             crate::root::sports::store(ui).map(|store| {
                 when(
@@ -1379,38 +1397,10 @@ fn ui_layers(
                 )
             },
         ))
-        .child(
-            view()
-                .absolute()
-                .inset_0()
-                .pointer_events(PointerEvents::BoxNone)
-                .accessibility_elements_hidden(move || input::InputOwner::game_check(ui))
-                .child(toast::layer(
-                    move || {
-                        if updates.overlay_open()
-                            || updates.notice_open()
-                            || input::InputOwner::game_check(ui)
-                        {
-                            toast::Placement::Top
-                        } else if crate::kit::scale::tv() && menu.sports_panel().is_some() {
-                            toast::Placement::BottomBeside(menu_view::panel_width(size))
-                        } else if crate::root::play_bar::shows(ui) {
-                            toast::Placement::BottomAbove(crate::root::play_bar::height(ui))
-                        } else {
-                            toast::Placement::Bottom
-                        }
-                    },
-                    move |sports_watch| {
-                        use crate::kit::overlay::Overlay;
-                        let top = crate::wiring::navigation::top_overlay(ui);
-                        !input::InputOwner::game_check(ui)
-                            && (top.is_none()
-                                || (sports_watch
-                                    && top == Some(Overlay::Sports)
-                                    && crate::root::sports::watch_notice_allowed(ui)))
-                    },
-                )),
-        )
+        .child(when(
+            move || primary_surface,
+            move || notice_layer(ui, 0, menu, updates),
+        ))
         .child(exit_confirmation::layer(chrome))
 }
 
@@ -1420,7 +1410,8 @@ fn ui_layers(
 pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
     let stores = WindowSet::of(ui).expect("window stores provided before guide_layer");
     let (guide_store, shared, chrome) = match stores {
-        WindowSet::Main(stores) => (stores.guide, stores.shared, stores.chrome),
+        WindowSet::Regular(stores) => (stores.guide, stores.shared, stores.chrome),
+        #[cfg(test)]
         WindowSet::Secondary(stores) => (stores.guide, stores.shared, stores.chrome),
     };
     let kit = crate::kit::facts::Kit::new(shared.theme_facts(), chrome.input_facts());
@@ -1542,7 +1533,22 @@ fn video_catcher(
             // A double click on the desktop: window full screen (the
             // first click's panels go again).
             if e.clicks == 2 && desktop::DESKTOP {
-                desktop::toggle_fullscreen();
+                if crate::root::player::surface(ui) == Some(0) {
+                    desktop::toggle_fullscreen();
+                } else {
+                    let window = nsh_core::element::desktop::current_window();
+                    use nsh_core::desktop::WindowMode;
+                    window.set_mode(
+                        if window
+                            .state()
+                            .is_some_and(|s| s.mode == WindowMode::FullScreen)
+                        {
+                            WindowMode::Normal
+                        } else {
+                            WindowMode::FullScreen
+                        },
+                    );
+                }
             }
         });
     if !live {

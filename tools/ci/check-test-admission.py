@@ -249,14 +249,15 @@ def parse_functions(raw: str, masked: str) -> list[FnSpan]:
         if brace == -1 or (semi != -1 and semi < brace):
             continue
         body_end = find_matching(masked, brace, "{", "}") + 1
-        # Walk backwards over preceding attributes/keywords to detect #[test] / start_paused.
-        look_start = max(0, m.start() - 400)
-        prefix = masked[look_start : m.start()]
-        # Trim at the last statement/block boundary before this fn.
-        for sep in ("}", ";", "{"):
-            idx = prefix.rfind(sep)
-            if idx != -1:
-                prefix = prefix[idx + 1 :]
+        # Walk backwards to the previous statement/block boundary without a fixed
+        # character cutoff so long doc comments between #[tokio::test(start_paused = true)]
+        # and async fn do not truncate the attribute list.
+        boundary = max(
+            masked.rfind("}", 0, m.start()),
+            masked.rfind(";", 0, m.start()),
+            masked.rfind("{", 0, m.start()),
+        )
+        prefix = masked[boundary + 1 : m.start()]
         attr_start = m.start() - len(prefix)
         is_test = bool(re.search(r"#\s*\[\s*(?:[\w:]+::)?test\b", prefix))
         body_masked = masked[brace:body_end]

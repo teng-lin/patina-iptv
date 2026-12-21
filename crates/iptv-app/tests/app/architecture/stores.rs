@@ -201,7 +201,7 @@ fn names_window_set(source: &str) -> bool {
     rust_tokens(source).iter().any(|token| {
         matches!(
             *token,
-            "WindowSet" | "WindowLookup" | "MainStores" | "SecondaryStores"
+            "WindowSet" | "WindowLookup" | "WindowStores" | "MainStores" | "SecondaryStores"
         )
     })
 }

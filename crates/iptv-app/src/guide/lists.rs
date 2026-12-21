@@ -83,11 +83,8 @@ pub(crate) fn numbers_shown(owner: Owner) -> bool {
 /// Catalogs stay visible unless every enabled playlist is M3U; discovery
 /// shelves follow enabled playlists with imported movies or shows.
 pub fn rail(ui: nsh_core::prelude::Owner) -> Vec<RailItem> {
-    let Some(surface) = crate::root::player::surface(ui) else {
+    if crate::root::player::surface(ui).is_none() {
         return Vec::new();
-    };
-    if surface != 0 {
-        return PLAYER_WINDOW_RAIL.to_vec();
     }
     crate::root::shared::library_version(ui);
     rail_of(
@@ -100,11 +97,6 @@ pub fn rail(ui: nsh_core::prelude::Owner) -> Vec<RailItem> {
         crate::root::sports::offered(ui),
     )
 }
-
-/// A player window's rail: its guide is live TV only, and its Search plays
-/// live TV only. Movies, Shows, Recordings and Settings are the main
-/// window's.
-const PLAYER_WINDOW_RAIL: [RailItem; 2] = [RailItem::Search, RailItem::Tv];
 
 fn rail_untracked(owner: Owner) -> Vec<RailItem> {
     untracked(|| rail(owner))
@@ -1221,8 +1213,26 @@ mod identity_tests {
                     FixtureStores::default().with(player).provide();
                 })
             });
-            assert_eq!(rail(auxiliary), [RailItem::Search, RailItem::Tv]);
-            assert_eq!(rail_untracked(auxiliary), [RailItem::Search, RailItem::Tv]);
+            assert_eq!(
+                rail(auxiliary),
+                [
+                    RailItem::Search,
+                    RailItem::Tv,
+                    RailItem::Movies,
+                    RailItem::Shows,
+                    RailItem::Settings
+                ]
+            );
+            assert_eq!(
+                rail_untracked(auxiliary),
+                [
+                    RailItem::Search,
+                    RailItem::Tv,
+                    RailItem::Movies,
+                    RailItem::Shows,
+                    RailItem::Settings
+                ]
+            );
             auxiliary.dispose();
 
             let tracked = record_effect(owner, move || rail(owner));

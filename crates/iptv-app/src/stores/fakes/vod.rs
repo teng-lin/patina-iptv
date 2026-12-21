@@ -41,6 +41,8 @@ pub(crate) struct FakeVodState {
     /// The category each catalog read asked for, in order.
     pub(crate) categories: Vec<iptv_core::vod::Category>,
     pub(crate) catalog_asked: Vec<Option<(i64, String)>>,
+    pub(crate) reserved_surfaces: Vec<(usize, SourceId)>,
+    pub(crate) refuse_reserve: bool,
 }
 
 #[derive(Clone)]
@@ -79,8 +81,10 @@ impl VodPort for FakeVodPort {
             }
         })
     }
-    fn reserve_viewing(&self, _surface: usize, _source: SourceId) -> bool {
-        true
+    fn reserve_viewing(&self, surface: usize, source: SourceId) -> bool {
+        let mut state = self.0.borrow_mut();
+        state.reserved_surfaces.push((surface, source));
+        !state.refuse_reserve
     }
     fn queued_progress(&self, query: &ListQuery) -> Option<BoxFuture<()>> {
         if !query.continues_watching() {

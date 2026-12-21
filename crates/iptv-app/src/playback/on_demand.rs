@@ -49,7 +49,12 @@ pub fn seek_to(ui: nsh_core::prelude::Owner, ms: u64, commit: bool) -> bool {
         crate::playback::interruption::viewer_acted(ui);
         let preference = iptv_runtime::Runtime::vod_seek_reopen_preference(offset);
         let position = timeline.duration_ms.map_or(ms, |duration| ms.min(duration));
-        crate::playback::player::retry_surface(ui, 0, preference, Some(position));
+        crate::playback::player::retry_surface(
+            ui,
+            crate::playback::player::window_surface(ui),
+            preference,
+            Some(position),
+        );
         return true;
     }
     let mut command = None;
@@ -90,11 +95,14 @@ pub fn observe(
     duration_ms: Option<u64>,
     seekable: bool,
 ) {
-    let Some(player) = crate::root::player::try_player(ui) else {
+    let Some((ui, player)) = crate::playback::player::surface_context(ui, surface) else {
         return;
     };
     let stream = player.stream(surface);
-    if surface != 0 || !stream.accepts_native(Some(token)) || !active(ui) {
+    if !crate::playback::player::is_window_primary(ui, surface)
+        || !stream.accepts_native(Some(token))
+        || !active(ui)
+    {
         return;
     }
     let offset = vod_offset(player);
@@ -179,7 +187,12 @@ pub(crate) fn flush(owner: Owner, player: crate::playback::player::Player, actio
         && let Some((job, source)) = player.recorded.get_untracked()
     {
         // This method queues the write immediately; disposal cannot lose the last point.
-        crate::wiring::runtime_owner::runtime().save_recording_progress(job.id, &source, progress);
+        crate::wiring::runtime_owner::runtime().save_recording_progress_for(
+            crate::playback::player::window_surface(owner),
+            job.id,
+            &source,
+            progress,
+        );
     }
 }
 

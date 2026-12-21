@@ -43,6 +43,50 @@ mod work_ledger {
     pub(super) fn releases() -> usize {
         0
     }
+
+    pub(super) struct Snapshot;
+
+    impl Snapshot {
+        pub(super) fn into_held_names(self) -> Vec<(String, usize)> {
+            Vec::new()
+        }
+
+        pub(super) fn generation(&self) -> u64 {
+            0
+        }
+
+        pub(super) fn releases(&self) -> usize {
+            0
+        }
+    }
+
+    pub(super) fn snapshot() -> Snapshot {
+        Snapshot
+    }
+}
+
+/// Coherent snapshot of the work ledger taken under a single lock.
+pub(super) struct LedgerSnapshot {
+    pub(super) held: Vec<(String, usize)>,
+    pub(super) generation: u64,
+    pub(super) releases: usize,
+}
+
+impl LedgerSnapshot {
+    pub(super) fn is_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+}
+
+/// A coherent snapshot of the work ledger's held tokens, activity generation,
+/// and release count.
+pub(super) fn ledger_snapshot() -> LedgerSnapshot {
+    let snap = work_ledger::snapshot();
+    LedgerSnapshot {
+        generation: snap.generation(),
+        releases: snap.releases(),
+        held: snap.into_held_names(),
+    }
 }
 
 /// The tokens the work ledger holds now, by name.

@@ -11,7 +11,7 @@ use crate::stores::recordings::{RecordingsHooks, RecordingsStore};
 use crate::stores::window::WindowSet;
 
 fn store(owner: Owner) -> Option<RecordingsStore> {
-    owner.run(WindowSet::lookup).main(|main| main.recordings)
+    owner.run(WindowSet::lookup).regular(|main| main.recordings)
 }
 
 pub(crate) fn library_offered(owner: Owner) -> bool {
@@ -206,7 +206,7 @@ pub(crate) fn hooks(ui: Owner, player: crate::playback::player::Player) -> Recor
             })
         }),
         playing_live_channel: Rc::new(move || {
-            if crate::root::player::surface(ui) != Some(0)
+            if crate::root::player::surface(ui).is_none()
                 || crate::root::player::playback(ui) != crate::Playback::Live
             {
                 return None;

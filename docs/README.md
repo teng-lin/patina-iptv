@@ -7,6 +7,7 @@ link to it instead of repeating it.
 | Need | Source of truth |
 |---|---|
 | Decision ownership, refactoring scorecard, dependency rules, shell, runtime contract and playback | [Architecture](architecture.md) |
+| Desktop window ownership, Settings synchronization and lifecycle contracts | [Window symmetry](window-symmetry.md) |
 | Architectural outcomes, tradeoffs and measurements | [Phase 12 assessment](plans/2026-12-15-phase-12-campaign-assessment.md) |
 | Workflow decisions, experiments and historical queue | [Detailed plan](plans/2026-12-14-workflow-coupling-detailed-plan.md) |
 | Subsystem owners, checks and the NSH pin | [Development](development.md), [contribution policy](../CONTRIBUTING.md) |

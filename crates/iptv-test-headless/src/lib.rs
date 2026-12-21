@@ -292,6 +292,40 @@ fn real_time_timeout_end(err: &str) -> Option<usize> {
     (!err[end..].starts_with(" of app time")).then_some(end)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LedgerTimeoutKind {
+    InFlight,
+    RecheckChurn,
+}
+
+fn ledger_wait_timeout(action: &'static str, limit: Duration, kind: LedgerTimeoutKind) -> String {
+    let held: Vec<String> = audit::held_tokens()
+        .iter()
+        .map(|(name, count)| format!("{name} x{count}"))
+        .collect();
+    let parked: Vec<String> = audit::parked_tokens()
+        .iter()
+        .map(|(name, count)| format!("{name} x{count}"))
+        .collect();
+    let held_summary = if !held.is_empty() {
+        held.join(", ")
+    } else {
+        match kind {
+            LedgerTimeoutKind::RecheckChurn => "none (ledger changed during recheck)".to_owned(),
+            LedgerTimeoutKind::InFlight => "none (drained before diagnostic)".to_owned(),
+        }
+    };
+    format!(
+        "after `{action}`, work was still in flight after {} ms (ledger wait): {held_summary}; parked: {}",
+        limit.as_millis(),
+        if parked.is_empty() {
+            "none".to_owned()
+        } else {
+            parked.join(", ")
+        }
+    )
+}
+
 /// A wrapper around [`nsh_testing::Headless`] that scales wait timeouts,
 /// answers late file picks, waits for press/drag targets, and fails the test
 /// if its engine thread caught any panics.
@@ -310,6 +344,9 @@ pub struct Headless {
     /// (`work_ledger::releases`): a release since then is waited for, as an
     /// action is, before the next step.
     releases_seen: usize,
+    /// Optional per-instance synchronization hook for ledger-wait contract
+    /// tests (`Headless::set_wait_point_hook`).
+    wait_point_hook: Option<Box<dyn FnMut(ledger_wait::WaitPoint)>>,
     /// Flags, as the scenario ends, work it left parked (a hold never
     /// released). Only where the module waits for its work.
     _parked_at_end: Option<ParkedAtEnd>,
@@ -625,15 +662,44 @@ impl Headless {
     /// (`shows`, `screen()`) is not a step and does not wait, so it can still
     /// see the state from before the parked work ran. Take a step first, or
     /// wait for what the read expects.
+    /// Installs a per-instance synchronization hook called at each
+    /// [`ledger_wait::WaitPoint`] during a step's ledger wait.
+    /// Intended for contract tests forcing valid concurrent orderings without
+    /// sleeps or global mutable state.
+    pub fn set_wait_point_hook(&mut self, hook: impl FnMut(ledger_wait::WaitPoint) + 'static) {
+        self.wait_point_hook = Some(Box::new(hook));
+    }
+
+    /// Removes any wait-point hook installed via [`Headless::set_wait_point_hook`].
+    pub fn clear_wait_point_hook(&mut self) {
+        self.wait_point_hook = None;
+    }
+
+    fn notify_wait_point(&mut self, point: ledger_wait::WaitPoint) {
+        if let Some(mut hook) = self.wait_point_hook.take() {
+            hook(point);
+            if self.wait_point_hook.is_none() {
+                self.wait_point_hook = Some(hook);
+            }
+        }
+    }
+
     fn settle_releases(&mut self) -> Result<(), String> {
         let releases = audit::releases();
         if releases == self.releases_seen {
             return Ok(());
         }
-        self.releases_seen = releases;
         match self.ledger_wait {
-            Some(mode) => self.wait_for_started_work("release", mode),
-            None => Ok(()),
+            Some(mode @ ledger_wait::Mode::Ledger) => self.wait_for_started_work("release", mode),
+            Some(mode) => {
+                self.wait_for_started_work("release", mode)?;
+                self.releases_seen = releases;
+                Ok(())
+            }
+            None => {
+                self.releases_seen = releases;
+                Ok(())
+            }
         }
     }
 
@@ -668,21 +734,24 @@ impl Headless {
             }
             ledger_wait::Mode::Ledger => {}
         }
+        let limit = ledger_wait::limit();
         let started = Instant::now();
-        let mut first = None;
+        let mut first: Option<Vec<(String, usize)>> = None;
         loop {
             self.inner.fast_forward(Duration::ZERO)?;
             ledger_wait::looked();
-            let held = audit::held_tokens();
-            if first.is_none() && !held.is_empty() {
-                first = Some(held);
-            }
-            if audit::held_tokens().is_empty() {
+            self.notify_wait_point(ledger_wait::WaitPoint::BeforeEmptyCheck);
+            let before = audit::ledger_snapshot();
+            if before.is_empty() {
+                self.notify_wait_point(ledger_wait::WaitPoint::BeforePostEmptyDrive);
                 // The last job posted its result before it ended: apply it.
                 self.inner.fast_forward(Duration::ZERO)?;
-                if audit::held_tokens().is_empty() {
-                    // A release during the wait is waited for already.
-                    self.releases_seen = audit::releases();
+                self.notify_wait_point(ledger_wait::WaitPoint::BeforeRecheck);
+                let after = audit::ledger_snapshot();
+                if after.is_empty() && after.generation == before.generation {
+                    // Any release observed in `after` was waited for already;
+                    // releases after `after` stay unseen for the next step.
+                    self.releases_seen = after.releases;
                     if let Some(tokens) = &mut self.tokens {
                         if let Some(first) = first {
                             tokens.waited(action, started.elapsed(), &first);
@@ -691,25 +760,29 @@ impl Headless {
                     }
                     return Ok(());
                 }
-            }
-            if started.elapsed() >= ledger_wait::limit() {
-                let held: Vec<String> = audit::held_tokens()
-                    .iter()
-                    .map(|(name, count)| format!("{name} x{count}"))
-                    .collect();
-                let parked: Vec<String> = audit::parked_tokens()
-                    .iter()
-                    .map(|(name, count)| format!("{name} x{count}"))
-                    .collect();
-                return Err(format!(
-                    "after `{action}`, work was still in flight after {} ms (ledger wait): {}; parked: {}",
-                    ledger_wait::limit().as_millis(),
-                    held.join(", "),
-                    if parked.is_empty() {
-                        "none".to_owned()
-                    } else {
-                        parked.join(", ")
+                if after.is_empty() {
+                    // Work started (or was unparked) and ended during the
+                    // post-empty drive: its posted result is ready now, so
+                    // check the bound and drive again without sleeping.
+                    if started.elapsed() >= limit {
+                        return Err(ledger_wait_timeout(
+                            action,
+                            limit,
+                            LedgerTimeoutKind::RecheckChurn,
+                        ));
                     }
+                    continue;
+                } else if first.is_none() {
+                    first = Some(after.held);
+                }
+            } else if first.is_none() {
+                first = Some(before.held);
+            }
+            if started.elapsed() >= limit {
+                return Err(ledger_wait_timeout(
+                    action,
+                    limit,
+                    LedgerTimeoutKind::InFlight,
                 ));
             }
             std::thread::sleep(Duration::from_millis(1));
@@ -1160,6 +1233,7 @@ impl Headless {
                         .ok()
                         .and_then(|scenario| ledger_wait::mode(&scenario)),
                     releases_seen: audit::releases(),
+                    wait_point_hook: None,
                     _parked_at_end: std::env::var("IPTV_TEST_SCENARIO")
                         .ok()
                         .filter(|scenario| ledger_wait::mode(scenario).is_some())
@@ -1691,6 +1765,9 @@ impl Headless {
     /// push app timers (such as the play bar's auto-hide) ahead of the awaited
     /// work. Use [`Headless::run_until`] or [`nsh_testing::Headless::run_for`] when the
     /// awaited event itself requires an app timer to fire.
+    ///
+    /// The predicate can run again after returning true. Use
+    /// [`Self::wait_outside_value`] for a receive that consumes a reply.
     pub fn wait_outside(
         &mut self,
         what: &str,
@@ -1703,6 +1780,25 @@ impl Headless {
             Err(err) => Err(err),
         };
         self.with_failure_context(result)
+    }
+
+    /// Like [`Headless::wait_outside`], for a one-shot probe that
+    /// produces a value (`Option<T>`). Retains the first `Some(value)` so
+    /// internal rechecks never re-poll and lose a consumed one-shot reply.
+    pub fn wait_outside_value<T>(
+        &mut self,
+        what: &str,
+        timeout: Duration,
+        mut probe: impl FnMut() -> Option<T>,
+    ) -> Result<T, String> {
+        let mut found = None;
+        self.wait_outside(what, timeout, || {
+            if found.is_none() {
+                found = probe();
+            }
+            found.is_some()
+        })?;
+        Ok(found.expect("wait_outside returned Ok only when found.is_some()"))
     }
 
     fn wait_outside_steps(

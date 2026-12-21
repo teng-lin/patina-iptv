@@ -250,7 +250,18 @@ pub(crate) trait SettingsPort {
         priority: Option<Priority>,
     ) -> BoxFuture<bool>;
     fn settings(&self) -> Arc<Settings>;
+    fn setting_key_revision(&self, _key: &str) -> Option<u64> {
+        None
+    }
     fn set_setting(&self, key: &str, value: Value) -> Result<(), SaveError>;
+    fn set_setting_if_revision(
+        &self,
+        key: &str,
+        _expected_revision: u64,
+        value: Value,
+    ) -> Result<bool, SaveError> {
+        self.set_setting(key, value).map(|()| true)
+    }
     fn platform_offer(&self, key: &str) -> Offer;
     fn offer_with_vpn(&self, key: &str, summary: Option<&VpnSummary>) -> Offer {
         let offer = self.platform_offer(key);
@@ -412,11 +423,22 @@ fn confirm_question_for(key: &str, restore_pending: bool) -> &'static str {
     }
 }
 
+/// Baseline captured when a window-local setting editor opens so peer edits
+/// to the same key are detected without overwriting a newer committed value.
+#[derive(Clone, Debug, PartialEq)]
+struct DraftBaseline {
+    key: &'static str,
+    base_value: Value,
+    base_revision: Option<u64>,
+    conflicted: bool,
+}
+
 /// Feature store owning the settings screen state and commands.
 #[derive(Clone, Copy)]
 pub(crate) struct SettingsStore {
     owner: Owner,
     screen: Signal<Option<Screen>>,
+    draft: Signal<Option<DraftBaseline>>,
     session_epoch: Stored<u64>,
     mapping: Signal<Option<mappings::EditorState>>,
     mapping_version: Signal<u64>,
@@ -449,6 +471,7 @@ impl SettingsStore {
         Self {
             owner: Owner::current(),
             screen: signal(None),
+            draft: signal(None),
             session_epoch: stored(0),
             mapping: signal(None),
             mapping_version: signal(0),
@@ -557,18 +580,27 @@ impl SettingsStore {
         match effect {
             Effect::None => {}
             Effect::Set { key, value } => {
+                let expected_rev = self
+                    .draft
+                    .with_untracked(|d| {
+                        d.as_ref()
+                            .filter(|d| d.key == key)
+                            .and_then(|d| d.base_revision)
+                    })
+                    .or_else(|| port.setting_key_revision(key));
+                let expected_val = port.settings().get(key).ok();
                 if port.parental_settings_guard(SettingsGuard::SettingEdit(key)) {
                     let epoch = self.session_epoch();
                     (hooks.protected_settings_if)(
                         Box::new(move || store.is_session_current(epoch)),
                         Box::new(move || {
                             if store.is_session_current(epoch) {
-                                store.save_and_notify(key, value);
+                                store.save_checked(key, value, expected_rev, expected_val.as_ref());
                             }
                         }),
                     );
                 } else {
-                    self.save_and_notify(key, value);
+                    self.save_checked(key, value, expected_rev, None);
                 }
             }
             Effect::TogglePlaylist(id) => {
@@ -595,15 +627,149 @@ impl SettingsStore {
         }
     }
 
-    fn save_and_notify(&self, key: &'static str, value: Value) {
+    fn save_checked(
+        &self,
+        key: &'static str,
+        value: Value,
+        expected_rev: Option<u64>,
+        expected_val: Option<&Value>,
+    ) {
         let port = self.port();
+        if expected_rev.is_none()
+            && let Some(expected) = expected_val
+            && port.settings().get(key).ok().as_ref() != Some(expected)
+        {
+            self.report_conflict();
+            return;
+        }
         let enabling_linux_airplay =
             port.is_linux() && key == keys::AIRPLAY_CASTING.as_str() && value == Value::Bool(true);
-        match port.set_setting(key, value) {
-            Ok(()) if enabling_linux_airplay => (self.hooks().show_airplay_setup)(),
-            Ok(()) => {}
+        let result = match expected_rev {
+            Some(rev) => port.set_setting_if_revision(key, rev, value),
+            None => port.set_setting(key, value).map(|()| true),
+        };
+        match result {
+            Ok(true) if enabling_linux_airplay => (self.hooks().show_airplay_setup)(),
+            Ok(true) => {}
+            Ok(false) => self.report_conflict(),
             Err(error) => self.notify_setting_error(error),
         }
+    }
+
+    fn report_conflict(&self) {
+        self.revision.update(|r| *r = r.wrapping_add(1));
+        self.refresh_screen();
+        self.port().notify_raw(tr(
+            "This setting changed in another window. Review it and save again.",
+        ));
+    }
+
+    fn current_value_for(port: &dyn SettingsPort, key: &'static str) -> Option<Value> {
+        let settings = port.settings();
+        if let Ok(value) = settings.get(key) {
+            return Some(value);
+        }
+        iptv_settings::catalog::setting(key).map(|s| s.default_value())
+    }
+
+    fn sync_draft_open(&self) {
+        let active = self.screen.with_untracked(|s| {
+            s.as_ref()
+                .and_then(|s| s.editor())
+                .and_then(Editor::setting)
+        });
+        match active {
+            Some(setting) => {
+                let already = self
+                    .draft
+                    .with_untracked(|d| d.as_ref().is_some_and(|d| d.key == setting.key));
+                if !already {
+                    let port = self.port();
+                    let base_value = port
+                        .settings()
+                        .get(setting.key)
+                        .unwrap_or_else(|_| setting.default_value());
+                    let base_revision = port.setting_key_revision(setting.key);
+                    self.draft.set(Some(DraftBaseline {
+                        key: setting.key,
+                        base_value,
+                        base_revision,
+                        conflicted: false,
+                    }));
+                }
+            }
+            None => {
+                if self.draft.with_untracked(Option::is_some) {
+                    self.draft.set(None);
+                }
+            }
+        }
+    }
+
+    fn draft_changed_externally(&self, baseline: &DraftBaseline) -> Option<(Value, Option<u64>)> {
+        let port = self.port();
+        let current_rev = port.setting_key_revision(baseline.key);
+        let current_val = Self::current_value_for(&*port, baseline.key)?;
+        let rev_changed = baseline.base_revision.is_some() && current_rev != baseline.base_revision;
+        let val_changed = current_val != baseline.base_value;
+        (rev_changed || val_changed).then_some((current_val, current_rev))
+    }
+
+    fn sync_draft_conflict(&self) {
+        let active_key = self.screen.with_untracked(|s| {
+            s.as_ref()
+                .and_then(|s| s.editor())
+                .and_then(Editor::setting)
+                .map(|s| s.key)
+        });
+        let Some(active_key) = active_key else {
+            if self.draft.with_untracked(Option::is_some) {
+                self.draft.set(None);
+            }
+            return;
+        };
+        let Some(baseline) = self.draft.get_untracked() else {
+            return;
+        };
+        if baseline.key != active_key {
+            self.sync_draft_open();
+            return;
+        }
+        if self.draft_changed_externally(&baseline).is_some() && !baseline.conflicted {
+            self.draft.set(Some(DraftBaseline {
+                conflicted: true,
+                ..baseline
+            }));
+        }
+    }
+
+    /// Guards an editor commit against a stale same-key peer edit. Returns
+    /// `true` when the commit may proceed; on conflict, preserves the open
+    /// draft, re-anchors on the new committed state for explicit retry,
+    /// refreshes background rows, and notifies the viewer.
+    fn try_guard_editor_commit(&self) -> bool {
+        let Some(baseline) = self.draft.get_untracked() else {
+            return true;
+        };
+        let Some((current_val, current_rev)) = self.draft_changed_externally(&baseline) else {
+            return true;
+        };
+        self.draft.set(Some(DraftBaseline {
+            key: baseline.key,
+            base_value: current_val,
+            base_revision: current_rev,
+            conflicted: true,
+        }));
+        self.report_conflict();
+        false
+    }
+
+    /// Key of the currently open setting draft if a peer window modified the
+    /// same key since this editor opened.
+    #[cfg(test)]
+    fn draft_conflict(&self) -> Option<&'static str> {
+        self.draft
+            .with(|d| d.as_ref().filter(|d| d.conflicted).map(|d| d.key))
     }
 
     pub(crate) fn notify_setting_error(&self, error: SaveError) {
@@ -611,7 +777,12 @@ impl SettingsStore {
     }
 
     pub(crate) fn on_external_changed(&self) {
+        if !self.owner.is_live() {
+            return;
+        }
         self.revision.update(|r| *r = r.wrapping_add(1));
+        self.refresh_screen();
+        self.sync_draft_conflict();
     }
 
     pub(crate) fn refresh_screen(&self) {
@@ -637,7 +808,7 @@ impl SettingsStore {
     }
 
     pub(crate) fn playlists_changed(&self) {
-        if !self.screen.with_untracked(Option::is_some) {
+        if !self.owner.is_live() || !self.screen.with_untracked(Option::is_some) {
             return;
         }
         if self.mapping.with_untracked(Option::is_some) {
@@ -660,7 +831,8 @@ impl SettingsStore {
                 s.refresh(&ctx);
             }
         });
-        self.on_external_changed();
+        self.revision.update(|r| *r = r.wrapping_add(1));
+        self.sync_draft_conflict();
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -713,6 +885,7 @@ impl SettingsStore {
         self.next_session_epoch();
         self.clear_vpn_flow();
         self.mapping.set(None);
+        self.draft.set(None);
         self.screen.set(None);
         if typing {
             self.keyboard().dismiss_keyboard();
@@ -769,6 +942,25 @@ impl SettingsStore {
             self.mapping_key(key, None);
             return true;
         }
+        let commits_setting_editor = self.screen.with_untracked(|s| {
+            s.as_ref().and_then(|s| s.editor()).is_some_and(|e| {
+                (matches!(e, Editor::Choice { .. } | Editor::Text { .. }) && key == Key::Ok)
+                    || (matches!(e, Editor::Number { .. })
+                        && !matches!(
+                            key,
+                            Key::Back
+                                | Key::Left
+                                | Key::Down
+                                | Key::Right
+                                | Key::Up
+                                | Key::PageDown
+                                | Key::PageUp
+                        ))
+            })
+        });
+        if commits_setting_editor && !self.try_guard_editor_commit() {
+            return true;
+        }
         let typing = self.editing_text();
         let mut effect = Effect::None;
         let port = self.port();
@@ -787,6 +979,7 @@ impl SettingsStore {
             self.keyboard().dismiss_keyboard();
         }
         self.apply_effect(effect);
+        self.sync_draft_open();
         true
     }
 
@@ -797,6 +990,7 @@ impl SettingsStore {
 
     pub(crate) fn tap_page(&self, index: usize) {
         self.mapping.set(None);
+        self.draft.set(None);
         self.screen.update(|s| {
             if let Some(s) = s {
                 s.tap_page(index);
@@ -862,6 +1056,7 @@ impl SettingsStore {
             self.keyboard().dismiss_keyboard();
         }
         self.apply_effect(effect);
+        self.sync_draft_open();
     }
 
     pub(crate) fn hold_row(&self, row: &SettingsRowView) {
@@ -910,6 +1105,17 @@ impl SettingsStore {
             self.mapping_text(action);
             return;
         }
+        if matches!(action, EditorAction::Commit | EditorAction::Pick(_))
+            && self.screen.with_untracked(|s| {
+                s.as_ref()
+                    .and_then(|s| s.editor())
+                    .and_then(Editor::setting)
+                    .is_some()
+            })
+            && !self.try_guard_editor_commit()
+        {
+            return;
+        }
         let typing = self.editing_text();
         let mut effect = Effect::None;
         self.screen.update(|s| {
@@ -928,6 +1134,7 @@ impl SettingsStore {
             self.keyboard().dismiss_keyboard();
         }
         self.apply_effect(effect);
+        self.sync_draft_open();
     }
 
     pub(crate) fn focused_playlist(&self) -> Option<(i64, PlaylistControl)> {
@@ -3462,5 +3669,272 @@ mod tests {
     #[test]
     fn list_reuse_pending_replacement() {
         check_press("pending", ROW, Tap, "Canceled");
+    }
+
+    #[derive(Default)]
+    struct SharedWindowState {
+        settings: RefCell<Settings>,
+        key_revisions: RefCell<std::collections::HashMap<String, u64>>,
+        raw_notices: RefCell<Vec<String>>,
+    }
+
+    impl SharedWindowState {
+        fn set_value(&self, key: &str, value: Value) {
+            self.settings.borrow_mut().set(key, value).unwrap();
+            let mut revs = self.key_revisions.borrow_mut();
+            let entry = revs.entry(key.to_owned()).or_insert(0);
+            *entry += 1;
+        }
+    }
+
+    struct SharedWindowPort(Rc<SharedWindowState>);
+
+    impl SettingsPort for SharedWindowPort {
+        fn vpn_state(&self) -> VpnState {
+            VpnState::Unavailable
+        }
+        fn vpn_command(&self, _cmd: VpnCommand) -> BoxFuture<VpnReply> {
+            Box::pin(async { VpnReply::Done })
+        }
+        fn mapping_catalog(&self) -> BoxFuture<Option<Vec<Entry>>> {
+            Box::pin(async { None })
+        }
+        fn set_mapping(
+            &self,
+            _subject: Subject,
+            _target: MappingTarget,
+            _priority: Option<Priority>,
+        ) -> BoxFuture<bool> {
+            Box::pin(async { true })
+        }
+        fn settings(&self) -> Arc<Settings> {
+            Arc::new(self.0.settings.borrow().clone())
+        }
+        fn setting_key_revision(&self, key: &str) -> Option<u64> {
+            Some(self.0.key_revisions.borrow().get(key).copied().unwrap_or(0))
+        }
+        fn set_setting(&self, key: &str, value: Value) -> Result<(), SaveError> {
+            self.0.set_value(key, value);
+            Ok(())
+        }
+        fn set_setting_if_revision(
+            &self,
+            key: &str,
+            expected_revision: u64,
+            value: Value,
+        ) -> Result<bool, SaveError> {
+            let current = self.0.key_revisions.borrow().get(key).copied().unwrap_or(0);
+            if current != expected_revision {
+                return Ok(false);
+            }
+            self.0.set_value(key, value);
+            Ok(true)
+        }
+        fn platform_offer(&self, _key: &str) -> Offer {
+            Offer::Active
+        }
+        fn playlists(&self) -> Vec<Playlist> {
+            Vec::new()
+        }
+        fn toggle_playlist_enabled(&self, _id: SourceId) -> BoxFuture<Result<(), bool>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn parental_settings_guard(&self, _guard: SettingsGuard<'_>) -> bool {
+            false
+        }
+        fn parental_content_closed(&self) {}
+        fn restore_is_pending(&self) -> bool {
+            false
+        }
+        fn guide_status(&self) -> GuideStatus {
+            GuideStatus::from_snapshot(None)
+        }
+        fn shown_source(&self) -> Option<SourceId> {
+            None
+        }
+        fn shown_sources(&self) -> Vec<SourceId> {
+            Vec::new()
+        }
+        fn shown_sources_summary(&self) -> Option<(usize, usize, usize)> {
+            None
+        }
+        fn clear_watch_history(&self) -> BoxFuture<bool> {
+            Box::pin(async { true })
+        }
+        fn refresh_watch_order(&self) {}
+        fn update_guide_now(&self, _on_done: Box<dyn FnOnce()>) -> bool {
+            false
+        }
+        fn clear_guide_data(&self, _on_done: Box<dyn FnOnce(bool)>) -> bool {
+            false
+        }
+        fn switch_all_playlists(&self) {}
+        fn refresh_all_playlists(&self) {}
+        fn open_url(&self, _url: &'static str) -> BoxFuture<bool> {
+            Box::pin(async { true })
+        }
+        fn run_diagnostics(&self, _create_picker: bool, _pacing: Vec<String>) {}
+        fn system_never_matches_frame_rate(&self) -> bool {
+            false
+        }
+        fn is_linux(&self) -> bool {
+            true
+        }
+        fn text_factor(&self) -> f32 {
+            1.0
+        }
+        fn notify_raw(&self, message: &str) {
+            self.0.raw_notices.borrow_mut().push(message.to_owned());
+        }
+    }
+
+    #[test]
+    fn peer_settings_editor_refreshes_rows_and_preserves_distinct_draft() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let shared = Rc::new(SharedWindowState::default());
+        let (owner_a, store_a) = nsh_core::element::create_root(|| {
+            SettingsStore::new(
+                SharedWindowPort(Rc::clone(&shared)),
+                ReadyTasks,
+                NoNotices,
+                NoKeyboard,
+                crate::stores::fakes::settings::hooks(),
+            )
+        });
+        let (owner_b, store_b) = nsh_core::element::create_root(|| {
+            SettingsStore::new(
+                SharedWindowPort(Rc::clone(&shared)),
+                ReadyTasks,
+                NoNotices,
+                NoKeyboard,
+                crate::stores::fakes::settings::hooks(),
+            )
+        });
+
+        store_a.open();
+        store_b.open();
+        let appearance = store_a
+            .shown_pages()
+            .iter()
+            .position(|&page| page == "appearance")
+            .expect("appearance page");
+        store_a.tap_page(appearance);
+        store_b.tap_page(appearance);
+
+        // Window A opens text editor on channels.strip_prefixes and types a draft.
+        let prefix_key = "channels.strip_prefixes";
+        store_a.tap_row(RowId::Key(prefix_key));
+        store_a.editor_action(EditorAction::SetText("HD, 4K".into()));
+        assert_eq!(store_a.text_editor().unwrap().text, "HD, 4K");
+
+        // Window B toggles a distinct key on the same page.
+        let hidden_key = "channels.show_hidden_group_channels";
+        let before_hidden = shared.settings.borrow().get(hidden_key).unwrap() == Value::Bool(true);
+        store_b.tap_row(RowId::Key(hidden_key));
+        store_a.on_external_changed();
+        store_b.on_external_changed();
+
+        // Window A sees the peer's updated row, keeps its draft unconflicted, and can commit it.
+        let row_a = store_a
+            .rows_view()
+            .into_iter()
+            .find(|r| r.id == Some(RowId::Key(hidden_key)))
+            .unwrap();
+        assert!(matches!(
+            row_a.kind,
+            SettingsRowKind::Switch { on } if on == !before_hidden
+        ));
+        assert_eq!(store_a.draft_conflict(), None);
+        assert_eq!(store_a.text_editor().unwrap().text, "HD, 4K");
+
+        store_a.editor_action(EditorAction::Commit);
+        assert_eq!(
+            shared.settings.borrow().get(prefix_key).unwrap(),
+            Value::Text("HD, 4K".into())
+        );
+        assert_eq!(
+            shared.settings.borrow().get(hidden_key).unwrap(),
+            Value::Bool(!before_hidden)
+        );
+        assert!(store_a.text_editor().is_none());
+
+        owner_a.dispose();
+        owner_b.dispose();
+    }
+
+    #[test]
+    fn stale_same_key_draft_conflicts_preserves_draft_and_allows_explicit_retry() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let shared = Rc::new(SharedWindowState::default());
+        let (owner_a, store_a) = nsh_core::element::create_root(|| {
+            SettingsStore::new(
+                SharedWindowPort(Rc::clone(&shared)),
+                ReadyTasks,
+                NoNotices,
+                NoKeyboard,
+                crate::stores::fakes::settings::hooks(),
+            )
+        });
+        let (owner_b, store_b) = nsh_core::element::create_root(|| {
+            SettingsStore::new(
+                SharedWindowPort(Rc::clone(&shared)),
+                ReadyTasks,
+                NoNotices,
+                NoKeyboard,
+                crate::stores::fakes::settings::hooks(),
+            )
+        });
+
+        let prefix_key = "channels.strip_prefixes";
+        store_a.open();
+        store_b.open();
+        let appearance = store_a
+            .shown_pages()
+            .iter()
+            .position(|&page| page == "appearance")
+            .expect("appearance page");
+        store_a.tap_page(appearance);
+        store_b.tap_page(appearance);
+
+        // Window A opens draft on channels.strip_prefixes.
+        store_a.tap_row(RowId::Key(prefix_key));
+        store_a.editor_action(EditorAction::SetText("DraftA".into()));
+        assert_eq!(store_a.text_editor().unwrap().text, "DraftA");
+
+        // Window B commits a newer value on the same key.
+        store_b.tap_row(RowId::Key(prefix_key));
+        store_b.editor_action(EditorAction::SetText("PeerB".into()));
+        store_b.editor_action(EditorAction::Commit);
+        store_a.on_external_changed();
+
+        assert_eq!(store_a.draft_conflict(), Some(prefix_key));
+        assert_eq!(store_a.text_editor().unwrap().text, "DraftA");
+
+        // Window A's stale commit is rejected without overwriting PeerB; draft stays open.
+        store_a.editor_action(EditorAction::Commit);
+        assert_eq!(
+            shared.settings.borrow().get(prefix_key).unwrap(),
+            Value::Text("PeerB".into())
+        );
+        assert_eq!(store_a.text_editor().unwrap().text, "DraftA");
+        assert_eq!(store_a.draft_conflict(), Some(prefix_key));
+        assert!(
+            !shared.raw_notices.borrow().is_empty(),
+            "stale same-key commit must notify the viewer"
+        );
+
+        // Explicit retry commits DraftA and clears the conflict.
+        store_a.editor_action(EditorAction::Commit);
+        assert_eq!(
+            shared.settings.borrow().get(prefix_key).unwrap(),
+            Value::Text("DraftA".into())
+        );
+        assert!(store_a.text_editor().is_none());
+        assert_eq!(store_a.draft_conflict(), None);
+
+        owner_a.dispose();
+        owner_b.dispose();
     }
 }

@@ -114,30 +114,15 @@ pub(crate) enum Placement {
 
 /// The main window's notice line.
 pub(crate) fn layer(
+    surface: usize,
     placement: impl Fn() -> Placement + Copy + 'static,
     action_allowed: impl Fn(bool) -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let state = Notice::new();
-    register(0, Some(state));
-    set_active(0);
-    line_at(
-        "app-notice",
-        move || state.message(),
-        placement,
-        Some((state, action_allowed)),
-    )
-}
-
-/// A player window's own notice line (the window on `surface`): what is
-/// said about it, or done in it, shows there rather than in the main
-/// window (#459).
-pub(crate) fn window_layer(
-    surface: usize,
-    placement: impl Fn() -> Placement + Copy + 'static,
-    action_allowed: impl Fn() -> bool + Copy + 'static,
-) -> impl IntoElement {
-    let state = Notice::new();
     register(surface, Some(state));
+    if surface == 0 {
+        set_active(0);
+    }
     cleanup(move || {
         register(surface, None);
         if ACTIVE.with(Cell::get) == surface {
@@ -145,10 +130,14 @@ pub(crate) fn window_layer(
         }
     });
     line_at(
-        "window-notice",
+        if surface == 0 {
+            "app-notice"
+        } else {
+            "window-notice"
+        },
         move || state.message(),
         placement,
-        Some((state, move |_| action_allowed())),
+        Some((state, action_allowed)),
     )
 }
 

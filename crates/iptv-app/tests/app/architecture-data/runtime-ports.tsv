@@ -321,6 +321,8 @@ settings	restore_is_pending
 settings	run_diagnostics
 settings	set_mapping
 settings	set_setting
+settings	set_setting_if_revision
+settings	setting_key_revision
 settings	settings
 settings	shown_source
 settings	shown_sources

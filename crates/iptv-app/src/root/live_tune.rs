@@ -958,7 +958,7 @@ impl Tune {
             return PlayAdmission::Rejected;
         }
         if surface != 0 {
-            crate::playback::player::start_secondary_admitted(ui, channel);
+            crate::playback::player::start_secondary_admitted(ui, channel, playback);
         } else {
             if let Some(epoch) = LiveTuneEpoch::of(ui) {
                 epoch.send(Event::SurfaceOwned);
@@ -1272,7 +1272,7 @@ fn reserve(ui: Owner, step: Step<'_>, grant: Option<VerifiedGrant>) -> Result<Ad
         Starter::Tune(_) | Starter::Tile => crate::wiring::viewing::live_target(ui, channel),
     };
 
-    let secondary = surface != 0 && tune.is_some();
+    let secondary = surface != 0 && tune.is_some() && playback == Playback::Live;
     // Do not grant parental access to a secondary window unless it has capacity.
     if secondary {
         let schedule = owner.schedule();
@@ -1667,7 +1667,7 @@ fn prompt_for_tune(
 pub(crate) fn enforce(ui: nsh_core::prelude::Owner) {
     crate::playback::external_player::enforce(ui);
     let owner = crate::wiring::runtime_owner::runtime();
-    if let Some(vod) = ui.run(WindowSet::lookup).main(|main| main.vod) {
+    if let Some(vod) = ui.run(WindowSet::lookup).regular(|main| main.vod) {
         vod.enforce_parental(|key| owner.parental_allowed(&Runtime::vod_target(key)));
     }
 

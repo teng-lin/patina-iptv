@@ -18,7 +18,7 @@ use crate::{Playback, ViewMode};
 use iptv_player_mpv::RefreshPolicy;
 
 fn store(owner: Owner) -> Option<RateMatchStore> {
-    owner.run(WindowSet::lookup).main(|main| main.rate_match)
+    owner.run(WindowSet::lookup).regular(|main| main.rate_match)
 }
 
 fn enabled(owner: Owner) -> bool {

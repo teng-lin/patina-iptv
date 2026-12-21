@@ -26,6 +26,7 @@ pub(crate) enum WindowCommand {
     SetAudioDelay(SessionId, i32),
     SetCompact(SessionId, bool),
     Retarget(SessionId, String),
+    PlayOnDemand(SessionId),
     Stop(SessionId),
     Close(SessionId),
 }
@@ -101,13 +102,19 @@ impl PlayerWindowsStore {
     }
 
     pub(crate) fn is_playing_channel(self, key: &str) -> bool {
-        self.workspace
-            .with(|w| w.sessions().iter().any(|s| s.playing && s.channel == key))
+        self.workspace.with(|w| {
+            w.sessions()
+                .iter()
+                .any(|s| s.playing && !s.on_demand && s.channel == key)
+        })
     }
 
     pub(crate) fn is_playing_channel_untracked(self, key: &str) -> bool {
-        self.workspace
-            .with_untracked(|w| w.sessions().iter().any(|s| s.playing && s.channel == key))
+        self.workspace.with_untracked(|w| {
+            w.sessions()
+                .iter()
+                .any(|s| s.playing && !s.on_demand && s.channel == key)
+        })
     }
 
     /// Reserves an auxiliary window session for `key` and runs `start(surface)`.
@@ -172,6 +179,7 @@ impl PlayerWindowsStore {
             WindowCommand::SetCompact(id, compact) => {
                 self.workspace.update(|w| w.set_compact(id, compact))
             }
+            WindowCommand::PlayOnDemand(id) => self.workspace.update(|w| w.play_on_demand(id)),
             WindowCommand::Retarget(id, key) => self.workspace.update(|w| w.retarget(id, key)),
             // A window closed or stopped gives up its sound (`window_gone`
             // first, with the caller's own knowledge of who else is there).

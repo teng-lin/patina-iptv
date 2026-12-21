@@ -351,7 +351,7 @@ root/play_bar.rs	back_from	builder-or-workflow	-
 root/play_bar.rs	bind	builder-or-workflow	-
 root/play_bar.rs	build_play_bar_store	builder-or-workflow	-
 root/play_bar.rs	captures	decision	-
-root/play_bar.rs	height	fact	-
+root/play_bar.rs	height	forwarder	-
 root/play_bar.rs	hide	entry-point	-
 root/play_bar.rs	holding_untracked	entry-point	-
 root/play_bar.rs	hover	command	-
@@ -508,7 +508,7 @@ root/sports.rs	choice_for	forwarder	-
 root/sports.rs	explore	builder-or-workflow	-
 root/sports.rs	exploring	entry-point	-
 root/sports.rs	fixture_explore_offered	builder-or-workflow	-
-root/sports.rs	follow_main_window	builder-or-workflow	-
+root/sports.rs	has_own_hub	builder-or-workflow	-
 root/sports.rs	in_panel	builder-or-workflow	-
 root/sports.rs	install	builder-or-workflow	-
 root/sports.rs	live_tv_chosen	builder-or-workflow	-
@@ -523,7 +523,6 @@ root/sports.rs	restore_preview	builder-or-workflow	-
 root/sports.rs	return_from_game_guide	builder-or-workflow	-
 root/sports.rs	search_matches	builder-or-workflow	-
 root/sports.rs	search_offered	builder-or-workflow	-
-root/sports.rs	share_with	forwarder	-
 root/sports.rs	store	fact	-
 root/sports.rs	verified_live_listing	builder-or-workflow	-
 root/sports.rs	visible	builder-or-workflow	-

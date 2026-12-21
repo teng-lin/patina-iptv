@@ -61,6 +61,7 @@ enum SearchScope {
 pub(crate) struct SearchRegistry(Rc<RefCell<Vec<(usize, SearchStore)>>>);
 
 impl SearchRegistry {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -192,7 +193,6 @@ pub(crate) struct SearchHooks {
 }
 
 struct SearchDeps {
-    surface: usize,
     registry: SearchRegistry,
     port: Rc<dyn SearchPort>,
     tasks: Rc<dyn TaskPort>,
@@ -237,7 +237,6 @@ impl SearchStore {
             #[cfg(test)]
             data_checks: stored(0),
             deps: stored(SearchDeps {
-                surface,
                 registry: registry.clone(),
                 port: Rc::new(port),
                 tasks: Rc::new(tasks),
@@ -323,10 +322,6 @@ impl SearchStore {
 
     fn hooks(&self) -> SearchHooks {
         self.deps.with(|d| d.hooks.clone())
-    }
-
-    fn surface(&self) -> usize {
-        self.deps.with(|d| d.surface)
     }
 
     pub(crate) fn registry(&self) -> SearchRegistry {
@@ -747,11 +742,7 @@ impl SearchStore {
             let (now, days) = port.program_timing(row);
             hit.refresh_timing(now, days);
         }
-        let policy = if self.surface() == 0 {
-            ResultPolicy::Guide
-        } else {
-            ResultPolicy::GuideWithoutCatchUp
-        };
+        let policy = ResultPolicy::Guide;
         let outcome = select_result(&id, hit.as_ref(), channel, policy);
         let epoch = port.guide_epoch();
         match outcome {
