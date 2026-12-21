@@ -233,6 +233,16 @@ jobs:
           else
             python3 tools/ci/stability-contracts.py
           fi
+      - name: Check desktop window contracts
+        timeout-minutes: 6
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+             git diff --quiet HEAD^1 HEAD -- contracts/windows tools/ci/window-contracts.py \
+               tools/ci/stability-contracts.py .github/workflows; then
+            python3 tools/ci/window-contracts.py --inventory-only
+          else
+            python3 tools/ci/window-contracts.py
+          fi
       - name: Check CI helpers without compiling the application
         if: needs.plan.outputs.helpers_full == 'true'
         env:

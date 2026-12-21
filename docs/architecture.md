@@ -276,6 +276,11 @@ shorter or longer than 24 hours.
 
 ### Windows and the window set
 
+**Design direction.** [Desktop window symmetry](window-symmetry.md) means
+any regular window can be the last one and still offer Settings and the full
+feature set. Share application services explicitly. Keep presentation and
+pending input local. The current implementation below still has two roles.
+
 An NSH `Owner` identifies a scope in the view tree. The window root publishes
 a typed [WindowSet](../crates/iptv-app/src/stores/window.rs). The main window
 has every feature. A secondary desktop player window has its own guide,

@@ -1,0 +1,204 @@
+from Prim.Native.Nat use suc, ℕ
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Symmetric 2-window desktop lifecycle model:
+-- * Two reusable window slots (`s0`, `s1`) with monotonic owner generations (`nextGen`).
+-- * Resource release once per open/close lifecycle (`alive` <-> `resHeld`, idempotent close).
+-- * Stale async completions from a retired generation are rejected after slot reuse.
+-- * Closing either window (including original `s0` first) preserves the survivor untouched.
+-- * Exact symmetry (`symmetry_step`, `symmetry_run`) when swapping slot 0 <-> slot 1.
+
+pub record Slot : Type 0 where
+  alive : Bool
+  gen : ℕ
+  resHeld : Bool
+  releases : ℕ
+  appliedGen : ℕ
+
+pub record WinState : Type 0 where
+  s0 : Slot
+  s1 : Slot
+  nextGen : ℕ
+
+pub data WinEvent : Type 0 where
+  close0 : WinEvent
+  close1 : WinEvent
+  reopen0 : WinEvent
+  reopen1 : WinEvent
+  complete0 : ℕ → WinEvent
+  complete1 : ℕ → WinEvent
+
+-- Initial state: two open regular desktop windows (original `s0` gen 1, peer `s1` gen 2).
+abbrev pub startWin : WinState
+startWin = record {
+  s0 = record { alive = true; gen = 1; resHeld = true; releases = 0; appliedGen = 0 };
+  s1 = record { alive = true; gen = 2; resHeld = true; releases = 0; appliedGen = 0 };
+  nextGen = 3;
+}
+
+-- Slot helpers (shared identically by `s0` and `s1` for exact role symmetry).
+abbrev pub closeSlot : Slot → Slot
+closeSlot sl = cond sl.alive (record sl { alive = false; resHeld = false; releases = suc sl.releases }) sl
+
+abbrev pub reopenSlot : ℕ → Slot → Slot
+reopenSlot g sl = cond sl.alive sl (record sl { alive = true; gen = g; resHeld = true; releases = 0; appliedGen = 0 })
+
+abbrev pub completeSlot : ℕ → Slot → Slot
+completeSlot g sl = cond sl.alive (cond (eqb sl.gen g) (record sl { appliedGen = g }) sl) sl
+
+-- Generation-fenced, release-once transition function.
+abbrev pub stepFixed : WinEvent → WinState → WinState
+stepFixed close0 st = record st { s0 = closeSlot st.s0 }
+stepFixed close1 st = record st { s1 = closeSlot st.s1 }
+stepFixed reopen0 st =
+  cond st.s0.alive st (record st { s0 = reopenSlot st.nextGen st.s0; nextGen = suc st.nextGen })
+stepFixed reopen1 st =
+  cond st.s1.alive st (record st { s1 = reopenSlot st.nextGen st.s1; nextGen = suc st.nextGen })
+stepFixed (complete0 g) st = record st { s0 = completeSlot g st.s0 }
+stepFixed (complete1 g) st = record st { s1 = completeSlot g st.s1 }
+
+-- Hypothetical slot-only completion rule (negative control) ignores `sl.gen` on open slots,
+-- so a stale completion for retired gen `g` corrupts a replacement occupant.
+abbrev pub stepSlotOnly : WinEvent → WinState → WinState
+stepSlotOnly (complete0 g) st =
+  cond st.s0.alive (record st { s0 = record st.s0 { appliedGen = g } }) st
+stepSlotOnly (complete1 g) st =
+  cond st.s1.alive (record st { s1 = record st.s1 { appliedGen = g } }) st
+stepSlotOnly e st = stepFixed e st
+
+pub runWith : (WinEvent → WinState → WinState) → WinState → List WinEvent → WinState
+runWith _ st [] = st
+runWith step st (e ∷ es) = runWith step (step e st) es
+
+abbrev pub runFixed : WinState → List WinEvent → WinState
+runFixed st es = runWith stepFixed st es
+
+-- ============================================================================
+-- 1. Slot-only counterexample. Stale completion after slot reuse corrupts replacement.
+-- ============================================================================
+
+pub slot_only_stale_completion_corrupts_replacement :
+  let st = runWith stepSlotOnly startWin [ close0, reopen0, complete0 1 ] in
+  (st.s0.gen ≡ 3) × (st.s0.appliedGen ≡ 1) × (eqb st.s0.appliedGen st.s0.gen ≡ false)
+unfolding runWith
+slot_only_stale_completion_corrupts_replacement = (refl, refl, refl)
+
+-- ============================================================================
+-- 2. Nonvacuous positive controls:
+--    * Closing original (`s0`) first preserves survivor (`s1`, gen 2) and its completions.
+--    * Closing an already-closed slot releases exactly once (`releases == 1`, no double release).
+--    * Reopening `s0` gets gen 3: stale `complete0 1` is ignored, fresh `complete0 3` applies.
+-- ============================================================================
+
+pub close_original_preserves_survivor_control :
+  let st = runFixed startWin [ close0, close0, complete1 2 ] in
+  (st.s0.alive ≡ false) × (st.s0.resHeld ≡ false) × (st.s0.releases ≡ 1) ×
+  (st.s1.alive ≡ true) × (st.s1.gen ≡ 2) × (st.s1.resHeld ≡ true) × (st.s1.appliedGen ≡ 2)
+unfolding runWith
+close_original_preserves_survivor_control = (refl, refl, refl, refl, refl, refl, refl)
+
+pub reopen_ignores_stale_and_accepts_fresh_control :
+  let replacement = runFixed startWin [ close0, reopen0 ] in
+  let late = stepFixed (complete0 1) replacement in
+  let st = stepFixed (complete0 3) late in
+  (late ≡ replacement) ×
+  (st.s0.alive ≡ true) × (st.s0.gen ≡ 3) × (st.s0.appliedGen ≡ 3) ×
+  (st.s0.releases ≡ 0) × (st.s1.alive ≡ true) × (st.s1.gen ≡ 2)
+unfolding runWith
+reopen_ignores_stale_and_accepts_fresh_control = (refl, refl, refl, refl, refl, refl, refl)
+
+-- ============================================================================
+-- 3. Role-swap symmetry (`s0` <-> `s1`) over single steps and arbitrary traces.
+-- ============================================================================
+
+abbrev pub swapState : WinState → WinState
+swapState st = record st { s0 = st.s1; s1 = st.s0 }
+
+abbrev pub swapEvent : WinEvent → WinEvent
+swapEvent close0 = close1
+swapEvent close1 = close0
+swapEvent reopen0 = reopen1
+swapEvent reopen1 = reopen0
+swapEvent (complete0 g) = complete1 g
+swapEvent (complete1 g) = complete0 g
+
+pub symmetry_step : (e : WinEvent) (st : WinState)
+  → stepFixed (swapEvent e) (swapState st) ≡ swapState (stepFixed e st)
+symmetry_step close0 st = refl
+symmetry_step close1 st = refl
+symmetry_step reopen0 st = grind
+symmetry_step reopen1 st = grind
+symmetry_step (complete0 g) st = refl
+symmetry_step (complete1 g) st = refl
+
+pub symmetry_run : (es : List WinEvent) (st : WinState)
+  → runFixed (swapState st) (map swapEvent es) ≡ swapState (runFixed st es)
+unfolding runWith
+symmetry_run [] st = refl
+symmetry_run (e ∷ es) st =
+  let step_eq : stepFixed (swapEvent e) (swapState st) ≡ swapState (stepFixed e st) =
+    symmetry_step e st in
+  rw step_eq (symmetry_run es (stepFixed e st))
+
+-- ============================================================================
+-- 4. Survivor preservation & general lifecycle safety over arbitrary traces.
+-- ============================================================================
+
+pub close_preserves_survivor : (st : WinState)
+  → ((stepFixed close0 st).s1 ≡ st.s1) × ((stepFixed close1 st).s0 ≡ st.s0)
+close_preserves_survivor st = (refl, refl)
+
+abbrev pub SlotConsistent : Slot → Type 0
+SlotConsistent sl =
+  (sl.resHeld ≡ sl.alive) ×
+  ((sl.alive ≡ true) → sl.releases ≡ 0) ×
+  ((sl.alive ≡ false) → sl.releases ≡ 1) ×
+  ((sl.alive ≡ true) → (eqb sl.appliedGen 0 ≡ false) → sl.appliedGen ≡ sl.gen)
+
+abbrev pub LifecycleInv : WinState → Type 0
+LifecycleInv st = SlotConsistent st.s0 × SlotConsistent st.s1
+
+close_slot_safe : (sl : Slot) → SlotConsistent sl → SlotConsistent (closeSlot sl)
+close_slot_safe sl h = grind (h)
+
+reopen_slot_safe : (g : ℕ) (sl : Slot) → SlotConsistent sl → SlotConsistent (reopenSlot g sl)
+reopen_slot_safe g sl h = grind (h)
+
+complete_slot_safe : (g : ℕ) (sl : Slot) → SlotConsistent sl → SlotConsistent (completeSlot g sl)
+complete_slot_safe g sl h = grind (h)
+
+lifecycle_step_inv : (e : WinEvent) (st : WinState) → LifecycleInv st → LifecycleInv (stepFixed e st)
+lifecycle_step_inv close0 st h = (close_slot_safe st.s0 h.0, h.1)
+lifecycle_step_inv close1 st h = (h.0, close_slot_safe st.s1 h.1)
+lifecycle_step_inv reopen0 st h = grind (h, reopen_slot_safe st.nextGen st.s0 h.0)
+lifecycle_step_inv reopen1 st h = grind (h, reopen_slot_safe st.nextGen st.s1 h.1)
+lifecycle_step_inv (complete0 g) st h = (complete_slot_safe g st.s0 h.0, h.1)
+lifecycle_step_inv (complete1 g) st h = (h.0, complete_slot_safe g st.s1 h.1)
+
+lifecycle_run_inv : (es : List WinEvent) (st : WinState) → LifecycleInv st → LifecycleInv (runFixed st es)
+unfolding runWith
+lifecycle_run_inv [] st h = h
+lifecycle_run_inv (e ∷ es) st h = lifecycle_run_inv es (stepFixed e st) (lifecycle_step_inv e st h)
+
+-- General safety theorem over arbitrary traces `es : List WinEvent`:
+-- For both slots: `resHeld == open`, open slots have `releases == 0`, closed slots have
+-- `releases == 1` (released exactly once on close), and any non-zero `appliedGen` on an
+-- open slot equals its current owner `gen` (stale completions never corrupt a replacement).
+pub lifecycle_safe : (es : List WinEvent) → LifecycleInv (runFixed startWin es)
+lifecycle_safe es = lifecycle_run_inv es startWin (grind, grind)
+
+-- Reject the whole transition, including changes hidden by a later fresh reply.
+pub retired_reply_is_noop : (sl : Slot) (g : ℕ)
+  → eqb sl.gen g ≡ false → completeSlot g sl ≡ sl
+retired_reply_is_noop sl g mismatch = grind
+
+pub closed_reply_is_noop : (sl : Slot) (g : ℕ)
+  → sl.alive ≡ false → completeSlot g sl ≡ sl
+closed_reply_is_noop sl g closed = grind
+
+pub reply_preserves_peer : (st : WinState) (g : ℕ)
+  → ((stepFixed (complete0 g) st).s1 ≡ st.s1) × ((stepFixed (complete1 g) st).s0 ≡ st.s0)
+reply_preserves_peer st g = (refl, refl)

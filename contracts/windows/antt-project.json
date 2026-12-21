@@ -1,0 +1,8 @@
+{
+  "name": "windows",
+  "mounts": {
+    "std": "/opt/rattle/rattle/antt/lib",
+    "native": "/opt/rattle/rattle/antt/lib/native"
+  },
+  "native-extensions": ["nat"]
+}
