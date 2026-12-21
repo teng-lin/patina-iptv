@@ -1286,9 +1286,10 @@ fn ui_layers(
             let covered = move || Overlay::Search.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
             {
+                let surface = stores.player.surface();
                 search_view::mixed_layer(
-                    crate::mixed::search_slots(primary_surface),
-                    crate::mixed::bind_search,
+                    crate::mixed::search_slots(surface),
+                    move |model| crate::mixed::bind_search(surface, model),
                     search,
                     kit,
                     touch,

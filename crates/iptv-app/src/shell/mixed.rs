@@ -18,7 +18,7 @@ use nsh_core::prelude::*;
 
 const _: () = assert!(
     crate::playback::player::SURFACES == 4,
-    "update MixedRootProps, settings_slot and recordings_slot when MAX_SURFACES changes"
+    "update MixedRootProps and desktop slot mappings when MAX_SURFACES changes"
 );
 
 #[derive(Debug, Clone, PartialEq, Props)]
@@ -42,9 +42,45 @@ pub struct MixedRootProps {
     pub peer_settings_2: Prop<Option<Slot>>,
     pub peer_settings_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
+    pub search_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
     pub search_controls: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub search_status: Prop<Option<Slot>>,
+    pub search_hint: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub search_history: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub search_results: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_title: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_controls: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_hint: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_history: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_results: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_title_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_controls_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_hint_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_history_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_results_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_title_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_controls_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_hint_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_history_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_search_results_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub updates_notes: Prop<Option<Slot>>,
 }
@@ -152,15 +188,43 @@ pub fn registry() -> Registry {
 }
 
 #[cfg(feature = "mixed-screens")]
-pub(crate) use search::bind as bind_search;
+pub(crate) use search::{SearchSlots, bind as bind_search};
 pub(crate) use settings::{bind, forward_text_ok};
 
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn search_slots(primary: bool) -> Option<crate::screens::search_view::SearchSlots> {
-    primary
-        .then(|| global::<Option<MixedRootProps>>().get_untracked())
-        .flatten()
-        .map(|props| (props.search_controls, props.search_status))
+pub(crate) fn search_slots(surface: usize) -> Option<SearchSlots> {
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    Some(match surface {
+        0 => SearchSlots {
+            title: props.search_title,
+            controls: props.search_controls,
+            hint: props.search_hint,
+            history: props.search_history,
+            results: props.search_results,
+        },
+        1 => SearchSlots {
+            title: props.peer_search_title,
+            controls: props.peer_search_controls,
+            hint: props.peer_search_hint,
+            history: props.peer_search_history,
+            results: props.peer_search_results,
+        },
+        2 => SearchSlots {
+            title: props.peer_search_title_2,
+            controls: props.peer_search_controls_2,
+            hint: props.peer_search_hint_2,
+            history: props.peer_search_history_2,
+            results: props.peer_search_results_2,
+        },
+        3 => SearchSlots {
+            title: props.peer_search_title_3,
+            controls: props.peer_search_controls_3,
+            hint: props.peer_search_hint_3,
+            history: props.peer_search_history_3,
+            results: props.peer_search_results_3,
+        },
+        _ => return None,
+    })
 }
 
 pub(crate) fn settings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {

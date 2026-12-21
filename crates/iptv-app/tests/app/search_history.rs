@@ -239,6 +239,62 @@ fn keyboard_search_keeps_the_editor_and_reaches_named_results_at_narrow_width() 
     step(app.wait_for_gone("id:search-screen", RESULTS));
 }
 
+#[test]
+fn search_tabs_switch_between_native_channel_and_program_rows() {
+    use crate::personalization::{self, step};
+
+    let Some(home) = isolated!() else { return };
+    let guide = home.path().join("search-guide.xml");
+    std::fs::write(
+        &guide,
+        crate::support::guide(crate::support::now(), &[("one", "Local A", "Local Signal")]),
+    )
+    .unwrap();
+    let playlist = "#EXTM3U\n\
+        #EXTINF:-1 tvg-id=\"one\" group-title=\"Generated\",Local A\nhttp://example.test/a\n\
+        #EXTINF:-1 group-title=\"Generated\",Local B\nhttp://example.test/b\n";
+    let mut fixture = personalization::launch_playlist(
+        home,
+        iptv_settings::Settings::new(),
+        playlist,
+        move |path, source| {
+            crate::isolated::open_database(path)
+                .unwrap()
+                .set_guide_sources(
+                    source,
+                    &[iptv_store_sqlite::GuideSource {
+                        feed: iptv_epg::FeedId(1001),
+                        provider_index: None,
+                        url: iptv_providers::SecretUrl::new(guide.to_string_lossy()),
+                        name: None,
+                        enabled: true,
+                        shift_minutes: 0,
+                    }],
+                )
+                .unwrap();
+        },
+        |config| config.environment.idiom = nsh_core::platform::Idiom::Desktop,
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    step(app.wait_for_within("text:Local Signal", IMPORT));
+    step(app.press_key("mod+f"));
+    step(app.type_text("id:search-field", "Local"));
+    step(app.run_for(Duration::from_millis(200)));
+    let channels = "id:search-screen >> role:tab[/^Channels · 2$/]";
+    let programs = "id:search-screen >> role:tab[/^Programs · 1$/]";
+    let channel_row = "id:search-screen >> role:button[/Local A/]";
+    let program_row = "id:search-screen >> role:button[/Local Signal/]";
+    step(app.wait_for(channel_row));
+    step(app.wait_for_within(programs, RESULTS));
+    step(app.press(programs));
+    step(app.wait_for(program_row));
+    assert!(app.screen().accessibility_state(programs).unwrap().selected);
+    step(app.press(channels));
+    step(app.wait_for(channel_row));
+    assert!(app.screen().accessibility_state(channels).unwrap().selected);
+}
+
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn search_clear_cancels_a_replacement_with_the_mounted_renderer() {
@@ -290,6 +346,7 @@ fn search_clear_cancels_a_replacement_with_the_mounted_renderer() {
     // the visible transition, and advancing app time exercises the old timer.
     step(app.clear(field));
     step(app.type_text(field, "Desk 01"));
+    step(app.wait_for(searching));
     step(app.press(clear));
     step(app.wait_for(idle));
     step(app.run_for(debounce));
@@ -302,6 +359,22 @@ fn search_clear_cancels_a_replacement_with_the_mounted_renderer() {
     step(app.run_for(debounce));
     step(app.wait_for(missing));
     assert!(!app.screen().matches(searching).unwrap());
+
+    // The visible switch updates the Rust filter and restarts the query.
+    let filter = "id:search-screen >> role:switch[Finished programs without replay]";
+    step(app.wait_for(filter));
+    assert_eq!(
+        app.screen().accessibility_state(filter).unwrap().checked,
+        Some(nsh_core::Checked::False)
+    );
+    step(app.press(filter));
+    step(app.wait_for(searching));
+    assert_eq!(
+        app.screen().accessibility_state(filter).unwrap().checked,
+        Some(nsh_core::Checked::True)
+    );
+    step(app.run_for(debounce));
+    step(app.wait_for(missing));
 
     // Select the mounted, accessible Close action; the store owns teardown.
     step(app.wait_for_within(close, RESULTS));

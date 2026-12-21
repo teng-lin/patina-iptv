@@ -103,16 +103,39 @@ export interface RecordingsFrame {
   confirmCancel: number;
 }
 
-export interface SearchHeaderFrame {
+export interface SearchChoice {
+  action: number;
+  label: string;
+  selected: boolean;
+  focused: boolean;
+}
+
+export interface SearchCommand {
+  surface: number;
   mount: number;
   revision: number;
-  clear?: string | null;
-  close?: string | null;
+  action: number;
+}
+
+export interface SearchHeaderFrame {
+  surface: number;
+  mount: number;
+  revision: number;
+  title: string;
+  hint: string;
+  history: string;
+  clear?: SearchChoice | null;
+  close?: SearchChoice | null;
+  tabs: (SearchChoice)[];
+  filter?: SearchChoice | null;
   status: string;
   scale: number;
   buttonTextSize: number;
   captionTextSize: number;
+  titleTextSize: number;
+  sectionTextSize: number;
   compact: boolean;
+  accent: string;
 }
 
 export interface SportsCommand {
@@ -173,8 +196,26 @@ export interface MixedRootProps extends ComponentHostProps {
   peerSettings?: JSX.Element;
   peerSettings2?: JSX.Element;
   peerSettings3?: JSX.Element;
+  searchTitle?: JSX.Element;
   searchControls?: JSX.Element;
-  searchStatus?: JSX.Element;
+  searchHint?: JSX.Element;
+  searchHistory?: JSX.Element;
+  searchResults?: JSX.Element;
+  peerSearchTitle?: JSX.Element;
+  peerSearchControls?: JSX.Element;
+  peerSearchHint?: JSX.Element;
+  peerSearchHistory?: JSX.Element;
+  peerSearchResults?: JSX.Element;
+  peerSearchTitle2?: JSX.Element;
+  peerSearchControls2?: JSX.Element;
+  peerSearchHint2?: JSX.Element;
+  peerSearchHistory2?: JSX.Element;
+  peerSearchResults2?: JSX.Element;
+  peerSearchTitle3?: JSX.Element;
+  peerSearchControls3?: JSX.Element;
+  peerSearchHint3?: JSX.Element;
+  peerSearchHistory3?: JSX.Element;
+  peerSearchResults3?: JSX.Element;
   updatesNotes?: JSX.Element;
 }
 
@@ -198,9 +239,8 @@ export interface RecordingsPilotModule {
 export declare const RecordingsPilot: RecordingsPilotModule;
 
 export interface SearchPilotModule {
-  frame(): Promise<Accessor<SearchHeaderFrame>>;
-  clear(mount: number, revision: number): void;
-  close(mount: number, revision: number): void;
+  frame(surface: number): Promise<Accessor<SearchHeaderFrame>>;
+  send(command: SearchCommand): void;
 }
 
 export declare const SearchPilot: SearchPilotModule;

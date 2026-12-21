@@ -2844,6 +2844,111 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
 
 #[cfg(feature = "mixed-pilot")]
 #[test]
+fn search_chrome_is_independent_across_desktop_windows_and_surface_reuse() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let lab = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let main = "id:app-ui";
+    let peer2 = "id:auxiliary-player-2";
+    let peer3 = "id:auxiliary-player-3";
+    let reused = "id:auxiliary-player-4";
+
+    for surface in 1..iptv_core::multiview::MAX_SURFACES {
+        step(app.press_key("mod+n"));
+        step(app.wait_for(&format!("id:auxiliary-player-{surface} >> id:guide-ui")));
+    }
+
+    let scope = |window: &str, item: &str| format!("{window} >> id:search-screen >> {item}");
+    let status = |window: &str, query: &str| {
+        let status = if lab { "id:tsx-search-status >> " } else { "" };
+        scope(window, &format!("{status}text:Nothing found for “{query}”"))
+    };
+    let open = |app: &mut Headless, window| {
+        open_window_rail_item(app, window, "Search");
+        let heading = if lab { "id:tsx-search-history >> " } else { "" };
+        step(app.wait_for(&scope(
+            window,
+            &format!("{heading}text:/^(No recent searches yet|Recent searches)$/"),
+        )));
+        if lab {
+            step(app.wait_for(&scope(window, "id:tsx-search-title >> text:Search")));
+            step(app.wait_for(&scope(window, "id:tsx-search-hint")));
+        }
+    };
+    let search = |app: &mut Headless, window, query| {
+        step(app.type_text(&scope(window, "id:search-field"), query));
+        step(app.run_for(Duration::from_millis(200)));
+        step(app.wait_for(&status(window, query)));
+    };
+    let windows = [
+        ("id:auxiliary-player-1", "absent first"),
+        (peer2, "absent second"),
+        (peer3, "absent third"),
+        (main, "absent main"),
+    ];
+    for (window, query) in windows {
+        open(app, window);
+        search(app, window, query);
+    }
+
+    // Use an actionable switch even when the synthetic query has no hits.
+    let filter = "role:switch[Finished programs without replay]";
+    let peer3_filter = scope(peer3, filter);
+    step(app.press(&peer3_filter));
+    step(app.wait_until(
+        "peer 3 enables its filter",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .accessibility_state(&peer3_filter)
+                .is_ok_and(|state| state.checked == Some(nsh_core::Checked::True))
+        },
+    ));
+    let peer2_filter = scope(peer2, filter);
+    assert_eq!(
+        app.screen()
+            .accessibility_state(&peer2_filter)
+            .unwrap()
+            .checked,
+        Some(nsh_core::Checked::False)
+    );
+    step(app.run_for(Duration::from_millis(200)));
+    for (window, query) in windows {
+        step(app.wait_for(&status(window, query)));
+    }
+
+    // Closing the host while Search is open must dispose only its own binding.
+    step(app.press_window_close("player-window-2"));
+    step(app.wait_for_gone(peer2, Duration::from_secs(5)));
+    step(app.wait_for(&status(peer3, "absent third")));
+
+    // Open from the main Guide, then exercise surface 2 under its new window ID.
+    let close = if lab {
+        "id:tsx-search-close"
+    } else {
+        "role:button[/^Close$/]"
+    };
+    step(app.press(&scope(main, close)));
+    step(app.wait_for_gone(
+        &format!("{main} >> id:search-screen"),
+        Duration::from_secs(5),
+    ));
+    step(app.press(&format!("{main} >> text:All channels")));
+    step(app.press_key("mod+n"));
+    step(app.wait_for(&format!("{reused} >> id:guide-ui")));
+    open(app, reused);
+    search(app, reused, "absent replacement");
+    step(app.press(&scope(reused, close)));
+    step(app.wait_for_gone(
+        &format!("{reused} >> id:search-screen"),
+        Duration::from_secs(5),
+    ));
+    step(app.wait_for(&status(peer3, "absent third")));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
 fn mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface() {
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
         return;

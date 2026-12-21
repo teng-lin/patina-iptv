@@ -190,14 +190,14 @@ mod tests {
     #[test]
     fn search_clear_rejects_replaced_queries_and_openings() {
         use crate::kit::facts::TouchHook;
-        use crate::screens::search_view::model::{Control, HeaderLayout, HeaderModel};
-        use iptv_presentation::search::Phase;
+        use crate::screens::search_view::model::{Affordances, Control, HeaderLayout, HeaderModel};
+        use iptv_presentation::search::{Phase, Tab};
 
         let runtime = Runtime::default();
         let _entered = runtime.enter();
         let touched = Rc::new(Cell::new(0));
         let touches = Rc::clone(&touched);
-        let (owner, (search, model, covered, controls, back_controls)) = create_root(|| {
+        let (owner, model_test) = create_root(|| {
             let search = SearchStore::new(
                 0,
                 SearchRegistry::new(),
@@ -212,37 +212,48 @@ mod tests {
             let covered = signal(false);
             let controls = signal(true);
             let back_controls = signal(true);
+            let keys_shown = signal(true);
             let model = HeaderModel::new(
                 search,
                 touch,
                 computed(move || covered.get()),
-                computed(move || controls.get()),
-                computed(move || back_controls.get()),
-                computed(|| HeaderLayout {
+                Affordances {
+                    controls: computed(move || controls.get()),
+                    results: computed(|| true),
+                    back: computed(move || back_controls.get()),
+                },
+                computed(move || HeaderLayout {
                     scale: 1.0,
                     button_text_size: 16.0,
                     caption_text_size: 15.0,
+                    title_text_size: 22.0,
+                    section_text_size: 18.0,
                     compact: false,
+                    keys_shown: keys_shown.get(),
+                    accent: 0,
                 }),
             );
-            (search, model, covered, controls, back_controls)
+            (search, model, covered, controls, back_controls, keys_shown)
         });
+        let (search, model, covered, controls, back_controls, keys_shown) = model_test;
         let query = || search.read_screen(|screen| screen.state.query().to_owned());
         let type_query = |text: &str| search.apply(SearchAction::Type(text.into()));
-        let revision = || model.header().unwrap().query_revision;
+        let actions = || model.actions().unwrap();
 
         search.open();
         type_query("first");
-        let first = revision();
+        let first = actions();
         type_query("replacement");
         model.dispatch(Control::Clear, first);
+        model.dispatch(Control::Tab(Tab::Programs), first);
+        model.dispatch(Control::Filter, first);
         assert_eq!(query().as_deref(), Some("replacement"));
         type_query("first");
         model.dispatch(Control::Clear, first);
         assert_eq!(query().as_deref(), Some("first"), "same text is a new edit");
         assert_eq!(touched.get(), 0);
 
-        let before_close = revision();
+        let before_close = actions();
         search.close();
         assert!(model.header().is_none());
         search.open();
@@ -255,7 +266,15 @@ mod tests {
             "same text is a new opening"
         );
 
-        let current = revision();
+        let current = actions();
+        assert!(model.header().unwrap().layout.keys_shown);
+        keys_shown.set(false);
+        assert!(!model.header().unwrap().layout.keys_shown);
+        assert_eq!(
+            actions(),
+            current,
+            "pointer mode only changes the visual frame"
+        );
         model.dispatch(Control::Clear, current);
         assert_eq!(query().as_deref(), Some(""));
         assert_eq!(
@@ -264,7 +283,10 @@ mod tests {
         );
         assert_eq!(touched.get(), 1);
 
-        let current = revision();
+        let current = actions();
+        // An idle screen has no actionable tabs or filter.
+        model.dispatch(Control::Tab(Tab::Programs), current);
+        model.dispatch(Control::Filter, current);
         covered.set(true);
         model.dispatch(Control::Close, current);
         covered.set(false);

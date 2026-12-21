@@ -2,8 +2,9 @@
 import { nativeModule } from "nsh";
 import { Recordings } from "./Recordings";
 import { Sports, sportsFrame } from "./Sports";
-import { SearchControls, SearchStatus } from "./Search";
 import { Updates } from "./Updates";
+import { searchChrome } from "./Search";
+import type { SearchCommand } from "./native";
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { editorFor } from "./TextEditor";
@@ -12,7 +13,10 @@ import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
 const { RecordingsPilot, SearchPilot, UpdatesPilot, NativeGuideGrid, NativeChannelList } =
   nativeModule<typeof import("./native")>("patina/desktop");
 const [
-  searchHeader,
+  searchMain,
+  searchPeer,
+  searchPeer2,
+  searchPeer3,
   updatesNotes,
   sportsMain,
   mainRecordings,
@@ -24,7 +28,10 @@ const [
   peer2,
   peer3,
 ] = await Promise.all([
-  SearchPilot.frame(),
+  SearchPilot.frame(0),
+  SearchPilot.frame(1),
+  SearchPilot.frame(2),
+  SearchPilot.frame(3),
   UpdatesPilot.frame(),
   sportsFrame(0),
   RecordingsPilot.frame(0),
@@ -38,28 +45,47 @@ const [
 ]);
 // The closed JS window keeps NSH from synthesizing another main window.
 // Patina owns the actual main window, secondary windows and native surfaces.
-// The closed window ID identifies the desktop bundle when Cargo stages it.
-mount(() => (
-  <>
-    <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
-    <MixedRoot
-      searchControls={<View>{() => SearchControls(searchHeader(),
-        (mount, revision) => SearchPilot.clear(mount, revision),
-        (mount, revision) => SearchPilot.close(mount, revision),
-      )}</View>}
-      searchStatus={<View>{() => SearchStatus(searchHeader())}</View>}
-      sports={<View testID="tsx-sports" style={{flex:1}}>{() => Sports(sportsMain())}</View>}
-      recordings={<View testID="tsx-recordings">{() => Recordings(mainRecordings())}</View>}
-      peerRecordings={<View testID="tsx-peer-recordings">{() => Recordings(peerRecordings())}</View>}
-      peerRecordings2={<View testID="tsx-peer-recordings-2">{() => Recordings(peerRecordings2())}</View>}
-      peerRecordings3={<View testID="tsx-peer-recordings-3">{() => Recordings(peerRecordings3())}</View>}
-      updatesNotes={<View testID="tsx-update-notes" style={{width:"100%"}}>{() => Updates(updatesNotes())}</View>}
-      guide={<NativeGuideGrid />}
-      channels={<NativeChannelList />}
-      settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View>}
-      peerSettings={<View testID="tsx-peer" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer, SettingsBridge, Settings, Pages)}</View>}
-      peerSettings2={<View testID="tsx-peer-2" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer2, SettingsBridge, Settings, Pages)}</View>}
-      peerSettings3={<View testID="tsx-peer-3" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer3, SettingsBridge, Settings, Pages)}</View>}
-    />
-  </>
-));
+mount(() => {
+  const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
+  const [search, peerSearch, peerSearch2, peerSearch3] =
+    [searchMain, searchPeer, searchPeer2, searchPeer3].map((frame) => searchChrome(frame, sendSearch));
+  return (
+    <>
+      <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
+      <MixedRoot
+        searchTitle={search.title}
+        searchControls={search.controls}
+        searchHint={search.hint}
+        searchHistory={search.history}
+        searchResults={search.results}
+        peerSearchTitle={peerSearch.title}
+        peerSearchControls={peerSearch.controls}
+        peerSearchHint={peerSearch.hint}
+        peerSearchHistory={peerSearch.history}
+        peerSearchResults={peerSearch.results}
+        peerSearchTitle2={peerSearch2.title}
+        peerSearchControls2={peerSearch2.controls}
+        peerSearchHint2={peerSearch2.hint}
+        peerSearchHistory2={peerSearch2.history}
+        peerSearchResults2={peerSearch2.results}
+        peerSearchTitle3={peerSearch3.title}
+        peerSearchControls3={peerSearch3.controls}
+        peerSearchHint3={peerSearch3.hint}
+        peerSearchHistory3={peerSearch3.history}
+        peerSearchResults3={peerSearch3.results}
+        sports={<View testID="tsx-sports" style={{flex:1}}>{() => Sports(sportsMain())}</View>}
+        recordings={<View testID="tsx-recordings">{() => Recordings(mainRecordings())}</View>}
+        peerRecordings={<View testID="tsx-peer-recordings">{() => Recordings(peerRecordings())}</View>}
+        peerRecordings2={<View testID="tsx-peer-recordings-2">{() => Recordings(peerRecordings2())}</View>}
+        peerRecordings3={<View testID="tsx-peer-recordings-3">{() => Recordings(peerRecordings3())}</View>}
+        updatesNotes={<View testID="tsx-update-notes" style={{width:"100%"}}>{() => Updates(updatesNotes())}</View>}
+        guide={<NativeGuideGrid />}
+        channels={<NativeChannelList />}
+        settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View>}
+        peerSettings={<View testID="tsx-peer" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer, SettingsBridge, Settings, Pages)}</View>}
+        peerSettings2={<View testID="tsx-peer-2" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer2, SettingsBridge, Settings, Pages)}</View>}
+        peerSettings3={<View testID="tsx-peer-3" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer3, SettingsBridge, Settings, Pages)}</View>}
+      />
+    </>
+  );
+});
