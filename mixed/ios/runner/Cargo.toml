@@ -1,0 +1,14 @@
+[workspace]
+
+[package]
+name = "patina-ios-settings"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[target.'cfg(target_os = "ios")'.dependencies]
+iptv-app = { path = "../../../crates/iptv-app", features = ["mixed-ui"] }
+nsh-base = { path = "../../../../nsh-patina/crates/nsh-base", default-features = false }
+nsh-ios-app = { path = "../../../../nsh-patina/crates/nsh-ios-app", default-features = false, features = ["js"] }
+nsh-platform-ios = { path = "../../../../nsh-patina/crates/nsh-platform-ios", default-features = false }
