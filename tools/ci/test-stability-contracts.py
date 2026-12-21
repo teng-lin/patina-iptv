@@ -25,6 +25,14 @@ class Contracts(unittest.TestCase):
     def test_current_inventory(self):
         contracts.inventory(self.root)
 
+    def test_report_traces_cover_every_prefix_once(self):
+        path = self.project / 'report-traces.tsv'
+        lines = path.read_text().splitlines()
+        for change in (lines[1:], lines[:-1] + [lines[0]], [lines[0] + '0', *lines[1:]]):
+            path.write_text('\n'.join(change))
+            with self.assertRaisesRegex(ValueError, 'report trace'):
+                contracts.inventory(self.root)
+
     def test_new_category_needs_a_contract(self):
         guide = self.root / 'docs/test-stability.md'
         heading = '## Recurring Flake Categories\n'
