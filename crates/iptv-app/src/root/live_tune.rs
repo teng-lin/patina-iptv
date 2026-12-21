@@ -18,7 +18,7 @@ use iptv_presentation::playback::tune::{Effect, Event, Kind as TuneKindWork, Why
 use iptv_presentation::playback::{LiveHistoryTiming, Outcome, Reopen};
 use iptv_presentation::playback_health::Health;
 use iptv_runtime::Runtime;
-use iptv_runtime::model::{LiveViewingCapacity, StreamPurpose};
+use iptv_runtime::model::StreamPurpose;
 use iptv_runtime::parental::{
     Committed, Held, Refused, Reserved, VerifiedGrant, ViewingKind, ViewingRequest,
 };
@@ -32,9 +32,14 @@ use crate::stores::player::{PlayerListener, PlayerReport};
 use crate::stores::tune::{SelectionFacts, SelectionStep, TuneStore};
 use crate::stores::window::WindowSet;
 
+mod admission;
 mod listener;
 mod selection;
 mod tile;
+pub(crate) use admission::{
+    CapacityDecision, CapacityWait, CastScope, EntryDecision, evaluate_capacity, evaluate_entry,
+    may_open_locally, present_entry_refusal,
+};
 pub(crate) use listener::TuneListener;
 pub(super) use selection::{
     PriorLive, cancel, current_key, played_live_key, ready_replay_key, reuse_guide, start_main,
@@ -1207,9 +1212,22 @@ pub(crate) fn cast_allows(ui: Owner, playback: Playback) -> bool {
 /// The checks a start must pass, run by both phases so no caller can skip the
 /// re-check. They change nothing; a refusal shows its notice. A tile and a
 /// driven start have no cast check here, only the guide's block.
-fn guards(ui: Owner, step: Step<'_>) -> bool {
-    (!matches!(step.starter, Starter::Tune(_)) || cast_allows(ui, step.playback))
-        && crate::playback::player::allow_guide_channel(step.channel)
+fn evaluate_step(ui: Owner, owner: &Runtime, step: Step<'_>) -> EntryDecision {
+    let scope = if matches!(step.starter, Starter::Tune(_)) {
+        CastScope::MainSurface
+    } else {
+        CastScope::Independent
+    };
+    let decision = evaluate_entry(ui, owner, scope, step.playback, step.channel);
+    present_entry_refusal(ui, decision);
+    decision
+}
+
+fn guards(ui: Owner, owner: &Runtime, step: Step<'_>) -> bool {
+    matches!(
+        evaluate_step(ui, owner, step),
+        EntryDecision::Local | EntryDecision::HandToCast
+    )
 }
 
 /// Single synchronous admission-and-reservation gate for `Ui::play` and
@@ -1247,7 +1265,9 @@ fn admit_and_reserve_for_play(
 /// runtime's PIN check and reservation. `Err` is a start that stops here:
 /// refused, or pending a slot, or needing the PIN.
 fn reserve(ui: Owner, step: Step<'_>, grant: Option<VerifiedGrant>) -> Result<Admission, Stop> {
-    if !guards(ui, step) {
+    let owner = crate::wiring::runtime_owner::runtime();
+    let entry = evaluate_step(ui, &owner, step);
+    if !matches!(entry, EntryDecision::Local | EntryDecision::HandToCast) {
         return Err(Stop::Done(PlayAdmission::Rejected));
     }
     let Step {
@@ -1266,7 +1286,6 @@ fn reserve(ui: Owner, step: Step<'_>, grant: Option<VerifiedGrant>) -> Result<Ad
         Starter::Tune(_) => tune_epoch.map_or(0, LiveTuneEpoch::resume),
         Starter::Tile => tune_epoch.map_or(0, LiveTuneEpoch::next_auxiliary),
     };
-    let owner = crate::wiring::runtime_owner::runtime();
     let target = match starter {
         Starter::Driven { target, .. } => Some(target.clone()),
         Starter::Tune(_) | Starter::Tile => crate::wiring::viewing::live_target(ui, channel),
@@ -1279,31 +1298,34 @@ fn reserve(ui: Owner, step: Step<'_>, grant: Option<VerifiedGrant>) -> Result<Ad
         if let Some(choice) = capture_live(&*schedule, channel)
             && let Some((source, key)) = crate::wiring::data::combined::owner(&owner, &choice.key)
         {
-            match owner.live_viewing_capacity(Some(surface), source, &key) {
-                LiveViewingCapacity::Available => {}
-                LiveViewingCapacity::Closing
-                    if can_wait
-                        && playback == Playback::Live
-                        && let Some(tune) = tune =>
-                {
-                    let tune = tune.clone();
-                    let wait = owner.wait_for_live_viewing_capacity(Some(surface), source, key);
-                    crate::wiring::tasks::spawn_in_app(async move {
-                        wait.await;
-                        if let Some(epoch) = tune_epoch
-                            && let Some(channel) = epoch.after_capacity(
-                                ticket,
-                                tune.request.id,
-                                &*owner.schedule(),
-                                &choice,
-                            )
-                        {
-                            ui.run(|| tune.dispatch(ui, channel, playback, grant, false));
-                        }
-                    });
-                    return Err(Stop::Done(PlayAdmission::Pending));
+            let wait_policy = if can_wait && tune.is_some() {
+                CapacityWait::AllowOnce
+            } else {
+                CapacityWait::Exhausted
+            };
+            match evaluate_capacity(&owner, surface, source, &key, wait_policy) {
+                CapacityDecision::Available => {}
+                CapacityDecision::WaitClosing => {
+                    if let Some(tune) = tune {
+                        let tune = tune.clone();
+                        let wait = owner.wait_for_live_viewing_capacity(Some(surface), source, key);
+                        crate::wiring::tasks::spawn_in_app(async move {
+                            wait.await;
+                            if let Some(epoch) = tune_epoch
+                                && let Some(channel) = epoch.after_capacity(
+                                    ticket,
+                                    tune.request.id,
+                                    &*owner.schedule(),
+                                    &choice,
+                                )
+                            {
+                                ui.run(|| tune.dispatch(ui, channel, playback, grant, false));
+                            }
+                        });
+                        return Err(Stop::Done(PlayAdmission::Pending));
+                    }
                 }
-                LiveViewingCapacity::Full | LiveViewingCapacity::Closing => {
+                CapacityDecision::Full => {
                     no_window_capacity(surface);
                     return Err(Stop::Done(PlayAdmission::Rejected));
                 }
@@ -1315,8 +1337,7 @@ fn reserve(ui: Owner, step: Step<'_>, grant: Option<VerifiedGrant>) -> Result<Ad
     let (leaving, source) = if let Starter::Driven { source, cast, .. } = starter {
         (None, (!cast).then(|| (source.0, source.1.to_owned())))
     } else {
-        let casting_live =
-            surface == 0 && playback == Playback::Live && owner.cast_target().is_some();
+        let casting_live = surface == 0 && entry == EntryDecision::HandToCast;
         let leaving = if surface == 0 {
             crate::root::player::playing_untracked(ui)
                 .filter(|old| *old != channel)
@@ -1350,7 +1371,7 @@ fn reserve(ui: Owner, step: Step<'_>, grant: Option<VerifiedGrant>) -> Result<Ad
 /// bookkeeping.
 fn commit(ui: Owner, step: Step<'_>, admission: Admission) -> Result<Committed, Stop> {
     let owner = crate::wiring::runtime_owner::runtime();
-    if !guards(ui, step) {
+    if !guards(ui, &owner, step) {
         release(&owner, step, admission.held);
         return Err(Stop::Done(PlayAdmission::Rejected));
     }

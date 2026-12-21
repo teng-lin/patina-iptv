@@ -9,7 +9,7 @@ use iptv_presentation::playback::{LiveHistoryTiming, Reopen};
 use iptv_runtime::{
     Runtime,
     inspection::InspectionControl,
-    model::{LiveViewingCapacity, SourceId, StreamPurpose},
+    model::{SourceId, StreamPurpose},
     parental::{Held, VerifiedGrant},
     sports::{SportsAdmission, SportsOption},
 };
@@ -21,7 +21,11 @@ use crate::{
     Playback,
     kit::tune_ticket::{TuneId, TuneKind, TuneRequest},
     playback::player::{self, PreparedOpen},
-    root::live_tune::{Driven, DrivenStop, Link, LiveTuneEpoch, Stage},
+    root::live_tune::{
+        CapacityDecision, CapacityWait, CastScope, Driven, DrivenStop, EntryDecision, Link,
+        LiveTuneEpoch, Stage, evaluate_capacity, evaluate_entry, may_open_locally,
+        present_entry_refusal,
+    },
     stores::window::WindowSet,
     wiring::{schedule_clock::now, viewing::live_target},
 };
@@ -704,7 +708,13 @@ fn admit(
     };
     let ui = request.ui;
     let owner = &request.owner;
-    if !local_allowed(ui, request.destination, playback, channel) {
+    let entry_scope = cast_scope(
+        request.destination,
+        crate::root::player::surface(ui).unwrap_or(usize::MAX),
+    );
+    let entry = evaluate_entry(ui, owner, entry_scope, playback, channel);
+    present_entry_refusal(ui, entry);
+    if !matches!(entry, EntryDecision::Local | EntryDecision::HandToCast) {
         request.reject();
         return;
     }
@@ -753,11 +763,16 @@ fn admit(
 
     // A live main start goes to the cast device when one is present: it takes
     // no provider stream of its own here.
-    let casting = surface == 0 && playback == Playback::Live && owner.cast_target().is_some();
+    let casting = surface == 0 && entry == EntryDecision::HandToCast;
     if playback == Playback::Live && !casting {
-        match owner.live_viewing_capacity(Some(surface), source, &option.channel.channel) {
-            LiveViewingCapacity::Available => {}
-            LiveViewingCapacity::Closing if !waits.capacity_waited => {
+        let wait_policy = if waits.capacity_waited {
+            CapacityWait::Exhausted
+        } else {
+            CapacityWait::AllowOnce
+        };
+        match evaluate_capacity(owner, surface, source, &option.channel.channel, wait_policy) {
+            CapacityDecision::Available => {}
+            CapacityDecision::WaitClosing => {
                 waits.capacity_waited = true;
                 let wait = owner.wait_for_live_viewing_capacity(
                     Some(surface),
@@ -770,7 +785,7 @@ fn admit(
                 });
                 return;
             }
-            LiveViewingCapacity::Closing | LiveViewingCapacity::Full => {
+            CapacityDecision::Full => {
                 crate::root::live_tune::capacity_notice(
                     surface,
                     request.destination == Destination::Main && surface != 0,
@@ -932,26 +947,18 @@ fn prompt(request: Rc<Request>, required: Target, mut waits: Waits) {
     );
 }
 
-/// Sports follows Live TV's cast rules (B4b): a main start on the cast-owning
-/// surface passes a tune's checks (a request in flight refuses with its notice;
-/// a start that is not live is refused locally while a cast target is present),
-/// and a tile or non-cast regular window has none but the guide's block.
-fn local_allowed(ui: Owner, destination: Destination, playback: Playback, channel: usize) -> bool {
-    (destination != Destination::Main
-        || crate::root::player::surface(ui) != Some(0)
-        || crate::root::live_tune::cast_allows(ui, playback))
-        && player::allow_guide_channel(channel)
+fn cast_scope(destination: Destination, surface: usize) -> CastScope {
+    if destination == Destination::Main && surface == 0 {
+        CastScope::MainSurface
+    } else {
+        CastScope::Independent
+    }
 }
 
-/// Whether a start whose stream is ready may still open a local player: a main
-/// start on the cast-owning surface may not once a cast request is in flight or
-/// a cast target appeared meanwhile (the start was admitted before it, and a
-/// live one would have been handed to the device); a tile or another regular
-/// window does not depend on surface 0's cast.
+/// Whether a start whose stream is ready may still open a local player: delegates
+/// to the shared admission policy (`live_tune::may_open_locally`).
 fn still_local(ui: Owner, owner: &Runtime, destination: Destination, surface: usize) -> bool {
-    destination != Destination::Main
-        || surface != 0
-        || (!untracked(|| crate::root::cast::is_busy(ui)) && owner.cast_target().is_none())
+    may_open_locally(ui, owner, cast_scope(destination, surface))
 }
 
 /// A live main start while a cast target is present goes to the cast device,
@@ -2454,6 +2461,383 @@ mod tests {
             assert!(!slot_is_empty(ui), "another ticket's drop leaves the hold");
             drop_work(ui, 0, ticket);
             assert!(slot_is_empty(ui), "its own ticket drops it");
+        });
+    }
+
+    /// Replays the Pilot 2 late-release trace from `topology.md` Section 2:
+    /// stage request A on surface 0 with parked session S, replace A with B
+    /// (transferring S and issuing a new revision), cancel A late, then cancel
+    /// B normally. Also demonstrates the unkeyed-release counterexample.
+    #[test]
+    fn late_cancel_of_superseded_staged_request_preserves_successor_and_parked_session() {
+        with_staged_choice(|ui, epoch, runtime, stage_a, id_a| {
+            let probe = crate::root::live_tune::RestoreProbe::default();
+            ui.run(|| provide_context(probe.clone()));
+
+            // Replace A with staged request B on surface 0: superseding A
+            // releases rev_a (parking S), then B reserves a fresh revision
+            // rev_b and stages on surface 0 while inheriting parked session S.
+            supersede(ui);
+            assert!(!epoch.is_original(id_a), "A is superseded");
+            assert!(
+                !stage_active(stage_a, runtime),
+                "superseding A releases rev_a"
+            );
+            assert!(
+                epoch.has_parked_resume(),
+                "parked session S transferred across replacement"
+            );
+            assert!(runtime.reserve_viewing(0, iptv_library::SourceId(1)));
+            let rev_b = runtime
+                .viewing_reservation_revision(0)
+                .expect("successor reservation revision");
+            assert_ne!(rev_b, stage_a.revision, "replacement mints a new revision");
+            let id_b = install_test_pending_select(ui, &epoch, rev_b, stage_a.prior)
+                .expect("successor staged choice B");
+            let stage_b = Stage {
+                surface: 0,
+                revision: rev_b,
+                prior: stage_a.prior,
+            };
+            assert!(epoch.is_original(id_b), "B is the sole active owner");
+            assert!(stage_active(stage_b, runtime), "B holds rev_b on surface 0");
+            assert!(
+                !epoch.has_parked_resume(),
+                "staging B moves parked session S into B's stage.prior"
+            );
+            probe.0.set(0);
+
+            // Stale late cancel of A must be completely inert on B and S.
+            late_on(&epoch, runtime, stage_a);
+            assert!(
+                stage_active(stage_b, runtime),
+                "stale revision release for A must not clear B's reservation"
+            );
+            assert!(
+                epoch.is_original(id_b),
+                "stale late cancel of A must not retire B"
+            );
+            assert_eq!(
+                probe.0.get(),
+                0,
+                "stale late cancel of A must not restore parked session S early"
+            );
+
+            // Normal cancel of current owner B releases B's revision and restores S.
+            cancel(ui);
+            assert!(
+                !stage_active(stage_b, runtime),
+                "normal cancel of B releases rev_b"
+            );
+            assert!(slot_is_empty(ui), "normal cancel of B clears slot 0");
+            assert_eq!(
+                probe.0.get(),
+                1,
+                "only current owner B's cancel restores parked session S"
+            );
+            // Repeating cancel after B already retired must not restore S a second time.
+            cancel(ui);
+            assert_eq!(
+                probe.0.get(),
+                1,
+                "owned normal restore must happen exactly once"
+            );
+
+            // Counterexample + matching revision with released=false: a deliberately
+            // unkeyed surface-only release clears rev_c, and a subsequent matching
+            // StageReleased { revision: rev_c, released: false } must not restore S.
+            assert!(runtime.reserve_viewing(0, iptv_library::SourceId(1)));
+            let rev_c = runtime
+                .viewing_reservation_revision(0)
+                .expect("fresh reservation C");
+            let stage_c = Stage {
+                surface: 0,
+                revision: rev_c,
+                prior: stage_a.prior,
+            };
+            assert!(stage_active(stage_c, runtime));
+            runtime.release_viewing(0);
+            assert!(
+                !stage_active(stage_c, runtime),
+                "unkeyed release_viewing(0) clobbers any active revision on surface 0"
+            );
+            late_on(&epoch, runtime, stage_c);
+            assert_eq!(
+                probe.0.get(),
+                1,
+                "matching revision with released=false must not restore S"
+            );
+        });
+    }
+
+    /// Policy-level unit check for the shared `evaluate_entry`,
+    /// `present_entry_refusal`, and `evaluate_capacity` helpers:
+    /// - `evaluate_entry` is side-effect-free (emits 0 toasts) and returns typed
+    ///   `PlaybackBlockReason::Channel` vs. `PlaybackBlockReason::Group`.
+    /// - `evaluate_entry` reads the explicitly bound `owner.schedule()`, not the
+    ///   ambient `runtime_owner`, verified in both directions with differing owners.
+    /// - `present_entry_refusal` shows the channel vs. group notice once.
+    ///
+    /// (Does not itself prove callers route through the helpers; see
+    /// `live_tv_and_sports_production_entry_paths_enforce_shared_admission` and
+    /// headless `sports_watch` tests for end-to-end caller coverage.)
+    #[test]
+    fn policy_level_shared_admission_helpers_classify_entry_and_capacity() {
+        use std::cell::RefCell;
+        use std::task::{Poll, Waker};
+
+        use iptv_core::guide::PlaybackBlockReason;
+
+        use crate::kit::toast;
+        use crate::root::live_tune::{
+            CapacityDecision, CapacityWait, CastScope, EntryDecision, LiveTuneEpoch,
+            evaluate_capacity, evaluate_entry, present_entry_refusal,
+        };
+        use crate::stores::fakes::playback_controllers_tests::{
+            FixtureStores,
+            seeded::{SeedOptions, run_seeded_async},
+            tile::block_beta,
+        };
+        use crate::stores::shared::SharedCommand;
+        use crate::wiring::runtime_owner;
+
+        run_seeded_async(SeedOptions::default(), |env| {
+            Box::pin(async move {
+                let fx = FixtureStores::new(Rc::clone(&env.runtime));
+                let ui = fx.owner;
+                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
+                ui.run(|| {
+                    toast::provide_for_test();
+                    LiveTuneEpoch::new(0).provide();
+                    provide(ui);
+                });
+                let unblocked_schedule = env.runtime.schedule();
+                let key = unblocked_schedule
+                    .channel_key(0)
+                    .expect("seeded channel 0 key");
+                let group_key = unblocked_schedule.group_key(0);
+
+                // Second independent runtime holding the unblocked schedule.
+                let other_dir = tempfile::tempdir().expect("temp dir for second runtime");
+                let other = Rc::new(runtime_owner::new_runtime(other_dir.path().to_owned()));
+                other.set_test_schedule(Rc::clone(&unblocked_schedule));
+
+                assert_eq!(
+                    evaluate_entry(ui, &env.runtime, CastScope::MainSurface, Playback::Live, 0),
+                    EntryDecision::Local
+                );
+                assert_eq!(
+                    evaluate_capacity(
+                        &env.runtime,
+                        0,
+                        env.source_id,
+                        &key,
+                        CapacityWait::AllowOnce,
+                    ),
+                    CapacityDecision::Available
+                );
+                assert_eq!(toast::shown_count_for_test(), 0);
+
+                // Channel block on env.runtime: evaluate_entry returns typed reason
+                // without side effects (0 toasts).
+                block_beta(&env).await;
+                assert_eq!(
+                    evaluate_entry(ui, &env.runtime, CastScope::MainSurface, Playback::Live, 1),
+                    EntryDecision::GuideBlocked(PlaybackBlockReason::Channel)
+                );
+                assert_eq!(
+                    evaluate_entry(ui, &env.runtime, CastScope::Independent, Playback::Live, 1),
+                    EntryDecision::GuideBlocked(PlaybackBlockReason::Channel)
+                );
+                assert_eq!(
+                    toast::shown_count_for_test(),
+                    0,
+                    "evaluate_entry must not emit a toast on channel block"
+                );
+
+                // Differing owners (direction 1): ambient runtime_owner is blocked
+                // env.runtime, but explicit owner is unblocked `other`.
+                assert_eq!(
+                    evaluate_entry(ui, &other, CastScope::MainSurface, Playback::Live, 1),
+                    EntryDecision::Local,
+                    "evaluate_entry must read the explicitly bound owner, not ambient runtime_owner"
+                );
+                // Differing owners (direction 2): ambient runtime_owner is unblocked
+                // `other`, but explicit owner is blocked `env.runtime`.
+                let decision_against_blocked =
+                    runtime_owner::with_runtime(Rc::clone(&other), || {
+                        evaluate_entry(ui, &env.runtime, CastScope::MainSurface, Playback::Live, 1)
+                    });
+                assert_eq!(
+                    decision_against_blocked,
+                    EntryDecision::GuideBlocked(PlaybackBlockReason::Channel),
+                    "evaluate_entry must read blocked explicit owner even when ambient runtime is unblocked"
+                );
+                assert_eq!(
+                    toast::shown_count_for_test(),
+                    0,
+                    "differing-owner evaluate_entry calls must remain side-effect-free"
+                );
+
+                // Group block on env.runtime: channel 0 is now blocked by Group.
+                iptv_runtime::commands::set_guide_block(
+                    &env.runtime,
+                    env.source_id,
+                    iptv_core::organization::BlockKind::Group,
+                    group_key,
+                    true,
+                )
+                .await
+                .expect("set group guide block");
+                let waker: Rc<RefCell<Option<Waker>>> = Rc::default();
+                let wake = Rc::clone(&waker);
+                env.runtime.bind(move |_| {
+                    if let Some(waker) = wake.borrow_mut().take() {
+                        waker.wake();
+                    }
+                });
+                iptv_runtime::data::organization_changed(&env.runtime, env.source_id);
+                std::future::poll_fn(|cx| {
+                    if env.runtime.schedule().playback_eligibility(0).is_allowed() {
+                        *waker.borrow_mut() = Some(cx.waker().clone());
+                        Poll::Pending
+                    } else {
+                        Poll::Ready(())
+                    }
+                })
+                .await;
+                env.runtime.unbind();
+
+                assert_eq!(
+                    evaluate_entry(ui, &env.runtime, CastScope::MainSurface, Playback::Live, 0),
+                    EntryDecision::GuideBlocked(PlaybackBlockReason::Group)
+                );
+                assert_eq!(
+                    toast::shown_count_for_test(),
+                    0,
+                    "evaluate_entry must not emit a toast on group block"
+                );
+
+                // Presentation emits the exact channel vs. group notice once each.
+                present_entry_refusal(
+                    ui,
+                    EntryDecision::GuideBlocked(PlaybackBlockReason::Channel),
+                );
+                assert_eq!(toast::shown_count_for_test(), 1);
+                assert_eq!(
+                    toast::shown_for_test().as_deref(),
+                    Some("Unblock this channel to play it.")
+                );
+                present_entry_refusal(ui, EntryDecision::GuideBlocked(PlaybackBlockReason::Group));
+                assert_eq!(toast::shown_count_for_test(), 2);
+                assert_eq!(
+                    toast::shown_for_test().as_deref(),
+                    Some("Unblock the group to play this channel.")
+                );
+
+                fx.dispose();
+            })
+        });
+    }
+
+    /// Exercises real production entry paths (`live_tune::tune` for Live TV and
+    /// `live_tune::reserve_driven` + `commit_driven` + `sports_tune::still_local`
+    /// for Sports) against a guide block, asserting each refusal shows the
+    /// channel-block notice exactly once. Combined with headless
+    /// `sports_watch::a_channel_blocked_in_the_game_guide_stays_listed_and_choosing_it_is_refused`
+    /// (which enters through `sports_tune::select` -> `sports_tune::admit`),
+    /// forcing a refusal in `admission::evaluate_entry` breaks both callers.
+    #[test]
+    fn live_tv_and_sports_production_entry_paths_enforce_shared_admission() {
+        use crate::kit::toast;
+        use crate::kit::tune_ticket::TuneGroup;
+        use crate::root::live_tune::LiveTuneEpoch;
+        use crate::stores::fakes::playback_controllers_tests::{
+            FixtureStores,
+            seeded::{SeedOptions, run_seeded_async},
+            tile::block_beta,
+        };
+        use crate::stores::shared::SharedCommand;
+
+        run_seeded_async(SeedOptions::default(), |env| {
+            Box::pin(async move {
+                let fx = FixtureStores::new(Rc::clone(&env.runtime));
+                let ui = fx.owner;
+                crate::root::shared::apply(ui, SharedCommand::SetLibraryShown(Some(env.source_id)));
+                ui.run(|| {
+                    toast::provide_for_test();
+                    LiveTuneEpoch::new(0).provide();
+                    provide(ui);
+                });
+
+                // Production entry path 1 (Live TV): `live_tune::tune` admits row 0.
+                crate::root::live_tune::tune(ui, 0, Playback::Live, TuneGroup::Current);
+                assert_eq!(
+                    crate::root::player::playing_untracked(ui),
+                    Some(0),
+                    "Live TV production entry must admit an unblocked channel"
+                );
+
+                // Production entry path 2 (Sports): `reserve_driven` + `commit_driven`
+                // admits row 1 on surface 0 before blocking, and both Live TV and
+                // Sports refuse row 1 once blocked in the guide.
+                let beta_target = Target::live(env.source_id.0, &env.beta_key);
+                let beta = driven(
+                    0,
+                    1,
+                    Playback::Live,
+                    env.source_id,
+                    &env.beta_key,
+                    &beta_target,
+                );
+                let (held, grant) = crate::root::live_tune::reserve_driven(ui, &beta, None)
+                    .unwrap_or_else(|_| {
+                        panic!("Sports production entry must reserve unblocked beta")
+                    });
+                assert!(
+                    crate::root::live_tune::commit_driven(ui, &beta, held, grant, None).is_ok()
+                );
+
+                block_beta(&env).await;
+                let before_live = toast::shown_count_for_test();
+                crate::root::live_tune::tune(ui, 1, Playback::Live, TuneGroup::Current);
+                assert_eq!(
+                    crate::root::player::playing_untracked(ui),
+                    Some(0),
+                    "Live TV production entry must refuse a guide-blocked channel"
+                );
+                assert_eq!(
+                    toast::shown_count_for_test(),
+                    before_live + 1,
+                    "Live TV refusal must show the channel-block notice exactly once"
+                );
+                assert_eq!(
+                    toast::shown_for_test().as_deref(),
+                    Some("Unblock this channel to play it.")
+                );
+
+                let before_sports = toast::shown_count_for_test();
+                assert!(
+                    matches!(
+                        crate::root::live_tune::reserve_driven(ui, &beta, None),
+                        Err(DrivenStop::Refused)
+                    ),
+                    "Sports production entry must refuse the same guide-blocked channel"
+                );
+                assert_eq!(
+                    toast::shown_count_for_test(),
+                    before_sports + 1,
+                    "Sports refusal must show the channel-block notice exactly once"
+                );
+                assert_eq!(
+                    toast::shown_for_test().as_deref(),
+                    Some("Unblock this channel to play it.")
+                );
+                assert!(still_local(ui, &env.runtime, Destination::Main, 0));
+                assert!(still_local(ui, &env.runtime, Destination::NewTile, 1));
+
+                fx.dispose();
+            })
         });
     }
 
