@@ -4,7 +4,7 @@ use crate::kit::facts::TouchHook;
 use nsh_core::prelude::*;
 use std::cell::Cell;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Stamp {
     pub surface: u32,
     pub mount: u32,
@@ -81,7 +81,7 @@ fn next(counter: &Cell<u32>) -> u32 {
 }
 
 pub(super) struct Sessions<M: Panel> {
-    slots: [Window<M>; 2],
+    slots: [Window<M>; crate::playback::player::SURFACES],
     mounts: Cell<u32>,
 }
 impl<M: Panel> Default for Sessions<M> {
@@ -94,8 +94,11 @@ impl<M: Panel> Default for Sessions<M> {
 }
 impl<M: Panel> Sessions<M> {
     pub(super) fn bind(surface: usize, model: M, touch: Option<TouchHook>) {
-        let (active, mount) =
-            global::<Self>().with_untracked(|s| (s.slots[surface].active, next(&s.mounts)));
+        let Some((active, mount)) = global::<Self>()
+            .with_untracked(|s| s.slots.get(surface).map(|w| (w.active, next(&s.mounts))))
+        else {
+            return;
+        };
         active.set(Some(Binding {
             owner: Owner::current(),
             model,
@@ -151,5 +154,189 @@ impl<M: Panel> Sessions<M> {
             }),
             None => R::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Clone, Copy)]
+    struct FakePanel {
+        visible: Signal<bool>,
+        value: Signal<u32>,
+    }
+
+    #[derive(Clone, PartialEq, Debug, Default)]
+    struct FakeFrame {
+        stamp: Option<Stamp>,
+        value: u32,
+    }
+
+    impl Panel for FakePanel {
+        type Projection = u32;
+        type Frame = FakeFrame;
+        fn visible(self) -> bool {
+            self.visible.get()
+        }
+        fn project(self) -> u32 {
+            self.value.get()
+        }
+        fn frame(projection: &u32, stamp: Stamp) -> FakeFrame {
+            FakeFrame {
+                stamp: Some(stamp),
+                value: *projection,
+            }
+        }
+    }
+
+    fn run_in_runtime(body: impl FnOnce()) {
+        let rt = nsh_core::element::Runtime::default();
+        let _guard = rt.enter();
+        let (root, ()) = nsh_core::element::create_root(body);
+        root.dispose();
+    }
+
+    #[test]
+    fn all_desktop_surfaces_bind_dispatch_and_guard_out_of_range_indices() {
+        run_in_runtime(|| {
+            let mut owners = Vec::new();
+            let mut panels = Vec::new();
+            for surface in 0..crate::playback::player::SURFACES {
+                let (owner, panel) = nsh_core::element::create_root(|| {
+                    let panel = FakePanel {
+                        visible: signal(true),
+                        value: signal((surface as u32 + 1) * 10),
+                    };
+                    Sessions::bind(surface, panel, None);
+                    panel
+                });
+                owners.push(owner);
+                panels.push(panel);
+            }
+
+            // Out-of-range bind, frame, and send are safe no-ops.
+            let (bad_owner, ()) = nsh_core::element::create_root(|| {
+                let panel = FakePanel {
+                    visible: signal(true),
+                    value: signal(999),
+                };
+                Sessions::bind(crate::playback::player::SURFACES, panel, None);
+                Sessions::bind(usize::MAX, panel, None);
+            });
+            assert_eq!(
+                untracked(|| Sessions::<FakePanel>::frame(
+                    crate::playback::player::SURFACES as u32
+                )
+                .get()),
+                FakeFrame::default()
+            );
+            assert_eq!(
+                untracked(|| Sessions::<FakePanel>::frame(u32::MAX).get()),
+                FakeFrame::default()
+            );
+            let bad_sent = Sessions::<FakePanel>::send(
+                Stamp {
+                    surface: crate::playback::player::SURFACES as u32,
+                    mount: 1,
+                    version: 1,
+                },
+                |_| Some(|_: FakePanel| true),
+            );
+            assert!(!bad_sent);
+            bad_owner.dispose();
+
+            // Every supported surface (0..SURFACES, including 2 and 3) dispatches independently.
+            let log = Rc::new(RefCell::new(Vec::<u32>::new()));
+            for (surface, panel) in panels.iter().enumerate() {
+                let frame = untracked(|| Sessions::<FakePanel>::frame(surface as u32).get());
+                let stamp = frame.stamp.expect("active frame");
+                assert_eq!(stamp.surface, surface as u32);
+                assert_eq!(frame.value, (surface as u32 + 1) * 10);
+                let log_ref = Rc::clone(&log);
+                let ok = Sessions::<FakePanel>::send(stamp, |&v| {
+                    Some(move |m: FakePanel| {
+                        log_ref.borrow_mut().push(v);
+                        m.value.set(v + 1);
+                        true
+                    })
+                });
+                assert!(ok, "surface {surface} must dispatch");
+                assert_eq!(
+                    untracked(|| panel.value.get()),
+                    (surface as u32 + 1) * 10 + 1
+                );
+            }
+            assert_eq!(*log.borrow(), vec![10, 20, 30, 40]);
+
+            for owner in owners {
+                owner.dispose();
+            }
+        });
+    }
+
+    #[test]
+    fn surface_reuse_fences_stale_mount_stale_version_and_late_cleanup() {
+        run_in_runtime(|| {
+            let surface = crate::playback::player::SURFACES - 1; // surface 3
+            let (first_owner, first_panel) = nsh_core::element::create_root(|| {
+                let panel = FakePanel {
+                    visible: signal(true),
+                    value: signal(100),
+                };
+                Sessions::bind(surface, panel, None);
+                panel
+            });
+            let first_stamp = untracked(|| Sessions::<FakePanel>::frame(surface as u32).get())
+                .stamp
+                .expect("first frame");
+
+            // Advance revision on first opening; old version is rejected.
+            first_panel.value.set(101);
+            let updated_first = untracked(|| Sessions::<FakePanel>::frame(surface as u32).get())
+                .stamp
+                .expect("updated first frame");
+            assert_ne!(updated_first.version, first_stamp.version);
+            assert!(!Sessions::<FakePanel>::send(first_stamp, |_| {
+                Some(|_: FakePanel| true)
+            }));
+
+            // Reopen a fresh window on the same surface before disposing the old one
+            // (simulating overlapping/late cleanup).
+            let (second_owner, second_panel) = nsh_core::element::create_root(|| {
+                let panel = FakePanel {
+                    visible: signal(true),
+                    value: signal(200),
+                };
+                Sessions::bind(surface, panel, None);
+                panel
+            });
+            let second_stamp = untracked(|| Sessions::<FakePanel>::frame(surface as u32).get())
+                .stamp
+                .expect("second frame");
+            assert_ne!(second_stamp.mount, updated_first.mount);
+
+            // Late cleanup of the first owner must not clear the reopened binding.
+            first_owner.dispose();
+            assert!(!Sessions::<FakePanel>::send(updated_first, |_| {
+                Some(|_: FakePanel| true)
+            }));
+
+            let ok = Sessions::<FakePanel>::send(second_stamp, |&v| {
+                Some(move |m: FakePanel| {
+                    m.value.set(v + 5);
+                    true
+                })
+            });
+            assert!(ok, "reopened window on surface {surface} remains active");
+            assert_eq!(untracked(|| second_panel.value.get()), 205);
+
+            second_owner.dispose();
+            assert!(!Sessions::<FakePanel>::send(second_stamp, |_| {
+                Some(|_: FakePanel| true)
+            }));
+        });
     }
 }

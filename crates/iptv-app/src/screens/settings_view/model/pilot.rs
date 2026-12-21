@@ -23,7 +23,7 @@ pub(crate) enum BlockedVpnAction {
 pub(crate) enum Edit {
     Cancel,
     Commit,
-    Text,
+    CommitText,
     SetText(String),
     Step(i64),
     Pick(usize),
@@ -36,7 +36,7 @@ pub(crate) enum Edit {
 impl Edit {
     pub(super) fn apply(self, store: SettingsStore) {
         let action = match self {
-            Self::Text | Self::VpnLink => return,
+            Self::CommitText | Self::VpnLink => return,
             Self::SetText(input) => EditorAction::SetText(input),
 
             Self::Commit => EditorAction::Commit,
@@ -69,7 +69,10 @@ impl Projection {
     pub(crate) fn resolve(&self, index: u32, input: String) -> Option<impl FnOnce(Model) + use<>> {
         let action = self.actions.get(index.checked_sub(1)? as usize)?.clone();
         Some(move |model: Model| match action {
-            Action::Editor(Edit::Text) => model.apply(Action::Editor(Edit::SetText(input))),
+            Action::Editor(Edit::CommitText) => {
+                model.apply(Action::Editor(Edit::SetText(input)));
+                model.apply(Action::Editor(Edit::Commit));
+            }
             Action::Editor(Edit::VpnLink) => {
                 if model.store.is_open_untracked() {
                     model
@@ -123,7 +126,6 @@ pub struct Frame {
     pub version: u32,
     pub close: u32,
     pub commit: u32,
-    pub change: u32,
     pub dismiss: u32,
     pub plus: u32,
     pub minus: u32,
@@ -219,6 +221,7 @@ impl Model {
             let Some(focus) = blocked else {
                 return Projection::default();
             };
+            let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
             f.form = "vpn-blocked".into();
             f.subject = tr("✕ Playback paused — VPN disconnected").into();
             f.message = tr("Traffic is paused to prevent leaks.").into();
@@ -245,12 +248,15 @@ impl Model {
             {
                 f.options.push(Item {
                     action: register(Action::Editor(Edit::VpnBlocked(act))),
+                    label: label.into(),
+                    focused: keys_shown && focus as usize == idx,
                     ..Item::new(id, label, focus as usize == idx)
                 });
             }
             return Projection { frame: f, actions };
         }
         if let Some(vpn) = vpn_editor {
+            let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
             match vpn {
                 VpnEditorView::Link {
                     title,
@@ -258,8 +264,11 @@ impl Model {
                     text,
                     note,
                 } => {
+                    let busy = note == tr("Checking link…");
                     f.form = "vpn-link".into();
-                    f.commit = register(Action::Editor(Edit::VpnLink));
+                    if !busy {
+                        f.commit = register(Action::Editor(Edit::VpnLink));
+                    }
                     f.dismiss = register(Action::Editor(Edit::VpnCancel));
                     // Never echo VPN import URIs (which may contain credentials
                     // or tokens) back across the JS projection boundary.
@@ -275,8 +284,9 @@ impl Model {
                     subtitle,
                     options,
                     selected,
+                    focus,
+                    footer_focus,
                     is_import,
-                    ..
                 } => {
                     f.form = "vpn-server-picker".into();
                     f.dismiss = register(Action::Editor(Edit::VpnCancel));
@@ -287,25 +297,42 @@ impl Model {
                         .enumerate()
                         .map(|(i, (name, proto))| {
                             let label = if proto.is_empty() {
+                                name.clone()
+                            } else {
+                                format!("{name}  ·  {proto}")
+                            };
+                            let spoken = if proto.is_empty() {
                                 name
                             } else {
-                                format!("{name} · {proto}")
+                                format!("{name}, {proto}")
                             };
                             Item {
                                 action: register(Action::Editor(Edit::VpnPickServer(i))),
+                                label: spoken,
+                                focused: keys_shown && footer_focus.is_none() && focus == i,
                                 ..Item::new(format!("vpn-server-{i}"), label, i == selected)
                             }
                         })
                         .collect();
+                    f.rows.push(Item {
+                        action: f.dismiss,
+                        label: f.cancel.clone(),
+                        focused: keys_shown && footer_focus == Some(0),
+                        ..Item::new("vpn-picker-cancel", &f.cancel, false)
+                    });
                     if is_import {
                         f.rows.push(Item {
                             action: register(Action::Editor(Edit::VpnSaveImport {
                                 turn_on: false,
                             })),
+                            label: tr("Save").into(),
+                            focused: keys_shown && footer_focus == Some(1),
                             ..Item::new("vpn-save", tr("Save"), false)
                         });
                         f.rows.push(Item {
                             action: register(Action::Editor(Edit::VpnSaveImport { turn_on: true })),
+                            label: tr("Save and turn on").into(),
+                            focused: keys_shown && footer_focus == Some(2),
                             ..Item::new("vpn-save-on", tr("Save and turn on"), false)
                         });
                     }
@@ -318,8 +345,7 @@ impl Model {
         }
         if let Some(e) = store.text_editor() {
             f.form = "text".into();
-            f.change = register(Action::Editor(Edit::Text));
-            f.commit = register(Action::Editor(Edit::Commit));
+            f.commit = register(Action::Editor(Edit::CommitText));
             f.subject = e.subject.into();
             f.initial = e.text;
             if e.invalid {
@@ -681,7 +707,12 @@ mod tests {
             let picker = rig.model.project();
             assert_eq!(picker.frame.form, "vpn-server-picker");
             assert_eq!(picker.frame.options.len(), 2);
-            assert_eq!(picker.frame.rows.len(), 2);
+            assert_eq!(picker.frame.options[0].title, "Synthetic Tokyo  ·  VLESS");
+            assert_eq!(picker.frame.options[0].label, "Synthetic Tokyo, VLESS");
+            assert!(picker.frame.options[0].focused);
+            assert!(!picker.frame.options[1].focused);
+            assert_eq!(picker.frame.rows.len(), 3);
+            assert_eq!(picker.frame.rows[0].action, picker.frame.dismiss);
             assert!(picker.resolve(0, String::new()).is_none());
             assert!(picker.resolve(999, String::new()).is_none());
 
@@ -691,7 +722,13 @@ mod tests {
                 .unwrap()(rig.model);
             let after_pick = rig.model.project();
             assert!(after_pick.frame.options[1].active);
-            let save_on = after_pick.frame.rows[1].action;
+            let save_on = after_pick
+                .frame
+                .rows
+                .iter()
+                .find(|r| r.id == "vpn-save-on")
+                .unwrap()
+                .action;
             after_pick.resolve(save_on, String::new()).unwrap()(rig.model);
             assert!(
                 rig.sent
@@ -754,6 +791,96 @@ mod tests {
             assert!(!peer.model.visible());
             assert!(primary.model.visible());
             assert_eq!(primary.model.project().frame.form, "vpn-blocked");
+        });
+    }
+
+    #[test]
+    fn text_editor_projects_validation_error_clear_and_commit() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (_owner, ()) = nsh_core::element::create_root(|| {
+            let rig = Rig::new(VpnState::Off, true);
+            rig.port
+                .offered
+                .with(|offered| offered.push(("general.udp_proxy", Offer::Advanced)));
+            rig.store.refresh_screen();
+            let at = rig
+                .store
+                .pages_view()
+                .0
+                .iter()
+                .position(|p| p.key == "advanced")
+                .expect("advanced page exists");
+            rig.store.tap_page(at);
+            let row = rig
+                .store
+                .rows_view()
+                .into_iter()
+                .find(|r| r.id == Some(RowId::Key("general.udp_proxy")))
+                .expect("udp_proxy row exists");
+            rig.store.press_row(&row, None);
+
+            let open = rig.model.project();
+            assert_eq!(open.frame.form, "text");
+            assert_eq!(open.frame.message, "");
+            assert_ne!(open.frame.commit, 0);
+            assert_ne!(open.frame.dismiss, 0);
+
+            // Single commit with full draft: invalid value keeps editor open with error.
+            open.resolve(open.frame.commit, "not-a-host".into())
+                .unwrap()(rig.model);
+            let invalid = rig.model.project();
+            assert_eq!(invalid.frame.form, "text");
+            assert_eq!(invalid.frame.initial, "not-a-host");
+            assert_eq!(invalid.frame.message, tr("That is not a valid value here"));
+
+            // Repeated identical invalid submit (no-op frame) must not wedge retry or cancel.
+            invalid
+                .resolve(invalid.frame.commit, "not-a-host".into())
+                .unwrap()(rig.model);
+            let repeated = rig.model.project();
+            assert_eq!(repeated.frame, invalid.frame);
+
+            // Retry with another invalid value, then cancel cleanly.
+            repeated
+                .resolve(repeated.frame.commit, "still-bad".into())
+                .unwrap()(rig.model);
+            let retried = rig.model.project();
+            assert_eq!(retried.frame.form, "text");
+            assert_eq!(retried.frame.initial, "still-bad");
+            assert_eq!(retried.frame.message, tr("That is not a valid value here"));
+            retried
+                .resolve(retried.frame.dismiss, String::new())
+                .unwrap()(rig.model);
+            assert_eq!(rig.model.project().frame.form, "pages");
+            assert_eq!(
+                rig.port
+                    .settings()
+                    .stored("general.udp_proxy", &iptv_settings::Target::Global),
+                None
+            );
+
+            // Reopen, fail validation twice, then commit a valid host:port in a single draft commit.
+            rig.store.press_row(&row, None);
+            let reopened = rig.model.project();
+            reopened
+                .resolve(reopened.frame.commit, "bad-again".into())
+                .unwrap()(rig.model);
+            let invalid2 = rig.model.project();
+            assert_eq!(invalid2.frame.message, tr("That is not a valid value here"));
+            invalid2
+                .resolve(invalid2.frame.commit, "bad-again".into())
+                .unwrap()(rig.model);
+            invalid2
+                .resolve(invalid2.frame.commit, "127.0.0.1:8080".into())
+                .unwrap()(rig.model);
+            assert_eq!(rig.model.project().frame.form, "pages");
+            assert_eq!(
+                rig.port
+                    .settings()
+                    .stored("general.udp_proxy", &iptv_settings::Target::Global),
+                Some(&iptv_settings::Value::text("127.0.0.1:8080"))
+            );
         });
     }
 }

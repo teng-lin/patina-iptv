@@ -685,3 +685,190 @@ fn favorites_bulk_removal_keeps_other_lists() {
     assert!(!app.screen().matches("text:Local A").unwrap());
     assert!(!app.screen().matches("text:Local B").unwrap());
 }
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_settings_editors_preserve_text_focus_validation_and_parity() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = crate::personalization::start(home, iptv_settings::Settings::default());
+    let home_path = fixture.path.parent().unwrap().to_path_buf();
+    let app = &mut fixture.app;
+    step(app.set_viewport(Size::new(px(1280.0), px(720.0))));
+
+    step(app.open_guide_groups());
+    step(app.press("id:navigation-rail >> role:tab[Settings]"));
+    step(app.wait_for("id:tsx-settings >> id:settings-content"));
+
+    // 1. Text editor (Sports -> Channel mappings -> All channels -> Search):
+    //    settings-editor + editor-backdrop, real autoFocus on open, continuous single Input node
+    //    across keystrokes, Enter submit filtering the list, Cancel button, and backdrop dismiss.
+    step(app.press("id:tsx-settings >> id:page-sports"));
+    let mappings_row = "id:tsx-settings >> id:row-sports.mappings";
+    step(app.wait_for(mappings_row));
+    step(app.press(mappings_row));
+    step(app.wait_for("id:tsx-settings >> text:All channels"));
+    step(app.press("id:tsx-settings >> text:All channels"));
+    step(app.wait_for("id:tsx-settings >> text:Search"));
+    step(app.wait_for("id:tsx-settings >> text:Local A"));
+    step(app.wait_for("id:tsx-settings >> text:Local B"));
+    step(app.press("id:tsx-settings >> text:Search"));
+    step(app.wait_for("id:tsx-settings >> id:settings-editor"));
+    step(app.wait_for("id:tsx-settings >> id:editor-backdrop"));
+    let edit_sel = "id:tsx-settings >> id:edit";
+    step(app.wait_for(edit_sel));
+    let edit_id = field_id(app.screen()).expect("mixed text editor input mounted");
+
+    // Real auto-focus check: typing a raw key without clicking the input must land in it.
+    step(app.press_key("l"));
+    assert_eq!(
+        app.screen().input_field_text(edit_sel).unwrap(),
+        Some("l"),
+        "opening a mixed text editor must auto-focus its Input so raw keys type immediately"
+    );
+    assert_eq!(
+        field_id(app.screen()),
+        Some(edit_id),
+        "typing in a mixed text editor must not remount the Input node"
+    );
+
+    // Continuous typing keeps the same Input node mounted; Enter submits and filters rows.
+    step(app.type_text(edit_sel, "ocal b"));
+    assert_eq!(
+        app.screen().input_field_text(edit_sel).unwrap(),
+        Some("local b")
+    );
+    assert_eq!(
+        field_id(app.screen()),
+        Some(edit_id),
+        "continuous typing in a mixed text editor must keep the same Input node"
+    );
+    step(app.type_text(edit_sel, "\n"));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    step(app.wait_for("id:tsx-settings >> text:Local B"));
+    assert!(
+        !app.screen()
+            .matches("id:tsx-settings >> text:Local A")
+            .unwrap()
+    );
+
+    // Cancel button discards edits and preserves the committed filter.
+    step(app.press("id:tsx-settings >> text:Search"));
+    step(app.wait_for(edit_sel));
+    assert_eq!(
+        app.screen().input_field_text(edit_sel).unwrap(),
+        Some("local b")
+    );
+    step(app.clear(edit_sel));
+    step(app.type_text(edit_sel, "Local C"));
+    step(app.press("id:tsx-settings >> id:cancel"));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    step(app.wait_for("id:tsx-settings >> text:Local B"));
+    assert!(
+        !app.screen()
+            .matches("id:tsx-settings >> text:Local C")
+            .unwrap()
+    );
+
+    // Backdrop press also dismisses the text editor without changing the filter.
+    step(app.press("id:tsx-settings >> text:Search"));
+    step(app.wait_for("id:tsx-settings >> id:editor-backdrop"));
+    step(app.press_at(
+        "id:tsx-settings >> id:editor-backdrop",
+        Point::new(px(12.0), px(12.0)),
+    ));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    step(app.wait_for("id:tsx-settings >> text:Local B"));
+
+    // Leave the mappings sub-view back to normal Settings pages.
+    step(app.press("id:tsx-settings >> text:Back"));
+    step(app.wait_for("id:tsx-settings >> text:Review mappings"));
+    step(app.press("id:tsx-settings >> text:Back"));
+    step(app.wait_for(mappings_row));
+
+    // 2. Choice editor (Appearance -> Accent color): role:option checked+selected parity,
+    //    swatch, backdrop cancel, and pick persistence.
+    step(app.press("id:tsx-settings >> id:page-appearance"));
+    let accent_row = "id:tsx-settings >> id:row-appearance.accent";
+    step(app.wait_for(accent_row));
+    step(app.press(accent_row));
+    step(app.wait_for("id:tsx-settings >> id:settings-editor"));
+    step(app.wait_for("id:tsx-settings >> id:swatch-option-0"));
+    let active_state = app
+        .screen()
+        .accessibility_state("id:tsx-settings >> id:option-2")
+        .unwrap();
+    assert!(active_state.selected);
+    assert_eq!(active_state.checked, Some(Checked::True));
+    let inactive_state = app
+        .screen()
+        .accessibility_state("id:tsx-settings >> id:option-0")
+        .unwrap();
+    assert!(!inactive_state.selected);
+    assert_eq!(inactive_state.checked, Some(Checked::False));
+    step(app.press("id:tsx-settings >> id:editor-backdrop"));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    row_value(app, "Accent color", "Blue");
+    step(app.press(accent_row));
+    step(app.wait_for("id:tsx-settings >> id:option-0"));
+    step(app.press("id:tsx-settings >> id:option-0"));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    row_value(app, "Accent color", "Amber");
+    crate::personalization::saved_settings(app, &home_path.join("settings.json"), |s| {
+        s.stored("appearance.accent", &iptv_settings::Target::Global)
+            == Some(&Value::color("amber"))
+    });
+
+    // 3. Number editor (Appearance -> Video showing through screens):
+    //    range + stepper buttons, backdrop cancel, and Keep persistence.
+    let trans_row = "id:tsx-settings >> id:row-appearance.ui_transparency";
+    step(app.wait_for(trans_row));
+    step(app.press(trans_row));
+    step(app.wait_for("id:tsx-settings >> id:settings-editor"));
+    step(app.wait_for("id:tsx-settings >> text:From 0 % to 80 %, in steps of 5 %"));
+    step(app.wait_for("id:tsx-settings >> text:◀  20 %  ▶"));
+    step(app.press("id:tsx-settings >> role:button[+]"));
+    step(app.wait_for("id:tsx-settings >> text:◀  25 %  ▶"));
+    step(app.press_at(
+        "id:tsx-settings >> id:editor-backdrop",
+        Point::new(px(12.0), px(12.0)),
+    ));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    row_value(app, "Video showing through screens", "20 %");
+    step(app.press(trans_row));
+    step(app.wait_for("id:tsx-settings >> role:button[−]"));
+    step(app.press("id:tsx-settings >> role:button[−]"));
+    step(app.wait_for("id:tsx-settings >> text:◀  15 %  ▶"));
+    step(app.press("id:tsx-settings >> role:button[Keep]"));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    row_value(app, "Video showing through screens", "15 %");
+    crate::personalization::saved_settings(app, &home_path.join("settings.json"), |s| {
+        s.stored("appearance.ui_transparency", &iptv_settings::Target::Global)
+            == Some(&Value::Int(15))
+    });
+
+    // 4. Confirmation editor (Other -> Clear recent searches):
+    //    question heading with trailing "?", Cancel, backdrop cancel, and Confirm action.
+    step(app.press("id:tsx-settings >> id:page-other"));
+    let clear_row = "id:tsx-settings >> id:row-search.clear_history";
+    step(app.wait_for(clear_row));
+    step(app.press(clear_row));
+    step(app.wait_for("id:tsx-settings >> id:settings-editor"));
+    step(app.wait_for("id:tsx-settings >> text:Clear recent searches?"));
+    step(app.wait_for("id:tsx-settings >> role:button[Clear recent searches]"));
+    step(app.press("id:tsx-settings >> id:cancel"));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    step(app.press(clear_row));
+    step(app.wait_for("id:tsx-settings >> id:editor-backdrop"));
+    step(app.press_at(
+        "id:tsx-settings >> id:editor-backdrop",
+        Point::new(px(12.0), px(12.0)),
+    ));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+    step(app.press(clear_row));
+    step(app.wait_for("id:tsx-settings >> id:save"));
+    step(app.press("id:tsx-settings >> id:save"));
+    step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", GONE));
+}

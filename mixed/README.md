@@ -14,7 +14,7 @@ export PATINA_MPV_LIB="$HOME/src/patina-iptv/target/mpv-runtime-linux/lib"
 
 The preview command verifies the pinned player runtime and starts a private session bus, disposable Secret Service and temporary home. Use generated playlists only. The profile and all changes are discarded on exit. Launch through the preview script. Starting the executable directly would use the normal desktop profile and library search path. This preview uses your display and the app's normal network stack.
 
-The build script type-checks the TSX and embeds its generated JavaScript in `target/mixed-desktop/patina`. Rerun the build script after changes. The JS file is unnecessary at runtime. The executable still needs the Linux desktop libraries and pinned mpv. It is a debug executable, with no installer or updater. The script builds with `mixed-ui` and verifies that the selected artifact excludes `test-support`. Only the explicit binary compilation sets `patina_embedded_ui`. The headless feature `mixed-pilot` adds the declaration generator and test fixtures.
+The build script type-checks the TSX and embeds its generated JavaScript in `target/mixed-desktop/patina`. Rerun the build script after changes. The JS file is unnecessary at runtime. The executable still needs the Linux desktop libraries and pinned mpv. It is a debug executable, with no installer or updater. The script builds with `mixed-ui` and verifies that the selected artifact excludes `test-support`. The explicit Linux build supplies `PATINA_COMPILED_UI` and sets `patina_embedded_ui` for both the library and the binary. Run the desktop build separately from Cargo test builds sharing its target directory. The script checks the compiler inputs and rejects a copied executable missing the requested bundle. The headless feature `mixed-pilot` adds the declaration generator and test fixtures.
 
 ## Headless checks
 
@@ -28,6 +28,16 @@ cargo test --locked -p iptv-app --features mixed-pilot --test app -- architectur
 ```
 
 The script rebuilds the TSX bundle, finds the test executable from Cargo and alternates which mode runs first. Each sample gets a fresh isolated home and a generated 40-channel catalog. Raw logs go under target/pilot-results. Both modes link the same debug binary, use a controlled clock and omit the minimize harness. The control enters the Rust App directly. The mixed mode loads JS source from disk and registers the UI set. Playback observations come from the headless host.
+
+## Waves 26–28 · Current desktop scope
+
+The embedded Linux build uses TSX for Settings pages and general editors on all four window surfaces. Rust still owns policy, validation, persistence, window lifetimes, the Guide grid, Channel List and native dialogs including QR and phone setup. The desktop build checks that Rust compiled the device dialogs and omitted the general Settings renderer and editors. The native control and release builds still use those files.
+
+- Each Settings slot is required by the desktop TSX type. A surface can be reused by a new session. Rust validates commands against the current mount and revision, and the VPN picker checks the opening and flow again when the delayed reply arrives. Returning from a native phone dialog creates a fresh binding.
+- Text and VPN link drafts belong to their mounted inputs. Submitting sends the complete draft. Focused Enter and Done are the intended text submission paths. Hardware OK after focus leaves the input still needs coverage because Rust may have an older value.
+- Run `./mixed/run.sh 2` for 18 shared scenarios, 32 mixed scenarios including those shared cases, and two alternating comparison rounds. Run `./mixed/check-bundles.sh` for omitted slots, stale commands, broken focus and reveal behavior, and missing playlist right-click. VPN import and phone handoff tests use synthetic fixtures. Physical IMEs, assistive technology and live VPN connections remain unverified.
+
+The Settings source inventory increased from 20 store/root references at Wave 25 to 26. Filtering the new inventory to files in the embedded compiler inputs leaves 15. This file-level filter cannot measure runtime dependencies or prove a reduction in cycles. The pilot still pays maintenance costs for two renderers.
 
 ## Wave 20
 
@@ -127,7 +137,7 @@ The desktop pilot can navigate all 12 Settings pages when the host offers them. 
 | Sports | Settings toggles and rail changes with the native hub in the alternate bundle |
 | About | Browser failure and manual update behavior |
 
-Run `./mixed/run.sh 1` for 17 shared scenarios first with the Rust root and then as part of 28 mixed scenarios, followed by the two desktop comparisons. These counts include native work behind TSX actions. A mixed root alone cannot establish which controls rendered. The explicit TSX selectors and the mutations in `./mixed/check-bundles.sh` provide additional evidence.
+At Wave 25 the suite ran 17 shared scenarios with the Rust root and then as part of 28 mixed scenarios, followed by two desktop comparisons. These counts include native work behind TSX actions. A mixed root alone cannot establish which controls rendered. The explicit TSX selectors and the mutations in `./mixed/check-bundles.sh` provide additional evidence.
 
 The tab list stays mounted across revisions. Each tab uses the page key for identity and resolves its current action on press. Inserting Keyboard can renumber actions. Using the action number as a key loses the screen reader's place on Parental control. The negative control reproduces this in the headless accessibility tree. Rows still capture the revision that rendered them.
 

@@ -10,6 +10,11 @@ use settings::SettingsPilot;
 
 use nsh_core::prelude::*;
 
+const _: () = assert!(
+    crate::playback::player::SURFACES == 4,
+    "update MixedRootProps and settings_slot when MAX_SURFACES changes"
+);
+
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct MixedRootProps {
     pub guide: Prop<Option<Slot>>,
@@ -19,6 +24,8 @@ pub struct MixedRootProps {
     pub peer_recordings: Prop<Option<Slot>>,
     pub settings: Prop<Option<Slot>>,
     pub peer_settings: Prop<Option<Slot>>,
+    pub peer_settings_2: Prop<Option<Slot>>,
+    pub peer_settings_3: Prop<Option<Slot>>,
     pub search_clear: Prop<Option<Slot>>,
 }
 
@@ -125,6 +132,8 @@ pub(crate) fn settings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
         .and_then(|props| match surface {
             0 => Some(props.settings),
             1 => Some(props.peer_settings),
+            2 => Some(props.peer_settings_2),
+            3 => Some(props.peer_settings_3),
             _ => None,
         })
 }

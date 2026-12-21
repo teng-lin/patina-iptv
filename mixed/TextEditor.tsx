@@ -1,40 +1,168 @@
-import {type JSX, cleanup, computed, Text, View } from "nsh";
+import { type JSX, cleanup, computed, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { Frame, SettingsPilotModule } from "./native";
+import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
+import { VpnLinkSheet } from "./Vpn";
 
-// One input per open editor. A keystroke publishes a new revision, not a new
-// input node. Only callbacks from this still-mounted editor can use it.
+// One input per open editor. Live keystrokes stay in the local draft signal so
+// fast typing never drops characters or remounts the input; commit sends the
+// full draft atomically to Rust, avoiding any revision-latch wedge on repeated
+// invalid submits or no-op frames.
 export function editorFor(read: () => Frame, api: SettingsPilotModule, render: (panel: Frame) => JSX.Element, pages: (read: () => Frame) => JSX.Element) {
   const editing = computed(() => {
     const p = read();
     return p.form === "text" ? JSON.stringify([p.surface, p.mount, p.subject]) : "";
   });
+  const vpnLink = computed(() => {
+    const p = read();
+    return p.form === "vpn-link" ? JSON.stringify([p.surface, p.mount, p.subject]) : "";
+  });
   // Keep the tab list mounted through new revisions and device changes.
   const pageMount = computed(() => read().form === "pages" ? String(read().mount) : "");
   return () => editing() ? <TextSheet read={read} api={api} />
+    : vpnLink() ? <VpnLinkSheet read={read} api={api} />
     : pageMount() ? pages(read) : render(read());
 }
 
-function TextSheet(props: {read: () => Frame; api: SettingsPilotModule}) {
+function TextSheet(props: { read: () => Frame; api: SettingsPilotModule }) {
   const read = () => props.read();
+  const draft = signal(read().initial);
+  const editedAfterSubmit = signal(false);
   let live = true;
   cleanup(() => { live = false; });
-  function send(kind: "change" | "commit" | "dismiss", input = "") {
+
+  function send(kind: "commit" | "dismiss", input = "") {
     const p = read();
     if (!live || p.form !== "text") return;
-    props.api.send({surface:p.surface, mount:p.mount, version:p.version, action:p[kind], input});
+    props.api.send({ surface: p.surface, mount: p.mount, version: p.version, action: p[kind], input });
   }
-  return <View testID="settings-content" style={{flex:1, padding:24, gap:16, backgroundColor:"#111820"}}>
-    <Text style={{color:"#E8EDF0"}}>{read().subject}</Text>
-    <Input testID="edit" accessibilityLabel={read().subject} value={read().initial}
-           onChange={({value}) => send("change",value)} onSubmit={() => send("commit")}
-           style={{height:48,color:"#E8EDF0",backgroundColor:"#1B2631"}} />
-    <Text style={{color:"#E8EDF0"}}>{read().message}</Text>
-    <View testID="save" accessible role="button" accessibilityLabel={read().save} onPress={() => send("commit")} style={{padding:12}}>
-      <Text style={{color:"#E8EDF0"}}>{read().save}</Text>
+
+  function onChange(value: string) {
+    if (!live) return;
+    draft.set(value);
+    editedAfterSubmit.set(true);
+  }
+
+  function onCommit() {
+    editedAfterSubmit.set(false);
+    send("commit", draft());
+  }
+
+  function onDismiss() {
+    send("dismiss");
+  }
+
+  const errorMessage = () => (editedAfterSubmit() ? "" : read().message);
+  const scale = () => read().textFactor || 1;
+  return (
+    <View
+      testID="settings-editor"
+      style={{
+        flex: 1,
+        alignItems: "center",
+        paddingTop: 40,
+        paddingHorizontal: 16,
+      }}
+    >
+      <View
+        testID="editor-backdrop"
+        style={{
+          position: "absolute",
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+          backgroundColor: PATINA_THEME.scrim,
+        }}
+        onPress={onDismiss}
+      />
+      <View
+        style={{
+          width: 720,
+          maxWidth: "92%",
+          padding: 20,
+          gap: 14,
+          borderRadius: SETTINGS_LAYOUT.rowRadius,
+          backgroundColor: read().panelBg || "#111820",
+        }}
+      >
+        <Text
+          style={{
+            color: PATINA_THEME.brightText,
+            fontSize: 20 * scale(),
+            fontWeight: "600",
+          }}
+        >
+          {read().subject}
+        </Text>
+        <Input
+          testID="edit"
+          autoFocus
+          autoCapitalize="none"
+          autoCorrect={false}
+          accessibilityLabel={read().subject}
+          value={draft()}
+          onChange={({ value }) => onChange(value)}
+          onSubmit={onCommit}
+          style={{
+            height: 48,
+            paddingHorizontal: 12,
+            borderRadius: SETTINGS_LAYOUT.rowRadius,
+            borderWidth: 1,
+            borderColor: read().accentLight || PATINA_THEME.focusedCell,
+            fontSize: 17 * scale(),
+            color: PATINA_THEME.listText,
+            backgroundColor: read().altBg || "#1B2631",
+          }}
+        />
+        {errorMessage() ? (
+          <Text
+            testID="editor-error"
+            style={{
+              color: PATINA_THEME.error,
+              fontSize: 14 * scale(),
+            }}
+          >
+            {errorMessage()}
+          </Text>
+        ) : null}
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 12 }}>
+          <View
+            testID="cancel"
+            accessible
+            role="button"
+            accessibilityLabel={read().cancel}
+            onPress={onDismiss}
+            style={{
+              backgroundColor: PATINA_THEME.restingBg,
+              paddingHorizontal: 16,
+              paddingVertical: 10,
+              borderRadius: SETTINGS_LAYOUT.rowRadius,
+            }}
+          >
+            <Text style={{ color: PATINA_THEME.listText, fontSize: 16 * scale() }}>
+              {read().cancel}
+            </Text>
+          </View>
+          <View
+            testID="save"
+            accessible
+            role="button"
+            accessibilityLabel={read().save}
+            onPress={onCommit}
+            style={{
+              backgroundColor: read().altBg || PATINA_THEME.restingBg,
+              paddingHorizontal: 16,
+              paddingVertical: 10,
+              borderRadius: SETTINGS_LAYOUT.rowRadius,
+            }}
+          >
+            <Text style={{ color: PATINA_THEME.listText, fontSize: 16 * scale() }}>
+              {read().save}
+            </Text>
+          </View>
+        </View>
+      </View>
     </View>
-    <View testID="cancel" accessible role="button" accessibilityLabel={read().cancel} onPress={() => send("dismiss")} style={{padding:12}}>
-      <Text style={{color:"#E8EDF0"}}>{read().cancel}</Text>
-    </View>
-  </View>;
+  );
 }

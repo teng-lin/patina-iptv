@@ -20,12 +20,25 @@ type DesktopProps = MixedRootProps & {
 };
 const MixedRoot: (props: DesktopProps) => ReturnType<typeof RootHost> = RootHost;
 
-const searchClear = await SearchPilot.frame();
-const sportsMain = await sportsFrame(0);
-const mainRecordings = await RecordingsPilot.frame(0);
-const peerRecordings = await RecordingsPilot.frame(1);
-const main = await SettingsPilot.frame(0);
-const peer = await SettingsPilot.frame(1);
+const [
+  searchClear,
+  sportsMain,
+  mainRecordings,
+  peerRecordings,
+  main,
+  peer,
+  peer2,
+  peer3,
+] = await Promise.all([
+  SearchPilot.frame(),
+  sportsFrame(0),
+  RecordingsPilot.frame(0),
+  RecordingsPilot.frame(1),
+  SettingsPilot.frame(0),
+  SettingsPilot.frame(1),
+  SettingsPilot.frame(2),
+  SettingsPilot.frame(3),
+]);
 function sender(panel: Frame) {
   return (action: number, _id?: string) => {
     SettingsPilot.send({
@@ -43,14 +56,18 @@ function Pages(read: () => Frame) {
 }
 
 function Settings(panel: Frame) {
-  const label = (s: string) => (
-    <Text style={{ color: PATINA_THEME.listText, fontSize: 17 * panel.textFactor }}>{s}</Text>
-  );
   if (!panel.form) return null;
   if (panel.form.startsWith("vpn-")) return Vpn(panel, SettingsPilot.send);
   const send = sender(panel);
+  const scale = panel.textFactor || 1;
+  const heading =
+    panel.form === "confirm" && panel.subject && !panel.subject.endsWith("?")
+      ? panel.subject + "?"
+      : panel.subject;
+  const isChoice = panel.form === "choice";
   const option = (item: Item) => {
     const reveal = revealAfterLayout(item.focused ? "center" : undefined);
+    const fg = item.focused ? PATINA_THEME.focusedText : PATINA_THEME.listText;
     return (
       <View
         testID={item.id}
@@ -58,7 +75,11 @@ function Settings(panel: Frame) {
         onLayout={reveal.onLayout}
         accessible
         role="option"
-        accessibilityState={{ selected: item.active, disabled: item.disabled }}
+        accessibilityState={{
+          selected: item.active,
+          checked: item.active,
+          disabled: item.disabled,
+        }}
         accessibilityLabel={item.title}
         disabled={item.disabled}
         onPress={() => send(item.action, item.id)}
@@ -74,7 +95,7 @@ function Settings(panel: Frame) {
         <View testID={(item.focused ? "focused-" : "resting-") + item.id} style={{ flex: 1 }}>
           <Text
             testID={(item.active ? "active-" : "plain-") + item.id}
-            style={{ fontSize: 16 * panel.textFactor, color: item.focused ? PATINA_THEME.focusedText : PATINA_THEME.listText }}
+            style={{ fontSize: 16 * scale, color: fg }}
           >
             {(item.active ? "✓  " : "    ") + item.title}
           </Text>
@@ -82,57 +103,171 @@ function Settings(panel: Frame) {
         {item.swatch ? (
           <View
             testID={"swatch-" + item.id}
-            style={{ width: SETTINGS_LAYOUT.swatchSize, height: SETTINGS_LAYOUT.swatchSize,
-              backgroundColor: item.swatch, borderRadius: 3 }}
+            style={{
+              width: SETTINGS_LAYOUT.swatchSize,
+              height: SETTINGS_LAYOUT.swatchSize,
+              backgroundColor: item.swatch,
+              borderWidth: 1,
+              borderColor: fg,
+              borderRadius: 3,
+            }}
           />
         ) : null}
       </View>
     );
   };
-  const actionBtn = (id: string, title: string, action: number) => (
-    <View testID={id} accessible role="button" accessibilityLabel={title}
+  const actionBtn = (id: string, title: string, action: number, primary = false, minWidth?: number) => (
+    <View
+      testID={id}
+      accessible
+      role="button"
+      accessibilityLabel={title}
       onPress={() => send(action, id)}
-      style={{ backgroundColor: panel.altBg, padding: 10, borderRadius: SETTINGS_LAYOUT.rowRadius }}>
-      {label(title)}
+      style={{
+        minWidth,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: primary ? PATINA_THEME.focusedCell : PATINA_THEME.restingBg,
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        borderRadius: SETTINGS_LAYOUT.rowRadius,
+      }}
+    >
+      <Text
+        style={{
+          color: primary ? PATINA_THEME.focusedText : PATINA_THEME.listText,
+          fontSize: 16 * scale,
+        }}
+      >
+        {title}
+      </Text>
     </View>
   );
+  const backdrop = (
+    <View
+      testID="editor-backdrop"
+      style={
+        isChoice
+          ? { flex: 1, backgroundColor: PATINA_THEME.scrim }
+          : {
+              position: "absolute",
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+              backgroundColor: PATINA_THEME.scrim,
+            }
+      }
+      onPress={() => send(panel.dismiss)}
+    />
+  );
+  const body = (
+    <>
+      <Text
+        style={{
+          color: PATINA_THEME.brightText,
+          fontSize: 20 * scale,
+          fontWeight: "600",
+        }}
+      >
+        {heading}
+      </Text>
+      {panel.message ? (
+        <Text
+          style={{
+            color:
+              panel.form === "confirm"
+                ? PATINA_THEME.listText
+                : PATINA_THEME.secondaryText,
+            fontSize: (panel.form === "confirm" ? 16 : 14) * scale,
+          }}
+        >
+          {panel.message}
+        </Text>
+      ) : null}
+      {panel.form === "number" ? (
+        <>
+          <View
+            style={{
+              flexDirection: "row",
+              gap: 20,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            {actionBtn("minus", "−", panel.minus, false, 56)}
+            <Text
+              style={{
+                color: panel.accentLight || PATINA_THEME.brightText,
+                fontSize: 20 * scale,
+                fontWeight: "600",
+              }}
+            >
+              {"◀  " + panel.amount + "  ▶"}
+            </Text>
+            {actionBtn("plus", "+", panel.plus, false, 56)}
+          </View>
+          {panel.range ? (
+            <Text style={{ color: PATINA_THEME.secondaryText, fontSize: 14 * scale }}>
+              {panel.range}
+            </Text>
+          ) : null}
+        </>
+      ) : null}
+      {panel.options.map(option)}
+      {isChoice ? (
+        actionBtn("cancel", panel.cancel, panel.dismiss)
+      ) : (
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 12 }}>
+          {actionBtn("cancel", panel.cancel, panel.dismiss)}
+          {["number", "confirm"].includes(panel.form)
+            ? actionBtn("save", panel.save, panel.commit, panel.form === "confirm")
+            : null}
+        </View>
+      )}
+    </>
+  );
+  if (isChoice) {
+    return (
+      <View testID="settings-editor" style={{ flex: 1, flexDirection: "row" }}>
+        {backdrop}
+        <View
+          style={{
+            width: 400,
+            maxWidth: "92%",
+            padding: 16,
+            backgroundColor: panel.panelBg,
+          }}
+        >
+          <Scroll style={{ flex: 1 }} contentStyle={{ gap: 8 }}>
+            {body}
+          </Scroll>
+        </View>
+      </View>
+    );
+  }
   return (
     <View
       testID="settings-editor"
-      style={{ flex: 1, flexDirection: "row" }}
+      style={{
+        flex: 1,
+        alignItems: "center",
+        justifyContent: "center",
+        padding: 16,
+      }}
     >
-      <View
-        testID="editor-backdrop"
-        style={{ flex: 1, backgroundColor: PATINA_THEME.scrim }}
-        onPress={() => send(panel.dismiss)}
-      />
+      {backdrop}
       <View
         style={{
-          width: panel.form === "choice" ? 400 : 480,
+          width: 480,
           maxWidth: "92%",
-          padding: 16,
+          padding: 20,
+          gap: 14,
+          borderRadius: SETTINGS_LAYOUT.rowRadius,
           backgroundColor: panel.panelBg,
         }}
       >
-        <Scroll style={{ flex: 1 }} contentStyle={{ gap: 8 }}>
-          {label(panel.subject)}
-          {label(panel.message)}
-          {panel.form === "number" ? (
-            <>
-              <View style={{ flexDirection: "row", gap: 16, alignItems: "center" }}>
-                {actionBtn("minus", "−", panel.minus)}
-                {label("◀  " + panel.amount + "  ▶")}
-                {actionBtn("plus", "+", panel.plus)}
-              </View>
-              {label(panel.range)}
-            </>
-          ) : null}
-          {panel.options.map(option)}
-          {["number", "confirm"].includes(panel.form)
-            ? actionBtn("save", panel.save, panel.commit)
-            : null}
-          {actionBtn("cancel", panel.cancel, panel.dismiss)}
-        </Scroll>
+        {body}
       </View>
     </View>
   );
@@ -152,6 +287,8 @@ mount(() => (
       channels={<NativeChannelList />}
       settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsPilot, Settings, Pages)}</View>}
       peerSettings={<View testID="tsx-peer" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer, SettingsPilot, Settings, Pages)}</View>}
+      peerSettings2={<View testID="tsx-peer-2" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer2, SettingsPilot, Settings, Pages)}</View>}
+      peerSettings3={<View testID="tsx-peer-3" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer3, SettingsPilot, Settings, Pages)}</View>}
     />
   </>
 ));

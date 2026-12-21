@@ -1003,3 +1003,158 @@ fn a_received_vpn_profile_is_refused_while_this_device_holds_one() {
         "the held profile stays"
     );
 }
+
+#[cfg(all(target_os = "linux", feature = "mixed-pilot"))]
+#[test]
+fn mixed_vpn_blocked_banner_link_draft_and_server_picker() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_TEST_VPN", "1")],
+    ) else {
+        return;
+    };
+    let mut fixture = personalization::launch_prepared(
+        home,
+        iptv_settings::Settings::default(),
+        |path, _| {
+            let root = path.parent().unwrap();
+            std::fs::write(root.join("wireguard.v1"), b"unreadable").unwrap();
+            std::fs::write(root.join("vpn-enabled.v1"), []).unwrap();
+        },
+        |_| {},
+        |_| {},
+    );
+    let dir = fixture.path.parent().unwrap().to_path_buf();
+    let profile_path = dir.join("wireguard.v1");
+    let enabled_marker = dir.join(iptv_runtime::storage::VPN_ENABLED);
+    let app = &mut fixture.app;
+
+    // 1. Blocked banner renders in TSX with all 4 actions; Turn off VPN clears the marker.
+    step(app.wait_for_within("id:tsx-settings >> id:vpn-blocked-banner", WAIT));
+    for id in [
+        "vpn-blocked-switch",
+        "vpn-blocked-retry",
+        "vpn-blocked-off",
+        "vpn-blocked-settings",
+    ] {
+        step(app.wait_for_within(&format!("id:tsx-settings >> id:{id}"), WAIT));
+    }
+    step(app.press("id:tsx-settings >> id:vpn-blocked-off"));
+    step(app.wait_for_gone("id:tsx-settings >> id:vpn-blocked-banner", WAIT));
+    step(app.wait_outside("vpn-enabled marker removed", WAIT, || {
+        !enabled_marker.exists()
+    }));
+
+    // 2. Open Settings -> VPN tab -> remove the unreadable profile.
+    step(app.press("id:app-ui >> id:navigation-rail >> label:Settings"));
+    step(app.wait_for_within("id:tsx-settings >> id:page-vpn", WAIT));
+    step(app.press("id:tsx-settings >> id:page-vpn"));
+    step(app.wait_for_within("id:tsx-settings >> id:active-page-vpn", WAIT));
+    step(app.press("id:tsx-settings >> text:Remove profile"));
+    step(app.wait_for_within("id:tsx-settings >> id:save", WAIT));
+    step(app.press("id:tsx-settings >> id:save"));
+    step(app.wait_for_within("id:tsx-settings >> id:row-vpn.enter_link", WAIT));
+    step(app.wait_outside("unreadable profile removed", WAIT, || {
+        !profile_path.exists()
+    }));
+
+    // 3. VPN link editor: invalid input preserves the mounted Input node and local draft
+    //    across the error revision; leaving via Back unmounts it and reopens blank.
+    step(app.press("id:tsx-settings >> id:row-vpn.enter_link"));
+    step(app.wait_for_within("id:tsx-settings >> id:vpn-link-input", WAIT));
+    let input_id_before = app
+        .screen()
+        .id("id:tsx-settings >> id:vpn-link-input")
+        .unwrap();
+    step(app.type_text(
+        "id:tsx-settings >> id:vpn-link-input",
+        "not-a-valid-vpn-link",
+    ));
+    step(app.press("id:tsx-settings >> id:vpn-link-submit"));
+    step(app.wait_for_within("id:tsx-settings >> id:vpn-link-error", WAIT));
+    let input_id_after = app
+        .screen()
+        .id("id:tsx-settings >> id:vpn-link-input")
+        .unwrap();
+    assert_eq!(
+        input_id_before, input_id_after,
+        "vpn-link Input node must stay mounted across same-draft error revisions"
+    );
+
+    // Leave via Back — mounted VpnLinkSheet must unmount and discard the draft.
+    step(app.back());
+    step(app.wait_for_within("id:tsx-settings >> id:row-vpn.enter_link", WAIT));
+
+    // Reopen and verify backdrop dismiss works and the reopened editor starts blank
+    // (typing a valid link later would fail if the prior invalid draft had survived).
+    step(app.press("id:tsx-settings >> id:row-vpn.enter_link"));
+    step(app.wait_for_within("id:tsx-settings >> id:vpn-link-input", WAIT));
+    let input_id_after_back = app
+        .screen()
+        .id("id:tsx-settings >> id:vpn-link-input")
+        .unwrap();
+    assert_ne!(
+        input_id_before, input_id_after_back,
+        "reopening after Back must mount a fresh Input node"
+    );
+    step(app.type_text(
+        "id:tsx-settings >> id:vpn-link-input",
+        "draft-before-backdrop",
+    ));
+    step(app.press("id:tsx-settings >> id:vpn-link-backdrop"));
+    step(app.wait_for_within("id:tsx-settings >> id:row-vpn.enter_link", WAIT));
+
+    // Reopen blank after backdrop cancel, then import a valid synthetic VLESS link.
+    step(app.press("id:tsx-settings >> id:row-vpn.enter_link"));
+    step(app.wait_for_within("id:tsx-settings >> id:vpn-link-input", WAIT));
+
+    // 4. Valid synthetic VLESS link -> server picker with role=option + backdrop cancel -> Save.
+    let synthetic_uuid = "11111111-2222-3333-4444-555555555555";
+    let synthetic_link = format!(
+        "vless://{synthetic_uuid}@192.0.2.10:443?encryption=none&security=tls&sni=example.invalid#Synthetic-Node"
+    );
+    step(app.type_text("id:tsx-settings >> id:vpn-link-input", &synthetic_link));
+    step(app.press("id:tsx-settings >> id:vpn-link-submit"));
+    step(app.wait_for_within("id:tsx-settings >> id:vpn-server-picker", WAIT));
+    step(app.wait_for_within("id:tsx-settings >> id:vpn-server-0", WAIT));
+    assert!(
+        app.screen()
+            .matches("id:tsx-settings >> id:vpn-server-picker >> role:option")
+            .unwrap_or(false),
+        "server picker rows must expose Option role like native editors"
+    );
+    // The single-server import starts on Save and turn on. Keyboard focus
+    // must follow both moves independently of the selected server.
+    step(app.press_key("left"));
+    step(app.wait_for("id:tsx-settings >> id:active-vpn-save"));
+    step(app.press_key("left"));
+    step(app.wait_for("id:tsx-settings >> id:active-vpn-picker-cancel"));
+    step(app.press("id:tsx-settings >> id:vpn-picker-backdrop"));
+    step(app.wait_for_gone("id:tsx-settings >> id:vpn-server-picker", WAIT));
+    assert!(
+        !profile_path.exists(),
+        "backdrop cancel must not save profile"
+    );
+
+    // Re-import and Save.
+    step(app.press("id:tsx-settings >> id:row-vpn.enter_link"));
+    step(app.wait_for_within("id:tsx-settings >> id:vpn-link-input", WAIT));
+    step(app.type_text("id:tsx-settings >> id:vpn-link-input", &synthetic_link));
+    step(app.press("id:tsx-settings >> id:vpn-link-submit"));
+    step(app.wait_for_within("id:tsx-settings >> id:vpn-server-picker", WAIT));
+    step(app.press("id:tsx-settings >> id:vpn-save"));
+    step(app.wait_for_gone("id:tsx-settings >> id:vpn-server-picker", WAIT));
+    step(app.wait_for_within("id:tsx-settings >> text:Remove profile", WAIT));
+    step(app.wait_outside("sealed profile written", WAIT, || profile_path.exists()));
+    let sealed = std::fs::read(&profile_path).unwrap();
+    assert!(
+        !sealed
+            .windows(synthetic_uuid.len())
+            .any(|w| w == synthetic_uuid.as_bytes()),
+        "saved profile must remain sealed without plaintext credentials"
+    );
+}

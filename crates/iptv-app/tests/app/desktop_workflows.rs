@@ -2792,3 +2792,91 @@ fn mixed_settings_pages_route_other_and_cancel_vpn_import() {
     step(app.press("id:vpn-phone-setup >> role:button[Cancel]"));
     step(app.wait_for("id:tsx-settings >> id:row-vpn.enter_link"));
 }
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+
+    // Open all three secondary desktop windows (surfaces 1, 2, 3 beside main 0).
+    for surface in 1..iptv_core::multiview::MAX_SURFACES {
+        step(app.press_key("mod+n"));
+        step(app.wait_for(&format!("id:auxiliary-player-{surface} >> id:guide-ui")));
+    }
+
+    // Open TSX Settings on surfaces 2 and 3 simultaneously and verify both mount TSX slots.
+    open_window_rail_item(app, "id:auxiliary-player-2", "Settings");
+    let peer2_switch = "id:tsx-peer-2 >> id:row-general.resume_last_channel";
+    step(app.wait_for(peer2_switch));
+
+    open_window_rail_item(app, "id:auxiliary-player-3", "Settings");
+    let peer3_switch = "id:tsx-peer-3 >> id:row-general.resume_last_channel";
+    step(app.wait_for(peer3_switch));
+
+    // Toggle preference from surface 3 and observe durable persistence + sync on surface 2.
+    step(app.press(peer3_switch));
+    wait_for_saved_global_setting(
+        app,
+        &fixture._home,
+        "general.resume_last_channel",
+        Setting::Bool(true),
+    );
+    step(app.wait_until(
+        "surface 2 TSX Settings reflects preference saved from surface 3",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .accessibility_state(peer2_switch)
+                .is_ok_and(|state| state.checked == Some(nsh_core::Checked::True))
+        },
+    ));
+
+    // Close peer 2 (surface 2), verify peer 3 remains open, then reopen a new window
+    // that reuses surface 2 and mounts a fresh TSX Settings session.
+    step(app.press_window_close("player-window-2"));
+    step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(5)));
+    assert!(app.screen().matches(peer3_switch).unwrap());
+
+    // Focus main (whose guide is open, not Settings) before opening a replacement window.
+    // The new window gets monotonic session ID 4 (`auxiliary-player-4`) while reusing
+    // freed surface 2 (`tsx-peer-2`).
+    step(app.press("id:app-ui >> text:All channels"));
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-4 >> id:guide-ui"));
+    open_window_rail_item(app, "id:auxiliary-player-4", "Settings");
+    let reused_peer2_switch =
+        "id:auxiliary-player-4 >> id:tsx-peer-2 >> id:row-general.resume_last_channel";
+    step(app.wait_for(reused_peer2_switch));
+    step(app.wait_until(
+        "reopened surface 2 TSX Settings shows committed preference",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .accessibility_state(reused_peer2_switch)
+                .is_ok_and(|state| state.checked == Some(nsh_core::Checked::True))
+        },
+    ));
+
+    // Toggle back from the reopened surface 2 slot and verify durable sync on surface 3.
+    step(app.press(reused_peer2_switch));
+    wait_for_saved_global_setting(
+        app,
+        &fixture._home,
+        "general.resume_last_channel",
+        Setting::Bool(false),
+    );
+    step(app.wait_until(
+        "surface 3 TSX Settings reflects preference saved from reopened surface 2",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .accessibility_state(peer3_switch)
+                .is_ok_and(|state| state.checked == Some(nsh_core::Checked::False))
+        },
+    ));
+}

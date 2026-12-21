@@ -23,7 +23,6 @@ export interface Frame {
   version: number;
   close: number;
   commit: number;
-  change: number;
   dismiss: number;
   plus: number;
   minus: number;
@@ -147,6 +146,8 @@ export interface MixedRootProps extends ComponentHostProps {
   peerRecordings?: JSX.Element;
   settings?: JSX.Element;
   peerSettings?: JSX.Element;
+  peerSettings2?: JSX.Element;
+  peerSettings3?: JSX.Element;
   searchClear?: JSX.Element;
 }
 

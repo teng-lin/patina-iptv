@@ -34,7 +34,7 @@ grep -F 'settings.json persists general.resume_last_channel never happened' "$di
 # exercise the deliberate Rust fallback in the test-only control host.
 mkdir -p "$dir/required"
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$dir/required/"
-for slot in settings peerSettings; do
+for slot in settings peerSettings peerSettings2 peerSettings3; do
     sed "/^ *$slot={/d" mixed/App.tsx >"$dir/required/App.tsx"
     if "$cli" check "$dir/required/App.tsx" >"$dir/missing-$slot.log" 2>&1; then
         echo "Missing $slot escaped bundle validation" >&2

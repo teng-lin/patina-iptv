@@ -29,6 +29,9 @@ settings=(
     personalization_overlay::disabling_the_playing_playlist_keeps_the_overlay_and_player_surface
 )
 workflows=(
+    desktop_workflows::mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface
+    cov_settings_screen::mixed_settings_editors_preserve_text_focus_validation_and_parity
+    device_sync::mixed_vpn_blocked_banner_link_draft_and_server_picker
     "${settings[@]}"
     desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import
     personalization_appearance::changing_the_guide_layout_preference_retires_the_keyboard_override
