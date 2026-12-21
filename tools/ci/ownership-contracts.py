@@ -10,6 +10,12 @@ ROOT = Path(__file__).resolve().parents[2]
 PROJECT = Path("contracts/ownership")
 CLAIMS = {
     "Playback": (
+        "reauthorize_equiv_shared",
+        "retry_surface_equiv_shared",
+        "secondary_window_report_scope_differs",
+        "reauthorize_refusal_stops_without_reopen",
+        "reauthorize_displaced_reports_before_opener",
+        "retry_https_save_failure_aborts_before_mint",
         "naive_stale_publish_hijacks_retune",
         "tokenless_delayed_event_corrupts_retuned_session",
         "strict_retune_and_retry_positive",
@@ -107,6 +113,11 @@ CLAIMS = {
         "scoped_answers_safe",
     ),
     "ChromeFacts": (
+        "unsafe_take_some_shortcut_breaks_unmatched_and_inactive",
+        "channel_number_take_active_equiv",
+        "channel_number_active_vs_inactive_effects",
+        "select_with_shared_and_fallback_equiv",
+        "back_vs_select_inactive_update_diff",
         "naive_keys_shown_diverges_when_absent",
         "fallback_defaults_when_absent",
         "live_preserves_input_facts",
@@ -122,6 +133,18 @@ CLAIMS = {
     ),
 }
 MUTATIONS = (
+    (
+        "ChromeFacts",
+        "| cbActive tgt ↦ record { lookup = cnReady (record s { buf = cbInactive; updates = suc s.updates }); consumed = true; target = tgt }",
+        "| cbActive tgt ↦ record { lookup = cnReady (record s { buf = cbInactive; updates = suc s.updates }); consumed = isTargetSome tgt; target = tgt }",
+        "channel_number_take_active_equiv",
+    ),
+    (
+        "Playback",
+        "            (let reportMain = i.isSurfaceZero in roOpen reportMain i.isSurfaceZero false)",
+        "            (let reportMain = i.primary in roOpen reportMain i.isSurfaceZero false)",
+        "reauthorize_equiv_shared",
+    ),
     (
         "CastControls",
         "classifyPause false true false = pdHeldAndLocal",
@@ -223,6 +246,10 @@ MUTATIONS = (
 COMPANIONS = {
     "ChromeFacts": [
         (
+            "iptv-app/src/root/panels.rs",
+            "take_active_channel_number_distinguishes_inactive_unresolved_and_resolved",
+        ),
+        (
             "iptv-app/src/shell/startup_view.rs",
             "recovery_edits_preserve_effects_notices_and_the_current_failure",
         ),
@@ -273,6 +300,18 @@ COMPANIONS = {
         ),
     ],
     "Playback": [
+        (
+            "iptv-app/src/playback/player/tests.rs",
+            "continue_surface_reopen_respects_opener_refusal_aborts_and_report_scope",
+        ),
+        (
+            "iptv-app/src/playback/player/tune_reports_tests.rs",
+            "reauthorizing_the_main_surface_reports_the_move_to_its_new_session",
+        ),
+        (
+            "iptv-app/src/playback/player/tune_reports_tests.rs",
+            "a_displaced_main_transport_reports_only_when_a_choice_waits",
+        ),
         ("iptv-player-mpv/src/mpv/mod.rs", "position_carries_originating_token_and_drops_stale_tokens"),
         ("iptv-player-mpv/src/mpv/mod.rs", "stop_idle_carries_retiring_source_token"),
         ("iptv-app/src/playback/player.rs", "delayed_position_cannot_advance_a_replacement_stream"),
