@@ -4,6 +4,7 @@
 //! [`iptv_presentation::wizard::Wizard`] against narrow ports and cross-feature
 //! hooks.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use iptv_nav::Action;
@@ -124,6 +125,9 @@ struct WizardDeps {
     keyboard: Rc<dyn KeyboardPort>,
     clipboard: Rc<dyn ClipboardPort>,
     hooks: WizardHooks,
+    /// Tracks this wizard's own admitted import (`Processing` or `Canceling`)
+    /// so `Owner` disposal can cancel and release it without touching signals.
+    active_import: Rc<Cell<Option<ImportId>>>,
 }
 
 /// Store for the first-run / add-playlist wizard.
@@ -151,6 +155,15 @@ impl WizardStore {
         clipboard: impl ClipboardPort + 'static,
         hooks: WizardHooks,
     ) -> Self {
+        let port: Rc<dyn WizardPort> = Rc::new(port);
+        let active_import = Rc::new(Cell::new(None));
+        let cleanup_port = Rc::clone(&port);
+        let cleanup_import = Rc::clone(&active_import);
+        cleanup(move || {
+            if let Some(id) = cleanup_import.take() {
+                cleanup_port.cancel_import(id, false);
+            }
+        });
         Self {
             owner: Owner::current(),
             open: signal(None),
@@ -158,12 +171,13 @@ impl WizardStore {
             pick_epoch: signal(0),
             pick_sequence: signal(0),
             deps: stored(WizardDeps {
-                port: Rc::new(port),
+                port,
                 tasks: Rc::new(tasks),
                 notices: Rc::new(notices),
                 keyboard: Rc::new(keyboard),
                 clipboard: Rc::new(clipboard),
                 hooks,
+                active_import,
             }),
         }
     }
@@ -194,6 +208,16 @@ impl WizardStore {
 
     fn read<R>(&self, f: impl FnOnce(&Wizard) -> R) -> Option<R> {
         self.open.with(|w| w.as_ref().map(|o| f(&o.wizard)))
+    }
+
+    fn sync_active_import(&self) {
+        let active = self.open.with_untracked(|w| {
+            w.as_ref().and_then(|o| match o.wizard.step() {
+                Step::Processing { id, .. } | Step::Canceling { id } => Some(id),
+                _ => None,
+            })
+        });
+        self.deps.with(|d| d.active_import.set(active));
     }
 
     fn imports_unavailable(&self) -> bool {
@@ -253,6 +277,7 @@ impl WizardStore {
         wizard.set_files(picks_files);
         if let Some(Step::Processing { id, .. } | Step::Canceling { id }) = self.read(Wizard::step)
         {
+            self.deps.with(|d| d.active_import.set(None));
             self.deps().cancel_import(id, false);
         }
         self.forget_picks();
@@ -261,6 +286,7 @@ impl WizardStore {
             editing: None,
             prefilled: false,
         }));
+        self.sync_active_import();
         self.prefill();
     }
 
@@ -310,12 +336,14 @@ impl WizardStore {
         }
         if let Some(Step::Processing { id, .. } | Step::Canceling { id }) = self.read(Wizard::step)
         {
+            self.deps.with(|d| d.active_import.set(None));
             self.deps().cancel_import(id, false);
         }
         self.deps().parental_content_closed();
         (self.hooks().on_playlist_added)(None);
         self.forget_picks();
         self.open.set(None);
+        self.sync_active_import();
     }
 
     pub(crate) fn is_open_untracked(&self) -> bool {
@@ -382,6 +410,7 @@ impl WizardStore {
                 effect = open.wizard.handle(event);
             }
         });
+        self.sync_active_import();
         if let Some(effect) = effect {
             self.perform(effect);
         }
@@ -494,12 +523,14 @@ impl WizardStore {
             }
             WizardEffect::StartImport { draft } => {
                 let port = self.deps();
+                let admit_port = Rc::clone(&port);
                 let fallback = port.fallback_playlist_name();
                 let id = port.start_import(
                     draft,
                     &fallback,
                     Box::new(move |id| {
                         if !store.owner.is_live() {
+                            admit_port.cancel_import(id, false);
                             return;
                         }
                         store.open.update(|open| {
@@ -507,6 +538,7 @@ impl WizardStore {
                                 open.wizard.admit_import(id);
                             }
                         });
+                        store.sync_active_import();
                     }),
                     Box::new(move |id, update| {
                         store.send(match update {
@@ -539,6 +571,7 @@ impl WizardStore {
                 }
                 self.forget_picks();
                 self.open.set(None);
+                self.sync_active_import();
             }
         }
     }
@@ -1409,5 +1442,101 @@ mod tests {
                 ))
             );
         });
+    }
+
+    #[test]
+    fn disposing_owner_cancels_active_import_without_affecting_completed_or_later_attempts() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+
+        // 1. Disposing while Processing cancels the owned import with wait_for_commit = false
+        //    even if a detached picker task still holds a port reference, and late updates are ignored.
+        let state = FakeState::new();
+        let (owner, store) = create_root(|| make_store(&state));
+        store.open_add();
+        store.send(WizardEvent::SetField {
+            field: Field::PlaylistUrl,
+            value: "https://example.test/active.m3u".to_owned(),
+        });
+        store.send(WizardEvent::Tap(Target::Submit));
+        let admit = state.on_admitted.borrow_mut().take().expect("admit");
+        admit(ImportId(1));
+        assert_eq!(store.screen(), Some(WizardScreen::Processing));
+
+        owner.dispose();
+        assert_eq!(*state.canceled.borrow(), vec![(ImportId(1), false)]);
+
+        if let Some(cb) = state.on_update.borrow().as_ref() {
+            cb(
+                ImportId(1),
+                WizardImportUpdate::Succeeded(ImportCounts {
+                    channels: 2,
+                    groups: 1,
+                    movies: 0,
+                    series: 0,
+                }),
+            );
+        }
+        assert_eq!(state.playlist_added.get(), 0);
+
+        // 2. Disposing while Canceling (required guide waiting for commit) releases the slot
+        //    with wait_for_commit = false so a peer is not blocked.
+        let state = FakeState::new();
+        let (owner, store) = create_root(|| make_store(&state));
+        store.open_add();
+        store.send(WizardEvent::SetField {
+            field: Field::PlaylistUrl,
+            value: "https://example.test/guided.m3u".to_owned(),
+        });
+        store.send(WizardEvent::SetField {
+            field: Field::EpgUrl,
+            value: "https://example.test/guide.xml".to_owned(),
+        });
+        store.send(WizardEvent::Tap(Target::Submit));
+        let admit = state.on_admitted.borrow_mut().take().expect("admit");
+        admit(ImportId(2));
+        store.send(WizardEvent::Tap(Target::CancelImport));
+        assert_eq!(*state.canceled.borrow(), vec![(ImportId(2), true)]);
+        assert!(store.processing_state().canceling);
+
+        owner.dispose();
+        assert_eq!(
+            *state.canceled.borrow(),
+            vec![(ImportId(2), true), (ImportId(2), false)]
+        );
+
+        // 3. Disposing after an import already finished (Succeeded, Busy refusal, or canceled)
+        //    does not call cancel_import and never touches a later peer attempt.
+        for outcome in [
+            WizardImportUpdate::Succeeded(ImportCounts {
+                channels: 1,
+                groups: 1,
+                movies: 0,
+                series: 0,
+            }),
+            WizardImportUpdate::Failed(ImportFailure::new(FailureKind::Busy)),
+            WizardImportUpdate::Failed(ImportFailure::new(FailureKind::Canceled)),
+        ] {
+            let state = FakeState::new();
+            let (owner, store) = create_root(|| make_store(&state));
+            store.open_add();
+            store.send(WizardEvent::SetField {
+                field: Field::PlaylistUrl,
+                value: "https://example.test/done.m3u".to_owned(),
+            });
+            store.send(WizardEvent::Tap(Target::Submit));
+            let admit = state.on_admitted.borrow_mut().take().expect("admit");
+            admit(ImportId(3));
+            state.on_update.borrow().as_ref().expect("update")(ImportId(3), outcome);
+            assert!(state.canceled.borrow().is_empty());
+
+            // Simulate a peer starting a later attempt (ImportId(4)) before this owner disposes.
+            state.next_import.set(4);
+            owner.dispose();
+            assert!(
+                state.canceled.borrow().is_empty(),
+                "disposing a settled wizard must not cancel anything for {outcome:?}"
+            );
+        }
     }
 }

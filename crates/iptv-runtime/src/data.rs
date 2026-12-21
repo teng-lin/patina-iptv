@@ -137,6 +137,281 @@ mod playlist_lifecycle_tests {
         }
     }
 
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn wizard_import_rejects_simultaneous_owner_with_busy_and_preserves_cancel_retry() {
+        use crate::file_host::documents::{DocumentError, Documents};
+        use crate::network::{Body, Chunks, Client, NetFuture, Network, NetworkConfig, Transport};
+        use iptv_core::add_playlist::{ImportCounts, ImportFailure, ImportId};
+        use iptv_import::{BodyStream, FetchError, MemoryBody, StreamingResponse};
+        use iptv_providers::{HttpRequest, HttpResponse};
+        use std::path::Path;
+        use std::sync::Arc;
+        use tokio::sync::mpsc::UnboundedReceiver;
+
+        const LIMIT: Duration = Duration::from_secs(10);
+        const PLAYLIST_URL: &str = "https://example.invalid/synthetic.m3u";
+        const GUIDE_URL: &str = "https://example.invalid/synthetic.xml";
+        const BUSY_ORIGIN: &str = "content://synthetic/picked-busy.m3u";
+
+        #[derive(Clone)]
+        struct FixedNet {
+            playlist: Arc<[u8]>,
+            guide: Arc<[u8]>,
+        }
+        struct FixedBody(MemoryBody);
+        impl Chunks for FixedBody {
+            fn next_chunk(&mut self) -> NetFuture<'_, Result<Option<Vec<u8>>, FetchError>> {
+                Box::pin(self.0.next_chunk())
+            }
+        }
+        impl Network for FixedNet {
+            fn client(&self, config: &NetworkConfig) -> Result<Client, FetchError> {
+                Ok(Client::new(self.clone(), config.clone()))
+            }
+        }
+        impl Transport for FixedNet {
+            fn elapsed(&self) -> Duration {
+                Duration::ZERO
+            }
+            fn sleep(&self, _: Duration) -> NetFuture<'_, ()> {
+                panic!("synthetic transport does not retry");
+            }
+            fn fetch(&self, _: HttpRequest) -> NetFuture<'_, Result<HttpResponse, FetchError>> {
+                panic!("synthetic transport serves streams");
+            }
+            fn fetch_stream(
+                &self,
+                req: HttpRequest,
+            ) -> NetFuture<'_, Result<StreamingResponse<Body>, FetchError>> {
+                let bytes = match req.url.as_str() {
+                    PLAYLIST_URL => &self.playlist,
+                    GUIDE_URL => &self.guide,
+                    other => panic!("unexpected synthetic URL {other}"),
+                };
+                Box::pin(std::future::ready(Ok(StreamingResponse {
+                    status: 200,
+                    same_request_origin: false,
+                    content_length: Some(bytes.len() as u64),
+                    body: Body::new(FixedBody(MemoryBody::new(bytes, 4096))),
+                })))
+            }
+        }
+
+        struct RecordingDocs(tokio::sync::mpsc::UnboundedSender<String>);
+        impl Documents for RecordingDocs {
+            fn snapshot(&self, _: &str, _: &Path) -> Result<u64, DocumentError> {
+                unreachable!("wizard add uses its already-kept copy");
+            }
+            fn release(&self, origin: &str) {
+                let _ = self.0.send(origin.to_owned());
+            }
+        }
+
+        struct ReleaseReports(crate::HostHandle);
+        impl Drop for ReleaseReports {
+            fn drop(&mut self) {
+                self.0.hold_reports(false);
+            }
+        }
+
+        let job = |name: &str, required_guide: bool, origin: Option<&str>| {
+            let mut source = synthetic(name);
+            if let SourceConfig::M3u(config) = &mut source.config {
+                config.location = SecretUrl::new(PLAYLIST_URL);
+                config.origin = origin.map(SecretUrl::new);
+            }
+            Job {
+                source,
+                epg_url: required_guide.then(|| ImportGuide::Required(SecretUrl::new(GUIDE_URL))),
+                stored: None,
+                purpose: Purpose::Add,
+                edit: false,
+            }
+        };
+        let start_wizard = |owner: &Rc<Runtime>, job: Job| {
+            let admitted = Rc::new(Cell::new(None));
+            let seen = admitted.clone();
+            let (tx, rx) = unbounded_channel();
+            let (id, epoch) = owner.start_wizard_import(
+                job,
+                |id, epoch| admitted.set(Some((id, epoch))),
+                move |id, update| {
+                    assert_eq!(seen.get().map(|(at, _)| at), Some(id));
+                    let _ = tx.send((id, update));
+                },
+            );
+            assert_eq!(admitted.get(), Some((id, epoch)));
+            (id, rx)
+        };
+        let wait_done = async |rx: &mut UnboundedReceiver<(ImportId, Update)>,
+                               expected: ImportId|
+               -> Result<ImportCounts, ImportFailure> {
+            let budget = iptv_net::testing::scaled_duration(LIMIT);
+            tokio::time::timeout(budget, async {
+                loop {
+                    let (id, update) = rx.recv().await.expect("wizard update channel open");
+                    assert_eq!(id, expected);
+                    if let Update::Done(result) = update {
+                        return result;
+                    }
+                }
+            })
+            .await
+            .expect("timed out waiting for wizard terminal update")
+        };
+        let yield_until = async |what: &str, mut cond: Box<dyn FnMut() -> bool>| {
+            let budget = iptv_net::testing::scaled_duration(LIMIT);
+            tokio::time::timeout(budget, async {
+                while !cond() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+        };
+        let wait_gate = async |gate: crate::TestGate, what: &'static str| {
+            let budget = iptv_net::testing::scaled_duration(LIMIT);
+            tokio::task::spawn_blocking(move || {
+                assert!(gate.wait_entered(budget), "timed out waiting for {what}");
+                gate
+            })
+            .await
+            .unwrap()
+        };
+
+        let now = crate::time::now_unix();
+        let net = FixedNet {
+            playlist: Arc::from(
+                b"#EXTM3U\n#EXTINF:-1 tvg-id=\"ch.1\",One\nhttps://example.invalid/1.ts\n"
+                    .as_slice(),
+            ),
+            guide: Arc::from(
+                format!(
+                    "<tv><channel id=\"ch.1\"><display-name>One</display-name></channel>\
+                     <programme channel=\"ch.1\" start=\"{}\" stop=\"{}\"><title>Show</title></programme></tv>",
+                    iptv_epg::format_xmltv_time(now - 60),
+                    iptv_epg::format_xmltv_time(now + 3600),
+                )
+                .into_bytes(),
+            ),
+        };
+        let (released_tx, mut released_rx) = unbounded_channel();
+
+        run_with(
+            |ports| {
+                ports.network = Arc::new(net);
+                ports.documents = Some(Arc::new(RecordingDocs(released_tx)));
+            },
+            async |owner| {
+                let host = owner.host_handle();
+
+                // 1. Active owner waiting for required-guide commit after cancel:
+                //    a simultaneous second attempt fails with Busy and releases
+                //    its unused picked file, while the first owner still receives
+                //    its terminal durable-commit reply.
+                host.hold_reports(true);
+                let _release_first = ReleaseReports(host.clone());
+                let (id1, mut rx1) = start_wizard(&owner, job("Synthetic first", true, None));
+                let host_wait = host.clone();
+                yield_until(
+                    "first report parked after durable commit",
+                    Box::new(move || host_wait.reports_waiting() == 1),
+                )
+                .await;
+                owner.cancel_wizard_import(id1, true);
+
+                let (id2, mut rx2) =
+                    start_wizard(&owner, job("Synthetic busy", false, Some(BUSY_ORIGIN)));
+                assert!(id2.0 > id1.0);
+                let busy = wait_done(&mut rx2, id2)
+                    .await
+                    .expect_err("simultaneous wizard import must fail with Busy");
+                assert_eq!(busy.kind, FailureKind::Busy);
+                assert_eq!(
+                    tokio::time::timeout(
+                        iptv_net::testing::scaled_duration(LIMIT),
+                        released_rx.recv(),
+                    )
+                    .await
+                    .expect("timed out waiting for busy picked-file release")
+                    .as_deref(),
+                    Some(BUSY_ORIGIN),
+                    "early Busy must release unused picked file origin"
+                );
+                assert_eq!(
+                    owner
+                        .imports
+                        .wizard_import
+                        .borrow()
+                        .as_ref()
+                        .map(|(at, _)| *at),
+                    Some(id1),
+                    "Busy refusal must preserve the first owner's slot"
+                );
+
+                drop(_release_first);
+                let counts = wait_done(&mut rx1, id1)
+                    .await
+                    .expect("first owner waiting for commit must still receive durable Ok");
+                assert_eq!(counts.channels, 1);
+                assert!(owner.imports.wizard_import.borrow().is_none());
+
+                // 2. Immediate cancel (wait_for_commit = false) clears the slot so
+                //    retry succeeds; stale cancel and stale terminal report from
+                //    the canceled import cannot disturb the retry.
+                host.hold_reports(true);
+                let _release_stale = ReleaseReports(host.clone());
+                let (id3, mut rx3) = start_wizard(&owner, job("Synthetic stale", false, None));
+                let host_wait = host.clone();
+                yield_until(
+                    "stale report parked",
+                    Box::new(move || host_wait.reports_waiting() == 1),
+                )
+                .await;
+                owner.cancel_wizard_import(id3, false);
+                assert!(owner.imports.wizard_import.borrow().is_none());
+
+                let gate4 = host.hold_import_publication().unwrap();
+                let (id4, mut rx4) = start_wizard(&owner, job("Synthetic retry", false, None));
+                assert!(id4.0 > id3.0);
+                let gate4 = wait_gate(gate4, "retry publication gate").await;
+
+                owner.cancel_wizard_import(id3, false);
+                owner.cancel_wizard_import(id3, true);
+                let delivered_before = host.wizard_reports_delivered();
+                drop(_release_stale);
+                let host_wait = host.clone();
+                yield_until(
+                    "stale wizard report processed",
+                    Box::new(move || host_wait.wizard_reports_delivered() > delivered_before),
+                )
+                .await;
+                assert!(
+                    std::iter::from_fn(|| rx3.try_recv().ok())
+                        .all(|(_, u)| !matches!(u, Update::Done(_))),
+                    "canceled import must not deliver stale terminal report"
+                );
+                assert_eq!(
+                    owner
+                        .imports
+                        .wizard_import
+                        .borrow()
+                        .as_ref()
+                        .map(|(at, _)| *at),
+                    Some(id4)
+                );
+
+                gate4.release();
+                let counts = wait_done(&mut rx4, id4)
+                    .await
+                    .expect("retry after immediate cancel must succeed");
+                assert_eq!(counts.channels, 1);
+                assert!(owner.imports.wizard_import.borrow().is_none());
+            },
+        );
+    }
+
     fn run(test: impl AsyncFnOnce(Rc<Runtime>)) {
         run_with(|_| {}, test);
     }

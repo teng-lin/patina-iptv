@@ -18,6 +18,9 @@ impl Runtime {
 
     /// Starts a wizard import with a runtime-owned identity and the storage
     /// epoch that accepted the work before constructing its callback.
+    /// Only one wizard import may own the runtime slot at a time; a simultaneous
+    /// attempt receives a fresh identity followed by [`FailureKind::Busy`] while
+    /// the current owner stays intact.
     pub fn start_wizard_import(
         self: &Rc<Self>,
         job: crate::data::Job,
@@ -27,33 +30,42 @@ impl Runtime {
         let ticket = self.imports.wizard_tickets.get().wrapping_add(1).max(1);
         self.imports.wizard_tickets.set(ticket);
         let id = ImportId(ticket);
-        let cancel = CancelToken::new();
-        let previous = self
-            .imports
-            .wizard_import
-            .replace(Some((id, cancel.clone())));
-        if let Some((_, cancel)) = previous {
-            cancel.cancel();
-        }
         let services = self.services();
         let store_epoch = services.epoch();
-        on_admitted(id, store_epoch);
-        let refused = if !services.is_current() {
-            Some(FailureKind::Unavailable)
-        } else if cancel.is_canceled() {
-            Some(FailureKind::Canceled)
+        // A picked file that did not import is let go (#551).
+        let origin = crate::picked_files::origin_of(&job.source.config);
+        let cancel = if services.is_current() && self.imports.wizard_import.borrow().is_none() {
+            let cancel = CancelToken::new();
+            *self.imports.wizard_import.borrow_mut() = Some((id, cancel.clone()));
+            Some(cancel)
         } else {
             None
         };
+        on_admitted(id, store_epoch);
+        let refused = if !services.is_current() {
+            Some(FailureKind::Unavailable)
+        } else {
+            match cancel.as_ref() {
+                None => Some(FailureKind::Busy),
+                Some(cancel) if cancel.is_canceled() => Some(FailureKind::Canceled),
+                Some(_) => None,
+            }
+        };
         if let Some(kind) = refused {
-            if self.finish_wizard_import(id).is_some() {
+            if kind == FailureKind::Busy && self.has_tasks() && services.is_current() {
+                crate::picked_files::release_unused(self, [origin]);
+            }
+            let deliver = match cancel {
+                Some(_) => self.finish_wizard_import(id).is_some(),
+                None => true,
+            };
+            if deliver {
                 on_update(id, Update::Done(Err(ImportFailure::new(kind))));
             }
             return (id, store_epoch);
         }
+        let cancel = cancel.expect("accepted wizard import owns its cancel token");
         let owner = Rc::downgrade(self);
-        // A picked file that did not import is let go (#551).
-        let origin = crate::picked_files::origin_of(&job.source.config);
         crate::data::start_import_with(self, job, cancel, services.clone(), move |update| {
             let terminal = matches!(&update, Update::Done(_));
             if terminal && let Some(owner) = owner.upgrade() {
