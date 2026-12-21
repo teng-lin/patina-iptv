@@ -78,7 +78,6 @@ root/chrome.rs	store_startup_failure	entry-point	Startup recovery paints UI only
 root/chrome.rs	store_startup_failure_untracked	entry-point	The recovery page, picker availability, host work reply and recovery change/effect share one absent answer.
 root/chrome.rs	surface	forwarder	-
 root/chrome.rs	take_back_guard	entry-point	-
-root/chrome.rs	touched	builder-or-workflow	-
 root/epg_sources.rs	open	command	-
 root/external_player.rs	activate	command	-
 root/external_player.rs	active	fact	-

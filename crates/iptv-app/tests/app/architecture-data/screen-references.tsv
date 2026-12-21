@@ -76,8 +76,8 @@ Overlay::Organization	shell/app.rs	1
 Overlay::Organization	shell/back.rs	1
 Overlay::Organization	shell/input/modal_actions.rs	3
 Overlay::Organization	shell/overlays.rs	2
-Overlay::Parental	root/chrome.rs	1
 Overlay::Parental	shell/back.rs	1
+Overlay::Parental	shell/input.rs	1
 Overlay::Parental	shell/input/modal_actions.rs	3
 Overlay::Parental	shell/overlays.rs	2
 Overlay::PlaylistMenu	shell/app.rs	2

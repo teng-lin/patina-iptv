@@ -515,7 +515,7 @@ fn player_content(
     // This presentation controls the already-mounted native surface. The
     // catalog and settings are shared; overlays and input state are fresh.
     let local_touch =
-        crate::kit::facts::TouchHook::new(move || crate::root::chrome::touched(local));
+        crate::kit::facts::TouchHook::new(move || crate::wiring::navigation::touched(local));
     let (stores, render) = install_stores(local, parent, surface);
     let crate::stores::window::WindowStores {
         chrome: local_chrome,

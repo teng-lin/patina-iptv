@@ -97,7 +97,7 @@ pub(crate) use crate::shell::desktop::{
     pointer_entered, pointer_forget, show_main, with_window,
 };
 pub(crate) use crate::shell::input::{
-    bind as bind_input, context as input_context, window as input_window,
+    bind as bind_input, context as input_context, touched, window as input_window,
 };
 pub(crate) use crate::shell::keymap::media_toggle_override;
 

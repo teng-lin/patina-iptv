@@ -58,7 +58,7 @@ pub fn listen(ui: nsh_core::prelude::Owner) {
         return;
     };
     log::info!("iptv sound: listening to surface {surface}");
-    crate::root::chrome::touched(ui);
+    crate::wiring::navigation::touched(ui);
     let Some(player) = untracked(|| crate::root::player_windows::player_on(ui, surface)) else {
         return;
     };
