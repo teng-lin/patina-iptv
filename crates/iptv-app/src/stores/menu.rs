@@ -1147,7 +1147,9 @@ impl MenuStore {
     }
 
     pub(crate) fn close_description(&self) {
-        self.description.set(None);
+        if self.description.with_untracked(Option::is_some) {
+            self.description.set(None);
+        }
     }
 
     pub(crate) fn has_group_options(&self, entry: usize) -> bool {

@@ -81,6 +81,10 @@ CLAIMS = {
         "edited_source_rejects_stale_failure",
     ),
     "RootStore": (
+        "single_lookup_equiv_repeated",
+        "absent_and_installing_reads_false",
+        "stale_retained_snapshot_counterexample",
+        "reresolve_avoids_stale_snapshot",
         "ambient_lookup_leaks_parent_during_install",
         "child_install_and_replace_positive",
         "installing_hides_parent_store",
@@ -133,6 +137,12 @@ CLAIMS = {
     ),
 }
 MUTATIONS = (
+    (
+        "RootStore",
+        "  cond (eqb (lookupLocalChild st) 0) wsNone (wsReady (lookupLocalChild st))",
+        "  wsReady (lookupLocalChild st)",
+        "absent_and_installing_reads_false",
+    ),
     (
         "ChromeFacts",
         "| cbActive tgt ↦ record { lookup = cnReady (record s { buf = cbInactive; updates = suc s.updates }); consumed = true; target = tgt }",
@@ -247,7 +257,7 @@ COMPANIONS = {
     "ChromeFacts": [
         (
             "iptv-app/src/root/panels.rs",
-            "take_active_channel_number_distinguishes_inactive_unresolved_and_resolved",
+            "take_channel_number_distinguishes_modes_absence_and_disposal",
         ),
         (
             "iptv-app/src/shell/startup_view.rs",
@@ -377,6 +387,10 @@ COMPANIONS = {
         ),
     ],
     "RootStore": [
+        (
+            "iptv-app/src/shell/back.rs",
+            "back_controls_tracks_description_and_handles_missing_and_disposed_owners",
+        ),
         (
             "iptv-app/src/stores/fakes/window_tests.rs",
             "w_typed_main_stores_are_hidden_during_secondary_construction",

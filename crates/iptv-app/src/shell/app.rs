@@ -92,8 +92,8 @@ pub fn App() -> impl IntoElement {
     };
     let owner = Rc::new(runtime_owner::new_runtime(directory.clone()));
     let host_owner = owner.host_handle();
-    runtime_owner::install_root(owner);
-    if let Err(error) = runtime().lock_storage() {
+    runtime_owner::install_root(Rc::clone(&owner));
+    if let Err(error) = owner.lock_storage() {
         let message = error.message();
         return nsh_core::element::desktop::window()
             .id("main")
@@ -109,7 +109,7 @@ pub fn App() -> impl IntoElement {
     // The host stop callback can flush this root as soon as it owns storage.
     cleanup(host::register_host_stop(host_owner));
     host::diagnostics::seed_roots(&directory);
-    if !runtime().restore_is_pending() {
+    if !owner.restore_is_pending() {
         host::diagnostics::set_panic_dir(&directory);
     }
     // Restore validation can decrypt/migrate SQLite and copied documents. It
@@ -117,7 +117,7 @@ pub fn App() -> impl IntoElement {
     let outcome = signal(None::<Result<(), &'static str>>);
     let (tx, rx) = futures_channel::oneshot::channel();
     let started = host::background("iptv-bootstrap", {
-        let activate = runtime().restore_activation();
+        let activate = owner.restore_activation();
         move || {
             let result = match activate() {
                 Ok(()) => Ok(()),
@@ -1557,8 +1557,7 @@ pub(crate) fn toggle_panels(ui: nsh_core::prelude::Owner) {
         return;
     }
     // An iPad's tap on the video beside the channel list closes it.
-    if IOS && untracked(|| crate::root::channels_list::is_open(ui)) {
-        crate::root::channels_list::close(ui);
+    if IOS && crate::root::channels_list::close_if_open(ui) {
         return;
     }
     if untracked(|| multiview::is_open(ui)) {

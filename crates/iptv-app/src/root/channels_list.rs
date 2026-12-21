@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use iptv_nav::Action;
-use iptv_presentation::channel_list::{ChannelList, ListMode, ListPane};
+use iptv_presentation::channel_list::{ChannelList, ListMode};
 use iptv_presentation::lists::{ChannelList as Rows, FAVORITES, RECENT, VisibleEntries};
 use nsh_core::prelude::*;
 
@@ -252,17 +252,13 @@ pub(crate) fn state(owner: Owner) -> Option<ChannelList> {
 }
 
 pub(crate) fn state_untracked(owner: Owner) -> Option<ChannelList> {
-    store(owner).and_then(ChannelsListStore::state_untracked)
+    untracked(|| state(owner))
 }
 
 pub(crate) fn set_state(owner: Owner, state: Option<ChannelList>) {
     if let Some(s) = store(owner) {
         s.set_state(state);
     }
-}
-
-pub(crate) fn pane(owner: Owner) -> Option<ListPane> {
-    store(owner).and_then(|s| s.state().map(|c| c.pane))
 }
 
 pub(crate) fn preview_rect(owner: Owner, width: f32, _height: f32) -> Option<(f32, f32, f32, f32)> {
@@ -284,15 +280,7 @@ pub(crate) fn close(owner: Owner) {
 /// Closes the channel list if it is currently open without subscribing to its
 /// open state, avoiding `on_list_closed` side effects when already closed.
 pub(crate) fn close_if_open(owner: Owner) -> bool {
-    let Some(s) = store(owner) else {
-        return false;
-    };
-    if s.is_open_untracked() {
-        s.close();
-        true
-    } else {
-        false
-    }
+    store(owner).is_some_and(ChannelsListStore::close_if_open)
 }
 
 pub(crate) fn key(owner: Owner, action: Action) {

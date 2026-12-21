@@ -92,6 +92,30 @@ class CouplingReportTests(unittest.TestCase):
         self.assertIn("Architecture counts are not available for both revisions.", unscanned)
         self.assertNotIn("### Architecture count changes", unscanned)
 
+    def test_operation_budgets_do_not_offset_growth_in_a_different_owner(self):
+        base = {
+            ("root-forwarders", "root/old.rs"): 3,
+            ("ambient-service-calls", "guide"): 4,
+            ("ambient-service-calls", "playback"): 1,
+        }
+        head = {
+            ("root-forwarders", "root/new.rs"): 2,
+            ("ambient-service-calls", "guide"): 2,
+            ("ambient-service-calls", "playback"): 2,
+        }
+        lines = []
+        REPORT.count_changes(lines, head, base)
+        text = "\n".join(lines)
+        self.assertIn("| Root forwarders | 2 | 3 | root/new.rs (+2) |", text)
+        self.assertIn("| Ambient calls | 4 | 5 | playback (+1) |", text)
+        self.assertNotIn("old.rs (+", text)
+        lines.clear()
+        REPORT.count_changes(lines, head, head)
+        self.assertIn("| Root forwarders | 2 | 2 | — |", lines)
+        lines.clear()
+        REPORT.count_changes(lines, head, None)
+        self.assertNotIn("budgets", "\n".join(lines))
+
     def test_missing_and_malformed_lists(self):
         self.assertIsNone(REPORT.load_rows(self.base, "missing", 2))
         with self.assertRaisesRegex(ValueError, "has no converted-store-needs.tsv"):

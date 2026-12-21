@@ -941,6 +941,68 @@ mod tests {
             .collect()
     }
 
+    // Only pairs observed on the same control-flow path are candidates.
+    // Independent overlay arms and separate event handlers remain legal.
+    fn rebuilt_operations(app: &[Source]) -> Vec<String> {
+        super::super::categories::candidates(app, &[])
+            .into_iter()
+            .filter(|row| {
+                let mut fields = row.rsplit('\t');
+                let second = fields.next();
+                let first = fields.next();
+                matches!(
+                    (first, second),
+                    (
+                        Some(
+                            "root::channels_list::is_open"
+                                | "root::channels_list::is_open_untracked"
+                        ),
+                        Some("root::channels_list::close")
+                    ) | (
+                        Some("root::panels::channel_number_active"),
+                        Some("root::panels::take_channel_number")
+                    ) | (
+                        Some("root::menu::is_menu_open"),
+                        Some("root::menu::is_description_open")
+                    )
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn input_callers_reuse_conditional_close_number_take_and_menu_visibility() {
+        let violations = rebuilt_operations(&app());
+        assert!(
+            violations.is_empty(),
+            "Use close_if_open, ActiveOnly or is_any_open:\n{}",
+            violations.join("\n")
+        );
+    }
+
+    #[test]
+    fn input_decisions_distinguish_aliases_from_independent_branches() {
+        let source = Source::parse(
+            "shell/input.rs",
+            "x",
+            r#"
+            use crate::root::channels_list as list;
+            fn toggle() { if list::is_open(ui) { list::close(ui); } }
+            fn back() {
+                if crate::root::panels::channel_number_active(ui) {
+                    crate::root::panels::take_channel_number(ui, mode);
+                }
+            }
+            fn menu() { crate::root::menu::is_menu_open(ui) || crate::root::menu::is_description_open(ui) }
+            fn other() { if flag { list::is_open(ui); } else { list::close(ui); } }
+        "#,
+        );
+        let rows = rebuilt_operations(&[source]);
+        let mut functions: Vec<_> = rows.iter().map(|r| r.split('\t').nth(1).unwrap()).collect();
+        functions.sort_unstable();
+        assert_eq!(functions, ["back", "menu", "toggle"]);
+    }
+
     #[test]
     fn every_source_file_has_a_feature_or_is_not_feature_code() {
         let analysis = analyze(&app());

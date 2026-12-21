@@ -426,6 +426,14 @@ pub fn resolve_live(schedule: &dyn Schedule, target: &ChannelTarget) -> Option<u
     (live_identity(schedule, row) == target.identity).then_some(row)
 }
 
+/// Resolve a playlist key and its identity against the same schedule snapshot.
+pub fn live_identity_for_key(
+    schedule: &dyn Schedule,
+    key: &str,
+) -> Option<iptv_core::live::Identity> {
+    live_identity(schedule, schedule.find_channel(key)?)
+}
+
 /// Durable identity for a stored live channel, independent of its global row.
 /// Read the local channel by reference so focus changes never copy its stream.
 pub fn live_identity(schedule: &dyn Schedule, channel: usize) -> Option<iptv_core::live::Identity> {

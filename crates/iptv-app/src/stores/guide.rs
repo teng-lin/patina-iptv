@@ -25,6 +25,7 @@ use crate::kit::guide_appearance::NowLine;
 /// Read-only projection of one window's guide state.
 #[derive(Clone)]
 pub(crate) struct GuideFacts {
+    focus: Signal<Focus>,
     list: Signal<Rc<ChannelList>>,
     pub(crate) game_guide: Option<Rc<GameGuide>>,
 }
@@ -33,6 +34,13 @@ impl GuideFacts {
     /// The displayed channel number for `channel` in the current list.
     pub(crate) fn channel_number(self, channel: usize, catalog: &dyn Schedule) -> u32 {
         self.list.with(|l| l.number_of(channel, catalog))
+    }
+
+    /// Whether the focused group is still waiting for its list to be mounted.
+    pub(crate) fn group_preview_owed_untracked(&self) -> bool {
+        let shown = self.list.with_untracked(|list| list.entry());
+        self.focus
+            .with_untracked(|focus| focus.pending_preview(shown).is_some())
     }
 }
 
@@ -392,6 +400,7 @@ impl GuideStore {
 
     pub(crate) fn facts(&self) -> GuideFacts {
         GuideFacts {
+            focus: self.focus,
             list: self.list,
             game_guide: self.game_guide.get(),
         }
@@ -458,10 +467,6 @@ impl GuideStore {
 
     pub(crate) fn list_channel(&self, row: usize) -> Option<usize> {
         self.list.with(|l| l.channel(row))
-    }
-
-    pub(crate) fn list_channel_untracked(&self, row: usize) -> Option<usize> {
-        self.list.with_untracked(|l| l.channel(row))
     }
 
     pub(crate) fn visible_rows(&self) -> Option<(usize, usize)> {

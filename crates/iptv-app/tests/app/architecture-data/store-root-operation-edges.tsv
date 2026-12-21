@@ -33,9 +33,7 @@ guide/lists.rs	root::guide::focus_channel
 guide/lists.rs	root::guide::focus_pane
 guide/lists.rs	root::guide::focus_preview
 guide/lists.rs	root::guide::focus_untracked
-guide/lists.rs	root::guide::group_preview_owed_untracked
 guide/lists.rs	root::guide::list_channel
-guide/lists.rs	root::guide::list_channel_untracked
 guide/lists.rs	root::guide::list_entry
 guide/lists.rs	root::guide::list_entry_untracked
 guide/lists.rs	root::guide::list_rc
@@ -142,8 +140,9 @@ playback/browse_playback.rs	root::player::pending_zap
 playback/browse_playback.rs	root::player::surface_channel_mode
 playback/browse_playback.rs	root::player::surface_play_untracked
 playback/browse_playback.rs	root::player::touch_zapped_untracked
-playback/browse_playback.rs	root::shared::guide_source
+playback/browse_playback.rs	root::shared::guide_data
 playback/browse_playback.rs	root::shared::library_catalog_shown
+playback/browse_playback.rs	root::shared::library_shown
 playback/browse_playback.rs	root::shared::library_shown_untracked
 playback/browse_playback.rs	root::shared::now_ms
 playback/browse_playback.rs	root::sports::visible
@@ -798,7 +797,6 @@ root/panels.rs	root::guide::focus_now
 root/panels.rs	root::media::delay_ms
 root/panels.rs	root::media::sleep_remaining_minutes
 root/panels.rs	root::menu::close_description
-root/panels.rs	root::menu::is_description_open_untracked
 root/panels.rs	root::pip::disabled_reason
 root/panels.rs	root::pip::offered_in_strip
 root/panels.rs	root::play_bar::captures
@@ -827,6 +825,7 @@ root/panels.rs	root::sports_watch::replay_labels
 root/panels.rs	root::sports_watch::retry_channel
 root/panels.rs	root::sports_watch::score_privacy
 root/panels.rs	root::sports_watch::unverified_badge
+root/panels.rs	stores::panels::ChannelNumberTake
 root/panels.rs	stores::panels::MainHealthFact
 root/panels.rs	stores::panels::PanelCommand
 root/panels.rs	stores::panels::PanelGame
@@ -1130,8 +1129,7 @@ root/sports_watch.rs	root::chrome::mode
 root/sports_watch.rs	root::guide::focus_now
 root/sports_watch.rs	root::live_tune::PriorLive
 root/sports_watch.rs	root::live_tune::cancel
-root/sports_watch.rs	root::live_tune::channel_identity
-root/sports_watch.rs	root::live_tune::current_channel
+root/sports_watch.rs	root::live_tune::current_key
 root/sports_watch.rs	root::live_tune::play_recent
 root/sports_watch.rs	root::live_tune::played_live_key
 root/sports_watch.rs	root::live_tune::previous_key
@@ -1159,6 +1157,7 @@ root/sports_watch.rs	root::play_bar::strip_open
 root/sports_watch.rs	root::player::can_return
 root/sports_watch.rs	root::player::playback
 root/sports_watch.rs	root::player::surface
+root/sports_watch.rs	root::shared::data_version
 root/sports_watch.rs	root::sports::choice_for
 root/sports_watch.rs	root::sports::has_own_hub
 root/sports_watch.rs	root::sports::main_window
@@ -1196,7 +1195,6 @@ root/sports_watch/selection_orders_tests.rs	root::sports_tune::provide
 root/sports_watch/selection_orders_tests.rs	stores::fakes::playback_controllers_tests
 root/sports_watch/selection_orders_tests.rs	stores::shared::SharedCommand
 root/sports_watch/tune_orders_tests.rs	root::live_tune::LiveTuneEpoch
-root/sports_watch/tune_orders_tests.rs	root::live_tune::current_channel
 root/sports_watch/tune_orders_tests.rs	root::live_tune::notify
 root/sports_watch/tune_orders_tests.rs	root::live_tune::tune_registered
 root/sports_watch/tune_orders_tests.rs	root::player::PlayerCommand
@@ -1298,8 +1296,7 @@ screens/vod_view/empty.rs	stores::vod::VodStore
 shell/app.rs	root::cast::airplay_picker
 shell/app.rs	root::cast::hooks
 shell/app.rs	root::channels_list::build_channels_list_store
-shell/app.rs	root::channels_list::close
-shell/app.rs	root::channels_list::is_open
+shell/app.rs	root::channels_list::close_if_open
 shell/app.rs	root::chooser::build_chooser_store
 shell/app.rs	root::chrome::ChromeCommand
 shell/app.rs	root::chrome::apply
@@ -1440,11 +1437,12 @@ shell/back.rs	root::menu::back
 shell/back.rs	root::menu::is_any_open
 shell/back.rs	root::multiview::picker_is_open
 shell/back.rs	root::multiview::picker_key
+shell/back.rs	root::panels::ChannelNumberTake
 shell/back.rs	root::panels::PanelCommand
 shell/back.rs	root::panels::channel_number_active
 shell/back.rs	root::panels::command
 shell/back.rs	root::panels::shown
-shell/back.rs	root::panels::take_active_channel_number
+shell/back.rs	root::panels::take_channel_number
 shell/back.rs	root::play_bar::back_from
 shell/back.rs	root::play_bar::hide
 shell/back.rs	root::play_bar::shows
@@ -1484,7 +1482,7 @@ shell/exit_confirmation.rs	root::chrome::apply
 shell/exit_confirmation.rs	root::chrome::exit_deadline_untracked
 shell/exit_confirmation.rs	root::shared::now_ms
 shell/exit_confirmation.rs	stores::chrome::ChromeStore
-shell/input.rs	root::channels_list::pane
+shell/input.rs	root::channels_list::state
 shell/input.rs	root::chrome::ChromeCommand
 shell/input.rs	root::chrome::apply
 shell/input.rs	root::chrome::input
@@ -1572,14 +1570,13 @@ shell/input/modal_actions.rs	stores::window::WindowSet.parental
 shell/input/modal_actions.rs	stores::window::WindowSet.regular
 shell/input/number.rs	root::guide::list_rc_untracked
 shell/input/number.rs	root::live_tune::enter_after
+shell/input/number.rs	root::panels::ChannelNumberTake
 shell/input/number.rs	root::panels::Started
 shell/input/number.rs	root::panels::backspace_digit
 shell/input/number.rs	root::panels::channel_number_active
 shell/input/number.rs	root::panels::channel_number_digits
-shell/input/number.rs	root::panels::expire_channel_number
 shell/input/number.rs	root::panels::present_started
 shell/input/number.rs	root::panels::push_digit
-shell/input/number.rs	root::panels::take_active_channel_number
 shell/input/number.rs	root::panels::take_channel_number
 shell/input/number.rs	root::player::surface
 shell/input/player_actions.rs	root::cast::store

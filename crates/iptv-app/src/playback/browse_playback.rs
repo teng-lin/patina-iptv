@@ -10,24 +10,50 @@ use iptv_presentation::channel_list::ListPane;
 use nsh_core::prelude::*;
 use std::time::Duration;
 
-fn pending_zap_valid(target: &Target, shown_source: Option<i64>) -> bool {
-    target.source == shown_source && resolve(target).is_some()
+/// Lazily reads `library_shown` at most once per synchronous evaluation so
+/// branches that never inspect a source do not subscribe to library changes.
+fn shown_source(ui: Owner) -> impl Fn() -> Option<i64> {
+    let source =
+        std::cell::LazyCell::new(move || crate::root::shared::library_shown(ui).map(|s| s.0));
+    move || *source
+}
+
+fn pending_zap_valid(schedule: &dyn Schedule, target: &Target, shown_source: Option<i64>) -> bool {
+    target.source == shown_source && resolve_in(schedule, target).is_some()
 }
 
 fn current(ui: nsh_core::prelude::Owner) -> Option<Target> {
+    current_for(ui, &*crate::wiring::runtime_owner::schedule())
+}
+
+fn current_for(ui: nsh_core::prelude::Owner, schedule: &dyn Schedule) -> Option<Target> {
     if crate::root::sports::visible(ui) {
         return None;
     }
-    let shown_source = crate::root::shared::guide_source(ui);
+    crate::root::shared::guide_data(ui);
+    current_with(
+        ui,
+        schedule,
+        crate::root::player::pending_zap(ui),
+        shown_source(ui),
+    )
+}
+
+fn current_with(
+    ui: nsh_core::prelude::Owner,
+    schedule: &dyn Schedule,
+    pending_zap: Option<Target>,
+    shown_source: impl Fn() -> Option<i64>,
+) -> Option<Target> {
     let context = crate::wiring::navigation::input_context(&ui);
-    if let Some(target) = crate::root::player::pending_zap(ui)
+    if let Some(target) = pending_zap
         && matches!(
             context,
             Context::Player | Context::Controls | Context::ChannelList
         )
-        && target.source == shown_source
+        && target.source == shown_source()
     {
-        return resolve(&target).map(|_| target);
+        return resolve_in(schedule, &target).map(|_| target);
     }
     let (ch, surface) = match context {
         Context::ChannelList if !crate::playback::multiview::picking(ui) => {
@@ -37,10 +63,13 @@ fn current(ui: nsh_core::prelude::Owner) -> Option<Target> {
             }
             (crate::root::guide::list_channel(ui, c.row)?, Surface::List)
         }
-        Context::Guide
-            if crate::root::chrome::mode(ui) != ViewMode::Fullscreen
-                && crate::root::guide::focus_pane(ui) == iptv_presentation::guide::Pane::Guide =>
-        {
+        Context::Guide => {
+            let mode = crate::root::chrome::mode(ui);
+            if mode == ViewMode::Fullscreen
+                || crate::root::guide::focus_pane(ui) != iptv_presentation::guide::Pane::Guide
+            {
+                return None;
+            }
             let v = crate::guide::lists::view(ui);
             let focus = crate::root::guide::focus(ui);
             let live = focus.program(&v).airing(focus.now) == Airing::Live;
@@ -49,7 +78,7 @@ fn current(ui: nsh_core::prelude::Owner) -> Option<Target> {
             // without leaving the channel: a waiting choice stays, and
             // panning back starts no preview again.
             if !live {
-                let key = crate::wiring::runtime_owner::schedule().channel_key(ch)?;
+                let key = schedule.channel_key(ch)?;
                 let held = crate::root::guide::pan_anchor(ui)
                     .as_ref()
                     .is_some_and(|a| a.holds(&key, &focus));
@@ -59,7 +88,7 @@ fn current(ui: nsh_core::prelude::Owner) -> Option<Target> {
             }
             (
                 ch,
-                if crate::root::chrome::mode(ui) == ViewMode::Overlay {
+                if mode == ViewMode::Overlay {
                     Surface::Overlay
                 } else {
                     Surface::Guide
@@ -68,12 +97,7 @@ fn current(ui: nsh_core::prelude::Owner) -> Option<Target> {
         }
         _ => return None,
     };
-    capture(
-        &*crate::wiring::runtime_owner::schedule(),
-        ch,
-        shown_source,
-        surface,
-    )
+    capture(schedule, ch, shown_source(), surface)
 }
 
 fn capture(
@@ -89,8 +113,12 @@ fn capture(
     })
 }
 
+fn resolve_in(schedule: &dyn Schedule, target: &Target) -> Option<usize> {
+    resolve_live(schedule, &target.channel)
+}
+
 pub(super) fn resolve(target: &Target) -> Option<usize> {
-    resolve_live(&*crate::wiring::runtime_owner::schedule(), &target.channel)
+    resolve_in(&*crate::wiring::runtime_owner::schedule(), target)
 }
 
 /// Sports hub choices share the Guide delay, even when autoplay is off.
@@ -169,10 +197,11 @@ pub fn select(ui: Owner, channel: usize) {
 fn run(ui: Owner, selected: Option<usize>) {
     // Revalidate before using a queued identity. Making a choice retires an
     // earlier wait immediately, even if the new choice still has a delay.
-    let target = current(ui);
+    let schedule = crate::wiring::runtime_owner::schedule();
+    let target = current_for(ui, &*schedule);
     if let Some(channel) = selected {
         // Never redirect an explicit choice to an unrelated focus or pending zap.
-        if target.as_ref().and_then(resolve) != Some(channel) {
+        if target.as_ref().and_then(|t| resolve_in(&*schedule, t)) != Some(channel) {
             return;
         }
         on_browse(ui, BrowseReport::Chose(Some(channel)));
@@ -191,7 +220,7 @@ fn run(ui: Owner, selected: Option<usize>) {
             fullscreen,
             chosen,
         }) => {
-            let channel = resolve(&target);
+            let channel = resolve_in(&*schedule, &target);
             on_browse(ui, BrowseReport::Chose(channel));
             let cancel_pending_zap = || {
                 crate::root::player::command(
@@ -256,11 +285,10 @@ fn run(ui: Owner, selected: Option<usize>) {
             }
         }
         Some(Effect::Fullscreen) => {
-            if let Some(channel) = current(ui).and_then(|t| resolve(&t))
+            if let Some(channel) =
+                current_for(ui, &*schedule).and_then(|t| resolve_in(&*schedule, &t))
                 && playing_live(ui, channel)
-                && crate::wiring::runtime_owner::schedule()
-                    .playback_eligibility(channel)
-                    .is_allowed()
+                && schedule.playback_eligibility(channel).is_allowed()
             {
                 full(ui);
             }
@@ -319,10 +347,14 @@ pub fn bind(ui: nsh_core::prelude::Owner) {
         }
     });
     effect(move || {
-        let shown_source = crate::root::shared::guide_source(ui);
-        if let Some(zap) = crate::root::player::pending_zap(ui)
-            && !pending_zap_valid(&zap, shown_source)
+        crate::root::shared::guide_data(ui);
+        let schedule = crate::wiring::runtime_owner::schedule();
+        let shown_source = shown_source(ui);
+        let mut pending_zap = crate::root::player::pending_zap(ui);
+        if let Some(zap) = pending_zap.as_ref()
+            && !pending_zap_valid(&*schedule, zap, shown_source())
         {
+            pending_zap = None;
             untracked(|| {
                 crate::root::player::command(
                     ui,
@@ -330,9 +362,13 @@ pub fn bind(ui: nsh_core::prelude::Owner) {
                 )
             });
         }
-        let target = current(ui);
+        let target = if crate::root::sports::visible(ui) {
+            None
+        } else {
+            current_with(ui, &*schedule, pending_zap, shown_source)
+        };
         let p = policy_for(ui, target.as_ref());
-        let playing_live_key = live_key(crate::root::player::surface_channel_mode(ui));
+        let playing_live_key = live_key(&*schedule, crate::root::player::surface_channel_mode(ui));
         untracked(|| {
             crate::root::guide::command(
                 ui,
@@ -350,10 +386,10 @@ pub fn bind(ui: nsh_core::prelude::Owner) {
 
 /// The key of the channel playing live on the surface: the preview the
 /// browse timer counts as already tuned. A catch-up or nothing has none.
-fn live_key(play: crate::SurfacePlay) -> Option<String> {
+fn live_key(schedule: &dyn Schedule, play: crate::SurfacePlay) -> Option<String> {
     play.channel()
         .filter(|_| play.playback() == Playback::Live)
-        .and_then(|c| crate::wiring::runtime_owner::schedule().channel_key(c))
+        .and_then(|c| schedule.channel_key(c))
 }
 
 /// The channel a full-screen zap waits to tune (`guide.switch_delay`):
@@ -821,10 +857,9 @@ mod live_key_tests {
     fn only_a_channel_playing_live_is_the_tuned_preview() {
         with_fixture(|fx| {
             let ui = fx.owner;
-            let key = crate::wiring::runtime_owner::schedule()
-                .channel_key(1)
-                .expect("a generated channel key");
-            let here = || live_key(crate::root::player::surface_channel_mode(ui));
+            let schedule = crate::wiring::runtime_owner::schedule();
+            let key = schedule.channel_key(1).expect("a generated channel key");
+            let here = || live_key(&*schedule, crate::root::player::surface_channel_mode(ui));
             assert_eq!(here(), None, "nothing plays");
 
             crate::root::player::command(ui, PlayerCommand::SetPlaying(Some(1)));
@@ -848,13 +883,13 @@ mod live_key_tests {
         with_fixture(|fx| {
             let schedule = crate::wiring::runtime_owner::schedule();
             let target = capture(&*schedule, 0, Some(7), Surface::Player).unwrap();
-            assert!(pending_zap_valid(&target, Some(7)));
+            assert!(pending_zap_valid(&*schedule, &target, Some(7)));
             assert!(
-                !pending_zap_valid(&target, Some(8)),
+                !pending_zap_valid(&*schedule, &target, Some(8)),
                 "mismatched library source invalidates pending zap"
             );
             assert!(
-                !pending_zap_valid(&target, None),
+                !pending_zap_valid(&*schedule, &target, None),
                 "clearing library filter invalidates source-scoped pending zap"
             );
             let stale = capture(
@@ -865,8 +900,73 @@ mod live_key_tests {
             )
             .unwrap();
             assert!(
-                !pending_zap_valid(&stale, Some(7)),
+                !pending_zap_valid(&*schedule, &stale, Some(7)),
                 "matching source with unresolvable channel invalidates pending zap"
+            );
+            fx.dispose();
+        });
+    }
+
+    #[test]
+    fn current_preserves_guide_invalidation_without_subscribing_to_library_when_unused() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use iptv_library::SourceId;
+
+        use crate::root::chrome::{self, ChromeCommand};
+        use crate::root::shared::{self, SharedCommand};
+
+        with_fixture(|fx| {
+            let ui = fx.owner;
+            // Fullscreen with no pending zap: current() returns None without
+            // reading library_shown, while still subscribing to guide_data.
+            chrome::apply(
+                ui,
+                ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen),
+            );
+            let runs = Rc::new(Cell::new(0usize));
+            let runs_fx = Rc::clone(&runs);
+            let observed = ui.run(move || {
+                computed(move || {
+                    runs_fx.set(runs_fx.get() + 1);
+                    current(ui)
+                })
+            });
+            assert_eq!(observed.get(), None);
+            assert_eq!(runs.get(), 1);
+
+            shared::apply(ui, SharedCommand::SetLibraryShown(Some(SourceId(7))));
+            assert_eq!(observed.get(), None);
+            assert_eq!(
+                runs.get(),
+                1,
+                "unused library_shown must not invalidate current()"
+            );
+
+            shared::apply(ui, SharedCommand::BumpDataVersion);
+            assert_eq!(observed.get(), None);
+            assert_eq!(runs.get(), 2, "guide_data must still invalidate current()");
+
+            // Negative control: once a pending zap exists in Player context,
+            // current() must subscribe to library_shown and invalidate on change.
+            let schedule = crate::wiring::runtime_owner::schedule();
+            let target = capture(&*schedule, 0, Some(7), Surface::Player).unwrap();
+            crate::root::player::command(
+                ui,
+                PlayerCommand::SchedulePendingZap {
+                    target: target.clone(),
+                    touch: false,
+                },
+            );
+            assert_eq!(observed.get(), Some(target));
+            let after_zap = runs.get();
+            shared::apply(ui, SharedCommand::SetLibraryShown(Some(SourceId(8))));
+            assert_eq!(observed.get(), None);
+            assert_eq!(
+                runs.get(),
+                after_zap + 1,
+                "active pending zap must track library_shown"
             );
             fx.dispose();
         });

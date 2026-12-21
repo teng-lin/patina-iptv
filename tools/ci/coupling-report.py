@@ -549,6 +549,22 @@ def count_changes(out, head, base):
     if head is None or base is None:
         out.extend(["", "Architecture counts are not available for both revisions."])
         return
+    # Compare each owner with its own merge-base budget. A reduction in one
+    # feature cannot hide new lookups in another, even if the app total fell.
+    budgets = []
+    for measure, label in (("root-forwarders", "Root forwarders"), ("ambient-service-calls", "Ambient calls")):
+        current = {scope: n for (name, scope), n in head.items() if name == measure}
+        prior = {scope: n for (name, scope), n in base.items() if name == measure}
+        if not current or not prior:
+            continue
+        growth = [
+            f"{scope} (+{n - prior.get(scope, 0)})"
+            for scope, n in sorted(current.items()) if n > prior.get(scope, 0)
+        ]
+        budgets.append((label, sum(current.values()), sum(prior.values()), ", ".join(growth) or "—"))
+    if budgets:
+        heading(out, "Operation budgets (advisory)", ("Measure", "Head", "Merge base", "Over budget by scope"), budgets)
+        out.append("\nReview each increase against the caller obligations it removes. New scopes start at zero.")
     rows = []
     for key in sorted(head.keys() | base.keys()):
         current, previous = head.get(key, 0), base.get(key, 0)

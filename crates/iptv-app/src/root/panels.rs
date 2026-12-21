@@ -17,7 +17,7 @@ use nsh_core::time::Instant;
 use crate::ViewMode;
 use crate::shell::ports::panels::LivePanelsPort;
 pub(crate) use crate::stores::panels::{
-    MainHealthFact, PanelCommand, PanelsHooks, PanelsStore, SwipePreview,
+    ChannelNumberTake, MainHealthFact, PanelCommand, PanelsHooks, PanelsStore, SwipePreview,
 };
 use crate::stores::window::WindowSet;
 
@@ -240,7 +240,7 @@ pub(crate) fn captures_input(owner: Owner) -> bool {
 }
 
 pub(crate) fn snapshot_untracked(owner: Owner) -> Panels {
-    store(owner).map_or_else(Panels::default, PanelsStore::panels_snapshot_untracked)
+    untracked(|| store(owner).map_or_else(Panels::default, PanelsStore::panels_snapshot))
 }
 
 pub(crate) fn command(owner: Owner, cmd: PanelCommand) {
@@ -301,9 +301,7 @@ pub(crate) fn touch_zap_zap(owner: Owner, direction: SwipeDirection) {
     if crate::root::chooser::is_any_open_untracked(owner) {
         crate::wiring::navigation::close_chooser(owner);
     }
-    if crate::root::menu::is_description_open_untracked(owner) {
-        crate::root::menu::close_description(owner);
-    }
+    crate::root::menu::close_description(owner);
     crate::playback::browse_playback::zap_by(owner, to, true);
     if !crate::root::play_bar::keep_if_shown(owner, None) {
         show_playing(owner);
@@ -383,23 +381,14 @@ pub(crate) fn backspace_digit(
     }
 }
 
-pub(crate) fn expire_channel_number(owner: Owner) -> Option<ChannelId> {
-    store(owner).and_then(PanelsStore::expire_channel_number)
-}
-
-pub(crate) fn take_channel_number(owner: Owner) -> Option<ChannelId> {
-    store(owner).and_then(PanelsStore::take_channel_number)
-}
-
-/// Consumes an active channel-number entry without subscribing to it.
-/// Returns `None` when no entry is active (or `PanelsStore` is absent), and
-/// `Some(target)` when an active entry was cleared.
-pub(crate) fn take_active_channel_number(owner: Owner) -> Option<Option<ChannelId>> {
-    let store = store(owner)?;
-    if !untracked(|| store.channel_number_active()) {
-        return None;
-    }
-    Some(store.take_channel_number())
+/// Consumes a channel-number entry according to `mode`.
+/// Returns `None` when `PanelsStore` is absent, or when `Clear`/`ActiveOnly`
+/// finds no active entry.
+pub(crate) fn take_channel_number(
+    owner: Owner,
+    mode: ChannelNumberTake,
+) -> Option<Option<ChannelId>> {
+    store(owner).and_then(|s| s.take_channel_number(mode))
 }
 
 #[cfg(test)]
@@ -411,15 +400,20 @@ mod channel_number_tests {
     use crate::stores::window::FixtureStores;
 
     #[test]
-    fn take_active_channel_number_distinguishes_inactive_unresolved_and_resolved() {
+    fn take_channel_number_distinguishes_modes_absence_and_disposal() {
         let rt = nsh_core::element::Runtime::default();
         let _entered = rt.enter();
 
-        // Missing PanelsStore: None, no panic.
+        // Missing PanelsStore: None across all modes, no panic.
         let (empty, ()) = nsh_core::element::create_root(|| {
             FixtureStores::default().provide();
         });
-        assert_eq!(take_active_channel_number(empty), None);
+        assert_eq!(
+            take_channel_number(empty, ChannelNumberTake::ActiveOnly),
+            None
+        );
+        assert_eq!(take_channel_number(empty, ChannelNumberTake::Clear), None);
+        assert_eq!(take_channel_number(empty, ChannelNumberTake::Expire), None);
         empty.dispose();
 
         let (owner, ()) = nsh_core::element::create_root(|| {
@@ -427,32 +421,55 @@ mod channel_number_tests {
             FixtureStores::default().with(panels).provide();
         });
 
-        // Inactive: returns None and does not subscribe an enclosing effect.
+        // Inactive: ActiveOnly returns None without subscribing or writing;
+        // Clear returns None while still triggering one signal update.
         let runs = Rc::new(Cell::new(0usize));
         let runs_in_effect = Rc::clone(&runs);
+        let active_runs = Rc::new(Cell::new(0usize));
+        let active_in_effect = Rc::clone(&active_runs);
         owner.run(move || {
             effect(move || {
-                let _ = take_active_channel_number(owner);
+                let _ = take_channel_number(owner, ChannelNumberTake::ActiveOnly);
                 runs_in_effect.set(runs_in_effect.get() + 1);
+            });
+            effect(move || {
+                let _ = channel_number_active(owner);
+                active_in_effect.set(active_in_effect.get() + 1);
             });
         });
         assert_eq!(runs.get(), 1);
-        assert_eq!(take_active_channel_number(owner), None);
+        assert_eq!(active_runs.get(), 1);
+        assert_eq!(
+            take_channel_number(owner, ChannelNumberTake::ActiveOnly),
+            None
+        );
+        assert_eq!(active_runs.get(), 1);
+        assert_eq!(take_channel_number(owner, ChannelNumberTake::Clear), None);
+        assert_eq!(active_runs.get(), 2);
 
-        // Negative control: active but unresolved digits still return Some(None) and clear entry.
+        // Negative control: active but unresolved digits return Some(None) and clear entry.
         push_digit(owner, 9, 1500, |_| None);
         assert!(untracked(|| channel_number_active(owner)));
-        assert_eq!(take_active_channel_number(owner), Some(None));
+        assert_eq!(
+            take_channel_number(owner, ChannelNumberTake::ActiveOnly),
+            Some(None)
+        );
         assert!(!untracked(|| channel_number_active(owner)));
-        assert_eq!(take_active_channel_number(owner), None);
+        assert_eq!(
+            take_channel_number(owner, ChannelNumberTake::ActiveOnly),
+            None
+        );
 
         // Active and resolved digits return Some(Some(target)) once, then None.
         let target = ChannelId::new(Some(1), "ch-42");
         push_digit(owner, 4, 1500, |_| None);
         push_digit(owner, 2, 1500, |n| (n == 42).then(|| target.clone()));
-        assert_eq!(take_active_channel_number(owner), Some(Some(target)));
+        assert_eq!(
+            take_channel_number(owner, ChannelNumberTake::Clear),
+            Some(Some(target))
+        );
         assert!(!untracked(|| channel_number_active(owner)));
-        assert_eq!(take_active_channel_number(owner), None);
+        assert_eq!(take_channel_number(owner, ChannelNumberTake::Clear), None);
 
         // Enclosing effect never subscribed to channel_number changes.
         assert_eq!(runs.get(), 1);
@@ -460,7 +477,12 @@ mod channel_number_tests {
         // Disposed owner: None, no panic.
         push_digit(owner, 7, 1500, |_| None);
         owner.dispose();
-        assert_eq!(take_active_channel_number(owner), None);
+        assert_eq!(
+            take_channel_number(owner, ChannelNumberTake::ActiveOnly),
+            None
+        );
+        assert_eq!(take_channel_number(owner, ChannelNumberTake::Clear), None);
+        assert_eq!(take_channel_number(owner, ChannelNumberTake::Expire), None);
     }
 }
 

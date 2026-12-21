@@ -10,6 +10,21 @@ fn violations(file: &str, source: &str) -> Vec<String> {
     if file.ends_with("/tests.rs") || file.ends_with("_tests.rs") {
         return Vec::new();
     }
+    if matches!(file, "root/sports_watch.rs" | "root/sports_watch/airing.rs") {
+        let source = shipped_in_place(source);
+        let mut calls = ambient_service_calls(&source, file);
+        for path in resolved_paths(&source, file) {
+            if matches!(path.as_slice(), [wiring, clock, ..] if wiring == "wiring" && clock == "schedule_clock")
+                && path.get(2).map(String::as_str) != Some("now_in")
+            {
+                calls.push(path.join("::"));
+            }
+        }
+        return calls
+            .into_iter()
+            .map(|call| format!("{file}: use the accepting Watch runtime instead of {call}"))
+            .collect();
+    }
     let browse = file == "playback/browse_playback.rs";
     let remote_map = file == "shell/keymap.rs";
     let vod = file == "root/vod.rs";
@@ -115,6 +130,23 @@ fn playback_decisions_stay_with_their_owners() {
 
 #[test]
 fn decision_checks_distinguish_delegation_from_raw_reads() {
+    let watch = "root/sports_watch.rs";
+    assert!(
+        !violations(
+            watch,
+            "use crate::wiring::runtime_owner::schedule as current;"
+        )
+        .is_empty()
+    );
+    assert!(!violations(watch, "fn t() { crate::wiring::schedule_clock::now(); }").is_empty());
+    assert!(
+        violations(
+            watch,
+            "fn t() { crate::wiring::schedule_clock::now_in(&*owner.schedule()); }"
+        )
+        .is_empty()
+    );
+
     let vod = "root/vod.rs";
     assert!(
         violations(

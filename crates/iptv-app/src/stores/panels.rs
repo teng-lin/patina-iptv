@@ -167,6 +167,19 @@ pub(crate) struct PanelsStore {
     offer_runs: Stored<usize>,
 }
 
+/// How a pending channel-number entry should be consumed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChannelNumberTake {
+    /// Commit and clear if the most recent digit deadline has elapsed.
+    Expire,
+    /// Clear unconditionally (`entry.take()`), returning `Some(target)` if it
+    /// was active. Preserves the signal update even when already inactive.
+    Clear,
+    /// Clear only when currently active, without subscribing or writing when
+    /// inactive.
+    ActiveOnly,
+}
+
 impl PanelsStore {
     pub(crate) fn new(port: impl PanelsPort + 'static, hooks: PanelsHooks) -> Self {
         Self {
@@ -244,10 +257,6 @@ impl PanelsStore {
 
     pub(crate) fn panels_snapshot(self) -> Panels {
         self.panels.get()
-    }
-
-    pub(crate) fn panels_snapshot_untracked(self) -> Panels {
-        self.panels.get_untracked()
     }
 
     pub(crate) fn command(self, cmd: PanelCommand) {
@@ -345,18 +354,33 @@ impl PanelsStore {
             .update(|entry| entry.backspace(now, timeout_ms, resolve));
     }
 
-    pub(crate) fn expire_channel_number(self) -> Option<ChannelId> {
-        let now = self.port().now_ms();
-        let mut target = None;
-        self.channel_number
-            .update(|entry| target = entry.expire(now));
-        target
-    }
-
-    pub(crate) fn take_channel_number(self) -> Option<ChannelId> {
-        let mut target = None;
-        self.channel_number.update(|entry| target = entry.take());
-        target
+    pub(crate) fn take_channel_number(self, mode: ChannelNumberTake) -> Option<Option<ChannelId>> {
+        match mode {
+            ChannelNumberTake::Expire => {
+                let now = self.port().now_ms();
+                let mut target = None;
+                self.channel_number
+                    .update(|entry| target = entry.expire(now));
+                Some(target)
+            }
+            ChannelNumberTake::Clear => {
+                let mut active = false;
+                let mut target = None;
+                self.channel_number.update(|entry| {
+                    active = entry.active();
+                    target = entry.take();
+                });
+                active.then_some(target)
+            }
+            ChannelNumberTake::ActiveOnly => {
+                if !self.channel_number.with_untracked(|entry| entry.active()) {
+                    return None;
+                }
+                let mut target = None;
+                self.channel_number.update(|entry| target = entry.take());
+                Some(target)
+            }
+        }
     }
 }
 
@@ -497,7 +521,7 @@ mod tests {
         assert_eq!(store.shown(), Shown::Banner);
 
         // Advance past the auto-hide deadline and fire the scheduled callback.
-        let hide_at = store.panels_snapshot_untracked().hide_at_ms().unwrap();
+        let hide_at = untracked(|| store.panels_snapshot()).hide_at_ms().unwrap();
         port.advance_and_fire(hide_at + 1);
         assert_eq!(store.shown(), Shown::Hidden);
 
@@ -507,8 +531,77 @@ mod tests {
         store.push_digit(2, 1500, |n| (n == 42).then(|| target.clone()));
         assert!(store.channel_number_active());
         assert_eq!(store.channel_number_digits(), "42");
-        assert_eq!(store.take_channel_number(), Some(target));
+        assert_eq!(
+            store.take_channel_number(ChannelNumberTake::Clear),
+            Some(Some(target))
+        );
         assert!(!store.channel_number_active());
+
+        owner.dispose();
+    }
+
+    #[test]
+    fn channel_number_take_preserves_back_vs_select_inactive_updates_and_expiry() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let port = Rc::new(FakePanelsPort::default());
+
+        let (owner, store) = create_root(|| PanelsStore::new(Rc::clone(&port), noop_hooks()));
+
+        let active_notifications = Rc::new(Cell::new(0usize));
+        let notifications_in_effect = Rc::clone(&active_notifications);
+        let active_only_runs = Rc::new(Cell::new(0usize));
+        let active_only_in_effect = Rc::clone(&active_only_runs);
+        owner.run(move || {
+            effect(move || {
+                let _ = store.channel_number_active();
+                notifications_in_effect.set(notifications_in_effect.get() + 1);
+            });
+            effect(move || {
+                let _ = store.take_channel_number(ChannelNumberTake::ActiveOnly);
+                active_only_in_effect.set(active_only_in_effect.get() + 1);
+            });
+        });
+        assert_eq!(active_notifications.get(), 1);
+        assert_eq!(active_only_runs.get(), 1);
+
+        // Inactive ActiveOnly (Back): None, 0 signal updates, 0 subscriptions.
+        assert_eq!(
+            store.take_channel_number(ChannelNumberTake::ActiveOnly),
+            None
+        );
+        assert_eq!(active_notifications.get(), 1);
+
+        // Inactive Clear (Select / reset): None, 1 signal update.
+        assert_eq!(store.take_channel_number(ChannelNumberTake::Clear), None);
+        assert_eq!(active_notifications.get(), 2);
+
+        // Active unresolved Clear: Some(None) and clears entry.
+        store.push_digit(9, 1500, |_| None);
+        assert_eq!(
+            store.take_channel_number(ChannelNumberTake::Clear),
+            Some(None)
+        );
+        assert!(!untracked(|| store.channel_number_active()));
+
+        // Expire before deadline keeps entry; at deadline commits and clears.
+        let target = ChannelId::new(Some(1), "ch-7");
+        store.push_digit(7, 1500, |n| (n == 7).then(|| target.clone()));
+        port.now_ms.set(1499);
+        assert_eq!(
+            store.take_channel_number(ChannelNumberTake::Expire),
+            Some(None)
+        );
+        assert!(untracked(|| store.channel_number_active()));
+        port.now_ms.set(1500);
+        assert_eq!(
+            store.take_channel_number(ChannelNumberTake::Expire),
+            Some(Some(target))
+        );
+        assert!(!untracked(|| store.channel_number_active()));
+
+        // ActiveOnly never subscribed its enclosing effect.
+        assert_eq!(active_only_runs.get(), 1);
 
         owner.dispose();
     }
