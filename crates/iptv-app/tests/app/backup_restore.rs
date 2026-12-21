@@ -336,11 +336,7 @@ fn restore_from_welcome(root: &std::path::Path) {
     step(app.set_viewport(Size::new(px(400.), px(700.))));
     step(app.press("id:wizard-welcome-restore"));
     step(app.wait_for("id:restore-review"));
-    step(
-        app.with_ledger_wait_limit(iptv_test_headless::IMPORT, |app| {
-            app.press(&message("Schedule restore"))
-        }),
-    );
+    step(app.press(&message("Schedule restore")));
     step(app.wait_for_within(
         &message("Restore scheduled. Close and reopen Patina to apply it"),
         Duration::from_secs(20),
@@ -455,10 +451,10 @@ fn schedule(app: &mut Headless) {
 
 fn confirm_schedule(app: &mut Headless) {
     step(app.press_key("left"));
-    step(app.with_ledger_wait_limit(iptv_test_headless::IMPORT, |app| app.press_key("enter")));
+    step(app.press_key("enter"));
     step(app.wait_for_within(
         &message("Restore scheduled. Close and reopen Patina to apply it"),
-        iptv_test_headless::IMPORT,
+        Duration::from_secs(20),
     ));
 }
 
@@ -821,11 +817,7 @@ fn select_and_schedule_generated(
     // failure explicitly so the test does not depend on worker timing.
     app.answer_dialogs_myself();
     let dialogs_before_schedule = app.screen().dialogs().len();
-    compatibility_step(app, context, |app| {
-        app.with_ledger_wait_limit(iptv_test_headless::IMPORT, |app| {
-            app.press(&message("Schedule restore"))
-        })
-    });
+    compatibility_step(app, context, |app| app.press(&message("Schedule restore")));
     dialogs_before_schedule
 }
 

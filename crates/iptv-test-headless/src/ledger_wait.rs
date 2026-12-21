@@ -24,27 +24,19 @@ use std::time::Duration;
 /// that much past it, still in bounded time.
 pub(super) const LIMIT: Duration = Duration::from_secs(10);
 
-/// The bound for the wait scale `scale`: `base` (at least `LIMIT`) scaled, or
-/// the shorter bound `lowered_ms` names (`IPTV_TEST_LEDGER_WAIT_LIMIT_MS`).
-/// The override can only lower the unscaled `LIMIT`, so a contract test need
-/// not wait it out.
-fn bound(base: Duration, scale: u32, lowered_ms: Option<u64>) -> Duration {
+/// The bound for the wait scale `scale`: `LIMIT` scaled, or the shorter bound
+/// `lowered_ms` names (`IPTV_TEST_LEDGER_WAIT_LIMIT_MS`). The override can
+/// only lower the unscaled `LIMIT`, so a contract test need not wait it out.
+fn bound(scale: u32, lowered_ms: Option<u64>) -> Duration {
     match lowered_ms {
         Some(ms) => LIMIT.min(Duration::from_millis(ms)),
-        None => crate::scale_duration_by(base.max(LIMIT), scale),
+        None => crate::scale_duration_by(LIMIT, scale),
     }
 }
 
 /// The bound this process's steps wait for work to end.
 pub(super) fn limit() -> Duration {
-    limit_for(LIMIT)
-}
-
-/// The bound for a single step whose legitimate work needs at least `budget`
-/// (before scaling).
-pub(super) fn limit_for(budget: Duration) -> Duration {
     bound(
-        budget,
         crate::wait_scale(),
         std::env::var("IPTV_TEST_LEDGER_WAIT_LIMIT_MS")
             .ok()
@@ -161,21 +153,11 @@ mod tests {
 
     #[test]
     fn the_bound_follows_the_wait_scale_and_the_override_only_lowers_it() {
-        assert_eq!(bound(LIMIT, 1, None), Duration::from_secs(10));
-        assert_eq!(bound(LIMIT, 2, None), Duration::from_secs(20));
-        assert_eq!(bound(LIMIT, 2, Some(300)), Duration::from_millis(300));
+        assert_eq!(bound(1, None), Duration::from_secs(10));
+        assert_eq!(bound(2, None), Duration::from_secs(20));
+        assert_eq!(bound(2, Some(300)), Duration::from_millis(300));
         // Lowering never scales, and never raises past the unscaled limit.
-        assert_eq!(bound(LIMIT, 2, Some(60_000)), Duration::from_secs(10));
-    }
-
-    #[test]
-    fn a_step_budget_scales_and_never_lowers_below_limit() {
-        assert_eq!(bound(crate::IMPORT, 2, None), crate::IMPORT * 2);
-        assert_eq!(bound(LIMIT / 2, 2, None), LIMIT * 2);
-        assert_eq!(
-            bound(crate::IMPORT, 2, Some(300)),
-            Duration::from_millis(300)
-        );
+        assert_eq!(bound(2, Some(60_000)), Duration::from_secs(10));
     }
 
     #[test]
