@@ -8,20 +8,34 @@ dir="$PWD/target/pilot-results"
 mkdir -p "$dir"
 settings=desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
 channels=desktop_workflows::window_full_screen_resizing_and_display_scale_keep_the_stream_and_the_channel
-sed 's/width: 200/width: 226/;s/gap: 16/gap: 12/g' mixed/App.tsx >"$dir/layout.tsx"
-grep -q 'width: 226' "$dir/layout.tsx"
+
+# Copy TSX helper modules beside mutated App.tsx variants so relative imports resolve.
+cp mixed/*.ts mixed/*.tsx "$dir/"
+
+# 1. Layout tweak bundle (positive control: pagesWidth 230 -> 248, columnsGap 14 -> 12).
+sed 's/pagesWidth: 230/pagesWidth: 248/;s/columnsGap: 14/columnsGap: 12/' mixed/settingsTheme.ts >"$dir/settingsTheme.ts"
+grep -q 'pagesWidth: 248' "$dir/settingsTheme.ts"
+cp mixed/App.tsx "$dir/layout.tsx"
 "$cli" build "$dir/layout.tsx" -o "$dir/layout"
 PATINA_MIXED_BUNDLE="$dir/layout/bundle.js" "$bin" --exact "$settings" "$channels" --test-threads=1
-sed 's/onPress={() => send(action)}/onPress={() => { if (panel.surface !== 0 || id !== "row-general.resume_last_channel") send(action); }}/' mixed/App.tsx >"$dir/broken.tsx"
+cp mixed/settingsTheme.ts "$dir/settingsTheme.ts"
+
+# 2. Disconnected switch bundle (negative control: main window ignores resume_last_channel).
+sed 's/SettingsPilot.send({/if (panel.surface === 0 \&\& _id === "row-general.resume_last_channel") return; SettingsPilot.send({/' mixed/App.tsx >"$dir/broken.tsx"
+grep -q 'row-general.resume_last_channel' "$dir/broken.tsx"
 "$cli" build "$dir/broken.tsx" -o "$dir/broken"
 if PATINA_MIXED_BUNDLE="$dir/broken/bundle.js" "$bin" --exact "$settings" --nocapture >"$dir/broken.log" 2>&1; then
     echo "The disconnected switch escaped detection" >&2
     exit 1
 fi
 grep -F 'settings.json persists general.resume_last_channel never happened' "$dir/broken.log"
+
+# 3. Single-slot peer fallback bundle.
 sed '/peerSettings={/d' mixed/App.tsx >"$dir/single.tsx"
 "$cli" build "$dir/single.tsx" -o "$dir/single"
 PATINA_RUST_PEER=1 PATINA_MIXED_BUNDLE="$dir/single/bundle.js" "$bin" --exact "$settings"
+
+# 4. Explicit stale/misrouted command probe bundle.
 python3 mixed/probe.py "$dir/probe.tsx"
 "$cli" build "$dir/probe.tsx" -o "$dir/probe"
 PATINA_STALE_PROBE=1 PATINA_MIXED_BUNDLE="$dir/probe/bundle.js" "$bin" --exact "$settings"

@@ -1,0 +1,293 @@
+import { Scroll, Text, View, type JSX } from "nsh";
+
+import type { Frame, Item } from "./native";
+import { PATINA_THEME, SETTINGS_LAYOUT, valueColor } from "./settingsTheme";
+
+export type SendAction = (action: number, id?: string) => void;
+
+function pageTab(item: Item, send: SendAction) {
+  const focused = Boolean(item.focused);
+  const label = item.label || item.title;
+  const textColor = focused
+    ? PATINA_THEME.focusedText
+    : item.active
+      ? PATINA_THEME.accentLight
+      : item.disabled
+        ? PATINA_THEME.disabledText
+        : PATINA_THEME.listText;
+  return (
+    <View
+      testID={item.id}
+      accessible
+      role="tab"
+      accessibilityState={{ selected: item.active, disabled: item.disabled }}
+      accessibilityLabel={label}
+      disabled={item.disabled}
+      onPress={() => send(item.action, item.id)}
+      style={{
+        minHeight: 44,
+        justifyContent: "center",
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: SETTINGS_LAYOUT.rowRadius,
+        backgroundColor: focused
+          ? PATINA_THEME.focusedCell
+          : item.active
+            ? PATINA_THEME.altBg
+            : "transparent",
+      }}
+    >
+      <Text
+        testID={(item.active ? "active-" : "plain-") + item.id}
+        style={{ fontSize: 16, color: textColor }}
+      >
+        {item.title}
+      </Text>
+    </View>
+  );
+}
+
+function rowItem(item: Item, send: SendAction) {
+  const label = item.label || item.title;
+  if (item.heading) {
+    return (
+      <View
+        testID={item.id}
+        accessible
+        role="header"
+        accessibilityLabel={label}
+        style={{ paddingTop: 10, paddingBottom: 4, paddingHorizontal: 12 }}
+      >
+        <Text style={{ fontSize: 13, color: PATINA_THEME.secondaryText }}>
+          {item.title}
+        </Text>
+      </View>
+    );
+  }
+
+  const focused = Boolean(item.focused);
+  const titleColor = focused
+    ? item.disabled
+      ? PATINA_THEME.focusedDisabled
+      : PATINA_THEME.focusedText
+    : item.disabled
+      ? PATINA_THEME.disabledText
+      : PATINA_THEME.listText;
+  const noteColor = focused ? PATINA_THEME.focusedSecondary : PATINA_THEME.secondaryText;
+  const value = item.value ?? "";
+  const note = item.note ?? "";
+  const swatch = item.swatch ?? "";
+  const role = item.toggle ? "switch" : item.playlist ? "checkbox" : "button";
+  const a11yState =
+    item.toggle || item.playlist
+      ? { checked: item.active, disabled: item.disabled }
+      : { selected: focused, disabled: item.disabled };
+
+  const mainRow = (
+    <View
+      testID={item.id}
+      accessible
+      role={role}
+      accessibilityState={a11yState}
+      accessibilityLabel={label}
+      disabled={item.disabled}
+      onPress={() => send(item.action, item.id)}
+      style={{
+        flex: 1,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: note ? 60 : 48,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: SETTINGS_LAYOUT.rowRadius,
+        backgroundColor: focused ? PATINA_THEME.focusedCell : PATINA_THEME.restingBg,
+      }}
+    >
+      {item.playlist ? (
+        <View
+          style={{
+            width: 20,
+            height: 20,
+            borderRadius: 4,
+            borderWidth: 1,
+            borderColor: titleColor,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: item.active ? PATINA_THEME.accentMain : "transparent",
+          }}
+        >
+          <Text style={{ fontSize: 13, color: PATINA_THEME.brightText }}>
+            {item.active ? "✓" : ""}
+          </Text>
+        </View>
+      ) : null}
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text
+          testID={(item.active ? "active-" : "plain-") + item.id}
+          style={{ fontSize: 16, color: titleColor }}
+        >
+          {item.title}
+        </Text>
+        {note ? (
+          <Text style={{ fontSize: 13, color: noteColor }}>{note}</Text>
+        ) : null}
+      </View>
+      {swatch ? (
+        <View
+          style={{
+            width: SETTINGS_LAYOUT.swatchSize,
+            height: SETTINGS_LAYOUT.swatchSize,
+            borderRadius: 3,
+            borderWidth: 1,
+            borderColor: titleColor,
+            backgroundColor: swatch,
+          }}
+        />
+      ) : null}
+      {value ? (
+        <Text style={{ fontSize: 15, color: valueColor(value, focused, item.disabled) }}>
+          {value}
+        </Text>
+      ) : null}
+    </View>
+  );
+
+  if (!item.playlist) {
+    return mainRow;
+  }
+
+  const moreFocused = Boolean(item.focusedMore);
+  const deleteFocused = Boolean(item.focusedDelete);
+  const roundBtn = (
+    id: string,
+    glyph: string,
+    btnLabel: string,
+    btnFocused: boolean,
+    btnAction: number,
+  ) => (
+    <View
+      testID={id}
+      accessible
+      role="button"
+      accessibilityState={{ selected: btnFocused, disabled: item.disabled }}
+      accessibilityLabel={btnLabel}
+      disabled={item.disabled}
+      onPress={() => send(btnAction, id)}
+      style={{
+        width: SETTINGS_LAYOUT.roundButtonSize,
+        height: SETTINGS_LAYOUT.roundButtonSize,
+        borderRadius: SETTINGS_LAYOUT.roundButtonSize / 2,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: btnFocused ? PATINA_THEME.focusedCell : PATINA_THEME.altBg,
+      }}
+    >
+      <Text
+        style={{
+          fontSize: 16,
+          color: btnFocused ? PATINA_THEME.focusedText : PATINA_THEME.brightText,
+        }}
+      >
+        {glyph}
+      </Text>
+    </View>
+  );
+
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      {mainRow}
+      {roundBtn("more-" + item.id, "…", item.moreLabel || item.title, moreFocused, item.more)}
+      {roundBtn(
+        "delete-" + item.id,
+        "✕",
+        item.deleteLabel || item.title,
+        deleteFocused,
+        item.delete,
+      )}
+    </View>
+  );
+}
+
+export function SettingsPagesLayout(props: {
+  panel: Frame;
+  send: SendAction;
+  probeSlot?: JSX.Element;
+}) {
+  const { panel, send, probeSlot } = props;
+  const mapping = panel.rows.some((r) => r.id.startsWith("mapping-"));
+  const closeLabel = panel.closeLabel || "Close";
+
+  return (
+    <View style={{ flex: 1, flexDirection: "row" }}>
+      <View
+        style={{ flex: 1, backgroundColor: PATINA_THEME.scrim }}
+        onPress={() => send(panel.close, "scrim-close")}
+      />
+      <View
+        testID="settings-content"
+        style={{
+          width: SETTINGS_LAYOUT.panelWidth,
+          maxWidth: "92%",
+          paddingHorizontal: SETTINGS_LAYOUT.panelPaddingX,
+          paddingVertical: SETTINGS_LAYOUT.panelPaddingY,
+          gap: SETTINGS_LAYOUT.panelGap,
+          backgroundColor: PATINA_THEME.panelBg,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+          <Text style={{ fontSize: 22, color: PATINA_THEME.brightText }}>
+            {panel.title || "Settings"}
+          </Text>
+          <Text style={{ flex: 1, fontSize: 13, color: PATINA_THEME.secondaryText }}>
+            {panel.hint || ""}
+          </Text>
+          {probeSlot ?? null}
+          <View
+            testID="close"
+            accessible
+            role="button"
+            accessibilityLabel={closeLabel}
+            onPress={() => send(panel.close, "close")}
+            style={{
+              paddingHorizontal: 14,
+              paddingVertical: 8,
+              borderRadius: SETTINGS_LAYOUT.rowRadius,
+              backgroundColor: PATINA_THEME.restingBg,
+            }}
+          >
+            <Text style={{ fontSize: 15, color: PATINA_THEME.listText }}>{closeLabel}</Text>
+          </View>
+        </View>
+
+        <View style={{ flex: 1, flexDirection: "row", gap: SETTINGS_LAYOUT.columnsGap }}>
+          <Scroll
+            style={{ width: SETTINGS_LAYOUT.pagesWidth, maxWidth: "42%" }}
+            contentStyle={{ gap: 4 }}
+          >
+            {panel.pages.map((p) => pageTab(p, send))}
+          </Scroll>
+          <Scroll
+            testID={mapping ? "mapping-list" : "row-list"}
+            style={{ flex: 1 }}
+            contentStyle={{ gap: 4 }}
+          >
+            {panel.rows.map((r) => rowItem(r, send))}
+          </Scroll>
+        </View>
+
+        <View
+          style={{
+            height: SETTINGS_LAYOUT.footerHeight,
+            paddingHorizontal: 4,
+            justifyContent: "center",
+          }}
+        >
+          <Text testID="settings-help" style={{ fontSize: 15, color: PATINA_THEME.secondaryText }}>
+            {panel.message}
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+}

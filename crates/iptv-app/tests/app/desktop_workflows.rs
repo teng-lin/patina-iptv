@@ -2485,3 +2485,44 @@ fn mixed_settings_types_follow_registry() {
     }
     assert_eq!(std::fs::read_to_string(path).unwrap(), declarations);
 }
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_draft_survives_peer_change_and_commits_to_disk() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+    open_window_rail_item(app, "id:auxiliary-player-1", "Settings");
+    let peer = "id:tsx-peer >> id:row-general.resume_last_channel";
+    step(app.wait_for(peer));
+    open_window_rail_item(app, "id:app-ui", "Settings");
+    step(app.press("id:tsx-settings >> id:page-appearance"));
+    let row = "id:tsx-settings >> id:row-appearance.ui_transparency";
+    step(app.wait_for(row));
+    step(app.press(row));
+    let plus = "id:tsx-settings >> id:plus";
+    step(app.wait_for(plus));
+    step(app.press(plus));
+    step(app.press(peer));
+    wait_for_saved_global_setting(
+        app,
+        &fixture._home,
+        "general.resume_last_channel",
+        Setting::Bool(true),
+    );
+    step(app.wait_for(plus));
+    step(app.press(plus));
+    step(app.press("id:tsx-settings >> id:save"));
+    wait_for_saved_global_setting(
+        app,
+        &fixture._home,
+        "appearance.ui_transparency",
+        Setting::Int(30),
+    );
+    step(app.wait_for(row));
+}

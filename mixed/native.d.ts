@@ -18,6 +18,7 @@ export interface Frame {
   version: number;
   close: number;
   commit: number;
+  change: number;
   dismiss: number;
   plus: number;
   minus: number;
@@ -25,6 +26,9 @@ export interface Frame {
   pages: (Item)[];
   rows: (Item)[];
   options: (Item)[];
+  title: string;
+  hint: string;
+  closeLabel: string;
   subject: string;
   cancel: string;
   amount: string;
@@ -38,7 +42,17 @@ export interface Frame {
 export interface Item {
   id: string;
   title: string;
+  value: string;
+  note: string;
+  swatch: string;
+  label: string;
+  moreLabel: string;
+  deleteLabel: string;
   active: boolean;
+  focused: boolean;
+  focusedMore: boolean;
+  focusedDelete: boolean;
+  heading: boolean;
   disabled: boolean;
   playlist: boolean;
   toggle: boolean;

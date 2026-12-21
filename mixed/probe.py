@@ -3,8 +3,9 @@ from pathlib import Path
 import sys
 
 source = Path("mixed/App.tsx").read_text()
+source = source.replace("import { mount,", "import { signal, mount,")
 source = source.replace("function Settings(panel: Frame) {", """
-let previous;
+let previous: {surface: number; mount: number; version: number; action: number; input: string} | undefined;
 function Settings(panel: Frame) {
   const tested = signal(false);
   const probe = () => {
@@ -23,10 +24,19 @@ function Settings(panel: Frame) {
     tested.set(true);
   };
 """)
-source = source.replace('{action("close","Close",panel.close)}', """
-<View testID="probe" onPress={probe} style={{height:30}}>
-  {() => tested() ? <Text testID="probed">done</Text> : <Text>probe</Text>}
-</View>
-{action("close","Close",panel.close)}""")
+anchor = "return <SettingsPagesLayout panel={panel} send={send} />;"
+replacement = """return (
+      <SettingsPagesLayout
+        panel={panel}
+        send={send}
+        probeSlot={
+          <View testID="probe" onPress={probe} style={{ height: 30 }}>
+            {() => (tested() ? <Text testID="probed">done</Text> : <Text>probe</Text>)}
+          </View>
+        }
+      />
+    );"""
+assert anchor in source, "SettingsPagesLayout anchor missing in mixed/App.tsx"
+source = source.replace(anchor, replacement, 1)
 assert 'testID="probe"' in source
 Path(sys.argv[1]).write_text(source)
