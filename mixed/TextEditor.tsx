@@ -31,10 +31,10 @@ function TextSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
   let live = true;
   cleanup(() => { live = false; });
 
-  function send(kind: "commit" | "dismiss", input = "") {
+  function send(kind: "commit" | "dismiss", input = "", submit = false) {
     const p = read();
     if (!live || p.form !== "text") return;
-    props.api.send({ surface: p.surface, mount: p.mount, version: p.version, action: p[kind], input });
+    (submit ? props.api.submit : props.api.send)({ surface: p.surface, mount: p.mount, version: p.version, action: p[kind], input });
   }
 
   function onChange(value: string) {
@@ -43,9 +43,9 @@ function TextSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
     editedAfterSubmit.set(true);
   }
 
-  function onCommit() {
+  function onCommit(submit: boolean) {
     editedAfterSubmit.set(false);
-    send("commit", draft());
+    send("commit", draft(), submit);
   }
 
   function onDismiss() {
@@ -103,7 +103,7 @@ function TextSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
           accessibilityLabel={read().subject}
           value={draft()}
           onChange={({ value }) => onChange(value)}
-          onSubmit={onCommit}
+          onSubmit={() => onCommit(true)}
           style={{
             height: 48,
             paddingHorizontal: 12,
@@ -149,7 +149,7 @@ function TextSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
             accessible
             role="button"
             accessibilityLabel={read().save}
-            onPress={onCommit}
+            onPress={() => onCommit(false)}
             style={{
               backgroundColor: read().altBg || PATINA_THEME.restingBg,
               paddingHorizontal: 16,

@@ -180,6 +180,7 @@ export declare const SearchPilot: SearchPilotModule;
 export interface SettingsBridgeModule {
   frame(surface: number): Promise<Accessor<Frame>>;
   send(command: Command): void;
+  submit(command: Command): void;
 }
 
 export declare const SettingsBridge: SettingsBridgeModule;

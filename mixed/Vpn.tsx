@@ -17,12 +17,12 @@ export function VpnLinkSheet(props: { read: () => Frame; api: SettingsBridgeModu
     live = false;
   });
 
-  function send(kind: "commit" | "dismiss") {
+  function send(kind: "commit" | "dismiss", submit = false) {
     const p = read();
     if (!live || p.form !== "vpn-link") return;
     const action = p[kind];
     if (!action) return;
-    props.api.send({
+    (submit ? props.api.submit : props.api.send)({
       surface: p.surface,
       mount: p.mount,
       version: p.version,
@@ -83,7 +83,7 @@ export function VpnLinkSheet(props: { read: () => Frame; api: SettingsBridgeModu
             accessibilityLabel={read().subject}
             value={input()}
             onChange={({ value }) => input.set(value)}
-            onSubmit={() => send("commit")}
+            onSubmit={() => send("commit", true)}
             style={{
               height: 48,
               color: PATINA_THEME.listText,

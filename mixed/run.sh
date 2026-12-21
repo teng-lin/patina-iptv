@@ -3,6 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 test "$(cat nsh.rev)" = "$(git -C ../nsh-patina rev-parse HEAD)"
 source mixed/env.sh
+unset PATINA_LAB_SLOTS
+python3 mixed/parity.py
+python3 mixed/parity_test.py
 "$cli" build mixed/App.tsx -o target/mixed
 cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run --message-format=json >target/mixed/build.jsonl
 bin=$(app_binary)
@@ -30,6 +33,7 @@ settings=(
     personalization_overlay::disabling_the_playing_playlist_keeps_the_overlay_and_player_surface
 )
 desktop=(
+    desktop_workflows::mixed_settings_reopen_after_cancel_and_save
     desktop_workflows::mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface
     cov_settings_screen::mixed_settings_editors_preserve_text_focus_validation_and_parity
     device_sync::mixed_vpn_blocked_banner_link_draft_and_server_picker
@@ -46,6 +50,7 @@ desktop=(
     desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
 )
 lab=(
+    desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility
     search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
@@ -56,5 +61,5 @@ for workflow in "${desktop[@]}" "${lab[@]}"; do
 done
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
-PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
+PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
 python3 mixed/compare.py "$bin" "$PWD/target/mixed/bundle.js" "${1:-1}"

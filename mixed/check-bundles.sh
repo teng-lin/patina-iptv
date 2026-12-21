@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source mixed/env.sh
+unset PATINA_LAB_SLOTS
 bin=$(app_binary)
 dir="$PWD/target/pilot-results"
 mkdir -p "$dir"
@@ -57,7 +58,7 @@ PATINA_STALE_PROBE=1 PATINA_MIXED_BUNDLE="$dir/probe/bundle.js" "$bin" --exact "
 # Native performance surfaces remain usable with both optional slots omitted.
 sed '/guide={<NativeGuideGrid/d; /channels={<NativeChannelList/d' mixed/Lab.tsx >"$dir/no-native-slots.tsx"
 "$cli" build "$dir/no-native-slots.tsx" -o "$dir/no-native-slots"
-PATINA_MIXED_BUNDLE="$dir/no-native-slots/bundle.js" "$bin" --exact "$settings" desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows --test-threads=1
+PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-native-slots/bundle.js" "$bin" --exact "$settings" desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows --test-threads=1
 
 # A mounted choice outside the scroll viewport is unusable by keyboard.
 sed 's/node.reveal({ vertical, animated: false });/\/\/ Deliberately omit scrolling./' \

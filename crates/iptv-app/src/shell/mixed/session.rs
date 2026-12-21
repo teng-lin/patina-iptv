@@ -11,6 +11,12 @@ pub(super) struct Stamp {
     pub version: u32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum InputSource {
+    Press,
+    Submit,
+}
+
 pub(super) trait Panel: Copy + 'static {
     type Projection: Clone + PartialEq + 'static;
     type Frame: Default + Clone + PartialEq + 'static;
@@ -123,6 +129,18 @@ impl<M: Panel> Sessions<M> {
         F: FnOnce(M) -> R,
         R: Default,
     {
+        Self::dispatch(stamp, InputSource::Press, resolve)
+    }
+
+    pub(super) fn dispatch<F, R>(
+        stamp: Stamp,
+        source: InputSource,
+        resolve: impl FnOnce(&M::Projection) -> Option<F>,
+    ) -> R
+    where
+        F: FnOnce(M) -> R,
+        R: Default,
+    {
         // Release both signal borrows before applying an action. It may close
         // this window, or synchronously replace the screen and its binding.
         let Some((active, snapshot)) = global::<Self>().with_untracked(|s| {
@@ -147,7 +165,7 @@ impl<M: Panel> Sessions<M> {
         });
         match apply {
             Some(apply) => b.owner.run(|| {
-                if let Some(touch) = b.touch {
+                if let (InputSource::Press, Some(touch)) = (source, b.touch) {
                     touch.notify();
                 }
                 apply(b.model)
@@ -281,17 +299,34 @@ mod tests {
     fn surface_reuse_fences_stale_mount_stale_version_and_late_cleanup() {
         run_in_runtime(|| {
             let surface = crate::playback::player::SURFACES - 1; // surface 3
+            let touches = signal(0);
             let (first_owner, first_panel) = nsh_core::element::create_root(|| {
                 let panel = FakePanel {
                     visible: signal(true),
                     value: signal(100),
                 };
-                Sessions::bind(surface, panel, None);
+                Sessions::bind(
+                    surface,
+                    panel,
+                    Some(TouchHook::new(move || touches.update(|n| *n += 1))),
+                );
                 panel
             });
             let first_stamp = untracked(|| Sessions::<FakePanel>::frame(surface as u32).get())
                 .stamp
                 .expect("first frame");
+
+            let accepted = |source| {
+                Sessions::<FakePanel>::dispatch(first_stamp, source, |_| Some(|_: FakePanel| true))
+            };
+            assert!(accepted(InputSource::Press));
+            assert_eq!(touches.get_untracked(), 1);
+            assert!(accepted(InputSource::Submit));
+            assert_eq!(
+                touches.get_untracked(),
+                1,
+                "Enter must preserve keyboard focus"
+            );
 
             // Advance revision on first opening; old version is rejected.
             first_panel.value.set(101);

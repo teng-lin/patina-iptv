@@ -6,7 +6,7 @@ use crate::screens::settings_view::model::{
 };
 use nsh_core::prelude::*;
 
-use super::session::{Panel, Sessions, Stamp};
+use super::session::{InputSource, Panel, Sessions, Stamp};
 impl Panel for Model {
     type Projection = Projection;
     type Frame = Frame;
@@ -46,19 +46,30 @@ impl SettingsBridge {
         Sessions::<Model>::frame(surface)
     }
     pub fn send(command: Command, _cx: &mut ModuleCx) {
+        command.dispatch(InputSource::Press);
+    }
+    // Input submission (Enter or IME) is not a pointer gesture.
+    pub fn submit(command: Command, _cx: &mut ModuleCx) {
+        command.dispatch(InputSource::Submit);
+    }
+}
+
+impl Command {
+    fn dispatch(self, source: InputSource) {
         let Command {
             surface,
             mount,
             version,
             action,
             input,
-        } = command;
-        Sessions::<Model>::send(
+        } = self;
+        Sessions::<Model>::dispatch(
             Stamp {
                 surface,
                 mount,
                 version,
             },
+            source,
             |p| p.resolve(action, input),
         );
     }

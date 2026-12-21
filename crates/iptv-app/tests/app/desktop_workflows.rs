@@ -457,7 +457,13 @@ fn the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_row
     step(app.wait_for("id:recording-job >> nth=1"));
     #[cfg(feature = "mixed-pilot")]
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_some() {
-        step(app.wait_for("id:tsx-recordings >> id:recordings-status-summary"));
+        // The desktop entry only replaces Settings. Lab.tsx also places
+        // experimental slots and must demonstrate their actual mount.
+        if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+            step(app.wait_for("id:tsx-recordings >> id:recordings-status-summary"));
+        } else {
+            assert!(!app.screen().matches("id:tsx-recordings").unwrap());
+        }
     }
     let before = names(app, "Generated recording ");
     step(app.wheel("id:recordings-screen", Point::new(px(0.0), px(3000.0))));
@@ -698,7 +704,13 @@ fn window_full_screen_resizing_and_display_scale_keep_the_stream_and_the_channel
     eprintln!("PILOT list {}", pilot_start.elapsed().as_micros());
     #[cfg(feature = "mixed-pilot")]
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_some() {
-        step(app.wait_for("id:native-channel-host >> id:channel-list >> text:/Desk 03/"));
+        // The desktop entry only replaces Settings. Lab.tsx also places
+        // experimental slots and must demonstrate their actual mount.
+        if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+            step(app.wait_for("id:native-channel-host >> id:channel-list >> text:/Desk 03/"));
+        } else {
+            assert!(!app.screen().matches("id:native-channel-host").unwrap());
+        }
     }
     let before = list_rows(app.screen());
     #[cfg(feature = "mixed-pilot")]
@@ -2879,4 +2891,56 @@ fn mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface
                 .is_ok_and(|state| state.checked == Some(nsh_core::Checked::False))
         },
     ));
+}
+
+/// Reuse a single application and window so retired bindings can interfere
+/// with subsequent openings. Each save must hit disk before the next cycle.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_settings_reopen_after_cancel_and_save() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let cycles = if std::env::var_os("PATINA_SETTINGS_STRESS").is_some() {
+        100
+    } else {
+        2
+    };
+    let accent = "id:tsx-settings >> id:row-appearance.accent";
+    let editor = "id:tsx-settings >> id:settings-editor";
+    let mut selected = 2;
+    for cycle in 0..cycles {
+        open_window_rail_item(app, "id:app-ui", "Settings");
+        step(app.wait_for("id:tsx-settings >> id:page-appearance"));
+        step(app.press("id:tsx-settings >> id:page-appearance"));
+        step(app.wait_for(accent));
+        for cancel in [true, false] {
+            step(app.press(accent));
+            let previous = format!("id:tsx-settings >> id:option-{selected}");
+            step(app.wait_for(&previous));
+            assert_eq!(
+                app.screen().accessibility_state(&previous).unwrap().checked,
+                Some(nsh_core::Checked::True),
+                "wrong saved selection on cycle {cycle}"
+            );
+            if cancel {
+                step(app.press("id:tsx-settings >> id:editor-backdrop"));
+            } else {
+                selected = cycle % 2;
+                step(app.press(&format!("id:tsx-settings >> id:option-{selected}")));
+            }
+            step(app.wait_for_gone(editor, Duration::from_secs(5)));
+        }
+        wait_for_saved_global_setting(
+            app,
+            &fixture._home,
+            "appearance.accent",
+            Setting::color(if selected == 0 { "amber" } else { "black" }),
+        );
+        step(app.press("id:tsx-settings >> role:button[Close]"));
+        step(app.wait_for_gone("id:settings-screen", Duration::from_secs(5)));
+    }
 }
