@@ -2466,6 +2466,35 @@ fn stopped_in_background(lifecycle: Lifecycle) -> bool {
     (crate::host::ANDROID || crate::host::IPAD) && lifecycle == Lifecycle::Background
 }
 
+/// A refresh may retain the same row. A dropped row must be replaced or
+/// cleared, including when multiview owns the surface.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlayingRow {
+    Current(usize),
+    Dropped,
+}
+
+fn reconcile_playing_channel(ui: Owner, schedule: &dyn Schedule, previous: PlayingRow) {
+    let key = crate::root::player::player(ui).main().key.get_untracked();
+    match key.and_then(|k| schedule.find_channel(&k)) {
+        // The guide keeps its own focus by identity (`lists::restore`).
+        Some(row) => {
+            if previous != PlayingRow::Current(row) {
+                crate::root::player::command(
+                    ui,
+                    crate::root::player::PlayerCommand::SetPlaying(Some(row)),
+                );
+            }
+        }
+        None if previous == PlayingRow::Dropped && crate::playback::multiview::session(ui) => {
+            crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPlaying(None));
+        }
+        // Another source (or the channel left it): its row now means
+        // another channel, so nothing plays.
+        None => gone(ui),
+    }
+}
+
 fn follow_playing(ui: nsh_core::prelude::Owner) {
     if crate::playback::multiview::follow(ui) {
         return; // multiview follows its tiles, surface 0's too
@@ -2473,21 +2502,8 @@ fn follow_playing(ui: nsh_core::prelude::Owner) {
     let Some(playing) = crate::root::player::playing_untracked(ui) else {
         return;
     };
-    let key = crate::root::player::player(ui).main().key.get_untracked();
-    match key.and_then(|k| crate::wiring::runtime_owner::schedule().find_channel(&k)) {
-        // The guide keeps its own focus by identity (`lists::restore`).
-        Some(row) => {
-            if row != playing {
-                crate::root::player::command(
-                    ui,
-                    crate::root::player::PlayerCommand::SetPlaying(Some(row)),
-                );
-            }
-        }
-        // Another source (or the channel left it): its row now means
-        // another channel, so nothing plays.
-        None => gone(ui),
-    }
+    let schedule = crate::wiring::runtime_owner::schedule();
+    reconcile_playing_channel(ui, &*schedule, PlayingRow::Current(playing));
 }
 
 /// The playing channel is not in the new guide: nothing plays, the guide
@@ -2507,17 +2523,7 @@ fn gone(ui: nsh_core::prelude::Owner) {
 /// channel's: it is found again by key, as [`follow_playing`] finds it,
 /// else nothing plays (multiview follows its tiles itself).
 pub(crate) fn row_dropped(ui: nsh_core::prelude::Owner, schedule: &dyn Schedule) {
-    let key = crate::root::player::player(ui).main().key.get_untracked();
-    match key.and_then(|k| schedule.find_channel(&k)) {
-        Some(row) => crate::root::player::command(
-            ui,
-            crate::root::player::PlayerCommand::SetPlaying(Some(row)),
-        ),
-        None if crate::playback::multiview::session(ui) => {
-            crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPlaying(None))
-        }
-        None => gone(ui),
-    }
+    reconcile_playing_channel(ui, schedule, PlayingRow::Dropped);
 }
 
 /// `data.rs` put an imported source's schedule on screen. After the
