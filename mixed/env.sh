@@ -1,4 +1,7 @@
+# shellcheck shell=bash
 # Shared setup after changing to the repository root.
+# Used by the scripts that source this file.
+# shellcheck disable=SC2034
 cli="${NSH_CLI:-../nsh-patina/target/release/nsh}"
 if [ "$(uname)" = Linux ]; then
     lib="${PATINA_MPV_LIB:-$PWD/target/mpv-runtime-linux/lib}"
@@ -6,7 +9,7 @@ if [ "$(uname)" = Linux ]; then
     export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 app_binary() {
-    python3 -c 'import json,sys;print(next(x["executable"] for x in map(json.loads,sys.stdin) if x.get("executable") and x["target"]["name"]=="app" and "test" in x["target"]["kind"]))' <"${1:-target/mixed/build.jsonl}"
+    python3 -c 'import json,sys;print(next(x["executable"] for x in map(json.loads,sys.stdin) if x.get("executable") and x["target"]["name"]=="app" and "test" in x["target"]["kind"]))' <"${1:?expected a Cargo build log}"
 }
 
 check_workflows() {
