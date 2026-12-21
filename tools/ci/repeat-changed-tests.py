@@ -17,6 +17,7 @@ import re
 import signal
 import subprocess
 import sys
+import time
 
 from rust_test_source import mask_rust
 
@@ -735,29 +736,56 @@ def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
             os.killpg(proc.pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
-        try:
-            proc.wait(timeout=1.0)
-        except subprocess.TimeoutExpired:
+        grace_deadline = time.monotonic() + 1.0
+        while time.monotonic() < grace_deadline:
+            try:
+                os.killpg(proc.pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.025)
+        else:
+            # Always SIGKILL any surviving members of the process group (e.g. a
+            # grandchild that ignored SIGTERM after the direct child exited).
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
     elif os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-            shell=False,
-            capture_output=True,
-            check=False,
-        )
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                shell=False,
+                capture_output=True,
+                check=False,
+                timeout=5.0,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            pass
         if proc.poll() is None:
             proc.kill()
     else:
         proc.kill()
+
+    for stream in (proc.stdout, proc.stderr):
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass
     try:
-        proc.communicate(timeout=5.0)
+        proc.wait(timeout=2.0)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.communicate()
+        if os.name == "posix":
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        else:
+            proc.kill()
+        try:
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def _run_with_timeout(

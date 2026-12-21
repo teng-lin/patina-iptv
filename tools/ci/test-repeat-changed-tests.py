@@ -539,6 +539,61 @@ class RepeatChangedTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertFalse(alive, f"descendant process {child_pid} survived timeout")
 
+    @unittest.skipUnless(sys.platform != "win32", "POSIX process-group check")
+    def test_timeout_kills_sigterm_ignoring_grandchild_holding_pipes(self):
+        import os
+        import time
+
+        base = _commit_files(
+            self.repo,
+            {"crates/iptv-net/tests/it/pipe_tree.rs": "#[test]\nfn hangs_pipe() {}\n"},
+            "base",
+        )
+        _commit_files(
+            self.repo,
+            {"crates/iptv-net/tests/it/pipe_tree.rs": "#[test]\nfn hangs_pipe() { assert!(true); }\n"},
+            "edit",
+        )
+        pid_file = self.root / "grandchild.pid"
+        fake = _write_fake_cargo(
+            self.root,
+            f"""\
+            from pathlib import Path
+            import signal, subprocess, sys
+            if "--no-run" in sys.argv:
+                sys.exit(0)
+            grandchild_code = (
+                "from pathlib import Path; import os, signal, time; "
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                f"Path({str(pid_file)!r}).write_text(str(os.getpid()), encoding='utf-8'); "
+                "time.sleep(60)"
+            )
+            subprocess.Popen([sys.executable, "-c", grandchild_code])
+            # Direct child exits immediately on SIGTERM while grandchild ignores it and holds stdout/stderr.
+            signal.pause()
+            """,
+        )
+
+        started = time.monotonic()
+        code, _, err = self._run_cli(
+            "--base", base, "--runs", "1", "--timeout", "0.4", "--cargo", str(fake)
+        )
+        elapsed = time.monotonic() - started
+        self.assertEqual(code, 1)
+        self.assertIn("timed out", err)
+        self.assertLess(elapsed, 4.0, f"cleanup stalled for {elapsed:.2f}s")
+        grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
+        deadline = time.monotonic() + 2.0
+        alive = True
+        while time.monotonic() < deadline:
+            try:
+                os.kill(grandchild_pid, 0)
+            except ProcessLookupError:
+                alive = False
+                break
+            time.sleep(0.05)
+        self.assertFalse(alive, f"SIGTERM-ignoring grandchild {grandchild_pid} survived timeout")
+
 
 if __name__ == "__main__":
     unittest.main()
