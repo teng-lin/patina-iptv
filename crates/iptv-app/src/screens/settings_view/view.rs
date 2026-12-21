@@ -583,7 +583,11 @@ pub(crate) fn mixed_layer(
 ) -> impl IntoElement {
     if let Some(slot) = slot {
         return when(
-            move || slot.get().is_some() && store.is_open() && store.vpn_overlay().2.is_none(),
+            move || {
+                slot.get().is_some()
+                    && store.is_open()
+                    && super::model::pilot::supports_mixed(store)
+            },
             move || {
                 bind(super::model::Model::mount(store));
                 view()
@@ -594,7 +598,30 @@ pub(crate) fn mixed_layer(
                     .child(slot.place(|s| s.absolute().inset_0()))
             },
         )
-        .otherwise(move || layer(store, kit, touch, covered))
+        .otherwise(move || {
+            when(
+                move || {
+                    slot.get().is_some()
+                        && !store.is_open()
+                        && super::model::pilot::supports_mixed(store)
+                },
+                move || {
+                    bind(super::model::Model::mount(store));
+                    view()
+                        .absolute()
+                        .inset_0()
+                        .pointer_events(PointerEvents::BoxNone)
+                        .test_id("settings-layer")
+                        .accessibility_elements_hidden(covered)
+                        .child(slot.place(|s| {
+                            s.absolute()
+                                .inset_0()
+                                .pointer_events(PointerEvents::BoxNone)
+                        }))
+                },
+            )
+            .otherwise(move || layer(store, kit, touch, covered))
+        })
         .into_element();
     }
     layer(store, kit, touch, covered).into_element()

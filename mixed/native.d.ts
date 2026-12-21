@@ -61,14 +61,83 @@ export interface Item {
   delete: number;
 }
 
+export interface RecordingsActionItem {
+  id: string;
+  title: string;
+  disabled: boolean;
+  destructive: boolean;
+  action: number;
+}
+
+export interface RecordingsCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface RecordingsFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  close: number;
+  total: number;
+  active: number;
+  statusSummary: string;
+  error: string;
+  focusedTitle: string;
+  focusedStatus: string;
+  focusedBusy: boolean;
+  actions: (RecordingsActionItem)[];
+  confirmingDelete: boolean;
+  confirmTitle: string;
+  confirmMessage: string;
+  confirmDelete: number;
+  confirmCancel: number;
+}
+
 export interface SearchClearFrame {
   mount: number;
   revision: number;
   label: string;
 }
 
+export interface SportsCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface SportsFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  visible: boolean;
+  title: string;
+  scoresLabel: string;
+  scoresVisible: boolean;
+  back: number;
+  toggleScores: number;
+  groups: (SportsItem)[];
+  events: (SportsItem)[];
+}
+
+export interface SportsItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  score: string;
+  active: boolean;
+  action: number;
+}
+
 export interface MixedRootProps extends ComponentHostProps {
   channels?: JSX.Element;
+  sports?: JSX.Element;
+  recordings?: JSX.Element;
+  peerRecordings?: JSX.Element;
   settings?: JSX.Element;
   peerSettings?: JSX.Element;
   searchClear?: JSX.Element;
@@ -80,6 +149,13 @@ export interface NativeChannelListProps extends ComponentHostProps {
 }
 
 export declare const NativeChannelList: ((props: NativeChannelListProps) => JSX.Element);
+
+export interface RecordingsPilotModule {
+  frame(surface: number): Promise<Accessor<RecordingsFrame>>;
+  send(command: RecordingsCommand): void;
+}
+
+export declare const RecordingsPilot: RecordingsPilotModule;
 
 export interface SearchPilotModule {
   frame(): Promise<Accessor<SearchClearFrame>>;
@@ -94,3 +170,10 @@ export interface SettingsPilotModule {
 }
 
 export declare const SettingsPilot: SettingsPilotModule;
+
+export interface SportsPilotModule {
+  frame(surface: number): Promise<Accessor<SportsFrame>>;
+  send(command: SportsCommand): void;
+}
+
+export declare const SportsPilot: SportsPilotModule;

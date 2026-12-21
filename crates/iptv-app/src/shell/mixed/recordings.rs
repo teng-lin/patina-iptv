@@ -7,7 +7,7 @@
 use crate::kit::facts::TouchHook;
 use crate::screens::recordings_view::model::{
     Model,
-    pilot::{Frame, Projection},
+    pilot::{Projection, RecordingsFrame as Frame},
 };
 use nsh_core::prelude::*;
 
@@ -74,7 +74,7 @@ mod tests {
     use nsh_core::element::Runtime;
 
     use super::{RecordingsCommand, bind, dispatch};
-    use crate::screens::recordings_view::model::test_support::{RecordingsHarness, sample_job};
+    use crate::screens::recordings_view::model::{RecordingsHarness, sample_job};
 
     fn current_frame(surface: usize) -> super::Frame {
         super::Sessions::<super::Model>::frame(surface as u32).get()
@@ -87,6 +87,8 @@ mod tests {
         let (touch, touches) = RecordingsHarness::touch_hook();
         harness.owner.run(|| bind(0, harness.model, touch));
 
+        assert!(current_frame(0).actions.is_empty());
+        harness.open_actions();
         let initial = current_frame(0);
         assert!(initial.open);
         assert_eq!(initial.total, 1);
@@ -103,6 +105,7 @@ mod tests {
         // Background status transition: Recording -> Completed.
         harness.set_status(JobId(1), Status::Completed);
         harness.clear_calls();
+        harness.open_actions();
         let updated = current_frame(0);
         assert_eq!(updated.active, 0);
         assert_eq!(updated.total, 1);
@@ -135,6 +138,7 @@ mod tests {
             .action;
         harness.replace_jobs(vec![sample_job(2, "Late Night", Status::Completed)]);
         harness.clear_calls();
+        harness.open_actions();
         let replaced = current_frame(0);
         assert_eq!(replaced.focused_title, "Late Night");
         assert!(replaced.version > updated.version);
@@ -186,6 +190,7 @@ mod tests {
         assert_eq!(harness.visible_count(), 1);
 
         // Requesting delete again and confirming deletes the recording.
+        harness.open_actions();
         let after_cancel = current_frame(0);
         let delete_again = after_cancel
             .actions
@@ -222,6 +227,7 @@ mod tests {
         let first = RecordingsHarness::open(vec![sample_job(10, "First", Status::Completed)]);
         let (touch_first, touches_first) = RecordingsHarness::touch_hook();
         first.owner.run(|| bind(0, first.model, touch_first));
+        first.open_actions();
         let old_frame = current_frame(0);
         let old_delete = old_frame
             .actions

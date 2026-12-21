@@ -129,13 +129,15 @@ mod tests {
             // Mount #1 with a live game whose scores are hidden by default.
             let (first_owner, (first_store, first_surfaces)) = create_root(|| {
                 let (store, surfaces) = test_store();
-                let mut snap = Snapshot::default();
-                snap.events = vec![event(
-                    "game-alpha",
-                    "Northport",
-                    "Lake City",
-                    Some([88, 84]),
-                )];
+                let snap = Snapshot {
+                    events: vec![event(
+                        "game-alpha",
+                        "Northport",
+                        "Lake City",
+                        Some([88, 84]),
+                    )],
+                    ..Snapshot::default()
+                };
                 store.publish(Some(snap));
                 bind(0, Model::mount(store), touch);
 
@@ -177,8 +179,10 @@ mod tests {
                 version: f2.version,
                 action: f2.events[0].action,
             };
-            let mut next_snap = Snapshot::default();
-            next_snap.events = vec![event("game-beta", "Ridgefield", "Summit", Some([10, 7]))];
+            let next_snap = Snapshot {
+                events: vec![event("game-beta", "Ridgefield", "Summit", Some([10, 7]))],
+                ..Snapshot::default()
+            };
             first_store.publish(Some(next_snap));
 
             let f3 = frame.get();
@@ -199,7 +203,7 @@ mod tests {
             assert!(first_surfaces.panel_untracked().is_none());
 
             // 3. Old callbacks cannot affect a replacement mount:
-            // Capture a valid command from mount #1, dispose mount #1, and bind mount #2.
+            // Capture a valid command from mount #1, bind #2, then deliver delayed cleanup for #1.
             let old_mount_toggle = SportsCommand {
                 surface: f3.surface,
                 mount: f3.mount,
@@ -212,17 +216,19 @@ mod tests {
                 version: f3.version,
                 action: f3.events[0].action,
             };
-            first_owner.dispose();
 
             let (second_owner, (_second_store, second_surfaces)) = create_root(|| {
                 let (store, surfaces) = test_store();
-                let mut snap = Snapshot::default();
-                snap.events = vec![event("game-gamma", "Harbor", "Cedar", Some([2, 1]))];
+                let snap = Snapshot {
+                    events: vec![event("game-gamma", "Harbor", "Cedar", Some([2, 1]))],
+                    ..Snapshot::default()
+                };
                 store.publish(Some(snap));
                 bind(0, Model::mount(store), touch);
                 (store, surfaces)
             });
 
+            first_owner.dispose();
             let f4 = frame.get();
             assert_eq!(f4.mount, 2);
             assert!(!f4.scores_visible);

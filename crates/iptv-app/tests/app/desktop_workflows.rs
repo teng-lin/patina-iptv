@@ -457,6 +457,10 @@ fn the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_row
     // and a pointer, and right-click opens the same actions.
     step(app.press("id:navigation-rail >> label:Recordings"));
     step(app.wait_for("id:recording-job >> nth=1"));
+    #[cfg(feature = "mixed-pilot")]
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_some() {
+        step(app.wait_for("id:tsx-recordings >> id:recordings-status-summary"));
+    }
     let before = names(app, "Generated recording ");
     step(app.wheel("id:recordings-screen", Point::new(px(0.0), px(3000.0))));
     let scrolled = names(app, "Generated recording ");

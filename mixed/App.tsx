@@ -1,3 +1,4 @@
+import { Vpn } from "./Vpn";
 import { Recordings } from "./Recordings";
 import { Sports, sportsFrame } from "./Sports";
 import { Search } from "./Search";
@@ -23,6 +24,7 @@ const label = (s: string) => (
 
 function Settings(panel: Frame) {
   if (!panel.form) return null;
+  if (panel.form.startsWith("vpn-")) return Vpn(panel, SettingsPilot.send);
   const send = (action: number, _id?: string) => {
     SettingsPilot.send({
       surface: panel.surface,
@@ -119,8 +121,8 @@ mount(() => (
       recordings={<View testID="tsx-recordings">{() => Recordings(mainRecordings())}</View>}
       peerRecordings={<View testID="tsx-peer-recordings">{() => Recordings(peerRecordings())}</View>}
       channels={<NativeChannelList />}
-      settings={<View testID="tsx-settings" style={{ flex: 1 }}>{editorFor(main, SettingsPilot, Settings)}</View>}
-      peerSettings={<View testID="tsx-peer" style={{ flex: 1 }}>{editorFor(peer, SettingsPilot, Settings)}</View>}
+      settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsPilot, Settings)}</View>}
+      peerSettings={<View testID="tsx-peer" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer, SettingsPilot, Settings)}</View>}
     />
   </>
 ));

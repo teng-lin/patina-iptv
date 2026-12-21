@@ -8,4 +8,15 @@ cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run --mes
 bin=$(app_binary)
 "$bin" --exact desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/App.tsx
+workflows=(
+    desktop_workflows::mixed_draft_survives_peer_change_and_commits_to_disk
+    desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
+    sports_watch::mixed_sports_renders_events_and_routes_score_visibility
+    search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
+)
+"$bin" --list >target/mixed/tests.txt
+for workflow in "${workflows[@]}"; do
+    grep -Fxq "$workflow: test" target/mixed/tests.txt
+done
+PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${workflows[@]}"
 python3 mixed/compare.py "$bin" "$PWD/target/mixed/bundle.js" "${1:-1}"

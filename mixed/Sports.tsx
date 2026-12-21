@@ -104,11 +104,11 @@ export function Sports(panel: SportsFrame) {
           testID="sports-scores-toggle"
           accessible
           role="switch"
-          accessibilityState={{ checked: panel.scores_visible }}
-          accessibilityLabel={panel.scores_label}
-          onPress={() => send(panel.toggle_scores)}
+          accessibilityState={{ checked: panel.scoresVisible }}
+          accessibilityLabel={panel.scoresLabel}
+          onPress={() => send(panel.toggleScores)}
           style={{
-            backgroundColor: panel.scores_visible ? "#C8DDEB" : "#1B2631",
+            backgroundColor: panel.scoresVisible ? "#C8DDEB" : "#1B2631",
             padding: 8,
             borderRadius: 6,
           }}
@@ -116,10 +116,10 @@ export function Sports(panel: SportsFrame) {
           <Text
             style={{
               fontSize: 16,
-              color: panel.scores_visible ? "#171C20" : "#E8EDF0",
+              color: panel.scoresVisible ? "#171C20" : "#E8EDF0",
             }}
           >
-            {panel.scores_label}
+            {panel.scoresLabel}
           </Text>
         </View>
         <Scroll testID="sports-group-list" style={{ flex: 1 }} contentStyle={{ gap: 4 }}>

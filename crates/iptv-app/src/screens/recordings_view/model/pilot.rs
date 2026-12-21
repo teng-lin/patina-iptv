@@ -12,7 +12,7 @@ use crate::kit::i18n::tr;
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Projection {
-    pub(crate) frame: Frame,
+    pub(crate) frame: RecordingsFrame,
     actions: Vec<Action>,
 }
 
@@ -24,7 +24,7 @@ impl Projection {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
-pub struct ActionItem {
+pub struct RecordingsActionItem {
     pub id: String,
     pub title: String,
     pub disabled: bool,
@@ -33,7 +33,7 @@ pub struct ActionItem {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
-pub struct Frame {
+pub struct RecordingsFrame {
     pub surface: u32,
     pub mount: u32,
     pub version: u32,
@@ -46,7 +46,7 @@ pub struct Frame {
     pub focused_title: String,
     pub focused_status: String,
     pub focused_busy: bool,
-    pub actions: Vec<ActionItem>,
+    pub actions: Vec<RecordingsActionItem>,
     pub confirming_delete: bool,
     pub confirm_title: String,
     pub confirm_message: String,
@@ -67,7 +67,7 @@ impl Model {
         };
 
         let close = register(Action::Close);
-        let (total, active, error, focused, delete_choice) = store.read_screen(|s| {
+        let (total, active, error, focused, delete_choice, actions_open) = store.read_screen(|s| {
             let total = s.visible().count() as u32;
             let active = s
                 .visible()
@@ -80,7 +80,7 @@ impl Model {
                 .unwrap_or_default();
             let focused = s.focused().map(|job| (job.clone(), s.row_busy(job.id)));
             let delete_choice = s.delete_choice();
-            (total, active, error, focused, delete_choice)
+            (total, active, error, focused, delete_choice, s.actions)
         });
 
         let status_summary = if total == 0 {
@@ -95,14 +95,14 @@ impl Model {
             format!("{total} {}", tr("Recordings"))
         };
 
-        let mut frame = Frame {
+        let mut frame = RecordingsFrame {
             open: true,
             close,
             total,
             active,
             status_summary,
             error,
-            ..Frame::default()
+            ..RecordingsFrame::default()
         };
 
         if let Some(choice) = delete_choice {
@@ -120,16 +120,16 @@ impl Model {
             frame.focused_title = job.request.title.clone();
             frame.focused_status = tr(status_label(job.status)).to_owned();
             frame.focused_busy = busy;
-            if !frame.confirming_delete {
+            if actions_open && !frame.confirming_delete {
                 for recording_action in store.actions_for(&job) {
-                    let action_id = register(Action::RowAction(job.id, recording_action));
+                    let action_id = register(Action::Row(job.id, recording_action));
                     let destructive = matches!(
                         recording_action,
                         iptv_presentation::recording::RecordingAction::Delete
                             | iptv_presentation::recording::RecordingAction::Cancel
                             | iptv_presentation::recording::RecordingAction::Stop
                     );
-                    frame.actions.push(ActionItem {
+                    frame.actions.push(RecordingsActionItem {
                         id: format!("rec-action-{action_id}"),
                         title: tr(recording_action.label()).to_owned(),
                         disabled: busy,

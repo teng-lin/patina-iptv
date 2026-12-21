@@ -14,7 +14,7 @@ pub(crate) mod pilot;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     Close,
-    RowAction(JobId, RecordingAction),
+    Row(JobId, RecordingAction),
     ConfirmDelete(DeleteChoice),
     CancelDelete(DeleteChoice),
 }
@@ -36,7 +36,7 @@ impl Model {
     pub(crate) fn apply(self, action: Action) {
         match action {
             Action::Close => self.store.close(),
-            Action::RowAction(id, action) => self.store.row_action(id, action),
+            Action::Row(id, action) => self.store.row_action(id, action),
             Action::ConfirmDelete(choice) => self.store.confirm_delete(choice),
             Action::CancelDelete(choice) => {
                 if self
@@ -51,7 +51,10 @@ impl Model {
 }
 
 #[cfg(test)]
-pub(crate) mod test_support {
+pub(crate) use test_support::{RecordingsHarness, sample_job};
+
+#[cfg(test)]
+mod test_support {
     use std::cell::Cell;
     use std::rc::Rc;
     use std::task::{Context, Poll, Waker};
@@ -126,6 +129,11 @@ pub(crate) mod test_support {
                 model: Model::mount(store),
                 state,
             }
+        }
+
+        pub(crate) fn open_actions(&self) {
+            let id = self.model.store.read_screen(|s| s.focused().unwrap().id);
+            self.model.store.select_job(id);
         }
 
         pub(crate) fn replace_jobs(&self, jobs: Vec<Job>) {

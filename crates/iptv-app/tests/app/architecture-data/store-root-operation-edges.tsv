@@ -1259,9 +1259,11 @@ screens/parental_view.rs	stores::parental::PromptHeading
 screens/parental_view.rs	stores::parental::StatusFact
 screens/recordings_view.rs	stores::recordings::RecordingAction
 screens/recordings_view.rs	stores::recordings::RecordingsStore
+screens/recordings_view/model.rs	stores::recordings::RecordingsStore
 screens/search_view.rs	stores::search::LIMIT
 screens/search_view.rs	stores::search::ProgramSearch
 screens/search_view.rs	stores::search::SearchStore
+screens/search_view/model.rs	stores::search::SearchStore
 screens/settings_view/editors.rs	stores::settings_screen::EditorAction
 screens/settings_view/editors.rs	stores::settings_screen::EditorKind
 screens/settings_view/editors.rs	stores::settings_screen::SettingsStore
@@ -1274,6 +1276,8 @@ screens/settings_view/model.rs	stores::settings_screen::SettingsStore
 screens/settings_view/model/pilot.rs	stores::settings_screen::EditorAction
 screens/settings_view/model/pilot.rs	stores::settings_screen::RowId
 screens/settings_view/model/pilot.rs	stores::settings_screen::SettingsRowKind
+screens/settings_view/model/pilot.rs	stores::settings_screen::VpnAction
+screens/settings_view/model/pilot.rs	stores::settings_screen::VpnEditorView
 screens/settings_view/view.rs	stores::settings_screen::EditorAction
 screens/settings_view/view.rs	stores::settings_screen::PlaylistControl
 screens/settings_view/view.rs	stores::settings_screen::SettingsRowKind
@@ -1294,6 +1298,9 @@ screens/sports_view/agenda.rs	stores::sports::ChoiceOrder
 screens/sports_view/agenda.rs	stores::sports::OpenEventFrom
 screens/sports_view/agenda.rs	stores::sports::Pane
 screens/sports_view/agenda.rs	stores::sports::SportsStore
+screens/sports_view/model.rs	stores::sports::Pane
+screens/sports_view/model.rs	stores::sports::SportsControl
+screens/sports_view/model.rs	stores::sports::SportsStore
 screens/sports_view/timeline.rs	stores::sports::ChoiceOrder
 screens/sports_view/timeline.rs	stores::sports::Pane
 screens/sports_view/timeline.rs	stores::sports::SportsControl

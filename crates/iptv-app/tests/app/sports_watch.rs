@@ -3088,3 +3088,52 @@ fn play_from_the_sports_guide(test: &str, archive: bool, listings: GuideListings
     step(app.press("role:menuitem[Forget my answer]"));
     step(app.wait_for(look));
 }
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_sports_renders_events_and_routes_score_visibility() {
+    let Some(path) = std::env::var_os("PATINA_MIXED_BUNDLE") else {
+        return;
+    };
+    let Some(home) = sports_home!() else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        two_live_games(crate::support::now(), true),
+        |_, _| {},
+        |config| {
+            config.app = nsh_engine::Bundle::source(std::fs::read_to_string(path).unwrap()).into();
+            config.ui_sets.push(iptv_app::mixed::registry());
+        },
+    );
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    step(app.wait_for("id:tsx-sports >> id:sports-event-list >> text:/Northport/"));
+    let toggle = "id:tsx-sports >> id:sports-scores-toggle";
+    let before = app
+        .screen()
+        .accessibility_state(toggle)
+        .unwrap()
+        .checked
+        .unwrap();
+    step(app.press(toggle));
+    step(
+        app.wait_until("TSX Sports score preference flips", WAIT, |screen| {
+            screen
+                .accessibility_state(toggle)
+                .is_ok_and(|state| state.checked.is_some_and(|c| c != before))
+        }),
+    );
+    step(app.press(toggle));
+    step(
+        app.wait_until("TSX Sports score preference restored", WAIT, |screen| {
+            screen
+                .accessibility_state(toggle)
+                .is_ok_and(|state| state.checked == Some(before))
+        }),
+    );
+}
