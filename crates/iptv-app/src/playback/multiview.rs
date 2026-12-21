@@ -190,7 +190,7 @@ pub fn pick_from(owner: Owner) -> Option<usize> {
 /// only when its sound is on, and the tiles hidden behind it stay silent.
 pub fn audible(ui: nsh_core::prelude::Owner, surface: usize) -> bool {
     use iptv_presentation::heard::Player;
-    let Some(player) = crate::root::player_windows::player_on(ui, surface) else {
+    let Some(player) = crate::root::media::player_on(ui, surface) else {
         return false;
     };
     if matches!(player, Player::Tile(_)) && surface != 0 && crate::root::multiview::detour(ui) {

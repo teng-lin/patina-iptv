@@ -65,7 +65,7 @@ fn build_hooks(owner: Owner, listener: PlayerListener) -> PlayerHooks {
         // never silences a tile or a window.
         surface_muted: Rc::new(move |surface| {
             (matches!(
-                crate::root::player_windows::player_on(owner, surface),
+                crate::root::media::player_on(owner, surface),
                 Some(iptv_presentation::heard::Player::Main)
             ) && crate::root::media::is_local_muted(owner))
                 || !crate::playback::multiview::audible(owner, surface)

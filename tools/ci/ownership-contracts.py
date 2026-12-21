@@ -31,6 +31,19 @@ CLAIMS = {
         "strict_stale_token_is_noop",
         "strict_playback_safe",
     ),
+    "SoundHandoff": (
+        "naive_unverified_prior_hands_sound_to_removed_tile",
+        "naive_surface_only_close_steals_replacement_sound",
+        "prior_live_tile_regains_sound_on_close",
+        "removed_prior_tile_skipped_to_fallback",
+        "muted_fallback_stays_silent_when_prior_gone",
+        "muted_prior_stays_scrubbed_on_repeated_window",
+        "muted_prior_skips_to_unmuted_fallback",
+        "stale_close_on_reused_surface_preserves_replacement",
+        "stopped_window_cannot_take_sound",
+        "stale_window_id_preserves_surface_occupant",
+        "sound_handoff_safe",
+    ),
     "Recording": (
         "naive_delete_races_inflight_prepare",
         "multi_surface_release_and_delete_progress",
@@ -111,6 +124,13 @@ CLAIMS = {
         "disposition_preserves_legacy_routing",
         "busy_non_remote_holds_and_returns_local",
         "disconnected_reply_is_noop",
+    ),
+    "SportsReservation": (
+        "surface_only_stale_release_clobbers_successor",
+        "stage_inherit_stale_inert_and_current_restores_once",
+        "stale_revision_release_is_noop",
+        "supersede_inherits_parked_and_advances_rev",
+        "reservation_owner_safe",
     ),
     "SportsAnswers": (
         "ambient_runtime_misroutes_across_roots",
@@ -200,6 +220,18 @@ MUTATIONS = (
         "(cond true\n        (record st {",
         "ineligible_remote_pause_is_noop",
     ),
+    (
+        "SportsReservation",
+        "    (cond (eqb st.activeRev r)\n      (cond (eqb st.parkedSession 0)",
+        "    (cond true\n      (cond (eqb st.parkedSession 0)",
+        "stale_revision_release_is_noop",
+    ),
+    (
+        "SportsReservation",
+        "    (record st {\n      activeRev = st.nextRev;",
+        "    (record st {\n      parkedSession = 0;\n      activeRev = st.nextRev;",
+        "supersede_inherits_parked_and_advances_rev",
+    ),
     ("SportsAnswers", "targetScoped r _ = r", "targetScoped r st = st.ambientRt", "scoped_roots_isolated_confirm"),
     (
         "SportsAnswers",
@@ -214,6 +246,24 @@ MUTATIONS = (
         "narrow_equiv_current",
     ),
     ("ChromeFacts", "narrowMode clInstalling = vmGuide", "narrowMode clInstalling = vmOverlay", "narrow_equiv_current"),
+    (
+        "SoundHandoff",
+        "(cond (cond scrubbed.hasBefore (isEligible scrubbed scrubbed.beforeOwner) false)",
+        "(cond scrubbed.hasBefore",
+        "removed_prior_tile_skipped_to_fallback",
+    ),
+    (
+        "SoundHandoff",
+        "    hasBefore = cond (playerEq marked.beforeOwner p) false marked.hasBefore;",
+        "    hasBefore = marked.hasBefore;",
+        "muted_prior_stays_scrubbed_on_repeated_window",
+    ),
+    (
+        "SoundHandoff",
+        "cond (cond st.surf1Open (eqb st.surf1Id wid) false)\n      (record st { surf1Playing = false })",
+        "cond st.surf1Open\n      (record st { surf1Playing = false })",
+        "stale_window_id_preserves_surface_occupant",
+    ),
     ("Playback", "(cond (eqb st.session s)", "(cond true", "strict_stale_publish_is_noop"),
     ("Playback", "(cond (eqb st.pubToken tok)", "(cond true", "strict_stale_token_is_noop"),
     (
@@ -293,6 +343,11 @@ COMPANIONS = {
             "w_chrome_defaults_do_not_grant_key_hints_or_commands_to_a_missing_window",
         ),
     ],
+    "SportsReservation": [
+        ("iptv-presentation/src/playback/tune.rs", "a_release_answer_for_another_reservation_restores_nothing"),
+        ("iptv-presentation/src/playback/tune.rs", "a_choice_over_a_reservation_already_released_still_takes_its_ticket"),
+        ("iptv-app/src/root/sports_watch.rs", "row45_abandon_unstarted_resumes_parked_session_for_unpublished_verified_choice"),
+    ],
     "SportsAnswers": [
         (
             "iptv-app/src/root/sports_watch.rs",
@@ -353,6 +408,10 @@ COMPANIONS = {
             "a_reused_player_surface_accepts_only_the_new_windows_archive_events",
         ),
         ("iptv-core/src/playback.rs", "callbacks_belong_to_published_session_and_token"),
+    ],
+    "SoundHandoff": [
+        ("iptv-app/src/stores/player_windows.rs", "a_closed_window_hands_its_sound_to_the_tile_it_came_from"),
+        ("iptv-app/src/stores/player_windows.rs", "a_stopped_window_gives_up_its_sound_and_cannot_take_one"),
     ],
     "Recording": [
         (

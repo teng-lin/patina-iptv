@@ -1,9 +1,11 @@
 pub mod Playback
+pub mod SoundHandoff
 pub mod Recording
 pub mod Publication
 pub mod Persistence
 pub mod Catalog
 pub mod RootStore
 pub mod CastControls
+pub mod SportsReservation
 pub mod SportsAnswers
 pub mod ChromeFacts

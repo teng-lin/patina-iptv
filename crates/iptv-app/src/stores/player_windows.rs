@@ -13,7 +13,18 @@ use iptv_presentation::playback_windows::{Session, SessionId, Workspace};
 use iptv_presentation::sound::Volume;
 use nsh_core::prelude::*;
 
+/// How a secondary player window ends playback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowEnd {
+    /// The stream ended; the window stays open playing nothing.
+    Stop,
+    /// The window itself closed.
+    Close,
+}
+
 /// Named commands for mutating the shared player-windows workspace.
+/// Closing or stopping a window goes through [`PlayerWindowsStore::end_window`]
+/// so the caller must supply live tile/main facts for sound handback.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum WindowCommand {
     OpenIdle(String),
@@ -27,8 +38,6 @@ pub(crate) enum WindowCommand {
     SetCompact(SessionId, bool),
     Retarget(SessionId, String),
     PlayOnDemand(SessionId),
-    Stop(SessionId),
-    Close(SessionId),
 }
 
 /// Shared store for desktop secondary player windows.
@@ -181,17 +190,23 @@ impl PlayerWindowsStore {
             }
             WindowCommand::PlayOnDemand(id) => self.workspace.update(|w| w.play_on_demand(id)),
             WindowCommand::Retarget(id, key) => self.workspace.update(|w| w.retarget(id, key)),
-            // A window closed or stopped gives up its sound (`window_gone`
-            // first, with the caller's own knowledge of who else is there).
-            WindowCommand::Stop(id) => {
-                self.window_gone(id, Player::Main, &|_| false);
-                self.workspace.update(|w| w.stop(id));
-            }
-            WindowCommand::Close(id) => {
-                self.window_gone(id, Player::Main, &|_| false);
-                self.workspace.update(|w| w.close(id));
-            }
         }
+    }
+
+    /// Ends window `id` (`Stop` or `Close`) after handing its sound back using
+    /// the caller's live non-window player facts (`root::media::end_window`).
+    pub(crate) fn end_window(
+        self,
+        id: SessionId,
+        end: WindowEnd,
+        fallback: Player,
+        present: &dyn Fn(Player) -> bool,
+    ) {
+        self.window_gone(id, fallback, present);
+        self.workspace.update(|w| match end {
+            WindowEnd::Stop => w.stop(id),
+            WindowEnd::Close => w.close(id),
+        });
     }
 
     /// `player`'s sound on or off, the others' unchanged; a window that
@@ -204,12 +219,7 @@ impl PlayerWindowsStore {
 
     /// The window `id` closed or stopped: its sound goes, and the last one
     /// on goes back to the player heard before it that is still there.
-    pub(crate) fn window_gone(
-        self,
-        id: SessionId,
-        fallback: Player,
-        present: &dyn Fn(Player) -> bool,
-    ) {
+    fn window_gone(self, id: SessionId, fallback: Player, present: &dyn Fn(Player) -> bool) {
         let workspace = self.workspace;
         self.heard.update(|h| {
             h.gone(Player::Window(id), fallback, |p| match p {
@@ -244,7 +254,7 @@ mod tests {
         store.command(WindowCommand::OpenIdle("another".into()));
         assert!(!store.awaiting_pin(first));
         let replacement = store.on_surface_untracked(1).unwrap();
-        store.command(WindowCommand::Close(replacement.id));
+        store.end_window(replacement.id, WindowEnd::Close, Player::Main, &|_| false);
         assert!(!store.take_rollback(first));
         let second = provisional();
         assert!(!store.take_rollback(first));
@@ -288,7 +298,7 @@ mod tests {
         assert!(!store.heard().is_on(window));
         assert!(store.heard().alone(Player::Main));
 
-        store.command(WindowCommand::Close(session.id));
+        store.end_window(session.id, WindowEnd::Close, Player::Main, &|_| false);
         assert!(!store.any_open());
 
         owner.dispose();
@@ -307,7 +317,7 @@ mod tests {
 
         store.command(WindowCommand::ListenOnly(window));
         assert!(store.heard().alone(window));
-        store.command(WindowCommand::Stop(id));
+        store.end_window(id, WindowEnd::Stop, Player::Main, &|_| false);
         assert!(store.heard().alone(Player::Main), "back to the main player");
 
         for refused in [
@@ -347,13 +357,11 @@ mod tests {
         assert!(store.heard().is_on(a) && store.heard().is_on(b));
 
         // B closes: A still sounds, nothing is handed back.
-        store.window_gone(ids[1], tile, &tile_present);
-        store.command(WindowCommand::Close(ids[1]));
+        store.end_window(ids[1], WindowEnd::Close, tile, &tile_present);
         assert!(store.heard().alone(a));
 
         // A, the last sounding, closes: the tile heard before it has it again.
-        store.window_gone(ids[0], Player::Main, &tile_present);
-        store.command(WindowCommand::Close(ids[0]));
+        store.end_window(ids[0], WindowEnd::Close, Player::Main, &tile_present);
         assert!(store.heard().alone(tile));
         owner.dispose();
     }
