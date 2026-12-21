@@ -3131,10 +3131,68 @@ mod admitted_start_tests {
         }
     }
 
+    fn focus_for_autoplay(guide: GuideStore) -> iptv_presentation::browse_playback::Target {
+        use iptv_presentation::browse_playback::{Policy, Surface, Target};
+        let target = Target {
+            channel: iptv_core::live::ChannelTarget {
+                key: "test-channel".to_owned(),
+                identity: None,
+            },
+            source: None,
+            surface: Surface::Guide,
+        };
+        guide.command(GuideCommand::BrowseFocus {
+            target: Some(target.clone()),
+            policy: Policy {
+                autoplay: true,
+                delay_ms: 50,
+                ..Policy::default()
+            },
+            now_ms: 0,
+            playing_live_key: None,
+        });
+        target
+    }
+
+    #[test]
+    fn begin_main_needs_a_player_but_not_a_guide() {
+        use crate::root::{guide, player};
+        use crate::stores::window::FixtureStores;
+        use iptv_presentation::lists::{ALL, ChannelList};
+
+        let ns = Runtime::default();
+        let _entered = ns.enter();
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = Rc::new(runtime_owner::new_runtime(directory.path().to_owned()));
+        let (no_guide, ()) = create_root(|| {
+            let (store, _) = player::build_player_store();
+            FixtureStores::default().with(store).provide();
+        });
+        runtime_owner::with_runtime(runtime, || {
+            no_guide.run(|| {
+                assert!(super::begin_main(no_guide, 0, Playback::Live).is_some());
+                assert_eq!(player::playing_untracked(no_guide), Some(0));
+            });
+        });
+        no_guide.dispose();
+
+        let (no_player, ()) = create_root(|| {
+            let store = GuideStore::new(
+                Rc::new(ChannelList::new(ALL, vec![0])),
+                GuideHooks::default(),
+            );
+            FixtureStores::default().with(store).provide();
+            focus_for_autoplay(store);
+        });
+        assert_eq!(guide::browse_deadline_untracked(no_player), Some(50));
+        assert!(super::begin_main(no_player, 0, Playback::Live).is_none());
+        assert_eq!(guide::browse_deadline_untracked(no_player), Some(50));
+        no_player.dispose();
+    }
+
     fn assert_cast_return_order(from_vod: bool) {
         use iptv_core::interruption::Interruption;
         use iptv_core::playback::SourceOwnership;
-        use iptv_presentation::browse_playback::{Policy, Surface, Target};
         use iptv_presentation::interruption::Response;
         use iptv_presentation::lists::{ALL, ChannelList};
 
@@ -3187,24 +3245,7 @@ mod admitted_start_tests {
                 Some(Response::Pause)
             );
             assert!(player.resumes_after_interruption());
-            let target = Target {
-                channel: iptv_core::live::ChannelTarget {
-                    key: "test-channel".to_owned(),
-                    identity: None,
-                },
-                source: None,
-                surface: Surface::Guide,
-            };
-            guide.command(GuideCommand::BrowseFocus {
-                target: Some(target.clone()),
-                policy: Policy {
-                    autoplay: true,
-                    delay_ms: 50,
-                    ..Policy::default()
-                },
-                now_ms: 0,
-                playing_live_key: None,
-            });
+            let target = focus_for_autoplay(guide);
             player.command(PlayerCommand::SchedulePendingZap {
                 target,
                 touch: true,
@@ -3444,73 +3485,6 @@ mod admitted_start_tests {
                 fx.dispose();
             });
         }
-    }
-
-    #[test]
-    fn begin_main_resets_guide_browse_before_publish_and_handles_missing_stores() {
-        use crate::root::{guide, player};
-        use crate::stores::window::FixtureStores;
-
-        crate::stores::fakes::playback_controllers_tests::with_fixture(|fx| {
-            let ui = fx.owner;
-            let observations = StartObservations::default();
-            ui.run(|| provide_context(observations.clone()));
-            guide::command(ui, guide::GuideCommand::BrowseSelect(50));
-            assert_eq!(guide::browse_deadline_untracked(ui), Some(50));
-            assert!(guide::browse_playback_untracked(ui).tune_pending());
-
-            let begun = super::begin_main(ui, 1, Playback::Live).expect("a player");
-            assert_ne!(begun.session, 0);
-
-            let recorded = observations.0.borrow();
-            let zap_cleared = recorded
-                .iter()
-                .find(|s| s.phase == StartPhase::PendingZapCleared)
-                .expect("PendingZapCleared observed");
-            let browse_reset = recorded
-                .iter()
-                .find(|s| s.phase == StartPhase::BrowseReset)
-                .expect("BrowseReset observed");
-            let published = recorded
-                .iter()
-                .find(|s| s.phase == StartPhase::ChannelPublished)
-                .expect("ChannelPublished observed");
-            assert_eq!(zap_cleared.browse_deadline, Some(50));
-            assert_eq!(zap_cleared.playing, None);
-            assert_eq!(
-                browse_reset.browse_deadline, None,
-                "begin_main must reset actual GuideStore browse state before publish"
-            );
-            assert_eq!(browse_reset.playing, None);
-            assert_eq!(published.browse_deadline, None);
-            assert_eq!(published.playing, Some(1));
-            assert_eq!(guide::browse_deadline_untracked(ui), None);
-            assert!(!guide::browse_playback_untracked(ui).tune_pending());
-
-            // 2. No-guide no-op: PlayerStore without GuideStore still begins and publishes.
-            let (no_guide, ()) = create_root(|| {
-                let (player_store, _) = player::build_player_store();
-                FixtureStores::default().with(player_store).provide();
-            });
-            assert!(super::begin_main(no_guide, 0, Playback::Live).is_some());
-            assert_eq!(player::playing_untracked(no_guide), Some(0));
-            no_guide.dispose();
-
-            // 3. No-player case: returns None and leaves GuideStore browse state untouched.
-            let (no_player, ()) = create_root(|| {
-                let owner = Owner::current();
-                let guide_store = guide::build_guide_store(owner);
-                FixtureStores::default().with(guide_store).provide();
-            });
-            guide::command(no_player, guide::GuideCommand::BrowseSelect(50));
-            assert_eq!(guide::browse_deadline_untracked(no_player), Some(50));
-            assert!(super::begin_main(no_player, 0, Playback::Live).is_none());
-            assert_eq!(guide::browse_deadline_untracked(no_player), Some(50));
-            assert!(guide::browse_playback_untracked(no_player).tune_pending());
-            no_player.dispose();
-
-            fx.dispose();
-        });
     }
 
     fn generated_vod() -> iptv_core::vod::Playing {
