@@ -19,11 +19,11 @@ APP = 'crates/iptv-app/tests/app/'
 # Guide category, module, counterexample, positive control, safety theorem, executable example.
 CONTRACTS = [
     (1, 'Target', 'cat1_split_check_then_replace_hits_wrong_target', 'cat1_id_positive_example', 'cat1_id_safe',
-     APP + 'vod_pip.rs', 'a_finished_movie_plays_again_from_the_picture_in_picture_window'),
+     'crates/iptv-app/src/guide/grid.rs', 'target_traces_match_shared_contract'),
     (2, 'Teardown', 'cat2_compact_only_misses_replacement_player', 'cat2_id_positive_example', 'cat2_id_safe',
      APP + 'pip_control.rs', 'picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_player'),
     (3, 'Clock', 'cat3_advancing_clock_expires_timer', 'cat3_frozen_clock_positive', 'cat3_frozen_clock_safe',
-     APP + 'headless_contract.rs', 'a_paused_clock_wait_for_app_time_work_names_the_pending_timer'),
+     APP + 'headless_contract.rs', 'clock_traces_distinguish_worker_polls_from_app_time'),
     (4, 'Freshness', 'cat4_stale_level_false_pass', 'cat4_req_id_positive_example', 'cat4_req_id_safe',
      APP + 'headless_contract.rs', 'a_stale_toast_cannot_prove_the_second_attempt_finished'),
     (5, 'Observer', 'cat5_neighbor_wait_reads_stale_observer', 'cat5_recorded_wait_succeeds_fresh', 'cat5_recorded_wait_safe',
@@ -51,9 +51,13 @@ def prefixes(events):
 
 
 # Columns are single characters. Validate before interpolating anything into AnTT.
-# Freshness and Observer advance a single fixture in order. The other replays
-# start afresh for each trace, including attempts to take a missing hook.
+# Check all checkpoints along both clock paths, sharing the initial row.
+CLOCK_PATHS = ['-'] + [path[:i] for path in ('PPPPPWF', 'TTTTTWF') for i in range(1, len(path) + 1)]
+ORDERED = {'Target', 'Teardown', 'Clock', 'Freshness', 'Observer'}
 TABLES = {
+    'Target': (['-', 'P', 'PC', 'PR', 'PCR'], ('012', '01', '01')),
+    'Teardown': (['-', 'S', 'R'], ('12', '01', '01')),
+    'Clock': (CLOCK_PATHS, ('012345', '01', '01', '01')),
     'Freshness': (['-', 'I', 'ID', 'IDI', 'IDID'], ('012', '012', '01', '01')),
     'Observer': (['-', 'O', 'OB'], ('12', '12', '01')),
     'Report': (prefixes(trace_proofs.REPORT_EVENTS), ('01',) * 4),
@@ -75,7 +79,7 @@ def read_traces(project, module):
         rows.append((trace, *values))
     if missing:
         raise ValueError(f'missing {module.lower()} traces: {sorted(missing)}')
-    if module in ('Freshness', 'Observer') and [row[0] for row in rows] != expected:
+    if module in ORDERED and [row[0] for row in rows] != expected:
         raise ValueError(f'{path}: expected prefixes in order {expected}')
     return rows
 

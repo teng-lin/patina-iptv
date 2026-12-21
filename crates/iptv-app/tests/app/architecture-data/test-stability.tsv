@@ -31,7 +31,6 @@ isolated.rs::wait_failure_diagnostics_include_clock_kind_app_time_delta_and_moun
 isolated.rs::wait_outside_helpers_handle_requested_frames_and_clock_budget sleep	1
 isolated.rs::wait_outside_sees_late_worker_reply_on_idle_screen_with_manual_clock_fixed sleep	1
 library_refresh.rs::startup_and_periodic_refresh_skip_disabled_sources_and_failures_keep_the_cache sleep	1
-pip_control.rs::enter idle	1
 recordings.rs::local_capture sleep	1
 recordings.rs::serve_capture sleep	1
 store_latency.rs::a_store_read_does_not_wait_for_a_busy_writer ignore	1

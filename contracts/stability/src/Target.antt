@@ -190,3 +190,12 @@ cat1_id_positive_example =
   let r2 : ReachableCat1IdSafe s2 = rc1is_step r1 (c1is_check_ready s1 refl) in
   let r3 : ReachableCat1IdSafe cat1_id_good_state = rc1is_step r2 (c1is_checked_dispatch s2 refl refl) in
   (r3, cat1_id_safe cat1_id_good_state r3)
+
+-- Necessary conditions for the replay to take the final step.
+target_dispatch_only : (s t : Cat1IdState) → s.dispatchedTarget ≡ 0
+  → t ≡ record s { dispatchedTarget = 1 } → StepCat1IdSafe s t
+  → s.visibleTarget ≡ s.intendedTarget
+target_dispatch_only _ _ hz eq (c1is_populate _ _) = absurd (grind_qf only (hz, eq))
+target_dispatch_only _ _ hz eq (c1is_check_ready _ _) = absurd (grind_qf only (hz, eq))
+target_dispatch_only _ _ hz eq (c1is_replace_target _ _) = absurd (grind_qf only (hz, eq))
+target_dispatch_only _ _ _ _ (c1is_checked_dispatch _ hv _) = hv

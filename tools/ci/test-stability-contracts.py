@@ -24,7 +24,10 @@ class Contracts(unittest.TestCase):
 
     def test_current_inventory(self):
         sizes = {name: len(rows) for name, rows in contracts.inventory(self.root).items()}
-        self.assertEqual(sizes, {'Freshness': 5, 'Observer': 3, 'Report': 121, 'Hooks': 191})
+        self.assertEqual(sizes, {
+            'Target': 5, 'Teardown': 3, 'Clock': 15, 'Freshness': 5,
+            'Observer': 3, 'Report': 121, 'Hooks': 191,
+        })
 
     def test_each_table_needs_every_prefix_once_and_valid_values(self):
         for module in contracts.TABLES:
@@ -50,7 +53,7 @@ class Contracts(unittest.TestCase):
             contracts.inventory(self.root)
 
     def test_sequential_replays_must_be_in_order(self):
-        for module in ('Freshness', 'Observer'):
+        for module in contracts.ORDERED:
             path = self.project / f'{module.lower()}-traces.tsv'
             path.write_text('\n'.join(reversed(path.read_text().splitlines())))
             with self.assertRaisesRegex(ValueError, 'prefixes in order'):

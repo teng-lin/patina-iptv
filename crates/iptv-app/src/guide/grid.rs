@@ -617,6 +617,47 @@ mod tap_tests {
         assert_eq!(tapped_row(&removed, Some(&key)), None);
     }
 
+    /// A rendered key is resolved again against the list at the instant
+    /// of the tap. A successful earlier lookup cannot authorize a new row.
+    #[test]
+    fn target_traces_match_shared_contract() {
+        const TRACES: &str = include_str!("../../../../contracts/stability/target-traces.tsv");
+        let list = |channels| {
+            ListView::new(
+                Rc::new(SyntheticSchedule),
+                Rc::new(ChannelList::new(0, channels)),
+            )
+        };
+        let intended = list(vec![0]).channel_key(0).unwrap();
+        let replacement = list(vec![1]).channel_key(0).unwrap();
+        assert_ne!(intended, replacement);
+
+        assert_eq!(TRACES.lines().count(), 5);
+        for line in TRACES.lines() {
+            let (trace, expected) = line.split_once('\t').unwrap();
+            let mut view = list(vec![]);
+            let mut saw_ready = false;
+            for event in trace.chars() {
+                match event {
+                    '-' => (),
+                    'P' => view = list(vec![0]),
+                    'C' => saw_ready = tapped_row(&view, Some(&intended)).is_some(),
+                    'R' => view = list(vec![1]),
+                    _ => panic!("unknown target event {event}"),
+                }
+            }
+            let visible = match view.channel_key(0) {
+                None => 0,
+                Some(key) if key == intended => 1,
+                Some(key) if key == replacement => 2,
+                other => panic!("unexpected target {other:?}"),
+            };
+            let allowed = tapped_row(&view, Some(&intended)).is_some();
+            let actual = format!("{visible}\t{}\t{}", u8::from(saw_ready), u8::from(allowed));
+            assert_eq!(actual, expected, "target after {trace}");
+        }
+    }
+
     struct VersionedSchedule {
         version: u64,
         revised: bool,
