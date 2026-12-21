@@ -228,7 +228,9 @@ mod tests {
                 "mixed-screens must not pull in test-support"
             );
             #[cfg(feature = "mixed-pilot")]
-            assert!(cfg!(feature = "test-support"));
+            const {
+                assert!(cfg!(feature = "test-support"))
+            };
             assert_eq!(
                 components,
                 vec!["MixedRoot", "NativeChannelList", "NativeGuideGrid"]

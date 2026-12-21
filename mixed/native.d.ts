@@ -152,6 +152,15 @@ export interface SportsItem {
   action: number;
 }
 
+export interface UpdatesNotesFrame {
+  mount: number;
+  revision: number;
+  notes: string;
+  fontSize: number;
+  fontFamily: string;
+  color: string;
+}
+
 export interface MixedRootProps extends ComponentHostProps {
   guide?: JSX.Element;
   channels?: JSX.Element;
@@ -166,6 +175,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerSettings3?: JSX.Element;
   searchControls?: JSX.Element;
   searchStatus?: JSX.Element;
+  updatesNotes?: JSX.Element;
 }
 
 export declare const MixedRoot: ((props: MixedRootProps) => JSX.Element);
@@ -209,3 +219,9 @@ export interface SportsPilotModule {
 }
 
 export declare const SportsPilot: SportsPilotModule;
+
+export interface UpdatesPilotModule {
+  frame(): Promise<Accessor<UpdatesNotesFrame>>;
+}
+
+export declare const UpdatesPilot: UpdatesPilotModule;
