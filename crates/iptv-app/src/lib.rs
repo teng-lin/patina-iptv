@@ -17,6 +17,8 @@ pub mod guide;
 mod host;
 mod kit;
 mod library_ui;
+#[cfg(feature = "mixed-pilot")]
+pub mod mixed;
 mod playback;
 pub(crate) mod root;
 mod screens;

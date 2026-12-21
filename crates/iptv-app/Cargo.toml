@@ -15,6 +15,7 @@ path = "src/main.rs"
 test = false
 
 [features]
+mixed-pilot = ["nsh-engine/js", "test-support"]
 # Linux development builds include the separately built engine.
 vpn = []
 # Enables the local Sports preview on landscape desktops and Android TV.

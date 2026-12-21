@@ -250,7 +250,17 @@ fn start_with(
     }
     drop(store);
 
+    #[cfg(feature = "mixed-pilot")]
+    let pilot_start = std::time::Instant::now();
     let mut config = EngineConfig::new(Root::of::<WindowHarness>());
+    #[cfg(feature = "mixed-pilot")]
+    if let Some(path) = std::env::var_os("PATINA_MIXED_BUNDLE") {
+        let js = std::fs::read_to_string(path).unwrap();
+        config.app = nsh_engine::Bundle::source(js).into();
+        config.ui_sets.push(iptv_app::mixed::registry());
+    } else if std::env::var_os("PATINA_PILOT_CONTROL").is_some() {
+        config.app = Root::of::<iptv_app::App>().into();
+    }
     config.viewport = Size::new(px(1280.0), px(720.0));
     config.environment.os = nsh_core::platform::Os::Linux;
     config.environment.idiom = Idiom::Desktop;
@@ -326,6 +336,8 @@ fn start_with(
         &format!("id:guide-ui >> text:{}", channel(1)),
         Duration::from_secs(20),
     ));
+    #[cfg(feature = "mixed-pilot")]
+    eprintln!("PILOT guide {}", pilot_start.elapsed().as_micros());
     Fixture {
         app,
         seen,
@@ -676,9 +688,19 @@ fn window_full_screen_resizing_and_display_scale_keep_the_stream_and_the_channel
     // The channel list over the video: the wheel scrolls it, hover and
     // right-click change nothing, its groups column has a ⋯.
     show_controls(app, "id:app-ui >> label:Channel list");
+    #[cfg(feature = "mixed-pilot")]
+    let pilot_start = std::time::Instant::now();
     step(app.press("id:app-ui >> label:Channel list"));
     step(app.wait_for("id:channel-list >> text:/Desk 03/"));
+    #[cfg(feature = "mixed-pilot")]
+    eprintln!("PILOT list {}", pilot_start.elapsed().as_micros());
+    #[cfg(feature = "mixed-pilot")]
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_some() {
+        step(app.wait_for("id:native-channel-host >> id:channel-list >> text:/Desk 03/"));
+    }
     let before = list_rows(app.screen());
+    #[cfg(feature = "mixed-pilot")]
+    let pilot_start = std::time::Instant::now();
     step(app.wheel(
         "id:channel-list >> text:/Desk 02/",
         Point::new(px(0.0), px(2400.0)),
@@ -688,6 +710,8 @@ fn window_full_screen_resizing_and_display_scale_keep_the_stream_and_the_channel
         Duration::from_secs(3),
         |screen| list_rows(screen).iter().any(|row| !before.contains(row)),
     ));
+    #[cfg(feature = "mixed-pilot")]
+    eprintln!("PILOT wheel {}", pilot_start.elapsed().as_micros());
     let shown = list_rows(app.screen());
     let row = format!("id:channel-list >> text:{}", shown[shown.len() / 2]);
     step(app.hover(&row));
@@ -2181,9 +2205,13 @@ fn secondary_window_opens_settings_and_syncs_preferences_independently() {
 
     // Opening Settings in main reflects the committed value, and closing the
     // secondary editor leaves main's editor open.
+    #[cfg(feature = "mixed-pilot")]
+    let pilot_start = std::time::Instant::now();
     open_window_rail_item(app, "id:app-ui", "Settings");
     step(app.wait_for(main_screen));
     step(app.wait_for(main_switch));
+    #[cfg(feature = "mixed-pilot")]
+    eprintln!("PILOT settings {}", pilot_start.elapsed().as_micros());
     step(app.wait_until(
         "main Settings switch shows the preference saved from the secondary window",
         Duration::from_secs(5),
@@ -2194,6 +2222,28 @@ fn secondary_window_opens_settings_and_syncs_preferences_independently() {
         },
     ));
 
+    #[cfg(feature = "mixed-pilot")]
+    {
+        if std::env::var_os("PATINA_MIXED_BUNDLE").is_some() {
+            step(app.wait_for("id:tsx-settings >> id:row-general.resume_last_channel"));
+        }
+        step(app.press(main_switch));
+        wait_for_saved_global_setting(
+            app,
+            &fixture._home,
+            "general.resume_last_channel",
+            Setting::Bool(false),
+        );
+        step(app.wait_until(
+            "secondary switch reflects main save",
+            Duration::from_secs(5),
+            |screen| {
+                screen
+                    .accessibility_state(secondary_switch)
+                    .is_ok_and(|state| state.checked == Some(nsh_core::Checked::False))
+            },
+        ));
+    }
     step(app.press("id:auxiliary-player-1 >> id:settings-content >> role:button[Close]"));
     step(app.wait_for_gone(secondary_screen, Duration::from_secs(5)));
     assert!(
@@ -2203,6 +2253,18 @@ fn secondary_window_opens_settings_and_syncs_preferences_independently() {
 
     step(app.press("id:app-ui >> id:settings-content >> role:button[Close]"));
     step(app.wait_for_gone(main_screen, Duration::from_secs(5)));
+    #[cfg(feature = "mixed-pilot")]
+    {
+        open_window_rail_item(app, "id:app-ui", "Settings");
+        step(app.wait_for(main_switch));
+        assert_eq!(
+            app.screen()
+                .accessibility_state(main_switch)
+                .unwrap()
+                .checked,
+            Some(nsh_core::Checked::False)
+        );
+    }
 }
 
 /// Secondary regular desktop windows browse and play Movies independently

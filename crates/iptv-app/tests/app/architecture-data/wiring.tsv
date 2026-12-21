@@ -47,7 +47,7 @@ effect	root/sports/artwork.rs	Artwork::source	1
 effect	root/sports/reminder_permission.rs	Permission::new	1
 effect	root/sports_tune.rs	provide	1
 effect	root/sports_watch.rs	provide	2
-effect	shell/app.rs	App	1
+effect	shell/app.rs	app_content	1
 effect	shell/app.rs	bind_window	1
 effect	shell/app.rs	guide_layer	2
 effect	shell/app.rs	install_secondary_window_stores	1
@@ -63,7 +63,7 @@ registration	root/sports_tune.rs	provide	1
 registration	root/sports_watch.rs	provide	1
 registration	root/sports_watch.rs	watch_confirmed_live	1
 registration	root/sports_watch/airing.rs	reopen	1
-registration	shell/app.rs	App	1
+registration	shell/app.rs	app_content	1
 registration	shell/app.rs	ready_app	5
 registration	shell/app.rs	regular_window_stores	1
 registration	shell/app.rs	ui_layers	1

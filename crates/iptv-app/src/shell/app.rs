@@ -20,10 +20,9 @@ use crate::playback::{
     browse_playback, interruption, multiview, multiview_picker, multiview_view, pip, pip_window,
     play_bar, player, player_panels, player_windows, touch_zap, video,
 };
-use crate::screens::{
-    cast_pairing, channels_view, parental_view, recordings_view, search_view, settings_view,
-    vod_view,
-};
+use crate::screens::{cast_pairing, parental_view, recordings_view, search_view, vod_view};
+#[cfg(not(feature = "mixed-pilot"))]
+use crate::screens::{channels_view, settings_view};
 use crate::shell::back::{bind_back, go_back};
 use crate::shell::ports::{
     LiveClipboardPort, LiveKeyboardPort, LiveNoticePort, LiveTaskPort,
@@ -64,6 +63,11 @@ use crate::{IOS, Input, ViewMode};
 
 #[component]
 pub fn App() -> impl IntoElement {
+    app_content()
+}
+
+// NSH resolves named slots against the nearest component host.
+pub(crate) fn app_content() -> impl IntoElement {
     if desktop::DESKTOP {
         nsh_core::element::desktop::set_quit_mode(nsh_core::desktop::QuitMode::LastWindowClosed);
     }
@@ -1247,7 +1251,16 @@ fn ui_layers(
         )
         .child(crate::playback::game_check::layer(ui, kit, touch))
         .child(multiview_view::layer(multiview, kit, touch))
-        .child(channels_view::layer(channels_list, kit, touch))
+        .child({
+            #[cfg(feature = "mixed-pilot")]
+            {
+                crate::mixed::channels(primary_surface, channels_list, kit, touch)
+            }
+            #[cfg(not(feature = "mixed-pilot"))]
+            {
+                channels_view::layer(channels_list, kit, touch)
+            }
+        })
         .child(multiview_picker::layer(multiview, kit, touch, move || {
             Overlay::ChannelPicker.accessibility_covered(ui)
         }))
@@ -1278,9 +1291,17 @@ fn ui_layers(
         .child(fav_editor::layer(favorites_editor, kit, touch, move || {
             Overlay::FavoritesEditor.accessibility_hidden(ui)
         }))
-        .child(settings_view::layer(settings, kit, touch, move || {
-            crate::kit::overlay::Overlay::Settings.accessibility_covered(ui)
-        }))
+        .child({
+            let covered = move || crate::kit::overlay::Overlay::Settings.accessibility_covered(ui);
+            #[cfg(feature = "mixed-pilot")]
+            {
+                crate::mixed::settings(primary_surface, covered, settings, kit, touch)
+            }
+            #[cfg(not(feature = "mixed-pilot"))]
+            {
+                settings_view::layer(settings, kit, touch, covered)
+            }
+        })
         .child(menu_view::playlist_layer(
             menu,
             kit,

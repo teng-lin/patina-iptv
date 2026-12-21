@@ -102,6 +102,12 @@ library_ui/playlists_view/details_card.rs	stores::playlists::PlaylistsStore
 library_ui/wizard_view.rs	stores::wizard::WizardScreen
 library_ui/wizard_view.rs	stores::wizard::WizardStore
 library_ui/wizard_view/entry.rs	stores::wizard::WizardStore
+mixed.rs	stores::channels_list::ChannelsListStore
+mixed.rs	stores::settings_screen::EditorAction
+mixed.rs	stores::settings_screen::PlaylistControl
+mixed.rs	stores::settings_screen::SettingsRowKind
+mixed.rs	stores::settings_screen::SettingsRowView
+mixed.rs	stores::settings_screen::SettingsStore
 playback/archive_playback.rs	root::external_player::request_untracked
 playback/archive_playback.rs	root::guide::focus_now_untracked
 playback/archive_playback.rs	root::guide::list_id_untracked
