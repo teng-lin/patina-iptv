@@ -25,6 +25,17 @@ fn main() {
         && std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none()
         && (embedded_desktop || embedded_android)
     {
+        if embedded_desktop {
+            // Keep the embedded input explicit for Cargo and the CI include scanner.
+            let bundle = std::path::PathBuf::from(std::env::var_os("PATINA_COMPILED_UI").unwrap());
+            assert!(
+                bundle.extension().is_some_and(|ext| ext == "js"),
+                "expected a .js UI bundle"
+            );
+            println!("cargo:rerun-if-changed={}", bundle.display());
+            let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+            std::fs::copy(bundle, out.join("patina-ui.js")).expect("stage compiled desktop UI");
+        }
         println!("cargo:rustc-cfg=patina_embedded_ui");
     }
     println!("cargo:rustc-check-cfg=cfg(patina_airplay_probe)");
