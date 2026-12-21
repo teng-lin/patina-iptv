@@ -241,10 +241,7 @@ pub fn close(ui: nsh_core::prelude::Owner, id: SessionId) {
         // its guide as a stream that ends does.
         batch(|| {
             crate::playback::player::stop_surface(ui, surface);
-            crate::root::player_windows::command(
-                ui,
-                crate::root::player_windows::WindowCommand::Close(id),
-            );
+            crate::root::media::end_window(ui, id, crate::root::media::WindowEnd::Close);
         });
     }
 }

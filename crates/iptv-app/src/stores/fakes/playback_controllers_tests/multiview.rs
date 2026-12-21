@@ -161,7 +161,7 @@ fn multiview_picked_adds_second_tile_and_close_clears_session() {
             assert!(destination().is_some());
             fx.player_windows.command(WindowCommand::Retarget(id, key));
             assert!(destination().is_none());
-            fx.player_windows.command(WindowCommand::Close(id));
+            crate::root::media::end_window(ui, id, crate::root::media::WindowEnd::Close);
             assert!(destination().is_some());
         }
         multiview::open(ui);

@@ -186,6 +186,7 @@ playback/multiview.rs	root::chrome::apply
 playback/multiview.rs	root::chrome::keys_shown
 playback/multiview.rs	root::live_tune::Destination
 playback/multiview.rs	root::live_tune::tune_surface
+playback/multiview.rs	root::media::player_on
 playback/multiview.rs	root::multiview::GridEntry
 playback/multiview.rs	root::multiview::MultiviewCommand
 playback/multiview.rs	root::multiview::MultiviewStep
@@ -222,7 +223,6 @@ playback/multiview.rs	root::player::surface
 playback/multiview.rs	root::player::surface_play_untracked
 playback/multiview.rs	root::player_windows::is_on
 playback/multiview.rs	root::player_windows::on_surface
-playback/multiview.rs	root::player_windows::player_on
 playback/multiview.rs	root::player_windows::sessions
 playback/multiview.rs	root::search::open_to_pick
 playback/multiview.rs	root::shared::account_streams
@@ -322,6 +322,8 @@ playback/player.rs	root::chrome::ChromeCommand
 playback/player.rs	root::chrome::apply
 playback/player.rs	root::guide::GuideCommand
 playback/player.rs	root::guide::command
+playback/player.rs	root::media::WindowEnd
+playback/player.rs	root::media::end_window
 playback/player.rs	root::player::PlayerCommand
 playback/player.rs	root::player::command
 playback/player.rs	root::player::main_choice_waiting
@@ -334,8 +336,6 @@ playback/player.rs	root::player::playing_untracked
 playback/player.rs	root::player::report
 playback/player.rs	root::player::surface
 playback/player.rs	root::player::try_player
-playback/player.rs	root::player_windows::WindowCommand
-playback/player.rs	root::player_windows::command
 playback/player.rs	root::shared::SharedCommand
 playback/player.rs	root::shared::apply
 playback/player.rs	root::shared::data_version
@@ -442,6 +442,8 @@ playback/player_windows.rs	root::guide::focus_channel_untracked
 playback/player_windows.rs	root::guide::focus_now
 playback/player_windows.rs	root::live_tune::Destination
 playback/player_windows.rs	root::live_tune::tune_surface
+playback/player_windows.rs	root::media::WindowEnd
+playback/player_windows.rs	root::media::end_window
 playback/player_windows.rs	root::menu::close_silent
 playback/player_windows.rs	root::multiview::session
 playback/player_windows.rs	root::panels::PanelCommand
@@ -679,12 +681,19 @@ root/live_tune/tile.rs	root::player::playing_untracked
 root/live_tune/tile.rs	root::player::try_player
 root/live_tune/tile.rs	root::player_windows::admit_auxiliary
 root/media.rs	root::cast::volume
+root/media.rs	root::multiview::fallback_tile_untracked
+root/media.rs	root::multiview::has_tile_untracked
+root/media.rs	root::multiview::session
 root/media.rs	root::multiview::state_untracked
+root/media.rs	root::multiview::tile_id_on
 root/media.rs	root::player_windows::WindowCommand
 root/media.rs	root::player_windows::command
-root/media.rs	root::player_windows::player_on
+root/media.rs	root::player_windows::end_window
+root/media.rs	root::player_windows::on_surface
+root/media.rs	root::player_windows::window_plays
 root/media.rs	stores::media::MediaHooks
 root/media.rs	stores::media::MediaStore
+root/media.rs	stores::player_windows::WindowEnd
 root/media.rs	stores::window::WindowSet
 root/media.rs	stores::window::WindowSet.media
 root/menu.rs	root::chrome::mode_untracked
@@ -927,9 +936,9 @@ root/player.rs	root::chrome::mode
 root/player.rs	root::guide::preview_rect
 root/player.rs	root::media::delay_ms
 root/player.rs	root::media::is_local_muted
+root/player.rs	root::media::player_on
 root/player.rs	root::media::volume_level
 root/player.rs	root::player_windows::on_surface
-root/player.rs	root::player_windows::player_on
 root/player.rs	root::rate_match::pacing
 root/player.rs	root::shared::picture_for_channel
 root/player.rs	stores::player::PlaybackFacts
@@ -940,12 +949,9 @@ root/player.rs	stores::player::PlayerReport
 root/player.rs	stores::player::PlayerStore
 root/player.rs	stores::window::WindowSet
 root/player.rs	stores::window::WindowSet.player
-root/player_windows.rs	root::multiview::fallback_tile_untracked
-root/player_windows.rs	root::multiview::has_tile_untracked
-root/player_windows.rs	root::multiview::session
-root/player_windows.rs	root::multiview::tile_id_on
 root/player_windows.rs	stores::player_windows::PlayerWindowsStore
 root/player_windows.rs	stores::player_windows::WindowCommand
+root/player_windows.rs	stores::player_windows::WindowEnd
 root/player_windows.rs	stores::window::WindowSet
 root/player_windows.rs	stores::window::WindowSet.player_windows
 root/playlists.rs	root::chrome::keys_shown
@@ -1834,6 +1840,7 @@ wiring/guide_window_walkthrough.rs	root::chrome::ChromeCommand
 wiring/guide_window_walkthrough.rs	root::chrome::apply
 wiring/listen.rs	root::chrome::touched
 wiring/listen.rs	root::media::is_local_muted
+wiring/listen.rs	root::media::player_on
 wiring/listen.rs	root::media::unmute_if_muted
 wiring/listen.rs	root::multiview::state
 wiring/listen.rs	root::player::surface
@@ -1841,7 +1848,6 @@ wiring/listen.rs	root::player_windows::WindowCommand
 wiring/listen.rs	root::player_windows::any_open
 wiring/listen.rs	root::player_windows::command
 wiring/listen.rs	root::player_windows::heard_alone
-wiring/listen.rs	root::player_windows::player_on
 wiring/navigation.rs	root::chooser::close
 wiring/navigation.rs	root::chooser::open
 wiring/navigation.rs	root::chooser::open_remove_missing

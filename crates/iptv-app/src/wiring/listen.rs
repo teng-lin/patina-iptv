@@ -35,7 +35,7 @@ pub fn heard(ui: nsh_core::prelude::Owner) -> bool {
 /// and it does).
 pub fn heard_alone(ui: nsh_core::prelude::Owner) -> bool {
     crate::root::player::surface(ui)
-        .and_then(|surface| crate::root::player_windows::player_on(ui, surface))
+        .and_then(|surface| crate::root::media::player_on(ui, surface))
         .is_some_and(|player| crate::root::player_windows::heard_alone(ui, player))
 }
 
@@ -45,7 +45,7 @@ pub fn sounding(ui: nsh_core::prelude::Owner) -> bool {
         return false;
     };
     let main = matches!(
-        crate::root::player_windows::player_on(ui, surface),
+        crate::root::media::player_on(ui, surface),
         Some(iptv_presentation::heard::Player::Main)
     );
     heard(ui) && !(main && crate::root::media::is_local_muted(ui))
@@ -59,7 +59,7 @@ pub fn listen(ui: nsh_core::prelude::Owner) {
     };
     log::info!("iptv sound: listening to surface {surface}");
     crate::root::chrome::touched(ui);
-    let Some(player) = untracked(|| crate::root::player_windows::player_on(ui, surface)) else {
+    let Some(player) = untracked(|| crate::root::media::player_on(ui, surface)) else {
         return;
     };
     batch(|| {

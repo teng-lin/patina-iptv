@@ -5,7 +5,7 @@ use iptv_presentation::playback_windows::{Session, SessionId};
 use nsh_core::prelude::*;
 
 use crate::stores::player_windows::PlayerWindowsStore;
-pub(crate) use crate::stores::player_windows::WindowCommand;
+pub(crate) use crate::stores::player_windows::{WindowCommand, WindowEnd};
 use crate::stores::window::WindowSet;
 
 fn store(owner: Owner) -> Option<PlayerWindowsStore> {
@@ -77,18 +77,6 @@ pub(crate) fn window_plays(owner: Owner, id: SessionId) -> bool {
         .any(|s| s.id == id && s.playing)
 }
 
-/// The player on `surface` (reactive), as the sound owner keys it: a
-/// window's session, a multiview tile, or the main player on surface 0.
-pub(crate) fn player_on(owner: Owner, surface: usize) -> Option<Player> {
-    if let Some(session) = on_surface(owner, surface) {
-        return Some(Player::Window(session.id));
-    }
-    if let Some(id) = crate::root::multiview::tile_id_on(owner, surface) {
-        return Some(Player::Tile(id));
-    }
-    (surface == 0).then_some(Player::Main)
-}
-
 pub(crate) fn is_playing_channel(owner: Owner, key: &str) -> bool {
     store(owner).is_some_and(|s| s.is_playing_channel(key))
 }
@@ -113,18 +101,22 @@ pub(crate) fn take_rollback(owner: Owner, id: SessionId) -> bool {
 
 pub(crate) fn command(owner: Owner, cmd: WindowCommand) {
     if let Some(s) = store(owner) {
-        // A window closed or stopped hands its sound back to the player
-        // heard before it that is still there: a multiview tile, else the
-        // tile on surface 0 (or the main player without a session).
-        if let WindowCommand::Close(id) | WindowCommand::Stop(id) = cmd {
-            let fallback = crate::root::multiview::fallback_tile_untracked(owner)
-                .map_or(Player::Main, Player::Tile);
-            s.window_gone(id, fallback, &|p| match p {
-                Player::Tile(id) => crate::root::multiview::has_tile_untracked(owner, id),
-                Player::Main => !crate::root::multiview::session(owner),
-                Player::Window(id) => window_plays(owner, id),
-            });
-        }
         s.command(cmd);
+    }
+}
+
+/// Ends a secondary player window after handing its sound back using the
+/// caller's live tile/main facts (`root::media::end_window` owns that handoff).
+/// Missing `PlayerWindowsStore` short-circuits before evaluating `fallback` or
+/// `present`.
+pub(super) fn end_window(
+    owner: Owner,
+    id: SessionId,
+    end: WindowEnd,
+    fallback: impl FnOnce() -> Player,
+    present: &dyn Fn(Player) -> bool,
+) {
+    if let Some(s) = store(owner) {
+        s.end_window(id, end, fallback(), present);
     }
 }

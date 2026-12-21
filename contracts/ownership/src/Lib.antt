@@ -1,4 +1,5 @@
 pub mod Playback
+pub mod SoundHandoff
 pub mod Recording
 pub mod Publication
 pub mod Persistence
