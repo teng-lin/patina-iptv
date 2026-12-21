@@ -1,0 +1,261 @@
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Sports Watch channel confirmation ownership model (`31cd5c1db`):
+-- * `crates/iptv-core/src/sports/confirmations.rs`: `Confirmations::{confirm, unconfirm, is_confirmed}`
+--   (per-game, per-channel entries valid while `now < until`).
+-- * `crates/iptv-runtime/src/sports.rs`: `Runtime::{confirm_sports_channel, unconfirm_sports_channel,
+--   sports_channel_confirmed}` (per-runtime `RefCell<Confirmations>`).
+-- * `crates/iptv-app/src/root/sports_watch.rs`: `answer_keys`, `is_confirmed`, `confirm`, `unconfirm`,
+--   and deferred Undo toast callback in `answer`.
+-- * `crates/iptv-app/src/wiring/runtime_owner.rs`: thread-local ambient `RUNTIME` (`install_root`, `runtime`).
+--
+-- Conditional counterexample (`stepAmbient`, `isConfirmedAmbient`): `sports_watch.rs` routes reads/writes
+-- through thread-local `runtime_owner::runtime()`. A callback with the wrong ambient runtime
+-- could misroute confirmations, reads, and deferred Undo. Scheduling is outside this model.
+--
+-- Proposed policy (`stepScoped`, `isConfirmedScoped`): each root (`rt1`, `rt2`) binds its own
+-- accepting runtime; linked keys (`kCanon`, `kAlias`) confirm/unconfirm together while leaving
+-- unlinked keys (`kOther`) untouched, and entries lapse once `now >= until`.
+
+pub data RootId : Type 0 where
+  rt1 : RootId
+  rt2 : RootId
+
+pub data Key : Type 0 where
+  kCanon : Key
+  kAlias : Key
+  kOther : Key
+
+pub record Slot : Type 0 where
+  present : Bool
+  until : ℕ
+
+pub record RtStore : Type 0 where
+  canon : Slot
+  alias : Slot
+  other : Slot
+
+pub record AnsState : Type 0 where
+  ambientRt : RootId
+  now : ℕ
+  r1 : RtStore
+  r2 : RtStore
+
+pub data AnsEvent : Type 0 where
+  evSwitchAmbient : RootId → AnsEvent
+  evConfirm : RootId → Key → ℕ → AnsEvent
+  evUnconfirm : RootId → Key → AnsEvent
+  evTick : ℕ → AnsEvent
+
+abbrev pub emptySlot : Slot
+emptySlot = record { present = false; until = 0 }
+
+abbrev pub emptyStore : RtStore
+emptyStore = record { canon = emptySlot; alias = emptySlot; other = emptySlot }
+
+abbrev pub startAns : AnsState
+startAns = record {
+  ambientRt = rt1;
+  now = 10;
+  r1 = emptyStore;
+  r2 = emptyStore;
+}
+
+abbrev pub slotValid : Slot → ℕ → Bool
+slotValid sl t = cond sl.present (ltb t sl.until) false
+
+abbrev pub getStore : RootId → AnsState → RtStore
+getStore rt1 st = st.r1
+getStore rt2 st = st.r2
+
+abbrev pub putStore : RootId → RtStore → AnsState → AnsState
+putStore rt1 store st = record st { r1 = store }
+putStore rt2 store st = record st { r2 = store }
+
+-- `Confirmations::confirm` stores under the exact key passed by `sports_watch::confirm`.
+abbrev pub storeConfirm : Key → ℕ → RtStore → RtStore
+storeConfirm kCanon u s = record s { canon = record { present = true; until = u } }
+storeConfirm kAlias u s = record s { alias = record { present = true; until = u } }
+storeConfirm kOther u s = record s { other = record { present = true; until = u } }
+
+-- `sports_watch::unconfirm` clears every key in `answer_keys(ui, event)` (`kCanon` <-> `kAlias`).
+abbrev pub storeUnconfirm : Key → RtStore → RtStore
+storeUnconfirm kCanon s = record s { canon = emptySlot; alias = emptySlot }
+storeUnconfirm kAlias s = record s { canon = emptySlot; alias = emptySlot }
+storeUnconfirm kOther s = record s { other = emptySlot }
+
+-- `sports_watch::is_confirmed` checks `.any` across `answer_keys(ui, event)` at `now`.
+abbrev pub storeIsConfirmed : Key → ℕ → RtStore → Bool
+storeIsConfirmed kCanon t s = cond (slotValid s.canon t) true (slotValid s.alias t)
+storeIsConfirmed kAlias t s = cond (slotValid s.canon t) true (slotValid s.alias t)
+storeIsConfirmed kOther t s = slotValid s.other t
+
+abbrev pub advanceNow : ℕ → ℕ → ℕ
+advanceNow cur t = cond (ltb cur t) t cur
+
+-- Proposed scoped runtime selector: always targets the calling root's accepting runtime.
+abbrev pub targetScoped : RootId → AnsState → RootId
+targetScoped r _ = r
+
+abbrev pub isConfirmedScoped : AnsState → RootId → Key → Bool
+isConfirmedScoped st r k = storeIsConfirmed k st.now (getStore (targetScoped r st) st)
+
+abbrev pub stepScoped : AnsEvent → AnsState → AnsState
+stepScoped (evSwitchAmbient amb) st = record st { ambientRt = amb }
+stepScoped (evConfirm r k u) st =
+  let tgt = targetScoped r st in
+  putStore tgt (storeConfirm k u (getStore tgt st)) st
+stepScoped (evUnconfirm r k) st =
+  let tgt = targetScoped r st in
+  putStore tgt (storeUnconfirm k (getStore tgt st)) st
+stepScoped (evTick t) st = record st { now = advanceNow st.now t }
+
+-- Observed ambient behavior (`runtime_owner::runtime()`): ignores the calling root `r`
+-- and reads/writes `st.ambientRt`.
+abbrev pub isConfirmedAmbient : AnsState → RootId → Key → Bool
+isConfirmedAmbient st _ k = storeIsConfirmed k st.now (getStore st.ambientRt st)
+
+abbrev pub stepAmbient : AnsEvent → AnsState → AnsState
+stepAmbient (evSwitchAmbient amb) st = record st { ambientRt = amb }
+stepAmbient (evConfirm _ k u) st =
+  putStore st.ambientRt (storeConfirm k u (getStore st.ambientRt st)) st
+stepAmbient (evUnconfirm _ k) st =
+  putStore st.ambientRt (storeUnconfirm k (getStore st.ambientRt st)) st
+stepAmbient (evTick t) st = record st { now = advanceNow st.now t }
+
+pub runAnsWith : (AnsEvent → AnsState → AnsState) → AnsState → List AnsEvent → AnsState
+runAnsWith _ st [] = st
+runAnsWith step st (e ∷ es) = runAnsWith step (step e st) es
+
+abbrev pub runScoped : List AnsEvent → AnsState
+runScoped es = runAnsWith stepScoped startAns es
+
+-- ============================================================================
+-- 1. Executable unsafe counterexample (observed ambient-runtime behavior):
+--    Root 1 confirms `kAlias` until 100 while ambient is `rt1`. A second root
+--    installs `rt2` as ambient. Root 1's read now sees `false`, Root 1's Undo
+--    (`evUnconfirm rt1 kCanon`) targets `rt2` instead of `rt1`, and switching
+--    back to `rt1` reveals Root 1's confirmation is still stranded on `rt1`.
+-- ============================================================================
+
+pub ambient_runtime_misroutes_across_roots :
+  let afterSwitch = runAnsWith stepAmbient startAns [ evConfirm rt1 kAlias 100, evSwitchAmbient rt2 ] in
+  let afterUndo = stepAmbient (evUnconfirm rt1 kCanon) afterSwitch in
+  let backToR1 = stepAmbient (evSwitchAmbient rt1) afterUndo in
+  (isConfirmedAmbient afterSwitch rt1 kCanon ≡ false) ×
+  (isConfirmedAmbient backToR1 rt1 kCanon ≡ true) ×
+  (isConfirmedAmbient backToR1 rt1 kAlias ≡ true)
+unfolding runAnsWith
+ambient_runtime_misroutes_across_roots = (refl, refl, refl)
+
+-- ============================================================================
+-- 2. Positive progress example under proposed scoped policy:
+--    Root 1 confirms `kAlias` until 100; ambient switches to `rt2`; Root 1 still
+--    sees `kAlias` and `kCanon` confirmed while Root 2 sees `false`; Root 2
+--    confirms `kOther` until 200 without affecting Root 1; Root 1 unconfirms
+--    `kCanon`, clearing both `kCanon` and `kAlias` on Root 1 while Root 2 keeps
+--    `kOther`; advancing `now` to 200 expires Root 2's `kOther`.
+-- ============================================================================
+
+pub scoped_two_root_linked_unconfirm_and_expiry_positive :
+  let s1 = runScoped [ evConfirm rt1 kAlias 100, evSwitchAmbient rt2 ] in
+  let s2 = stepScoped (evConfirm rt2 kOther 200) s1 in
+  let s3 = stepScoped (evUnconfirm rt1 kCanon) s2 in
+  let s4 = stepScoped (evTick 200) s3 in
+  (isConfirmedScoped s1 rt1 kAlias ≡ true) ×
+  (isConfirmedScoped s1 rt1 kCanon ≡ true) ×
+  (isConfirmedScoped s1 rt1 kOther ≡ false) ×
+  (isConfirmedScoped s1 rt2 kCanon ≡ false) ×
+  (isConfirmedScoped s2 rt2 kOther ≡ true) ×
+  (isConfirmedScoped s2 rt1 kOther ≡ false) ×
+  (isConfirmedScoped s3 rt1 kCanon ≡ false) ×
+  (isConfirmedScoped s3 rt1 kAlias ≡ false) ×
+  (isConfirmedScoped s3 rt2 kOther ≡ true) ×
+  (isConfirmedScoped s4 rt2 kOther ≡ false)
+unfolding runAnsWith
+scoped_two_root_linked_unconfirm_and_expiry_positive =
+  (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
+
+-- ============================================================================
+-- 3. Universal positive guarantees for the proposed scoped policy.
+-- ============================================================================
+
+-- Switching ambient root never changes any root's confirmation query.
+pub scoped_ignores_ambient_switch :
+  (st : AnsState) (amb r : RootId) (k : Key) →
+  isConfirmedScoped (stepScoped (evSwitchAmbient amb) st) r k ≡ isConfirmedScoped st r k
+scoped_ignores_ambient_switch st amb rt1 k = refl
+scoped_ignores_ambient_switch st amb rt2 k = refl
+
+-- Confirming on one root never mutates the other root's store.
+pub scoped_roots_isolated_confirm :
+  (st : AnsState) (k : Key) (u : ℕ) →
+  ((stepScoped (evConfirm rt1 k u) st).r2 ≡ st.r2) ×
+  ((stepScoped (evConfirm rt2 k u) st).r1 ≡ st.r1)
+scoped_roots_isolated_confirm st k u = (refl, refl)
+
+-- Unconfirming on one root never mutates the other root's store.
+pub scoped_roots_isolated_unconfirm :
+  (st : AnsState) (k : Key) →
+  ((stepScoped (evUnconfirm rt1 k) st).r2 ≡ st.r2) ×
+  ((stepScoped (evUnconfirm rt2 k) st).r1 ≡ st.r1)
+scoped_roots_isolated_unconfirm st k = (refl, refl)
+
+-- Confirming `kAlias` with `now < u` confirms both `kAlias` and `kCanon` on that root,
+-- and leaves `kOther` unchanged.
+pub scoped_confirm_alias_links_canon :
+  (st : AnsState) (r : RootId) (u : ℕ) →
+  st.now < u →
+  let next = stepScoped (evConfirm r kAlias u) st in
+  (isConfirmedScoped next r kAlias ≡ true) ×
+  (isConfirmedScoped next r kCanon ≡ true) ×
+  (isConfirmedScoped next r kOther ≡ isConfirmedScoped st r kOther)
+scoped_confirm_alias_links_canon st rt1 u hLt = (grind, grind, refl)
+scoped_confirm_alias_links_canon st rt2 u hLt = (grind, grind, refl)
+
+-- Unconfirming `kCanon` clears both `kCanon` and `kAlias` on that root while preserving `kOther`.
+pub scoped_unconfirm_clears_linked_preserves_other :
+  (st : AnsState) (r : RootId) →
+  let next = stepScoped (evUnconfirm r kCanon) st in
+  (isConfirmedScoped next r kCanon ≡ false) ×
+  (isConfirmedScoped next r kAlias ≡ false) ×
+  (isConfirmedScoped next r kOther ≡ isConfirmedScoped st r kOther)
+scoped_unconfirm_clears_linked_preserves_other st rt1 = (refl, refl, refl)
+scoped_unconfirm_clears_linked_preserves_other st rt2 = (refl, refl, refl)
+
+-- Advancing `now` to `t` at or past every stored `until` in root `r` expires all keys on `r`.
+pub scoped_expiry_lapses_keys :
+  (st : AnsState) (r : RootId) (t : ℕ) →
+  (getStore r st).canon.until ≤ t →
+  (getStore r st).alias.until ≤ t →
+  (getStore r st).other.until ≤ t →
+  let next = stepScoped (evTick t) st in
+  (isConfirmedScoped next r kCanon ≡ false) ×
+  (isConfirmedScoped next r kAlias ≡ false) ×
+  (isConfirmedScoped next r kOther ≡ false)
+scoped_expiry_lapses_keys st rt1 t hC hA hO = (grind, grind, grind)
+scoped_expiry_lapses_keys st rt2 t hC hA hO = (grind, grind, grind)
+
+-- Trace-level safety invariant: `now` is monotone (`10 ≤ st.now`) and never decreases.
+abbrev pub AnsSafe : AnsState → Type 0
+AnsSafe st = 10 ≤ st.now
+
+scoped_step_safe : (e : AnsEvent) (st : AnsState) → AnsSafe st → AnsSafe (stepScoped e st)
+scoped_step_safe (evSwitchAmbient amb) st h = h
+scoped_step_safe (evConfirm rt1 k u) st h = h
+scoped_step_safe (evConfirm rt2 k u) st h = h
+scoped_step_safe (evUnconfirm rt1 k) st h = h
+scoped_step_safe (evUnconfirm rt2 k) st h = h
+scoped_step_safe (evTick t) st h = grind
+
+scoped_run_safe : (es : List AnsEvent) (st : AnsState) → AnsSafe st → AnsSafe (runAnsWith stepScoped st es)
+unfolding runAnsWith
+scoped_run_safe [] st h = h
+scoped_run_safe (e ∷ es) st h = scoped_run_safe es (stepScoped e st) (scoped_step_safe e st h)
+
+pub scoped_answers_safe : (es : List AnsEvent) → AnsSafe (runScoped es)
+scoped_answers_safe es = scoped_run_safe es startAns omega

@@ -656,6 +656,21 @@ fn converted_store_detectors_catch_each_escape_hatch() {
     let root_sample = "pub(crate) fn fwd(owner: Owner) { if let Some(s) = store(owner) { s.open(); } }\n\
                        pub(crate) fn workflow(ui: Ui) { if let Some(s) = store(ui.owner) { crate::root::other::go(ui); s.open(); } }";
     assert_eq!(root_forwarder_functions(root_sample), 1);
+    // The scanner must preserve the counter's exclusions, line numbers and multiplicity.
+    let sample = "#[cfg(test)]\nmod tests { fn f() { runtime(); } }\n\
+                  pub fn go() { store(runtime(),runtime(),settings::read()); }";
+    let mut forwarders = vec![];
+    let mut ambient = vec![];
+    review_sites("root/a.rs", sample, &mut forwarders, &mut ambient);
+    assert_eq!(forwarders, ["root/a.rs\t3\t8\tgo"]);
+    assert_eq!(
+        ambient,
+        [
+            "root/a.rs\t3\t21\truntime",
+            "root/a.rs\t3\t31\truntime",
+            "root/a.rs\t3\t51\tread",
+        ]
+    );
     // visible_signal_fields catches multi-line fields, Memo, tuple structs, and getters.
     assert_eq!(
         visible_signal_fields(

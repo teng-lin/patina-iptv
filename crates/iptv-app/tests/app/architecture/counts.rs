@@ -353,8 +353,12 @@ pub(super) fn root_call_rows(file: &str, raw: &str) -> Vec<String> {
 }
 
 pub(super) fn ambient_runtime_schedule_settings_calls(source: &str) -> usize {
+    ambient_names(source).len()
+}
+
+fn ambient_names(source: &str) -> Vec<&str> {
     let tokens = rust_tokens(source);
-    let mut count = 0usize;
+    let mut sites = Vec::new();
     for (i, &tok) in tokens.iter().enumerate() {
         if matches!(tok, "runtime" | "schedule")
             && tokens.get(i + 1) == Some(&"(")
@@ -362,7 +366,7 @@ pub(super) fn ambient_runtime_schedule_settings_calls(source: &str) -> usize {
             && tokens.get(i.saturating_sub(1)) != Some(&".")
             && tokens.get(i.saturating_sub(1)) != Some(&"fn")
         {
-            count += 1;
+            sites.push(tok);
         }
         if matches!(tok, "settings" | "settings_wiring")
             && tokens.get(i + 1) == Some(&"::")
@@ -370,10 +374,10 @@ pub(super) fn ambient_runtime_schedule_settings_calls(source: &str) -> usize {
                 .get(i + 2)
                 .is_some_and(|member| member.chars().next().is_some_and(is_word))
         {
-            count += 1;
+            sites.push(tokens[i + 2]);
         }
     }
-    count
+    sites
 }
 
 /// Resolve both `crate::...` and relative `super::...` paths to crate-rooted
@@ -646,8 +650,12 @@ pub(super) fn store_public_functions(source: &str) -> usize {
 /// that only look up the window's store and forward to it (no cross-store
 /// coordination, no `crate::` calls, no `effect`, no `match`/`for`).
 pub(super) fn root_forwarder_functions(raw_source: &str) -> usize {
+    forwarder_names(raw_source).len()
+}
+
+fn forwarder_names(raw_source: &str) -> Vec<&str> {
     let tokens = rust_tokens(raw_source);
-    let mut count = 0usize;
+    let mut sites = Vec::new();
     let mut i = 0usize;
     let mut brace_depth = 0usize;
     while i < tokens.len() {
@@ -673,6 +681,9 @@ pub(super) fn root_forwarder_functions(raw_source: &str) -> usize {
                 j += 1;
             }
             if tokens.get(j) == Some(&"fn") {
+                let Some(&name) = tokens.get(j + 1) else {
+                    break;
+                };
                 while j < tokens.len() && !matches!(tokens[j], "{" | ";") {
                     j += 1;
                 }
@@ -688,7 +699,7 @@ pub(super) fn root_forwarder_functions(raw_source: &str) -> usize {
                             || t.starts_with("Live")
                     });
                     if looks_up_store && !has_coordination {
-                        count += 1;
+                        sites.push(name);
                     }
                     i = end;
                     continue;
@@ -697,5 +708,38 @@ pub(super) fn root_forwarder_functions(raw_source: &str) -> usize {
         }
         i += 1;
     }
-    count
+    sites
+}
+
+/// Token locations for the existing lexical counters, including repeated calls on one line.
+pub(super) fn review_sites(
+    file: &str,
+    raw: &str,
+    forwarders: &mut Vec<String>,
+    ambient: &mut Vec<String>,
+) {
+    if file.ends_with("/tests.rs") {
+        return;
+    }
+    let format_site = |source: &str, token: &str| {
+        let offset = token.as_ptr() as usize - source.as_ptr() as usize;
+        let before = &source[..offset];
+        let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+        let column = before.rsplit('\n').next().unwrap_or("").len() + 1;
+        format!("{file}\t{line}\t{column}\t{token}")
+    };
+    let source = super::files::counted_lines(&without_line_comments(raw));
+    ambient.extend(
+        ambient_names(&source)
+            .into_iter()
+            .map(|t| format_site(&source, t)),
+    );
+    if file.starts_with("root/") {
+        let source = super::files::counted_lines(raw);
+        forwarders.extend(
+            forwarder_names(&source)
+                .into_iter()
+                .map(|t| format_site(&source, t)),
+        );
+    }
 }

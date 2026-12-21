@@ -82,8 +82,58 @@ CLAIMS = {
         "parent_events_preserve_child_lookup",
         "root_store_safe",
     ),
+    "CastControls": (
+        "handoff_can_queue_and_return_local_pause",
+        "newer_toggle_returns_to_router_once",
+        "naive_stale_reply_corrupts_new_session",
+        "handoff_pause_and_reply_positive",
+        "ineligible_remote_pause_is_noop",
+        "stale_reply_is_noop",
+        "busy_pause_never_mutates_local",
+        "cast_controls_safe",
+    ),
+    "SportsAnswers": (
+        "ambient_runtime_misroutes_across_roots",
+        "scoped_two_root_linked_unconfirm_and_expiry_positive",
+        "scoped_ignores_ambient_switch",
+        "scoped_roots_isolated_confirm",
+        "scoped_roots_isolated_unconfirm",
+        "scoped_confirm_alias_links_canon",
+        "scoped_unconfirm_clears_linked_preserves_other",
+        "scoped_expiry_lapses_keys",
+        "scoped_answers_safe",
+    ),
+    "ChromeFacts": (
+        "naive_keys_shown_diverges_when_absent",
+        "fallback_defaults_when_absent",
+        "live_preserves_input_facts",
+        "narrow_equiv_current",
+        "tracked_vs_untracked_limits",
+    ),
 }
 MUTATIONS = (
+    ("CastControls", "(cond (eqb t st.pendingTicket)", "(cond true", "newer_toggle_returns_to_router_once"),
+    ("CastControls", "      (cond (eqb st.pendingTicket t)", "      (cond true", "stale_reply_is_noop"),
+    (
+        "CastControls",
+        "(cond (supportsCmd st p)\n        (record st {",
+        "(cond true\n        (record st {",
+        "ineligible_remote_pause_is_noop",
+    ),
+    ("SportsAnswers", "targetScoped r _ = r", "targetScoped r st = st.ambientRt", "scoped_roots_isolated_confirm"),
+    (
+        "SportsAnswers",
+        "storeUnconfirm kCanon s = record s { canon = emptySlot; alias = emptySlot }",
+        "storeUnconfirm kCanon s = record s { canon = emptySlot }",
+        "scoped_unconfirm_clears_linked_preserves_other",
+    ),
+    (
+        "ChromeFacts",
+        "narrowKeysShown lk = cond (isReady lk) (keyHints (narrowInput lk)) false",
+        "narrowKeysShown lk = keyHints (narrowInput lk)",
+        "narrow_equiv_current",
+    ),
+    ("ChromeFacts", "narrowMode clInstalling = vmGuide", "narrowMode clInstalling = vmOverlay", "narrow_equiv_current"),
     ("Playback", "(cond (eqb st.session s)", "(cond true", "strict_stale_publish_is_noop"),
     ("Playback", "(cond (eqb st.pubToken tok)", "(cond true", "strict_stale_token_is_noop"),
     (
@@ -137,6 +187,33 @@ MUTATIONS = (
 
 # This is an inventory of executable examples. Rust CI runs the tests.
 COMPANIONS = {
+    "ChromeFacts": [
+        (
+            "iptv-app/src/stores/fakes/window_tests.rs",
+            "w_chrome_defaults_do_not_grant_key_hints_or_commands_to_a_missing_window",
+        ),
+    ],
+    "SportsAnswers": [
+        ("iptv-app/src/root/sports_watch.rs", "a_viewers_answer_follows_a_merged_game_across_its_listings"),
+        (
+            "iptv-runtime/src/sports.rs",
+            "sports_confirmations_isolate_independent_runtime_owners_and_enforce_expiry_and_revocation",
+        ),
+    ],
+    "CastControls": [
+        (
+            "iptv-app/src/stores/cast.rs",
+            "play_pause_capability_gates_dispatch_and_busy_toggles_hold_intent",
+        ),
+        (
+            "iptv-app/src/stores/cast.rs",
+            "play_here_queued_during_in_flight_pause_hands_back_after_pause_completes",
+        ),
+        (
+            "iptv-app/src/stores/cast.rs",
+            "late_pause_completion_after_disconnect_or_superseded_control_is_ignored",
+        ),
+    ],
     "Playback": [
         ("iptv-player-mpv/src/mpv/mod.rs", "position_carries_originating_token_and_drops_stale_tokens"),
         ("iptv-player-mpv/src/mpv/mod.rs", "stop_idle_carries_retiring_source_token"),

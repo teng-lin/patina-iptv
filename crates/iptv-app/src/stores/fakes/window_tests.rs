@@ -194,6 +194,7 @@ fn WindowStoreFixture(props: WindowStoreFixtureProps) -> impl IntoElement {
         "playlist-pin" => playlist_pin_follows_reordering_and_rejects_id_reuse(),
         "menu" => secondary_menu_shares_playlist_visibility_without_sharing_its_overlay(),
         "search" => search_history_is_shared_but_open_screens_are_window_local(),
+        "chrome-fallback" => chrome_fallback(),
         "disposed" => window_entry_points_discard_calls_after_the_owner_is_disposed(),
         "construction" => a_secondary_cannot_resolve_the_main_store_set(),
         "sports" => a_sibling_player_window_follows_settings_sports(),
@@ -816,6 +817,50 @@ fn window_entry_points_discard_calls_after_the_owner_is_disposed() {
         assert!(!root::search::picking(main));
     });
     main.dispose();
+}
+
+#[test]
+fn w_chrome_defaults_do_not_grant_key_hints_or_commands_to_a_missing_window() {
+    run_window_store_fixture("chrome-fallback");
+}
+
+fn chrome_fallback() {
+    use crate::root::chrome::{self, ChromeCommand};
+    use crate::{Input, ViewMode};
+
+    let missing = |owner| {
+        chrome::apply(owner, ChromeCommand::SetInput(Input::Pointer));
+        assert_eq!(chrome::input(owner), Input::Keys);
+        assert_eq!(chrome::input_untracked(owner), Input::Keys);
+        assert!(!chrome::keys_shown(owner));
+        assert!(!chrome::back_controls(owner));
+        assert!(!chrome::is_alive(owner));
+        assert_eq!(chrome::mode(owner), ViewMode::Guide);
+        assert_eq!(chrome::mode_untracked(owner), ViewMode::Guide);
+    };
+    let (parent, ()) = create_root(|| {
+        let owner = Owner::current();
+        let shared = root::shared::build_shared_store();
+        let store = chrome::build_chrome_store(owner, shared.settings_facts());
+        FixtureStores::default().with(store).provide();
+        chrome::apply(owner, ChromeCommand::SetInput(Input::Keys));
+        assert!(chrome::is_alive(owner));
+        assert!(chrome::keys_shown(owner));
+
+        let (child, ()) = create_root(|| {
+            let child = Owner::current();
+            WindowSet::begin_secondary(child);
+            missing(child);
+        });
+        child.dispose();
+        missing(child);
+        assert!(chrome::keys_shown(owner));
+        chrome::apply(owner, ChromeCommand::SetInput(Input::Touch));
+        assert_eq!(chrome::input(owner), Input::Touch);
+        assert!(!chrome::keys_shown(owner));
+    });
+    parent.dispose();
+    missing(parent);
 }
 
 #[test]

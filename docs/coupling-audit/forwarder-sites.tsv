@@ -1,0 +1,341 @@
+file	line	column	function	disposition	rationale
+root/backup.rs	42	15	probe_pickers	lifecycle	Regular-window role guard via WindowLookup::regular; ledger notes PIN/host callback may resume after close
+root/backup.rs	48	15	export	lifecycle	Regular-window role guard via WindowLookup::regular; ledger notes Settings PIN callback retained before export
+root/backup.rs	54	15	request_restore	lifecycle	Regular-window role guard via WindowLookup::regular; ledger notes Settings PIN callback retained before restore
+root/cast.rs	14	15	store	lifecycle	Regular-window role/installation projection via WindowLookup::regular; returns None while Installing or in test Secondary
+root/cast.rs	22	15	is_remote	lifecycle	Regular-window role guard via cast::store; tracked read returns false when CastStore absent
+root/cast.rs	26	15	is_busy	lifecycle	Regular-window role guard via cast::store; tracked read returns false when CastStore absent
+root/cast.rs	30	15	paused_intent	lifecycle	Regular-window role guard via cast::store; ledger notes play-bar late events from closed windows return None
+root/cast.rs	34	15	picker_open	lifecycle	Regular-window role guard via cast::store; ledger notes play-bar late events from closed windows return false
+root/cast.rs	38	15	pairing_open	lifecycle	Regular-window role guard via cast::store; derives bool from s.prompt().is_some(), false when absent
+root/cast.rs	42	15	available	lifecycle	Regular-window role guard via cast::store; ledger notes play-bar late events from closed windows return false
+root/cast.rs	47	15	destination	fallback	Returns DestinationLook::default() when regular CastStore is absent; tracked read
+root/cast.rs	51	15	airplay_offered	lifecycle	Regular-window role guard via cast::store; ledger notes play-bar late events from closed windows return false
+root/cast.rs	55	15	supports	fallback	Fail-open absence policy via is_none_or returning true when regular CastStore is absent so local controls stay enabled
+root/cast.rs	59	15	destination_selected	lifecycle	Regular-window role guard via cast::store; ledger notes retired-owner root workflow returns false when absent
+root/cast.rs	95	15	open	lifecycle	Regular-window role guard via cast::store; ledger notes play-bar late events from closed windows no-op when absent
+root/cast.rs	101	15	select_airplay	lifecycle	Regular-window role guard via cast::store; ledger notes play-bar late events from closed windows no-op when absent
+root/cast.rs	107	15	bump_airplay_menu	lifecycle	Regular-window role guard via cast::store; ledger notes play-bar late events from closed windows no-op when absent
+root/cast.rs	113	15	change	lifecycle	Regular-window role guard via cast::store; ledger notes retired-owner root workflow returns false when absent
+root/cast.rs	117	15	volume	lifecycle	Regular-window role guard via cast::store; ledger notes retired-owner root workflow returns false when absent
+root/cast.rs	121	15	pairing_key	lifecycle	Regular-window role guard via cast::store; adapts Action to PairingAction::Key and no-ops when absent
+root/cast.rs	127	15	close_pairing	lifecycle	Regular-window role guard via cast::store; sends PairingAction::Close and no-ops when absent
+root/cast.rs	133	15	show_airplay_setup	lifecycle	Regular-window role guard via cast::store; ledger notes Settings PIN-retained save_and_notify callback
+root/channels_list.rs	242	15	is_open	delegate	Direct pass-through to ChannelsListStore::is_open (tracked); returns false when absent
+root/channels_list.rs	246	15	is_open_untracked	delegate	Direct pass-through to ChannelsListStore::is_open_untracked (untracked); returns false when absent
+root/channels_list.rs	250	15	state	delegate	Direct pass-through to ChannelsListStore::state (tracked); returns None when absent
+root/channels_list.rs	254	15	state_untracked	delegate	Direct pass-through to ChannelsListStore::state_untracked (untracked); returns None when absent
+root/channels_list.rs	258	15	set_state	delegate	Direct command pass-through to ChannelsListStore::set_state; no-ops when absent
+root/channels_list.rs	264	15	pane	lifecycle	Projects pane from tracked state(); ledger notes input surface routing tolerates absent startup/closed owners
+root/channels_list.rs	272	15	open	delegate	Direct command pass-through to ChannelsListStore::open; no-ops when absent
+root/channels_list.rs	278	15	close	delegate	Direct command pass-through to ChannelsListStore::close; no-ops when absent
+root/channels_list.rs	284	15	key	delegate	Direct command pass-through to ChannelsListStore::key; no-ops when absent
+root/channels_list.rs	290	15	back	delegate	Direct command pass-through to ChannelsListStore::back; no-ops when absent
+root/channels_list.rs	296	15	follow	delegate	Direct command pass-through to ChannelsListStore::follow; no-ops when absent
+root/chooser.rs	66	15	is_open	delegate	Direct pass-through to ChooserStore::is_open (tracked); returns false when absent
+root/chooser.rs	70	15	is_any_open	delegate	Direct pass-through to ChooserStore::is_any_open (tracked); returns false when absent
+root/chooser.rs	74	15	is_any_open_untracked	lifecycle	Untracked pass-through to ChooserStore::is_any_open_untracked; ledger notes closed/absent window panels need false
+root/chooser.rs	78	15	open_kind	lifecycle	Tracked pass-through to ChooserStore::open_kind; ledger notes play-bar late events from closed windows return None
+root/chooser.rs	82	15	open_kind_untracked	lifecycle	Untracked pass-through to ChooserStore::open_kind_untracked; ledger notes play-bar late events from closed windows return None
+root/chooser.rs	86	15	open	delegate	Direct command pass-through to ChooserStore::open; no-ops when absent
+root/chooser.rs	92	15	open_remove_missing	delegate	Direct command pass-through to ChooserStore::open_remove_missing; no-ops when absent
+root/chooser.rs	103	15	show_receivers	lifecycle	Pass-through to ChooserStore::show_receivers; ledger notes cast callback chain may run during handoff/retirement
+root/chooser.rs	113	15	close	delegate	Direct command pass-through to ChooserStore::close; no-ops when absent
+root/chooser.rs	119	15	close_silent	delegate	Direct command pass-through to ChooserStore::close_silent; no-ops when absent
+root/chooser.rs	125	15	close_if_cast_or_airplay	lifecycle	Pass-through to ChooserStore::close_if_cast_or_airplay; ledger notes cast callback chain during handoff/retirement
+root/chrome.rs	44	15	input	fallback	Tracked read defaulting to Input::Keys when ChromeStore is absent
+root/chrome.rs	48	15	input_untracked	fallback	Untracked read defaulting to Input::Keys when ChromeStore is absent; ledger notes pointer move liveness guard
+root/chrome.rs	52	15	keys_shown	delegate	Direct pass-through to ChromeStore::keys_shown (tracked); returns false when absent
+root/chrome.rs	56	15	back_controls	lifecycle	Tracked pass-through to ChromeStore::back_controls; ledger notes play-bar late events from closed windows return false
+root/chrome.rs	60	15	mode	fallback	Tracked read defaulting to ViewMode::Guide when ChromeStore is absent
+root/chrome.rs	68	15	stats	fallback	Tracked read defaulting to Stats::default() when ChromeStore is absent; ledger notes guide/layout hooks
+root/chrome.rs	72	15	is_alive	lifecycle	Window liveness guard checking ChromeStore::is_alive; returns false when absent or dead
+root/chrome.rs	77	15	performance_untracked	delegate	Test-support only (#[cfg(feature = "test-support")]) untracked pass-through to ChromeStore::performance_untracked
+root/chrome.rs	82	15	record_performance_render	delegate	Test-support only (#[cfg(feature = "test-support")]) pass-through to ChromeStore::record_performance_render
+root/chrome.rs	86	15	quit_confirm	lifecycle	Tracked pass-through to ChromeStore::quit_confirm; ledger notes top-overlay scan across both windows/retired owners
+root/chrome.rs	90	15	quit_confirm_untracked	lifecycle	Untracked pass-through to ChromeStore::quit_confirm_untracked; ledger notes top-overlay scan across both windows/retired owners
+root/chrome.rs	94	15	store_startup_failure	lifecycle	Tracked pass-through to ChromeStore::store_startup_failure; ledger notes pre-ready and post-close startup recovery lifecycle
+root/chrome.rs	98	15	store_startup_failure_untracked	lifecycle	Untracked pass-through to ChromeStore::store_startup_failure_untracked; ledger notes shared absent answer across recovery paths
+root/chrome.rs	102	15	has_store_startup_failure	lifecycle	Tracked pass-through to ChromeStore::has_store_startup_failure; guards startup recovery presence before ready/after close
+root/chrome.rs	106	15	store_failure_scroll	fallback	Allocates fresh FocusScroll::new() fallback when ChromeStore is absent during pre-ready/closed key routing
+root/chrome.rs	112	15	back_guard_armed	delegate	Direct untracked pass-through to ChromeStore::back_guard_armed; returns false when absent
+root/chrome.rs	116	15	back_guard_armed_reactive	delegate	Direct tracked pass-through to ChromeStore::back_guard_armed_reactive; returns false when absent
+root/chrome.rs	120	15	expire_back_guard	delegate	Direct pass-through to ChromeStore::expire_back_guard; returns false when absent
+root/chrome.rs	124	15	take_back_guard	delegate	Direct pass-through to ChromeStore::take_back_guard; returns false when absent
+root/chrome.rs	128	15	exit_deadline	lifecycle	Tracked pass-through to ChromeStore::exit_deadline; ledger notes retired-owner root workflow returns None
+root/chrome.rs	132	15	exit_deadline_untracked	lifecycle	Untracked pass-through to ChromeStore::exit_deadline_untracked; ledger notes shell lifecycle events tolerate absent/closed owners
+root/chrome.rs	136	15	apply	delegate	Direct command pass-through to ChromeStore::apply; no-ops when absent
+root/epg_sources.rs	7	15	open	lifecycle	Regular-window role guard via WindowLookup::regular(|main| main.epg_sources); no-ops while Installing or in test Secondary
+root/external_player.rs	23	15	request	fallback	Test-only (#[cfg(test)]) tracked read on regular ExternalPlayerStore defaulting to generation 0 when absent
+root/external_player.rs	27	15	request_untracked	fallback	Untracked read on regular ExternalPlayerStore defaulting to generation 0 when absent
+root/external_player.rs	31	15	active	lifecycle	Regular-window role guard via WindowLookup::regular; returns None when ExternalPlayerStore absent
+root/external_player.rs	35	15	activate	lifecycle	Regular-window role guard via WindowLookup::regular; returns false when ExternalPlayerStore absent
+root/external_player.rs	39	15	is_active	lifecycle	Regular-window role guard via WindowLookup::regular; returns false when ExternalPlayerStore absent
+root/external_player.rs	43	15	clear_active	lifecycle	Regular-window role guard via WindowLookup::regular; returns false when ExternalPlayerStore absent
+root/external_player.rs	47	15	pending_target	lifecycle	Regular-window role guard via WindowLookup::regular; returns None when ExternalPlayerStore absent
+root/external_player.rs	51	15	mark_pending	lifecycle	Regular-window role guard via WindowLookup::regular; no-ops when ExternalPlayerStore absent
+root/external_player.rs	57	15	clear_pending	lifecycle	Regular-window role guard via WindowLookup::regular; returns None when ExternalPlayerStore absent
+root/external_player.rs	61	15	supersede	lifecycle	Regular-window role guard via WindowLookup::regular; no-ops when ExternalPlayerStore absent
+root/external_player.rs	67	15	is_playing	lifecycle	Regular-window role guard via WindowLookup::regular; returns false when ExternalPlayerStore absent
+root/favorites_editor.rs	25	15	close	lifecycle	Regular-window role guard via WindowLookup::regular(|main| main.favorites_editor); closes editor on catalog change if present
+root/guide.rs	223	15	build_secondary_guide_store	fallback	Shares parent GuideStore when present, else falls back to standalone GuideStore with empty ChannelList
+root/guide.rs	234	15	store	delegate	Direct WindowSet::lookup().guide() store lookup returning Option<GuideStore>
+root/guide.rs	238	15	facts	delegate	Direct pass-through to GuideStore::facts; returns None when absent
+root/guide.rs	242	15	focus	fallback	Tracked read defaulting to Focus::default() when GuideStore is absent
+root/guide.rs	246	15	focus_untracked	fallback	Untracked read defaulting to Focus::default() when GuideStore is absent
+root/guide.rs	252	15	focus_now	fallback	Tracked read defaulting to 0 when GuideStore is absent
+root/guide.rs	256	15	focus_now_untracked	fallback	Untracked read defaulting to 0 when GuideStore is absent
+root/guide.rs	260	15	focus_channel	fallback	Tracked read defaulting to 0 when GuideStore is absent
+root/guide.rs	264	15	focus_channel_untracked	fallback	Untracked read defaulting to 0 when GuideStore is absent
+root/guide.rs	268	15	focus_pane	fallback	Tracked read defaulting to Pane::Guide when GuideStore is absent
+root/guide.rs	272	15	list_rc	fallback	Tracked read synthesizing empty Rc<ChannelList> when GuideStore is absent
+root/guide.rs	278	15	list_rc_untracked	fallback	Wraps GuideStore::list_rc in untracked() and synthesizes empty Rc<ChannelList> when GuideStore is absent
+root/guide.rs	284	15	list_len	fallback	Tracked read defaulting to 0 when GuideStore is absent
+root/guide.rs	288	15	list_entry	fallback	Tracked read defaulting to 0 when GuideStore is absent
+root/guide.rs	292	15	list_entry_untracked	fallback	Untracked read defaulting to 0 when GuideStore is absent
+root/guide.rs	301	15	list_channel	delegate	Direct tracked pass-through to GuideStore::list_channel; returns None when absent
+root/guide.rs	305	15	list_channel_untracked	delegate	Direct untracked pass-through to GuideStore::list_channel_untracked; returns None when absent
+root/guide.rs	309	15	visible_rows	lifecycle	Tracked pass-through to GuideStore::visible_rows; ledger notes pre-ready and retired input scopes may be absent
+root/guide.rs	313	15	visible_rows_untracked	delegate	Direct untracked pass-through to GuideStore::visible_rows_untracked; returns None when absent
+root/guide.rs	318	15	settle_opening	delegate	Direct command pass-through to GuideStore::settle_opening; returns None when absent
+root/guide.rs	324	15	defaults	fallback	Absence policy returning (false, Opening::Settled) when GuideStore is absent so startup does not treat it as unsettled
+root/guide.rs	330	15	bump_preview_wait	fallback	Returns generation 0 when GuideStore is absent
+root/guide.rs	334	15	preview_wait_matches	delegate	Direct pass-through to GuideStore::preview_wait_matches; returns false when absent
+root/guide.rs	338	15	browse_playback_untracked	fallback	Untracked read defaulting to BrowsePlayback::default() when GuideStore is absent
+root/guide.rs	344	15	browse_deadline_untracked	delegate	Direct untracked pass-through to GuideStore::browse_deadline_untracked; returns None when absent
+root/guide.rs	348	15	autoplay_held	delegate	Direct pass-through to GuideStore::autoplay_held; returns None when absent
+root/guide.rs	352	15	pan_anchor	delegate	Direct tracked pass-through to GuideStore::pan_anchor; returns None when absent
+root/guide.rs	356	15	pan_anchor_untracked	delegate	Direct untracked pass-through to GuideStore::pan_anchor_untracked; returns None when absent
+root/guide.rs	360	15	browse_tick	delegate	Direct command pass-through to GuideStore::browse_tick; returns None when absent
+root/guide.rs	364	15	step_focus	fallback	Command returning Outcome::None fallback when GuideStore is absent
+root/guide.rs	373	15	focus_preview	delegate	Direct command pass-through to GuideStore::focus_preview; returns false when absent
+root/guide.rs	377	15	command	delegate	Direct command pass-through to GuideStore::command; no-ops when absent
+root/live_tune.rs	621	15	player_listener	decision	Constructs PlayerListener wiring on_player_report, enter, and lazy TuneStore staged_on_main/waiting_on_main predicates
+root/media.rs	46	15	volume_level	fallback	Tracked read defaulting to Volume::default().level (100, not 0) when MediaStore is absent
+root/media.rs	53	15	is_local_muted	delegate	Direct tracked pass-through to MediaStore::is_local_muted; returns false when absent
+root/media.rs	57	15	is_muted	delegate	Direct tracked pass-through to MediaStore::is_muted; returns false when absent
+root/media.rs	61	15	audible_volume	fallback	Tracked read defaulting to 0 when MediaStore is absent
+root/media.rs	65	15	delay_ms	fallback	Tracked read defaulting to 0 ms when MediaStore is absent
+root/media.rs	70	15	delay_ms_untracked	fallback	Test-only (#[cfg(test)]) untracked read defaulting to 0 ms when MediaStore is absent
+root/media.rs	75	15	set_delay_ms	delegate	Test-only (#[cfg(test)]) direct pass-through to MediaStore::set_delay_ms; no-ops when absent
+root/media.rs	81	15	set_local_muted	delegate	Direct command pass-through to MediaStore::set_local_muted; no-ops when absent
+root/media.rs	87	15	unmute_if_muted	delegate	Direct command pass-through to MediaStore::unmute_if_muted; no-ops when absent
+root/media.rs	93	15	step_volume	delegate	Direct command pass-through to MediaStore::step_volume; no-ops when absent
+root/media.rs	113	15	set_volume	lifecycle	Pass-through to MediaStore::set_volume; ledger notes play-bar late events from closed windows no-op when absent
+root/media.rs	119	15	sleep_remaining_minutes	delegate	Direct pass-through to MediaStore::sleep_remaining_minutes; returns None when absent
+root/media.rs	124	15	set_sleep	delegate	Test-only (#[cfg(test)]) direct pass-through to MediaStore::set_sleep; no-ops when absent
+root/menu.rs	248	15	open_sports	delegate	Direct command pass-through to MenuStore::open_sports; returns false when absent
+root/menu.rs	256	15	is_sports_program_details	decision	Untracked business predicate matching MenuStore::sports_panel() against Some((Panel::Game { .. }, true))
+root/menu.rs	265	15	is_menu_open	delegate	Direct tracked pass-through to MenuStore::is_menu_open; returns false when absent
+root/menu.rs	269	15	is_playlist_popup_open	delegate	Direct tracked pass-through to MenuStore::is_playlist_popup_open; returns false when absent
+root/menu.rs	273	15	is_description_open	delegate	Direct tracked pass-through to MenuStore::is_description_open; returns false when absent
+root/menu.rs	277	15	is_description_open_untracked	lifecycle	Untracked pass-through to MenuStore::is_description_open_untracked; ledger notes play-bar late events from closed windows
+root/menu.rs	281	15	has_horizontal_stepper	delegate	Direct pass-through to MenuStore::has_horizontal_stepper; returns false when absent
+root/menu.rs	285	15	open_description	lifecycle	Pass-through to MenuStore::open_description; ledger notes play-bar late events from closed windows no-op when absent
+root/menu.rs	291	15	close_description	lifecycle	Pass-through to MenuStore::close_description; ledger notes absent/closed window panels need safe no-op
+root/menu.rs	297	15	has_group_options	lifecycle	Pass-through to MenuStore::has_group_options; ledger notes channel-list hooks on both windows tolerate absence
+root/menu.rs	301	15	open	delegate	Direct command pass-through to MenuStore::open; no-ops when absent
+root/menu.rs	307	15	open_channel	lifecycle	Pass-through to MenuStore::open_channel; ledger notes channel-list hooks on both windows tolerate absence
+root/menu.rs	313	15	open_at	delegate	Direct command pass-through to MenuStore::open_at; no-ops when absent
+root/menu.rs	319	15	open_timeline_context	delegate	Direct command pass-through to MenuStore::open_timeline_context; no-ops when absent
+root/menu.rs	325	15	open_group_options	delegate	Direct command pass-through to MenuStore::open_group_options; returns false when absent
+root/menu.rs	339	15	open_playlist_order	lifecycle	Pass-through to MenuStore::open_playlist_order; ledger notes PlaylistStore retained owner absence/close pin
+root/menu.rs	345	15	empty_group_settings_available	lifecycle	Pass-through to MenuStore::empty_group_settings_available; ledger notes guide/layout hooks using originating Owner
+root/menu.rs	349	15	open_empty_group_settings	delegate	Direct command pass-through to MenuStore::open_empty_group_settings; returns false when absent
+root/menu.rs	353	15	offer_external_player_reset	delegate	Direct command pass-through to MenuStore::offer_external_player_reset; no-ops when absent
+root/menu.rs	359	15	back	delegate	Direct command pass-through to MenuStore::back; no-ops when absent
+root/menu.rs	365	15	close	delegate	Direct command pass-through to MenuStore::close; no-ops when absent
+root/menu.rs	371	15	close_silent	delegate	Direct command pass-through to MenuStore::close_silent; no-ops when absent
+root/menu.rs	377	15	catalog_changed	delegate	Direct command pass-through to MenuStore::catalog_changed; no-ops when absent
+root/menu.rs	383	15	invalidate_shifted_context	delegate	Direct command pass-through to MenuStore::invalidate_shifted_context; no-ops when absent
+root/menu.rs	393	15	key_description	delegate	Direct command pass-through to MenuStore::key_description; no-ops when absent
+root/menu.rs	399	15	key_menu	delegate	Direct command pass-through to MenuStore::key_menu; no-ops when absent
+root/menu.rs	412	15	has_focused_channel_answer	decision	Untracked business predicate checking sports_panel(), focused row in panel_view(), enabled flag, and PanelTag::Confirmed
+root/multiview.rs	90	15	subscribe	lifecycle	Regular-window role guard via WindowLookup::regular; ledger notes menu effects/hooks on both windows tolerate absent/closed store
+root/multiview.rs	96	15	session	lifecycle	Regular-window role guard via WindowLookup::regular; tracked read returns false when MultiviewStore absent
+root/multiview.rs	100	15	is_open	lifecycle	Regular-window role guard via WindowLookup::regular; tracked read returns false when MultiviewStore absent
+root/multiview.rs	104	15	detour	lifecycle	Regular-window role guard via WindowLookup::regular; tracked read returns false when MultiviewStore absent
+root/multiview.rs	108	15	picking	lifecycle	Regular-window role guard via WindowLookup::regular; tracked read returns false when MultiviewStore absent
+root/multiview.rs	112	15	pick_from	lifecycle	Regular-window role guard via WindowLookup::regular; tracked read returns None when MultiviewStore absent
+root/multiview.rs	116	15	begin_pick	lifecycle	Regular-window role guard via WindowLookup::regular; returns None when MultiviewStore absent
+root/multiview.rs	135	15	tile_on	lifecycle	Regular-window role guard via WindowLookup::regular; tracked read returns None when MultiviewStore absent
+root/multiview.rs	139	15	tile_paused	lifecycle	Regular-window role guard via WindowLookup::regular; tracked read returns false when MultiviewStore absent
+root/multiview.rs	143	15	tile_surfaces_untracked	fallback	Untracked read on regular MultiviewStore defaulting to empty Vec when absent
+root/multiview.rs	149	15	layout_for	lifecycle	Regular-window role guard via WindowLookup::regular; tracked read returns None when MultiviewStore absent
+root/multiview.rs	153	15	state	lifecycle	Regular-window role guard via WindowLookup::regular; tracked read returns None when MultiviewStore absent
+root/multiview.rs	157	15	state_untracked	lifecycle	Regular-window role guard via WindowLookup::regular; wraps MultiviewStore::state in untracked() and returns None when absent
+root/multiview.rs	161	15	commit_sports_state	lifecycle	Regular-window role guard via WindowLookup::regular; dispatches CommitSports and returns bool indicating store presence
+root/multiview.rs	651	15	awaiting_pin	lifecycle	Regular-window role guard via WindowLookup::regular; returns false when MultiviewStore absent
+root/multiview.rs	655	15	restore_tile	lifecycle	Regular-window role guard via WindowLookup::regular; returns false when MultiviewStore absent
+root/multiview.rs	659	15	command	lifecycle	Regular-window role guard via WindowLookup::regular; no-ops when MultiviewStore absent
+root/multiview.rs	681	15	picker_is_open	lifecycle	Regular-window role guard via WindowLookup::regular; tracked read returns false when MultiviewStore absent
+root/multiview.rs	685	15	picker_command	lifecycle	Regular-window role guard via WindowLookup::regular; no-ops when MultiviewStore absent
+root/organization.rs	20	15	open	lifecycle	Menu hook command guarded against absent or retired OrganizationStore across window owners; no-op when absent (ledger: root/menu)
+root/organization.rs	26	15	open_mode	lifecycle	Menu hook command guarded against absent or retired OrganizationStore across window owners; no-op when absent (ledger: root/menu)
+root/organization.rs	38	15	rename_group	lifecycle	Menu hook command guarded against absent or retired OrganizationStore across window owners; no-op when absent (ledger: root/menu)
+root/organization.rs	44	15	rename_channel	lifecycle	Menu hook command guarded against absent or retired OrganizationStore across window owners; no-op when absent (ledger: root/menu)
+root/organization.rs	50	15	open_playlist_reorder	delegate	Pass-through command to OrganizationStore::open_playlist_reorder; no-op if store absent (ledger: wiring/navigation, root/menu)
+root/organization.rs	56	15	open_group_reorder	lifecycle	Menu hook command guarded against absent or retired OrganizationStore across window owners; no-op when absent (ledger: root/menu)
+root/organization.rs	67	15	open_context_reorder	lifecycle	Menu hook command guarded against absent or retired OrganizationStore across window owners; no-op when absent (ledger: root/menu)
+root/organization.rs	78	15	open_sort	lifecycle	Menu hook command guarded against absent or retired OrganizationStore across window owners; no-op when absent (ledger: root/menu)
+root/organization.rs	84	15	set_block	lifecycle	Menu hook command guarded against absent or retired OrganizationStore across window owners; no-op when absent (ledger: root/menu)
+root/organization.rs	96	15	is_open	delegate	Pass-through tracked read to OrganizationStore::is_open; false when store absent (ledger: shell/app)
+root/organization.rs	100	15	guide_order_open	decision	Projects tracked read_screen Placement::Guide match; returns false when OrganizationStore absent (ledger: guide/missing_favorites, shell/app, root/guide)
+root/organization.rs	106	15	group_column_order_open	decision	Projects tracked read_screen Placement::Groups check; returns false when OrganizationStore absent across shared layout (ledger: shell/app)
+root/organization.rs	112	15	inline_order_open	decision	Projects tracked read_screen Placement::Groups|Guide match; returns false when OrganizationStore absent (ledger: root/guide)
+root/organization.rs	133	15	guide_order_focus	decision	Projects tracked read_screen Placement::Guide reorder focus_index and selection state; None when absent or non-Guide (ledger: root/guide)
+root/organization.rs	143	15	guide_order_scope	decision	Destructures tracked read_screen Placement::Guide list and scope; None when absent or non-Guide (ledger: root/guide)
+root/organization.rs	152	15	guide_order_keys	fallback	Returns empty HashMap default when OrganizationStore absent; forwards tracked guide_order_keys otherwise (ledger: root/guide)
+root/organization.rs	162	15	guide_order	delegate	Pass-through to OrganizationStore::guide_order returning Option<Vec<usize>>; None if store absent (ledger: root/guide)
+root/organization.rs	166	15	invalidate_changed_guide_order	delegate	Pass-through command to OrganizationStore::invalidate_changed_guide_order; silent no-op if store absent (ledger: root/guide)
+root/organization.rs	172	15	draft_playlist	delegate	Pass-through to OrganizationStore::draft_playlist returning Option<String>; None if store absent (ledger: root/guide)
+root/panels.rs	238	15	shown	fallback	Tracked PanelsStore::shown read with explicit Shown::Hidden absence default (ledger: shell/input, shell/app, shell/back, root/play_bar)
+root/panels.rs	242	15	shown_untracked	fallback	Untracked PanelsStore::shown_untracked read with explicit Shown::Hidden absence default (ledger: shell/input, root/sports_watch)
+root/panels.rs	246	15	captures_input	delegate	Pass-through tracked read to PanelsStore::captures_input; false when store absent (ledger: shell/input, playback/player_keys)
+root/panels.rs	250	15	snapshot_untracked	fallback	Untracked PanelsStore::panels_snapshot_untracked read with Panels::default() absence fallback (ledger: root/play_bar)
+root/panels.rs	271	15	select	fallback	Forwards PanelsStore::select with explicit Pick::Nothing absence default (ledger: playback/player_keys)
+root/panels.rs	367	15	channel_number_active	delegate	Pass-through tracked read to PanelsStore::channel_number_active; false when store absent (ledger: shell/back, root/sports_watch, shell/input/number)
+root/panels.rs	371	15	channel_number_digits	fallback	Tracked PanelsStore::channel_number_digits read with empty String absence default (ledger: shell/input/number)
+root/panels.rs	375	15	push_digit	delegate	Pass-through to PanelsStore::push_digit; no-op when store absent (ledger: shell/input/number)
+root/panels.rs	386	15	backspace_digit	delegate	Pass-through to PanelsStore::backspace_digit; no-op when store absent (ledger: shell/input/number)
+root/panels.rs	396	15	expire_channel_number	delegate	Pass-through to PanelsStore::expire_channel_number returning Option<ChannelId>; None if store absent (ledger: shell/input/number)
+root/panels.rs	400	15	take_channel_number	delegate	Pass-through to PanelsStore::take_channel_number returning Option<ChannelId>; None if store absent (ledger: shell/input/number)
+root/parental.rs	21	15	request_if	lifecycle	Re-exported by wiring/navigation; drops PIN request safely if ParentalStore absent on installing or retired window (ledger: wiring/navigation)
+root/parental.rs	33	15	protected_settings	lifecycle	Drops settings PIN prompt safely if ParentalStore absent on installing or retired window (ledger: wiring/navigation)
+root/parental.rs	41	15	hidden	lifecycle	Retires in-flight PIN prompt on window hide; no-op if ParentalStore absent or already retired (ledger: playback/player_keys)
+root/pip.rs	55	15	in_window	delegate	Pass-through tracked read to PipStore::in_window; false when store absent (ledger: playback/pip, shell/desktop)
+root/pip.rs	59	15	in_window_untracked	delegate	Pass-through untracked read to PipStore::in_window_untracked; false when store absent (ledger: playback/pip)
+root/pip.rs	63	15	active	delegate	Pass-through tracked read to PipStore::active; false when store absent (ledger: playback/pip)
+root/pip.rs	67	15	beside_app	delegate	Pass-through tracked read to PipStore::beside_app; false when store absent (ledger: playback/pip)
+root/pip.rs	71	15	ui_shown	fallback	Tracked PipStore::ui_shown with inverted is_none_or default true so UI stays visible when PipStore absent (ledger: playback/pip)
+root/pip.rs	75	15	supported	delegate	Pass-through tracked read to PipStore::supported; false when store absent (ledger: playback/pip, root/settings_screen)
+root/pip.rs	79	15	offered_in_strip	fallback	Returns Option<bool> to distinguish missing PipStore (None) from unreported/disabled window (Some), pinned by unit test (ledger: root/panels)
+root/pip.rs	83	15	can_enter	delegate	Pass-through tracked read to PipStore::can_enter; false when store absent (ledger: playback/pip)
+root/pip.rs	87	15	disabled_reason	delegate	Pass-through tracked read to PipStore::disabled_reason returning Option<Reason>; None when store absent (ledger: root/panels)
+root/pip.rs	91	15	disabled_reason_untracked	delegate	Pass-through untracked read to PipStore::disabled_reason_untracked returning Option<Reason>; None when store absent (ledger: playback/pip)
+root/pip.rs	98	15	prop	fallback	Tracked PipStore::prop read with explicit (false, 0, 0) tuple absence default (ledger: playback/pip)
+root/pip.rs	102	15	system_window	delegate	Pass-through tracked read to PipStore::system_window; false when store absent (ledger: playback/pip)
+root/pip.rs	106	15	dismiss	delegate	Pass-through to PipStore::dismiss; false when store absent (ledger: playback/pip)
+root/pip.rs	110	15	configure_desktop	delegate	Pass-through command to PipStore::configure_desktop; no-op when store absent (ledger: playback/pip)
+root/pip.rs	116	15	configure_unsupported	delegate	Pass-through command to PipStore::configure_unsupported; no-op when store absent (ledger: playback/pip)
+root/pip.rs	122	15	request	delegate	Pass-through to PipStore::request; false when store absent (ledger: playback/pip)
+root/pip.rs	126	15	apply_report	delegate	Pass-through to PipStore::apply_report returning Option<(Change, bool)>; None when store absent (ledger: playback/pip)
+root/play_bar.rs	199	15	strip_open	delegate	Pass-through tracked read to PlayBarStore::strip_open; false when store absent (ledger: shell/input, shell/back)
+root/play_bar.rs	203	15	shown	delegate	Pass-through tracked read to PlayBarStore::shown; false when store absent (ledger: playback/multiview/pointer)
+root/play_bar.rs	207	15	holding_untracked	delegate	Pass-through untracked read to PlayBarStore::holding_untracked; false when store absent (ledger: shell/input)
+root/play_bar.rs	211	15	hide	delegate	Pass-through command to PlayBarStore::hide; no-op when store absent (ledger: shell/back, playback/multiview, playback/pip)
+root/play_bar.rs	503	15	height	fallback	Uses measured PlayBarStore::size height when present, falling back to estimated_height(PlayBarCoord::show_timeline()) (ledger: root/panels, shell/app)
+root/player.rs	141	15	surface	delegate	Pass-through read to PlayerStore::surface returning Option<usize>; None when store absent (ledger: 25 callers)
+root/player.rs	172	15	facts	delegate	Pass-through read to PlayerStore::facts returning Option<PlaybackFacts>; None when store absent (ledger: playback/on_demand, playback/player)
+root/player.rs	199	15	playing	delegate	Pass-through tracked read to PlayerStore::playing returning Option<usize>; None when store absent (ledger: 16 callers)
+root/player.rs	203	15	playing_untracked	delegate	Pass-through untracked read to PlayerStore::playing_untracked; None when absent (prod + test_support/runtime_events; ledger: 20 callers)
+root/player.rs	225	15	paused	delegate	Pass-through tracked read to PlayerStore::paused; false when store absent (ledger: 10 callers)
+root/player.rs	229	15	paused_untracked	delegate	Pass-through untracked read to PlayerStore::paused_untracked; false when store absent (ledger: playback/multiview, playback/player)
+root/player.rs	233	15	pending_zap	delegate	Pass-through tracked read to PlayerStore::pending_zap returning Option<ZapTarget>; None when store absent (ledger: playback/browse_playback)
+root/player.rs	237	15	pending_zap_untracked	delegate	Pass-through untracked read to PlayerStore::pending_zap_untracked returning Option<ZapTarget>; None when absent (ledger: playback/browse_playback)
+root/player.rs	241	15	touch_zapped_untracked	delegate	Pass-through untracked read to PlayerStore::touch_zapped_untracked; false when store absent (ledger: playback/browse_playback)
+root/player.rs	245	15	seek_target	delegate	Pass-through tracked read to PlayerStore::seek_target returning Option<i32>; None when store absent (ledger: playback/seek)
+root/player.rs	249	15	seek_target_untracked	delegate	Pass-through untracked read to PlayerStore::seek_target_untracked returning Option<i32>; None when absent (ledger: playback/seek)
+root/player.rs	253	15	report_interruption	delegate	Pass-through to PlayerStore::report_interruption returning Option<InterruptionResponse>; None when store absent (ledger: playback/interruption)
+root/player.rs	264	15	report	lifecycle	Dispatches PlayerReport to window listener and drops report when PlayerStore absent on retired/playerless window (ledger: playback/player, recover)
+root/player.rs	272	15	opener_reopens	delegate	Pass-through to PlayerStore listener.reopen callback; false when store absent (ledger: playback/player, recover)
+root/player.rs	277	15	opener_holds	delegate	Pass-through to PlayerStore listener.opener_holds callback; false when store absent (ledger: playback/player/recover)
+root/player.rs	294	15	request_start	lifecycle	Dispatches TuneIntent to window listener.start and drops request when PlayerStore absent on retired/playerless window (ledger: playback/tune_entry)
+root/player.rs	302	15	main_choice_waiting	lifecycle	Explicitly guards owner.is_live() before querying PlayerStore listener.waiting_on_main; false when dead or absent (ledger: playback/player, root/sports_tune)
+root/player.rs	306	15	command	delegate	Pass-through command to PlayerStore::command; no-op when absent (prod + test_support/runtime_events; ledger: 19 callers)
+root/player_windows.rs	20	15	subscribe	lifecycle	Menu hook subscription guarded against absent or retired PlayerWindowsStore across window owners (ledger: root/menu)
+root/player_windows.rs	26	15	any_open	delegate	Pass-through tracked read to PlayerWindowsStore::any_open; false when store absent (ledger: playback/player_windows, wiring/listen)
+root/player_windows.rs	30	15	session_count	delegate	Pass-through tracked read to PlayerWindowsStore::session_count; 0 when store absent (ledger: playback/player_windows)
+root/player_windows.rs	34	15	sessions	delegate	Pass-through tracked read to PlayerWindowsStore::sessions; empty Vec when store absent (ledger: playback/player_windows, playback/multiview)
+root/player_windows.rs	38	15	sessions_untracked	delegate	Pass-through untracked read to PlayerWindowsStore::sessions_untracked; empty Vec when store absent (ledger: playback/player_windows)
+root/player_windows.rs	42	15	on_surface	delegate	Pass-through tracked read to PlayerWindowsStore::on_surface returning Option<Session>; None when store absent (ledger: playback/player_windows)
+root/player_windows.rs	46	15	on_surface_untracked	delegate	Pass-through untracked read to PlayerWindowsStore::on_surface_untracked returning Option<Session>; None when absent (ledger: playback/player_windows)
+root/player_windows.rs	52	15	is_on	delegate	Pass-through tracked read to s.heard().is_on(player); false when PlayerWindowsStore absent (ledger: playback/player_windows, multiview)
+root/player_windows.rs	57	15	heard_alone	delegate	Pass-through tracked read to s.heard().alone(player); false when PlayerWindowsStore absent (ledger: wiring/listen)
+root/player_windows.rs	62	15	heard_untracked	fallback	Untracked heard() read with explicit Heard::new(Player::Main) sound-owner absence default (ledger: wiring/listen)
+root/player_windows.rs	67	15	set_heard	delegate	Pass-through command to PlayerWindowsStore::set_heard; no-op when store absent (ledger: wiring/listen)
+root/player_windows.rs	92	15	is_playing_channel	delegate	Pass-through tracked read to PlayerWindowsStore::is_playing_channel; false when store absent (ledger: playback/player_windows)
+root/player_windows.rs	96	15	is_playing_channel_untracked	delegate	Pass-through untracked read to PlayerWindowsStore::is_playing_channel_untracked; false when store absent (ledger: playback/player_windows)
+root/player_windows.rs	100	15	admit_auxiliary	delegate	Pass-through to PlayerWindowsStore::admit_auxiliary; no-op when store absent (ledger: root/live_tune/tile)
+root/player_windows.rs	106	15	awaiting_pin	delegate	Pass-through tracked read to PlayerWindowsStore::awaiting_pin; false when store absent (ledger: playback/player_windows)
+root/player_windows.rs	110	15	take_rollback	delegate	Pass-through to PlayerWindowsStore::take_rollback; false when store absent (ledger: playback/player_windows)
+root/playlists.rs	16	15	open	lifecycle	Regular-window-only lookup (.regular) guards PlaylistsStore::open against non-regular or retired owners (ledger: wiring/runtime_events, navigation)
+root/playlists.rs	22	15	close	lifecycle	Regular-window-only lookup (.regular) guards PlaylistsStore::close against non-regular or retired owners (ledger: wiring/runtime_events)
+root/playlists.rs	28	15	choose_for_management	lifecycle	Regular-window-only lookup (.regular) guards PlaylistsStore::choose_for_management against non-regular or retired owners (ledger: wiring/navigation)
+root/playlists.rs	34	15	open_only	lifecycle	Regular-window-only lookup (.regular) guards menu/settings hooks against absent or retired PlaylistsStore (ledger: root/settings_screen, root/menu)
+root/rate_match.rs	195	15	back	lifecycle	Regular-window-only lookup (.regular) guards RateMatchStore::back; false when absent or non-regular (ledger: shell/back)
+root/rate_match.rs	199	15	prompt_open	lifecycle	Regular-window-only lookup (.regular) guards tracked RateMatchStore::prompt_open; false when absent or non-regular (ledger: shell/overlays)
+root/rate_match.rs	203	15	key	lifecycle	Regular-window-only lookup (.regular) guards RateMatchStore::key; no-op when absent or non-regular (ledger: shell/input/modal_actions)
+root/rate_match.rs	209	15	back_from_prompt	decision	Maps Back action to RateMatchStore::answer_current(Answer::Revert) under .regular window role guard (ledger: shell/back)
+root/recordings.rs	17	15	library_offered	lifecycle	Regular-window-only lookup (.regular) guards tracked RecordingsStore::library_offered; false on non-regular/absent window (ledger: wiring/capabilities)
+root/recordings.rs	21	15	open	lifecycle	Regular-window-only lookup (.regular) guards RecordingsStore::open across guide/shell entry points (ledger: guide/lists, shell/app, shell/back)
+root/recordings.rs	27	15	bind	lifecycle	Regular-window-only lookup (.regular) guards RecordingsStore::bind during window/runtime wiring (ledger: shell/app, wiring/runtime_wiring)
+root/recordings.rs	33	15	on_startup_recovered	lifecycle	Regular-window-only lookup (.regular) guards startup recovery callback against absent RecordingsStore (ledger: wiring/runtime_events)
+root/recordings.rs	39	15	available	lifecycle	Regular-window-only lookup (.regular) guards tracked RecordingsStore::available for panels; false when absent (ledger: root/panels)
+root/recordings.rs	43	15	badge	fallback	Tracked RecordingsStore::badge read under .regular guard with explicit empty-string absence fallback for guide cells (ledger: root/guide)
+root/recordings.rs	47	15	current	lifecycle	Regular-window-only lookup (.regular) guards guide-action current-target update against absent RecordingsStore (ledger: shell/input/guide_actions)
+root/recordings.rs	53	15	toggle_current	lifecycle	Regular-window-only lookup (.regular) guards play-bar/key recording toggle against absent or closed RecordingsStore (ledger: player_keys, root/play_bar)
+root/recordings.rs	59	15	recording_active	decision	Projects first tuple element recording_control().0 under .regular guard; false when RecordingsStore absent (ledger: root/panels, root/play_bar)
+root/recordings.rs	63	15	details_can_record	lifecycle	Regular-window-only lookup (.regular) guards tracked details_can_record for menu/sports; false when absent (ledger: root/menu)
+root/recordings.rs	67	15	record_details	lifecycle	Regular-window-only lookup (.regular) guards menu hook record_details against absent or closed RecordingsStore (ledger: root/menu)
+root/recordings.rs	161	15	record_origin	lifecycle	Regular-window-only lookup (.regular) guards menu hook against absent/secondary/closed RecordingsStore (ledger: root/menu)
+root/recordings.rs	167	15	remember	lifecycle	Regular-window-only lookup (.regular) guards menu/play-bar hook against absent/secondary/closed RecordingsStore (ledger: root/menu)
+root/recordings.rs	173	15	channel_menu_action	lifecycle	Regular-window-only lookup (.regular) returns None when secondary/absent window lacks RecordingsStore (ledger: root/menu)
+root/recordings.rs	177	15	perform_channel_action	lifecycle	Regular-window-only lookup (.regular) guards menu hook against absent/secondary/closed RecordingsStore; false when absent (ledger: root/menu)
+root/recordings.rs	181	15	is_busy_or_starting	decision	Projects second tuple element recording_control().1 under .regular guard; false when RecordingsStore absent (ledger: root/panels)
+root/recordings.rs	185	15	invalidate_context	lifecycle	Regular-window-only lookup (.regular) guards runtime event invalidation against absent/non-regular RecordingsStore (ledger: wiring/runtime_events)
+root/recordings.rs	191	15	subscribe	lifecycle	Regular-window-only lookup (.regular) guards tracked read_screen subscription against absent/closed RecordingsStore (ledger: root/menu)
+root/remote_editor.rs	24	15	open	lifecycle	Regular-window-only lookup (.regular) guards RemoteEditorStore::open after delayed settings PIN callback (ledger: root/settings_screen)
+root/search.rs	18	15	open	delegate	Pass-through command to SearchStore::open; no-op when store absent (ledger: 5 callers)
+root/search.rs	24	15	refresh_sports	delegate	Pass-through command renaming SearchStore::search_again; no-op when store absent (ledger: root/sports)
+root/search.rs	30	15	open_to_pick	delegate	Pass-through command to SearchStore::open_to_pick; no-op when store absent (ledger: playback/multiview)
+root/search.rs	36	15	picking	delegate	Pass-through tracked read to SearchStore::picking; false when store absent (ledger: root/sports, playback/multiview/lifecycle)
+root/search.rs	40	15	close	delegate	Pass-through command to SearchStore::close; no-op when store absent (ledger: playback/multiview/lifecycle)
+root/search.rs	46	15	clear_history	lifecycle	Guarded against retired/absent SearchStore when Settings::run resumes after async PIN gate (ledger: root/settings_screen)
+root/search.rs	52	15	load_saved_history	delegate	Pass-through command to SearchStore::load_saved_history; no-op when store absent (ledger: wiring/runtime_wiring)
+root/search.rs	65	15	is_open	delegate	Pass-through tracked read to SearchStore::is_open; false when store absent (ledger: shell/overlays)
+root/search.rs	69	15	key	delegate	Pass-through command to SearchStore::key; no-op when store absent (ledger: shell/input/modal_actions)
+root/search.rs	75	15	apply	delegate	Pass-through command to SearchStore::apply; no-op when store absent (ledger: shell/back)
+root/settings_screen.rs	127	15	is_open	lifecycle	Regular-window-only lookup (.regular) guards tracked SettingsStore::is_open; false when non-regular or absent (ledger: 4 callers)
+root/settings_screen.rs	131	15	open	lifecycle	Regular-window-only lookup (.regular) guards SettingsStore::open across guide/desktop/menu (ledger: guide/lists, shell/desktop, root/menu)
+root/settings_screen.rs	137	15	open_sports	decision	Opens SettingsStore, finds 'sports' index in shown_pages(), and selects it via tap_page under .regular guard (ledger: root/sports)
+root/settings_screen.rs	146	15	close	lifecycle	Regular-window-only lookup (.regular) guards SettingsStore::close from async wizard/organization callbacks (ledger: shell/app, root/organization)
+root/settings_screen.rs	152	15	back	lifecycle	Regular-window-only lookup (.regular) guards SettingsStore::back; false when non-regular or absent (ledger: shell/back)
+root/settings_screen.rs	156	15	key	lifecycle	Regular-window-only lookup (.regular) guards SettingsStore::key; false when non-regular or absent (ledger: shell/input/modal_actions)
+root/settings_screen.rs	160	15	focused_playlist	lifecycle	Regular-window-only lookup (.regular) guards input dispatch against pre-ready, secondary, or retired SettingsStore (ledger: shell/input)
+root/shared.rs	18	15	share_from	fallback	Returns parent's SharedStore or allocates a fresh SharedStore::new() fallback when parent lacks one (ledger: shell/app)
+root/shared.rs	26	15	theme_facts	delegate	Pass-through read to SharedStore::theme_facts returning Option<ThemeFacts>; None when store absent (ledger: shell/app)
+root/shared.rs	30	15	settings_facts	delegate	Pass-through read to SharedStore::settings_facts returning Option<SettingsFacts>; None when store absent (ledger: shell/app)
+root/shared.rs	34	15	settings_version	delegate	Pass-through tracked read to SharedStore::settings_version; 0 when store absent (ledger: 8 callers)
+root/shared.rs	38	15	list_version	delegate	Pass-through tracked read to SharedStore::list_version; 0 when store absent (ledger: 5 callers)
+root/shared.rs	42	15	data_version	delegate	Pass-through tracked read to SharedStore::data_version; 0 when store absent (ledger: 17 callers)
+root/shared.rs	46	15	guide_pages	delegate	Pass-through tracked read to SharedStore::guide_pages; 0 when store absent (ledger: root/guide)
+root/shared.rs	50	15	guide_data	delegate	Pass-through tracked read to SharedStore::guide_data; 0 when store absent (ledger: 11 callers)
+root/shared.rs	54	15	now_ms	delegate	Pass-through read to SharedStore::now_ms; 0 when store absent (ledger: 16 callers)
+root/shared.rs	58	15	favorites	fallback	Tracked SharedStore::favorites read with empty BTreeSet absence default for search hooks (ledger: root/search)
+root/shared.rs	69	15	favorites_contains	delegate	Pass-through tracked read to SharedStore::favorites_contains; false when store absent (ledger: 4 callers)
+root/shared.rs	73	15	has_vod	delegate	Pass-through tracked read to SharedStore::has_vod; false when store absent (ledger: guide/lists)
+root/shared.rs	77	15	any_vod	delegate	Pass-through tracked read to SharedStore::any_vod; false when store absent (ledger: guide/lists)
+root/shared.rs	81	15	picture_for_channel	fallback	Tracked SharedStore::picture_for_channel read with PictureSize::default() (Fit) absence fallback (ledger: wiring/navigation, root/player)
+root/shared.rs	87	15	account_streams	delegate	Pass-through tracked read to SharedStore::account_streams returning Option<u32>; None when store absent (ledger: root/settings_screen)
+root/shared.rs	91	15	library_shown	delegate	Pass-through tracked read to SharedStore::library_shown returning Option<SourceId>; None when store absent (ledger: guide/lists)
+root/shared.rs	95	15	library_shown_untracked	delegate	Pass-through untracked read to SharedStore::library_shown_untracked returning Option<SourceId>; None when absent (ledger: wiring/runtime_events)
+root/shared.rs	99	15	library_catalog_shown	delegate	Pass-through tracked read to SharedStore::library_catalog_shown; false when store absent (ledger: 3 callers)
+root/shared.rs	103	15	library_catalog_shown_untracked	delegate	Pass-through untracked read to SharedStore::library_catalog_shown_untracked; false when store absent (ledger: runtime_events, root/sports)
+root/shared.rs	107	15	library_version	delegate	Pass-through tracked read to SharedStore::library_version; 0 when store absent (ledger: shell/app, guide/lists)
+root/shared.rs	111	15	apply	delegate	Pass-through command to SharedStore::apply; no-op when store absent (ledger: 8 callers)
+root/sports.rs	120	15	exploring	decision	store(ui) gates on tracked SportsPreference.enabled signal before forwarding to SportsStore::exploring; false if disabled or absent (ledger: root/sports)
+root/sports.rs	228	15	return_from_game_guide	decision	Calls open_hub(ui, false), focuses event via SportsStore::focus_event, and conditionally calls show_details(event, false) (ledger: root/sports_watch)
+root/sports.rs	244	15	live_tv_chosen	decision	Guards on untracked(is_open && !exploring) and SportsPreference.enabled before choose_destination(RailItem::Tv) (ledger: shell/app)
+root/updates.rs	16	15	open	lifecycle	Regular-window-only lookup (.regular) guards UpdatesStore::open when resuming after settings PIN gate (ledger: root/settings_screen)
+root/updates.rs	22	15	overlay_open	lifecycle	Regular-window-only lookup (.regular) guards tracked UpdatesStore::overlay_open; false when non-regular or absent (ledger: shell/overlays)
+root/updates.rs	26	15	notice_open	lifecycle	Regular-window-only lookup (.regular) guards tracked UpdatesStore::notice_open; false when non-regular or absent (ledger: shell/overlays)
+root/updates.rs	30	15	back	lifecycle	Regular-window-only lookup (.regular) guards UpdatesStore::back; no-op when non-regular or absent (ledger: shell/back)
+root/updates.rs	36	15	key	lifecycle	Regular-window-only lookup (.regular) guards UpdatesStore::key; no-op when non-regular or absent (ledger: shell/input/modal_actions)
+root/updates.rs	42	15	dismiss_notice	lifecycle	Regular-window-only lookup (.regular) guards UpdatesStore::dismiss_notice; no-op when non-regular or absent (ledger: shell/back)
+root/updates.rs	48	15	notice_key	lifecycle	Regular-window-only lookup (.regular) guards UpdatesStore::notice_key; no-op when non-regular or absent (ledger: shell/input/modal_actions)
+root/vod.rs	18	15	open	lifecycle	Regular-window-only lookup (.regular) guards VodStore::open against non-regular or retired owners (ledger: guide/lists)
+root/vod.rs	25	15	open_shelf	lifecycle	Regular-window-only lookup (.regular) guards VodStore::open_shelf against non-regular or retired owners (ledger: guide/lists)
+root/wizard.rs	7	15	open_first_run	lifecycle	Regular-window-only lookup (.regular) guards WizardStore::open_first_run against non-regular or retired owners (ledger: wiring/runtime_events)
+root/wizard.rs	13	15	open_add	lifecycle	Regular-window-only lookup (.regular) guards WizardStore::open_add against non-regular or retired owners (ledger: shell/app, wiring/navigation)
+root/wizard.rs	19	15	is_open_untracked	lifecycle	Regular-window-only lookup (.regular) guards untracked WizardStore::is_open_untracked; false when non-regular or absent (ledger: playback/player/resume)

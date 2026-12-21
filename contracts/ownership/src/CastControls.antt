@@ -1,0 +1,307 @@
+from Prim.Native.Nat use suc, ℕ
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Play bar / Cast pause intent, eligibility vs. execution, and handoff completion model.
+--
+-- Traced Rust paths (`31cd5c1db`):
+-- * `crates/iptv-app/src/root/play_bar.rs:319-326` (`PlayBarCoord::enabled` for `Control::PlayPause`)
+-- * `crates/iptv-app/src/root/cast.rs:55-57,88-93` (`supports`, `paused`)
+-- * `crates/iptv-app/src/wiring/cast_playback.rs:10-16,58-74` (`pause_override`, `route_pause`)
+-- * `crates/iptv-app/src/stores/cast.rs:530-532,545-552,796-820,1581-1715`
+--   (`supports`, `hold_paused`, `set_paused`, `control`, `finish_pending_stop`)
+-- * `crates/iptv-app/src/playback/player.rs:995-1025` (`set_paused`, `toggle_pause`, `apply_pause`)
+--
+-- Separation of current behavior vs. proposed strict policy:
+-- * Branch abstraction (`stepCurrentSplitPause`):
+--   - `CastStore::control` already fences async control replies by `(ticket, command)`.
+--   - However, `CastStore::hold_paused` (`stores/cast.rs:545-552`) writes `paused_intent`
+--     without checking `supports(command)`, and when `busy && !remote` returns `false`,
+--     so `CastPlayback::route_pause` (`wiring/cast_playback.rs:73`) can request local
+--     playback while leaving `paused_intent` queued for `finish_pending_stop`.
+-- * Proposed strict policy (`stepStrict`):
+--   - Eligibility governs both queued intent and immediate execution (`supportsCmd`).
+--   - While `busy`, pause requests never mutate `localPaused` (single-owner exclusivity).
+--   - Async control replies apply only when `pendingCtrl && remote && pendingTicket == ticket`.
+
+-- One reply per dispatched command, serialized on each destination ticket.
+-- This checks stale destinations, not duplicate replies on the same ticket.
+-- Local playback in the counterexample assumes an eligible local surface.
+-- Whether the local stream should respond during handoff is a design choice.
+
+pub record CastCtrlState : Type 0 where
+  remote : Bool
+  busy : Bool
+  canPause : Bool
+  canPlay : Bool
+  ticket : ℕ
+  nextTicket : ℕ
+  pendingCtrl : Bool
+  pendingTicket : ℕ
+  pendingTarget : Bool
+  hasIntent : Bool
+  intentVal : Bool
+  remotePaused : Bool
+  localPaused : Bool
+
+pub data CastCtrlEvent : Type 0 where
+  ceStartHandoff : Bool → Bool → CastCtrlEvent
+  ceHandoffReady : ℕ → CastCtrlEvent
+  ceRequestPause : Bool → CastCtrlEvent
+  ceCtrlReply : ℕ → Bool → CastCtrlEvent
+  ceStopCast : CastCtrlEvent
+
+abbrev pub startCastCtrl : CastCtrlState
+startCastCtrl = record {
+  remote = false;
+  busy = false;
+  canPause = false;
+  canPlay = false;
+  ticket = 0;
+  nextTicket = 1;
+  pendingCtrl = false;
+  pendingTicket = 0;
+  pendingTarget = false;
+  hasIntent = false;
+  intentVal = false;
+  remotePaused = false;
+  localPaused = false;
+}
+
+abbrev pub supportsCmd : CastCtrlState → Bool → Bool
+supportsCmd st p = cond p st.canPause st.canPlay
+
+-- Proposed strict policy.
+abbrev pub stepStrict : CastCtrlEvent → CastCtrlState → CastCtrlState
+stepStrict (ceStartHandoff cp cpl) st =
+  record st {
+    remote = false;
+    busy = true;
+    canPause = cp;
+    canPlay = cpl;
+    ticket = st.nextTicket;
+    nextTicket = suc st.nextTicket;
+    pendingCtrl = false;
+    pendingTicket = 0;
+    hasIntent = false;
+  }
+stepStrict (ceHandoffReady t) st =
+  cond st.remote st
+    (cond st.busy
+      (cond (eqb st.ticket t)
+        (cond st.hasIntent
+          (cond (supportsCmd st st.intentVal)
+            (record st { remote = true; busy = false; hasIntent = false; remotePaused = st.intentVal })
+            (record st { remote = true; busy = false; hasIntent = false }))
+          (record st { remote = true; busy = false; hasIntent = false }))
+        st)
+      st)
+stepStrict (ceRequestPause p) st =
+  cond st.busy
+    (cond (supportsCmd st p)
+      (record st { hasIntent = true; intentVal = p })
+      st)
+    (cond st.remote
+      (cond (supportsCmd st p)
+        (record st {
+          busy = true;
+          pendingCtrl = true;
+          pendingTicket = st.ticket;
+          pendingTarget = p;
+          hasIntent = true;
+          intentVal = p;
+        })
+        st)
+      (record st { localPaused = p; hasIntent = false }))
+stepStrict (ceCtrlReply t ok) st =
+  cond st.pendingCtrl
+    (cond st.remote
+      (cond (eqb st.pendingTicket t)
+        (cond ok
+          (record st {
+            busy = false;
+            pendingCtrl = false;
+            pendingTicket = 0;
+            hasIntent = false;
+            remotePaused = st.pendingTarget;
+          })
+          (record st {
+            busy = false;
+            pendingCtrl = false;
+            pendingTicket = 0;
+            hasIntent = false;
+          }))
+        st)
+      st)
+    st
+stepStrict ceStopCast st =
+  record st {
+    remote = false;
+    busy = false;
+    pendingCtrl = false;
+    pendingTicket = 0;
+    hasIntent = false;
+  }
+
+-- Output of an accepted reply, computed from the state before clearing intent.
+-- A newer opposite intent goes back to the router for a fresh admission check.
+-- This models the callback with a playing channel, not its eventual delivery.
+abbrev pub rerouteOnReply : CastCtrlState → ℕ → Bool
+rerouteOnReply st t =
+  cond st.pendingCtrl
+    (cond st.remote
+      (cond (eqb t st.pendingTicket)
+        (cond st.hasIntent
+          (cond st.pendingTarget (cond st.intentVal false true) st.intentVal)
+          false)
+        false)
+      false)
+    false
+
+-- Branch abstraction (executable unsafe counterexample for `hold_paused` + `route_pause`):
+-- While `busy && !remote`, records `paused_intent` without checking `supportsCmd` AND
+-- falls through to mutate `localPaused`.
+abbrev pub stepCurrentSplitPause : CastCtrlEvent → CastCtrlState → CastCtrlState
+stepCurrentSplitPause (ceRequestPause p) st =
+  cond st.busy
+    (cond st.remote
+      (record st { hasIntent = true; intentVal = p })
+      (record st { hasIntent = true; intentVal = p; localPaused = p }))
+    (stepStrict (ceRequestPause p) st)
+stepCurrentSplitPause e st = stepStrict e st
+
+-- Naive unfenced reply model (hypothetical negative control): ignores `pendingTicket == t`.
+abbrev pub stepNaiveReply : CastCtrlEvent → CastCtrlState → CastCtrlState
+stepNaiveReply (ceCtrlReply _ ok) st =
+  cond st.pendingCtrl
+    (cond st.remote
+      (cond ok
+        (record st {
+          busy = false;
+          pendingCtrl = false;
+          pendingTicket = 0;
+          hasIntent = false;
+          remotePaused = st.pendingTarget;
+        })
+        (record st {
+          busy = false;
+          pendingCtrl = false;
+          pendingTicket = 0;
+          hasIntent = false;
+        }))
+      st)
+    st
+stepNaiveReply e st = stepStrict e st
+
+pub runCastWith : (CastCtrlEvent → CastCtrlState → CastCtrlState)
+  → CastCtrlState → List CastCtrlEvent → CastCtrlState
+runCastWith _ st [] = st
+runCastWith step st (e ∷ es) = runCastWith step (step e st) es
+
+abbrev pub runStrict : List CastCtrlEvent → CastCtrlState
+runStrict es = runCastWith stepStrict startCastCtrl es
+
+-- ============================================================================
+-- 1. Executable unsafe counterexamples (possible dual routing & naive unfenced reply).
+-- ============================================================================
+
+-- Branch abstraction (`stores/cast.rs:545-552` + `wiring/cast_playback.rs:73`):
+-- During a busy handoff to a pause-ineligible receiver (`canPause = false`),
+-- requesting Pause both mutates `localPaused` AND queues an ineligible `hasIntent`.
+pub handoff_can_queue_and_return_local_pause :
+  let st = runCastWith stepCurrentSplitPause startCastCtrl [ ceStartHandoff false true, ceRequestPause true ] in
+  (st.busy ≡ true) × (st.remote ≡ false) ×
+  (st.localPaused ≡ true) × (st.hasIntent ≡ true) ×
+  (supportsCmd st st.intentVal ≡ false)
+unfolding runCastWith
+handoff_can_queue_and_return_local_pause = (refl, refl, refl, refl, refl)
+
+-- Hypothetical unfenced reply: a stale reply from ticket 1 completes a control on ticket 2.
+pub naive_stale_reply_corrupts_new_session :
+  let st = runCastWith stepNaiveReply startCastCtrl [
+    ceStartHandoff true true,
+    ceHandoffReady 1,
+    ceRequestPause true,
+    ceStartHandoff true true,
+    ceHandoffReady 2,
+    ceRequestPause false,
+    ceCtrlReply 1 true
+  ] in
+  (st.ticket ≡ 2) × (st.pendingCtrl ≡ false) × (st.busy ≡ false)
+unfolding runCastWith
+naive_stale_reply_corrupts_new_session = (refl, refl, refl)
+
+-- ============================================================================
+-- 2. Nonvacuous positive progress example under strict policy.
+-- ============================================================================
+
+pub newer_toggle_returns_to_router_once :
+  let waiting = runStrict [ ceStartHandoff true true, ceHandoffReady 1,
+                            ceRequestPause true, ceRequestPause false ] in
+  let settled = stepStrict (ceCtrlReply 1 true) waiting in
+  (waiting.intentVal ≡ false) × (rerouteOnReply waiting 2 ≡ false) ×
+  (rerouteOnReply waiting 1 ≡ true) × (rerouteOnReply settled 1 ≡ false)
+unfolding runCastWith
+newer_toggle_returns_to_router_once = (refl, refl, refl, refl)
+
+pub handoff_pause_and_reply_positive :
+  let handed = runStrict [ ceStartHandoff true true, ceRequestPause true, ceHandoffReady 1 ] in
+  let resumed = runCastWith stepStrict handed [ ceRequestPause false, ceCtrlReply 1 true ] in
+  (handed.remote ≡ true) × (handed.busy ≡ false) ×
+  (handed.remotePaused ≡ true) × (handed.localPaused ≡ false) ×
+  (handed.hasIntent ≡ false) ×
+  (resumed.remotePaused ≡ false) × (resumed.busy ≡ false) × (resumed.pendingCtrl ≡ false)
+unfolding runCastWith
+handoff_pause_and_reply_positive = (refl, refl, refl, refl, refl, refl, refl, refl)
+
+-- ============================================================================
+-- 3. Universal positive guarantees for proposed strict policy.
+-- ============================================================================
+
+-- Eligibility governs execution: an unsupported pause/play on a remote receiver is a no-op.
+pub ineligible_remote_pause_is_noop : (st : CastCtrlState) (p : Bool)
+  → st.remote ≡ true
+  → supportsCmd st p ≡ false
+  → stepStrict (ceRequestPause p) st ≡ st
+ineligible_remote_pause_is_noop st p isRemote unsupported = grind
+
+-- Stale destination completion is always a no-op.
+pub stale_reply_is_noop : (st : CastCtrlState) (t : ℕ) (ok : Bool)
+  → eqb st.pendingTicket t ≡ false
+  → stepStrict (ceCtrlReply t ok) st ≡ st
+stale_reply_is_noop st t ok mismatch = grind
+
+-- Busy handoff/control never mutates local playback state (no split-brain).
+pub busy_pause_never_mutates_local : (st : CastCtrlState) (p : Bool)
+  → st.busy ≡ true
+  → (stepStrict (ceRequestPause p) st).localPaused ≡ st.localPaused
+busy_pause_never_mutates_local st p isBusy = grind
+
+-- General trace invariant:
+-- * `nextTicket != 0`.
+-- * Any in-flight control requires `busy && remote && pendingTicket == ticket`.
+-- * Any queued `hasIntent` requires `busy` AND `supportsCmd st st.intentVal == true`.
+abbrev pub CastCtrlInv : CastCtrlState → Type 0
+CastCtrlInv st =
+  (eqb st.nextTicket 0 ≡ false) ×
+  ((st.pendingCtrl ≡ true) → (st.busy ≡ true) × (st.remote ≡ true) × (st.pendingTicket ≡ st.ticket)) ×
+  ((st.hasIntent ≡ true) → (st.busy ≡ true) × (supportsCmd st st.intentVal ≡ true))
+
+step_strict_inv : (e : CastCtrlEvent) (st : CastCtrlState)
+  → CastCtrlInv st → CastCtrlInv (stepStrict e st)
+step_strict_inv (ceStartHandoff cp cpl) st h = grind (h)
+step_strict_inv (ceHandoffReady t) st h = grind (h)
+step_strict_inv (ceRequestPause p) st h = grind (h)
+step_strict_inv (ceCtrlReply t ok) st h = grind (h)
+step_strict_inv ceStopCast st h = grind (h)
+
+run_strict_inv : (es : List CastCtrlEvent) (st : CastCtrlState)
+  → CastCtrlInv st → CastCtrlInv (runCastWith stepStrict st es)
+unfolding runCastWith
+run_strict_inv [] st h = h
+run_strict_inv (e ∷ es) st h = run_strict_inv es (stepStrict e st) (step_strict_inv e st h)
+
+pub cast_controls_safe : (es : List CastCtrlEvent) → CastCtrlInv (runStrict es)
+cast_controls_safe es = run_strict_inv es startCastCtrl (refl, λ p. absurd (grind_qf only (p)), λ p. absurd (grind_qf only (p)))

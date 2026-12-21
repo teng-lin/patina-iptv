@@ -92,9 +92,15 @@ construction it masks inherited stores. Keep shared handles explicit in
 [the sharing inventory](../crates/iptv-app/tests/app/architecture-data/window-sharing.tsv).
 The model covers lookup isolation, not every dependency in the view tree.
 
+## Operation pilots
+
+The [operation audit](coupling-audit/README.md) connects the Cast controls,
+Sports answers and Chrome facts models to their callers and Rust examples.
+It distinguishes proposed policy from behavior observed in the app.
+
 ## Checking a change
 
-Run `python3 tools/ci/ownership-contracts.py` to check all six modules
+Run `python3 tools/ci/ownership-contracts.py` to check all nine models
 and each independently weakened policy. The checker requires a semantic
 rejection at the named theorem. A syntax error cannot satisfy a negative
 control. The faster `--inventory-only` mode checks the names of claims and

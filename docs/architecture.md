@@ -167,6 +167,9 @@ genuine variation. An event bus makes a required sequence harder to see.
 
 ### Workflow sites
 
+The [operation audit](coupling-audit/README.md) traces repeated decisions,
+including cases where two callers need different behavior on absence.
+
 A feature commands another feature only by calling a workflow's owner, or
 from a registered leave. A **workflow site** is a function (a hook closure
 belongs to the feature that builds it) that commands two or more other
