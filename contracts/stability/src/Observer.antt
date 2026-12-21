@@ -112,3 +112,10 @@ cat5_inv (rr_step r (sr_recorded_wait s _ hobs)) =
 -- completing the wait implies the read source equals the engine's actual source.
 pub cat5_recorded_wait_safe : {s : PlayerObsState} → ReachRecorded s → ObserverConsistent s
 cat5_recorded_wait_safe r = (cat5_inv r).1
+
+-- Necessary conditions for the replay to take the final step.
+observer_wait_only : (s t : PlayerObsState) → t ≡ record s { readSrc = 2; phase = opDone } → StepRecorded s t
+  → (s.observerSrc ≡ 2)
+observer_wait_only _ _ eq (sr_engine_open _ _ _ hw) = absurd (grind_qf only (hw, eq))
+observer_wait_only _ _ eq (sr_apply_batch _ _ hw) = absurd (grind_qf only (hw, eq))
+observer_wait_only _ _ _ (sr_recorded_wait _ _ hobs) = hobs

@@ -227,7 +227,8 @@ jobs:
           # The inventory always checks the guide and companion test names.
           # Recheck proofs on changes to the models or checker and on full runs.
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
-             git diff --quiet HEAD^1 HEAD -- contracts/stability 'tools/ci/*stability-contracts.py' .github/workflows; then
+             git diff --quiet HEAD^1 HEAD -- contracts/stability 'tools/ci/*stability-contracts.py' \
+               tools/ci/trace_proofs.py .github/workflows; then
             python3 tools/ci/stability-contracts.py --inventory-only
           else
             python3 tools/ci/stability-contracts.py
