@@ -26,6 +26,62 @@ struct Playback {
     paused: Value,
 }
 
+impl Playback {
+    fn observe_source(&mut self, value: &Value) {
+        // Count transitions before overwriting the value, even within one batch.
+        self.source_changes += usize::from(self.source != *value);
+        self.source = value.clone();
+    }
+}
+
+/// Replay the same source reducer used by the player observer. The fixture
+/// queues completion behind every prop for this action. A worker finishing
+/// alone leaves the queue, and therefore the observation, incomplete.
+#[test]
+fn negative_observer_replays_source_changes() {
+    enum Event {
+        Source(Value),
+        Finished,
+    }
+    const TRACES: &str = include_str!("../../../../contracts/stability/observer-traces.tsv");
+    let negative = TRACES.lines().filter(|line| line.starts_with('N'));
+    assert_eq!(negative.clone().count(), 18);
+    for line in negative {
+        let (prefix, expected) = line.split_once('\t').unwrap();
+        let playing = json!({"token": 1});
+        let mut state = Playback {
+            source: playing.clone(),
+            ..Playback::default()
+        };
+        let mut queue = Vec::new();
+        let mut acknowledged = false;
+        for event in prefix[1..].chars() {
+            match event {
+                'C' => queue.push(Event::Source(Value::Null)),
+                'R' => queue.push(Event::Source(playing.clone())),
+                'F' => queue.push(Event::Finished),
+                'D' => {
+                    for message in queue.drain(..) {
+                        match message {
+                            Event::Source(value) => state.observe_source(&value),
+                            Event::Finished => acknowledged = true,
+                        }
+                    }
+                }
+                _ => panic!("unknown negative observer event {event}"),
+            }
+        }
+        let visible = u8::from(state.source == playing);
+        let changes = state.source_changes;
+        let accepted = u8::from(acknowledged && changes == 0);
+        assert_eq!(
+            format!("{visible}\t{changes}\t{accepted}"),
+            expected,
+            "after {prefix}"
+        );
+    }
+}
+
 type Observed = crate::recorded::Recorded<Playback>;
 
 fn saved_fixture(home: &crate::isolated::Home) -> (Headless, std::path::PathBuf, JobId, Observed) {
@@ -141,11 +197,7 @@ fn saved_fixture_with_protection(
                         for (name, value) in props {
                             let value = value.as_ref().unwrap_or(&Value::Null);
                             match name.as_ref() {
-                                "source" => {
-                                    // A clear followed by a restore must stay visible.
-                                    state.source_changes += usize::from(state.source != *value);
-                                    state.source = value.clone();
-                                }
+                                "source" => state.observe_source(value),
                                 "seek" => state.seek = value.clone(),
                                 "paused" => {
                                     state.resumes +=

@@ -47,10 +47,38 @@ trace_freshness_{line} = ({reachable}, {proof})
     return "\n".join(proofs)
 
 
+def _negative_observer(prefix, visible, changes, accepted):
+    # Every prefix starts at the same baseline. The AnTT constructors
+    # enforce legal event order independently of the table's output cells.
+    state, reach = 'initialNegative', 'neg_start'
+    for event in prefix[1:]:
+        state, reach = {
+            'C': (f'(changeSource {state} 0)', f'(neg_clear {reach} refl refl)'),
+            'R': (f'(changeSource {state} 1)', f'(neg_restore {reach} refl refl)'),
+            'F': (f'(finishSource {state})', f'(neg_finish {reach} refl)'),
+            'D': (f'(drainSource {state})', f'(neg_drain {reach})'),
+        }[event]
+    name = f'negative_{prefix}'
+    claim, proof = f'NoChange {name}', '(refl, refl)'
+    if accepted == '0':
+        claim, proof = f'¬ (NoChange {name})', 'λ h. omega (h.0, h.1)'
+    return f"""
+abbrev {name} : NegativeState
+{name} = {state}
+
+pub trace_{name} : NegativeReach {name} × ({name}.visible ≡ {visible}) ×
+  ({name}.changes ≡ {changes}) × ({claim})
+trace_{name} = ({reach}, refl, refl, {proof})
+"""
+
+
 def _render_observer(rows):
     proofs = []
     prev, reachable = "initPlayerObs", "rr_init"
     for line, (prefix, engine, observer, ready) in enumerate(rows, 1):
+        if prefix.startswith('N'):
+            proofs.append(_negative_observer(prefix, engine, observer, ready))
+            continue
         state = f"obs_{line}"
         if prefix.endswith("O"):
             reachable = f"rr_step {reachable} (sr_engine_open {prev} refl refl refl)"
