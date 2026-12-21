@@ -1004,7 +1004,7 @@ fn a_received_vpn_profile_is_refused_while_this_device_holds_one() {
     );
 }
 
-#[cfg(all(target_os = "linux", feature = "mixed-pilot"))]
+#[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_vpn_blocked_banner_link_draft_and_server_picker() {
     if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
