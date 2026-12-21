@@ -640,8 +640,7 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
             if crate::playback::pip::in_window(ui) {
                 return;
             }
-            if context(&ui) == Context::Groups && crate::root::guide::focus_pane(ui) == Pane::Groups
-            {
+            if owner(ui) == InputOwner::Pane(Pane::Groups) {
                 crate::root::chrome::apply(
                     ui,
                     crate::root::chrome::ChromeCommand::SetInput(Input::Keys),

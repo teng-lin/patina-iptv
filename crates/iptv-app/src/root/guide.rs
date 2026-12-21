@@ -293,6 +293,14 @@ pub(crate) fn list_entry_untracked(owner: Owner) -> usize {
     store(owner).map_or(0, |s| s.list_entry_untracked())
 }
 
+/// Whether this window owes a list to its focused group.
+pub(crate) fn group_preview_owed_untracked(owner: Owner) -> bool {
+    store(owner).is_some_and(|guide| {
+        let shown = guide.list_entry_untracked();
+        guide.focus_untracked().pending_preview(shown).is_some()
+    })
+}
+
 /// Identity of the mounted list in the caller's catalog snapshot.
 pub(crate) fn list_id_untracked(owner: Owner, catalog: &dyn Schedule) -> ListId {
     ListId::of(list_entry_untracked(owner), catalog)
@@ -444,5 +452,56 @@ pub(crate) fn watch_focused(ui: Owner) {
             };
             crate::root::menu::open_description(ui, origin);
         }
+    }
+}
+
+#[cfg(test)]
+mod group_preview_tests {
+    use super::*;
+    use crate::stores::window::FixtureStores;
+    use iptv_presentation::lists::{ALL, FIRST_GROUP, Opening};
+    use nsh_core::element::{Runtime, create_root};
+
+    #[test]
+    fn group_preview_follows_the_mounted_list_without_subscribing() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, (guide, preview)) = create_root(|| {
+            let owner = Owner::current();
+            let list = Rc::new(ChannelList::new(ALL, vec![0]));
+            let guide = GuideStore::new(list, GuideHooks::default());
+            FixtureStores::default().with(guide).provide();
+            guide.command(GuideCommand::OpenGroups);
+            (guide, computed(move || group_preview_owed_untracked(owner)))
+        });
+        assert!(!preview.get());
+
+        // Keep the focused group while replacing the list visible underneath it.
+        guide.command(GuideCommand::RestoreCatalog {
+            list: Rc::new(ChannelList::new(FIRST_GROUP, vec![0])),
+            focus: guide.focus_untracked(),
+            default_row: false,
+            opening: Opening::Settled,
+        });
+        assert!(group_preview_owed_untracked(owner));
+        assert!(!preview.get(), "the mounted list was read untracked");
+
+        guide.command(GuideCommand::SelectGroup(FIRST_GROUP));
+        assert!(!group_preview_owed_untracked(owner));
+        guide.command(GuideCommand::SelectGroup(ALL));
+        assert!(group_preview_owed_untracked(owner));
+        assert!(!preview.get(), "the group focus was read untracked");
+
+        let (child, ()) =
+            owner.run(|| create_root(|| WindowSet::begin_secondary(Owner::current())));
+        assert!(!group_preview_owed_untracked(child));
+        child.dispose();
+        assert!(!group_preview_owed_untracked(child));
+        assert!(group_preview_owed_untracked(owner));
+
+        guide.command(GuideCommand::CloseColumns { clear_hint: false });
+        assert!(!group_preview_owed_untracked(owner));
+        owner.dispose();
+        assert!(!group_preview_owed_untracked(owner));
     }
 }

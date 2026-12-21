@@ -435,12 +435,7 @@ fn rebuild_in(
     // A groups column step still owed (`navigate`): its list shows from the
     // top at now, as a step shown at once does, not at the place the list
     // on screen kept meanwhile.
-    let owed = {
-        let shown = crate::root::guide::list_entry_untracked(ui);
-        crate::root::guide::focus_untracked(ui)
-            .pending_preview(shown)
-            .is_some()
-    };
+    let owed = crate::root::guide::group_preview_owed_untracked(ui);
     let key = if keep && !owed {
         let v = view(ui);
         v.channel_key(crate::root::guide::focus_channel(ui))
@@ -960,11 +955,7 @@ pub(crate) fn forgo_preview(owner: Owner) {
 /// preview, [`Focus::pending_preview`]), so that any other input acts on
 /// the group the focus is on.
 pub(crate) fn settle(ui: nsh_core::prelude::Owner) {
-    let shown = crate::root::guide::list_entry_untracked(ui);
-    if crate::root::guide::focus_untracked(ui)
-        .pending_preview(shown)
-        .is_some()
-    {
+    if crate::root::guide::group_preview_owed_untracked(ui) {
         rebuild(ui, false);
     }
 }
