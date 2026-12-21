@@ -22,5 +22,18 @@ if "test-support" in app["features"] or "mixed-ui" not in app["features"]:
 print(app["executable"])
 PY
 )
-install -m755 "$bin" "$dir/patina"
+# Another Cargo invocation can replace target/debug/iptv-app after cargo
+# reports its features. Check the copied executable before publishing it.
+stage=$(mktemp "$dir/.patina.XXXXXX")
+trap 'rm -f "$stage"' EXIT
+install -m755 "$bin" "$stage"
+python3 - "$stage" "$dir/bundle.js" <<'PY'
+import mmap, pathlib, sys
+bundle = pathlib.Path(sys.argv[2]).read_bytes()
+with open(sys.argv[1], "rb") as binary:
+    with mmap.mmap(binary.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        if not bundle or image.find(bundle) == -1:
+            sys.exit("Desktop executable lacks the requested bundle. Retry after concurrent builds finish.")
+PY
+mv -f "$stage" "$dir/patina"
 echo "Built $dir/patina"
