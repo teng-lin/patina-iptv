@@ -1,5 +1,5 @@
-//! Guards for two closing-list rows (wave 1, decision 24). L-139 is
-//! characterized as it is today; L-141 is a guard (owner decision 25).
+//! Guards for two closing-list rows (wave 1, decision 24). L-139 guards
+//! shared Back controls. L-141 guards overlay order (owner decision 25).
 //!
 //! L-139: Back is read in two places that each ask "is a panel or menu over
 //! the guide?": the prediction that decides whether the platform's Back
@@ -19,47 +19,36 @@ fn read(relative: &str) -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)).unwrap()
 }
 
-/// The `||` terms of each `let menu = ...;` in `shell/back.rs`, whitespace
-/// removed, in file order: the prediction's, then the step's.
-fn menu_terms(source: &str) -> Vec<Vec<String>> {
-    source
-        .match_indices("let menu =")
-        .map(|(at, _)| {
-            let rest = &source[at + "let menu =".len()..];
-            let expression = &rest[..rest.find(';').unwrap()];
-            expression
-                .split("||")
-                .map(|term| term.chars().filter(|c| !c.is_whitespace()).collect())
-                .collect()
-        })
-        .collect()
-}
-
+/// Both paths must use the same base facts. Only registration adds the
+/// hint, list and picker. Check the expressions as well as their callers.
 #[test]
 fn back_reads_the_menu_in_two_places_that_differ_by_three_terms_l139() {
-    let source = read("src/shell/back.rs");
-    let both = menu_terms(&source);
-    assert_eq!(both.len(), 2, "bind_back and go_back each read the menu");
-    let (prediction, step) = (&both[0], &both[1]);
-    assert!(
-        step.iter().all(|term| prediction.contains(term)),
-        "go_back's terms are all in the prediction's: {step:?} vs {prediction:?}"
-    );
-    let only_in_prediction: Vec<&str> = prediction
-        .iter()
-        .filter(|term| !step.contains(term))
-        .map(String::as_str)
+    let source: String = read("src/shell/back.rs")
+        .chars()
+        .filter(|c| !c.is_whitespace())
         .collect();
-    assert_eq!(
-        only_in_prediction,
-        [
-            "crate::root::guide::focus(ui).hint",
-            "crate::root::channels_list::is_open(ui)",
-            "crate::root::multiview::picker_is_open(ui)",
-        ],
-        "a guide hint, the channel list or the multiview picker counts only in \
-         the prediction (closing-list L-139)"
-    );
+    let (base, rest) = source.split_once("fnbind_back(").unwrap();
+    let (prediction, dispatch) = rest.split_once("fngo_back(").unwrap();
+    let shared = "letBackControls{panels,menu}=back_controls(ui);";
+    for path in [prediction, dispatch] {
+        assert_eq!(path.matches(shared).count(), 1);
+        assert!(path.contains("panels||menu"));
+    }
+    assert!(base.contains(concat!(
+        "letpanels=crate::root::panels::shown(ui)!=iptv_presentation::panels::Shown::Hidden",
+        "||crate::root::play_bar::shows(ui);",
+        "letmenu=crate::root::menu::is_any_open(ui)",
+        "||crate::root::chooser::is_any_open(ui)",
+        "||ui.run(crate::stores::window::WindowSet::lookup)",
+        ".regular(|main|main.favorites_editor).is_some_and(|store|store.is_open());",
+        "BackControls{panels,menu}",
+    )));
+    assert!(prediction.contains(concat!(
+        "letmenu=menu||crate::root::guide::focus(ui).hint",
+        "||crate::root::channels_list::is_open(ui)",
+        "||crate::root::multiview::picker_is_open(ui);",
+    )));
+    assert!(!dispatch.contains("letmenu="));
 }
 
 /// The prediction's three extra terms cannot change its answer, and this pins

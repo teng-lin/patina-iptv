@@ -391,6 +391,79 @@ pub(crate) fn take_channel_number(owner: Owner) -> Option<ChannelId> {
     store(owner).and_then(PanelsStore::take_channel_number)
 }
 
+/// Consumes an active channel-number entry without subscribing to it.
+/// Returns `None` when no entry is active (or `PanelsStore` is absent), and
+/// `Some(target)` when an active entry was cleared.
+pub(crate) fn take_active_channel_number(owner: Owner) -> Option<Option<ChannelId>> {
+    let store = store(owner)?;
+    if !untracked(|| store.channel_number_active()) {
+        return None;
+    }
+    Some(store.take_channel_number())
+}
+
+#[cfg(test)]
+mod channel_number_tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::stores::window::FixtureStores;
+
+    #[test]
+    fn take_active_channel_number_distinguishes_inactive_unresolved_and_resolved() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+
+        // Missing PanelsStore: None, no panic.
+        let (empty, ()) = nsh_core::element::create_root(|| {
+            FixtureStores::default().provide();
+        });
+        assert_eq!(take_active_channel_number(empty), None);
+        empty.dispose();
+
+        let (owner, ()) = nsh_core::element::create_root(|| {
+            let panels = build_panels_store(Instant::now());
+            FixtureStores::default().with(panels).provide();
+        });
+
+        // Inactive: returns None and does not subscribe an enclosing effect.
+        let runs = Rc::new(Cell::new(0usize));
+        let runs_in_effect = Rc::clone(&runs);
+        owner.run(move || {
+            effect(move || {
+                let _ = take_active_channel_number(owner);
+                runs_in_effect.set(runs_in_effect.get() + 1);
+            });
+        });
+        assert_eq!(runs.get(), 1);
+        assert_eq!(take_active_channel_number(owner), None);
+
+        // Negative control: active but unresolved digits still return Some(None) and clear entry.
+        push_digit(owner, 9, 1500, |_| None);
+        assert!(untracked(|| channel_number_active(owner)));
+        assert_eq!(take_active_channel_number(owner), Some(None));
+        assert!(!untracked(|| channel_number_active(owner)));
+        assert_eq!(take_active_channel_number(owner), None);
+
+        // Active and resolved digits return Some(Some(target)) once, then None.
+        let target = ChannelId::new(Some(1), "ch-42");
+        push_digit(owner, 4, 1500, |_| None);
+        push_digit(owner, 2, 1500, |n| (n == 42).then(|| target.clone()));
+        assert_eq!(take_active_channel_number(owner), Some(Some(target)));
+        assert!(!untracked(|| channel_number_active(owner)));
+        assert_eq!(take_active_channel_number(owner), None);
+
+        // Enclosing effect never subscribed to channel_number changes.
+        assert_eq!(runs.get(), 1);
+
+        // Disposed owner: None, no panic.
+        push_digit(owner, 7, 1500, |_| None);
+        owner.dispose();
+        assert_eq!(take_active_channel_number(owner), None);
+    }
+}
+
 /// What just started playing over full-screen video: the banner for
 /// a live channel, the card with its seek bar for a replay.
 pub(crate) fn show_playing(owner: Owner) {

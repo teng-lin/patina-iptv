@@ -45,6 +45,25 @@ pub(crate) fn leave() {
     }
 }
 
+struct BackControls {
+    panels: bool,
+    menu: bool,
+}
+
+// The host binding subscribes to both sets of controls. Dispatch reads
+// the same facts untracked and still distinguishes menus from panels.
+fn back_controls(ui: nsh_core::prelude::Owner) -> BackControls {
+    let panels = crate::root::panels::shown(ui) != iptv_presentation::panels::Shown::Hidden
+        || crate::root::play_bar::shows(ui);
+    let menu = crate::root::menu::is_any_open(ui)
+        || crate::root::chooser::is_any_open(ui)
+        || ui
+            .run(crate::stores::window::WindowSet::lookup)
+            .regular(|main| main.favorites_editor)
+            .is_some_and(|store| store.is_open());
+    BackControls { panels, menu }
+}
+
 /// Install the platform Back handler while there is an in-app step to take
 /// or an exit confirmation to handle. A pending Long Back release takes
 /// precedence over both. The default exit is delegated to the platform,
@@ -84,15 +103,8 @@ pub(crate) fn bind_back(ui: nsh_core::prelude::Owner) {
         });
     }
     let back_target = computed(move || {
-        let panels = crate::root::panels::shown(ui) != iptv_presentation::panels::Shown::Hidden
-            || crate::root::play_bar::shows(ui);
-        let menu = crate::root::menu::is_menu_open(ui)
-            || crate::root::menu::is_description_open(ui)
-            || crate::root::chooser::is_any_open(ui)
-            || ui
-                .run(crate::stores::window::WindowSet::lookup)
-                .regular(|main| main.favorites_editor)
-                .is_some_and(|store| store.is_open())
+        let BackControls { panels, menu } = back_controls(ui);
+        let menu = menu
             || crate::root::guide::focus(ui).hint
             || crate::root::channels_list::is_open(ui)
             || crate::root::multiview::picker_is_open(ui);
@@ -164,8 +176,7 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
         return true;
     }
     external_player::cancel_pending(ui);
-    if crate::root::panels::channel_number_active(ui) {
-        crate::root::panels::take_channel_number(ui);
+    if crate::root::panels::take_active_channel_number(ui).is_some() {
         return true;
     }
     crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);
@@ -175,15 +186,7 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
     untracked(|| {
         let top = crate::wiring::navigation::top_overlay(ui);
         let mode = crate::root::chrome::mode(ui);
-        let panels = crate::root::panels::shown(ui) != iptv_presentation::panels::Shown::Hidden
-            || crate::root::play_bar::shows(ui);
-        let menu = crate::root::menu::is_menu_open(ui)
-            || crate::root::menu::is_description_open(ui)
-            || crate::root::chooser::is_any_open(ui)
-            || ui
-                .run(crate::stores::window::WindowSet::lookup)
-                .regular(|main| main.favorites_editor)
-                .is_some_and(|store| store.is_open());
+        let BackControls { panels, menu } = back_controls(ui);
         // Where the video goes back to; the play bar's label names the same.
         let from = crate::root::play_bar::back_from(ui);
         let to = back_destination(from);

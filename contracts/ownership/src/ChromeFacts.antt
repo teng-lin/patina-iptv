@@ -391,3 +391,174 @@ pub failure_notice_policy : (f : FailureRec) (b c : Bool)
     (applyFailureOp (foChangeEffect false true) f).hasNotice ≡ false ×
     (applyFailureOp (foFinishWork c) f).hasNotice ≡ c
 failure_notice_policy f b c = (refl, refl, refl, refl, refl, refl)
+
+-- ============================================================================
+-- 5. Channel-number active check + consumption (`shell/back.rs:167-170`,
+--    `shell/input/number.rs:103-112`, `stores/panels.rs:319,356`,
+--    `iptv-presentation/src/channel_number.rs:25,54`):
+--    * `ChannelNumber::active()` is true whenever digits are non-empty,
+--      including an unmatched number whose resolved `target` is `None`.
+--    * `shell/back.rs` (`go_back`) checks `channel_number_active(ui)` before
+--      calling `take_channel_number(ui)`, consuming Back whenever active (even
+--      if `target == None`) and avoiding any `.update(...)` when inactive.
+--    * `shell/input/number.rs` (`Action::Select`) checks `channel_number_active(ui)`
+--      in its match guard: when active it takes and consumes Select (even if
+--      `target == None`); when inactive it falls through to `_ =>`, which calls
+--      `take_channel_number(ui)` unconditionally (1 `.update(...)`) and returns
+--      `false`.
+--    * A naive shortcut (`if let Some(target) = take_channel_number(ui)`) is
+--      NOT equivalent: it drops key consumption on unmatched active digits and
+--      causes a spurious signal update on Back when inactive.
+-- ============================================================================
+
+pub data ChanTarget : Type 0 where
+  ctNone : ChanTarget
+  ctSome : ℕ → ChanTarget
+
+pub data ChanBuf : Type 0 where
+  cbInactive : ChanBuf
+  cbActive : ChanTarget → ChanBuf
+
+pub record ChanStore : Type 0 where
+  buf : ChanBuf
+  updates : ℕ
+
+pub data ChanLookup : Type 0 where
+  cnMissing : ChanLookup
+  cnInstalling : ChanLookup
+  cnReady : ChanStore → ChanLookup
+
+pub record ChanTakeOut : Type 0 where
+  lookup : ChanLookup
+  consumed : Bool
+  target : ChanTarget
+
+abbrev pub isTargetSome : ChanTarget → Bool
+isTargetSome ctNone = false
+isTargetSome (ctSome _) = true
+
+abbrev pub bufActive : ChanBuf → Bool
+bufActive cbInactive = false
+bufActive (cbActive _) = true
+
+abbrev pub bufTarget : ChanBuf → ChanTarget
+bufTarget cbInactive = ctNone
+bufTarget (cbActive tgt) = tgt
+
+-- Current two-step caller sequence: `channel_number_active` then `take_channel_number`.
+abbrev pub curChanActive : ChanLookup → Bool
+curChanActive cnMissing = false
+curChanActive cnInstalling = false
+curChanActive (cnReady s) = bufActive s.buf
+
+abbrev pub curChanTake : ChanLookup → ChanTakeOut
+curChanTake cnMissing = record { lookup = cnMissing; consumed = false; target = ctNone }
+curChanTake cnInstalling = record { lookup = cnInstalling; consumed = false; target = ctNone }
+curChanTake (cnReady s) =
+  record {
+    lookup = cnReady (record s { buf = cbInactive; updates = suc s.updates });
+    consumed = isTargetSome (bufTarget s.buf);
+    target = bufTarget s.buf;
+  }
+
+abbrev pub curTakeIfActive : ChanLookup → ChanTakeOut
+curTakeIfActive lk =
+  cond (curChanActive lk)
+    (let taken : ChanTakeOut = curChanTake lk in
+      record { lookup = taken.lookup; consumed = true; target = taken.target })
+    (record { lookup = lk; consumed = false; target = ctNone })
+
+-- Shared single store operation: atomically checks active, consumes only if active,
+-- and returns `(consumed, target)` without touching the signal when inactive.
+abbrev pub sharedTakeActive : ChanLookup → ChanTakeOut
+sharedTakeActive cnMissing = record { lookup = cnMissing; consumed = false; target = ctNone }
+sharedTakeActive cnInstalling = record { lookup = cnInstalling; consumed = false; target = ctNone }
+sharedTakeActive (cnReady s) =
+  elim s.buf
+    [ cbInactive ↦ record { lookup = cnReady s; consumed = false; target = ctNone }
+    | cbActive tgt ↦ record { lookup = cnReady (record s { buf = cbInactive; updates = suc s.updates }); consumed = true; target = tgt }
+    ]
+
+-- Unsafe shortcut (`if let Some(target) = take_channel_number(ui)`): calls `take`
+-- unconditionally and treats `target == None` as not consumed.
+abbrev pub naiveTakeSome : ChanLookup → ChanTakeOut
+naiveTakeSome lk = curChanTake lk
+
+-- Non-equivalence witness:
+-- 1) Unmatched active digits (`cbActive ctNone`): shared op consumes (`true`),
+--    unsafe shortcut fails to consume (`false`).
+-- 2) Inactive buffer (`cbInactive`): shared op performs 0 updates,
+--    unsafe shortcut performs a spurious update (`updates = 1`).
+pub unsafe_take_some_shortcut_breaks_unmatched_and_inactive :
+  let unmatched : ChanLookup = cnReady (record { buf = cbActive ctNone; updates = 0 }) in
+  let inactive : ChanLookup = cnReady (record { buf = cbInactive; updates = 0 }) in
+  ((sharedTakeActive unmatched).consumed ≡ true) ×
+  ((naiveTakeSome unmatched).consumed ≡ false) ×
+  ((sharedTakeActive inactive).lookup ≡ inactive) ×
+  ((naiveTakeSome inactive).lookup ≡ cnReady (record { buf = cbInactive; updates = 1 }))
+unsafe_take_some_shortcut_breaks_unmatched_and_inactive = (refl, refl, refl, refl)
+
+-- Full observational equivalence between `sharedTakeActive` and `curTakeIfActive`.
+pub channel_number_take_active_equiv : (lk : ChanLookup)
+  → sharedTakeActive lk ≡ curTakeIfActive lk
+channel_number_take_active_equiv cnMissing = refl
+channel_number_take_active_equiv cnInstalling = refl
+channel_number_take_active_equiv (cnReady s) = go s.buf
+  where
+    go : (b : ChanBuf) →
+      sharedTakeActive (cnReady (record s { buf = b })) ≡
+      curTakeIfActive (cnReady (record s { buf = b }))
+    go cbInactive = refl
+    go (cbActive tgt) = refl
+
+-- Active vs inactive consumption and side-effect guarantees.
+pub channel_number_active_vs_inactive_effects : (s : ChanStore) (tgt : ChanTarget)
+  → (sharedTakeActive cnMissing ≡ record { lookup = cnMissing; consumed = false; target = ctNone }) ×
+    (sharedTakeActive cnInstalling ≡ record { lookup = cnInstalling; consumed = false; target = ctNone }) ×
+    (sharedTakeActive (cnReady (record s { buf = cbInactive })) ≡
+      record { lookup = cnReady (record s { buf = cbInactive }); consumed = false; target = ctNone }) ×
+    (sharedTakeActive (cnReady (record s { buf = cbActive tgt })) ≡
+      record { lookup = cnReady (record s { buf = cbInactive; updates = suc s.updates }); consumed = true; target = tgt })
+channel_number_active_vs_inactive_effects s tgt = (refl, refl, refl, refl)
+
+-- Base `shell/input/number.rs:103-111` `Action::Select`:
+-- * Active: takes target, consumes Select (`consumed = true`), 1 update.
+-- * Inactive: falls through to `_ => take_channel_number(ui); false` (1 update when ready).
+abbrev pub curSelectAction : ChanLookup → ChanTakeOut
+curSelectAction lk =
+  cond (curChanActive lk)
+    (let taken : ChanTakeOut = curChanTake lk in
+      record { lookup = taken.lookup; consumed = true; target = taken.target })
+    (let fallback : ChanTakeOut = curChanTake lk in
+      record { lookup = fallback.lookup; consumed = false; target = ctNone })
+
+-- Refactored `Action::Select`: calls `sharedTakeActive`; on inactive (`consumed = false`)
+-- falls through to the `_ =>` wildcard unconditional `take_channel_number`.
+abbrev pub sharedSelectWithFallback : ChanLookup → ChanTakeOut
+sharedSelectWithFallback lk =
+  let res : ChanTakeOut = sharedTakeActive lk in
+  cond res.consumed res
+    (let fallback : ChanTakeOut = curChanTake res.lookup in
+      record { lookup = fallback.lookup; consumed = false; target = ctNone })
+
+-- Exact equivalence for `Action::Select` including update counts across all states.
+pub select_with_shared_and_fallback_equiv : (lk : ChanLookup)
+  → sharedSelectWithFallback lk ≡ curSelectAction lk
+select_with_shared_and_fallback_equiv cnMissing = refl
+select_with_shared_and_fallback_equiv cnInstalling = refl
+select_with_shared_and_fallback_equiv (cnReady s) = go s.buf
+  where
+    go : (b : ChanBuf) →
+      sharedSelectWithFallback (cnReady (record s { buf = b })) ≡
+      curSelectAction (cnReady (record s { buf = b }))
+    go cbInactive = refl
+    go (cbActive tgt) = refl
+
+-- Explicit contrast on an inactive ready store: Back (`sharedTakeActive`) performs
+-- 0 updates, while Select (`sharedSelectWithFallback`) performs 1 update via `_ =>`.
+pub back_vs_select_inactive_update_diff : (s : ChanStore)
+  → let inactive : ChanLookup = cnReady (record s { buf = cbInactive }) in
+    (sharedTakeActive inactive ≡ record { lookup = inactive; consumed = false; target = ctNone }) ×
+    (sharedSelectWithFallback inactive ≡
+      record { lookup = cnReady (record s { buf = cbInactive; updates = suc s.updates }); consumed = false; target = ctNone })
+back_vs_select_inactive_update_diff s = (refl, refl)
