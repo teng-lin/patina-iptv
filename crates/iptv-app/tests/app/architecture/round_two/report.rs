@@ -52,6 +52,8 @@ pub(crate) fn write_report(root: &Path, round_one: &Path, output: &Path) -> std:
     let mut app = Vec::new();
     let mut sites = Vec::new();
     let mut size = BTreeMap::<String, usize>::new();
+    let mut forwarders = Vec::new();
+    let mut ambient = Vec::new();
     for path in files {
         let file = file_name(&app_root, &path);
         let tree = file.split_once('/').map_or("crate", |(tree, _)| tree);
@@ -61,6 +63,7 @@ pub(crate) fn write_report(root: &Path, round_one: &Path, output: &Path) -> std:
                 .unwrap_or(tree)
         });
         let raw = fs::read_to_string(&path)?;
+        super::super::counts::review_sites(&file, &raw, &mut forwarders, &mut ambient);
         sites.extend(root_call_rows(&file, &raw));
         if !file.ends_with("/tests.rs") {
             *size.entry(tree.to_owned()).or_default() += shipped(&raw).lines().count();
@@ -92,6 +95,8 @@ pub(crate) fn write_report(root: &Path, round_one: &Path, output: &Path) -> std:
         ("absent-stores", measure::absent_rows(&scan)),
         ("app-size", size),
         ("architecture-counts", counts),
+        ("forwarder-sites", forwarders),
+        ("ambient-sites", ambient),
         ("root-call-sites", sites),
         ("operation-roles", categories::roles(&app)),
         (

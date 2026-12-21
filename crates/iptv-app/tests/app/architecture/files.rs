@@ -13,17 +13,22 @@ pub(super) fn file_name(root: &Path, file: &Path) -> String {
 /// Test harnesses can instantiate the application to exercise real host
 /// adapters. Skip those modules when checking production dependencies.
 pub(super) fn shipped(source: &str) -> String {
-    strip_test_code(source, false)
+    strip_test_code(source, false, false)
 }
 
 /// Shipped code with every removed line left blank, so a line number in the
 /// result is the line number in the file. It also drops other test-only
 /// items (`#[cfg(test)] use`, `fn`, `impl`, ...), not just modules.
 pub(super) fn shipped_in_place(source: &str) -> String {
-    strip_test_code(source, true)
+    strip_test_code(source, true, true)
 }
 
-fn strip_test_code(source: &str, in_place: bool) -> String {
+/// Keep the legacy counter's exact test exclusions and preserve physical line numbers.
+pub(super) fn counted_lines(source: &str) -> String {
+    strip_test_code(source, false, true)
+}
+
+fn strip_test_code(source: &str, in_place: bool, preserve_lines: bool) -> String {
     let mut lines = source.lines().peekable();
     let mut result = String::new();
     while let Some(line) = lines.next() {
@@ -71,14 +76,14 @@ fn strip_test_code(source: &str, in_place: bool) -> String {
                     }
                 });
                 if item {
-                    result.push_str(&"\n".repeat(if in_place { spanned + 1 } else { 0 }));
+                    result.push_str(&"\n".repeat(if preserve_lines { spanned + 1 } else { 0 }));
                     let mut depth = 0isize;
                     let mut opened = false;
                     for line in lines.by_ref() {
                         let (open, close) = brace_counts(line, in_place);
                         depth += open as isize - close as isize;
                         opened |= open > 0;
-                        if in_place {
+                        if preserve_lines {
                             result.push('\n');
                         }
                         let done = if in_place {
@@ -95,7 +100,7 @@ fn strip_test_code(source: &str, in_place: bool) -> String {
             }
             result.push_str(&cfg);
             result.push('\n');
-            if in_place {
+            if preserve_lines {
                 result.push_str(&"\n".repeat(spanned));
             }
             continue;
