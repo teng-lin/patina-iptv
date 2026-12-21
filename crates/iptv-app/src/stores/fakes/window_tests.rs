@@ -324,10 +324,10 @@ fn a_secondary_cannot_resolve_the_main_store_set() {
         assert!(WindowSet::picker(main).is_some());
         let (secondary, ()) = create_root(|| {
             let secondary = windows.adopt(Owner::current());
-            assert!(matches!(
-                WindowSet::of(secondary),
-                Some(WindowSet::Regular(_))
-            ));
+            // An ambient lookup still sees the enclosing root. An explicit
+            // request for the new root must never return that inherited set.
+            assert_eq!(secondary.run(WindowSet::lookup).owner(), Some(main));
+            assert!(WindowSet::of(secondary).is_none());
             let observed = Rc::new(Cell::new(false));
             let during_construction = Rc::clone(&observed);
             crate::shell::app::install_secondary_for_window_test(

@@ -110,9 +110,19 @@ impl WindowSet {
         owner.run(|| provide_context(WindowLookup::Ready(owner, self)));
     }
 
+    /// An explicit window root must own its set. Descendant views can still
+    /// use ambient lookup to find the enclosing window.
+    fn installed_on(owner: Owner) -> Option<WindowLookup> {
+        if !owner.is_live() {
+            return None;
+        }
+        let lookup = owner.run(Self::lookup);
+        (lookup.owner() == Some(owner)).then_some(lookup)
+    }
+
     /// Resolves a live, fully constructed window.
     pub(crate) fn of(owner: Owner) -> Option<Self> {
-        match owner.run(Self::lookup) {
+        match Self::installed_on(owner)? {
             WindowLookup::Ready(_, window) => Some(window),
             _ => None,
         }
@@ -120,17 +130,7 @@ impl WindowSet {
 
     /// Resolves a picker only on the owner that published it.
     pub(crate) fn picker(owner: Owner) -> Option<Picker> {
-        if !owner.is_live() {
-            return None;
-        }
-        let lookup = owner.run(Self::lookup);
-        let installed = match &lookup {
-            WindowLookup::Installing => return None,
-            WindowLookup::Ready(installed, _) => *installed,
-            #[cfg(test)]
-            WindowLookup::Fixture(installed, _) => *installed,
-        };
-        (owner == installed).then(|| lookup.picker()).flatten()
+        Self::installed_on(owner)?.picker()
     }
 
     /// Resolves the current window while running under its owner.
