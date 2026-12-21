@@ -281,6 +281,20 @@ pub(crate) fn close(owner: Owner) {
     }
 }
 
+/// Closes the channel list if it is currently open without subscribing to its
+/// open state, avoiding `on_list_closed` side effects when already closed.
+pub(crate) fn close_if_open(owner: Owner) -> bool {
+    let Some(s) = store(owner) else {
+        return false;
+    };
+    if s.is_open_untracked() {
+        s.close();
+        true
+    } else {
+        false
+    }
+}
+
 pub(crate) fn key(owner: Owner, action: Action) {
     if let Some(s) = store(owner) {
         s.key(action);
@@ -296,5 +310,71 @@ pub(crate) fn back(owner: Owner) {
 pub(crate) fn follow(owner: Owner, channel: usize, list: &Rows) {
     if let Some(s) = store(owner) {
         s.follow(channel, list);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use nsh_core::element::{Runtime, create_root};
+
+    use super::*;
+    use crate::stores::fakes::playback_controllers_tests::with_fixture;
+    use crate::stores::window::FixtureStores;
+
+    #[test]
+    fn close_if_open_closes_without_subscribing_and_skips_closed_or_missing_store() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let (absent, ()) = create_root(|| {
+            FixtureStores::default().provide();
+        });
+        assert!(!close_if_open(absent));
+        absent.dispose();
+
+        with_fixture(|fx| {
+            let ui = fx.owner;
+            crate::root::chrome::apply(
+                ui,
+                crate::root::chrome::ChromeCommand::ApplyMode(
+                    crate::kit::mode::Action::EnterFullscreen,
+                ),
+            );
+            assert!(!is_open_untracked(ui));
+            assert!(
+                !close_if_open(ui),
+                "negative control: closing an already closed list returns false"
+            );
+
+            open(ui, ListMode::Overlay);
+            assert!(is_open_untracked(ui));
+
+            let runs = Rc::new(Cell::new(0usize));
+            let runs_fx = Rc::clone(&runs);
+            let closed = ui.run(move || {
+                computed(move || {
+                    runs_fx.set(runs_fx.get() + 1);
+                    close_if_open(ui)
+                })
+            });
+            assert!(closed.get());
+            assert!(!is_open_untracked(ui));
+            assert_eq!(runs.get(), 1);
+
+            open(ui, ListMode::Overlay);
+            assert!(is_open_untracked(ui));
+            let _ = closed.get();
+            assert_eq!(
+                runs.get(),
+                1,
+                "close_if_open must check open state untracked"
+            );
+            assert!(close_if_open(ui));
+            assert!(!is_open_untracked(ui));
+            assert!(!close_if_open(ui));
+            fx.dispose();
+        });
     }
 }

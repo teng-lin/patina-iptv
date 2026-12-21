@@ -10,18 +10,22 @@ use iptv_presentation::channel_list::ListPane;
 use nsh_core::prelude::*;
 use std::time::Duration;
 
+fn pending_zap_valid(target: &Target, shown_source: Option<i64>) -> bool {
+    target.source == shown_source && resolve(target).is_some()
+}
+
 fn current(ui: nsh_core::prelude::Owner) -> Option<Target> {
     if crate::root::sports::visible(ui) {
         return None;
     }
-    crate::root::shared::guide_data(ui);
+    let shown_source = crate::root::shared::guide_source(ui);
     let context = crate::wiring::navigation::input_context(&ui);
     if let Some(target) = crate::root::player::pending_zap(ui)
         && matches!(
             context,
             Context::Player | Context::Controls | Context::ChannelList
         )
-        && target.source == crate::root::shared::library_shown(ui).map(|s| s.0)
+        && target.source == shown_source
     {
         return resolve(&target).map(|_| target);
     }
@@ -67,7 +71,7 @@ fn current(ui: nsh_core::prelude::Owner) -> Option<Target> {
     capture(
         &*crate::wiring::runtime_owner::schedule(),
         ch,
-        crate::root::shared::library_shown(ui).map(|s| s.0),
+        shown_source,
         surface,
     )
 }
@@ -270,9 +274,7 @@ fn playing_live(owner: Owner, channel: usize) -> bool {
 }
 
 fn full(ui: nsh_core::prelude::Owner) {
-    if crate::root::channels_list::is_open(ui) {
-        crate::root::channels_list::close(ui);
-    }
+    crate::root::channels_list::close_if_open(ui);
     crate::root::panels::present_started(ui, crate::root::panels::Started::Watch);
 }
 fn arm(ui: nsh_core::prelude::Owner) {
@@ -317,10 +319,9 @@ pub fn bind(ui: nsh_core::prelude::Owner) {
         }
     });
     effect(move || {
-        crate::root::shared::guide_data(ui);
+        let shown_source = crate::root::shared::guide_source(ui);
         if let Some(zap) = crate::root::player::pending_zap(ui)
-            && (zap.source != crate::root::shared::library_shown(ui).map(|s| s.0)
-                || resolve(&zap).is_none())
+            && !pending_zap_valid(&zap, shown_source)
         {
             untracked(|| {
                 crate::root::player::command(
@@ -838,6 +839,35 @@ mod live_key_tests {
                 }),
             );
             assert_eq!(here(), None, "the same channel in catch-up");
+            fx.dispose();
+        });
+    }
+
+    #[test]
+    fn pending_zap_valid_checks_shown_source_and_current_schedule() {
+        with_fixture(|fx| {
+            let schedule = crate::wiring::runtime_owner::schedule();
+            let target = capture(&*schedule, 0, Some(7), Surface::Player).unwrap();
+            assert!(pending_zap_valid(&target, Some(7)));
+            assert!(
+                !pending_zap_valid(&target, Some(8)),
+                "mismatched library source invalidates pending zap"
+            );
+            assert!(
+                !pending_zap_valid(&target, None),
+                "clearing library filter invalidates source-scoped pending zap"
+            );
+            let stale = capture(
+                &super::tests::catalog(7, "other", false),
+                0,
+                Some(7),
+                Surface::Player,
+            )
+            .unwrap();
+            assert!(
+                !pending_zap_valid(&stale, Some(7)),
+                "matching source with unresolvable channel invalidates pending zap"
+            );
             fx.dispose();
         });
     }

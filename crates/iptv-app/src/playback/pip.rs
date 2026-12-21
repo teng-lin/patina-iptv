@@ -309,9 +309,7 @@ fn entered(ui: nsh_core::prelude::Owner) {
     crate::root::play_bar::hide(ui);
     crate::wiring::navigation::close_chooser(ui);
     crate::wiring::navigation::close_menu(ui);
-    if crate::root::channels_list::is_open_untracked(ui) {
-        crate::root::channels_list::close(ui);
-    }
+    crate::root::channels_list::close_if_open(ui);
     // The grid leaves to its active tile; a tile watched full screen ends
     // the session (its hidden tiles stop).
     if untracked(|| crate::playback::multiview::is_open(ui)) {
