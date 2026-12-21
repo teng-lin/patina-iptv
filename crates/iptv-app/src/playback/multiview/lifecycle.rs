@@ -265,11 +265,9 @@ mod tests {
             chrome.apply(ChromeCommand::ApplyMode(
                 crate::kit::mode::Action::EnterFullscreen,
             ));
-            multiview.command(MultiviewCommand::Open {
-                channel: 0,
-                limits: Limits { decoders: 4 },
-                windows: Vec::new(),
-            });
+            multiview.command(MultiviewCommand::Install(
+                iptv_presentation::multiview::Multiview::open(0, Limits { decoders: 4 }),
+            ));
             let step = multiview
                 .step(
                     false,
@@ -385,11 +383,9 @@ mod tests {
             chrome.apply(ChromeCommand::ApplyMode(
                 crate::kit::mode::Action::EnterFullscreen,
             ));
-            multiview.command(MultiviewCommand::Open {
-                channel: 0,
-                limits: Limits { decoders: 4 },
-                windows: Vec::new(),
-            });
+            multiview.command(MultiviewCommand::Install(
+                iptv_presentation::multiview::Multiview::open(0, Limits { decoders: 4 }),
+            ));
             let surfaces = [false; crate::playback::player::SURFACES];
             let step = multiview
                 .step(false, surfaces, MultiviewStep::Add)
@@ -491,11 +487,9 @@ mod tests {
             chrome.apply(ChromeCommand::ApplyMode(
                 crate::kit::mode::Action::EnterFullscreen,
             ));
-            multiview.command(MultiviewCommand::Open {
-                channel: 0,
-                limits: Limits { decoders: 4 },
-                windows: Vec::new(),
-            });
+            multiview.command(MultiviewCommand::Install(
+                iptv_presentation::multiview::Multiview::open(0, Limits { decoders: 4 }),
+            ));
             let surfaces = [false; crate::playback::player::SURFACES];
             multiview
                 .step(false, surfaces, MultiviewStep::Add)

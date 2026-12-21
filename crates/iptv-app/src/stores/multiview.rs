@@ -14,7 +14,7 @@ use iptv_guide::combined::CombinedSchedule;
 use iptv_presentation::channel_picker::ChannelPicker;
 use iptv_presentation::heard::{Heard, Player};
 use iptv_presentation::lists::{Entry, ListId, VisibleEntries};
-use iptv_presentation::multiview::{Key, Layout, Limits, Multiview, Outcome, Pick};
+use iptv_presentation::multiview::{Key, Layout, Multiview, Outcome, Pick};
 use iptv_presentation::playback_health::Waiting;
 use iptv_presentation::playback_windows::SessionId;
 use nsh_core::prelude::*;
@@ -38,11 +38,8 @@ impl PartialEq for PickerScreen {
 
 /// Typed state transitions for the multiview session.
 pub(crate) enum MultiviewCommand {
-    Open {
-        channel: usize,
-        limits: Limits,
-        windows: Vec<usize>,
-    },
+    /// Publish a prepared grid. Replacing the grid retires any outstanding pick.
+    Install(State),
     /// The session ends; the tile on surface `keep` plays on as the main
     /// player, with its own sound (surface 0 unless a tile is left to).
     Clear {
@@ -61,8 +58,6 @@ pub(crate) enum MultiviewCommand {
         surface: usize,
         previous: Option<usize>,
     },
-    /// Publishes a grid with a Sports tile admitted by the playback coordinator.
-    CommitSports(State),
 }
 
 /// Typed step inputs applied to an open multiview session.
@@ -475,23 +470,15 @@ impl MultiviewStore {
         }
         if matches!(
             cmd,
-            MultiviewCommand::Open { .. }
+            MultiviewCommand::Install(_)
                 | MultiviewCommand::Clear { .. }
                 | MultiviewCommand::CancelPick
         ) {
             self.cancel_pending_pick();
         }
         match cmd {
-            MultiviewCommand::Open {
-                channel,
-                limits,
-                windows,
-            } => {
-                let opened = Multiview::open(channel, limits).beside(windows);
-                self.session_changed(Some(opened), 0);
-            }
             MultiviewCommand::Clear { keep } => self.session_changed(None, keep),
-            MultiviewCommand::CommitSports(state) => self.session_changed(Some(state), 0),
+            MultiviewCommand::Install(state) => self.session_changed(Some(state), 0),
             MultiviewCommand::Resume { paused } => {
                 self.session.update(|m| {
                     if let Some(m) = m.as_mut() {
@@ -909,6 +896,7 @@ impl MultiviewStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iptv_presentation::multiview::Limits;
 
     use crate::kit::facts::{InputFacts, Kit, ThemeFacts, TouchHook};
     use crate::test_support::headless::Headless;
@@ -968,7 +956,7 @@ mod tests {
         let mut state = State::open(10, Limits { decoders: 4 });
         state.add_verified(20).unwrap();
         state.add_verified(30).unwrap();
-        store.command(MultiviewCommand::CommitSports(state));
+        store.command(MultiviewCommand::Install(state));
         let kit = Kit::new(
             ThemeFacts::new(signal(crate::theme::Theme::default())),
             InputFacts::new(signal(crate::Input::Pointer)),
@@ -1054,11 +1042,10 @@ mod tests {
             assert!(!store.session());
             assert!(!store.is_open());
 
-            store.command(MultiviewCommand::Open {
-                channel: 1,
-                limits: Limits { decoders: 4 },
-                windows: vec![],
-            });
+            store.command(MultiviewCommand::Install(State::open(
+                1,
+                Limits { decoders: 4 },
+            )));
             assert!(store.session());
             assert!(store.is_open());
 

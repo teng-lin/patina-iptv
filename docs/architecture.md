@@ -480,6 +480,18 @@ effect. The player applies it once.
 - Ordinary live TV enters history on admission. A live game waits for the
   first Ready. Repeated Ready events must not duplicate it. Replays add no
   live entry.
+- Live TV and Sports share one multiview grid. The picker resolves a live
+  channel and can focus a duplicate or replace a tile. Sports verifies the
+  exact airing and can only append without stealing focus. A third entry
+  point should resolve its target and use one of those operations.
+  [Presentation](../crates/iptv-presentation/src/multiview.rs) decides
+  placement. The [coordinator](../crates/iptv-app/src/playback/multiview.rs)
+  checks device limits and reserves desktop window surfaces. The runtime
+  admits the target account, which can differ from the playing channel’s.
+  Revalidate the session, target and surface after asynchronous work.
+  [Playback](../contracts/ownership/src/Playback.antt) models competition
+  for one free surface. Its currentness inputs must come from the Rust
+  cancellation, session and target checks.
 - An explicit retry can earn an outstanding entry. A foreground resume
   alone cannot. Startup adoption matches the saved channel by key and
   seeds Previous without rewriting the saved choice.

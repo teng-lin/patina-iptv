@@ -138,6 +138,37 @@ fn store(owner: Owner) -> Option<PlayerStore> {
     owner.run(WindowSet::lookup).player()
 }
 
+/// A secondary stream may join an existing live broadcast only once the
+/// main player has published it and reached Playing. A picker opened from
+/// replay can still retune to live before creating a grid.
+pub(crate) fn published_main_live(owner: Owner) -> Option<PlaybackFacts> {
+    if !owner.is_live() {
+        return None;
+    }
+    let store = store(owner)?;
+    if store.surface() != 0 || store.playback() != Playback::Live {
+        return None;
+    }
+    let player = try_player(owner)?;
+    let main = player.main();
+    if crate::playback::player::cast_playback(owner)
+        .restriction()
+        .is_some()
+        || player.vod.with(Option::is_some)
+        || player.recorded.with(Option::is_some)
+        || !main.native_published()
+        || !main.health.with(|health| {
+            matches!(
+                health.phase(),
+                iptv_presentation::playback_health::Phase::Playing
+            )
+        })
+    {
+        return None;
+    }
+    Some(store.facts())
+}
+
 pub(crate) fn surface(owner: Owner) -> Option<usize> {
     store(owner).map(|s| s.surface())
 }

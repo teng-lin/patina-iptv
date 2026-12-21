@@ -7,7 +7,7 @@ use iptv_core::multiview::MAX_SURFACES;
 use iptv_nav::Action;
 use iptv_presentation::channel_picker::{ChannelPicker, Pane};
 use iptv_presentation::lists::{Entry, VisibleEntries};
-use iptv_presentation::multiview::Layout;
+use iptv_presentation::multiview::{Layout, Limits};
 use nsh_core::prelude::*;
 
 pub(crate) use crate::stores::multiview::{
@@ -158,18 +158,56 @@ pub(crate) fn state_untracked(owner: Owner) -> Option<State> {
     store(owner).and_then(|s| untracked(|| s.state()))
 }
 
-pub(crate) fn commit_sports_state(owner: Owner, state: State) -> bool {
+/// A picker starts a fresh grid. A prepared choice can join the existing
+/// broadcast, whose pause, focus and audio state must survive the add.
+pub(crate) enum GridEntry {
+    Picker(usize),
+    Admitted(crate::root::player::PlaybackFacts),
+}
+
+/// Build a candidate without publishing it. A missing store cannot accept a
+/// grid, even if the window still has a player and a free decoder.
+pub(crate) fn prepare_grid(
+    owner: Owner,
+    entry: GridEntry,
+    decoders: usize,
+    windows: Vec<usize>,
+) -> Option<State> {
+    let existing = store(owner)?.state();
+    let (channel, paused) = match entry {
+        GridEntry::Picker(channel) => {
+            if existing.is_some() {
+                return None;
+            }
+            (channel, false)
+        }
+        GridEntry::Admitted(main) => {
+            let channel = main.playing_channel()?;
+            if let Some(grid) = existing {
+                let primary = grid.tile_on(0)?;
+                if grid.limits().decoders > decoders || grid.tiles()[primary].channel != channel {
+                    return None;
+                }
+                return Some(grid.beside(windows));
+            }
+            (channel, main.is_paused())
+        }
+    };
+    let mut grid = State::open(channel, Limits { decoders }).beside(windows);
+    grid.set_paused(0, paused);
+    Some(grid)
+}
+
+pub(crate) fn install_grid(owner: Owner, state: State) -> bool {
     let Some(store) = store(owner) else {
         return false;
     };
-    store.command(MultiviewCommand::CommitSports(state));
+    store.command(MultiviewCommand::Install(state));
     true
 }
 
 #[cfg(test)]
 mod sports_tests {
-    use iptv_presentation::multiview::Limits;
-
     use super::*;
 
     #[test]
@@ -184,11 +222,7 @@ mod sports_tests {
             let open = || {
                 command(
                     owner,
-                    MultiviewCommand::Open {
-                        channel: 0,
-                        limits: Limits { decoders: 3 },
-                        windows: vec![1],
-                    },
+                    MultiviewCommand::Install(State::open(0, Limits { decoders: 3 }).beside([1])),
                 )
             };
             let provisional = || {
@@ -314,6 +348,42 @@ mod sports_tests {
     }
 
     #[test]
+    fn grid_preparation_requires_a_store_and_cannot_replace_an_open_picker() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let (empty, ()) = nsh_core::element::create_root(|| {
+            crate::stores::window::FixtureStores::default().provide()
+        });
+        assert!(prepare_grid(empty, GridEntry::Picker(1), 4, vec![]).is_none());
+        empty.dispose();
+
+        let (owner, ()) = nsh_core::element::create_root(|| {
+            let ui = Owner::current();
+            let store = build_multiview_store(ui);
+            let windows = crate::stores::player_windows::PlayerWindowsStore::new();
+            crate::stores::window::FixtureStores::default()
+                .with(store)
+                .with(windows)
+                .provide();
+            let mut first = prepare_grid(ui, GridEntry::Picker(1), 4, vec![1]).unwrap();
+            assert_eq!(first.verified_surface(&2), Some(2));
+            assert_eq!(
+                first.add(),
+                iptv_presentation::multiview::Outcome::PickChannel
+            );
+            assert!(install_grid(ui, first));
+            let pending = begin_pick(ui, 2).unwrap();
+            assert!(prepare_grid(ui, GridEntry::Picker(3), 4, vec![]).is_none());
+            assert!(!pending.cancel.is_canceled());
+            assert!(install_grid(ui, State::open(3, Limits { decoders: 4 })));
+            assert!(pending.cancel.is_canceled());
+            assert!(!picking(ui));
+            assert_eq!(state_untracked(ui).unwrap().active().channel, 3);
+        });
+        owner.dispose();
+    }
+
+    #[test]
     fn sports_multiview_commits_without_picker_or_existing_tile_changes() {
         let runtime = nsh_core::element::Runtime::default();
         let _entered = runtime.enter();
@@ -329,7 +399,7 @@ mod sports_tests {
             let mut first = State::open(10, Limits { decoders: 4 }).beside([1]);
             first.set_paused(0, true);
             assert_eq!(first.add_verified(11), Some(2));
-            assert!(commit_sports_state(owner, first));
+            assert!(install_grid(owner, first));
             assert!(is_open(owner));
             assert!(!picking(owner));
             assert!(!picker_is_open(owner));
@@ -338,7 +408,7 @@ mod sports_tests {
             next.set_sound_follows_focus(true);
             let existing = next.tiles().to_vec();
             assert_eq!(next.add_verified(12), Some(3));
-            assert!(commit_sports_state(owner, next));
+            assert!(install_grid(owner, next));
 
             let committed = state_untracked(owner).expect("updated grid");
             assert_eq!(&committed.tiles()[..2], existing.as_slice());
@@ -379,7 +449,7 @@ mod sports_tests {
                 .provide();
             let mut grid = State::open(10, Limits { decoders: 4 }).beside([1]);
             assert_eq!(grid.add_verified(11), Some(2));
-            assert!(commit_sports_state(owner, grid));
+            assert!(install_grid(owner, grid));
             windows.admit_auxiliary("window".to_owned(), |_| true);
             let window = Player::Window(windows.sessions_untracked()[0].id);
             let first = Player::Tile(0);
@@ -426,7 +496,7 @@ mod sports_tests {
                 .provide();
             let mut grid = State::open(10, Limits { decoders: 4 }).beside([1]);
             assert_eq!(grid.add_verified(11), Some(2));
-            assert!(commit_sports_state(owner, grid));
+            assert!(install_grid(owner, grid));
             windows.admit_auxiliary("window".to_owned(), |_| true);
             let window = Player::Window(windows.sessions_untracked()[0].id);
             // The first tile, the second tile and the window are all heard.
@@ -491,7 +561,7 @@ mod sports_tests {
                 .provide();
             let mut grid = State::open(10, Limits { decoders: 4 }).beside([1]);
             assert_eq!(grid.add_verified(11), Some(2));
-            assert!(commit_sports_state(owner, grid));
+            assert!(install_grid(owner, grid));
             let second = Player::Tile(state_untracked(owner).unwrap().tiles()[1].id());
             let mut heard = windows.heard();
             heard.listen_only(second);
@@ -547,7 +617,7 @@ mod sports_tests {
                 .provide();
             let mut grid = State::open(10, Limits { decoders: 4 }).beside([1]);
             assert_eq!(grid.add_verified(11), Some(2));
-            assert!(commit_sports_state(owner, grid));
+            assert!(install_grid(owner, grid));
             let second = Player::Tile(state_untracked(owner).unwrap().tiles()[1].id());
             let mut heard = windows.heard();
             heard.set_on(second, true);
@@ -601,7 +671,7 @@ mod sports_tests {
                 .provide();
             let mut grid = State::open(10, Limits { decoders: 4 }).beside([1]);
             assert_eq!(grid.add_verified(11), Some(2));
-            assert!(commit_sports_state(owner, grid));
+            assert!(install_grid(owner, grid));
             windows.admit_auxiliary("window".to_owned(), |_| true);
             let window = Player::Window(windows.sessions_untracked()[0].id);
             let first = Player::Tile(0);

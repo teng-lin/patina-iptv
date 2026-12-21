@@ -240,11 +240,9 @@ mod tests {
             let (player, _) = crate::root::player::build_player_store();
             player.command(crate::root::player::PlayerCommand::SetPlaying(Some(0)));
             let multiview = crate::root::multiview::build_multiview_store(ui);
-            multiview.command(MultiviewCommand::Open {
-                channel: 0,
-                limits: Limits { decoders: 4 },
-                windows: Vec::new(),
-            });
+            multiview.command(MultiviewCommand::Install(
+                iptv_presentation::multiview::Multiview::open(0, Limits { decoders: 4 }),
+            ));
             let pip = crate::root::pip::build_pip_store(ui, true);
             pip.configure_desktop();
             crate::stores::window::FixtureStores::default()
