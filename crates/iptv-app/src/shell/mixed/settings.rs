@@ -140,7 +140,8 @@ mod tests {
             // Unbound surface returns false.
             assert!(!forward_text_ok(0));
 
-            let port = fake_settings::FakeSettingsPort::new(signal(Arc::new(Settings::default())));
+            let values = signal(Arc::new(Settings::default()));
+            let port = fake_settings::FakeSettingsPort::new(values);
             port.offered
                 .with(|o| o.push(("general.udp_proxy", Offer::Advanced)));
             let store = SettingsStore::new(port, NoTasks, Quiet, Quiet, fake_settings::hooks());
@@ -177,6 +178,33 @@ mod tests {
             assert_eq!(frame0.get().commit_request, 1);
             assert!(forward_text_ok(0));
             assert_eq!(frame0.get().commit_request, 2);
+
+            // A deferred hardware submit must not apply after cancelling and
+            // reopening the same row, even without reading an intermediate frame.
+            let command = |frame: &Frame, action, input: &str| Command {
+                surface: frame.surface,
+                mount: frame.mount,
+                version: frame.version,
+                action,
+                input: input.to_owned(),
+            };
+            let previous = frame0.get();
+            command(&previous, previous.dismiss, "").dispatch(InputSource::Press);
+            store.press_row(&row, None);
+            command(&previous, previous.commit, "127.0.0.1:8081").dispatch(InputSource::Submit);
+            let fresh = frame0.get();
+            assert_eq!(fresh.form, "text", "late OK closed the replacement editor");
+            assert_eq!(fresh.initial, previous.initial);
+            assert!(forward_text_ok(0));
+            command(&fresh, fresh.commit, "127.0.0.1:8080").dispatch(InputSource::Submit);
+            command(&fresh, fresh.commit, "127.0.0.1:8082").dispatch(InputSource::Submit);
+            assert_eq!(frame0.get().form, "pages");
+            assert_eq!(
+                values
+                    .get()
+                    .stored("general.udp_proxy", &iptv_settings::Target::Global),
+                Some(&iptv_settings::Value::text("127.0.0.1:8080"))
+            );
             assert_eq!(frame1.get().commit_request, 0);
         });
         root.dispose();
