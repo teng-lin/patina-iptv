@@ -291,7 +291,7 @@ class PlayerContractTest {
                 PlayerEvent.Reauthorize(37L, true),
                 PlayerEvent.Error("ERROR_CODE_IO_BAD_HTTP_STATUS", 404),
                 PlayerEvent.Error("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"),
-                PlayerEvent.Position(4000L),
+                PlayerEvent.Position(4000L, 37L),
                 PlayerEvent.Timeline(37L, 9L, 12345L, 120000L, true),
                 PlayerEvent.FirstRender(37L),
                 tracks,
@@ -320,9 +320,9 @@ class PlayerContractTest {
             val entry = fixture[index] as Map<*, *>
             assertEquals(setOf("name", "data"), entry.keys)
             assertEquals("event $index", entry["name"], event.name)
-            // Size and format carry the source token outside the shared Rust event.
+            // Size, format and position carry the source token outside the shared Rust event.
             val data =
-                if (event is PlayerEvent.Size || event is PlayerEvent.Format) {
+                if (event is PlayerEvent.Size || event is PlayerEvent.Format || event is PlayerEvent.Position) {
                     assertEquals(37L, event.data()["token"])
                     event.data() - "token"
                 } else {

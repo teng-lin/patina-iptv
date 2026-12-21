@@ -101,8 +101,8 @@ pub enum Cmd {
         user_agent: String,
         fields: Vec<String>,
     },
-    /// Answered by [`Note::Position`] when mpv knows it.
-    Position,
+    /// Answered by [`Note::Position`] with the same source token when mpv knows it.
+    Position(i64),
     /// Sample decoded timestamps only for opted-in desktop playback.
     #[cfg(not(target_os = "ios"))]
     Cadence(i64),
@@ -162,8 +162,8 @@ pub enum Note {
         warn: bool,
         text: String,
     },
-    /// `time-pos` in seconds.
-    Position(f64),
+    /// `time-pos` in seconds, tagged with the requesting source token.
+    Position(i64, f64),
     #[cfg(not(target_os = "ios"))]
     Cadence(i64, Option<f64>),
     Timeline {
@@ -636,9 +636,9 @@ fn execute(mpv: &Mpv, cmd: Cmd, bridge: &mut Bridge, stats: &PlaybackStats) -> V
         }
         #[cfg(not(target_os = "ios"))]
         Cmd::Cadence(token) => vec![Note::Cadence(token, mpv.get_f64(c"estimated-vf-fps"))],
-        Cmd::Position => mpv
+        Cmd::Position(token) => mpv
             .get_f64(c"time-pos")
-            .map(Note::Position)
+            .map(|seconds| Note::Position(token, seconds))
             .into_iter()
             .collect(),
         Cmd::Seek { id, ms } => {
@@ -1261,7 +1261,7 @@ mod tests {
             Note::Height(_) => "Height",
             Note::Aspect(_) => "Aspect",
             Note::Log { .. } => "Log",
-            Note::Position(_) => "Position",
+            Note::Position(_, _) => "Position",
             #[cfg(not(target_os = "ios"))]
             Note::Cadence(_, _) => "Cadence",
             Note::Timeline { .. } => "Timeline",
@@ -1613,9 +1613,9 @@ mod tests {
         assert_eq!(mpv.get(c"http-header-fields").as_deref(), Some(""));
 
         // What plays, while it plays.
-        worker.send(Cmd::Position);
-        let notes = notes_until(&worker, |n| matches!(n, Note::Position(_)));
-        assert!(matches!(notes.last(), Some(Note::Position(s)) if *s >= 0.0));
+        worker.send(Cmd::Position(23));
+        let notes = notes_until(&worker, |n| matches!(n, Note::Position(_, _)));
+        assert!(matches!(notes.last(), Some(Note::Position(23, s)) if *s >= 0.0));
         worker.send(Cmd::Format);
         let notes = notes_until(&worker, |n| matches!(n, Note::Channels(_)));
         assert!(matches!(notes.last(), Some(Note::Channels(1))));
@@ -1636,7 +1636,7 @@ mod tests {
             (entry, ffi::MPV_END_FILE_REASON_EOF, 0)
         );
         // Nothing playing: nothing to report.
-        worker.send(Cmd::Position);
+        worker.send(Cmd::Position(23));
         worker.send(Cmd::Format);
         worker.send(Cmd::Set("volume", "30".into()));
         wait_until("the volume", || mpv.get_f64(c"volume") == Some(30.0));
@@ -1644,7 +1644,7 @@ mod tests {
             worker
                 .notes
                 .try_iter()
-                .all(|n| !matches!(n, Note::Position(_) | Note::Fps(_))),
+                .all(|n| !matches!(n, Note::Position(_, _) | Note::Fps(_))),
             "nothing playing, nothing to report"
         );
     }

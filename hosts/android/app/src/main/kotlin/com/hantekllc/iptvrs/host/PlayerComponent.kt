@@ -656,7 +656,9 @@ class PlayerComponent(
         object : Runnable {
             override fun run() {
                 if (player.isPlaying) {
-                    emit(PlayerEvent.Position(player.currentPosition.coerceAtLeast(0)))
+                    PlayerTracks.sourceToken(player.currentMediaItem?.mediaId)?.let { sourceToken ->
+                        emit(PlayerEvent.Position(player.currentPosition.coerceAtLeast(0), sourceToken))
+                    }
                 }
                 if (!away && !live && url != null && player.playbackState == Player.STATE_READY) {
                     emit(

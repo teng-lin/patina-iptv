@@ -1107,9 +1107,11 @@ fn open_channel(ui: Owner, surface: usize, channel: usize, playback: Playback) -
         .health
         .update(|h| session = h.start(playback == Playback::Live, now));
     publish(stream, surface, channel, playback);
+    let schedule = crate::wiring::runtime_owner::schedule();
     stream
-        .key
-        .set(crate::wiring::runtime_owner::schedule().channel_key(channel));
+        .archive
+        .replace(PendingArchive::selected(&*schedule, channel, playback));
+    stream.key.set(schedule.channel_key(channel));
     log::info!("iptv player {surface}: starting");
     open(ui, surface, session, Default::default(), None);
     true
@@ -3459,6 +3461,46 @@ mod native_pacing_tests {
     use crate::stores::window::FixtureStores;
 
     #[test]
+    fn delayed_position_cannot_advance_a_replacement_stream() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let (store, player) = build_player_store();
+            FixtureStores::default().with(store).provide();
+            let stream = player.main();
+            let publish = |token| {
+                let mut session = 0;
+                stream
+                    .health
+                    .update(|health| session = health.start(true, 0));
+                stream.token.set(token);
+                stream.publication.update(|publication| {
+                    publication.publish(session, token, SourceOwnership::NativeProvider);
+                });
+            };
+            let position = |token: u64, ms| {
+                let (name, mut data) = PlayerEvent::Position { ms }.wire();
+                data["token"] = token.into();
+                (store.hooks().on_native_event)(
+                    0,
+                    &NativeEvent {
+                        name: name.into(),
+                        data,
+                    },
+                );
+            };
+            publish(7);
+            position(7, 1000);
+            assert_eq!(stream.position_ms.get_untracked(), 1000);
+            publish(8);
+            position(8, 2000);
+            position(7, 120_000);
+            assert_eq!(stream.position_ms.get_untracked(), 2000);
+        });
+        owner.dispose();
+    }
+
+    #[test]
     fn native_pacing_publishes_format_first_and_keeps_the_measured_rate() {
         let runtime = Runtime::default();
         let _entered = runtime.enter();
@@ -3651,3 +3693,6 @@ mod native_pacing_tests {
 
 #[cfg(test)]
 mod reservation_tests;
+
+#[cfg(test)]
+mod tests;

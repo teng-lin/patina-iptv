@@ -26,8 +26,8 @@
 //! - events `state` {state: idle|buffering|ready|ended, token?},
 //!   `size` {width, height, token?}, `error` {code, http?, token?} with Media3's code names
 //!   ([`map::Clues::error`]), never addresses or messages. This adapter tags
-//!   state, error, track, size and format events with the source token when one is assigned.
-//!   `position` {ms} once a second while playing (from where the source opened),
+//!   state, error, track, size, format and position events with the source token when one is assigned.
+//!   `position` {ms, token?} once a second while playing (from where the source opened),
 //!   `tracks` (from mpv's `track-list`, [`map::tracks`]) and `format`
 //!   {fps?, channels?, token?}.
 //!
@@ -375,6 +375,55 @@ struct Inner {
 type Out = Vec<(&'static str, Value)>;
 
 impl State {
+    fn new() -> Self {
+        Self {
+            url: None,
+            token: 0,
+            seek_id: 0,
+            diagnostics_seek_ack: 0,
+            #[cfg(windows)]
+            last_seekable_ms: None,
+            first_rendered: false,
+            live: false,
+            headers: Vec::new(),
+            public_only: true,
+            allow_https_downgrade: false,
+            picture: "normal".to_owned(),
+            aspect: None,
+            width: 0,
+            height: 0,
+            reported: (0, 0),
+            shutter: true,
+            expected: None,
+            load: None,
+            load_pending: false,
+            entry: None,
+            playing: false,
+            buffering: false,
+            last_state: PlayerState::Idle,
+            clues: map::Clues::default(),
+            deferred: false,
+            audio_out: None,
+            paused: false,
+            failed: None,
+            video_auto: true,
+            fps: 0.0,
+            channels: 0,
+            format_sent: (0.0, 0),
+            suspended: false,
+            video_id: None,
+            video_selected: false,
+        }
+    }
+
+    fn is_current(&self) -> bool {
+        self.url.is_some() && self.expected.is_some() && self.entry == self.expected
+    }
+
+    fn is_playing(&self) -> bool {
+        self.playing && !self.paused && !self.buffering && self.is_current()
+    }
+
     /// `format` with what changed since it was last sent.
     fn format(&mut self, out: &mut Out) {
         let fps = (self.fps > 0.0 && self.fps != self.format_sent.0).then_some(self.fps);
@@ -387,17 +436,44 @@ impl State {
     }
 
     fn state(&mut self, out: &mut Out, state: PlayerState) {
+        self.state_for(out, state, self.token);
+    }
+
+    fn state_for(&mut self, out: &mut Out, state: PlayerState, token: i64) {
         if self.last_state != state {
             self.last_state = state;
-            self.source_event(out, PlayerEvent::State(state));
+            Self::emit_source_event(out, token, PlayerEvent::State(state));
+        }
+    }
+
+    /// Emits `idle` when a source is cleared, retaining the retiring source's
+    /// token so a replacement source published before delivery rejects it.
+    fn stop_idle(&mut self, out: &mut Out, retiring_token: i64) {
+        let token = if self.token > 0 {
+            self.token
+        } else {
+            retiring_token
+        };
+        self.state_for(out, PlayerState::Idle, token);
+    }
+
+    fn position(&self, out: &mut Out, token: i64, seconds: f64) {
+        if self.is_playing() && self.token == token {
+            let ms = (seconds.max(0.0) * 1000.0).round() as u64;
+            log::debug!("iptv mpv: position {ms} ms");
+            self.source_event(out, PlayerEvent::Position { ms });
         }
     }
 
     fn source_event(&self, out: &mut Out, event: PlayerEvent) {
+        Self::emit_source_event(out, self.token, event);
+    }
+
+    fn emit_source_event(out: &mut Out, token: i64, event: PlayerEvent) {
         let (name, mut data) = event.wire();
         // The persistent surface can publish another source before NSH delivers this event.
-        if self.token > 0 {
-            data["token"] = Value::from(self.token);
+        if token > 0 {
+            data["token"] = Value::from(token);
         }
         out.push((name, data));
     }
@@ -439,44 +515,7 @@ impl Inner {
             gl: Cell::new(None),
             #[cfg(not(windows))]
             held: RefCell::default(),
-            state: RefCell::new(State {
-                url: None,
-                token: 0,
-                seek_id: 0,
-                diagnostics_seek_ack: 0,
-                #[cfg(windows)]
-                last_seekable_ms: None,
-                first_rendered: false,
-                live: false,
-                headers: Vec::new(),
-                public_only: true,
-                allow_https_downgrade: false,
-                picture: "normal".to_owned(),
-                aspect: None,
-                width: 0,
-                height: 0,
-                reported: (0, 0),
-                shutter: true,
-                expected: None,
-                load: None,
-                load_pending: false,
-                entry: None,
-                playing: false,
-                buffering: false,
-                last_state: PlayerState::Idle,
-                clues: map::Clues::default(),
-                deferred: false,
-                audio_out: None,
-                paused: false,
-                failed: None,
-                video_auto: true,
-                fps: 0.0,
-                channels: 0,
-                format_sent: (0.0, 0),
-                suspended: false,
-                video_id: None,
-                video_selected: false,
-            }),
+            state: RefCell::new(State::new()),
             waker,
         });
         PLAYERS.with(|p| p.borrow_mut().insert(id, Rc::downgrade(&inner)));
@@ -706,13 +745,14 @@ impl Inner {
                     .collect()
             })
             .unwrap_or_default();
-        let (changed, keep) = {
+        let (changed, keep, previous_token) = {
             let mut st = self.state.borrow_mut();
             let changed = url != st.url
                 || token != st.token
                 || public_only != st.public_only
                 || allow_https_downgrade != st.allow_https_downgrade;
             let keep = map::keeps_frame(st.url.as_deref(), url.as_deref(), reconnect);
+            let previous_token = st.token;
             st.url = url;
             st.token = token;
             if changed {
@@ -728,11 +768,11 @@ impl Inner {
             st.headers = headers;
             st.public_only = public_only;
             st.allow_https_downgrade = allow_https_downgrade;
-            (changed, keep)
+            (changed, keep, previous_token)
         };
         self.apply_http();
         if changed && !self.state.borrow().suspended {
-            self.open(keep);
+            self.open_source(keep, previous_token);
         }
     }
 
@@ -740,6 +780,10 @@ impl Inner {
     /// unless `keep_frame` (the same stream again: its last frame stays
     /// until the new one plays).
     fn open(&self, keep_frame: bool) {
+        self.open_source(keep_frame, 0);
+    }
+
+    fn open_source(&self, keep_frame: bool, retiring_token: i64) {
         self.revive();
         let mut out = Out::new();
         let url = {
@@ -771,7 +815,7 @@ impl Inner {
         match (url, &self.mpv) {
             (None, Some(_)) => {
                 self.send(Cmd::Stop);
-                self.state.borrow_mut().state(&mut out, PlayerState::Idle);
+                self.state.borrow_mut().stop_idle(&mut out, retiring_token);
             }
             (None, None) => {}
             (Some(_), None) => fail(&self.state, &mut out, map::DECODER_INIT_FAILED, None),
@@ -1346,19 +1390,14 @@ impl Inner {
                     self.sample_refresh(measured);
                 }
             }
-            Note::Position(seconds) => {
-                if self.playing() {
-                    let ms = (seconds.max(0.0) * 1000.0).round() as u64;
-                    log::debug!("iptv mpv: position {ms} ms");
-                    out.push(PlayerEvent::Position { ms }.wire());
-                }
+            Note::Position(token, seconds) => {
+                self.state.borrow().position(out, token, seconds);
             }
         }
     }
 
     fn playing(&self) -> bool {
-        let st = self.state.borrow();
-        st.playing && !st.paused && !st.buffering && self.current(&st)
+        self.state.borrow().is_playing()
     }
 
     // A zap or reconnect may be between load and first frame for several
@@ -1399,7 +1438,7 @@ impl Inner {
             }
         }
         if self.playing() {
-            self.send(Cmd::Position);
+            self.send(Cmd::Position(self.state.borrow().token));
         }
         let state = self.state.borrow();
         if !state.live && self.current(&state) && state.playing {
@@ -1411,7 +1450,7 @@ impl Inner {
     }
 
     fn current(&self, st: &State) -> bool {
-        st.url.is_some() && st.expected.is_some() && st.entry == st.expected
+        st.is_current()
     }
 
     fn end_file(&self, entry: i64, reason: c_int, error: c_int, out: &mut Out) {
@@ -1482,5 +1521,71 @@ impl Drop for Inner {
         self.dead.get_mut().take();
         self.free_render();
         self.mpv.take();
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn active_state(token: i64, entry: i64) -> State {
+        let mut st = State::new();
+        st.url = Some("http://stream.example.test/live.ts".to_owned());
+        st.token = token;
+        st.expected = Some(entry);
+        st.entry = Some(entry);
+        st.playing = true;
+        st.last_state = PlayerState::Ready;
+        st
+    }
+
+    #[test]
+    fn position_carries_originating_token_and_drops_stale_tokens() {
+        let mut st = active_state(23, 7);
+        let mut out = Out::new();
+        st.position(&mut out, 23, 2.0004);
+        assert_eq!(out, [("position", json!({ "ms": 2000, "token": 23 }))]);
+
+        // Negative position clamps to 0 while preserving its token.
+        out.clear();
+        st.position(&mut out, 23, -1.0);
+        assert_eq!(out, [("position", json!({ "ms": 0, "token": 23 }))]);
+
+        // After retune to token 24, a delayed reply from token 23 is dropped,
+        // never stamped with the replacement token.
+        st.token = 24;
+        st.expected = Some(8);
+        st.entry = Some(8);
+        out.clear();
+        st.position(&mut out, 23, 120.0);
+        assert!(out.is_empty(), "stale position must not be stamped as 24");
+
+        // The replacement's own position emits with token 24.
+        st.position(&mut out, 24, 1.5);
+        assert_eq!(out, [("position", json!({ "ms": 1500, "token": 24 }))]);
+
+        // Buffering or paused suppresses position reports.
+        st.buffering = true;
+        out.clear();
+        st.position(&mut out, 24, 3.0);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn stop_idle_carries_retiring_source_token() {
+        let mut st = active_state(23, 7);
+        let retiring_token = st.token;
+        st.url = None;
+        st.token = 0;
+        let mut out = Out::new();
+        st.stop_idle(&mut out, retiring_token);
+        assert_eq!(out, [("state", json!({ "state": "idle", "token": 23 }))]);
+
+        // Repeating stop while already idle emits nothing.
+        out.clear();
+        st.stop_idle(&mut out, retiring_token);
+        assert!(out.is_empty());
     }
 }
