@@ -57,7 +57,7 @@ SPACE_INPUTS = dict(zip('ABCDEFGH', [
 ], strict=True))
 # Check all checkpoints along both clock paths, sharing the initial row.
 CLOCK_PATHS = ['-'] + [path[:i] for path in ('PPPPPWF', 'TTTTTWF') for i in range(1, len(path) + 1)]
-ORDERED = {'Target', 'Teardown', 'Clock', 'Freshness', 'Observer', 'Socket', 'Image', 'Metadata', 'Overlap'}
+ORDERED = {'Target', 'Teardown', 'Clock', 'Freshness', 'Observer', 'Socket', 'Image', 'Metadata', 'Overlap', 'Dispatch'}
 NEGATIVE_PATHS = [
     'N', 'NF', 'NFD', 'ND', 'NDC', 'NDCF', 'NDCFD', 'NC', 'NCF', 'NCFD',
     'NCR', 'NCRF', 'NCRFD', 'NCD', 'NCDR', 'NCDRD', 'NCDRDF', 'NCDRDFD',
@@ -66,9 +66,16 @@ NEGATIVE_CLAIMS = (
     'cat5_finished_before_delivery', 'cat5_restored_snapshot',
     'cat5_unchanged_accepted', 'cat5_negative_safe',
 )
+DISPATCH_TEST = APP + 'guide_player_windows.rs'
+DISPATCH_CLAIMS = (
+    'cat5_opens_hides_pending_dispatch', 'cat5_opens_hides_pending_after_deadline',
+    'cat5_surface_dispatch_positive_control', 'cat5_closed_window_quiet_after_deadline',
+    'cat5_dispatch_surface_safe',
+)
+TRACE_OWNERS = {'Overlap': 'Report', 'Dispatch': 'Observer'}
 OVERLAP_TEST = 'crates/iptv-runtime/src/imports/recovery_tests.rs'
 EXTRA_CLAIMS = {
-    'Observer': NEGATIVE_CLAIMS,
+    'Observer': NEGATIVE_CLAIMS + DISPATCH_CLAIMS,
     'Report': ('old_park_does_not_identify_new', 'old_receipt_does_not_identify_new',
                'both_receipts_observed', 'import_identity_safe'),
 }
@@ -78,6 +85,7 @@ TABLES = {
     'Clock': (CLOCK_PATHS, ('012345', '01', '01', '01')),
     'Freshness': (['-', 'I', 'ID', 'IDI', 'IDID'], ('012', '012', '01', '01')),
     'Observer': (['-', 'O', 'OB', *NEGATIVE_PATHS], ('12', '12', '01')),
+    'Dispatch': (['-', 'T', 'TLA', 'TLAQ', 'TL'], ('0123', '0123', '01')),
     'Release': (['HD', 'HT', 'HRP'], ('01', ('200', '503'))),
     'Socket': (['H', 'HP', 'HPP', 'HPPC', 'S', 'SA', 'SAA', 'SAAA', 'SAAAA', 'SAAAAA', 'SAAAAAT'],
                ('012345', '012', '01', '012')),
@@ -127,7 +135,7 @@ def inventory(root):
         src / f'{name}.antt' for name in ['Lib', *modules]
     }:
         raise ValueError('register every stability module in Lib.antt and CONTRACTS in guide order')
-    if set(modules) | {'Overlap'} != set(TABLES):
+    if set(modules) | TRACE_OWNERS.keys() != set(TABLES):
         raise ValueError('register a shared trace table for every category')
     for number, module, bad, good, safety, path, test in CONTRACTS:
         text = (src / f'{module}.antt').read_text()
@@ -144,12 +152,18 @@ def inventory(root):
     if (not re.search(r'^#\[test\]\s+fn negative_observer_replays_source_changes\(', playback, re.M)
             or 'contracts/stability/observer-traces.tsv' not in playback):
         raise ValueError('category 5 missing negative observer replay')
+    browse = (root / DISPATCH_TEST).read_text()
+    if (not re.search(r'^#\[test\]\s+fn a_closed_windows_browse_timer_does_not_tune_its_replacement\(', browse, re.M)
+            or 'contracts/stability/dispatch-traces.tsv' not in browse):
+        raise ValueError('category 5 missing per-surface dispatch replay')
     imports = (root / OVERLAP_TEST).read_text()
     if (not re.search(r'^#\[tokio::test\]\s+async fn overlapping_imports_require_their_own_receipts\(', imports, re.M)
             or 'contracts/stability/overlap-traces.tsv' not in imports):
         raise ValueError('category 8 missing overlapping import replay')
     tables = {module: read_traces(project, module) for module in TABLES}
     matrix = (project / 'README.md').read_text()
+    if '[5 rows](dispatch-traces.tsv)' not in matrix:
+        raise ValueError('update coverage matrix evidence for surface dispatch')
     if '[8 rows](overlap-traces.tsv)' not in matrix:
         raise ValueError('update coverage matrix evidence for overlapping imports')
     for number, module, *_ in CONTRACTS:
@@ -174,8 +188,8 @@ def verify(output):
         if not re.search(rf'^src/{module}\.antt: [1-9]\d* declaration\(s\) admitted, 0 rejected, 0 with holes$', output, re.M):
             raise ValueError(f'no clean checker result for category {number} ({module})')
         print(f'{number:02} {module}: {safety} checked')
-        if module in EXTRA_CLAIMS:
-            print(f'{number:02} {module}: {EXTRA_CLAIMS[module][-1]} checked')
+        for claim in EXTRA_CLAIMS.get(module, ()):
+            print(f'{number:02} {module}: {claim} checked')
 
 
 def main():
@@ -189,7 +203,7 @@ def main():
             project = shutil.copytree(ROOT / PROJECT, Path(tmp) / 'stability')
             for module, rows in tables.items():
                 appendix = trace_proofs.render(module, rows)
-                owner = 'Report' if module == 'Overlap' else module
+                owner = TRACE_OWNERS.get(module, module)
                 with (project / 'src' / f'{owner}.antt').open('a', encoding='utf-8') as target:
                     target.write('\n' + appendix)
             result = check(project)

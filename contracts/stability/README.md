@@ -19,7 +19,7 @@ Repeat them when the decision or its owner changes.
 | 2 [Teardown](src/Teardown.antt) | [3 rows](teardown-traces.tsv) | Accept compact controls alone | Real compact entry, injected replacement player. |
 | 3 [Clock](src/Clock.antt) | [15 rows](clock-traces.tsv) | Advance time on an external poll | Controlled publication and real app timer. |
 | 4 [Freshness](src/Freshness.antt) | [5 rows](freshness-traces.tsv) | Accept a stale toast | Sequential attempts with unique IDs and one completion each. |
-| 5 [Observer](src/Observer.antt) | [21 rows](observer-traces.tsv) | Read before delivery or forget a clear | Delayed batch and clear followed by restore. |
+| 5 [Observer](src/Observer.antt) | [21 rows](observer-traces.tsv) | Read before delivery or forget a clear | Delayed delivery, clear and restore, and [5 rows](dispatch-traces.tsv) at a browse deadline. |
 | 6 [Release](src/Release.antt) | [3 rows](release-traces.tsv) | Serve after sender drop | Loopback HTTP with queued release, drop or forced expiry. |
 | 7 [Socket](src/Socket.antt) | [11 rows](socket-traces.tsv) | Return success on timeout | Controlled backpressure. The kernel socket pacer has separate tests. |
 | 8 [Report](src/Report.antt) | [121 rows](report-traces.tsv) | Lose release or mix up receipts | Simulated wake and [8 rows](overlap-traces.tsv) with two real imports. |
@@ -175,6 +175,45 @@ edits accepting `NCF` or reporting zero transitions for `NCRFD`.
 The nine observer and recording transport tests each passed ten ordinary
 and ten loaded runs on Linux. The loaded runs shared eight CPUs with
 eight pinned busy processes. The simulated marker order is deterministic.
+
+#### Can a browse request still be waiting when the player has not opened?
+
+Yes. At the 500 ms browse deadline, authorization can be outstanding even
+when both the visible source and the number of opens are unchanged.
+`cat5_dispatch_surface_safe` proves that for arbitrary modeled event
+sequences, a quiet verdict for a surface entails zero pending requests
+and zero publications for that surface since the baseline. It also
+identifies which side of the deadline was observed. A quiet verdict
+before the deadline cannot exclude a later dispatch.
+
+The [5 rows](dispatch-traces.tsv) give the event prefix, main verdict,
+auxiliary verdict and auxiliary open delta. Verdicts 0 and 1 mean no
+dispatch before and at or after the deadline respectively. Verdicts 2
+and 3 mean a dispatch has been seen at the corresponding checkpoint.
+
+| Prefix | Observation in the isolated Rust replay |
+| --- | --- |
+| `-` | Just after Up, neither surface has a new request. |
+| `T` | At 499 ms, both counters and the auxiliary source are unchanged. |
+| `TLA` | At 500 ms the auxiliary request has entered authorization. Holding the reply keeps the open count unchanged. |
+| `TLAQ` | Releasing authorization allows the source to change and the player to open once. |
+| `TL` | A separate Up arms the timer. Close the window, reuse its slot and advance past the deadline. Neither surface dispatches. |
+
+The [replay](../../crates/iptv-app/tests/app/guide_player_windows.rs)
+samples the two request counters before each Up, including before closing
+and reopening the window. The last row measures opens relative to the
+replacement's own initial publication. The model covers browse dispatches
+recorded by the live tune owner. It assumes monotone counters without
+wraparound and counts an unpublished request as pending even if canceled.
+Direct tile creation and reauthorization can open a player through other
+paths. Source and open assertions remain necessary. The model assumes the
+clock events and cannot establish that a platform delivers timers on time.
+
+Changing the auxiliary verdict at `TLA` to quiet failed both the
+generated AnTT proof and the Rust replay. AnTT also rejected dropping
+the auxiliary count or consulting opens instead. The restored replay
+passed ten ordinary and ten loaded Linux runs with eight busy processes
+sharing the same eight CPUs.
 
 ### Category 12 — Can another caller take my receiver?
 
