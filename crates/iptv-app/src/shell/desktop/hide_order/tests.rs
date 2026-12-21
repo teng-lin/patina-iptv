@@ -74,6 +74,7 @@ fn harness(
     cleanup(move || drop(directory));
     let intent = runtime.cast_intent();
     let owner = Owner::current();
+    let close = DesktopClose::new(owner);
     let (store, native) = crate::root::player::build_player_store();
     let shared = SharedStore::new();
     let chrome = crate::root::chrome::build_chrome_store(owner, shared.settings_facts());
@@ -156,7 +157,7 @@ fn harness(
             native.main().source.with(Option::is_some),
             chrome.mode(),
             observe_runtime.cast_intent(),
-            main_hidden(),
+            close.hidden(),
             pip.in_window(),
             guide.and_then(|guide| guide.autoplay_held()),
             parental.is_some_and(|parental| parental.is_open()),
@@ -171,11 +172,7 @@ fn harness(
                 .h(px(40.))
                 .on_press(move || {
                     with_runtime(runtime.clone(), || {
-                        DesktopClose {
-                            ui: owner,
-                            pending: stored(None),
-                        }
-                        .hide_main();
+                        close.hide_main();
                     });
                 }),
         )
@@ -191,7 +188,7 @@ fn harness(
                         intent + stops,
                         "each Stop bumps the cast intent once"
                     );
-                    assert!(main_hidden(), "the close marks the window hidden");
+                    assert!(close.hidden(), "the close marks the window hidden");
                     verified.set(true);
                 }),
         )
