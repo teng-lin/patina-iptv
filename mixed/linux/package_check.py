@@ -10,20 +10,22 @@ private D-Bus session, disposable Secret Service, and disposable HOME.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import mmap
 import os
 from pathlib import Path
 import re
 import runpy
 import shutil
-import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
-import time
 
 ROOT = Path(__file__).resolve().parents[2]
+RUNTIME_PIN = ROOT / "tools/mpv-runtime-unix/runtime-linux.json"
+STARTUP_TIMEOUT_MS = 15000
 APP_ID = "com.hantekllc.iptvrs"
 DESKTOP_TEMPLATE = """[Desktop Entry]
 Type=Application
@@ -46,22 +48,63 @@ cleanup() {
         wait "$app_pid" 2>/dev/null || true
     fi
     kill "$broker" 2>/dev/null || true
+    wait "$broker" 2>/dev/null || true
 }
 trap cleanup EXIT
 gdbus wait --session --timeout 10 org.freedesktop.secrets
 "$1" >"$2" 2>&1 &
 app_pid=$!
-elapsed=0
-while [ "$elapsed" -lt "$3" ]; do
+
+require_running() {
     if ! kill -0 "$app_pid" 2>/dev/null; then
-        wait "$app_pid"
-        exit $?
+        status=0
+        wait "$app_pid" || status=$?
+        app_pid=""
+        echo "Patina exited before completing the launch check (status $status)" >&2
+        if [ "$status" -eq 0 ]; then
+            exit 1
+        fi
+        exit "$status"
+    fi
+}
+
+startup_complete() {
+    [ -f "$1" ] &&
+    grep -Fq "iptv startup: rust root" "$1" &&
+    grep -Fq "iptv startup: settings loaded" "$1" &&
+    grep -Fq "iptv startup: store opened" "$1" &&
+    grep -Fq "iptv mpv: rendering through GTK's GL context" "$1" &&
+    grep -Fq "iptv startup: splash hidden" "$1"
+}
+
+# Readiness and dwell have independent budgets: the startup splash can take
+# longer than the default dwell to disappear.
+elapsed=0
+while ! startup_complete "$2"; do
+    require_running
+    if [ "$elapsed" -ge "$4" ]; then
+        echo "Patina did not complete startup within the launch deadline" >&2
+        exit 1
     fi
     sleep 0.25
     elapsed=$((elapsed + 250))
 done
-kill -TERM "$app_pid" 2>/dev/null || true
-wait "$app_pid" || true
+
+elapsed=0
+while [ "$elapsed" -lt "$3" ]; do
+    require_running
+    sleep 0.25
+    elapsed=$((elapsed + 250))
+done
+require_running
+kill -TERM "$app_pid"
+status=0
+wait "$app_pid" || status=$?
+app_pid=""
+# TERM is the expected termination of the smoke-test process.
+if [ "$status" -ne 0 ] && [ "$status" -ne 143 ]; then
+    exit "$status"
+fi
 """
 
 
@@ -99,6 +142,17 @@ def verify_embedded_binary(binary: Path, bundle: Path) -> list[str]:
     return needed
 
 
+def verify_pinned_mpv(library: Path) -> None:
+    """Check the library bytes against the repository pin, not its directory."""
+    if not library.is_file():
+        raise ValueError(f"Pinned libmpv.so.2 not found at {library}")
+    manifest = json.loads(RUNTIME_PIN.read_text(encoding="utf-8"))
+    with library.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    if digest != manifest["library_sha256"]:
+        raise ValueError(f"Pinned libmpv.so.2 checksum mismatch: {library}")
+
+
 def stage_package(
     binary: Path,
     mpv_lib_dir: Path,
@@ -107,8 +161,7 @@ def stage_package(
 ) -> Path:
     """Stage package-linux.sh's /opt/patina layout and archive into a tarball."""
     libmpv = mpv_lib_dir / "libmpv.so.2"
-    if not libmpv.is_file():
-        raise ValueError(f"Pinned libmpv.so.2 not found at {libmpv}")
+    verify_pinned_mpv(libmpv)
 
     opt_dir = stage_root / "opt" / "patina"
     lib_dir = opt_dir / "lib"
@@ -122,6 +175,7 @@ def stage_package(
     shutil.copy2(binary, staged_bin)
     staged_bin.chmod(0o755)
     shutil.copy2(libmpv, lib_dir / "libmpv.so.2")
+    verify_pinned_mpv(lib_dir / "libmpv.so.2")
     if shutil.which("patchelf"):
         subprocess.run(["patchelf", "--set-rpath", "$ORIGIN/lib", str(staged_bin)], check=True)
 
@@ -167,6 +221,7 @@ def verify_extracted_package(extract_root: Path) -> dict[str, str]:
         if not p.is_file():
             raise ValueError(f"Extracted package missing required file: {p}")
 
+    verify_pinned_mpv(libmpv)
     if shutil.which("desktop-file-validate"):
         subprocess.run(["desktop-file-validate", str(desktop)], check=True)
 
@@ -186,6 +241,8 @@ def verify_extracted_package(extract_root: Path) -> dict[str, str]:
 
 def launch_extracted_isolated(extract_root: Path, run_ms: int = 3500) -> tuple[int, str]:
     """Launch the extracted package under private Xvfb, D-Bus, keyring, and HOME."""
+    if run_ms <= 0:
+        raise ValueError("Launch dwell time must be positive")
     launcher = extract_root / "usr" / "bin" / "patina"
     bus_mod = runpy.run_path(str(ROOT / "tools/ci/isolated-credentials.py"))
     with tempfile.TemporaryDirectory(prefix="patina-linux-pkg-home-") as tmp:
@@ -242,8 +299,12 @@ def launch_extracted_isolated(extract_root: Path, run_ms: int = 3500) -> tuple[i
             str(launcher),
             str(log_file),
             str(run_ms),
+            str(STARTUP_TIMEOUT_MS),
         ]
-        res = subprocess.run(cmd, env=env, cwd=home, text=True, capture_output=True, timeout=30)
+        verify_pinned_mpv(extract_root / "opt/patina/lib/libmpv.so.2")
+        # Account for D-Bus readiness, startup, the requested dwell and cleanup.
+        timeout = 10 + (STARTUP_TIMEOUT_MS + run_ms) / 1000 + 5
+        res = subprocess.run(cmd, env=env, cwd=home, text=True, capture_output=True, timeout=timeout)
         log_text = log_file.read_text(encoding="utf-8", errors="replace") if log_file.is_file() else ""
         if res.stderr:
             log_text = f"{log_text}\n--- wrapper stderr ---\n{res.stderr}".strip()
@@ -276,9 +337,11 @@ def main() -> int:
         default=None,
         help="Optional working directory (cleaned automatically if omitted).",
     )
-    parser.add_argument("--run-ms", type=int, default=3500, help="Isolated launch dwell time in ms.")
+    parser.add_argument("--run-ms", type=int, default=3500, help="Post-startup isolated launch dwell time in ms.")
     parser.add_argument("--skip-launch", action="store_true", help="Verify package/extract only.")
     args = parser.parse_args()
+    if not args.skip_launch and args.run_ms <= 0:
+        parser.error("--run-ms must be positive")
 
     def run_in(work: Path) -> int:
         tsx_dir = work / "tsx"
@@ -309,9 +372,6 @@ def main() -> int:
             print(log_text)
             if rc != 0:
                 return rc
-            if "iptv startup:" not in log_text:
-                print("ERROR: expected Patina startup markers in isolated launch log", file=sys.stderr)
-                return 1
         return 0
 
     if args.work_dir:
