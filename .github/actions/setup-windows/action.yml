@@ -17,6 +17,20 @@ runs:
   using: composite
   steps:
     # nsh.rev and rust-toolchain.toml are the only places that name these pins.
+    - name: Exclude temporary and workspace directories from Defender scanning
+      shell: pwsh
+      run: |
+        $paths = @($env:TEMP, $env:TMP, $env:RUNNER_TEMP, $env:GITHUB_WORKSPACE) |
+          Where-Object { $_ -and (Test-Path -LiteralPath $_) } |
+          ForEach-Object { (Resolve-Path -LiteralPath $_).Path } |
+          Select-Object -Unique
+        foreach ($path in $paths) {
+          try {
+            Add-MpPreference -ExclusionPath $path -ErrorAction Stop
+          } catch {
+            Write-Host "Skipping Defender exclusion for ${path}: $($_.Exception.Message)"
+          }
+        }
     - name: Read the pinned NSH revision and Rust toolchain
       id: pins
       shell: pwsh
