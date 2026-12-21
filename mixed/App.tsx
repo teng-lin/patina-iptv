@@ -8,9 +8,9 @@ import { editorFor } from "./TextEditor";
 
 import type { Frame, Item } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
-import { SettingsPagesLayout } from "./SettingsPageView";
+import { SettingsPagesLayout, revealOnMount } from "./SettingsPageView";
 
-const { RecordingsPilot, SearchPilot, SettingsPilot, MixedRoot, NativeChannelList } =
+const { RecordingsPilot, SearchPilot, SettingsPilot, MixedRoot, NativeGuideGrid, NativeChannelList } =
   nativeModule<typeof import("./native")>("patina/pilot");
 const searchClear = await SearchPilot.frame();
 const sportsMain = await sportsFrame(0);
@@ -18,11 +18,10 @@ const mainRecordings = await RecordingsPilot.frame(0);
 const peerRecordings = await RecordingsPilot.frame(1);
 const main = await SettingsPilot.frame(0);
 const peer = await SettingsPilot.frame(1);
-const label = (s: string) => (
-  <Text style={{ color: PATINA_THEME.listText, fontSize: 17 }}>{s}</Text>
-);
-
 function Settings(panel: Frame) {
+  const label = (s: string) => (
+    <Text style={{ color: PATINA_THEME.listText, fontSize: 17 * panel.textFactor }}>{s}</Text>
+  );
   if (!panel.form) return null;
   if (panel.form.startsWith("vpn-")) return Vpn(panel, SettingsPilot.send);
   const send = (action: number, _id?: string) => {
@@ -37,56 +36,61 @@ function Settings(panel: Frame) {
   if (panel.form === "pages") {
     return <SettingsPagesLayout panel={panel} send={send} />;
   }
-  const button = ({
-    id,
-    title,
-    active,
-    disabled,
-    toggle,
-    action,
-  }: Pick<Item, "id" | "title" | "active" | "action"> & Partial<Item>) => (
+  const option = (item: Item) => (
     <View
-      testID={id}
+      testID={item.id}
+      ref={item.focused ? revealOnMount("center") : () => {}}
       accessible
-      role={toggle ? "switch" : "button"}
-      accessibilityState={toggle ? { checked: active } : { selected: active }}
-      accessibilityLabel={title}
-      disabled={disabled}
-      onPress={() => send(action, id)}
+      role="option"
+      accessibilityState={{ selected: item.active, disabled: item.disabled }}
+      accessibilityLabel={item.title}
+      disabled={item.disabled}
+      onPress={() => send(item.action, item.id)}
       style={{
-        backgroundColor: active ? PATINA_THEME.focusedCell : PATINA_THEME.altBg,
+        backgroundColor: item.focused ? PATINA_THEME.focusedCell : panel.altBg,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
         padding: 10,
         borderRadius: SETTINGS_LAYOUT.rowRadius,
       }}
     >
-      <Text
-        testID={(active ? "active-" : "plain-") + id}
-        style={{
-          fontSize: 16,
-          color: disabled
-            ? PATINA_THEME.disabledText
-            : active
-              ? PATINA_THEME.focusedText
-              : PATINA_THEME.listText,
-        }}
-      >
-        {title}
-      </Text>
+      <View testID={(item.focused ? "focused-" : "resting-") + item.id} style={{ flex: 1 }}>
+        <Text
+          testID={(item.active ? "active-" : "plain-") + item.id}
+          style={{ fontSize: 16 * panel.textFactor, color: item.focused ? PATINA_THEME.focusedText : PATINA_THEME.listText }}
+        >
+          {(item.active ? "✓  " : "    ") + item.title}
+        </Text>
+      </View>
+      {item.swatch ? (
+        <View
+          testID={"swatch-" + item.id}
+          style={{ width: SETTINGS_LAYOUT.swatchSize, height: SETTINGS_LAYOUT.swatchSize,
+            backgroundColor: item.swatch, borderRadius: 3 }}
+        />
+      ) : null}
     </View>
   );
-  const actionBtn = (id: string, title: string, act: number) =>
-    button({ id, title, action: act, active: false });
+  const actionBtn = (id: string, title: string, action: number) => (
+    <View testID={id} accessible role="button" accessibilityLabel={title}
+      onPress={() => send(action, id)}
+      style={{ backgroundColor: panel.altBg, padding: 10, borderRadius: SETTINGS_LAYOUT.rowRadius }}>
+      {label(title)}
+    </View>
+  );
   return (
     <View
       testID="settings-content"
-      style={{
-        flex: 1,
-        flexDirection: "row",
-        gap: 16,
-        padding: 16,
-        backgroundColor: PATINA_THEME.panelBg,
-      }}
+      style={{ flex: 1, flexDirection: "row" }}
     >
+      <View
+        testID="editor-backdrop"
+        style={{ flex: 1, backgroundColor: PATINA_THEME.scrim }}
+        onPress={() => send(panel.dismiss)}
+      />
+      <View style={{ width: panel.form === "choice" ? 400 : 480, maxWidth: "92%",
+          padding: 16, backgroundColor: panel.panelBg }}>
       <Scroll style={{ flex: 1 }} contentStyle={{ gap: 8 }}>
         {label(panel.subject)}
         {label(panel.message)}
@@ -100,12 +104,13 @@ function Settings(panel: Frame) {
             {label(panel.range)}
           </>
         ) : null}
-        {panel.options.map(button)}
+        {panel.options.map(option)}
         {["number", "confirm"].includes(panel.form)
           ? actionBtn("save", panel.save, panel.commit)
           : null}
         {actionBtn("cancel", panel.cancel, panel.dismiss)}
       </Scroll>
+      </View>
     </View>
   );
 }
@@ -120,6 +125,7 @@ mount(() => (
       sports={<View testID="tsx-sports" style={{flex:1}}>{() => Sports(sportsMain())}</View>}
       recordings={<View testID="tsx-recordings">{() => Recordings(mainRecordings())}</View>}
       peerRecordings={<View testID="tsx-peer-recordings">{() => Recordings(peerRecordings())}</View>}
+      guide={<NativeGuideGrid />}
       channels={<NativeChannelList />}
       settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsPilot, Settings)}</View>}
       peerSettings={<View testID="tsx-peer" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer, SettingsPilot, Settings)}</View>}

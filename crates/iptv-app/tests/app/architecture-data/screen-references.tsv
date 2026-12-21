@@ -147,7 +147,6 @@ library_ui::wizard_view	shell/app.rs	1
 screens::airplay	root/cast.rs	1
 screens::cast_pairing	shell/app.rs	1
 screens::channels_view	shell/app.rs	1
-screens::channels_view	shell/mixed.rs	1
 screens::parental_view	shell/app.rs	1
 screens::recordings_view	shell/app.rs	1
 screens::recordings_view	shell/mixed/recordings.rs	1

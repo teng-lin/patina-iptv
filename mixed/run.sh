@@ -9,6 +9,8 @@ bin=$(app_binary)
 "$bin" --exact desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/App.tsx
 workflows=(
+    desktop_workflows::mixed_appearance_distinguishes_focused_and_saved_colors_across_windows
+    desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
     desktop_workflows::mixed_draft_survives_peer_change_and_commits_to_disk
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility

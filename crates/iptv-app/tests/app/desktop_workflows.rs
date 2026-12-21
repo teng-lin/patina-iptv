@@ -2530,3 +2530,150 @@ fn mixed_draft_survives_peer_change_and_commits_to_disk() {
     );
     step(app.wait_for(row));
 }
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_appearance_distinguishes_focused_and_saved_colors_across_windows() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+    open_window_rail_item(app, "id:auxiliary-player-1", "Settings");
+    step(app.press("id:tsx-peer >> id:page-appearance"));
+    open_window_rail_item(app, "id:app-ui", "Settings");
+    step(app.press("id:tsx-settings >> id:page-appearance"));
+    let row = "id:tsx-settings >> id:row-appearance.accent";
+    step(app.press(row));
+    step(app.wait_for("id:tsx-settings >> id:active-option-2"));
+    step(app.wait_for("id:tsx-settings >> id:swatch-option-0"));
+    step(app.press_key("up"));
+    step(app.wait_for("id:tsx-settings >> id:focused-option-1"));
+    step(app.wait_for("id:tsx-settings >> id:active-option-2"));
+    step(app.press("id:tsx-settings >> id:editor-backdrop"));
+    step(app.press(row));
+    step(app.wait_for("id:tsx-settings >> id:active-option-2"));
+    step(app.press("id:tsx-settings >> id:option-0"));
+    wait_for_saved_global_setting(
+        app,
+        &fixture._home,
+        "appearance.accent",
+        Setting::Color("amber".into()),
+    );
+    let title = "id:tsx-settings >> id:row-appearance.accent >> text:Accent color";
+    step(app.wait_for(title));
+    let before = app.screen().span_style(title).unwrap().font_size.0;
+    step(app.press("id:tsx-settings >> id:row-appearance.font_size"));
+    step(app.press("id:tsx-settings >> id:option-2"));
+    wait_for_saved_global_setting(
+        app,
+        &fixture._home,
+        "appearance.font_size",
+        Setting::choice("large"),
+    );
+    step(app.wait_until(
+        "large type applied inside Settings",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .span_style(title)
+                .is_ok_and(|style| (style.font_size.0 / before - 1.15).abs() < 0.01)
+        },
+    ));
+    step(app.press("id:tsx-settings >> id:row-appearance.background"));
+    step(app.press("id:tsx-settings >> id:option-1"));
+    wait_for_saved_global_setting(
+        app,
+        &fixture._home,
+        "appearance.background",
+        Setting::color("black"),
+    );
+    for panel in [
+        "id:tsx-settings >> id:settings-content",
+        "id:tsx-peer >> id:settings-content",
+    ] {
+        step(app.wait_until(
+            "black theme applied to open Settings",
+            Duration::from_secs(5),
+            |screen| {
+                screen
+                    .view_style(panel)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|style| style.background_color == Some(0x171C20FF))
+            },
+        ));
+    }
+    step(app.press("id:tsx-peer >> id:row-appearance.accent"));
+    step(app.wait_for("id:tsx-peer >> id:active-option-0"));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let seen = &fixture.seen;
+    let mixed = std::env::var_os("PATINA_MIXED_BUNDLE").is_some();
+
+    let host = if mixed {
+        "id:guide-ui >> id:native-guide-host"
+    } else {
+        "id:guide-ui"
+    };
+    step(app.wait_for(&format!("{host} >> text:{}", channel(1))));
+
+    // Capture initial player identity before keyboard navigation.
+    let initial_player = seen
+        .wait(app, "main player mounted", Duration::from_secs(5), |s| {
+            s.player(0).is_some()
+        })
+        .player(0)
+        .expect("main player mounted");
+
+    // Move focus from Groups into the Guide grid, then navigate down 8 rows
+    // (exercises keyboard focus + rows ElementRef scrolling).
+    step(app.press_key("right"));
+    for _ in 0..8 {
+        step(app.press_key("down"));
+    }
+    let focused_row = format!("{host} >> text:{}", channel(8));
+    step(app.wait_for(&focused_row));
+
+    // Wheel scroll inside the native Guide grid and right-click context menu.
+    step(app.wheel(&focused_row, Point::new(px(0.0), px(600.0))));
+    step(app.wait_for(&format!("{host} >> text:{}", channel(15))));
+    step(app.right_click(&format!("{host} >> text:{}", channel(15))));
+    step(app.wait_for("id:menu-panel >> text:Add to favorites"));
+    step(app.back());
+    menu_closed(app);
+
+    // Press Enter on the focused channel to tune; verify same player NodeId & single open.
+    let opens_before = iptv_app::player_opens(0);
+    step(app.press_key("enter"));
+    step(app.run_for(SWITCH_DELAY));
+    seen.wait(
+        app,
+        "Enter from TSX-selected native Guide grid tunes on the same player",
+        Duration::from_secs(5),
+        |state| {
+            state.player(0) == Some(initial_player)
+                && iptv_app::player_opens(0) == opens_before + 1
+                && iptv_app::player_has_source(0)
+                && state.has_published_source(0)
+        },
+    );
+
+    // Return to Guide: player identity stays identical, no extra stream open, native host remains.
+    let opens_after = iptv_app::player_opens(0);
+    step(app.back());
+    step(app.wait_for(&format!("{host} >> text:{}", channel(8))));
+    seen.never("player identity changed", |s| {
+        s.player(0) != Some(initial_player)
+    });
+    assert_eq!(iptv_app::player_opens(0), opens_after);
+}

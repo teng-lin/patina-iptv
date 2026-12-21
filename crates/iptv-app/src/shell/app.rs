@@ -20,7 +20,6 @@ use crate::playback::{
     browse_playback, interruption, multiview, multiview_picker, multiview_view, pip, pip_window,
     play_bar, player, player_panels, player_windows, touch_zap, video,
 };
-#[cfg(not(feature = "mixed-pilot"))]
 use crate::screens::channels_view;
 use crate::screens::{
     cast_pairing, parental_view, recordings_view, search_view, settings_view, vod_view,
@@ -1271,7 +1270,9 @@ fn ui_layers(
         .child({
             #[cfg(feature = "mixed-pilot")]
             {
-                crate::mixed::channels(primary_surface, channels_list, kit, touch)
+                crate::mixed::channels(primary_surface, move || {
+                    channels_view::layer(channels_list, kit, touch).into_element()
+                })
             }
             #[cfg(not(feature = "mixed-pilot"))]
             {
@@ -1474,6 +1475,9 @@ fn ui_layers(
 /// screen. Every window's guide is this, over its own player.
 pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
     let stores = WindowSet::of(ui).expect("window stores provided before guide_layer");
+    #[cfg(feature = "mixed-pilot")]
+    let primary_surface =
+        matches!(&stores, WindowSet::Regular(stores) if stores.player.surface() == 0);
     let (guide_store, shared, chrome) = match stores {
         WindowSet::Regular(stores) => (stores.guide, stores.shared, stores.chrome),
         #[cfg(test)]
@@ -1555,7 +1559,17 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                     )
                     .otherwise(move || panels::group_column(guide_store, kit, touch, groups)),
                 )
-                .child(grid::guide(guide_store, kit, touch, rows)),
+                .child({
+                    let render = move || grid::guide(guide_store, kit, touch, rows).into_element();
+                    #[cfg(feature = "mixed-pilot")]
+                    {
+                        crate::mixed::guide(primary_surface, render)
+                    }
+                    #[cfg(not(feature = "mixed-pilot"))]
+                    {
+                        render()
+                    }
+                }),
         )
 }
 

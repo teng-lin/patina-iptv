@@ -39,3 +39,8 @@ PATINA_RUST_PEER=1 PATINA_MIXED_BUNDLE="$dir/single/bundle.js" "$bin" --exact "$
 python3 mixed/probe.py "$dir/probe.tsx"
 "$cli" build "$dir/probe.tsx" -o "$dir/probe"
 PATINA_STALE_PROBE=1 PATINA_MIXED_BUNDLE="$dir/probe/bundle.js" "$bin" --exact "$settings"
+
+# Native performance surfaces remain usable with both optional slots omitted.
+sed '/guide={<NativeGuideGrid/d; /channels={<NativeChannelList/d' mixed/App.tsx >"$dir/no-native-slots.tsx"
+"$cli" build "$dir/no-native-slots.tsx" -o "$dir/no-native-slots"
+PATINA_MIXED_BUNDLE="$dir/no-native-slots/bundle.js" "$bin" --exact "$settings" desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows --test-threads=1

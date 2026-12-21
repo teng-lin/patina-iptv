@@ -1,20 +1,18 @@
 //! Opt-in integration pilot. The Rust root still owns windows and player surfaces.
-use crate::kit::facts::{Kit, TouchHook};
+use std::rc::Rc;
 mod recordings;
 mod search;
 mod session;
 mod settings;
 mod sports;
 
-use crate::screens::channels_view;
 use settings::SettingsPilot;
-
-use crate::stores::channels_list::ChannelsListStore;
 
 use nsh_core::prelude::*;
 
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct MixedRootProps {
+    pub guide: Prop<Option<Slot>>,
     pub channels: Prop<Option<Slot>>,
     pub sports: Prop<Option<Slot>>,
     pub recordings: Prop<Option<Slot>>,
@@ -31,12 +29,15 @@ pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
     crate::shell::app::app_content()
 }
 
-#[derive(Clone, Copy)]
-struct Channels(ChannelsListStore, Kit, TouchHook);
+// The window owns both factories. JS selects placement without seeing stores or rows.
+#[derive(Clone)]
+struct Channels(Rc<dyn Fn() -> AnyElement>);
+#[derive(Clone)]
+struct Guide(Rc<dyn Fn() -> AnyElement>);
 
 #[component]
 pub fn NativeChannelList() -> impl IntoElement {
-    let Channels(store, kit, touch) = global::<Option<Channels>>()
+    let Channels(render) = global::<Option<Channels>>()
         .get_untracked()
         .expect("channel slot placed under app");
     view()
@@ -44,31 +45,67 @@ pub fn NativeChannelList() -> impl IntoElement {
         .inset_0()
         .test_id("native-channel-host")
         .pointer_events(PointerEvents::BoxNone)
-        .child(channels_view::layer(store, kit, touch))
+        .child(render())
+}
+#[component]
+pub fn NativeGuideGrid() -> impl IntoElement {
+    let Guide(render) = global::<Option<Guide>>()
+        .get_untracked()
+        .expect("guide slot placed under app");
+    view().flex_1().test_id("native-guide-host").child(render())
 }
 
-pub(crate) fn channels(
-    primary: bool,
-    store: ChannelsListStore,
-    kit: Kit,
-    touch: TouchHook,
-) -> impl IntoElement {
-    if primary && let Some(props) = global::<Option<MixedRootProps>>().get_untracked() {
-        global::<Option<Channels>>().set(Some(Channels(store, kit, touch)));
-        cleanup(|| global::<Option<Channels>>().set(None));
+pub(crate) fn channels(primary: bool, render: impl Fn() -> AnyElement + 'static) -> AnyElement {
+    if primary
+        && let Some(props) = global::<Option<MixedRootProps>>().get_untracked()
+        && props.channels.get_untracked().is_some()
+    {
+        let host = global::<Option<Channels>>();
+        let binding = Channels(Rc::new(render));
+        host.set(Some(binding.clone()));
+        cleanup(move || {
+            if host
+                .get_untracked()
+                .is_some_and(|current| Rc::ptr_eq(&current.0, &binding.0))
+            {
+                host.set(None);
+            }
+        });
         return props.channels.place(|s| {
             s.absolute()
                 .inset_0()
                 .pointer_events(PointerEvents::BoxNone)
         });
     }
-    channels_view::layer(store, kit, touch).into_element()
+    render()
+}
+
+pub(crate) fn guide(primary: bool, render: impl Fn() -> AnyElement + 'static) -> AnyElement {
+    if primary
+        && let Some(props) = global::<Option<MixedRootProps>>().get_untracked()
+        && props.guide.get_untracked().is_some()
+    {
+        let host = global::<Option<Guide>>();
+        let binding = Guide(Rc::new(render));
+        host.set(Some(binding.clone()));
+        cleanup(move || {
+            if host
+                .get_untracked()
+                .is_some_and(|current| Rc::ptr_eq(&current.0, &binding.0))
+            {
+                host.set(None);
+            }
+        });
+        return props.guide.place(|s| s.flex_1());
+    }
+    render()
 }
 
 pub fn registry() -> Registry {
     let mut r = Registry::ui_set("patina/pilot");
     r.register::<MixedRoot>()
         .register::<NativeChannelList>()
+        .register::<NativeGuideGrid>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
         .module::<recordings::RecordingsPilot>()

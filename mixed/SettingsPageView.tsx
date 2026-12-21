@@ -27,7 +27,7 @@ function scrollStateFor(panel: Frame): ScrollState {
   return state;
 }
 
-function revealOnMount(vertical: "center" | "nearest") {
+export function revealOnMount(vertical: "center" | "nearest") {
   return (node: ViewRef | null) => {
     node?.reveal({ vertical, animated: false });
   };
@@ -42,13 +42,13 @@ function restoreScroll(getY: () => number) {
   };
 }
 
-function pageTab(item: Item, send: SendAction, anyPageFocused: boolean) {
+function pageTab(panel: Frame, item: Item, send: SendAction, anyPageFocused: boolean) {
   const focused = Boolean(item.focused);
   const label = item.label || item.title;
   const textColor = focused
     ? PATINA_THEME.focusedText
     : item.active
-      ? PATINA_THEME.accentLight
+      ? panel.accentLight
       : item.disabled
         ? PATINA_THEME.disabledText
         : PATINA_THEME.listText;
@@ -76,13 +76,13 @@ function pageTab(item: Item, send: SendAction, anyPageFocused: boolean) {
         backgroundColor: focused
           ? PATINA_THEME.focusedCell
           : item.active
-            ? PATINA_THEME.altBg
+            ? panel.altBg
             : "transparent",
       }}
     >
       <Text
         testID={(item.active ? "active-" : "plain-") + item.id}
-        style={{ fontSize: 16, color: textColor }}
+        style={{ fontSize: 16 * panel.textFactor, color: textColor }}
       >
         {item.title}
       </Text>
@@ -90,7 +90,7 @@ function pageTab(item: Item, send: SendAction, anyPageFocused: boolean) {
   );
 }
 
-function rowItem(item: Item, send: SendAction) {
+function rowItem(panel: Frame, item: Item, send: SendAction) {
   const label = item.label || item.title;
   if (item.heading) {
     return (
@@ -101,7 +101,7 @@ function rowItem(item: Item, send: SendAction) {
         accessibilityLabel={label}
         style={{ paddingTop: 10, paddingBottom: 4, paddingHorizontal: 12 }}
       >
-        <Text style={{ fontSize: 13, color: PATINA_THEME.secondaryText }}>
+        <Text style={{ fontSize: 13 * panel.textFactor, color: PATINA_THEME.secondaryText }}>
           {item.title}
         </Text>
       </View>
@@ -166,10 +166,10 @@ function rowItem(item: Item, send: SendAction) {
             borderColor: titleColor,
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: item.active ? PATINA_THEME.accentMain : "transparent",
+            backgroundColor: item.active ? panel.accentMain : "transparent",
           }}
         >
-          <Text style={{ fontSize: 13, color: PATINA_THEME.brightText }}>
+          <Text style={{ fontSize: 13 * panel.textFactor, color: PATINA_THEME.brightText }}>
             {item.active ? "✓" : ""}
           </Text>
         </View>
@@ -177,12 +177,12 @@ function rowItem(item: Item, send: SendAction) {
       <View style={{ flex: 1, gap: 2 }}>
         <Text
           testID={(item.active ? "active-" : "plain-") + item.id}
-          style={{ fontSize: 16, color: titleColor }}
+          style={{ fontSize: 16 * panel.textFactor, color: titleColor }}
         >
           {item.title}
         </Text>
         {note ? (
-          <Text style={{ fontSize: 13, color: noteColor }}>{note}</Text>
+          <Text style={{ fontSize: 13 * panel.textFactor, color: noteColor }}>{note}</Text>
         ) : null}
       </View>
       {swatch ? (
@@ -198,7 +198,7 @@ function rowItem(item: Item, send: SendAction) {
         />
       ) : null}
       {value ? (
-        <Text style={{ fontSize: 15, color: valueColor(value, focused, item.disabled) }}>
+        <Text style={{ fontSize: 15 * panel.textFactor, color: valueColor(value, focused, item.disabled, panel.accentLight) }}>
           {value}
         </Text>
       ) : null}
@@ -230,12 +230,12 @@ function rowItem(item: Item, send: SendAction) {
         borderRadius: SETTINGS_LAYOUT.roundButtonSize / 2,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: btnFocused ? PATINA_THEME.focusedCell : PATINA_THEME.altBg,
+        backgroundColor: btnFocused ? PATINA_THEME.focusedCell : panel.altBg,
       }}
     >
       <Text
         style={{
-          fontSize: 16,
+          fontSize: 16 * panel.textFactor,
           color: btnFocused ? PATINA_THEME.focusedText : PATINA_THEME.brightText,
         }}
       >
@@ -287,14 +287,14 @@ export function SettingsPagesLayout(props: {
           paddingHorizontal: SETTINGS_LAYOUT.panelPaddingX,
           paddingVertical: SETTINGS_LAYOUT.panelPaddingY,
           gap: SETTINGS_LAYOUT.panelGap,
-          backgroundColor: PATINA_THEME.panelBg,
+          backgroundColor: panel.panelBg,
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-          <Text style={{ fontSize: 22, color: PATINA_THEME.brightText }}>
+          <Text style={{ fontSize: 22 * panel.textFactor, color: PATINA_THEME.brightText }}>
             {panel.title || "Settings"}
           </Text>
-          <Text style={{ flex: 1, fontSize: 13, color: PATINA_THEME.secondaryText }}>
+          <Text style={{ flex: 1, fontSize: 13 * panel.textFactor, color: PATINA_THEME.secondaryText }}>
             {panel.hint || ""}
           </Text>
           {probeSlot ?? null}
@@ -311,7 +311,7 @@ export function SettingsPagesLayout(props: {
               backgroundColor: PATINA_THEME.restingBg,
             }}
           >
-            <Text style={{ fontSize: 15, color: PATINA_THEME.listText }}>{closeLabel}</Text>
+            <Text style={{ fontSize: 15 * panel.textFactor, color: PATINA_THEME.listText }}>{closeLabel}</Text>
           </View>
         </View>
 
@@ -324,7 +324,7 @@ export function SettingsPagesLayout(props: {
             style={{ width: SETTINGS_LAYOUT.pagesWidth, maxWidth: "42%" }}
             contentStyle={{ gap: 4 }}
           >
-            {panel.pages.map((p) => pageTab(p, send, anyPageFocused))}
+            {panel.pages.map((p) => pageTab(panel, p, send, anyPageFocused))}
           </Scroll>
           <Scroll
             ref={restoreScroll(() => scrollState.rowsY)}
@@ -335,18 +335,18 @@ export function SettingsPagesLayout(props: {
             style={{ flex: 1 }}
             contentStyle={{ gap: 4 }}
           >
-            {panel.rows.map((r) => rowItem(r, send))}
+            {panel.rows.map((r) => rowItem(panel, r, send))}
           </Scroll>
         </View>
 
         <View
           style={{
-            height: SETTINGS_LAYOUT.footerHeight,
+            height: SETTINGS_LAYOUT.footerHeight * Math.max(1, panel.textFactor),
             paddingHorizontal: 4,
             justifyContent: "center",
           }}
         >
-          <Text testID="settings-help" style={{ fontSize: 15, color: PATINA_THEME.secondaryText }}>
+          <Text testID="settings-help" style={{ fontSize: 15 * panel.textFactor, color: PATINA_THEME.secondaryText }}>
             {panel.message}
           </Text>
         </View>

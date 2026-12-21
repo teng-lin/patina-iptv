@@ -11,6 +11,8 @@ pub(crate) mod pilot;
 #[derive(Clone, Copy)]
 pub(crate) struct Model {
     store: SettingsStore,
+    #[cfg(feature = "mixed-pilot")]
+    kit: Option<crate::kit::facts::Kit>,
     pub(super) rows: Memo<Vec<SettingsRowView>>,
     pub(super) pages: Memo<(Vec<SettingsPageView>, Option<usize>, bool)>,
 }
@@ -33,6 +35,8 @@ impl Model {
         });
         Self {
             store,
+            #[cfg(feature = "mixed-pilot")]
+            kit: None,
             rows: computed(move || store.rows_view()),
             pages: computed(move || store.pages_view()),
         }

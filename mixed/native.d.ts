@@ -14,6 +14,11 @@ export interface Command {
 }
 
 export interface Frame {
+  panelBg: string;
+  altBg: string;
+  accentLight: string;
+  accentMain: string;
+  textFactor: number;
   surface: number;
   version: number;
   close: number;
@@ -134,6 +139,7 @@ export interface SportsItem {
 }
 
 export interface MixedRootProps extends ComponentHostProps {
+  guide?: JSX.Element;
   channels?: JSX.Element;
   sports?: JSX.Element;
   recordings?: JSX.Element;
@@ -149,6 +155,11 @@ export interface NativeChannelListProps extends ComponentHostProps {
 }
 
 export declare const NativeChannelList: ((props: NativeChannelListProps) => JSX.Element);
+
+export interface NativeGuideGridProps extends ComponentHostProps {
+}
+
+export declare const NativeGuideGrid: ((props: NativeGuideGridProps) => JSX.Element);
 
 export interface RecordingsPilotModule {
   frame(surface: number): Promise<Accessor<RecordingsFrame>>;

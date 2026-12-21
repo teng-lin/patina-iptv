@@ -589,7 +589,7 @@ pub(crate) fn mixed_layer(
                     && super::model::pilot::supports_mixed(store)
             },
             move || {
-                bind(super::model::Model::mount(store));
+                bind(super::model::Model::mount(store).with_kit(kit));
                 view()
                     .absolute()
                     .inset_0()
@@ -606,7 +606,7 @@ pub(crate) fn mixed_layer(
                         && super::model::pilot::supports_mixed(store)
                 },
                 move || {
-                    bind(super::model::Model::mount(store));
+                    bind(super::model::Model::mount(store).with_kit(kit));
                     view()
                         .absolute()
                         .inset_0()

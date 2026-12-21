@@ -113,6 +113,11 @@ pub struct Item {
 }
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct Frame {
+    pub panel_bg: String,
+    pub alt_bg: String,
+    pub accent_light: String,
+    pub accent_main: String,
+    pub text_factor: f32,
     pub surface: u32,
     pub version: u32,
     pub close: u32,
@@ -177,6 +182,11 @@ pub(crate) fn supports_mixed(store: SettingsStore) -> bool {
 }
 
 impl Model {
+    pub(crate) fn with_kit(mut self, kit: crate::kit::facts::Kit) -> Self {
+        self.kit = Some(kit);
+        self
+    }
+
     pub(crate) fn visible(self) -> bool {
         supports_mixed(self.store)
     }
@@ -195,6 +205,15 @@ impl Model {
             save: tr("Done").into(),
             ..Frame::default()
         };
+        if let Some(kit) = self.kit {
+            kit.with_theme(|theme| {
+                f.panel_bg = format!("#{:06X}", theme.background.panel);
+                f.alt_bg = format!("#{:06X}", theme.background.alt);
+                f.accent_main = format!("#{:06X}", theme.accent.main);
+                f.accent_light = format!("#{:06X}", theme.accent.light);
+            });
+            f.text_factor = crate::kit::scale::text_factor();
+        }
         if !store.is_open() {
             let Some(focus) = blocked else {
                 return Projection::default();
@@ -326,7 +345,9 @@ impl Model {
                 .options
                 .into_iter()
                 .enumerate()
-                .map(|(i, (title, _))| Item {
+                .map(|(i, (title, swatch))| Item {
+                    focused: i == e.focus,
+                    swatch: swatch.map(|c| format!("#{c:06X}")).unwrap_or_default(),
                     action: register(Action::Editor(Edit::Pick(i))),
                     ..Item::new(format!("option-{i}"), title, i == e.selected)
                 })
@@ -334,7 +355,9 @@ impl Model {
         } else {
             f.form = "pages".into();
             f.close = register(Action::Close);
-            f.hint = store.hint(true).into();
+            f.hint = store
+                .hint(self.kit.is_none_or(|kit| kit.keys_shown()))
+                .into();
             let (pages, selected, pane_focused) = self.pages.get();
             for (i, p) in pages.iter().enumerate() {
                 let page_title = words::page(p.key);
