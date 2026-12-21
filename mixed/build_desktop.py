@@ -14,13 +14,33 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 NSH = ROOT.parent / "nsh-patina"
 PROFILES = ("debug", "release")
+SETTINGS_ENTRY = "mixed/App.tsx"
+SCREENS_ENTRY = "mixed/Lab.tsx"
+SCREENS_BRIDGE_DEPS = (
+    "/shell/mixed/search.rs",
+    "/shell/mixed/recordings.rs",
+    "/shell/mixed/sports.rs",
+    "/screens/search_view/model.rs",
+    "/screens/recordings_view/model.rs",
+    "/screens/sports_view/model.rs",
+)
+SETTINGS_ONLY_EXCLUDED_DEPS = (
+    "/shell/mixed/search.rs",
+    "/shell/mixed/sports.rs",
+    "/shell/mixed/recordings.rs",
+    "/screens/search_view/model.rs",
+    "/screens/recordings_view/model.rs",
+    "/screens/recordings_view/model/pilot.rs",
+    "/screens/sports_view/model.rs",
+    "/screens/sports_view/model/pilot.rs",
+)
 
 
 def git(*args):
     return subprocess.check_output(["git", *args], cwd=NSH, text=True).strip()
 
 
-def resolve_profile(argv=None, env=None):
+def resolve_options(argv=None, env=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--profile",
@@ -31,6 +51,11 @@ def resolve_profile(argv=None, env=None):
         "--release",
         action="store_true",
         help="Opt-in release profile build (shorthand for --profile release).",
+    )
+    parser.add_argument(
+        "--screens",
+        action="store_true",
+        help="Opt-in mixed screens desktop build (compiles mixed/Lab.tsx with mixed-screens).",
     )
     args = parser.parse_args([] if argv is None else argv)
     if args.release and args.profile is not None and args.profile != "release":
@@ -44,17 +69,22 @@ def resolve_profile(argv=None, env=None):
         profile = source_env.get("PATINA_MIXED_PROFILE", "debug")
     if profile not in PROFILES:
         raise ValueError(f"Unsupported profile: {profile!r} (expected one of {PROFILES})")
-    return profile
+    return profile, args.screens
 
 
-def build_plan(host, machine, profile="debug", root=ROOT):
+def resolve_profile(argv=None, env=None):
+    return resolve_options(argv, env)[0]
+
+
+def build_plan(host, machine, profile="debug", root=ROOT, screens=False):
     if profile not in PROFILES:
         raise ValueError(f"Unsupported profile: {profile!r} (expected one of {PROFILES})")
     ext = ".exe" if host == "Windows" else ""
-    directory = root / (
-        "target/mixed-desktop-release" if profile == "release" else "target/mixed-desktop"
-    )
+    base = "target/mixed-desktop-screens" if screens else "target/mixed-desktop"
+    directory = root / (f"{base}-release" if profile == "release" else base)
     output = directory / ("patina" + ext)
+    entry = SCREENS_ENTRY if screens else SETTINGS_ENTRY
+    feature = "mixed-screens" if screens else "mixed-ui"
     flags = []
     if host == "Darwin":
         arch = {"arm64": "aarch64", "x86_64": "x86_64"}[machine]
@@ -68,13 +98,15 @@ def build_plan(host, machine, profile="debug", root=ROOT):
         "--bin",
         "iptv-app",
         "--features",
-        "mixed-ui",
+        feature,
     ]
     if profile == "release":
         cargo_cmd.append("--release")
     cargo_cmd.extend([*flags, "--message-format=json-render-diagnostics"])
     return {
         "profile": profile,
+        "screens": screens,
+        "entry": entry,
         "ext": ext,
         "directory": directory,
         "output": output,
@@ -112,11 +144,22 @@ def _verify_profile(app, binary, profile):
     return opt_level, debug_assertions
 
 
-def publish(stage, output, profile="debug"):
+def publish(stage, output, profile="debug", screens=False, entry=None):
+    expected_entry = SCREENS_ENTRY if screens else SETTINGS_ENTRY
+    resolved_entry = expected_entry if entry is None else entry
+    if resolved_entry != expected_entry:
+        raise ValueError(
+            f"Unexpected entry point: {resolved_entry!r} (expected {expected_entry!r})"
+        )
     with (stage / "build.jsonl").open(encoding="utf-8") as log:
         app = next((m for m in map(json.loads, log)
                     if m.get("executable") and m["target"]["name"] == "iptv-app"), None)
-    if not app or "mixed-ui" not in app["features"] or "test-support" in app["features"]:
+    features = set(app["features"]) if app else set()
+    forbidden_features = {"test-support", "mixed-pilot"}
+    if not screens:
+        forbidden_features.add("mixed-screens")
+    required_features = {"mixed-ui", "mixed-screens"} if screens else {"mixed-ui"}
+    if not app or not required_features.issubset(features) or (features & forbidden_features):
         raise ValueError("Unexpected desktop artifact or features")
     binary = Path(app["executable"])
     opt_level, debug_assertions = _verify_profile(app, binary, profile)
@@ -125,18 +168,16 @@ def publish(stage, output, profile="debug"):
         present = f"/screens/settings_view/{component}.rs" in inputs
         if present != (component not in ("view", "editors")):
             raise ValueError(f"Unexpected Settings renderer dependency: {component}")
-    for lab_only in (
-        "/shell/mixed/search.rs",
-        "/shell/mixed/sports.rs",
-        "/shell/mixed/recordings.rs",
-        "/screens/search_view/model.rs",
-        "/screens/recordings_view/model.rs",
-        "/screens/recordings_view/model/pilot.rs",
-        "/screens/sports_view/model.rs",
-        "/screens/sports_view/model/pilot.rs",
-    ):
-        if lab_only in inputs:
-            raise ValueError(f"Unexpected experimental lab dependency in Settings-only build: {lab_only}")
+    if screens:
+        for bridge_dep in SCREENS_BRIDGE_DEPS:
+            if bridge_dep not in inputs:
+                raise ValueError(f"Missing screens bridge dependency: {bridge_dep}")
+    else:
+        for lab_only in SETTINGS_ONLY_EXCLUDED_DEPS:
+            if lab_only in inputs:
+                raise ValueError(
+                    f"Unexpected experimental lab dependency in Settings-only build: {lab_only}"
+                )
 
     # Concurrent Cargo builds can replace the artifact before we copy it.
     # Validate the copy, then publish with a same-filesystem rename.
@@ -151,6 +192,7 @@ def publish(stage, output, profile="debug"):
     candidate.replace(output)
     return {
         "profile": profile,
+        "entry": resolved_entry,
         "opt_level": opt_level,
         "debug_assertions": debug_assertions,
         "features": list(app["features"]),
@@ -166,33 +208,34 @@ def main(argv=None):
     if host not in ("Linux", "Darwin", "Windows"):
         raise SystemExit("Expected a desktop host")
     try:
-        profile = resolve_profile(sys.argv[1:] if argv is None else argv)
+        profile, screens = resolve_options(sys.argv[1:] if argv is None else argv)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     if git("rev-parse", "HEAD") != Path("nsh.rev").read_text().strip() or git(
         "status", "--porcelain", "--untracked-files=no"
     ):
         raise SystemExit("Use a clean sibling nsh-patina at the revision in nsh.rev")
-    plan = build_plan(host, platform.machine(), profile=profile, root=ROOT)
+    plan = build_plan(host, platform.machine(), profile=profile, root=ROOT, screens=screens)
     cli = os.getenv("NSH_CLI") or str(NSH / "target/release" / ("nsh" + plan["ext"]))
     directory = plan["directory"]
     directory.mkdir(parents=True, exist_ok=True)
     output = plan["output"]
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         stage = Path(tmp)
-        subprocess.run([cli, "check", "mixed/App.tsx"], check=True)
-        subprocess.run([cli, "build", "mixed/App.tsx", "-o", stage], check=True)
+        subprocess.run([cli, "check", plan["entry"]], check=True)
+        subprocess.run([cli, "build", plan["entry"], "-o", stage], check=True)
         env = dict(os.environ, PATINA_COMPILED_UI=str(stage / "bundle.js"))
         env.setdefault("CARGO_TARGET_DIR", str(directory / "cargo"))
         with (stage / "build.jsonl").open("wb") as log:
             subprocess.run(plan["cargo_cmd"], stdout=log, env=env, check=True)
-        manifest = publish(stage, output, profile=profile)
+        manifest = publish(stage, output, profile=profile, screens=screens, entry=plan["entry"])
         manifest_tmp = stage / "artifact.json"
         manifest_tmp.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         manifest_tmp.replace(directory / "artifact.json")
         # Keep the exact input available for strict Clippy and diagnostics.
         (stage / "bundle.js").replace(directory / "bundle.js")
-    print(f"Built {output} ({profile})")
+    mode = f"{profile}, screens" if screens else profile
+    print(f"Built {output} ({mode})")
 
 
 if __name__ == "__main__":
