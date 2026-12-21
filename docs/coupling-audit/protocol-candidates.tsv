@@ -1,0 +1,298 @@
+file	caller	first	second	disposition	rationale
+guide/guide_clock.rs	tick	root::guide::focus_now	root::guide::command	workflow	The minute timer compares the Guide focus minute before sending Tick with the displayed list.
+guide/lists.rs	arm_hint	root::guide::focus_untracked	root::guide::command	workflow	The group hint timer checks its generation and the Guide hint flag before clearing the hint.
+guide/lists.rs	bind	root::guide::focus_pane	root::guide::command	workflow	The Guide effect drops preview focus when the focused pane is Preview and the player or layout can no longer support it.
+guide/lists.rs	favorites_changed	root::guide::list_entry_untracked	root::guide::focus_untracked	workflow	The favorites update rebuilds only when the shown or deferred group follows Favorites or Recent membership.
+guide/lists.rs	focused_channel	root::guide::focus_channel	root::guide::list_channel	reads	The Guide focus row is translated to a catalog channel through the displayed list.
+guide/lists.rs	into_resume_list	root::guide::command	root::guide::list_rc_untracked	workflow	After choosing and rebuilding the resumed group, the Guide checks the rebuilt list for the resumed channel before focusing it.
+guide/lists.rs	into_resume_list	root::guide::focus_untracked	root::guide::command	workflow	The Guide only selects and rebuilds a different group when the resumed channel's destination differs from current group focus.
+guide/lists.rs	into_resume_list	root::guide::focus_untracked	root::guide::list_rc_untracked	workflow	The resume path uses current group focus to decide whether to rebuild, then checks the resulting list for the resumed channel.
+guide/lists.rs	into_resume_list	root::guide::settle_opening	root::guide::command	workflow	Settling startup opening supplies the aggregate fallback before the Guide selects the resumed group.
+guide/lists.rs	into_resume_list	root::guide::settle_opening	root::guide::focus_untracked	workflow	Startup opening can supply a fallback destination, which the Guide compares with the group currently focused.
+guide/lists.rs	into_resume_list	root::guide::settle_opening	root::guide::list_rc_untracked	workflow	The opening result supplies the resume fallback, while final membership in the selected list gates channel focus.
+guide/lists.rs	keep_in	root::guide::focus_untracked	root::guide::list_rc_untracked	reads	The Guide snapshots focus and its shown list together for a bookmark against the catalog that built those rows.
+guide/lists.rs	navigate	root::guide::command	root::guide::bump_preview_wait	workflow	An owed group preview restores the previous grid position before starting the generation-guarded preview wait.
+guide/lists.rs	navigate	root::guide::focus_preview	root::guide::bump_preview_wait	independent	Successful FocusPreview ends Up navigation. The delayed group-preview generation belongs to the Groups path.
+guide/lists.rs	navigate	root::guide::focus_preview	root::guide::command	independent	FocusPreview can consume Guide Up. RestorePlace belongs to an owed group preview on the fallback path.
+guide/lists.rs	navigate	root::guide::focus_preview	root::guide::focus_untracked	independent	FocusPreview tries to move into the player preview. The later focus read chooses between group deferral and ordinary navigation.
+guide/lists.rs	navigate	root::guide::focus_untracked	root::guide::bump_preview_wait	workflow	The Guide snapshots the Groups pane and current position before deferring a preview under a fresh generation.
+guide/lists.rs	navigate	root::guide::focus_untracked	root::guide::command	workflow	The Groups navigation keeps the old channel, cursor and window until the deferred list takes over.
+guide/lists.rs	rail	root::shared::has_vod	root::shared::any_vod	reads	Rail composition consumes both the shown playlist's VOD availability and library-wide VOD availability.
+guide/lists.rs	rail	root::shared::library_version	root::shared::any_vod	reads	The library version invalidates rail composition, which uses the library-wide VOD fact for discovery rows.
+guide/lists.rs	rail	root::shared::library_version	root::shared::has_vod	reads	The library version invalidates rail composition, which uses shown playlist VOD availability for its catalog rows.
+guide/lists.rs	rebuild_in	root::guide::focus_untracked	root::guide::focus_channel	workflow	An owed group preview suppresses capture of the old focused channel key during a requested focus-preserving rebuild.
+guide/lists.rs	rebuild_in	root::guide::list_entry_untracked	root::guide::command	workflow	ReplaceList keeps scroll only for the same displayed entry when a preview is not owed.
+guide/lists.rs	rebuild_in	root::guide::list_entry_untracked	root::guide::focus_channel	workflow	The displayed-entry check determines whether a preview is owed, which gates preserving the focused channel key.
+guide/lists.rs	rebuild_in	root::guide::list_entry_untracked	root::guide::focus_untracked	repeated	Like guide::lists::settle, reads the shown entry and focus and asks pending_preview whether the focused group owes a list.
+guide/lists.rs	restore	root::guide::defaults	root::guide::store	workflow	Catalog restore combines startup opening defaults and the active game guide to choose the list and focus it publishes.
+guide/lists.rs	settle	root::guide::list_entry_untracked	root::guide::focus_untracked	repeated	Like guide::lists::rebuild_in, reads the shown entry and focus and asks pending_preview whether the focused group owes a list.
+guide/missing_favorites.rs	shown_missing	root::shared::list_version	root::shared::guide_data	reads	List membership changes and Guide data publications both invalidate the missing-favorites projection.
+playback/archive_playback.rs	Choice::resolve_in	root::guide::list_id_untracked	root::guide::focus_now_untracked	workflow	A captured browse replay must still belong to the same list, then the Guide minute is used to revalidate its captured airing.
+playback/archive_playback.rs	select	root::player::try_player	root::player::surface_play_untracked	workflow	After fallback admission, a new player session and matching surface playback gate presenting the replay and missing-handler notice.
+playback/browse_playback.rs	arm	root::guide::browse_deadline_untracked	root::guide::browse_playback_untracked	workflow	The browse timer is armed from the current deadline and retains a switch ticket only for a pending tune, then rechecks both on wake.
+playback/browse_playback.rs	bind	root::guide::focus	root::guide::command	workflow	The pan-anchor effect clears its anchor when the new Guide focus and channel no longer satisfy the held pan.
+playback/browse_playback.rs	bind	root::guide::focus	root::guide::list_len	reads	The pan-anchor effect observes both Guide focus and list length so it can recheck the focused row's channel when rows change.
+playback/browse_playback.rs	bind	root::guide::focus	root::guide::pan_anchor_untracked	workflow	The pan-anchor effect compares current focus and channel identity with the stored anchor's holds predicate.
+playback/browse_playback.rs	bind	root::guide::list_len	root::guide::command	workflow	List length invalidates the pan-anchor check so a row change can trigger SetPanAnchor(None).
+playback/browse_playback.rs	bind	root::guide::list_len	root::guide::pan_anchor_untracked	workflow	The pan-anchor cleanup reacts to list length so a held anchor is checked against the current row's channel after list changes.
+playback/browse_playback.rs	bind	root::guide::pan_anchor_untracked	root::guide::command	workflow	The Guide clears its stored pan anchor only after the anchor no longer holds for the current focus and channel.
+playback/browse_playback.rs	bind	root::player::command	root::player::surface_channel_mode	independent	CancelPendingZap retires an invalid zap. Surface playback independently supplies the already-playing live key to BrowseFocus.
+playback/browse_playback.rs	bind	root::player::pending_zap	root::player::command	workflow	The browse effect cancels a pending zap when its library source differs or its captured channel no longer resolves.
+playback/browse_playback.rs	bind	root::player::pending_zap	root::player::surface_channel_mode	independent	The pending zap is checked for staleness. The surface's current live key separately informs the BrowseFocus policy.
+playback/browse_playback.rs	bind	root::shared::guide_data	root::shared::library_shown	repeated	Like browse_playback::current, the effect observes Guide data and checks a pending zap against the shown source and current channel resolution.
+playback/browse_playback.rs	bind	root::shared::guide_data	root::shared::now_ms	independent	Guide data invalidates choice resolution. The app clock separately timestamps the BrowseFocus policy update.
+playback/browse_playback.rs	bind	root::shared::library_shown	root::shared::now_ms	independent	Shown-library identity gates pending zap cleanup. The clock stamps BrowseFocus after the target is derived.
+playback/browse_playback.rs	current	root::guide::focus	root::guide::pan_anchor	workflow	A non-live Guide focus yields a browse target only if the pan anchor still holds the same channel and focus.
+playback/browse_playback.rs	current	root::guide::focus_pane	root::guide::focus	workflow	The Guide branch accepts only the Guide pane, then checks focused airing and channel before capturing a browse target.
+playback/browse_playback.rs	current	root::guide::focus_pane	root::guide::pan_anchor	workflow	Within the Guide pane, a panned non-live focus still qualifies only while its pan anchor holds.
+playback/browse_playback.rs	current	root::shared::guide_data	root::shared::library_shown	repeated	Like browse_playback::bind, current tracks Guide data and checks a pending zap's shown source and channel resolution, after its context gate.
+playback/browse_playback.rs	full	root::channels_list::is_open	root::channels_list::close	repeated	Browse fullscreen and pip::entered both guard ChannelsListStore::close on open state because close fires on_list_closed. Browse then presents Watch.
+playback/browse_playback.rs	policy_for	root::guide::autoplay_held	root::guide::command	workflow	Keep autoplay disabled while focus is absent or still on the held channel, then clear the hold after focus moves.
+playback/browse_playback.rs	policy_for	root::guide::store	root::guide::autoplay_held	reads	The Guide store's game-guide fact and held channel are separate inputs to the autoplay policy.
+playback/browse_playback.rs	policy_for	root::guide::store	root::guide::command	independent	The game-guide fact disables autoplay, while ClearAutoplayHold only follows the held-channel comparison.
+playback/browse_playback.rs	run	root::guide::browse_playback_untracked	root::guide::command	workflow	Save the BrowsePlayback state before tune admission and restore it with SetBrowsePlayback afterward.
+playback/browse_playback.rs	run	root::guide::browse_playback_untracked	root::guide::list_rc_untracked	independent	The BrowsePlayback snapshot survives tune admission. The list read separately supplies rows for the channel drawer after a player zap.
+playback/browse_playback.rs	run	root::guide::browse_tick	root::guide::browse_playback_untracked	workflow	Browse tick must produce an eligible Tune before run snapshots state for a new live admission.
+playback/browse_playback.rs	run	root::guide::browse_tick	root::guide::command	workflow	BrowseSelect records an explicit choice before browse tick consumes it and returns the next effect.
+playback/browse_playback.rs	run	root::guide::browse_tick	root::guide::list_rc_untracked	workflow	A resolved player-surface Tune returned by browse tick supplies the channel whose drawer follows current Guide rows.
+playback/browse_playback.rs	run	root::guide::command	root::guide::browse_playback_untracked	workflow	BrowseSelect records the choice, then run can preserve browse state across the resulting tune.
+playback/browse_playback.rs	run	root::guide::command	root::guide::browse_tick	workflow	The tick's Tune outcome controls whether run restores BrowsePlayback after admission or reports BrowsePlaying inline.
+playback/browse_playback.rs	run	root::guide::command	root::guide::list_rc_untracked	independent	Guide commands record selection and preserve preview state. The row list feeds drawer follow on the player-zap route.
+playback/external_player.rs	cancel_pending	root::external_player::supersede	root::external_player::active	workflow	Cancel external resolution, supersede the ticket and clear the pending target before dropping any retired active handoff.
+playback/external_player.rs	connect_handoff	root::external_player::active	root::external_player::activate	workflow	Close and await any previous transport, recheck current authority across waits, reserve a lease and activate the admitted handoff or recover playback.
+playback/interruption.rs	heard	root::multiview::is_open	root::multiview::tile_on	reads	Audio interruption maps audible surfaces to tile pause owners only while the grid is open, with a surface-zero fallback.
+playback/multiview.rs	account_streams	root::shared::settings_version	root::shared::account_streams	reads	The two signals invalidate the playing channel's stream-limit projection on settings or provider-report changes.
+playback/multiview.rs	apply_step	root::multiview::pick_main_tile	root::multiview::open_picker	independent	A completed Picked step can retune surface zero. Opening a picker follows a PickChannel outcome from a different step.
+playback/multiview.rs	apply_step	root::multiview::step	root::multiview::open_picker	workflow	Apply the Multiview store's step and present the picker only for its PickChannel outcome.
+playback/multiview.rs	apply_step	root::multiview::step	root::multiview::pick_main_tile	workflow	Use the store step's changed assignments to route a confirmed surface-zero pick through the main-tile tune path.
+playback/multiview.rs	audible	root::player_windows::player_on	root::player_windows::is_on	reads	Map the surface to its sound-owner key, suppress hidden detour tiles and read that player's sound preference.
+playback/multiview.rs	availability	root::player::surface	root::player::playing	reads	Main surface and active-channel presence are separate inputs to the presentation capability check.
+playback/multiview.rs	end_keeping	root::multiview::tile_surfaces_untracked	root::multiview::command	workflow	Read the tile surfaces, stop only nonzero tiles, then clear the Multiview session with the retained sound owner.
+playback/multiview.rs	leave	root::player::command	root::player::playing_untracked	workflow	Check whether the selected channel stays on surface zero before transferring its pause, then recheck playback after ending the grid.
+playback/multiview.rs	leave	root::player::paused_untracked	root::player::command	workflow	Only change the retained main stream's pause when the tile pause differs, before clearing the grid.
+playback/multiview.rs	leave	root::player::paused_untracked	root::player::playing_untracked	reads	The main channel identifies whether playback is retained. The main pause is compared only for that retained stream.
+playback/multiview.rs	leave	root::player::playing_untracked	root::player::command	workflow	The retained-channel check gates SetPaused, then the final channel check determines whether to retune after cleanup.
+playback/multiview.rs	leave	root::player::playing_untracked	root::player::paused_untracked	reads	The second playing read occurs after grid cleanup to decide retuning. The earlier pause read supports the retained-stream transfer.
+playback/multiview.rs	open	root::player::surface_play_untracked	root::player::command	workflow	Read the current surface play, take its live channel and unpause the player before installing the new grid.
+playback/multiview.rs	resume	root::player::paused_untracked	root::player::command	workflow	Snapshot fullscreen pause before clearing player pause and pass the saved pause to Multiview Resume.
+playback/multiview.rs	sports_state	root::player::playback	root::player::paused	reads	Require live playback, then copy the main pause only when building a fresh Sports grid.
+playback/multiview.rs	sports_state	root::player::playback	root::player::playing	reads	Live mode and current channel are inputs to Sports staging, after native readiness has been confirmed.
+playback/multiview.rs	sports_state	root::player::playback	root::player::try_player	reads	Require live mode before consulting the Player store for cast, on-demand and publication readiness in Sports staging.
+playback/multiview.rs	sports_state	root::player::playing	root::player::paused	reads	The active channel seeds a fresh grid and the main pause initializes that channel's first tile.
+playback/multiview.rs	sports_state	root::player::surface	root::player::paused	reads	The caller must own surface zero. Main pause is consumed only to seed a fresh Sports grid.
+playback/multiview.rs	sports_state	root::player::surface	root::player::playback	reads	Surface zero and live mode are two gates of the Sports staging preflight.
+playback/multiview.rs	sports_state	root::player::surface	root::player::playing	reads	The main surface check scopes the current-channel identity used to validate or initialize the Sports grid.
+playback/multiview.rs	sports_state	root::player::surface	root::player::try_player	reads	The surface check restricts the Sports path to main playback before accessing its Player context.
+playback/multiview.rs	sports_state	root::player::try_player	root::player::paused	reads	The Player context establishes readiness. The main pause initializes a fresh grid after preflight succeeds.
+playback/multiview.rs	sports_state	root::player::try_player	root::player::playing	reads	The Player context establishes that the main stream is published and playing before the channel row is read for staging.
+playback/multiview/lifecycle.rs	dismiss_picker	root::multiview::picker_is_open	root::multiview::picker_command	workflow	If Search is not picking and the Multiview picker is open, issue its Close command before the channel-list fallback.
+playback/multiview/lifecycle.rs	dismiss_picker	root::search::picking	root::search::close	workflow	An active Search picker is dismissed first, ahead of the Multiview picker and optional channel-list fallback.
+playback/multiview/lifecycle.rs	follow	root::multiview::retain_surfaces	root::multiview::command	workflow	Resolve tile keys, retain valid assignments and stop removed surfaces before clearing an empty grid and returning to browse.
+playback/multiview/pointer.rs	chrome_shows	root::chrome::mode	root::chrome::keys_shown	reads	Fullscreen mode and absence of key chrome are visibility inputs for the Multiview pointer toolbar.
+playback/pip.rs	bind_for	root::pip::configure_unsupported	root::pip::configure_desktop	independent	Desktop configures app PiP. Non-desktop hosts without native PiP report unsupported, while Android and iPad wait for native reports.
+playback/pip.rs	enter	root::pip::request	root::pip::disabled_reason_untracked	workflow	Request PiP from its store, then read the same capability's disabled reason only if admission declines.
+playback/pip.rs	entered	root::channels_list::is_open_untracked	root::channels_list::close	repeated	PiP entry and browse_playback::full both guard ChannelsListStore::close on open state because close fires on_list_closed. PiP then normalizes Multiview.
+playback/player.rs	Player::record_live_history	root::shared::library_shown_untracked	root::shared::apply	workflow	Live tune's earned history checks the current key, persists under the shown library when due, and invalidates favorites only on a key change.
+playback/player.rs	apply_pause	root::player::try_player	root::player::command	workflow	The window player routes pause to Cast first, then locally retries an ended item on Play or changes pause and checkpoints progress.
+playback/player.rs	follow_playing	root::player::player	root::player::command	repeated	Like row_dropped, follows the main player's stored key through the guide and sets the remapped row or stops when the key is gone.
+playback/player.rs	follow_playing	root::player::playing_untracked	root::player::command	workflow	The data-version callback skips multiview and idle playback, then uses the displayed row to avoid a redundant SetPlaying after remapping.
+playback/player.rs	follow_playing	root::player::playing_untracked	root::player::player	workflow	The current row establishes that playback is active and provides the comparison baseline. The player's stable key carries identity across refresh.
+playback/player.rs	play_recording	root::player::try_player	root::player::command	repeated	Like play_vod, requires a player and Cast permission, runs depart_for_on_demand, publishes the item unpaused, and starts a new health session.
+playback/player.rs	play_vod	root::player::try_player	root::player::command	repeated	Like play_recording, requires a player and Cast permission, runs depart_for_on_demand, publishes the item unpaused, and starts a new health session.
+playback/player.rs	reauthorize	root::player::main_choice_waiting	root::player::opener_reopens	workflow	A pending main tune defers transport restoration. Only with no waiting main choice does Sports get first refusal on a session reopen.
+playback/player.rs	reauthorize	root::player::main_choice_waiting	root::player::report	workflow	A waiting tune receives MainDisplaced for the current session and returns. Ordinary main continuation reports SessionContinued after reauthorization.
+playback/player.rs	reauthorize	root::player::opener_reopens	root::player::report	repeated	Like recover::retry_surface, offers the previous session to its Sports opener first, then on generic fallback starts and reports the replacement session.
+playback/player.rs	reauthorize	root::player::report	root::player::opener_reopens	workflow	The earlier textual report is MainDisplaced and returns before the opener call. A separate fallback reports SessionContinued after opener refusal.
+playback/player.rs	replaced	root::player::player	root::player::playing_untracked	workflow	Playlist replacement cancels resume, closes player windows and tiles, then stops playback or retires the idle selection and forgets live history.
+playback/player.rs	restore_after_sports_stage	root::player::try_player	root::player::opener_reopens	workflow	Live tune's restore effect checks the predecessor still owns the main session, offers Sports the reopen, then reauthorizes or stops according to access.
+playback/player.rs	row_dropped	root::player::player	root::player::command	repeated	Like follow_playing, remaps the stored playing key and sets the new row or stops on a missing key. Multiview has its own missing-row branch.
+playback/player.rs	start_secondary_admitted	root::player::command	root::player::try_player	workflow	After admission finds the surface, CancelPendingZap clears the prior choice before on-demand teardown checks the window's player.
+playback/player.rs	start_secondary_admitted	root::player::surface	root::player::command	workflow	The admitted surface identifies the tune destination. Its pending zap is canceled and StartSecondaryAdmitted follows a successful open.
+playback/player.rs	start_secondary_admitted	root::player::surface	root::player::try_player	workflow	The window surface selects which recording transport to close and reopen. Its player handle supplies the on-demand state to flush and clear.
+playback/player.rs	start_secondary_admitted	root::player::try_player	root::player::command	workflow	The player check identifies outgoing on-demand playback. Successful open then acknowledges the viewer action and clears pause via StartSecondaryAdmitted.
+playback/player.rs	stop_current	root::player::try_player	root::player::command	workflow	Stop and handoff share window-player retirement, pending-zap and browse reset, progress flush, access transfer or release, and surface close.
+playback/player/recover.rs	resume_position	root::player::playback_untracked	root::player::command	workflow	Only CatchUp retains its airing and updates playback before reopening, adding whole elapsed seconds to the existing offset.
+playback/player/recover.rs	resume_position	root::player::playback_untracked	root::player::player	workflow	Catch-up mode supplies the original airing and offset. The player's main stream position supplies elapsed seconds for the same resume computation.
+playback/player/recover.rs	resume_position	root::player::player	root::player::command	workflow	The main stream supplies elapsed position. Only positive whole seconds cause SetPlayback to advance the catch-up offset.
+playback/player/recover.rs	retry_surface	root::player::opener_reopens	root::player::report	repeated	Like player::reauthorize, offers the current session to its Sports opener first, then reports a generic primary continuation after minting the next session.
+playback/player/recover.rs	run_retry	root::player::opener_holds	root::player::main_choice_staged	workflow	A current due retry fails an opener-held Sports airing instead of generically reopening it, and separately waits behind the main tune's staged work.
+playback/player/resume.rs	early	root::player::try_player	root::player::command	workflow	Startup resolves the saved row, rechecks owner and browser generation after the lookup, then sets Live only after access and reservation succeed.
+playback/player/watch_time.rs	bind	root::player::playback	root::player::paused	workflow	watch_time::bind accrues only for a playing, unpaused live session in active fullscreen and flushes on token change.
+playback/player/watch_time.rs	bind	root::player::playback	root::player::playing	workflow	watch_time::bind requires both Live mode and a playing row before opening an eligible token's watch-time session.
+playback/player/watch_time.rs	bind	root::player::playing	root::player::paused	workflow	watch_time::bind stops accruing on pause or row loss and saves the prior token's accumulated time.
+playback/player/watch_time.rs	observe	root::player::surface	root::player::player	workflow	observe admits only main-window surface 0 samples, then checks the Player's current token before accruing and saving.
+playback/player/written_state_tests.rs	written_of	root::player::playing_untracked	root::player::playback_untracked	reads	written_of collects the playing row and playback mode in a test-only state snapshot.
+playback/player_keys.rs	apply	root::panels::captures_input	root::panels::command	workflow	apply uses fullscreen panel capture to route left and right to MoveFocus, consuming up and down while captured.
+playback/player_keys.rs	apply	root::panels::captures_input	root::panels::select	workflow	apply sends Select to the panel only while it captures fullscreen input, then dispatches the selected quick action or control.
+playback/player_keys.rs	press_control	root::panels::command	root::panels::enabled	workflow	press_control touches the strip first, then gates dispatch on enabled and may explain disabled Multiview.
+playback/player_keys.rs	stop_to_guide	root::player::command	root::player::player	workflow	stop_to_guide clears the playing row, optionally forgets the stream key and target, stops locally or for handoff, then returns to Browse.
+playback/player_keys.rs	zap_target	root::player::is_on_demand	root::player::pending_zap_untracked	workflow	zap_target first blocks fullscreen on-demand zapping without the channel-list overlay, then prefers a resolvable pending zap.
+playback/player_keys.rs	zap_target	root::player::is_on_demand	root::player::playing	workflow	zap_target blocks fullscreen on-demand zapping when the channel-list overlay is absent, before using the playing-row fallback.
+playback/player_keys.rs	zap_target	root::player::pending_zap_untracked	root::player::playing	workflow	zap_target prefers a resolvable pending target to the playing row in fullscreen, then uses list order and eligibility.
+playback/player_windows.rs	bind_pip	root::player_windows::sessions	root::player_windows::command	workflow	bind_pip checks that the window ID survives before writing SetCompact and saving or restoring its frame.
+playback/player_windows.rs	can_open	root::player_windows::is_playing_channel	root::player_windows::session_count	workflow	can_open offers an already-playing window before checking a free surface and available provider capacity for a new stream.
+playback/player_windows.rs	follow_lists	root::shared::data_version	root::shared::list_version	workflow	follow_lists subscribes to both versions, preserves guide identity and closes row-index overlays on catalog replacement, and refreshes favorites otherwise.
+playback/player_windows.rs	open_window	root::player::surface	root::player::playing_untracked	workflow	open_window needs an origin surface and picks its playing row, focused row, list head or first visible channel before OpenIdle.
+playback/player_windows.rs	player_content	root::play_bar::bind	root::play_bar::hover	wiring	player_content installs the local PlayBar effects at mount and gives the walkthrough-only hover its own test-support branch.
+playback/player_windows.rs	player_content	root::play_bar::bind	root::play_bar::pointer_moved	wiring	player_content binds the PlayBar, then seeds pointer visibility and connects timer and mouse callbacks to the PlayBar owner.
+playback/player_windows.rs	player_content	root::play_bar::pointer_moved	root::play_bar::hover	wiring	player_content routes walkthrough-only hover and startup, timeout and mouse reveals to separate PlayBar inputs.
+playback/seek.rs	commit	root::player::seek_target_untracked	root::player::command	workflow	commit reads the pending offset, asks the current stream to remap the exact replay, clears a stale draft or submits the seek and clears it.
+playback/seek.rs	commit	root::player::seek_target_untracked	root::player::surface_play_untracked	workflow	commit pairs the draft offset with the current surface playback before the Stream validates and remaps the exact airing.
+playback/seek.rs	commit	root::player::seek_target_untracked	root::player::try_player	workflow	commit requires a draft and a live Player context before resolving the archive on that window's own stream.
+playback/seek.rs	commit	root::player::surface_play_untracked	root::player::command	workflow	commit uses the current surface playback to resolve the replay and clears the draft on both remap failure and seek dispatch.
+playback/seek.rs	commit	root::player::try_player	root::player::command	workflow	commit returns when Player is missing, otherwise validates the replay and clears the draft after either outcome.
+playback/seek.rs	commit	root::player::try_player	root::player::surface_play_untracked	workflow	commit resolves the window's Player and current SurfacePlay together, then checks the Stream's captured airing against the catalog.
+playback/seek.rs	elapsed	root::player::playback	root::player::playing	reads	elapsed combines archive mode and the playing channel to render the current program length and position.
+playback/seek.rs	elapsed	root::player::playback	root::player::seek_target	reads	elapsed overlays the draft seek timestamp on the archive's displayed progress and otherwise uses offset plus played time.
+playback/seek.rs	elapsed	root::player::player	root::player::playback	reads	elapsed selects the Player timeline for on-demand or reads the Player position under CatchUp for the progress display.
+playback/seek.rs	elapsed	root::player::player	root::player::playing	reads	elapsed uses the playing row for archive bounds and only reads the Player position if there is no draft.
+playback/seek.rs	elapsed	root::player::player	root::player::seek_target	reads	elapsed prefers the pending draft to the Player position for archive progress.
+playback/seek.rs	elapsed	root::player::playing	root::player::seek_target	reads	elapsed combines the playing row's archive length with the pending offset for a bounded progress display.
+playback/seek.rs	step	root::player::seek_target_untracked	root::player::command	workflow	step derives a bounded offset from the draft or stream position, publishes SetSeekTarget and arms the deferred commit.
+root/channels_list.rs	LiveChannelsListPort::entry_row	root::shared::data_version	root::shared::library_shown	reads	Tracks shared data_version then reads library_shown to build EntryTarget
+root/channels_list.rs	LiveChannelsListPort::preview_info	root::guide::list_channel	root::guide::focus_now	reads	Reads guide list_channel and focus_now to format PreviewInfoFact
+root/chooser.rs	build_chooser_store	root::shared::data_version	root::shared::list_version	reads	observe_history closure tracks shared data_version and list_version signals
+root/guide.rs	watch_focused	root::player::surface	root::player::playback	reads	Reads player surface and playback mode to classify guide program selection
+root/live_tune.rs	cast_return	root::player::playing_untracked	root::player::command	workflow	After tune, checks playing_untracked matches channel before SetPaused command
+root/live_tune/selection.rs	current_key	root::player::playing	root::player::try_player	reads	Guards on player::playing then reads main stream key via try_player
+root/live_tune/selection.rs	played_live_key	root::player::try_player	root::player::playback	reads	Reads player health via try_player and playback == Live to verify played key
+root/live_tune/tile.rs	start	root::player::try_player	root::player::playing_untracked	workflow	Guards try_player exists, tunes surface 0, then checks playing_untracked succeeded
+root/media.rs	build_media_store	root::player_windows::player_on	root::player_windows::command	workflow	main_sound_on hook resolves surface 0 via player_on then sends SetSound(true)
+root/menu.rs	bind	root::shared::guide_data	root::shared::library_version	reads	Reactive effect tracks shared guide_data and library_version to sync MenuStore
+root/menu.rs	bind	root::shared::guide_data	root::shared::settings_version	reads	Reactive effect tracks shared guide_data and settings_version to sync MenuStore
+root/menu.rs	bind	root::shared::guide_data	root::shared::with_favorites	reads	Reactive effect tracks shared guide_data and favorites to sync MenuStore
+root/menu.rs	bind	root::shared::library_version	root::shared::settings_version	reads	Reactive effect tracks shared library_version and settings_version to sync MenuStore
+root/menu.rs	bind	root::shared::library_version	root::shared::with_favorites	reads	Reactive effect tracks shared library_version and favorites to sync MenuStore
+root/menu.rs	bind	root::shared::settings_version	root::shared::with_favorites	reads	Reactive effect tracks shared settings_version and favorites to sync MenuStore
+root/menu.rs	build_menu_store	root::guide::focus	root::guide::list_rc	reads	guide_context hook reads guide focus and list_rc to assemble menu context
+root/multiview.rs	build_multiview_store	root::media::is_local_muted	root::media::set_local_muted	workflow	local_mute hook reads previous mute via is_local_muted then applies set_local_muted
+root/organization.rs	hooks	root::chrome::mode_untracked	root::chrome::apply	repeated	Checks Fullscreen via mode_untracked then ReturnToBrowse via apply; counterparts root/search.rs::hooks and shell/app.rs::regular_window_stores
+root/organization.rs	hooks	root::guide::focus_untracked	root::guide::command	workflow	guide_placement hook reads Groups pane from focus_untracked then sends CloseColumns
+root/organization.rs	hooks	root::settings_screen::is_open	root::settings_screen::close	workflow	prepare_playlist_reorder hook checks settings_screen::is_open before calling close
+root/organization.rs	inline_layout	root::guide::header_now	root::guide::groups_width	reads	Reads guide header_now and groups_width geometry tuple for inline layout
+root/organization.rs	inline_layout	root::guide::header_now	root::guide::rail_width	reads	Reads guide header_now and rail_width geometry tuple for inline layout
+root/organization.rs	inline_layout	root::guide::rail_width	root::guide::groups_width	reads	Reads guide rail_width and groups_width geometry tuple for inline layout
+root/panels.rs	enabled	root::player::playback	root::player::playing	repeated	Checks Playback::Live then player::playing for live-channel eligibility; counterpart root/recordings.rs::hooks
+root/panels.rs	enabled	root::player::surface	root::player::playback	repeated	Checks player::surface.is_some() and Playback::Live for live-channel eligibility; counterpart root/recordings.rs::hooks
+root/panels.rs	enabled	root::player::surface	root::player::playing	repeated	Checks player::surface.is_some() then player::playing for live-channel eligibility; counterpart root/recordings.rs::hooks
+root/panels.rs	enabled	root::recordings::is_busy_or_starting	root::recordings::recording_active	reads	Checks recordings is_busy_or_starting and recording_active to enable Control::Record
+root/panels.rs	touch_zap_zap	root::menu::is_description_open_untracked	root::menu::close_description	workflow	Closes open program description on swipe zap when is_description_open_untracked
+root/panels.rs	touch_zap_zap	root::play_bar::shows	root::play_bar::used	repeated	Checks play_bar::shows then calls play_bar::used to refresh auto-hide; counterpart shell/input.rs::keep_controls
+root/play_bar.rs	PlayBarCoord::details	root::sports_watch::details_event	root::sports_watch::replay_playing_here	workflow	Tries Sports details_event first, then blocks ordinary details if replay_playing_here
+root/play_bar.rs	PlayBarCoord::enabled	root::cast::paused	root::cast::supports	reads	Reads cast::paused to pick Play/Pause command queried via cast::supports
+root/play_bar.rs	PlayBarCoord::program	root::player::playback	root::player::playing	reads	Checks Playback::Live for pending channel, then reads player::playing fallback
+root/play_bar.rs	PlayBarCoord::program	root::player::playing	root::player::playback	reads	Reads player::playing channel and player::playback variant to resolve guide program
+root/play_bar.rs	bind	root::cast::picker_open	root::cast::store	reads	popup computed reads cast::picker_open and cast::store interrupted state
+root/play_bar.rs	bind	root::chrome::mode	root::chrome::keys_shown	repeated	Computes Fullscreen + non-TV keys_shown hide rule for play bar; counterpart root/play_bar.rs::shows
+root/play_bar.rs	shows	root::chrome::mode	root::chrome::keys_shown	repeated	Computes Fullscreen + TV-or-not-keys_shown visibility rule for play bar; counterpart root/play_bar.rs::bind
+root/rate_match.rs	bind	root::chrome::mode	root::chrome::exit_deadline	reads	Reactive effect reads chrome mode and exit_deadline to build rate-match Scene
+root/rate_match.rs	source	root::player::try_player	root::player::playback	reads	Reads player stream key via try_player and playback mode to build Source identity
+root/recordings.rs	hooks	root::player::playback	root::player::playing	repeated	playing_live_channel checks Playback::Live then returns player::playing; counterpart root/panels.rs::enabled
+root/recordings.rs	hooks	root::player::surface	root::player::playback	repeated	playing_live_channel checks player::surface and Playback::Live; counterpart root/panels.rs::enabled
+root/recordings.rs	hooks	root::player::surface	root::player::playing	repeated	playing_live_channel checks player::surface then returns player::playing; counterpart root/panels.rs::enabled
+root/search.rs	hooks	root::chrome::mode_untracked	root::chrome::apply	repeated	return_to_browse checks Fullscreen via mode_untracked then ReturnToBrowse via apply; counterparts shell/app.rs::regular_window_stores and root/organization.rs::hooks
+root/search.rs	hooks	root::live_tune::tune_scoped	root::live_tune::enter_after	wiring	Separate SearchHooks callbacks: replay path calls tune_scoped while live channel path calls enter_after
+root/settings_screen.rs	build_settings_store	root::shared::settings_version	root::shared::data_version	reads	Reactive effect tracks shared settings_version and data_version to notify SettingsStore
+root/sports.rs	restore_preview	root::sports_watch::returns_to_hub	root::sports_watch::abandon	workflow	Captures playing event from returns_to_hub before abandon clears sports_watch state
+root/sports.rs	watch_now	root::sports_watch::is_confirmed	root::sports_watch::leave_pending	independent	Separate match branches in watch_now: confirmed airing vs pending handoff to guide row
+root/sports.rs	watch_now	root::sports_watch::is_confirmed	root::sports_watch::watch_guide_listing	workflow	Checks sports_watch::is_confirmed before calling watch_guide_listing on current airing
+root/sports.rs	watch_now	root::sports_watch::watch_guide_listing	root::sports_watch::leave_pending	independent	Mutually exclusive watch_now paths: direct guide listing watch vs leave_pending handoff
+root/sports_tune.rs	admit	root::live_tune::capacity_notice	root::live_tune::reserve_driven	independent	capacity_notice runs on Closing/Full early return; reserve_driven runs on normal admission path
+root/sports_tune.rs	admit	root::sports_watch::can_reuse	root::sports_watch::event_playing	workflow	Guards sports_watch::can_reuse then reads event_playing to decide reuse_selection
+root/sports_tune.rs	prepare	root::sports_watch::start_game_on_main	root::sports_watch::admitted	workflow	On main destination, starts game via start_game_on_main then records admission via admitted
+root/sports_watch.rs	cancel_admission	root::live_tune::starting	root::live_tune::retire	workflow	Checks live_tune::starting for pending id; if not starting, calls live_tune::retire
+root/sports_watch.rs	commit	root::panels::present_started	root::panels::command	workflow	Presents started watch panel then conditionally sends PanelCommand::ShowBanner for replay
+root/sports_watch.rs	live_games	root::sports::store	root::sports::verified_live_listing	reads	Reads sports::store snapshot/lineup and sports::verified_live_listing to build LiveGames
+root/sports_watch.rs	open_hub	root::sports::open	root::sports::store	workflow	Opens sports hub then looks up sports::store to focus the on-screen game
+root/sports_watch.rs	open_hub	root::sports::restore_preview	root::sports::open	workflow	Tries sports::restore_preview first and falls back to sports::open when no preview waits
+root/sports_watch.rs	open_hub	root::sports::restore_preview	root::sports::store	workflow	When sports::restore_preview returns false, opens hub and focuses event via sports::store
+root/sports_watch.rs	pick	root::sports::store	root::sports::choice_for	repeated	Checks sports::store then resolves confirmed live option via sports::choice_for before watch; counterpart root/sports_watch.rs::previous
+root/sports_watch.rs	previous	root::sports::store	root::sports::choice_for	repeated	Guards sports::store presence then resolves confirmed live option via sports::choice_for before watch; counterpart root/sports_watch.rs::pick
+root/sports_watch.rs	provide	root::panels::shown_untracked	root::panels::command	workflow	Hides stale zap banner via PanelCommand::Hide when channels_list is open and shown_untracked == Banner
+root/sports_watch.rs	verification_shortcut	root::panels::shown	root::panels::command	workflow	Dispatches ShowBanner or Hide based on panels::shown during unsure-game verification shortcut
+root/sports_watch.rs	watch_club_listing	root::live_tune::reuse_guide	root::live_tune::tune_registered	workflow	Attempts live_tune::reuse_guide first and falls back to tune_registered when not reusable
+root/sports_watch.rs	window_facts	root::sports::has_own_hub	root::sports::store	reads	Reads sports::has_own_hub and sports::store scores to assemble WindowFacts
+root/sports_watch.rs	window_facts	root::sports::main_window	root::sports::has_own_hub	reads	Reads sports::main_window and sports::has_own_hub to classify window role
+root/sports_watch.rs	window_facts	root::sports::main_window	root::sports::store	reads	Reads sports::main_window and sports::store scores to assemble WindowFacts
+root/sports_watch/airing.rs	reopen	root::sports_watch::verified_alternative	root::sports_watch::watch	workflow	On retriable live failure, looks up verified_alternative and switches via sports_watch::watch
+root/sports_watch/pending_order/tests.rs	waiting_choice_over_connecting_channel	root::sports_tune::install_test_pending_select	root::sports_tune::supersede	workflow	Test fixture stages pending select via install_test_pending_select then supersedes it
+root/sports_watch/selection_orders_tests.rs	rows	root::live_tune::previous_key	root::live_tune::selection_facts	reads	Test observer records live_tune::previous_key and selection_facts.starting in one Row
+shell/app.rs	guide_layer	root::guide::visible_rows_untracked	root::guide::list_rc_untracked	reads	Scroll effect reads visible_rows_untracked and list_rc_untracked.len() to clamp scroll target
+shell/app.rs	guide_layer	root::organization::is_open	root::organization::guide_order_accessible	reads	pointer_events closure reads organization::is_open and guide_order_accessible to gate clicks
+shell/app.rs	notice_layer	root::play_bar::shows	root::play_bar::height	repeated	Checks play_bar::shows then reads play_bar::height for toast placement; counterpart shell/app.rs::ui_layers
+shell/app.rs	pointer_moved	root::chrome::apply	root::chrome::input_untracked	workflow	Applies PointerInput on travel then checks input_untracked before SetLastPress(Pointer)
+shell/app.rs	pointer_moved	root::chrome::apply	root::chrome::mode_untracked	workflow	Applies PointerInput on travel then checks mode_untracked == Fullscreen for play bar
+shell/app.rs	pointer_moved	root::chrome::apply	root::chrome::touched	workflow	Applies SetLastPress(Input::Pointer) then notifies chrome::touched in fullscreen
+shell/app.rs	pointer_moved	root::chrome::input_untracked	root::chrome::apply	workflow	Checks input_untracked != Pointer before applying SetLastPress(Input::Pointer)
+shell/app.rs	pointer_moved	root::chrome::input_untracked	root::chrome::touched	workflow	Checks input_untracked != Pointer before calling chrome::touched
+shell/app.rs	pointer_moved	root::chrome::mode_untracked	root::chrome::apply	workflow	Gates fullscreen pointer handling on mode_untracked before SetLastPress(Pointer)
+shell/app.rs	pointer_moved	root::chrome::mode_untracked	root::chrome::input_untracked	reads	Checks mode_untracked == Fullscreen then input_untracked != Pointer in pointer_moved
+shell/app.rs	pointer_moved	root::chrome::mode_untracked	root::chrome::touched	workflow	Gates fullscreen pointer handling on mode_untracked before calling chrome::touched
+shell/app.rs	regular_window_stores	root::chrome::mode_untracked	root::chrome::apply	repeated	PlaylistsHooks::return_to_browse checks Fullscreen via mode_untracked then ReturnToBrowse via apply; counterparts root/search.rs::hooks and root/organization.rs::hooks
+shell/app.rs	toggle_panels	root::channels_list::is_open	root::channels_list::close	workflow	On iOS video tap, checks channels_list::is_open then closes it
+shell/app.rs	toggle_panels	root::panels::shown	root::panels::command	workflow	Toggles ShowCard vs Hide based on panels::shown == Hidden on video tap
+shell/app.rs	ui_layers	root::play_bar::shows	root::play_bar::height	repeated	bar_bottom helper checks play_bar::shows then reads play_bar::height; counterpart shell/app.rs::notice_layer
+shell/back.rs	bind_back	root::chrome::apply	root::chrome::back_guard_armed_reactive	independent	Clears ExitDeadline when !double_back, then separately reads back_guard_armed_reactive for leaves check
+shell/back.rs	bind_back	root::guide::focus	root::guide::focus_pane	reads	Reactive back-handler effect reads guide::focus.hint and guide::focus_pane
+shell/back.rs	bind_back	root::menu::is_menu_open	root::menu::is_description_open	repeated	Computes menu-or-description open predicate for back handling; counterpart shell/back.rs::go_back
+shell/back.rs	go_back	root::chooser::is_any_open	root::chooser::close	workflow	Reads chooser::is_any_open for back state then closes chooser on Overlay::Leave/Chooser
+shell/back.rs	go_back	root::chrome::mode	root::chrome::apply	workflow	Matches chrome::mode in go_back then dispatches ChromeCommand::ApplyMode(Back)
+shell/back.rs	go_back	root::menu::is_description_open	root::menu::back	workflow	Includes menu::is_description_open in popup state then delegates Overlay::Description to menu::back
+shell/back.rs	go_back	root::menu::is_menu_open	root::menu::back	workflow	Includes menu::is_menu_open in popup state then delegates Overlay::Menu to menu::back
+shell/back.rs	go_back	root::menu::is_menu_open	root::menu::is_description_open	repeated	Computes menu-or-description open predicate for back dispatch; counterpart shell/back.rs::bind_back
+shell/back.rs	go_back	root::panels::channel_number_active	root::panels::command	independent	channel_number_active returns early before reaching fullscreen PanelCommand::Hide
+shell/back.rs	go_back	root::panels::channel_number_active	root::panels::shown	independent	channel_number_active returns early before reading panels::shown for fullscreen back
+shell/back.rs	go_back	root::panels::channel_number_active	root::panels::take_channel_number	repeated	Guards panels::channel_number_active then consumes digits via take_channel_number; counterpart shell/input/number.rs::apply
+shell/back.rs	go_back	root::panels::shown	root::panels::command	workflow	Checks panels::shown != Hidden in fullscreen then hides panels via PanelCommand::Hide
+shell/back.rs	go_back	root::panels::take_channel_number	root::panels::command	independent	take_channel_number returns early; PanelCommand::Hide is in a separate fullscreen branch
+shell/back.rs	go_back	root::panels::take_channel_number	root::panels::shown	independent	take_channel_number returns early; panels::shown is read only when no digits are active
+shell/back.rs	go_back	root::play_bar::back_from	root::play_bar::hide	independent	back_from determines destination for Fullscreen-without-panels; hide runs in Fullscreen-with-panels
+shell/back.rs	go_back	root::play_bar::shows	root::play_bar::back_from	reads	Reads play_bar::shows and play_bar::back_from upfront to drive go_back match
+shell/back.rs	go_back	root::play_bar::shows	root::play_bar::hide	workflow	Includes play_bar::shows in fullscreen panels flag then calls play_bar::hide
+shell/back.rs	go_back	root::player::command	root::player::can_return	independent	CancelPendingZap runs unconditionally at entry; can_return is checked later in Overlay branch
+shell/back.rs	go_back	root::player::command	root::player::player	workflow	Cancels pending zap via PlayerCommand then obtains player handle to cancel startup resume
+shell/back.rs	go_back	root::player::command	root::player::surface	independent	CancelPendingZap runs at entry; player::surface == Some(0) checks desktop fullscreen exit later
+shell/back.rs	go_back	root::player::player	root::player::can_return	independent	player::player cancels startup resume at entry; can_return guards Overlay-to-Fullscreen branch
+shell/back.rs	go_back	root::player::player	root::player::surface	independent	player::player cancels startup resume at entry; player::surface checks desktop fullscreen exit
+shell/back.rs	go_back	root::sports::store	root::sports::watch_notice_allowed	repeated	Checks sports::store then gates store.back() on !watch_notice_allowed && sports_key; counterpart shell/input/modal_actions.rs::apply
+shell/exit_confirmation.rs	press	root::chrome::exit_deadline_untracked	root::chrome::apply	workflow	Checks exit_deadline_untracked against now/deadline then clears or sets SetExitDeadline via chrome::apply
+shell/input.rs	apply	root::chrome::apply	root::chrome::mode	independent	Switches input to Keys via chrome::apply, then passes chrome::mode to modal_actions::apply
+shell/input.rs	apply	root::chrome::input	root::chrome::apply	workflow	Checks chrome::input != Keys then switches to Input::Keys via chrome::apply
+shell/input.rs	apply	root::chrome::input	root::chrome::mode	independent	chrome::input handles pointer-to-keys transition; chrome::mode feeds modal_actions::apply
+shell/input.rs	apply	root::chrome::mode_untracked	root::chrome::apply	independent	mode_untracked filters repeat one-shot keys; chrome::apply switches input to Keys
+shell/input.rs	apply	root::chrome::mode_untracked	root::chrome::input	reads	Reads mode_untracked for repeat filter then chrome::input for pointer-to-keys switch
+shell/input.rs	apply	root::chrome::mode_untracked	root::chrome::mode	reads	Reads mode_untracked for repeat filter and chrome::mode for modal_actions dispatch
+shell/input.rs	apply	root::guide::command	root::guide::focus	independent	AdoptRows runs on pointer-to-keys transition; guide::focus.hint runs later to clear hint
+shell/input.rs	apply	root::guide::focus	root::guide::command	workflow	Checks guide::focus.hint on non-Back key then sends GuideCommand::ClearHint
+shell/input.rs	apply	root::guide::visible_rows	root::guide::command	workflow	On first key after pointer, reads guide::visible_rows then sends GuideCommand::AdoptRows
+shell/input.rs	apply	root::guide::visible_rows	root::guide::focus	independent	visible_rows adopts viewport rows on input switch; guide::focus.hint clears hint later
+shell/input.rs	bind	root::guide::focus_pane	root::guide::focus_untracked	repeated	Checks focus_pane == Pane::Groups then reads focus_untracked.group to open group options; counterpart shell/input/guide_actions.rs::apply
+shell/input.rs	keep_controls	root::panels::shown_untracked	root::panels::command	repeated	Checks panels::shown_untracked != Hidden then sends PanelCommand keep-alive (Touch); counterpart shell/input.rs::keep_controls_until
+shell/input.rs	keep_controls	root::play_bar::shows	root::play_bar::used	repeated	Checks play_bar::shows then calls play_bar::used; counterpart root/panels.rs::touch_zap_zap
+shell/input.rs	keep_controls_until	root::panels::shown_untracked	root::panels::command	repeated	Checks panels::shown_untracked != Hidden then sends PanelCommand keep-alive (KeepUntil); counterpart shell/input.rs::keep_controls
+shell/input.rs	keep_controls_until	root::play_bar::shows	root::play_bar::keep_until	workflow	Checks play_bar::shows then extends hold via play_bar::keep_until
+shell/input.rs	key_event	root::chrome::apply	root::chrome::is_alive	workflow	Applies key/input ChromeCommands then guards remaining work with chrome::is_alive after Stop/Guide
+shell/input.rs	key_event	root::chrome::is_alive	root::chrome::apply	workflow	Guards window liveness via chrome::is_alive before recording key stats via chrome::apply
+shell/input.rs	release_controls	root::panels::snapshot_untracked	root::panels::command	workflow	Checks panels::snapshot_untracked.holding() before sending PanelCommand::ReleaseHold
+shell/input.rs	release_controls	root::play_bar::holding_untracked	root::play_bar::release_hold	workflow	Checks play_bar::holding_untracked before calling play_bar::release_hold
+shell/input/back.rs	arm_back_guard	root::chrome::back_guard_armed	root::chrome::expire_back_guard	workflow	Timeout checks chrome::back_guard_armed then expires guard via expire_back_guard
+shell/input/back.rs	swallow_back	root::chrome::back_guard_armed	root::chrome::take_back_guard	workflow	Guards chrome::back_guard_armed before consuming guard via take_back_guard
+shell/input/guide_actions.rs	apply	root::guide::focus_pane	root::guide::focus_untracked	repeated	Checks focus_pane == Pane::Groups on ShowMenu then reads focus_untracked.group; counterpart shell/input.rs::bind
+shell/input/guide_actions.rs	page	root::guide::visible_rows	root::guide::command	workflow	Computes page stride from guide::visible_rows then sends GuideCommand::Page
+shell/input/modal_actions.rs	apply	root::sports::store	root::sports::watch_notice_allowed	repeated	Checks sports::store then gates store.key(action) on !watch_notice_allowed && sports_key; counterpart shell/back.rs::go_back
+shell/input/number.rs	apply	root::panels::channel_number_active	root::panels::take_channel_number	repeated	Guards panels::channel_number_active on Select then consumes digits via take_channel_number; counterpart shell/back.rs::go_back
+shell/input/number.rs	arm	root::panels::take_channel_number	root::panels::expire_channel_number	workflow	Timeout cancels via take_channel_number if interrupted, else commits via expire_channel_number
+shell/input/number.rs	backspace	root::panels::channel_number_active	root::panels::backspace_digit	workflow	Guards panels::channel_number_active before deleting digit via backspace_digit
+shell/input/player_actions.rs	preview	root::chrome::mode	root::chrome::apply	workflow	Checks chrome::mode == Guide on Preview pane then enters fullscreen via chrome::apply
+shell/overlays.rs	Overlay::is_open	root::menu::is_menu_open	root::menu::is_playlist_popup_open	reads	Overlay::Menu is open when menu::is_menu_open and not menu::is_playlist_popup_open
+shell/startup_view.rs	change_controls	root::chrome::store_startup_failure_untracked	root::chrome::apply	repeated	Read-modify-write StoreFailure via store_startup_failure_untracked then SetStoreStartupFailure; counterparts change_effect/finish_work/set_restore_available/store_failed_in
+shell/startup_view.rs	change_effect	root::chrome::store_startup_failure_untracked	root::chrome::apply	repeated	Read-modify-write StoreFailure via store_startup_failure_untracked then SetStoreStartupFailure; counterparts change_controls/finish_work/set_restore_available/store_failed_in
+shell/startup_view.rs	finish_work	root::chrome::store_startup_failure_untracked	root::chrome::apply	repeated	Read-modify-write StoreFailure via store_startup_failure_untracked then SetStoreStartupFailure; counterparts change_controls/change_effect/set_restore_available/store_failed_in
+shell/startup_view.rs	set_restore_available	root::chrome::store_startup_failure_untracked	root::chrome::apply	repeated	Read-modify-write StoreFailure via store_startup_failure_untracked then SetStoreStartupFailure; counterparts change_controls/change_effect/finish_work/store_failed_in
+shell/startup_view.rs	store_failed_in	root::chrome::store_startup_failure_untracked	root::chrome::apply	repeated	Reads prior StoreFailure via store_startup_failure_untracked to preserve retry state then writes SetStoreStartupFailure; counterparts change_controls/change_effect/finish_work/set_restore_available
+wiring/data/stored.rs	bind	root::shared::library_version	root::shared::data_version	reads	Reactive effect tracks shared library_version and data_version to refresh guide status
+wiring/runtime_events.rs	schedule_changed	root::menu::invalidate_shifted_context	root::menu::catalog_changed	workflow	Batched schedule update invalidates shifted menu context then notifies menu::catalog_changed
+wiring/runtime_events.rs	schedule_changed	root::shared::library_catalog_shown_untracked	root::shared::apply	workflow	Checks !library_catalog_shown_untracked then sets SetLibraryCatalogShown(true) via shared::apply
+wiring/runtime_events/sports_reminders.rs	bind	root::shared::data_version	root::shared::library_catalog_shown	reads	Reactive effect tracks shared data_version and library_catalog_shown to refresh sports reminders
+wiring/settings_offer.rs	offer	root::backup::offered	root::backup::pickers	independent	Separate key branches in offer: backup::offered for backup/restore vs backup::pickers().create for send_logs
+wiring/settings_wiring.rs	bind_window	root::guide::focus_untracked	root::guide::command	workflow	Checks guide::focus_untracked.visible != span before sending GuideCommand::SetVisibleSpan
