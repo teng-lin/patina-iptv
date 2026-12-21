@@ -61,6 +61,7 @@ desktop=(
     desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
 )
 lab=(
+    desktop_workflows::recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility

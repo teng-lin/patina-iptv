@@ -2805,6 +2805,43 @@ fn mixed_settings_pages_route_other_and_cancel_vpn_import() {
     step(app.wait_for("id:tsx-settings >> id:row-vpn.enter_link"));
 }
 
+/// A replacement window gets a fresh Recordings control bar in the freed
+/// surface. Closing that bar must leave the other window's controls mounted.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    for surface in 1..iptv_core::multiview::MAX_SURFACES {
+        step(app.press_key("mod+n"));
+        step(app.wait_for(&format!("id:auxiliary-player-{surface} >> id:guide-ui")));
+    }
+    let controls = |id| format!("id:auxiliary-player-{id} >> id:recordings-close");
+    for id in [2, 3] {
+        open_window_rail_item(app, &format!("id:auxiliary-player-{id}"), "Recordings");
+        step(app.wait_for(&controls(id)));
+    }
+    step(app.press_window_close("player-window-2"));
+    step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(5)));
+    step(app.press("id:app-ui >> text:All channels"));
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-4 >> id:guide-ui"));
+    open_window_rail_item(app, "id:auxiliary-player-4", "Recordings");
+    step(app.wait_for(&controls(4)));
+    step(app.press(&controls(4)));
+    step(app.wait_for("id:auxiliary-player-4 >> id:guide-ui"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-4 >> id:recordings-screen",
+        Duration::from_secs(5),
+    ));
+    step(app.press(&controls(3)));
+    step(app.wait_for("id:auxiliary-player-3 >> id:guide-ui"));
+}
+
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface() {
