@@ -556,6 +556,10 @@ impl SettingsStore {
             && self.session_epoch.try_with(|e| *e) == Some(epoch)
     }
 
+    fn next_vpn_flow(&self) {
+        self.vpn_flow_epoch.try_with(|e| *e = e.wrapping_add(1));
+    }
+
     fn vpn_ticket(&self) -> VpnTicket {
         VpnTicket {
             session: self.session_epoch(),

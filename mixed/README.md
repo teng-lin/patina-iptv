@@ -1,6 +1,28 @@
-# Patina mixed desktop pilot
+# Patina desktop Settings
 
-Local experiment on the tree merged in #1343 (8030341d4). The headless harness and opt-in Linux desktop executable share one TSX root. Standard Cargo launches and release packages retain the Rust root.
+The desktop entry in `App.tsx` replaces the general Settings renderer on all four window surfaces. Other screens use their native implementations. The separate `Lab.tsx` entry exercises partial Sports, Search, Recordings and native slot experiments. Normal Cargo launches and release packages still use the Rust root.
+
+## Waves 29–31 · Replacement gate
+
+Build from a clean sibling NSH checkout matching `nsh.rev`. Set `NSH_CLI` to its matching executable if it lives outside the default path. The build performs a type check, embeds the bundle, verifies Cargo dependencies, and checks the copied executable contains the requested bytes before replacing the previous local executable. It never runs the application.
+
+| Host | Command | Scope |
+|---|---|---|
+| Linux | `./mixed/build-desktop.sh` | Local preview with the pinned mpv runtime |
+| macOS | `python3 mixed/build_desktop.py` | Native build on Apple Silicon, no runtime qualification yet |
+| Windows | `python mixed/build_desktop.py` | Requires the Windows SDK and MSVC build tools, unqualified |
+
+The builder selects the host desktop launcher. Use a dedicated Cargo target directory if running concurrent builds. The application still needs its runtime libraries. No installer, updater or signing configuration changes are included.
+
+### Ownership and verification
+
+- `screens/settings_view/model/contract.rs` projects Settings state. `SettingsBridge` scopes input to a surface, mount and revision. Hardware OK asks the mounted editor to submit its draft. Enter and IME submissions skip pointer notification. The application still owns validation and persistence.
+- Leaving a page invalidates pending VPN prompts even if the viewer returns before the reply. The ownership contract in `contracts/ownership/src/SettingsEditorVpn.antt` models stale commands and delayed replies. Rust tests and the broken bundles check the corresponding entry points.
+- `python3 mixed/parity.py` verifies the source inventory of 12 pages, 10 form and dialog entries and four slots. `parity-matrix.json` records the workflows and coverage gaps. The inventory cannot establish runtime parity on its own.
+- For a longer run, use `PATINA_SETTINGS_STRESS=1 ./mixed/run.sh 2`. One app process opens and closes Settings 100 times. Each opening cancels one edit, checks the previous selection, saves a different accent and waits for the persisted value. The numeric argument selects comparison rounds independently.
+- Run `./mixed/check-bundles.sh` after the suite. Its negative controls must fail for the expected reason, including both hardware confirmation tests with the submit handler disconnected.
+
+The embedded desktop excludes `view.rs` and `editors.rs`. Keep them while Android, Tizen and the default packages depend on the Rust root. QR scanning and phone handoff still use the device dialogs. Hardware assistive technology, physical IME composition and live network services require separate validation. A compile check of a native host provides no TSX runtime evidence.
 
 ## Desktop preview on Linux
 
@@ -27,9 +49,9 @@ export PATINA_MPV_LIB="$HOME/src/patina-iptv/target/mpv-runtime-linux/lib"
 cargo test --locked -p iptv-app --features mixed-pilot --test app -- architecture::
 ```
 
-The script rebuilds the TSX bundle, finds the test executable from Cargo and alternates which mode runs first. Each sample gets a fresh isolated home and a generated 40-channel catalog. Raw logs go under target/pilot-results. Both modes link the same debug binary, use a controlled clock and omit the minimize harness. The control enters the Rust App directly. The mixed mode loads JS source from disk and registers the UI set. Playback observations come from the headless host.
+The script rebuilds the TSX bundle, finds the test executable from Cargo and alternates which mode runs first. Each sample gets a fresh isolated home and a generated 40-channel catalog. Raw logs go under target/pilot-results. Both modes link the same debug binary, use a controlled clock and omit the minimize harness. The control enters the Rust App directly. Mixed mode loads JS source from disk and registers the UI set. The desktop and lab suites have separate workflow lists. Playback observations come from the headless host.
 
-## Waves 26–28 · Current desktop scope
+## Waves 26–28 · Earlier desktop scope
 
 The embedded Linux build uses TSX for Settings pages and general editors on all four window surfaces. Rust still owns policy, validation, persistence, window lifetimes, the Guide grid, Channel List and native dialogs including QR and phone setup. The desktop build checks that Rust compiled the device dialogs and omitted the general Settings renderer and editors. The native control and release builds still use those files.
 

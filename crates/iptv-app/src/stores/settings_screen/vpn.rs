@@ -179,10 +179,6 @@ impl SettingsStore {
         self.vpn_version.update(|v| *v = v.wrapping_add(1));
     }
 
-    pub(super) fn next_vpn_flow(&self) {
-        self.vpn_flow_epoch.try_with(|e| *e = e.wrapping_add(1));
-    }
-
     /// True only when `ticket` is still current, Settings is still on the same
     /// page (`page`), and the original editor kind still matches.
     fn can_open_vpn_overlay(
