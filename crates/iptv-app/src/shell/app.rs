@@ -1397,10 +1397,7 @@ fn ui_layers(
                 )
             },
         ))
-        .child(when(
-            move || primary_surface,
-            move || notice_layer(ui, 0, menu, updates),
-        ))
+        .child(primary_surface.then(|| notice_layer(ui, 0, menu, updates)))
         .child(exit_confirmation::layer(chrome))
 }
 
