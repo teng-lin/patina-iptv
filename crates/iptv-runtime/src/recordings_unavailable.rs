@@ -18,6 +18,12 @@ fn unavailable() -> Error {
 /// This runtime cannot prepare a native recording.
 pub struct PreparedRecording(std::convert::Infallible);
 
+impl PreparedRecording {
+    pub fn surface(&self) -> usize {
+        match self.0 {}
+    }
+}
+
 /// The recording state of one owner: nothing to hold without capture.
 #[derive(Default)]
 pub(crate) struct State;
@@ -228,10 +234,31 @@ impl Runtime {
     pub async fn open_recording(&self, _id: JobId) -> Result<PlaySource, Error> {
         Err(unavailable())
     }
+    pub async fn open_recording_for(
+        &self,
+        _surface: usize,
+        _id: JobId,
+    ) -> Result<PlaySource, Error> {
+        Err(unavailable())
+    }
     pub async fn prepare_recording(&self, _id: JobId) -> Result<PreparedRecording, Error> {
         Err(unavailable())
     }
+    pub async fn prepare_recording_for(
+        &self,
+        _surface: usize,
+        _id: JobId,
+    ) -> Result<PreparedRecording, Error> {
+        Err(unavailable())
+    }
     pub fn activate_recording(&self, _prepared: PreparedRecording) -> Result<PlaySource, Error> {
+        Err(unavailable())
+    }
+    pub fn activate_recording_for(
+        &self,
+        _surface: usize,
+        _prepared: PreparedRecording,
+    ) -> Result<PlaySource, Error> {
         Err(unavailable())
     }
     pub async fn recording_progress_points(
@@ -252,7 +279,19 @@ impl Runtime {
         _point: iptv_core::on_demand::Progress,
     ) {
     }
+    pub fn save_recording_progress_for(
+        &self,
+        _surface: usize,
+        _id: JobId,
+        _source: &PlaySource,
+        _point: iptv_core::on_demand::Progress,
+    ) {
+    }
     pub fn close_recording_playback(&self) {}
+    pub fn close_recording_playback_for(&self, _surface: usize) {}
+    pub fn close_recording_playback_source(&self, _surface: usize, _source: &PlaySource) -> bool {
+        false
+    }
     pub async fn recording_file(&self, _id: JobId) -> Result<PathBuf, Error> {
         Err(unavailable())
     }
