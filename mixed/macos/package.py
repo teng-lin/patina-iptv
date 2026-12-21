@@ -148,9 +148,12 @@ def main():
     if json.loads((runtime / "runtime.json").read_text(encoding="utf-8")) != pin:
         raise ValueError("Runtime manifest does not match the repository pin")
     library = runtime / "lib" / LIBRARY
+    # The system Python on macOS can predate hashlib.file_digest (3.11).
+    digest = hashlib.sha256()
     with library.open("rb") as source:
-        actual = hashlib.file_digest(source, "sha256").hexdigest()
-    if actual != pin["library_sha256"]:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    if digest.hexdigest() != pin["library_sha256"]:
         raise ValueError("Runtime library does not match the repository pin")
     floor = version(pin["macos_minimum"])
     config = json.loads((APP_SOURCE / "nsh.json").read_text(encoding="utf-8"))
