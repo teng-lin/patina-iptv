@@ -337,9 +337,7 @@ fn visible_in_viewport(app: &Headless, selector: &str) -> bool {
         .layout(selector)
         .ok()
         .flatten()
-        .is_some_and(|item| {
-            !item.hidden && !item.clipped && item.bounds.size.height.0 > 0.0
-        })
+        .is_some_and(|item| !item.hidden && !item.clipped && item.bounds.size.height.0 > 0.0)
 }
 
 fn repeat_remote(app: &mut Headless, key: nsh_tv::RemoteKey, repeats: usize) {
@@ -395,7 +393,10 @@ fn tv_remote_dpad_repeat_focus_choice_and_back_in_settings() {
     } else {
         step(app.wait_for_within("id:settings-content", WAIT));
     }
-    assert!(!shows(app, KEYBOARD), "TV keeps Remote control, not Keyboard");
+    assert!(
+        !shows(app, KEYBOARD),
+        "TV keeps Remote control, not Keyboard"
+    );
     assert!(shows(app, REMOTE), "TV shows Remote control tab");
 
     // 1. D-pad Down + key-repeat across page tabs:
@@ -473,12 +474,18 @@ fn tv_remote_dpad_repeat_focus_choice_and_back_in_settings() {
     step(app.back());
     if mixed {
         step(app.wait_for_gone("id:tsx-settings >> id:option-0", WAIT));
-        step(app.wait_for_within("id:tsx-settings >> id:row-appearance.accent >> text:Blue", WAIT));
+        step(app.wait_for_within(
+            "id:tsx-settings >> id:row-appearance.accent >> text:Blue",
+            WAIT,
+        ));
     } else {
         step(app.wait_for_gone("id:settings-editor", WAIT));
         step(app.wait_for_within("text:Accent color", WAIT));
     }
-    assert!(shows(app, "id:settings-content"), "Back from editor keeps Settings open");
+    assert!(
+        shows(app, "id:settings-content"),
+        "Back from editor keeps Settings open"
+    );
 
     // 5. Re-open Accent color with OK, move Up twice to Amber (index 0), and
     //    commit with OK. Verify visible update and persisted settings.json.
@@ -499,7 +506,10 @@ fn tv_remote_dpad_repeat_focus_choice_and_back_in_settings() {
     step(app.remote_tap(RemoteKey::Ok));
     if mixed {
         step(app.wait_for_gone("id:tsx-settings >> id:option-0", WAIT));
-        step(app.wait_for_within("id:tsx-settings >> id:row-appearance.accent >> text:Amber", WAIT));
+        step(app.wait_for_within(
+            "id:tsx-settings >> id:row-appearance.accent >> text:Amber",
+            WAIT,
+        ));
     } else {
         step(app.wait_for_gone("id:settings-editor", WAIT));
     }

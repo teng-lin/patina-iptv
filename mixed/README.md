@@ -6,6 +6,8 @@ The desktop entry in `App.tsx` replaces the general Settings renderer on all fou
 
 Run `python3 mixed/retirement.py` to check the host inventory and list remaining blockers. Use `--require-ready` before deleting either native Settings renderer file. It currently exits with an error by design. The inventory checks source markers and recorded evidence. Reviewers still need to verify the actual release packages and device results when changing a status.
 
+Run `./mixed/tablet-check.sh` to exercise rotation, draft retention, keyboard attachment and stale actions. Run `./mixed/remote-check.sh` to compare native and TSX focus, scrolling, selection and Back behavior. Both use synthetic input and broken bundles to check that regressions are detected. Neither requires a connected device.
+
 The pinned Tizen runner constructs a Rust root and has no JavaScript host. Compiling the Rust bridge for WebAssembly only verifies the transport. The macOS build still depends on local runtime libraries and needs separate packaging, signing and interactive checks.
 
 ## Waves 29–31 · Replacement gate

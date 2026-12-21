@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source mixed/env.sh
-unset PATINA_LAB_SLOTS
+unset PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE PATINA_STALE_PROBE
 
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
 export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
@@ -24,11 +24,13 @@ mkdir -p "$dir"
 mkdir -p "$CARGO_TARGET_DIR/mixed"
 cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run \
     --message-format=json >"$CARGO_TARGET_DIR/mixed/build.jsonl"
-bin=$(python3 -c 'import json,sys;print(next(x["executable"] for x in map(json.loads,sys.stdin) if x.get("executable") and x["target"]["name"]=="app" and "test" in x["target"]["kind"]))' <"$CARGO_TARGET_DIR/mixed/build.jsonl")
+bin=$(app_binary "$CARGO_TARGET_DIR/mixed/build.jsonl")
 
 tv_test=keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
 tv_tabs=keyboard_remote_settings::a_tv_keeps_remote_settings_and_puts_zapping_in_advanced
 tv_hold=keyboard_remote_settings::a_hold_is_offered_where_keys_report_their_release
+
+check_workflows "$bin" "$tv_test" "$tv_tabs" "$tv_hold"
 
 # 3. Native Rust reference (no PATINA_MIXED_BUNDLE).
 echo "=== [1/3] Native Rust TV Settings reference ==="

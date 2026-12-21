@@ -107,10 +107,12 @@
       "status": "parity-covered",
       "gating": "conditional-on-keyboard-or-dpad",
       "rust_workflows": [
+        "keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings",
         "keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once",
         "keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key"
       ],
       "mixed_workflows": [
+        "keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings",
         "keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once",
         "keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key",
         "cov_settings_screen::mixed_tablet_touch_settings_rotation_draft_keyboard_and_stale_mount_safety",

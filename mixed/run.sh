@@ -12,10 +12,12 @@ python3 mixed/build_desktop_test.py
 "$cli" build mixed/App.tsx -o target/mixed
 cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run --message-format=json >target/mixed/build.jsonl
 bin=$(app_binary)
+check_workflows "$bin" desktop_workflows::mixed_settings_types_follow_registry
 "$bin" --exact desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/App.tsx
 "$cli" build mixed/Lab.tsx -o target/mixed/lab
 settings=(
+    keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
     desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility
     cov_settings_screen::menus_favorites_and_settings
     cov_sources::playlists_and_their_guide_sources
@@ -36,6 +38,7 @@ settings=(
     personalization_overlay::disabling_the_playing_playlist_keeps_the_overlay_and_player_surface
 )
 desktop=(
+    keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
     cov_settings_screen::mixed_tablet_touch_settings_rotation_draft_keyboard_and_stale_mount_safety
     cov_settings_screen::mixed_text_editor_hardware_ok_commits_live_draft_across_focus_keyboard_and_remote
     cov_settings_screen::mixed_text_editor_remote_ok_commits_live_draft_without_stale_submission
@@ -61,10 +64,7 @@ lab=(
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility
     search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
 )
-"$bin" --list >target/mixed/tests.txt
-for workflow in "${settings[@]}" "${desktop[@]}" "${lab[@]}"; do
-    grep -Fxq "$workflow: test" target/mixed/tests.txt
-done
+check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"

@@ -6,5 +6,18 @@ if [ "$(uname)" = Linux ]; then
     export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 app_binary() {
-    python3 -c 'import json,sys;print(next(x["executable"] for x in map(json.loads,sys.stdin) if x.get("executable") and x["target"]["name"]=="app" and "test" in x["target"]["kind"]))' <target/mixed/build.jsonl
+    python3 -c 'import json,sys;print(next(x["executable"] for x in map(json.loads,sys.stdin) if x.get("executable") and x["target"]["name"]=="app" and "test" in x["target"]["kind"]))' <"${1:-target/mixed/build.jsonl}"
+}
+
+check_workflows() {
+    local suite=$1 workflow
+    shift
+    local listing
+    listing=$("$suite" --list)
+    for workflow in "$@"; do
+        if ! grep -Fxq "$workflow: test" <<< "$listing"; then
+            echo "Missing Settings workflow $workflow" >&2
+            return 1
+        fi
+    done
 }

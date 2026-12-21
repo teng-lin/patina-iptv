@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source mixed/env.sh
-unset PATINA_LAB_SLOTS
+unset PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE PATINA_STALE_PROBE
 
 target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
 dir="$target_dir/tablet-check-results"
@@ -18,11 +18,13 @@ mkdir -p "$dir" "$target_dir/mixed"
 # Build the headless app test binary if not already recorded.
 cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run \
     --message-format=json >"$target_dir/mixed/build.jsonl"
-bin=$(python3 -c 'import json,sys;print(next(x["executable"] for x in map(json.loads,sys.stdin) if x.get("executable") and x["target"]["name"]=="app" and "test" in x["target"]["kind"]))' <"$target_dir/mixed/build.jsonl")
+bin=$(app_binary "$target_dir/mixed/build.jsonl")
 
 tablet_parity=cov_settings_screen::mixed_tablet_touch_settings_rotation_draft_keyboard_and_stale_mount_safety
 tablet_replay=keyboard_remote_settings::handheld_replay_jumps_are_editable_in_advanced_without_connected_keys
 tablet_keyboard=keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once
+
+check_workflows "$bin" "$tablet_parity" "$tablet_replay" "$tablet_keyboard"
 
 # 1. Positive controls: tablet touch viewport, rotation mid-draft, Back/cancel
 #    and commit, keyboard attach/detach, and existing tablet keyboard/replay cases.
