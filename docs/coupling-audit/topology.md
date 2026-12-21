@@ -252,3 +252,18 @@ callers. The options overlap and their savings cannot be added.
   playback, zap, browse activity, guide selection and last input mode. Keep
   the PIN overlay exception. Moving both commands to a helper that Chrome
   calls back would invalidate the estimate.
+
+### Sports privacy as a policy experiment
+
+On the sound pilot graph, deleting both Sports ↔ Sports Watch root links
+leaves the root SCC at 24 and reachability at 704. Removing the one
+resolved Sports → Sports Watch crossing leaves the crossing SCC at 36 and
+reachability at 2,513. Expect zero reachability savings from these cuts.
+
+The presentation layer already has a [window privacy decision](../../crates/iptv-presentation/src/sports/score_privacy.rs).
+Try changing one replay rule in that owner. Aim for one predicate edit,
+zero consumer edits and four passing checks covering main live, main replay,
+a player window while the main window replays, and a tile. Deliberately
+break replay protection and confirm that a real consumer detects it.
+If the baseline already meets the goal, record that evidence before
+proposing another abstraction.

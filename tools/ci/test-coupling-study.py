@@ -6,11 +6,38 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest.mock import patch
 
 study = runpy.run_path(str(Path(__file__).with_name("coupling-study.py")))
 
 
 class Study(unittest.TestCase):
+    def test_interrupted_scan_cannot_poison_reuse(self):
+        with tempfile.TemporaryDirectory() as temp:
+            report = Path(temp)
+            for name in study["INVENTORIES"]:
+                (report / name).write_text("previous")
+            self.assertFalse(study["complete"](report))
+
+            def interrupted(_cmd, *, stdout=None, **_options):
+                if stdout is not None:
+                    stdout.write("partial")
+                    raise OSError("interrupted")
+
+            with patch("shutil.unpack_archive"), patch("subprocess.run") as run:
+                study["scan"]("fixture", report)
+                self.assertTrue(study["complete"](report))
+                run.side_effect = interrupted
+                with self.assertRaisesRegex(OSError, "interrupted"):
+                    study["scan"]("fixture", report)
+                self.assertFalse(study["complete"](report))
+                self.assertEqual((report / "syntax.tsv").read_text(), "")
+                run.side_effect = None
+                study["scan"]("fixture", report)
+                self.assertTrue(study["complete"](report))
+                (report / "crossings.tsv").write_text("")
+                self.assertFalse(study["complete"](report))
+
     def test_only_mutual_reach_creates_component(self):
         groups, reach = study["graph_stats"](
             {"a", "b", "c", "d"}, {("a", "b"), ("b", "a"), ("b", "c")}

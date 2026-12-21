@@ -16,6 +16,7 @@ REVISIONS = ("6b39d8852", "821c48edf", "609283750", "fd2113345")
 HISTORY = "31cd5c1db"
 APP = "crates/iptv-app/src"
 SCANNER = Path("tools/ci/coupling-scan")
+INVENTORIES = ("root-call-sites.tsv", "crossings.tsv", "syntax.tsv")
 PAIRS = (("live_tune", "sports_tune"), ("sports", "sports_watch"), ("sports_tune", "sports_watch"))
 
 
@@ -26,7 +27,23 @@ def write(path, header, rows):
             print(*row, sep="\t", file=f)
 
 
+def complete(report):
+    marker = report / "complete.json"
+    if not marker.is_file():
+        return False
+    try:
+        sizes = json.loads(marker.read_text())
+    except ValueError:
+        return False
+    return isinstance(sizes, dict) and all(
+        (report / name).is_file() and (report / name).stat().st_size == sizes.get(name)
+        for name in INVENTORIES
+    )
+
+
 def scan(rev, report):
+    # Invalidate an interrupted run before either scanner can write to this cache.
+    (report / "complete.json").unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         archive = tree / "source.tar"
@@ -49,8 +66,16 @@ def scan(rev, report):
         # Cargo can use a target directory outside this checkout.
         cargo = ["cargo", "run", "--quiet", "--locked", "--manifest-path", SCANNER / "Cargo.toml"]
         subprocess.run([*cargo, "--", tree, data, report], check=True)
-        with (report / "syntax.tsv").open("w") as f:
-            subprocess.run([*cargo, "--example", "topology", "--", src], stdout=f, check=True)
+        # Publish syntax and the completion record only after both commands succeed.
+        with tempfile.TemporaryDirectory(dir=report) as stage:
+            syntax = Path(stage) / "syntax.tsv"
+            with syntax.open("w") as f:
+                subprocess.run([*cargo, "--example", "topology", "--", src], stdout=f, check=True)
+            syntax.replace(report / "syntax.tsv")
+            marker = Path(stage) / "complete.json"
+            sizes = {name: (report / name).stat().st_size for name in INVENTORIES}
+            marker.write_text(json.dumps(sizes))
+            marker.replace(report / "complete.json")
 
 
 def matrix(path, weights):
@@ -288,10 +313,9 @@ if __name__ == "__main__":
         == "true"
     ):
         parser.error("full Git history is required")
-    if not args.reuse:
-        args.out.mkdir(parents=True)
-        for revision in REVISIONS:
-            scan(revision, args.out / revision / "report")
-    if candidate and not (args.reuse and (args.out / candidate / "report/syntax.tsv").is_file()):
-        scan(candidate, args.out / candidate / "report")
+    args.out.mkdir(parents=True, exist_ok=args.reuse)
+    for revision in (*REVISIONS, *([candidate] if candidate else [])):
+        report = args.out / revision / "report"
+        if not (args.reuse and complete(report)):
+            scan(revision, report)
     analyze(args.out, candidate)
