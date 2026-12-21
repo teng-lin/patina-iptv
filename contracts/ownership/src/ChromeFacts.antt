@@ -1,0 +1,214 @@
+from Prim.Native.Nat use suc, ℕ
+from std.Bool use Bool, cond, false, true
+from std.Path use refl, ◌≡◌
+
+-- Chrome fallback equivalence & tracked/untracked read contract (`31cd5c1db`):
+-- * Traced Rust paths:
+--   - `crates/iptv-app/src/root/chrome.rs:30-65,132-136`
+--     (`store`, `kit`, `input`, `input_untracked`, `keys_shown`, `back_controls`,
+--      `mode`, `mode_untracked`, `apply`)
+--   - `crates/iptv-app/src/stores/chrome.rs:116-148,229-268` (`ChromeStore`)
+--   - `crates/iptv-presentation/src/input_mode.rs:27-37` (`InputMode::{key_hints, back_controls}`)
+--   - `crates/iptv-app/src/stores/window.rs:95-119,137-139` (`WindowLookup`, `WindowSet::lookup`)
+--
+-- Models fallback equivalence between current `root/chrome.rs` entry points and a
+-- proposed narrow `ChromeFacts` boundary:
+-- * Missing or `Installing` store defaults to `Input::Keys` and `ViewMode::Guide`,
+--   drops all commands, yet MUST return `keys_shown == false` and `back_controls == false`
+--   (even though `Input::Keys.key_hints() == true`).
+-- * Live (`clReady`) store preserves its input facts, view mode, and command application.
+-- * Tracked vs. untracked reads return identical values, while reactive subscription
+--   occurs only for tracked reads against a live (`clReady`) store.
+
+pub data InputKind : Type 0 where
+  ikKeys : InputKind
+  ikTouch : InputKind
+  ikPointer : InputKind
+
+pub data ViewMode : Type 0 where
+  vmGuide : ViewMode
+  vmOverlay : ViewMode
+  vmFullscreen : ViewMode
+
+pub data ReadMode : Type 0 where
+  rmTracked : ReadMode
+  rmUntracked : ReadMode
+
+pub data ChromeCmd : Type 0 where
+  ccSetInput : InputKind → ChromeCmd
+  ccSetMode : ViewMode → ChromeCmd
+
+pub record LiveChrome : Type 0 where
+  inp : InputKind
+  vm : ViewMode
+  remoteBack : Bool
+  cmdsApplied : ℕ
+
+pub data ChromeLookup : Type 0 where
+  clMissing : ChromeLookup
+  clInstalling : ChromeLookup
+  clReady : LiveChrome → ChromeLookup
+
+pub record ReadInputResult : Type 0 where
+  val : InputKind
+  subscribed : Bool
+
+pub record ReadModeResult : Type 0 where
+  val : ViewMode
+  subscribed : Bool
+
+-- Mirrors `iptv_presentation::input_mode::InputMode::{key_hints, back_controls}`.
+abbrev pub keyHints : InputKind → Bool
+keyHints ikKeys = true
+keyHints ikTouch = false
+keyHints ikPointer = false
+
+abbrev pub backControlsOf : InputKind → Bool → Bool
+backControlsOf ikKeys remoteBack = cond remoteBack false true
+backControlsOf ikTouch _ = true
+backControlsOf ikPointer _ = true
+
+abbrev pub applyLive : ChromeCmd → LiveChrome → LiveChrome
+applyLive (ccSetInput i) s = record s { inp = i; cmdsApplied = suc s.cmdsApplied }
+applyLive (ccSetMode m) s = record s { vm = m; cmdsApplied = suc s.cmdsApplied }
+
+-- ============================================================================
+-- Current `root/chrome.rs` behavior.
+-- ============================================================================
+
+abbrev pub curInput : ChromeLookup → InputKind
+curInput clMissing = ikKeys
+curInput clInstalling = ikKeys
+curInput (clReady s) = s.inp
+
+abbrev pub curKeysShown : ChromeLookup → Bool
+curKeysShown clMissing = false
+curKeysShown clInstalling = false
+curKeysShown (clReady s) = keyHints s.inp
+
+abbrev pub curBackControls : ChromeLookup → Bool
+curBackControls clMissing = false
+curBackControls clInstalling = false
+curBackControls (clReady s) = backControlsOf s.inp s.remoteBack
+
+abbrev pub curMode : ChromeLookup → ViewMode
+curMode clMissing = vmGuide
+curMode clInstalling = vmGuide
+curMode (clReady s) = s.vm
+
+abbrev pub curApply : ChromeCmd → ChromeLookup → ChromeLookup
+curApply _ clMissing = clMissing
+curApply _ clInstalling = clInstalling
+curApply cmd (clReady s) = clReady (applyLive cmd s)
+
+-- ============================================================================
+-- Proposed narrow `ChromeFacts` interface (preserves live/absent distinction).
+-- ============================================================================
+
+abbrev pub isReady : ChromeLookup → Bool
+isReady clMissing = false
+isReady clInstalling = false
+isReady (clReady _) = true
+
+abbrev pub isTracked : ReadMode → Bool
+isTracked rmTracked = true
+isTracked rmUntracked = false
+
+abbrev pub narrowInput : ChromeLookup → InputKind
+narrowInput clMissing = ikKeys
+narrowInput clInstalling = ikKeys
+narrowInput (clReady s) = s.inp
+
+abbrev pub narrowKeysShown : ChromeLookup → Bool
+narrowKeysShown lk = cond (isReady lk) (keyHints (narrowInput lk)) false
+
+abbrev pub narrowBackControls : ChromeLookup → Bool
+narrowBackControls clMissing = false
+narrowBackControls clInstalling = false
+narrowBackControls (clReady s) = backControlsOf s.inp s.remoteBack
+
+abbrev pub narrowMode : ChromeLookup → ViewMode
+narrowMode clMissing = vmGuide
+narrowMode clInstalling = vmGuide
+narrowMode (clReady s) = s.vm
+
+abbrev pub narrowApply : ChromeCmd → ChromeLookup → ChromeLookup
+narrowApply _ clMissing = clMissing
+narrowApply _ clInstalling = clInstalling
+narrowApply cmd (clReady s) = clReady (applyLive cmd s)
+
+abbrev pub narrowReadInput : ReadMode → ChromeLookup → ReadInputResult
+narrowReadInput rm lk =
+  record { val = narrowInput lk; subscribed = cond (isTracked rm) (isReady lk) false }
+
+abbrev pub narrowReadMode : ReadMode → ChromeLookup → ReadModeResult
+narrowReadMode rm lk =
+  record { val = narrowMode lk; subscribed = cond (isTracked rm) (isReady lk) false }
+
+-- ============================================================================
+-- 1. Executable unsafe counterexample: deriving `keys_shown` from `input()`
+--    fallback (`Input::Keys`) breaks absent/installing semantics.
+-- ============================================================================
+
+abbrev pub naiveKeysShown : ChromeLookup → Bool
+naiveKeysShown lk = keyHints (curInput lk)
+
+pub naive_keys_shown_diverges_when_absent :
+  (curInput clMissing ≡ ikKeys) ×
+  (curKeysShown clMissing ≡ false) ×
+  (naiveKeysShown clMissing ≡ true) ×
+  (curInput clInstalling ≡ ikKeys) ×
+  (curKeysShown clInstalling ≡ false) ×
+  (naiveKeysShown clInstalling ≡ true)
+naive_keys_shown_diverges_when_absent = (refl, refl, refl, refl, refl, refl)
+
+-- ============================================================================
+-- 2. Universal positive guarantees.
+-- ============================================================================
+
+-- Missing or installing store defaults to Keys, Guide, no commands, yet keys_shown = false.
+pub fallback_defaults_when_absent : (cmd : ChromeCmd)
+  → (narrowInput clMissing ≡ ikKeys) ×
+    (narrowKeysShown clMissing ≡ false) ×
+    (narrowBackControls clMissing ≡ false) ×
+    (narrowMode clMissing ≡ vmGuide) ×
+    (narrowApply cmd clMissing ≡ clMissing) ×
+    (narrowInput clInstalling ≡ ikKeys) ×
+    (narrowKeysShown clInstalling ≡ false) ×
+    (narrowBackControls clInstalling ≡ false) ×
+    (narrowMode clInstalling ≡ vmGuide) ×
+    (narrowApply cmd clInstalling ≡ clInstalling)
+fallback_defaults_when_absent cmd = (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl)
+
+-- Live store preserves input facts, view mode, and command application.
+pub live_preserves_input_facts : (s : LiveChrome) (i : InputKind)
+  → (narrowInput (clReady s) ≡ s.inp) ×
+    (narrowKeysShown (clReady s) ≡ keyHints s.inp) ×
+    (narrowBackControls (clReady s) ≡ backControlsOf s.inp s.remoteBack) ×
+    (narrowMode (clReady s) ≡ s.vm) ×
+    (narrowInput (narrowApply (ccSetInput i) (clReady s)) ≡ i)
+live_preserves_input_facts s i = (refl, refl, refl, refl, refl)
+
+-- Full observational equivalence between proposed narrow interface and current `root/chrome.rs`.
+pub narrow_equiv_current : (lk : ChromeLookup) (cmd : ChromeCmd)
+  → (narrowInput lk ≡ curInput lk) ×
+    (narrowKeysShown lk ≡ curKeysShown lk) ×
+    (narrowBackControls lk ≡ curBackControls lk) ×
+    (narrowMode lk ≡ curMode lk) ×
+    (narrowApply cmd lk ≡ curApply cmd lk)
+narrow_equiv_current clMissing cmd = (refl, refl, refl, refl, refl)
+narrow_equiv_current clInstalling cmd = (refl, refl, refl, refl, refl)
+narrow_equiv_current (clReady s) cmd = (refl, refl, refl, refl, refl)
+
+-- Tracked vs. untracked read limits: identical values, untracked never subscribes,
+-- absent/installing never subscribes even when tracked, ready tracked subscribes.
+pub tracked_vs_untracked_limits : (lk : ChromeLookup) (s : LiveChrome)
+  → ((narrowReadInput rmTracked lk).val ≡ (narrowReadInput rmUntracked lk).val) ×
+    ((narrowReadMode rmTracked lk).val ≡ (narrowReadMode rmUntracked lk).val) ×
+    ((narrowReadInput rmUntracked lk).subscribed ≡ false) ×
+    ((narrowReadMode rmUntracked lk).subscribed ≡ false) ×
+    ((narrowReadInput rmTracked clMissing).subscribed ≡ false) ×
+    ((narrowReadInput rmTracked clInstalling).subscribed ≡ false) ×
+    ((narrowReadInput rmTracked (clReady s)).subscribed ≡ true) ×
+    ((narrowReadMode rmTracked (clReady s)).subscribed ≡ true)
+tracked_vs_untracked_limits lk s = (refl, refl, refl, refl, refl, refl, refl, refl)
