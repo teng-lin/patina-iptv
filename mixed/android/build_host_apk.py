@@ -54,7 +54,15 @@ def resolve_ndk_home(env: dict[str, str] | None = None) -> Path:
     return Path(out)
 
 
-def extract_generic_apk(generic_apk: Path, abi: str, stage_dir: Path) -> None:
+def check_native_mode(library: bytes, vpn: bool) -> None:
+    """Check the label emitted from the same constant used by VPN attach."""
+    enabled = b"patina.mixed.vpn=enabled" in library
+    disabled = b"patina.mixed.vpn=disabled" in library
+    if enabled == disabled or enabled != vpn:
+        raise ValueError(f"Missing, ambiguous or mismatched compiled VPN mode (expected {vpn})")
+
+
+def extract_generic_apk(generic_apk: Path, abi: str, stage_dir: Path, *, vpn: bool = False) -> None:
     if abi not in VALID_ABIS:
         raise ValueError(f"Unsupported ABI {abi!r}; expected one of {VALID_ABIS}")
     if not generic_apk.is_file():
@@ -78,6 +86,8 @@ def extract_generic_apk(generic_apk: Path, abi: str, stage_dir: Path) -> None:
                 f"Generic APK assets/nsh/app.json id={app_json.get('id')!r}, expected {EXPECTED_APP_ID!r}"
             )
 
+        library = zf.read(lib_entry)
+        check_native_mode(library, vpn)
         if stage_dir.exists():
             shutil.rmtree(stage_dir)
         jni_out = stage_dir / "jniLibs" / abi
@@ -85,7 +95,7 @@ def extract_generic_apk(generic_apk: Path, abi: str, stage_dir: Path) -> None:
         jni_out.mkdir(parents=True, exist_ok=True)
         assets_out.mkdir(parents=True, exist_ok=True)
 
-        (jni_out / "libnsh.so").write_bytes(zf.read(lib_entry))
+        (jni_out / "libnsh.so").write_bytes(library)
         for name in sorted(names):
             if not name.startswith("assets/nsh/") or name.endswith("/"):
                 continue
@@ -138,7 +148,9 @@ def stage_vpn_artifacts(
         raise ValueError(f"Failed to stage non-empty {notice_dst}")
 
 
-def verify_apk_archive(apk: Path, abi: str, *, vpn: bool = False) -> None:
+def verify_apk_archive(
+    apk: Path, abi: str, *, vpn: bool = False, expected_bundle: bytes | None = None
+) -> None:
     expected_lib = f"lib/{abi}/libnsh.so"
     expected_vpn_engine = f"lib/{abi}/{VPN_ENGINE_LIB}"
     expected_vpn_runtime = f"lib/{abi}/{VPN_RUNTIME_LIB}"
@@ -153,6 +165,8 @@ def verify_apk_archive(apk: Path, abi: str, *, vpn: bool = False) -> None:
             if required not in names or zf.getinfo(required).file_size == 0:
                 raise ValueError(f"Host APK missing non-empty {required}")
 
+        if expected_bundle is not None and zf.read("assets/nsh/bundle.nshc") != expected_bundle:
+            raise ValueError("Settings bundle changed during host packaging")
         vpn_engines = sorted(n for n in names if n.startswith("lib/") and n.endswith(f"/{VPN_ENGINE_LIB}"))
         vpn_runtimes = sorted(n for n in names if n.startswith("lib/") and n.endswith(f"/{VPN_RUNTIME_LIB}"))
         if vpn:
@@ -169,6 +183,7 @@ def verify_apk_archive(apk: Path, abi: str, *, vpn: bool = False) -> None:
             leaked = vpn_engines + vpn_runtimes + ([VPN_NOTICE_ASSET] if VPN_NOTICE_ASSET in names else [])
             if leaked:
                 raise ValueError(f"Non-VPN host APK contains stale VPN artifacts: {leaked}")
+        check_native_mode(zf.read(expected_lib), vpn)
 
 
 def verify_manifest_output(badging: str, xmltree: str) -> None:
@@ -184,8 +199,10 @@ def verify_manifest_output(badging: str, xmltree: str) -> None:
         raise ValueError("Host APK leaks shipping provider authority com.hantekllc.iptvrs.files")
 
 
-def verify_host_apk(apk: Path, abi: str, *, vpn: bool = False) -> None:
-    verify_apk_archive(apk, abi, vpn=vpn)
+def verify_host_apk(
+    apk: Path, abi: str, *, vpn: bool = False, expected_bundle: bytes | None = None
+) -> None:
+    verify_apk_archive(apk, abi, vpn=vpn, expected_bundle=expected_bundle)
     aapt2 = find_build_tool("aapt2")
     apksigner = find_build_tool("apksigner")
     badging = subprocess.check_output([str(aapt2), "dump", "badging", str(apk)], text=True)
@@ -229,7 +246,8 @@ def main():
     )
     stage_dir = (HOSTS_ANDROID / f"app/build/nsh-mixed-{args.abi}").resolve()
 
-    extract_generic_apk(generic_apk, args.abi, stage_dir)
+    extract_generic_apk(generic_apk, args.abi, stage_dir, vpn=use_vpn)
+    bundle = (stage_dir / "assets/nsh/bundle.nshc").read_bytes()
 
     env = dict(os.environ)
     env.setdefault("JAVA_HOME", "/usr/lib/jvm/default")
@@ -252,7 +270,7 @@ def main():
     if not built_apk.is_file():
         raise SystemExit(f"Expected Gradle debug APK at {built_apk}")
 
-    verify_host_apk(built_apk, args.abi, vpn=use_vpn)
+    verify_host_apk(built_apk, args.abi, vpn=use_vpn, expected_bundle=bundle)
     out_apk.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(built_apk, out_apk)
     print(f"Built and verified {out_apk}")

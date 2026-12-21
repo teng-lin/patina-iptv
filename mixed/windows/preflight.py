@@ -11,7 +11,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from pathlib import Path
+import os
+from pathlib import Path, PurePosixPath
 import re
 import struct
 import sys
@@ -62,6 +63,8 @@ REQUIRED_VPN_FILES = (
     "notices/native-crypto/AWS-LC-LICENSE.txt",
 )
 
+EMBEDDED_UI_STAGED_FILENAME = "patina-ui.js"
+
 DESKTOP_TSX_BUNDLE_MARKERS = (
     "patina/desktop",
     "SettingsBridge",
@@ -80,6 +83,7 @@ DESKTOP_TSX_SOURCES = (
 )
 
 _HEX64 = set("0123456789abcdef")
+_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:/")
 
 
 def _is_sha256(val: object) -> bool:
@@ -106,19 +110,43 @@ def _load_json_object(path: Path, label: str, errors: list[str]) -> dict | None:
     return data
 
 
-def _parse_dep_info_tokens(dep_info_path: Path) -> list[str]:
+def _normalize_dep_path(raw_token: str) -> str:
+    return raw_token.replace("\\ ", " ").replace("\\", "/")
+
+
+def _is_windows_abs(path_str: str) -> bool:
+    return bool(_WINDOWS_DRIVE_RE.match(path_str)) or path_str.startswith("//")
+
+
+def _parse_dep_info(dep_info_path: Path) -> tuple[list[str], list[str]]:
     text = dep_info_path.read_text(encoding="utf-8")
     # Cargo .d files use makefile rules (`target: dep1 dep2 ...`), with `\ ` for spaces.
-    if ": " in text:
-        _, _, rhs = text.partition(": ")
-        raw = rhs
-    else:
-        raw = text
+    targets: list[str] = []
     tokens: list[str] = []
-    for tok in re.split(r"(?<!\\)\s+", raw.strip()):
-        if not tok:
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
             continue
-        tokens.append(tok.replace("\\ ", " ").replace("\\", "/"))
+        parts = re.split(r":(?:\s+|$)", stripped, maxsplit=1)
+        if len(parts) == 2:
+            lhs, rhs = parts
+            if not rhs.strip():
+                # Empty phony target line (`dep:`) — no dependencies on RHS.
+                continue
+            for target_tok in re.split(r"(?<!\\)\s+", lhs.strip()):
+                if target_tok:
+                    targets.append(_normalize_dep_path(target_tok))
+        else:
+            rhs = stripped
+        for tok in re.split(r"(?<!\\)\s+", rhs.strip()):
+            if not tok:
+                continue
+            tokens.append(_normalize_dep_path(tok))
+    return targets, tokens
+
+
+def _parse_dep_info_tokens(dep_info_path: Path) -> list[str]:
+    _, tokens = _parse_dep_info(dep_info_path)
     return tokens
 
 
@@ -137,9 +165,68 @@ def _dep_has_test_support(tokens: list[str]) -> bool:
     )
 
 
-def _dep_has_file(tokens: list[str], filename: str) -> bool:
+def _dep_matching_files(tokens: list[str], filename: str) -> list[str]:
     suffix = f"/{filename}"
-    return any(tok.endswith(suffix) or tok == filename for tok in tokens)
+    seen: set[str] = set()
+    matches: list[str] = []
+    for tok in tokens:
+        if tok.endswith(suffix) or tok == filename:
+            key = tok.lower() if _is_windows_abs(tok) else tok
+            if key not in seen:
+                seen.add(key)
+                matches.append(tok)
+    return matches
+
+
+def _dep_has_file(tokens: list[str], filename: str) -> bool:
+    return bool(_dep_matching_files(tokens, filename))
+
+
+def _resolve_dep_path(
+    dep_token: str,
+    dep_info_path: Path,
+    dep_targets: list[str],
+) -> Path | None:
+    # 1. Direct path on the current OS (Windows drive/UNC on nt; POSIX abs/relative everywhere).
+    if _is_windows_abs(dep_token):
+        if os.name == "nt":
+            direct = Path(dep_token)
+            if direct.exists() or direct.is_symlink():
+                return direct
+    else:
+        direct = Path(dep_token)
+        if direct.is_absolute():
+            if direct.exists() or direct.is_symlink():
+                return direct
+        else:
+            rel_path = PurePosixPath(dep_token)
+            if ".." not in rel_path.parts:
+                candidate = dep_info_path.parent / Path(*rel_path.parts)
+                if candidate.exists() or candidate.is_symlink():
+                    return candidate
+
+    # 2. Cross-OS / relocated Cargo target dir: map dep_token relative to the .d rule's target dir.
+    for target in dep_targets:
+        parent = str(PurePosixPath(target).parent)
+        if not parent or parent == ".":
+            continue
+        prefix = parent.rstrip("/") + "/"
+        if _is_windows_abs(target) and _is_windows_abs(dep_token):
+            if not dep_token.lower().startswith(prefix.lower()):
+                continue
+            rel = dep_token[len(prefix) :]
+        else:
+            if not dep_token.startswith(prefix):
+                continue
+            rel = dep_token[len(prefix) :]
+        rel_path = PurePosixPath(rel)
+        if not rel or rel_path.is_absolute() or ".." in rel_path.parts:
+            continue
+        candidate = dep_info_path.parent / Path(*rel_path.parts)
+        if candidate.exists() or candidate.is_symlink():
+            return candidate
+
+    return None
 
 
 def _check_pe_magic(path: Path, label: str, errors: list[str]) -> None:
@@ -213,7 +300,9 @@ def verify_contracts(repo_root: Path) -> list[str]:
         ("crates/iptv-runtime/src/native/app_updates/windows.rs", '"/PatinaUpdate=1", "/NORESTART", "/NOCLOSEAPPLICATIONS"'),
         ("crates/iptv-app/src/main.rs", "iptv_app::hold_install_mutex();"),
         ("crates/iptv-app/src/main.rs", '#![cfg_attr(windows, windows_subsystem = "windows")]'),
+        ("crates/iptv-app/src/main.rs", '"/patina-ui.js"'),
         ("crates/iptv-app/build.rs", 'Ok("linux" | "macos" | "windows")'),
+        ("crates/iptv-app/build.rs", '"patina-ui.js"'),
         ("crates/iptv-app/build.rs", 'embed_resource::compile_for("windows.rc"'),
         ("crates/iptv-app/windows.rc", '1 ICON "icon.ico"'),
         ("crates/iptv-app/src/host/native/credential_key/vpn/engine.rs", 'const WINDOWS_ENGINE: &str = "iptv_tunnel.dll";'),
@@ -447,14 +536,15 @@ def inspect_stage(
 
     # TSX mixed-ui vs Rust-native rollback verification.
     if expect_mixed_ui or release_artifact_path is not None:
-        bundle_bytes = b""
+        bundle_bytes: bytes | None = None
         if not bundle_path or not bundle_path.is_file():
             errors.append("mixed-ui inspection requires --bundle pointing to compiled bundle.js")
         else:
-            bundle_bytes = bundle_path.read_bytes()
-            if not bundle_bytes:
+            raw_bundle_bytes = bundle_path.read_bytes()
+            if not raw_bundle_bytes:
                 errors.append("compiled bundle.js is empty")
             else:
+                bundle_bytes = raw_bundle_bytes
                 try:
                     bundle_text = bundle_bytes.decode("utf-8")
                 except UnicodeDecodeError:
@@ -478,18 +568,45 @@ def inspect_stage(
                                 errors.append(
                                     f"stale TSX bundle: {src_name} is newer than {bundle_path.name}"
                                 )
-        if release_artifact_path is not None:
+        if release_artifact_path is not None and bundle_bytes is not None:
             _check_release_artifact(release_artifact_path, exe_bytes, bundle_bytes, errors)
         if not dep_info_path or not dep_info_path.is_file():
             errors.append("mixed-ui inspection requires --dep-info pointing to Cargo .d file")
         else:
-            tokens = _parse_dep_info_tokens(dep_info_path)
+            dep_targets, tokens = _parse_dep_info(dep_info_path)
             if _dep_has_test_support(tokens):
                 errors.append("mixed-ui build must not compile test_support fixture code")
-            if bundle_path and not _dep_has_file(tokens, bundle_path.name):
+            staged_ui_tokens = _dep_matching_files(tokens, EMBEDDED_UI_STAGED_FILENAME)
+            if not staged_ui_tokens:
                 errors.append(
-                    f"Cargo .d dep-info does not reference compiled bundle {bundle_path.name!r}"
+                    f"Cargo .d dep-info does not reference staged embedded UI {EMBEDDED_UI_STAGED_FILENAME!r}"
                 )
+            elif len(staged_ui_tokens) > 1:
+                errors.append(
+                    f"Cargo .d dep-info references multiple {EMBEDDED_UI_STAGED_FILENAME!r} dependencies: "
+                    f"{staged_ui_tokens}"
+                )
+            else:
+                staged_ui_token = staged_ui_tokens[0]
+                staged_ui_path = _resolve_dep_path(staged_ui_token, dep_info_path, dep_targets)
+                if staged_ui_path is None:
+                    errors.append(
+                        f"staged embedded UI dependency from Cargo .d does not exist: {staged_ui_token}"
+                    )
+                elif staged_ui_path.is_symlink():
+                    errors.append(
+                        f"staged embedded UI dependency must not be a symlink: {staged_ui_token}"
+                    )
+                elif not staged_ui_path.is_file():
+                    errors.append(
+                        f"staged embedded UI dependency is not a regular file: {staged_ui_token}"
+                    )
+                elif bundle_bytes is not None and staged_ui_path.read_bytes() != bundle_bytes:
+                    assert bundle_path is not None
+                    errors.append(
+                        f"staged {EMBEDDED_UI_STAGED_FILENAME!r} bytes do not match supplied bundle "
+                        f"{bundle_path.name!r}"
+                    )
             for component in ("mixed", "device", "model/contract", "view", "editors"):
                 present = _dep_has_component(tokens, component)
                 expected_present = component not in ("view", "editors")
@@ -512,6 +629,11 @@ def inspect_stage(
                         errors.append(
                             f"Rust-native/rollback build missing native Settings renderer dependency {component}"
                         )
+                if _dep_has_file(tokens, EMBEDDED_UI_STAGED_FILENAME):
+                    errors.append(
+                        f"Rust-native/rollback Cargo .d dep-info still references staged TSX UI "
+                        f"{EMBEDDED_UI_STAGED_FILENAME!r}"
+                    )
                 if bundle_path and _dep_has_file(tokens, bundle_path.name):
                     errors.append(
                         f"Rust-native/rollback Cargo .d dep-info still references TSX bundle {bundle_path.name!r}"

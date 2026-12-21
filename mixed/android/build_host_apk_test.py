@@ -15,6 +15,7 @@ def write_fake_apk(
     abi: str = "arm64-v8a",
     app_id: str = mod.EXPECTED_APP_ID,
     include_bundle: bool = True,
+    compiled_vpn: bool | None = False,
     include_sig: bool = True,
     extra_abis: tuple[str, ...] = (),
     include_vpn_engine: bool = False,
@@ -23,7 +24,8 @@ def write_fake_apk(
     extra_vpn_abis: tuple[str, ...] = (),
 ):
     with zipfile.ZipFile(path, "w") as zf:
-        zf.writestr(f"lib/{abi}/libnsh.so", b"\x7fELF" + b"\x00" * 60)
+        label = {True: b"patina.mixed.vpn=enabled", False: b"patina.mixed.vpn=disabled", None: b""}
+        zf.writestr(f"lib/{abi}/libnsh.so", b"\x7fELF" + b"\x00" * 60 + label[compiled_vpn])
         for extra in extra_abis:
             zf.writestr(f"lib/{extra}/libnsh.so", b"\x7fELF" + b"\x00" * 60)
         if include_vpn_engine:
@@ -142,7 +144,7 @@ class BuildHostApkTest(unittest.TestCase):
                 # Verified VPN APK archive passes with vpn=True.
                 vpn_apk = root / f"host-{abi}-vpn.apk"
                 write_fake_apk(
-                    vpn_apk,
+                    vpn_apk, compiled_vpn=True,
                     abi=abi,
                     include_vpn_engine=True,
                     include_vpn_runtime=True,
