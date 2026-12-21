@@ -319,7 +319,7 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
     native_rust = matches(production, (*BUILD, "crates/**/*.rs"))
     # Unknown code/build inputs still receive host validation. A documentation
     # change alone never installs GTK, Rust targets, media runtimes, or Android.
-    helper_paths = (*METADATA, *MIXED_INPUTS, "tools/ci/**", "tools/mpv-runtime*/**", "tools/*windows*.ps1", "tools/bootstrap.ps1",
+    helper_paths = (*METADATA, "tools/ci/**", "tools/mpv-runtime*/**", "tools/*windows*.ps1", "tools/bootstrap.ps1",
                     "tools/sync-host.sh", "tools/package-*", "tools/bundle-*.py", "tools/mock-server.py", "tools/make-*fixtures*")
     host = (full or ci or "host" in requested or matches(inputs, HOST_INPUTS)
             or any(not documentation(path) and not matches([path], helper_paths) for path in inputs))
