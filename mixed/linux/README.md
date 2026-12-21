@@ -53,7 +53,7 @@ Run negative-control unit tests:
 python3 -m unittest mixed/linux/package_check_test.py mixed/linux/rollback_check_test.py
 ```
 
-## Opt-in TSX -> Native Rollback Rehearsal
+## Opt-in TSX -> Native Launch Smoke Check
 
 ```sh
 NSH_CLI="$HOME/src/nsh-patina/target/release/nsh" \
@@ -65,11 +65,16 @@ python3 mixed/linux/rollback_check.py \
 
 Packages both binaries into separate relocatable tarballs, extracts both into
 fresh roots, and launches TSX first then native Rust second against one shared
-disposable synthetic profile (seeded `settings.json`, encrypted SQLite store,
-private `Xvfb`, private `dbus-run-session`, disposable `gnome-keyring-daemon`).
-Passing `--evidence-out <path>` writes a `mixed/rollout.py`-compatible rollback
-evidence JSON while preserving `linux-default-binary`'s `hold` status in
-`mixed/rollout.py`.
+disposable synthetic profile (admissible seeded `settings.json`, private `Xvfb`,
+private `dbus-run-session`, disposable `gnome-keyring-daemon`). It checks only
+startup/store-open logs and post-launch artifact presence.
+
+**Not verified by this smoke check**: playlist import, forward or native
+renderer settings edits, persisted settings readback, post-edit native restart,
+or decrypted SQLite store/migration continuity. Passing `--smoke-report-out
+<path>` writes a smoke-only JSON summary with `tested: false` and unverified
+continuity flags that `mixed/rollout.py --rollback-evidence` rejects; this
+script never emits positive rollout evidence.
 
 ## What it verifies
 

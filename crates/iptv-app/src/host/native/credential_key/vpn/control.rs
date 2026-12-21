@@ -59,15 +59,27 @@ impl Network for Native {
     }
 }
 
+// Use the same compile-time value for activation and the Android package check.
+const VPN_BUILD: bool = cfg!(feature = "vpn")
+    || match option_env!("PATINA_VPN") {
+        Some(value) => matches!(value.as_bytes(), b"1"),
+        None => false,
+    };
+
 pub(crate) fn attach(dir: &Path, ports: &mut iptv_runtime::Ports) {
+    #[cfg(all(target_os = "android", patina_embedded_ui))]
+    {
+        const BUILD_LABEL: &str = if VPN_BUILD {
+            "patina.mixed.vpn=enabled"
+        } else {
+            "patina.mixed.vpn=disabled"
+        };
+        log::info!("{BUILD_LABEL}");
+    }
     // A package without the engine must honor a policy saved by an earlier
     // package. Never silently downgrade an enabled device to direct access.
     let test_vpn = cfg!(feature = "test-support") && std::env::var_os("PATINA_TEST_VPN").is_some();
-    if !cfg!(feature = "vpn")
-        && !test_vpn
-        && option_env!("PATINA_VPN") != Some("1")
-        && !requested(dir)
-    {
+    if !VPN_BUILD && !test_vpn && !requested(dir) {
         return;
     }
     CONTROL.get_or_init(|| Control::start(dir.to_owned()));
