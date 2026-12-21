@@ -9,6 +9,10 @@ bin=$(app_binary)
 "$bin" --exact desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/App.tsx
 workflows=(
+    personalization_appearance::changing_the_guide_layout_preference_retires_the_keyboard_override
+    personalization_appearance::category_switches_remap_focus_to_the_same_channel_and_preserve_favorites
+    personalization_appearance::appearance_controls_apply_live_persist_and_change_actual_guide_geometry
+    personalization_appearance::the_current_time_line_can_be_kept_in_the_time_bar_or_hidden
     desktop_workflows::mixed_appearance_distinguishes_focused_and_saved_colors_across_windows
     desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
     desktop_workflows::mixed_draft_survives_peer_change_and_commits_to_disk

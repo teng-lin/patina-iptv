@@ -176,6 +176,8 @@ pub(super) fn launch_playlist(
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
+    #[cfg(feature = "mixed-pilot")]
+    crate::headless::mount_mixed_bundle(&mut config);
     configure(&mut config);
     let favorite = if config.environment.idiom == nsh_core::platform::Idiom::Tv {
         "id:guide-row >> text:★ Local A"

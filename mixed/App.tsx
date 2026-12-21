@@ -81,7 +81,7 @@ function Settings(panel: Frame) {
   );
   return (
     <View
-      testID="settings-content"
+      testID="settings-editor"
       style={{ flex: 1, flexDirection: "row" }}
     >
       <View
@@ -89,27 +89,33 @@ function Settings(panel: Frame) {
         style={{ flex: 1, backgroundColor: PATINA_THEME.scrim }}
         onPress={() => send(panel.dismiss)}
       />
-      <View style={{ width: panel.form === "choice" ? 400 : 480, maxWidth: "92%",
-          padding: 16, backgroundColor: panel.panelBg }}>
-      <Scroll style={{ flex: 1 }} contentStyle={{ gap: 8 }}>
-        {label(panel.subject)}
-        {label(panel.message)}
-        {panel.form === "number" ? (
-          <>
-            <View style={{ flexDirection: "row", gap: 16, alignItems: "center" }}>
-              {actionBtn("minus", "−", panel.minus)}
-              {label(panel.amount)}
-              {actionBtn("plus", "+", panel.plus)}
-            </View>
-            {label(panel.range)}
-          </>
-        ) : null}
-        {panel.options.map(option)}
-        {["number", "confirm"].includes(panel.form)
-          ? actionBtn("save", panel.save, panel.commit)
-          : null}
-        {actionBtn("cancel", panel.cancel, panel.dismiss)}
-      </Scroll>
+      <View
+        style={{
+          width: panel.form === "choice" ? 400 : 480,
+          maxWidth: "92%",
+          padding: 16,
+          backgroundColor: panel.panelBg,
+        }}
+      >
+        <Scroll style={{ flex: 1 }} contentStyle={{ gap: 8 }}>
+          {label(panel.subject)}
+          {label(panel.message)}
+          {panel.form === "number" ? (
+            <>
+              <View style={{ flexDirection: "row", gap: 16, alignItems: "center" }}>
+                {actionBtn("minus", "−", panel.minus)}
+                {label(panel.amount)}
+                {actionBtn("plus", "+", panel.plus)}
+              </View>
+              {label(panel.range)}
+            </>
+          ) : null}
+          {panel.options.map(option)}
+          {["number", "confirm"].includes(panel.form)
+            ? actionBtn("save", panel.save, panel.commit)
+            : null}
+          {actionBtn("cancel", panel.cancel, panel.dismiss)}
+        </Scroll>
       </View>
     </View>
   );

@@ -254,11 +254,9 @@ fn start_with(
     let pilot_start = std::time::Instant::now();
     let mut config = EngineConfig::new(Root::of::<WindowHarness>());
     #[cfg(feature = "mixed-pilot")]
-    if let Some(path) = std::env::var_os("PATINA_MIXED_BUNDLE") {
-        let js = std::fs::read_to_string(path).unwrap();
-        config.app = nsh_engine::Bundle::source(js).into();
-        config.ui_sets.push(iptv_app::mixed::registry());
-    } else if std::env::var_os("PATINA_PILOT_CONTROL").is_some() {
+    if !crate::headless::mount_mixed_bundle(&mut config)
+        && std::env::var_os("PATINA_PILOT_CONTROL").is_some()
+    {
         config.app = Root::of::<iptv_app::App>().into();
     }
     config.viewport = Size::new(px(1280.0), px(720.0));

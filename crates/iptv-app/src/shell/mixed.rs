@@ -29,15 +29,31 @@ pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
     crate::shell::app::app_content()
 }
 
-// The window owns both factories. JS selects placement without seeing stores or rows.
+// TSX slots run outside the window's reactive context. Register only a
+// factory for each primary surface. A late cleanup must keep its successor.
 #[derive(Clone)]
-struct Channels(Rc<dyn Fn() -> AnyElement>);
+struct Channels;
 #[derive(Clone)]
-struct Guide(Rc<dyn Fn() -> AnyElement>);
+struct Guide;
+type Native<T> = (T, Rc<dyn Fn() -> AnyElement>);
+
+fn install<T: Clone + 'static>(kind: T, render: impl Fn() -> AnyElement + 'static) {
+    let host = global::<Option<Native<T>>>();
+    let binding: Native<T> = (kind, Rc::new(render));
+    host.set(Some(binding.clone()));
+    cleanup(move || {
+        if host
+            .get_untracked()
+            .is_some_and(|(_, current)| Rc::ptr_eq(&current, &binding.1))
+        {
+            host.set(None);
+        }
+    });
+}
 
 #[component]
 pub fn NativeChannelList() -> impl IntoElement {
-    let Channels(render) = global::<Option<Channels>>()
+    let (_, render) = global::<Option<Native<Channels>>>()
         .get_untracked()
         .expect("channel slot placed under app");
     view()
@@ -49,7 +65,7 @@ pub fn NativeChannelList() -> impl IntoElement {
 }
 #[component]
 pub fn NativeGuideGrid() -> impl IntoElement {
-    let Guide(render) = global::<Option<Guide>>()
+    let (_, render) = global::<Option<Native<Guide>>>()
         .get_untracked()
         .expect("guide slot placed under app");
     view().flex_1().test_id("native-guide-host").child(render())
@@ -60,17 +76,7 @@ pub(crate) fn channels(primary: bool, render: impl Fn() -> AnyElement + 'static)
         && let Some(props) = global::<Option<MixedRootProps>>().get_untracked()
         && props.channels.get_untracked().is_some()
     {
-        let host = global::<Option<Channels>>();
-        let binding = Channels(Rc::new(render));
-        host.set(Some(binding.clone()));
-        cleanup(move || {
-            if host
-                .get_untracked()
-                .is_some_and(|current| Rc::ptr_eq(&current.0, &binding.0))
-            {
-                host.set(None);
-            }
-        });
+        install(Channels, render);
         return props.channels.place(|s| {
             s.absolute()
                 .inset_0()
@@ -85,17 +91,7 @@ pub(crate) fn guide(primary: bool, render: impl Fn() -> AnyElement + 'static) ->
         && let Some(props) = global::<Option<MixedRootProps>>().get_untracked()
         && props.guide.get_untracked().is_some()
     {
-        let host = global::<Option<Guide>>();
-        let binding = Guide(Rc::new(render));
-        host.set(Some(binding.clone()));
-        cleanup(move || {
-            if host
-                .get_untracked()
-                .is_some_and(|current| Rc::ptr_eq(&current.0, &binding.0))
-            {
-                host.set(None);
-            }
-        });
+        install(Guide, render);
         return props.guide.place(|s| s.flex_1());
     }
     render()

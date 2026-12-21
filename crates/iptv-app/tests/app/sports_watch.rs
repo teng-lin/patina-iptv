@@ -3092,9 +3092,9 @@ fn play_from_the_sports_guide(test: &str, archive: bool, listings: GuideListings
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_sports_renders_events_and_routes_score_visibility() {
-    let Some(path) = std::env::var_os("PATINA_MIXED_BUNDLE") else {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
         return;
-    };
+    }
     let Some(home) = sports_home!() else {
         return;
     };
@@ -3105,10 +3105,7 @@ fn mixed_sports_renders_events_and_routes_score_visibility() {
         false,
         two_live_games(crate::support::now(), true),
         |_, _| {},
-        |config| {
-            config.app = nsh_engine::Bundle::source(std::fs::read_to_string(path).unwrap()).into();
-            config.ui_sets.push(iptv_app::mixed::registry());
-        },
+        |_| {},
     );
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");

@@ -23,7 +23,7 @@ The main window and first peer each have a TSX slot. Additional peers, missing S
 
 - The registry generates native.d.ts. After deliberate API changes, run `PATINA_WRITE_TYPES=1 ./mixed/run.sh 1` and review the generated diff. Normal runs compare it byte for byte and run the NSH type checker.
 - check-bundles.sh changes layout, disconnects the main switch, removes the peer slot and injects stale actions into the real two-window workflow. Only the disconnected switch should fail, at the disk assertion. Run `cargo test --locked -p iptv-app --features mixed-pilot --lib stores::settings_screen` for the replaced-playlist case and native Settings tests.
-- The architecture test checks Rust tokens in the mixed transport. The native host wires the Channel List directly. The Settings transport imports the model. This check cannot prove the absence of indirect dependencies or validate TypeScript behavior.
+- The architecture test checks Rust tokens in the mixed transport. The Rust shell supplies native rendering functions for the Channel List and Guide grid. The Settings transport imports the model. This check cannot prove the absence of indirect dependencies or validate TypeScript behavior.
 - The pilot removes five Settings type references from the bridge and adds six in the model and projection. Net growth is one tracked reference. There is no demonstrated reduction in total structural coupling.
 
 ## Wave 21
@@ -43,7 +43,7 @@ All four features share a Rust session implementation. The feature model supplie
 | Recordings | Main and first peer header, actions and delete confirmation | Native list, job identity, background updates and deletion |
 | Sports | Main hub groups, events and score control | Score privacy, selection and navigation |
 
-Run the commands above to test the generated types, four focused workflows, and the two repeated desktop scenarios. For model and lifecycle coverage also run `cargo test --locked -p iptv-app --features mixed-pilot --lib`. The model tests cover stale actions after a job change, delete confirmation and a late window cleanup. The app test caught an additional problem when Back left recording actions visible. The projection now issues row actions only while the native action menu is open.
+The runner checks generated types and focused workflows before the two repeated desktop scenarios. For model and lifecycle coverage also run `cargo test --locked -p iptv-app --features mixed-pilot --lib`. The model tests cover stale actions after a job change, delete confirmation and a late window cleanup. The app test caught an additional problem when Back left recording actions visible. The projection now issues row actions only while the native action menu is open.
 
 ### Decision
 
@@ -51,7 +51,46 @@ Keep the pilot opt-in. It demonstrates reuse of window lifetimes and typed comma
 
 Three alternating rounds on Linux produced 12 successful isolated samples. Median peak RSS rose from 199.86 to 206.83 MiB in the Channel List scenario and from 208.60 to 213.99 MiB in Settings. Median time to a visible switch was 152.82 ms in Rust and 142.75 ms in mixed mode with overlapping ranges. These small debug samples cannot predict device performance.
 
-Before expanding, take one Settings page through a packaged launcher, verify keyboard, remote, touch, theme and accessibility parity, then measure the code and dependencies left after removing duplicate rendering. Keep high-volume surfaces such as Channel List native. The current pilot requires a native Channel List slot, assumes a fixed set of windows and does not establish full screen parity.
+## Wave 23
+
+### Appearance
+
+A color picker must distinguish the saved color from the option under keyboard focus. The original bundle dropped swatches and the focus index. The new projection carries both, along with the live panel colors, accent, text scale and input hint. The two-window test moves focus without selecting, dismisses via the backdrop, reopens, saves Amber, checks a 15% increase in rendered title size and inspects the Black panel background in both open windows. A separate test exercises a numeric draft across a peer save.
+
+### Renderer removal experiment
+
+Appearance is a group of sections in the Settings catalog. All pages share the Rust row list and editors. No Rust rendering function belongs exclusively to Appearance.
+
+In a disposable copy at d0c837369, we removed the native screen body and its header, page list, row list, row rendering and footer. We also removed the editors module and put a failure at the native screen entry. The resulting 2,200 deleted lines include tests, other pages and VPN editors. This is an experiment to identify callers, not a measure of savings from migrating Appearance.
+
+| Configuration | Observation |
+|---|---|
+| Main and peer TSX slots present | Appearance, draft persistence and independent preferences all passed |
+| Peer slot omitted | Opening Settings required the removed renderer |
+| Rust control with no JS bundle | Opening Settings required the removed renderer |
+
+The retained branch keeps the shared native renderer. Additional windows, phone pairing, QR scanning and standalone native builds still use it. The mixed build has no packaged launcher. A future retirement decision needs coverage of every supported window and the remaining native-only editors plus device, remote and accessibility validation.
+
+### Native surfaces and coupling
+
+The Guide grid and Channel List stay in Rust. The main TSX root supplies placement slots. Rust creates each native surface using its own window state. If either slot is absent at mount, the shell renders the native surface directly. The slot content uses a different reactive owner, so providing the factory solely in the window's parent context failed. Each primary host registers a factory and checks its identity during cleanup. Other windows render their surfaces directly.
+
+The Guide test navigates with keys, scrolls, opens a context menu, tunes, and checks the player identity and open count. The alternate bundle omits both slots to exercise fallback. The transport guard now covers all mixed modules with no store exception. Against 042dc6961 this removes one tracked store reference and one screen reference, both for Channel List. Settings removed zero references. Neither inventory measures runtime dependencies or establishes a reduction in cycles.
+
+### Validation and decision
+
+The runner executes ten mixed workflows and then alternates two desktop scenarios in both modes. Four existing Appearance scenarios passed unchanged against the TSX root, including checks for actual program widths, the current-time marker, switching guide layouts with the same player, and keeping channel focus while hiding categories. Seven focused cases also passed in three rounds with three test threads. These short runs do not establish stability under sustained load.
+
+Three rounds of the final Linux debug build gave the following medians.
+
+| Measurement | Rust | Mixed |
+|---|---:|---:|
+| Settings open, ms | 128.28 | 125.91 |
+| Settings peak RSS, MiB | 208.25 | 213.62 |
+| Channel List open, ms | 42.87 | 44.47 |
+| Channel List peak RSS, MiB | 200.13 | 206.50 |
+
+Timing ranges overlap. Relative to Wave 22, the combined Appearance and native-surface changes added a net 74 Rust source lines and six handwritten TypeScript lines, plus 11 generated declaration lines. These counts exclude test files, scripts and inventories. The strongest benefit is a clearer rendering boundary. A page-by-page rollout still carries the maintenance cost of two renderers. Use the entire Settings surface as the unit for deciding when the native renderer can be retired.
 
 ## Foundation observations
 

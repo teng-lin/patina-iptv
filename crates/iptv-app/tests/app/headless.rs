@@ -755,3 +755,14 @@ impl ScreenState {
         }
     }
 }
+
+/// Select the same TSX application and registry for every opt-in desktop fixture.
+#[cfg(feature = "mixed-pilot")]
+pub(crate) fn mount_mixed_bundle(config: &mut nsh_engine::EngineConfig) -> bool {
+    let Some(path) = std::env::var_os("PATINA_MIXED_BUNDLE") else {
+        return false;
+    };
+    config.app = nsh_engine::Bundle::source(std::fs::read_to_string(path).unwrap()).into();
+    config.ui_sets.push(iptv_app::mixed::registry());
+    true
+}
