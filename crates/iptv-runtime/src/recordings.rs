@@ -1426,6 +1426,13 @@ impl Runtime {
         surface: usize,
         id: JobId,
     ) -> Result<PreparedRecording, Error> {
+        if self.recordings.is_detached() {
+            return Err(Error::unavailable("Recording unavailable"));
+        }
+        let services = self.services();
+        if !services.is_current() {
+            return Err(Error::unavailable("Recording unavailable"));
+        }
         let ticket = self
             .recordings
             .shared()
@@ -1433,7 +1440,6 @@ impl Runtime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .bump_generation(surface);
-        let services = self.services();
         let media_operation = Arc::clone(&self.recordings.shared().media_ops)
             .lock_owned()
             .await;
@@ -1491,7 +1497,7 @@ impl Runtime {
         surface: usize,
         prepared: PreparedRecording,
     ) -> Result<PlaySource, Error> {
-        if prepared.surface != surface {
+        if self.recordings.is_detached() || prepared.surface != surface {
             return Err(Error::unavailable("Recording unavailable"));
         }
         let services = self.services();
@@ -1552,6 +1558,9 @@ impl Runtime {
         source: &PlaySource,
         point: iptv_core::on_demand::Progress,
     ) {
+        if self.recordings.is_detached() {
+            return;
+        }
         let playback = self
             .recordings
             .shared()
@@ -1569,6 +1578,9 @@ impl Runtime {
         self.close_recording_playback_for(0);
     }
     pub fn close_recording_playback_for(&self, surface: usize) {
+        if self.recordings.is_detached() {
+            return;
+        }
         self.recordings
             .shared()
             .playback
@@ -1578,6 +1590,9 @@ impl Runtime {
     }
     /// Closes `surface`'s active recording relay only if it still serves `source`.
     pub fn close_recording_playback_source(&self, surface: usize, source: &PlaySource) -> bool {
+        if self.recordings.is_detached() {
+            return false;
+        }
         self.recordings
             .shared()
             .playback
@@ -1631,6 +1646,9 @@ impl Runtime {
         Ok((file, target))
     }
     pub async fn delete_recording(&self, id: JobId) -> Result<(), Error> {
+        if self.recordings.is_detached() {
+            return Err(Error::unavailable("Recording unavailable"));
+        }
         // Admission and deletion stay mutually exclusive across store/file awaits.
         // Cancellation drops this guard too, so a failed operation cannot strand it.
         let _operation = self.recordings.shared().media_ops.lock().await;
