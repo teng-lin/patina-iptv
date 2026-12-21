@@ -17,6 +17,9 @@ import struct
 import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT))
+from mixed.desktop_artifact import verify_metadata
+
 REQUIRED_ICON_SIZES = {16, 24, 32, 48, 64, 128, 256}
 
 UNVERIFIED_WINDOWS_NATIVE_CHECKS = [
@@ -285,16 +288,10 @@ def _check_release_artifact(
     manifest = _load_json_object(manifest_path, "release artifact manifest", errors)
     if manifest is None:
         return
-    if (
-        manifest.get("profile") != "release"
-        or manifest.get("debug_assertions") is not False
-        or manifest.get("opt_level") not in ("1", "2", "3", "s", "z")
-        or manifest.get("binary") != "patina.exe"
-    ):
-        errors.append("expected optimized Windows release artifact metadata")
-    features = manifest.get("features")
-    if not isinstance(features, list) or "mixed-ui" not in features or "test-support" in features:
-        errors.append("expected Settings-only mixed-ui release artifact features")
+    try:
+        verify_metadata(manifest, "patina.exe")
+    except ValueError as exc:
+        errors.append(str(exc))
     if hashlib.sha256(exe_bytes).hexdigest() != manifest.get("binary_sha256"):
         errors.append("staged Patina.exe SHA-256 does not match release artifact manifest")
     if hashlib.sha256(bundle_bytes).hexdigest() != manifest.get("bundle_sha256"):

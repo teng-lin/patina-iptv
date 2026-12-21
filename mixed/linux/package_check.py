@@ -10,8 +10,6 @@ private D-Bus session, disposable Secret Service, and disposable HOME.
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 import mmap
 import os
 from pathlib import Path
@@ -26,6 +24,9 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from mixed.desktop_artifact import verify_release_inputs
+
 APP_ID = "com.hantekllc.iptvrs"
 DESKTOP_TEMPLATE = """[Desktop Entry]
 Type=Application
@@ -78,33 +79,10 @@ def build_tsx_bundle(nsh_cli: Path, stage: Path) -> Path:
 
 def snapshot_release_binary(binary: Path, bundle: Path, snapshot: Path) -> Path:
     """Check builder evidence against a private copy of the exact input bytes."""
-    manifest_path = binary.parent / "artifact.json"
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ValueError(f"Cannot read release evidence: {manifest_path}") from exc
-
-    if (
-        not isinstance(manifest, dict)
-        or manifest.get("profile") != "release"
-        or manifest.get("debug_assertions") is not False
-        or manifest.get("opt_level") not in ("1", "2", "3", "s", "z")
-        or manifest.get("binary") != binary.name
-    ):
-        raise ValueError("Expected matching optimized release artifact metadata")
-    features = manifest.get("features")
-    if not isinstance(features, list) or "mixed-ui" not in features or "test-support" in features:
-        raise ValueError("Expected Settings-only mixed-ui release artifact")
-
     # The builder can replace the published executable while verification runs.
     # Verify the private copy and use that same copy for the package.
     shutil.copy2(binary, snapshot)
-    with snapshot.open("rb") as source:
-        binary_hash = hashlib.file_digest(source, "sha256").hexdigest()
-    if binary_hash != manifest.get("binary_sha256"):
-        raise ValueError("Release artifact binary SHA-256 does not match builder evidence")
-    if hashlib.sha256(bundle.read_bytes()).hexdigest() != manifest.get("bundle_sha256"):
-        raise ValueError("Release artifact bundle SHA-256 does not match builder evidence")
+    verify_release_inputs(binary, snapshot, bundle)
     return snapshot
 
 

@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from mixed.macos import package
 
 
@@ -142,6 +144,8 @@ class PackageInputs(unittest.TestCase):
             {"opt_level": "0"},
             {"binary": "other"},
             {"features": ["mixed-ui", "test-support"]},
+            {"features": ["mixed-ui", "mixed-pilot"]},
+            {"features": ["mixed-ui", {}]},
             {"features": []},
         ):
             with self.subTest(changes=changes):
