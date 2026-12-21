@@ -1671,3 +1671,88 @@ mod rollout_tests {
         }
     }
 }
+
+#[cfg(all(test, feature = "native"))]
+mod confirmation_tests {
+    use super::*;
+    use crate::Ports;
+    use iptv_core::live::Identity;
+
+    const NOW: i64 = 1_700_000_000;
+    const UNTIL: i64 = NOW + 3_600;
+
+    fn channel(name: &str, incarnation: &str) -> Identity {
+        Identity {
+            source: 7,
+            incarnation: incarnation.into(),
+            channel: name.into(),
+        }
+    }
+
+    #[test]
+    fn sports_confirmations_isolate_independent_runtime_owners_and_enforce_expiry_and_revocation() {
+        let owner_a = Runtime::new(Ports::for_tests());
+        let owner_b = Runtime::new(Ports::for_tests());
+
+        let game = EventKey("generated-game-alpha".into());
+        let other_game = EventKey("generated-game-beta".into());
+        let ch1 = channel("local-11", "inc-1");
+        let ch1_replaced = channel("local-11", "inc-2");
+        let ch2 = channel("local-12", "inc-1");
+
+        // Owner A confirms ch1 for `game`; owner B remains completely isolated.
+        assert!(owner_a.confirm_sports_channel(game.clone(), ch1.clone(), UNTIL));
+        assert!(owner_a.sports_channel_confirmed(&game, &ch1, NOW));
+        assert_eq!(
+            owner_a.sports_confirmed_channels(&game, NOW),
+            vec![ch1.clone()]
+        );
+        assert!(
+            !owner_b.sports_channel_confirmed(&game, &ch1, NOW),
+            "confirmation on owner A must not leak to independent owner B"
+        );
+        assert!(owner_b.sports_confirmed_channels(&game, NOW).is_empty());
+
+        // Revocation calls on owner B must not affect owner A.
+        assert!(!owner_b.unconfirm_sports_channel(&game, &ch1));
+        assert!(!owner_b.forget_sports_confirmations(&game));
+        assert!(owner_a.sports_channel_confirmed(&game, &ch1, NOW));
+
+        // Incarnation mismatch on owner A is rejected even with matching source & channel key.
+        assert!(!owner_a.sports_channel_confirmed(&game, &ch1_replaced, NOW));
+
+        // Confirming on owner B does not leak back into owner A.
+        assert!(owner_b.confirm_sports_channel(game.clone(), ch2.clone(), UNTIL));
+        assert!(!owner_a.sports_channel_confirmed(&game, &ch2, NOW));
+        assert_eq!(
+            owner_b.sports_confirmed_channels(&game, NOW),
+            vec![ch2.clone()]
+        );
+
+        // Exact expiry boundary: active at UNTIL - 1, expired and pruned at UNTIL.
+        assert!(owner_a.sports_channel_confirmed(&game, &ch1, UNTIL - 1));
+        assert!(!owner_a.sports_channel_confirmed(&game, &ch1, UNTIL));
+        assert!(owner_a.sports_confirmed_channels(&game, UNTIL).is_empty());
+        // Pruning at UNTIL removed the expired entry so re-reading at NOW also sees empty.
+        assert!(!owner_a.sports_channel_confirmed(&game, &ch1, NOW));
+
+        // Per-channel unconfirm removes only the targeted channel; forget clears the whole event
+        // without touching unrelated games.
+        assert!(owner_a.confirm_sports_channel(game.clone(), ch1.clone(), UNTIL));
+        assert!(owner_a.confirm_sports_channel(game.clone(), ch2.clone(), UNTIL));
+        assert!(owner_a.confirm_sports_channel(other_game.clone(), ch1.clone(), UNTIL));
+
+        assert!(owner_a.unconfirm_sports_channel(&game, &ch1));
+        assert!(!owner_a.unconfirm_sports_channel(&game, &ch1));
+        assert!(!owner_a.sports_channel_confirmed(&game, &ch1, NOW));
+        assert!(owner_a.sports_channel_confirmed(&game, &ch2, NOW));
+
+        assert!(owner_a.forget_sports_confirmations(&game));
+        assert!(!owner_a.forget_sports_confirmations(&game));
+        assert!(owner_a.sports_confirmed_channels(&game, NOW).is_empty());
+        assert!(
+            owner_a.sports_channel_confirmed(&other_game, &ch1, NOW),
+            "forgetting one game must preserve confirmations for other games"
+        );
+    }
+}

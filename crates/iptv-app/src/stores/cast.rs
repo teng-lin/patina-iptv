@@ -3371,3 +3371,298 @@ mod pending_intent_tests {
         });
     }
 }
+
+#[cfg(test)]
+mod pause_intent_tests {
+    //! Real `CastStore` play/pause capability gating, queued pause intent, and
+    //! late `cast_command` completion across destination changes and disconnects.
+
+    use super::*;
+    use crate::stores::fakes::cast::{
+        DeferredTasks, FakeCastPort, RecordingUi, hooks, sample_receiver,
+    };
+    use crate::wiring::cast_playback::{CastPlayback, pause_override};
+    use nsh_core::element::{Runtime, create_root};
+    use std::cell::{Cell, RefCell};
+
+    type LocalReturns = Rc<RefCell<Vec<(usize, Option<bool>)>>>;
+
+    struct RemoteFixture {
+        store: CastStore,
+        port: FakeCastPort,
+        tasks: DeferredTasks,
+        ui: RecordingUi,
+        playback: CastPlayback,
+        paused_writes: Rc<RefCell<Vec<(bool, bool)>>>,
+        cleared_playing: Rc<Cell<usize>>,
+        returned_local: LocalReturns,
+        local_paused: Rc<Cell<bool>>,
+    }
+
+    fn remote_fixture<T>(controls: Controls, run: impl FnOnce(RemoteFixture) -> T) -> T {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (_root, out) = create_root(|| {
+            let owner = Owner::current();
+            let port = FakeCastPort::default();
+            let ticket = port.next_cast_intent();
+            port.state.active_ticket.set(Some(ticket));
+            *port.state.cast_target.borrow_mut() = Some((
+                Target::Network(sample_receiver("tv-1", "Living Room TV")),
+                "ch-1".to_owned(),
+            ));
+            port.state.cast_controls.set(Some(controls));
+
+            let tasks = DeferredTasks::default();
+            let ui = RecordingUi::default();
+            let paused_writes = Rc::new(RefCell::new(Vec::new()));
+            let cleared_playing = Rc::new(Cell::new(0));
+            let returned_local = Rc::new(RefCell::new(Vec::new()));
+            let local_paused = Rc::new(Cell::new(false));
+
+            let mut h = hooks();
+            let read_paused = Rc::clone(&local_paused);
+            h.is_paused = Rc::new(move || read_paused.get());
+            let record_paused = Rc::clone(&paused_writes);
+            h.handoff_set_paused = Rc::new(move |paused, local| {
+                record_paused.borrow_mut().push((paused, local));
+            });
+            let record_clear = Rc::clone(&cleared_playing);
+            h.handoff_clear_playing = Rc::new(move || {
+                record_clear.set(record_clear.get() + 1);
+            });
+            let record_return = Rc::clone(&returned_local);
+            h.handoff_return = Rc::new(move |channel, restore_paused| {
+                record_return.borrow_mut().push((channel, restore_paused));
+            });
+
+            let store =
+                CastStore::new(true, port.clone(), tasks.clone(), ui.clone(), ui.clone(), h);
+            store.state.update(|state| {
+                state.remote = true;
+                state.controls = controls;
+            });
+            let playback = CastPlayback::new(owner, store);
+            run(RemoteFixture {
+                store,
+                port,
+                tasks,
+                ui,
+                playback,
+                paused_writes,
+                cleared_playing,
+                returned_local,
+                local_paused,
+            })
+        });
+        out
+    }
+
+    #[test]
+    fn play_pause_capability_gates_dispatch_and_busy_toggles_hold_intent() {
+        // Unsupported Pause: play bar disables Pause and Cast consumes the toggle
+        // without dispatching a command or holding intent.
+        remote_fixture(
+            Controls {
+                play: true,
+                pause: false,
+                ..Controls::NONE
+            },
+            |fx| {
+                assert!(!fx.store.supports(Command::Pause));
+                assert!(fx.store.supports(Command::Play));
+                assert_eq!(fx.playback.route_pause(None, || false, || false), None);
+                assert!(fx.port.state.commands.borrow().is_empty());
+                assert!(!fx.store.is_busy());
+                assert_eq!(fx.store.paused_intent(), None);
+            },
+        );
+
+        // Supported Pause: first toggle dispatches Command::Pause and exposes
+        // paused_intent = Some(true); a second toggle while busy holds
+        // paused_intent = Some(false) and drains cleanly when Pause replies.
+        remote_fixture(
+            Controls {
+                play: true,
+                pause: true,
+                ..Controls::NONE
+            },
+            |fx| {
+                assert!(fx.store.supports(Command::Pause));
+                let (finish_pause, pending_pause) = futures_channel::oneshot::channel();
+                *fx.port.state.pending_command.borrow_mut() = Some(pending_pause);
+
+                assert_eq!(
+                    fx.playback
+                        .route_pause(None, || fx.local_paused.get(), || false),
+                    None,
+                    "Cast consumes Pause while remote"
+                );
+                assert!(fx.store.is_busy());
+                assert_eq!(fx.store.paused_intent(), Some(true));
+                assert_eq!(pause_override(&fx.store), Some(true));
+
+                // Poll spawns/starts cast_command(Command::Pause), which parks on oneshot.
+                fx.tasks.poll();
+                assert_eq!(*fx.port.state.commands.borrow(), vec![Command::Pause]);
+
+                // Toggle again while Pause is still in flight: route_pause sees
+                // pause_override == Some(true), requests paused = false, and
+                // hold_paused records the newer intent without a second command.
+                assert_eq!(
+                    fx.playback
+                        .route_pause(None, || fx.local_paused.get(), || false),
+                    None
+                );
+                assert_eq!(fx.store.paused_intent(), Some(false));
+                assert_eq!(*fx.port.state.commands.borrow(), vec![Command::Pause]);
+
+                finish_pause.send(Ok(())).unwrap();
+                fx.tasks.poll();
+
+                assert!(!fx.store.is_busy());
+                assert_eq!(fx.store.paused_intent(), None);
+                assert_eq!(
+                    *fx.paused_writes.borrow(),
+                    vec![(true, false), (false, true)],
+                    "completed Pause updates remote state, then finish_pending_stop drains queued Play intent"
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn play_here_queued_during_in_flight_pause_hands_back_after_pause_completes() {
+        remote_fixture(
+            Controls {
+                play: true,
+                pause: true,
+                ..Controls::NONE
+            },
+            |fx| {
+                let (finish_pause, pending_pause) = futures_channel::oneshot::channel();
+                *fx.port.state.pending_command.borrow_mut() = Some(pending_pause);
+
+                assert!(fx.store.set_paused(true));
+                fx.tasks.poll();
+                assert!(fx.store.is_busy());
+                assert_eq!(fx.store.paused_intent(), Some(true));
+                assert_eq!(*fx.port.state.commands.borrow(), vec![Command::Pause]);
+
+                // Destination change back to local while Pause is still in flight.
+                fx.store.local_action(LocalAction::PlayHere);
+                assert!(fx.store.is_remote());
+                assert_eq!(
+                    *fx.port.state.commands.borrow(),
+                    vec![Command::Pause],
+                    "Stop waits for the in-flight Pause command to settle"
+                );
+
+                // Release Pause: finish_pending_stop immediately issues Stop and
+                // returns playback to the local channel.
+                finish_pause.send(Ok(())).unwrap();
+                fx.tasks.poll();
+
+                assert_eq!(
+                    *fx.port.state.commands.borrow(),
+                    vec![Command::Pause, Command::Stop]
+                );
+                assert!(!fx.store.is_remote());
+                assert!(!fx.store.is_busy());
+                assert_eq!(fx.store.paused_intent(), None);
+                assert_eq!(fx.cleared_playing.get(), 1);
+                assert_eq!(*fx.returned_local.borrow(), vec![(0, None)]);
+            },
+        );
+    }
+
+    #[test]
+    fn late_pause_completion_after_disconnect_or_superseded_control_is_ignored() {
+        // Case 1: remote drops to false before Command::Pause replies (Ok or Err).
+        for reply in [Ok(()), Err(Error::Unavailable)] {
+            let runtime = Runtime::default();
+            let _entered = runtime.enter();
+            let (_root, ()) = create_root(|| {
+                let port = FakeCastPort::default();
+                let ticket = port.next_cast_intent();
+                port.state.active_ticket.set(Some(ticket));
+                *port.state.cast_target.borrow_mut() = Some((
+                    Target::Network(sample_receiver("tv-1", "Living Room TV")),
+                    "ch-1".to_owned(),
+                ));
+                let controls = Controls {
+                    play: true,
+                    pause: true,
+                    ..Controls::NONE
+                };
+                port.state.cast_controls.set(Some(controls));
+                let tasks = DeferredTasks::default();
+                let ui = RecordingUi::default();
+                let paused_writes = Rc::new(RefCell::new(Vec::<(bool, bool)>::new()));
+                let mut h = hooks();
+                let record = Rc::clone(&paused_writes);
+                h.handoff_set_paused = Rc::new(move |paused, local| {
+                    record.borrow_mut().push((paused, local));
+                });
+                let store =
+                    CastStore::new(true, port.clone(), tasks.clone(), ui.clone(), ui.clone(), h);
+                store.state.update(|state| {
+                    state.remote = true;
+                    state.controls = controls;
+                });
+
+                let (finish_pause, pending_pause) = futures_channel::oneshot::channel();
+                *port.state.pending_command.borrow_mut() = Some(pending_pause);
+                assert!(store.set_paused(true));
+                tasks.poll();
+
+                // Receiver disconnects before the Pause reply lands.
+                store.state.update(|state| state.remote = false);
+                finish_pause.send(reply).unwrap();
+                tasks.poll();
+
+                assert!(!store.is_busy());
+                assert_eq!(store.paused_intent(), None);
+                assert!(
+                    paused_writes.borrow().is_empty(),
+                    "late Pause reply after disconnect must not mutate pause state ({reply:?})"
+                );
+                assert!(
+                    ui.notices.borrow().is_empty(),
+                    "late Pause reply after disconnect must not post CastError ({reply:?})"
+                );
+            });
+        }
+
+        // Case 2: pending_control is cleared (as monitor() does on RemoteState::Ended)
+        // before the late Command::Pause reply resolves.
+        remote_fixture(
+            Controls {
+                play: true,
+                pause: true,
+                ..Controls::NONE
+            },
+            |fx| {
+                let (finish_pause, pending_pause) = futures_channel::oneshot::channel();
+                *fx.port.state.pending_command.borrow_mut() = Some(pending_pause);
+                assert!(fx.store.set_paused(true));
+                fx.tasks.poll();
+
+                fx.store.pending_control.replace(None);
+                fx.store.state.update(|state| {
+                    state.remote = false;
+                    state.busy = false;
+                    state.paused_intent = None;
+                });
+
+                finish_pause.send(Ok(())).unwrap();
+                fx.tasks.poll();
+
+                assert!(!fx.store.is_busy());
+                assert_eq!(fx.store.paused_intent(), None);
+                assert!(fx.paused_writes.borrow().is_empty());
+                assert!(fx.ui.notices.borrow().is_empty());
+            },
+        );
+    }
+}
