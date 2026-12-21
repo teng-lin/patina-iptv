@@ -36,23 +36,18 @@ pub(crate) fn notify(ui: Owner, outcome: Option<Outcome<TuneId>>) {
 }
 
 /// A playlist key alone can refer to a different channel after a refresh.
-pub(crate) fn channel_identity(ui: Owner, key: &str) -> Option<Identity> {
+fn channel_identity(ui: Owner, key: &str) -> Option<Identity> {
     crate::root::shared::data_version(ui);
     let schedule = crate::wiring::runtime_owner::schedule();
-    let row = schedule.find_channel(key)?;
-    iptv_guide::combined::live_identity(&*schedule, row)
+    iptv_guide::combined::live_identity_for_key(&*schedule, key)
 }
 
-fn current_key(ui: Owner) -> Option<String> {
+pub(crate) fn current_key(ui: Owner) -> Option<String> {
     crate::root::player::playing(ui)?;
     if crate::playback::on_demand::active(ui) {
         return None;
     }
     crate::root::player::try_player(ui)?.main().key.get()
-}
-
-pub(crate) fn current_channel(ui: Owner) -> Option<Identity> {
-    channel_identity(ui, &current_key(ui)?)
 }
 
 /// Tracks the first live play and remains true while rebuffering.

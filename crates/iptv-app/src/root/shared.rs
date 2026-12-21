@@ -51,14 +51,6 @@ pub(crate) fn guide_data(owner: Owner) -> u64 {
     store(owner).map_or(0, |s| s.guide_data())
 }
 
-/// Subscribes to guide data changes and returns the shown library source id
-/// (`None` when showing all sources or when no shared store is installed).
-pub(crate) fn guide_source(owner: Owner) -> Option<i64> {
-    let store = store(owner)?;
-    let _ = store.guide_data();
-    store.library_shown().map(|s| s.0)
-}
-
 pub(crate) fn now_ms(owner: Owner) -> u64 {
     store(owner).map_or(0, |s| s.now_ms())
 }
@@ -119,57 +111,5 @@ pub(crate) fn library_version(owner: Owner) -> u64 {
 pub(crate) fn apply(owner: Owner, cmd: SharedCommand) {
     if let Some(store) = store(owner) {
         store.apply(cmd);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    use nsh_core::element::{Runtime, create_root};
-    use nsh_core::prelude::computed;
-
-    use super::*;
-    use crate::stores::window::FixtureStores;
-
-    #[test]
-    fn guide_source_tracks_guide_data_and_library_shown_with_absent_fallback() {
-        let rt = Runtime::default();
-        let _entered = rt.enter();
-
-        let (absent, ()) = create_root(|| {
-            FixtureStores::default().provide();
-        });
-        assert_eq!(guide_source(absent), None);
-        absent.dispose();
-
-        let (owner, ()) = create_root(|| {
-            let ui = Owner::current();
-            let shared = build_shared_store();
-            FixtureStores::default().with(shared).provide();
-
-            let runs = Rc::new(Cell::new(0usize));
-            let runs_fx = Rc::clone(&runs);
-            let source = computed(move || {
-                runs_fx.set(runs_fx.get() + 1);
-                guide_source(ui)
-            });
-            assert_eq!(source.get(), None);
-            assert_eq!(runs.get(), 1);
-
-            apply(ui, SharedCommand::BumpDataVersion);
-            assert_eq!(source.get(), None);
-            assert_eq!(runs.get(), 2, "must subscribe to guide_data");
-
-            apply(ui, SharedCommand::SetLibraryShown(Some(SourceId(7))));
-            assert_eq!(source.get(), Some(7));
-            assert_eq!(runs.get(), 3, "must subscribe to library_shown");
-
-            apply(ui, SharedCommand::SetLibraryShown(None));
-            assert_eq!(source.get(), None);
-            assert_eq!(runs.get(), 4);
-        });
-        owner.dispose();
     }
 }

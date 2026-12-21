@@ -312,6 +312,16 @@ only if its callers can use the owner directly without taking on those checks.
 The [caller ledger](../crates/iptv-app/tests/app/architecture-data/root-caller-ledger.tsv)
 records the reasons for retained entry points.
 
+Reuse a window lookup while reading facts for one synchronous decision.
+Resolve it again after an effect that can replace the store, or when a
+callback runs. A retained handle can still answer for the previous window.
+[RootStore](../contracts/ownership/src/RootStore.antt) checks both the
+fixed-window equivalence and the replacement counterexample. Exercise
+absence, tracking and disposal in the Rust companion test. For work that
+outlives the call, use the accepting window’s runtime and its schedule,
+including the clock derived from it. A missing runtime ends the operation.
+
+
 Two app roots can share a profile while each owns its runtime and player
 bindings. Host stop drains registered roots under one deadline. Closing one
 root must leave surviving roots' diagnostics and observations usable.
@@ -707,7 +717,9 @@ evidence of the kind it cites.
 
 - **Coupling counts are report-only** (project owner, 2026-12-04). No
   merge waits on the direction of a count in the coupling report or the
-  inventories. Two limits do block: the trees whose count must stay at
+  inventories. Compare each root file’s forwarders and each tree’s ambient
+  calls with its own merge-base budget so that a drop elsewhere cannot hide
+  a new dependency. Review increases against the operation they serve. Two limits do block: the trees whose count must stay at
   zero ([limits](../crates/iptv-app/tests/app/architecture/limits.rs)) and
   the public function budget for converted stores
   ([stores](../crates/iptv-app/tests/app/architecture/stores.rs)). A

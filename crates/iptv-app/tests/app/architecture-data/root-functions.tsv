@@ -30,13 +30,12 @@ root/cast.rs	volume	entry-point	The root workflow is invoked with a live or reti
 root/channels_list.rs	back	entry-point	-
 root/channels_list.rs	build_channels_list_store	builder-or-workflow	-
 root/channels_list.rs	close	command	-
-root/channels_list.rs	close_if_open	builder-or-workflow	-
+root/channels_list.rs	close_if_open	command	-
 root/channels_list.rs	follow	command	-
 root/channels_list.rs	is_open	entry-point	-
 root/channels_list.rs	is_open_untracked	builder-or-workflow	-
 root/channels_list.rs	key	entry-point	-
 root/channels_list.rs	open	command	-
-root/channels_list.rs	pane	entry-point	Input surface routing accepts either window and sees absent startup/closed owners.
 root/channels_list.rs	preview_rect	entry-point	Player geometry is shared; #641 requires the scale read to remain lazy on an absent store or non-previewing pane.
 root/channels_list.rs	set_state	command	-
 root/channels_list.rs	state	fact	-
@@ -113,12 +112,10 @@ root/guide.rs	focus_now_untracked	fact	-
 root/guide.rs	focus_pane	entry-point	-
 root/guide.rs	focus_preview	command	-
 root/guide.rs	focus_untracked	builder-or-workflow	-
-root/guide.rs	group_preview_owed_untracked	builder-or-workflow	-
 root/guide.rs	groups_width	entry-point	Organization is mounted for both windows and its edits/settings hooks can outlive a surface callback.
 root/guide.rs	guide_header_now	forwarder	-
 root/guide.rs	header_now	forwarder	-
 root/guide.rs	list_channel	fact	-
-root/guide.rs	list_channel_untracked	fact	-
 root/guide.rs	list_entry	fact	-
 root/guide.rs	list_entry_untracked	fact	-
 root/guide.rs	list_id_untracked	fact	-
@@ -196,9 +193,8 @@ root/live_tune/selection.rs	PriorLive::capture	builder-or-workflow	-
 root/live_tune/selection.rs	PriorLive::valid_key	forwarder	-
 root/live_tune/selection.rs	apply	builder-or-workflow	-
 root/live_tune/selection.rs	cancel	builder-or-workflow	-
-root/live_tune/selection.rs	channel_identity	builder-or-workflow	-
 root/live_tune/selection.rs	continued	forwarder	-
-root/live_tune/selection.rs	current_channel	builder-or-workflow	-
+root/live_tune/selection.rs	current_key	builder-or-workflow	-
 root/live_tune/selection.rs	notify	builder-or-workflow	-
 root/live_tune/selection.rs	observe	forwarder	-
 root/live_tune/selection.rs	played_live_key	builder-or-workflow	-
@@ -313,7 +309,6 @@ root/panels.rs	channel_number_active	entry-point	-
 root/panels.rs	channel_number_digits	entry-point	-
 root/panels.rs	command	builder-or-workflow	-
 root/panels.rs	enabled	builder-or-workflow	-
-root/panels.rs	expire_channel_number	builder-or-workflow	-
 root/panels.rs	present_started	builder-or-workflow	-
 root/panels.rs	push_digit	entry-point	-
 root/panels.rs	select	command	-
@@ -321,8 +316,7 @@ root/panels.rs	show_playing	builder-or-workflow	-
 root/panels.rs	shown	entry-point	-
 root/panels.rs	shown_untracked	entry-point	-
 root/panels.rs	snapshot_untracked	entry-point	-
-root/panels.rs	take_active_channel_number	builder-or-workflow	-
-root/panels.rs	take_channel_number	builder-or-workflow	-
+root/panels.rs	take_channel_number	forwarder	-
 root/panels.rs	touch_zap_act	forwarder	-
 root/panels.rs	touch_zap_changes_channel	forwarder	-
 root/panels.rs	touch_zap_live	builder-or-workflow	-
@@ -350,7 +344,6 @@ root/pip.rs	request	command	-
 root/pip.rs	supported	decision	-
 root/pip.rs	system_window	fact	-
 root/pip.rs	ui_shown	fact	-
-root/play_bar.rs	activate	builder-or-workflow	-
 root/play_bar.rs	back_from	builder-or-workflow	-
 root/play_bar.rs	bind	builder-or-workflow	-
 root/play_bar.rs	build_play_bar_store	builder-or-workflow	-
@@ -360,14 +353,12 @@ root/play_bar.rs	holding_untracked	entry-point	-
 root/play_bar.rs	hover	command	-
 root/play_bar.rs	keep_if_shown	forwarder	-
 root/play_bar.rs	key	builder-or-workflow	-
-root/play_bar.rs	label	builder-or-workflow	-
 root/play_bar.rs	open_live_games	builder-or-workflow	-
-root/play_bar.rs	overflow	builder-or-workflow	-
 root/play_bar.rs	pointer_moved	command	-
 root/play_bar.rs	release_hold	builder-or-workflow	-
 root/play_bar.rs	remote	command	-
 root/play_bar.rs	shown	fact	-
-root/play_bar.rs	shows	builder-or-workflow	-
+root/play_bar.rs	shows	entry-point	-
 root/play_bar.rs	strip_open	builder-or-workflow	-
 root/play_bar.rs	tapped	builder-or-workflow	-
 root/play_bar.rs	used	command	-
@@ -494,11 +485,10 @@ root/shared.rs	favorites	entry-point	Both windows build search hooks with distin
 root/shared.rs	favorites_contains	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
 root/shared.rs	guide_data	fact	-
 root/shared.rs	guide_pages	entry-point	Both windows install guide hooks; guide and layout evaluation use the originating Owner.
-root/shared.rs	guide_source	builder-or-workflow	-
 root/shared.rs	has_vod	fact	-
 root/shared.rs	library_catalog_shown	fact	-
 root/shared.rs	library_catalog_shown_untracked	fact	-
-root/shared.rs	library_shown	forwarder	-
+root/shared.rs	library_shown	fact	-
 root/shared.rs	library_shown_untracked	fact	-
 root/shared.rs	library_version	fact	-
 root/shared.rs	list_version	fact	-

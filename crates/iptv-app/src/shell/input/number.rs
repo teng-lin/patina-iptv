@@ -1,5 +1,6 @@
 //! Numeric keys select current displayed numbers, retaining identity until commit.
 use crate::kit::tune_ticket::{TuneGroup, TuneIntent};
+use crate::root::panels::ChannelNumberTake;
 use iptv_nav::Action;
 use nsh_core::prelude::*;
 use std::time::Duration;
@@ -13,7 +14,7 @@ pub(super) fn bind(ui: nsh_core::prelude::Owner) {
         // A modal may open and close before the digit timer fires. Cancel on
         // opening so its keys can never resume an abandoned channel number.
         if entry_interrupted(ui) {
-            crate::root::panels::take_channel_number(ui);
+            crate::root::panels::take_channel_number(ui, ChannelNumberTake::Clear);
         }
     });
 }
@@ -84,10 +85,11 @@ fn arm(ui: nsh_core::prelude::Owner) {
     }
     let _task = set_timeout(Duration::from_millis(timeout()), move || {
         if entry_interrupted(ui) {
-            crate::root::panels::take_channel_number(ui);
+            crate::root::panels::take_channel_number(ui, ChannelNumberTake::Clear);
             return;
         }
-        let target = crate::root::panels::expire_channel_number(ui);
+        let target =
+            crate::root::panels::take_channel_number(ui, ChannelNumberTake::Expire).flatten();
         commit(ui, target);
     });
 }
@@ -101,17 +103,18 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action) -> bool {
             true
         }
         Action::Select => {
-            let Some(target) = crate::root::panels::take_active_channel_number(ui) else {
-                // Inactive Select falls through to the same reset as other
-                // non-digit keys. Back leaves an inactive buffer untouched.
-                crate::root::panels::take_channel_number(ui);
+            // Clear unconditionally (preserving the inactive signal update),
+            // while consuming Select only when digits were active.
+            let Some(target) =
+                crate::root::panels::take_channel_number(ui, ChannelNumberTake::Clear)
+            else {
                 return false;
             };
             commit(ui, target);
             true
         }
         _ => {
-            crate::root::panels::take_channel_number(ui);
+            crate::root::panels::take_channel_number(ui, ChannelNumberTake::Clear);
             false
         }
     }

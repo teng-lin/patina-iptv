@@ -122,10 +122,6 @@ impl ChannelsListStore {
         self.state.get()
     }
 
-    pub(crate) fn state_untracked(self) -> Option<ChannelList> {
-        self.state.get_untracked()
-    }
-
     pub(crate) fn set_state(self, state: Option<ChannelList>) {
         self.state.set(state);
     }
@@ -239,14 +235,25 @@ impl ChannelsListStore {
         (self.hooks().on_list_closed)();
     }
 
+    /// Closes the list only when open without subscribing to `state`, skipping
+    /// `on_list_closed` side effects when already closed.
+    pub(crate) fn close_if_open(self) -> bool {
+        if self.is_open_untracked() {
+            self.close();
+            true
+        } else {
+            false
+        }
+    }
+
     pub(crate) fn follow(self, channel: usize, list: &Rows) {
         self.state
             .update(|c| c.iter_mut().for_each(|c| c.follow(channel, list)));
     }
 
     pub(crate) fn on_fullscreen_changed(self, fullscreen: bool) {
-        if !fullscreen && self.is_open_untracked() {
-            self.close();
+        if !fullscreen {
+            self.close_if_open();
         }
     }
 
@@ -720,6 +727,52 @@ mod tests {
         store.key(Action::Select);
         assert_eq!(calls.take(), ["picked 20", "list_closed"]);
         assert!(!store.is_open());
+        owner.dispose();
+    }
+
+    #[test]
+    fn close_if_open_skips_closed_side_effects_without_subscribing_while_close_stays_unconditional()
+    {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (owner, store, calls) = recorded_store(false, false);
+
+        // Already closed: close_if_open is a no-op with no on_list_closed hook.
+        assert!(!store.close_if_open());
+        assert!(calls.take().is_empty());
+
+        // Negative control: unconditional close() still runs on_list_closed when closed.
+        store.close();
+        assert_eq!(calls.take(), ["list_closed"]);
+
+        // Open then close_if_open inside a computed: closes once, does not subscribe.
+        store.open(ListMode::Overlay);
+        calls.take();
+        let runs = Rc::new(std::cell::Cell::new(0usize));
+        let runs_in_computed = Rc::clone(&runs);
+        let probe = owner.run(move || {
+            computed(move || {
+                runs_in_computed.set(runs_in_computed.get() + 1);
+                store.close_if_open()
+            })
+        });
+        assert!(probe.get());
+        assert_eq!(calls.take(), ["list_closed"]);
+        assert!(!store.is_open_untracked());
+        assert_eq!(runs.get(), 1);
+
+        // Re-opening must not invalidate the computed that called close_if_open.
+        store.open(ListMode::Overlay);
+        calls.take();
+        let _ = probe.get();
+        assert_eq!(runs.get(), 1);
+
+        // Leaving fullscreen delegates through close_if_open.
+        store.on_fullscreen_changed(false);
+        assert_eq!(calls.take(), ["list_closed"]);
+        store.on_fullscreen_changed(false);
+        assert!(calls.take().is_empty());
+
         owner.dispose();
     }
 

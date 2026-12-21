@@ -354,8 +354,7 @@ pub(crate) fn select_game_listing(
 }
 
 fn game_guide(ui: Owner) -> Option<Rc<crate::stores::guide::GameGuide>> {
-    let store = crate::root::guide::store(ui)?;
-    untracked(|| store.facts().game_guide)
+    untracked(|| crate::root::guide::facts(ui).and_then(|facts| facts.game_guide))
 }
 
 pub(crate) fn refresh_game_guide(
@@ -435,14 +434,16 @@ fn rebuild_in(
     // A groups column step still owed (`navigate`): its list shows from the
     // top at now, as a step shown at once does, not at the place the list
     // on screen kept meanwhile.
-    let owed = crate::root::guide::group_preview_owed_untracked(ui);
+    let owed = untracked(|| crate::root::guide::facts(ui))
+        .is_some_and(|facts| facts.group_preview_owed_untracked());
+    let runtime = crate::wiring::runtime_owner::runtime();
+    let catalog = runtime.schedule();
     let key = if keep && !owed {
-        let v = view(ui);
+        let v = ListView::new(catalog.clone(), crate::root::guide::list_rc(ui));
         v.channel_key(crate::root::guide::focus_channel(ui))
     } else {
         None
     };
-    let catalog = crate::wiring::runtime_owner::schedule();
     let player = keep_player_list(ui, &*catalog);
     let entries = entries_in(ui, &*catalog);
     let entry = explicit_entry.unwrap_or_else(|| {
@@ -450,13 +451,13 @@ fn rebuild_in(
         entries.retain_selection(group, &*catalog, key.as_deref())
     });
     let list = if let Some(game) = &game_guide {
-        game_list(&crate::wiring::runtime_owner::runtime(), &*catalog, game)
+        game_list(&runtime, &*catalog, game)
     } else {
         ChannelList::build(
             entry,
             &*catalog,
-            &crate::guide::favorites::favorite_channels(),
-            &crate::guide::favorites::recent_channels(),
+            &runtime.favorite_channels(),
+            &runtime.recent_channels(),
         )
     };
     let list = Rc::new(list);
@@ -574,7 +575,8 @@ pub(crate) fn restore(ui: nsh_core::prelude::Owner, mut kept: Kept, catalog: Rc<
     let now = crate::guide::clock::now_minute_in(&*catalog);
     let settings = crate::wiring::settings_wiring::read(ui);
     let entries = entries_with(category_preferences(&settings), &*catalog);
-    let favorites = crate::guide::favorites::favorite_channels();
+    let runtime = crate::wiring::runtime_owner::runtime();
+    let favorites = runtime.favorite_channels();
 
     let opened = opening == Opening::Pending
         && settings.choice(keys::PLAYLIST_OPENS, &Target::Global) == "favorites"
@@ -583,10 +585,7 @@ pub(crate) fn restore(ui: nsh_core::prelude::Owner, mut kept: Kept, catalog: Rc<
     // picked, each one that loads may bring the first favorites.
     let shown = catalog.all_channels_label() != GroupName::AllPlaylists
         && (0..catalog.channel_count()).any(|channel| !catalog.channel_hidden(channel));
-    let game =
-        crate::root::guide::store(ui).and_then(|store| untracked(|| store.facts().game_guide));
-    let (mut focus, list) = if let Some(game) = game {
-        let runtime = crate::wiring::runtime_owner::runtime();
+    let (mut focus, list) = if let Some(game) = game_guide(ui) {
         let list = Rc::new(game_list(&runtime, &*catalog, &game));
         let view = ListView::new(catalog.clone(), list.clone());
         let cursor = crate::kit::clock::minute_of(&*catalog, game.at);
@@ -602,7 +601,7 @@ pub(crate) fn restore(ui: nsh_core::prelude::Owner, mut kept: Kept, catalog: Rc<
             kept,
             catalog.clone(),
             &favorites,
-            &crate::guide::favorites::recent_channels(),
+            &runtime.recent_channels(),
             now,
             entries,
         )
@@ -696,7 +695,8 @@ fn keep_player_list(
     catalog: &dyn Schedule,
 ) -> Option<KeptPlayerList> {
     let state = crate::root::channels_list::state_untracked(ui)?;
-    let key = crate::root::guide::list_channel_untracked(ui, state.row)
+    let key = crate::root::guide::list_rc_untracked(ui)
+        .channel(state.row)
         .and_then(|channel| catalog.channel_key(channel));
     Some(KeptPlayerList {
         state,
@@ -777,10 +777,11 @@ pub fn resumed(ui: nsh_core::prelude::Owner, channel: usize, group: Option<&str>
 /// channel when that list has its row. False when the core leaves the
 /// usual place.
 fn into_resume_list(ui: nsh_core::prelude::Owner, channel: usize, group: Option<&str>) -> bool {
-    let catalog = crate::wiring::runtime_owner::schedule();
+    let runtime = crate::wiring::runtime_owner::runtime();
+    let catalog = runtime.schedule();
     let entries = entries_in(ui, &*catalog);
     let opening = crate::root::guide::settle_opening(ui, channel);
-    let favorites = crate::guide::favorites::favorite_channels();
+    let favorites = runtime.favorite_channels();
     let (entry, explicit_entry) = if let Some(entry) = resume_entry(
         channel,
         &*catalog,
@@ -955,7 +956,9 @@ pub(crate) fn forgo_preview(owner: Owner) {
 /// preview, [`Focus::pending_preview`]), so that any other input acts on
 /// the group the focus is on.
 pub(crate) fn settle(ui: nsh_core::prelude::Owner) {
-    if crate::root::guide::group_preview_owed_untracked(ui) {
+    if untracked(|| crate::root::guide::facts(ui))
+        .is_some_and(|facts| facts.group_preview_owed_untracked())
+    {
         rebuild(ui, false);
     }
 }

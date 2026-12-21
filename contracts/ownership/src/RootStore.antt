@@ -267,3 +267,98 @@ run_root_inv (e ∷ es) st h = run_root_inv es (stepRoot e st) (step_root_inv e 
 -- and parent and child never alias the same store ID.
 pub root_store_safe : (es : List RootEvent) → RootInv (runRoot rsStart es)
 root_store_safe es = run_root_inv es rsStart (refl, (refl, refl, refl), refl, refl)
+
+-- ============================================================================
+-- 4. Synchronous single-lookup snapshot equivalence vs. retained stale snapshot
+--    (`821c48edf`, `crates/iptv-app/src/root/menu.rs:265-285,436`).
+--    * Proves that reading `is_menu_open || is_description_open` from one
+--      guarded window snapshot equals repeated guarded lookups synchronously,
+--      including when the child window is absent or installing.
+--    * Exhibits a concrete stale retained snapshot counterexample across
+--      disposal and replacement, and proves re-resolving avoids it.
+-- ============================================================================
+
+pub record MenuFlags : Type 0 where
+  menuOpen : Bool
+  descOpen : Bool
+
+pub data WindowSnap : Type 0 where
+  wsNone : WindowSnap
+  wsReady : ℕ → WindowSnap
+
+abbrev pub takeSnapChild : RootState → WindowSnap
+takeSnapChild st =
+  cond (eqb (lookupLocalChild st) 0) wsNone (wsReady (lookupLocalChild st))
+
+abbrev pub readMenuFromSnap : (ℕ → MenuFlags) → WindowSnap → Bool
+readMenuFromSnap _ wsNone = false
+readMenuFromSnap flags (wsReady sid) = (flags sid).menuOpen
+
+abbrev pub readDescFromSnap : (ℕ → MenuFlags) → WindowSnap → Bool
+readDescFromSnap _ wsNone = false
+readDescFromSnap flags (wsReady sid) = (flags sid).descOpen
+
+-- Single guarded snapshot read (`root/menu.rs:282-284` `is_any_open`).
+abbrev pub readAnyFromOneSnap : (ℕ → MenuFlags) → RootState → Bool
+readAnyFromOneSnap flags st =
+  let snap = takeSnapChild st in
+  cond (readMenuFromSnap flags snap) true (readDescFromSnap flags snap)
+
+-- Repeated guarded lookups (`is_menu_open(owner) || is_description_open(owner)`).
+abbrev pub readAnyRepeatedLookups : (ℕ → MenuFlags) → RootState → Bool
+readAnyRepeatedLookups flags st =
+  cond (readMenuFromSnap flags (takeSnapChild st))
+    true
+    (readDescFromSnap flags (takeSnapChild st))
+
+-- Single-lookup equivalence for synchronous menu/description reads on any state
+-- (live, absent, installing, or disposed).
+pub single_lookup_equiv_repeated : (flags : ℕ → MenuFlags) (st : RootState)
+  → readAnyFromOneSnap flags st ≡ readAnyRepeatedLookups flags st
+single_lookup_equiv_repeated flags st = refl
+
+-- Absent or installing window always evaluates to `false` under both forms.
+pub absent_and_installing_reads_false : (flags : ℕ → MenuFlags) (st : RootState)
+  → (readAnyFromOneSnap flags (record st { childSlot = rsAbsent }) ≡ false) ×
+    (readAnyRepeatedLookups flags (record st { childSlot = rsAbsent }) ≡ false) ×
+    (readAnyFromOneSnap flags (record st { childSlot = rsInstalling }) ≡ false) ×
+    (readAnyRepeatedLookups flags (record st { childSlot = rsInstalling }) ≡ false)
+absent_and_installing_reads_false flags st = (grind, grind, grind, grind)
+
+-- Concrete stale retained snapshot counterexample across disposal and replacement:
+-- Store 2 has menu open (`true`); store 3 (replacement) has both closed (`false`).
+-- A snapshot retained from store 2 keeps returning `true` after disposal and after
+-- replacement, while re-resolving on the current state returns `false` in both cases.
+abbrev pub sampleFlags : ℕ → MenuFlags
+sampleFlags sid =
+  record { menuOpen = eqb sid 2; descOpen = false }
+
+pub stale_retained_snapshot_counterexample :
+  let published = runRoot rsStart [ reBeginChild, rePublishChild ] in
+  let retained = takeSnapChild published in
+  let disposed = stepRoot reDisposeChild published in
+  let replaced = runRoot published [ reReplaceChild, rePublishChild ] in
+  (retained ≡ wsReady 2) ×
+  (readMenuFromSnap sampleFlags retained ≡ true) ×
+  (readAnyFromOneSnap sampleFlags disposed ≡ false) ×
+  (takeSnapChild replaced ≡ wsReady 3) ×
+  (readAnyFromOneSnap sampleFlags replaced ≡ false)
+unfolding runRoot
+stale_retained_snapshot_counterexample = (refl, refl, refl, refl, refl)
+
+-- Re-resolving after disposal or replacement always avoids the retired store:
+-- * After `reDisposeChild`, snapshot is `wsNone` and read is `false`.
+-- * After `reReplaceChild`, snapshot is `wsNone` and read is `false`.
+-- * After `reReplaceChild` then `rePublishChild` on a live child, the re-resolved
+--   store ID is `st.nextStore`, which is strictly distinct from any prior store `sid < st.nextStore`.
+pub reresolve_avoids_stale_snapshot : (flags : ℕ → MenuFlags) (st : RootState) (sid : ℕ)
+  → st.childLive ≡ true
+  → ltb sid st.nextStore ≡ true
+  → (takeSnapChild (stepRoot reDisposeChild st) ≡ wsNone) ×
+    (readAnyFromOneSnap flags (stepRoot reDisposeChild st) ≡ false) ×
+    (takeSnapChild (stepRoot reReplaceChild st) ≡ wsNone) ×
+    (readAnyFromOneSnap flags (stepRoot reReplaceChild st) ≡ false) ×
+    (eqb sid (lookupLocalChild (runRoot st [ reReplaceChild, rePublishChild ])) ≡ false)
+unfolding runRoot
+reresolve_avoids_stale_snapshot flags st sid live prior =
+  (grind, grind, grind, grind, grind (live, prior, ltb_ne sid st.nextStore prior))

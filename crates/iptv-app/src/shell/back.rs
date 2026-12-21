@@ -176,7 +176,12 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
         return true;
     }
     external_player::cancel_pending(ui);
-    if crate::root::panels::take_active_channel_number(ui).is_some() {
+    if crate::root::panels::take_channel_number(
+        ui,
+        crate::root::panels::ChannelNumberTake::ActiveOnly,
+    )
+    .is_some()
+    {
         return true;
     }
     crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);
@@ -377,4 +382,58 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
             }
         }
     }) || ask_before_leaving(ui)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stores::fakes::playback_controllers_tests::with_fixture;
+    use crate::stores::window::FixtureStores;
+    use iptv_presentation::menu::Origin;
+
+    #[test]
+    fn back_controls_tracks_description_and_handles_missing_and_disposed_owners() {
+        with_fixture(|fx| {
+            let (empty, ()) = nsh_core::element::create_root(|| {
+                FixtureStores::default().provide();
+            });
+            let empty_controls = back_controls(empty);
+            assert!(!empty_controls.panels && !empty_controls.menu);
+            empty.dispose();
+
+            let owner = fx.owner;
+            let menu_open = owner.run(move || computed(move || back_controls(owner).menu));
+            assert!(!menu_open.get());
+
+            let origin = Origin {
+                channel: 0,
+                program_start: 0,
+            };
+            crate::root::menu::open_description(owner, origin);
+            assert!(menu_open.get());
+            assert!(untracked(|| back_controls(owner).menu));
+
+            crate::root::menu::close_description(owner);
+            assert!(!menu_open.get());
+
+            // Negative control: closing an already-closed description is an
+            // untracked no-op and does not notify reactive readers.
+            let desc_runs = std::rc::Rc::new(std::cell::Cell::new(0usize));
+            let desc_in_effect = std::rc::Rc::clone(&desc_runs);
+            owner.run(move || {
+                effect(move || {
+                    let _ = crate::root::menu::is_description_open(owner);
+                    desc_in_effect.set(desc_in_effect.get() + 1);
+                });
+            });
+            assert_eq!(desc_runs.get(), 1);
+            crate::root::menu::close_description(owner);
+            assert_eq!(desc_runs.get(), 1);
+
+            crate::root::menu::open_description(owner, origin);
+            assert!(menu_open.get());
+            fx.dispose();
+            assert!(!back_controls(owner).menu);
+        });
+    }
 }

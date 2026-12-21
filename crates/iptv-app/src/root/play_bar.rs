@@ -457,16 +457,26 @@ fn surface_allows(owner: Owner) -> bool {
         && (idiom() == Idiom::Tv || !crate::root::chrome::keys_shown(owner))
 }
 
-pub(crate) fn shows(owner: Owner) -> bool {
-    surface_allows(owner)
-        && shown(owner)
+/// The visible play bar store, resolved once after verifying that the surface
+/// allows it (preserving exact `surface_allows` subscription order and absence).
+fn visible_bar(owner: Owner) -> Option<PlayBarStore> {
+    if !surface_allows(owner) {
+        return None;
+    }
+    let bar = store(owner)?;
+    (bar.shown()
         && !crate::playback::multiview::is_open(owner)
         && available()
         && !InputOwner::game_check(owner)
         && (crate::kit::viewport::size().height.0 - safe_area().top.0 - safe_area().bottom.0
             >= 400.0
             || !(crate::root::chooser::is_any_open(owner)
-                || crate::root::menu::is_description_open(owner)))
+                || crate::root::menu::is_description_open(owner))))
+    .then_some(bar)
+}
+
+pub(crate) fn shows(owner: Owner) -> bool {
+    visible_bar(owner).is_some()
 }
 
 pub(crate) fn bind(owner: Owner) {
@@ -475,8 +485,11 @@ pub(crate) fn bind(owner: Owner) {
         bar.bind_strip();
     }
     effect(move || {
-        if !surface_allows(owner) && store(owner).is_some_and(PlayBarStore::shown_untracked) {
-            hide(owner);
+        if !surface_allows(owner)
+            && let Some(bar) = store(owner)
+            && bar.shown_untracked()
+        {
+            bar.hide();
         }
     });
     effect(move || {
@@ -501,16 +514,13 @@ pub(crate) fn bind(owner: Owner) {
     });
 }
 
-fn height(owner: Owner) -> f32 {
-    if let Some(size) = store(owner).and_then(PlayBarStore::size) {
-        return size.height.0;
-    }
-    estimated_height(PlayBarCoord(owner).show_timeline())
-}
-
 /// The play bar's height while it is visible on screen (tracked).
 pub(crate) fn visible_height(owner: Owner) -> Option<f32> {
-    shows(owner).then(|| height(owner))
+    let bar = visible_bar(owner)?;
+    Some(bar.size().map_or_else(
+        || estimated_height(PlayBarCoord(owner).show_timeline()),
+        |size| size.height.0,
+    ))
 }
 
 pub(crate) fn pointer_moved(owner: Owner) {
@@ -530,12 +540,11 @@ pub(crate) fn remote(owner: Owner) {
 
 /// Refresh only a visible bar. A pending long press extends its deadline.
 pub(crate) fn keep_if_shown(owner: Owner, until_ms: Option<u64>) -> bool {
-    let visible = untracked(|| shows(owner));
-    if visible {
-        PlayBarCoord(owner)
-            .command(until_ms.map_or(PlayBarCommand::Used, PlayBarCommand::KeepUntil));
-    }
-    visible
+    let Some(bar) = untracked(|| visible_bar(owner)) else {
+        return false;
+    };
+    bar.command(until_ms.map_or(PlayBarCommand::Used, PlayBarCommand::KeepUntil));
+    true
 }
 
 pub(crate) fn release_hold(owner: Owner) {
@@ -554,11 +563,11 @@ pub(crate) fn captures(owner: Owner) -> bool {
     idiom() == Idiom::Tv && shows(owner)
 }
 
-pub(crate) fn overflow(owner: Owner, width: f32) -> Vec<Control> {
+fn overflow(owner: Owner, width: f32) -> Vec<Control> {
     PlayBarCoord(owner).layout_for_width(width).more
 }
 
-pub(crate) fn label(owner: Owner, c: Control) -> &'static str {
+fn label(owner: Owner, c: Control) -> &'static str {
     match c {
         Control::Record if crate::root::recordings::recording_active(owner) => tr("Stop recording"),
         Control::Multiview if crate::playback::multiview::detour(owner) => tr("Back to multiview"),
@@ -591,7 +600,7 @@ pub(crate) fn open_live_games(owner: Owner) {
     PlayBarCoord(owner).show(PlayBarCommand::OpenStrip);
 }
 
-pub(crate) fn activate(owner: Owner, control: Control, target_window: Option<WindowRef>) {
+fn activate(owner: Owner, control: Control, target_window: Option<WindowRef>) {
     let coord = PlayBarCoord(owner);
     coord.command(PlayBarCommand::Used);
     if !coord.visibility().shows(control) {
@@ -748,7 +757,8 @@ pub(crate) fn key(
     // Info showed first (the info card alone) or over the bar, not the
     // strip in its place. Over video only: the keymap offers them in the
     // player's contexts.
-    let strip = store(owner).is_some_and(PlayBarStore::strip_open_untracked);
+    let bar = store(owner);
+    let strip = bar.is_some_and(PlayBarStore::strip_open_untracked);
     let info_again = action == Action::ShowInfo
         && !repeat
         && ((bar_shown && !strip) || coord.panels().info_by_key());
@@ -762,7 +772,9 @@ pub(crate) fn key(
     // press over the video. The strip goes first, so Left, Right and OK no
     // longer act on it under the card (`player_keys` shows the card).
     if action == Action::ShowInfo && strip {
-        hide(owner);
+        if let Some(bar) = bar {
+            bar.hide();
+        }
         return false;
     }
     // A TV's Long OK over live video: the recently watched strip in the
@@ -775,7 +787,7 @@ pub(crate) fn key(
             coord.panels().shown,
             iptv_presentation::panels::Shown::Info | iptv_presentation::panels::Shown::Card
         )
-        && store(owner).is_some_and(PlayBarStore::strip_offered_untracked)
+        && bar.is_some_and(PlayBarStore::strip_offered_untracked)
     {
         log::info!("iptv recent strip: open");
         coord.show(PlayBarCommand::OpenStrip);
@@ -784,6 +796,9 @@ pub(crate) fn key(
     if !captures(owner) {
         return false;
     }
+    let Some(bar) = bar else {
+        return false;
+    };
     let direction = match key {
         RemoteKey::Left => Some(Action::MoveLeft),
         RemoteKey::Right => Some(Action::MoveRight),
@@ -841,11 +856,11 @@ pub(crate) fn key(
             coord.command(PlayBarCommand::FocusControl(Control::PlayPause));
         }
         Action::Select | Action::ShowPanels => {
-            if let Some(control) = store(owner).and_then(PlayBarStore::focus_untracked) {
+            if let Some(control) = bar.focus_untracked() {
                 activate(owner, control, None);
             }
         }
-        Action::ShowControls if key == RemoteKey::Menu => hide(owner),
+        Action::ShowControls if key == RemoteKey::Menu => bar.hide(),
         Action::ShowControls => remote(owner),
         _ => return false,
     }
@@ -1045,5 +1060,21 @@ mod classification_tests {
             assert!(!keep_if_shown(ui, None));
             fx.dispose();
         });
+    }
+
+    #[test]
+    fn missing_play_bar_store_stays_absent_without_panicking() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let (owner, ()) = create_root(|| {
+            let ui = Owner::current();
+            crate::stores::window::FixtureStores::default().provide();
+            bind(ui);
+            assert!(!shows(ui));
+            assert_eq!(visible_height(ui), None);
+            assert!(!keep_if_shown(ui, None));
+            assert!(!keep_if_shown(ui, Some(500)));
+        });
+        owner.dispose();
     }
 }

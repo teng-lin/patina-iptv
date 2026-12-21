@@ -28,7 +28,7 @@ use crate::kit::i18n::{tr, trf};
 use crate::kit::listing_labels::PlaybackTitle;
 use crate::kit::sports_words::{SpokenMatchup, fixture_noun, label_with_lock};
 use crate::kit::tune_ticket::TuneId;
-use crate::root::live_tune::{PriorLive, channel_identity, played_live_key, tune_registered};
+use crate::root::live_tune::{PriorLive, played_live_key, tune_registered};
 use crate::root::sports_tune::SportsPlaybackAction;
 use crate::shell::input::InputOwner;
 use crate::stores::sports::{Choice, ChoiceOrder};
@@ -91,10 +91,13 @@ impl FixtureReplay {
         else {
             return Self::ProgrammeStart;
         };
-        let opened_at = window.map_or_else(
-            || iptv_core::guide::unix_of(&*crate::wiring::runtime_owner::schedule(), start),
-            |window| window.start,
-        ) + i64::from(offset);
+        let Some(opened_at) = window.map(|window| window.start).or_else(|| {
+            let runtime = watch_runtime(ui)?;
+            Some(iptv_core::guide::unix_of(&*runtime.schedule(), start))
+        }) else {
+            return Self::ProgrammeStart;
+        };
+        let opened_at = opened_at + i64::from(offset);
         if self == Self::Kickoff(opened_at) {
             self
         } else {
@@ -226,6 +229,10 @@ struct Watch {
 }
 
 impl Watch {
+    fn runtime(self) -> Option<std::rc::Rc<Runtime>> {
+        self.runtime.with(|rt| rt.upgrade())
+    }
+
     fn bind_replay(self, ui: Owner, choice: TuneId, mut game: Game) {
         if let Some(session) = crate::playback::player::main_session(ui) {
             game.fixture_replay = game.fixture_replay.map(|replay| replay.applied(ui));
@@ -278,9 +285,20 @@ fn state(ui: Owner) -> Option<Watch> {
     ui.is_live().then(|| ui.run(use_context::<Watch>)).flatten()
 }
 
+fn watch_runtime(ui: Owner) -> Option<std::rc::Rc<Runtime>> {
+    state(ui)?.runtime()
+}
+
+fn watch_channel_identity(ui: Owner, key: &str) -> Option<Identity> {
+    crate::root::shared::data_version(ui);
+    let runtime = watch_runtime(ui)?;
+    let schedule = runtime.schedule();
+    iptv_guide::combined::live_identity_for_key(&*schedule, key)
+}
+
 fn answer_runtime(ui: Owner) -> Option<(Watch, std::rc::Rc<Runtime>)> {
     let watch = state(ui)?;
-    let runtime = watch.runtime.with(|rt| rt.upgrade())?;
+    let runtime = watch.runtime()?;
     Some((watch, runtime))
 }
 
@@ -424,7 +442,7 @@ pub(super) fn on_outcome(ui: Owner, outcome: Outcome<TuneId>) {
         }
         Outcome::Recovered => None,
     };
-    let Some(channel) = crate::root::live_tune::current_channel(ui) else {
+    let Some(channel) = current_channel(ui) else {
         return;
     };
     let live = crate::root::player::playback(ui) == Playback::Live;
@@ -456,7 +474,7 @@ pub(super) fn on_outcome(ui: Owner, outcome: Outcome<TuneId>) {
 /// A channel reached through ordinary Live TV keeps its remembered game
 /// only while the guide still verifies it. Back then belongs to Live TV.
 fn ordinary_channel(ui: Owner, watch: Watch, channel: &Identity) {
-    let now = now();
+    let Some(now) = watch_now(ui) else { return };
     let store = crate::root::sports::store(ui);
     let verified = |game: &Game| {
         store.is_some_and(|store| {
@@ -720,20 +738,34 @@ fn safe_channel_name(ui: Owner, option: &WatchOption) -> String {
     label_with_lock(option, label)
 }
 
+fn current_channel(ui: Owner) -> Option<Identity> {
+    watch_channel_identity(ui, &crate::root::live_tune::current_key(ui)?)
+}
+
+fn runtime_now(runtime: &Runtime) -> i64 {
+    crate::wiring::schedule_clock::now_in(&*runtime.schedule())
+}
+
+fn watch_now(ui: Owner) -> Option<i64> {
+    Some(runtime_now(&*watch_runtime(ui)?))
+}
+
+#[cfg(test)]
 fn now() -> i64 {
     crate::wiring::schedule_clock::now()
 }
 
 fn game_on(ui: Owner, key: &str) -> Option<Game> {
     let watch = state(ui)?;
-    let channel = channel_identity(ui, key)?;
+    let channel = watch_channel_identity(ui, key)?;
+    let now = runtime_now(&*watch.runtime()?);
     // Follows the guide's minute, so a game past its end lets go on time.
     crate::root::guide::focus_now(ui);
     watch.games.with(|games| {
         games
             .iter()
             .find(|game| game.option.channel == channel)
-            .filter(|game| now() < game.option.airing.end().saturating_add(OVERTIME_SECONDS))
+            .filter(|game| now < game.option.airing.end().saturating_add(OVERTIME_SECONDS))
             .cloned()
     })
 }
@@ -776,14 +808,14 @@ fn event(ui: Owner, key: &EventKey) -> Option<Event> {
     crate::root::sports::store(ui).and_then(|store| store.event(key))
 }
 
-fn game_state(ui: Owner, game: &Game) -> GameState {
+fn game_state(ui: Owner, game: &Game) -> Option<GameState> {
     let event = event(ui, &game.event);
-    game_state_at(
+    Some(game_state_at(
         event.as_ref().map(|event| event.status),
         event.and_then(|event| event.interval),
         game.option.airing,
-        now(),
-    )
+        watch_now(ui)?,
+    ))
 }
 
 /// `slot` is the game's scheduled time, `airing` its listing on this channel.
@@ -895,7 +927,7 @@ pub(crate) fn on_screen(ui: Owner) -> Option<GameOnScreen> {
     let can_verify = sure == Sure::Unsure && game.guide_reason.is_some();
     Some(GameOnScreen {
         sure,
-        state: game_state(ui, &game),
+        state: game_state(ui, &game)?,
         event: game.event,
         title: game.title,
         matchup: game.matchup,
@@ -918,7 +950,7 @@ fn replay_game(ui: Owner) -> Option<Game> {
         return None;
     };
     let current = crate::playback::player::main_session(ui)?;
-    let channel = crate::root::live_tune::current_channel(ui)?;
+    let channel = current_channel(ui)?;
     state(ui)?.replay.with(|replay| {
         let Replay { session, game, .. } = replay.as_ref()?;
         (*session == current
@@ -972,7 +1004,7 @@ pub(crate) fn replay_labels(ui: Owner) -> Option<crate::kit::listing_labels::Rep
     if !replaying(ui) {
         return None;
     }
-    let channel = crate::root::live_tune::current_channel(ui)?;
+    let channel = current_channel(ui)?;
     use crate::kit::listing_labels::{FixtureReplayStart, ReplayLabels};
 
     let labels = |game: &Game, fixture_replay: Option<FixtureReplay>| {
@@ -1106,11 +1138,13 @@ fn sports_playback_active(ui: Owner) -> bool {
         || (watch.pending.with(Option::is_some) && crate::root::sports::store(ui).is_some())
         || replay_game(ui).is_some()
         || (crate::root::player::playback(ui) == Playback::Live
-            && crate::root::live_tune::current_channel(ui).is_some_and(|channel| {
+            && current_channel(ui).is_some_and(|channel| {
                 watch.games.with(|games| {
                     games.iter().any(|game| {
                         game.option.channel == channel
-                            && now() < game.option.airing.end().saturating_add(OVERTIME_SECONDS)
+                            && watch_now(ui).is_some_and(|at| {
+                                at < game.option.airing.end().saturating_add(OVERTIME_SECONDS)
+                            })
                     })
                 })
             }))
@@ -1186,7 +1220,8 @@ pub(crate) fn hub_game(ui: Owner) -> Option<EventKey> {
 }
 
 fn remember(ui: Owner, watch: Watch, game: Game) {
-    let playing = untracked(|| played_live_key(ui).and_then(|key| channel_identity(ui, &key)));
+    let playing =
+        untracked(|| played_live_key(ui).and_then(|key| watch_channel_identity(ui, &key)));
     watch.games.update(|games| {
         games.retain(|old| old.option.channel != game.option.channel);
         games.push(game);
@@ -1254,8 +1289,7 @@ fn matchup_labels(
     labels(ui, option, matchup)
 }
 
-fn row_of(choice: &SportsOption) -> Option<(usize, String)> {
-    let runtime = crate::wiring::runtime_owner::runtime();
+fn row_of(runtime: &Runtime, choice: &SportsOption) -> Option<(usize, String)> {
     let row = runtime.sports_option_current_row(choice)?;
     let key = runtime.schedule().channel_key(row)?;
     Some((row, key))
@@ -1268,6 +1302,7 @@ pub(crate) fn verified_alternative(ui: Owner, failed: &WatchOption) -> Option<Sp
     if !iptv_core::sports::leagues::matchup_for(&event.league.0).verified_failover {
         return None;
     }
+    let now = watch_now(ui)?;
     store
         .choices(&failed.event, ChoiceOrder::PANEL)
         .into_iter()
@@ -1275,7 +1310,7 @@ pub(crate) fn verified_alternative(ui: Owner, failed: &WatchOption) -> Option<Sp
             let option = &choice.option;
             choice.in_schedule
                 && option.channel != failed.channel
-                && option.confirms_live(&failed.event, now())
+                && option.confirms_live(&failed.event, now)
         })
         .filter_map(|choice| crate::root::sports::choice_for(ui, &choice.option))
         .next()
@@ -1392,7 +1427,10 @@ pub(crate) fn watch_unsure(ui: Owner, candidates: Vec<WatchOption>, at: usize, f
         );
         return true;
     }
-    let Some((row, _)) = row_of(&choice) else {
+    let Some(runtime) = watch_runtime(ui) else {
+        return false;
+    };
+    let Some((row, _)) = row_of(&runtime, &choice) else {
         return false;
     };
     let event = option.event.clone();
@@ -1488,8 +1526,10 @@ pub(crate) fn watch_guide_listing(
 
 /// A cup listing uses ordinary Live TV admission and keeps its guide-only status.
 pub(crate) fn watch_club_listing(ui: Owner, cup: iptv_runtime::sports::GuideCupAiring) {
-    let runtime = crate::wiring::runtime_owner::runtime();
-    if !cup.airing.contains(now()) {
+    let Some(runtime) = watch_runtime(ui) else {
+        return;
+    };
+    if !cup.airing.contains(runtime_now(&runtime)) {
         return;
     }
     let event = EventKey(format!(
@@ -1575,7 +1615,10 @@ pub(crate) fn previous(ui: Owner, key: &str) -> bool {
     if game.option.status != WatchStatus::Confirmed {
         // An unverified game plays as its channel and keeps its game; the
         // card does not come back on its own.
-        let Some(row) = crate::wiring::runtime_owner::schedule().find_channel(key) else {
+        let Some(runtime) = watch_runtime(ui) else {
+            return false;
+        };
+        let Some(row) = runtime.schedule().find_channel(key) else {
             return false;
         };
         let selection = Selection {
@@ -1588,7 +1631,10 @@ pub(crate) fn previous(ui: Owner, key: &str) -> bool {
         tune_listing(ui, row, Playback::Live, selection);
         return true;
     }
-    watch_confirmed_live(ui, &game.event, &game.option, now())
+    let Some(at) = watch_now(ui) else {
+        return false;
+    };
+    watch_confirmed_live(ui, &game.event, &game.option, at)
 }
 
 // --- The viewer's answers ---------------------------------------------
@@ -1675,7 +1721,8 @@ pub(crate) fn question(ui: Owner) -> Option<Question> {
     if game.option.channel != asking.channel || sure(ui, &game) != Sure::Unsure {
         return None;
     }
-    let schedule = crate::wiring::runtime_owner::schedule();
+    let runtime = watch.runtime()?;
+    let schedule = runtime.schedule();
     let listing = schedule.find_channel(&key).and_then(|row| {
         let minute = match crate::root::player::playback(ui) {
             Playback::CatchUp { start, .. } => start,
@@ -1694,7 +1741,7 @@ pub(crate) fn question(ui: Owner) -> Option<Question> {
         (reason == Some(GuideCandidateReason::StartsTooEarly)).then(|| game.option.airing.start());
     let listing = listing.filter(|_| !(reason.is_some() && replaying(ui)));
     let matchup = event(ui, &game.event);
-    let overlaps = asking.overlap && game.option.airing.contains(now());
+    let overlaps = asking.overlap && game.option.airing.contains(runtime_now(&runtime));
     let (explanation, listing) = question_copy(
         &game.title,
         matchup.as_ref(),
@@ -1807,24 +1854,25 @@ pub(crate) fn unverified_badge(ui: Owner) -> Option<String> {
 
 /// The next available candidate after the one playing.
 fn next_candidate(ui: Owner, game: &Game) -> Option<(usize, WatchOption)> {
-    let runtime = crate::wiring::runtime_owner::runtime();
+    let runtime = watch_runtime(ui)?;
     let at = game
         .candidates
         .iter()
         .position(|option| option == &game.option)?;
     let archive = replaying(ui);
     let guide_candidate = game.guide_reason.is_some();
+    let at_time = runtime_now(&runtime);
     game.candidates
         .iter()
         .enumerate()
         .skip(at + 1)
         .filter(|(_, option)| {
             crate::root::sports::choice_for(ui, option).is_some_and(|choice| {
-                row_of(&choice).is_some()
+                row_of(&runtime, &choice).is_some()
                     && if archive {
-                        runtime.sports_can_start_over(&choice, now())
+                        runtime.sports_can_start_over(&choice, at_time)
                     } else {
-                        option.airing.contains(now())
+                        option.airing.contains(at_time)
                     }
             })
         })
@@ -1961,7 +2009,8 @@ pub(crate) fn answer(ui: Owner, answer: Answer) {
             let end = game.option.airing.end();
             let answer_end =
                 if matches!(crate::root::player::playback(ui), Playback::CatchUp { .. }) {
-                    end.max(now())
+                    let Some(at) = watch_now(ui) else { return };
+                    end.max(at)
                 } else {
                     end
                 };
@@ -2048,11 +2097,12 @@ pub(crate) fn answer(ui: Owner, answer: Answer) {
 /// its first candidate channel. Games no channel of the viewer's lists
 /// are only counted.
 pub(crate) fn live_games(ui: Owner) -> Option<LiveGames> {
-    state(ui)?.access_tick.get();
+    let watch = state(ui)?;
+    watch.access_tick.get();
     let store = crate::root::sports::store(ui)?;
     let snapshot = store.snapshot();
-    let now = now();
-    let runtime = crate::wiring::runtime_owner::runtime();
+    let runtime = watch.runtime()?;
+    let now = runtime_now(&runtime);
     let allowed = |option: &WatchOption| channel_allowed(&runtime, &option.channel);
     let playing = on_screen_game(ui).map(|(_, game)| game);
     let mut games = Vec::new();
@@ -2149,7 +2199,10 @@ fn possible(ui: Owner, selected: &WatchOption, archive: bool) -> Vec<WatchOption
         return vec![selected.clone()];
     };
     let ranked = store.choices(&selected.event, ChoiceOrder::PANEL);
-    fallbacks(selected, ranked, archive, now())
+    let Some(at) = watch_now(ui) else {
+        return vec![selected.clone()];
+    };
+    fallbacks(selected, ranked, archive, at)
 }
 
 /// `selected`, then one airing of each other channel worth trying, in the
@@ -2206,7 +2259,7 @@ pub(crate) fn pick(ui: Owner, event: &EventKey) {
         crate::root::panels::show_playing(ui);
         return;
     }
-    let now = now();
+    let Some(now) = watch_now(ui) else { return };
     let lineup: Vec<WatchOption> = untracked(|| store.lineup(event, now))
         .into_iter()
         .map(|choice| choice.option)
@@ -2507,6 +2560,113 @@ mod tests {
                 assert!(rt1.sports_channel_confirmed(&alias, &channel, now()));
                 assert!(!is_confirmed(ui1, &canonical, &channel));
                 assert!(is_confirmed(ui2, &other, &channel));
+                fx2.dispose();
+            })
+        });
+    }
+
+    /// Window-bound Sports Watch operations read the accepting runtime and its
+    /// schedule rather than thread-local ambient `RUNTIME`, and safely return
+    /// absent/inert results when `Watch` is missing or its window is disposed.
+    #[test]
+    fn window_bound_sports_watch_operations_isolate_runtimes_and_guard_disposal() {
+        use crate::stores::sports::{Hooks, Snapshot, SportsStore};
+        run_seeded_async(SeedOptions::default(), |env| {
+            Box::pin(async move {
+                let rt1 = Rc::clone(&env.runtime);
+                let dir2 = tempfile::tempdir().unwrap();
+                let rt2 = Rc::new(crate::wiring::runtime_owner::new_runtime(
+                    dir2.path().to_path_buf(),
+                ));
+                let schedule1 = rt1.schedule();
+                let ch0_key = schedule1.channel_key(0).expect("seeded channel 0 key");
+                let ch0_id = iptv_guide::combined::live_identity(&*schedule1, 0)
+                    .expect("seeded channel 0 identity");
+                let start_min = 12;
+                let expected_kickoff = iptv_core::guide::unix_of(&*schedule1, start_min);
+                drop(schedule1);
+
+                let install = |ui: Owner, rt: &Rc<Runtime>| {
+                    ui.run(|| {
+                        LiveTuneEpoch::new(0).provide();
+                        provide(ui, Rc::clone(rt));
+                        let t = iptv_core::sports::Interval::new(now() - 600, now() + 3_600)
+                            .expect("valid interval");
+                        let store = SportsStore::new(
+                            Hooks::default(),
+                            crate::stores::surfaces::SurfacesStore::new(),
+                            now(),
+                            t,
+                            t,
+                        );
+                        crate::root::sports::provide_test_hub(store);
+                        store.publish(Some(Snapshot::default()));
+                    });
+                };
+
+                let fx1 = FixtureStores::new(Rc::clone(&rt1));
+                let ui1 = fx1.owner;
+                install(ui1, &rt1);
+
+                let fx2 = FixtureStores::new(Rc::clone(&rt2));
+                let ui2 = fx2.owner;
+                install(ui2, &rt2);
+
+                let fx_missing = FixtureStores::new(Rc::clone(&rt1));
+                let ui_missing = fx_missing.owner;
+
+                // Seed an unverified game on both ui1 and ui2, plus CatchUp playback for FixtureReplay.
+                let mut unverified = sample_game("generated-unverified-prev", ch0_id, false);
+                unverified.option.status = WatchStatus::Possible;
+                state(ui1).unwrap().games.set(vec![unverified.clone()]);
+                state(ui2).unwrap().games.set(vec![unverified]);
+                crate::root::player::command(
+                    ui1,
+                    crate::root::player::PlayerCommand::SetPlayback(Playback::CatchUp {
+                        start: start_min,
+                        offset: 0,
+                        window: None,
+                    }),
+                );
+
+                // Under ambient rt2 (whose schedule is empty), ui1 still resolves
+                // against rt1's schedule while ui2 sees rt2's empty schedule.
+                crate::wiring::runtime_owner::with_runtime(Rc::clone(&rt2), || {
+                    assert!(watch_now(ui1).is_some());
+                    assert_eq!(
+                        FixtureReplay::Kickoff(expected_kickoff).applied(ui1),
+                        FixtureReplay::Kickoff(expected_kickoff),
+                        "FixtureReplay::applied must resolve unix_of from ui1's accepting runtime"
+                    );
+                    assert!(
+                        previous(ui1, &ch0_key),
+                        "previous() must resolve ch0_key from ui1's accepting runtime schedule"
+                    );
+                    assert!(
+                        !previous(ui2, &ch0_key),
+                        "ui2 bound to empty rt2 must not resolve rt1's channel"
+                    );
+                    assert!(watch_runtime(ui_missing).is_none());
+                    assert!(watch_now(ui_missing).is_none());
+                    assert!(!previous(ui_missing, &ch0_key));
+                    assert!(live_games(ui_missing).is_none());
+                    assert_eq!(
+                        FixtureReplay::Kickoff(expected_kickoff).applied(ui_missing),
+                        FixtureReplay::ProgrammeStart
+                    );
+                });
+
+                // Disposing ui1 makes subsequent window-bound lookups inert.
+                fx1.dispose();
+                assert!(watch_runtime(ui1).is_none());
+                assert!(!previous(ui1, &ch0_key));
+                assert!(live_games(ui1).is_none());
+                assert_eq!(
+                    FixtureReplay::Kickoff(expected_kickoff).applied(ui1),
+                    FixtureReplay::ProgrammeStart
+                );
+
+                fx_missing.dispose();
                 fx2.dispose();
             })
         });

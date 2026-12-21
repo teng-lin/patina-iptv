@@ -185,8 +185,8 @@ pub(crate) fn owner(ui: Owner) -> InputOwner {
 fn owner_for(ui: Owner, key: Option<RemoteKey>) -> InputOwner {
     if let Some(overlay) = crate::wiring::navigation::top_overlay(ui) {
         if overlay == Overlay::ChannelList {
-            crate::root::channels_list::pane(ui)
-                .map(InputOwner::ChannelList)
+            crate::root::channels_list::state(ui)
+                .map(|list| InputOwner::ChannelList(list.pane))
                 .unwrap_or(InputOwner::Overlay(overlay))
         } else if overlay == Overlay::Settings
             && let Some((id, control)) = crate::root::settings_screen::focused_playlist(ui)

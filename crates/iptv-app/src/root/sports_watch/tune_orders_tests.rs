@@ -558,7 +558,7 @@ fn a_started_outcome_reaches_a_subscriber_of_the_watch_as_one_change() {
             let Starting { fx, id, watch, .. } = starting_game(&env);
             let ui = fx.owner;
             assert!(
-                crate::root::live_tune::current_channel(ui).is_some(),
+                current_channel(ui).is_some(),
                 "a channel is playing, so the outcome is delivered, not dropped"
             );
             let pending = record_effect(ui, move || watch.pending.with(|slot| slot.is_some()));

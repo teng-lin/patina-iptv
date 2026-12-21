@@ -119,11 +119,11 @@ pub(crate) fn has_publication(ui: Owner, surface: usize) -> bool {
 /// recovery remain game-specific.
 pub(super) fn attempt(ui: Owner, surface: usize, session: u64) -> Option<GameRecord> {
     let record = record(ui, surface, session)?;
+    let owner = super::watch_runtime(ui)?;
     let ordinary = record.promoted
         && record.playback == Playback::Live
-        && record.choice.option.airing.end() <= crate::wiring::schedule_clock::now()
+        && record.choice.option.airing.end() <= super::runtime_now(&owner)
         && player::with_open_identity(ui, surface, session, |open, _| {
-            let owner = crate::wiring::runtime_owner::runtime();
             let schedule = owner.schedule();
             let authority = player::target(ui, 0)
                 .filter(|(_, playback)| *playback == Playback::Live)
@@ -198,7 +198,9 @@ pub(crate) fn can_reuse(
     let Some(session) = player::ready_session(ui, 0) else {
         return false;
     };
-    let owner = crate::wiring::runtime_owner::runtime();
+    let Some(owner) = super::watch_runtime(ui) else {
+        return false;
+    };
     let schedule = owner.schedule();
     let resolution = if playback == Playback::Live {
         let Some((epg, local)) = iptv_guide::combined::epg_channel(&*schedule, channel) else {
