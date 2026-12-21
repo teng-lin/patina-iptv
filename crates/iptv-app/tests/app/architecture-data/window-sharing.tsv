@@ -1,6 +1,10 @@
-parental PIN recovery	shell/app.rs	with_fallback(main_parental)	A secondary parental store uses the main store for recovery when it exists.
+device transfer owner	stores/device_sync.rs	.map(|host| host.active)	The initiating window owns the visible code and approval while the runtime runs one transfer.
+parental PIN recovery	shell/app.rs	with_fallback(fallback)	A secondary parental store uses the main store for recovery when it exists.
 player stream and playback surfaces	root/player.rs	build_secondary_player_store	Presentation state is local to the window, and the main player supplies that window's stream surface.
 player window registry	shell/app.rs	build_player_windows_store	Secondary composition uses the parent registry and can construct one when the parent has none.
 playlist visibility	shell/ports/menu.rs	toggle_playlist_enabled	The menu in either window writes playlist policy through the shared runtime.
-search history	shell/app.rs	search_registry	The secondary search store uses the parent store's registry when it exists.
+recording playback	shell/ports/recordings.rs	prepare_recording_for(surface, id)	Each player reserves its own relay and releases the matching surface.
+search history	shell/app.rs	s.registry()	The secondary search store uses the parent store's registry when it exists.
+settings editor	shell/ports/settings.rs	set_setting_if_revision	Editors compare the shared key revision before accepting a draft.
 shared application facts	shell/app.rs	share_from(parent)	Secondary composition reuses the parent's shared application facts.
+sports score visibility	root/sports.rs	score_peer: parent.and_then(store)	Each hub keeps local navigation and shares the score display choice.

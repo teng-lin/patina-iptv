@@ -23,7 +23,6 @@ Overlay::ChannelPicker	shell/app.rs	1
 Overlay::ChannelPicker	shell/back.rs	1
 Overlay::ChannelPicker	shell/input/modal_actions.rs	3
 Overlay::ChannelPicker	shell/overlays.rs	2
-Overlay::Chooser	playback/player_windows.rs	1
 Overlay::Chooser	shell/app.rs	1
 Overlay::Chooser	shell/back.rs	1
 Overlay::Chooser	shell/input/modal_actions.rs	3
@@ -32,7 +31,6 @@ Overlay::CustomGroups	shell/app.rs	1
 Overlay::CustomGroups	shell/back.rs	1
 Overlay::CustomGroups	shell/input/modal_actions.rs	3
 Overlay::CustomGroups	shell/overlays.rs	2
-Overlay::Description	playback/player_windows.rs	3
 Overlay::Description	shell/app.rs	3
 Overlay::Description	shell/input.rs	3
 Overlay::Description	shell/input/modal_actions.rs	3
@@ -69,12 +67,10 @@ Overlay::Leave	shell/app.rs	1
 Overlay::Leave	shell/back.rs	1
 Overlay::Leave	shell/input/modal_actions.rs	4
 Overlay::Leave	shell/overlays.rs	2
-Overlay::Menu	playback/player_windows.rs	1
 Overlay::Menu	shell/app.rs	1
 Overlay::Menu	shell/input.rs	3
 Overlay::Menu	shell/input/modal_actions.rs	3
 Overlay::Menu	shell/overlays.rs	2
-Overlay::Organization	playback/player_windows.rs	1
 Overlay::Organization	root/organization.rs	2
 Overlay::Organization	shell/app.rs	1
 Overlay::Organization	shell/back.rs	1
@@ -84,7 +80,6 @@ Overlay::Parental	root/chrome.rs	1
 Overlay::Parental	shell/back.rs	1
 Overlay::Parental	shell/input/modal_actions.rs	3
 Overlay::Parental	shell/overlays.rs	2
-Overlay::PlaylistMenu	playback/player_windows.rs	2
 Overlay::PlaylistMenu	shell/app.rs	2
 Overlay::PlaylistMenu	shell/input/modal_actions.rs	3
 Overlay::PlaylistMenu	shell/overlays.rs	2
@@ -107,7 +102,6 @@ Overlay::RestoreReview	shell/app.rs	1
 Overlay::RestoreReview	shell/back.rs	1
 Overlay::RestoreReview	shell/input/modal_actions.rs	3
 Overlay::RestoreReview	shell/overlays.rs	2
-Overlay::Search	playback/player_windows.rs	1
 Overlay::Search	shell/app.rs	1
 Overlay::Search	shell/back.rs	1
 Overlay::Search	shell/input/modal_actions.rs	3
@@ -147,18 +141,14 @@ library_ui::epg_sources_view	shell/app.rs	1
 library_ui::guide_assign_view	shell/app.rs	1
 library_ui::guide_inspect_view	shell/app.rs	1
 library_ui::guide_repair_view	shell/app.rs	1
-library_ui::organization_view	playback/player_windows.rs	1
 library_ui::organization_view	shell/app.rs	1
 library_ui::playlists_view	shell/app.rs	1
 library_ui::wizard_view	shell/app.rs	1
 screens::airplay	root/cast.rs	1
 screens::cast_pairing	shell/app.rs	1
-screens::channels_view	playback/player_windows.rs	1
 screens::channels_view	shell/app.rs	1
-screens::parental_view	playback/player_windows.rs	1
 screens::parental_view	shell/app.rs	1
 screens::recordings_view	shell/app.rs	1
-screens::search_view	playback/player_windows.rs	1
 screens::search_view	shell/app.rs	1
 screens::settings_view	shell/app.rs	1
 screens::sports_view	shell/app.rs	1

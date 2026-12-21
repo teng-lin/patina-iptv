@@ -17,7 +17,7 @@ pub(super) fn apply(ui: Owner, key: RemoteKey, action: Action) {
                     && !combined))
                 && let Some(store) = ui
                     .run(crate::stores::window::WindowSet::lookup)
-                    .main(|main| main.wizard)
+                    .regular(|main| main.wizard)
             {
                 store.open_add();
             }

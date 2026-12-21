@@ -15,7 +15,9 @@ pub(crate) fn build_remote_editor_store(rt: Rc<Runtime>) -> RemoteEditorStore {
 }
 
 fn store(owner: Owner) -> Option<RemoteEditorStore> {
-    owner.run(WindowSet::lookup).main(|main| main.remote_editor)
+    owner
+        .run(WindowSet::lookup)
+        .regular(|main| main.remote_editor)
 }
 
 /// Opens the remote bindings editor for `owner`.

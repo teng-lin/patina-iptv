@@ -42,8 +42,8 @@ use crate::stores::updates::UpdatesStore;
 use crate::stores::vod::VodStore;
 use crate::stores::wizard::WizardStore;
 
-/// The main window installs every production store.
-pub(crate) struct MainStores {
+/// Every regular desktop window installs the complete feature set.
+pub(crate) struct WindowStores {
     pub(crate) backup: BackupStore,
     pub(crate) cast: CastStore,
     pub(crate) channels_list: ChannelsListStore,
@@ -86,7 +86,8 @@ pub(crate) struct MainStores {
 /// The store set provided by a window's root.
 #[derive(Clone)]
 pub(crate) enum WindowSet {
-    Main(Rc<MainStores>),
+    Regular(Rc<WindowStores>),
+    #[cfg(test)]
     Secondary(Rc<SecondaryStores>),
 }
 
@@ -138,17 +139,19 @@ impl WindowSet {
     }
 }
 
-// The secondary layout and the projections share the same field list.
+// Reduced test fixtures and the projections share the same field list.
 macro_rules! shared_stores {
     ($($field:ident: $ty:ty $(=> $copy:ident)?),+ $(,)?) => {
-        pub(crate) struct SecondaryStores {
+        #[cfg(test)]
+pub(crate) struct SecondaryStores {
             $(pub(crate) $field: $ty,)+
         }
         impl WindowLookup {
             $(pub(crate) fn $field(self) -> Option<$ty> {
                 self.project(|window| Some(match window {
-                    WindowSet::Main(stores) => stores.$field$(.$copy())?,
-                    WindowSet::Secondary(stores) => stores.$field$(.$copy())?,
+                    WindowSet::Regular(stores) => stores.$field$(.$copy())?,
+                    #[cfg(test)]
+WindowSet::Secondary(stores) => stores.$field$(.$copy())?,
                 }))
             })+
         }
@@ -178,13 +181,14 @@ impl WindowLookup {
         }
     }
 
-    /// Select a handle available only in the main window.
-    pub(crate) fn main<T: Clone + 'static>(
+    /// Select a handle from this regular window, never an ancestor.
+    pub(crate) fn regular<T: Clone + 'static>(
         self,
-        select: impl FnOnce(&MainStores) -> T,
+        select: impl FnOnce(&WindowStores) -> T,
     ) -> Option<T> {
         self.project(|window| match window {
-            WindowSet::Main(stores) => Some(select(stores)),
+            WindowSet::Regular(stores) => Some(select(stores)),
+            #[cfg(test)]
             WindowSet::Secondary(_) => None,
         })
     }

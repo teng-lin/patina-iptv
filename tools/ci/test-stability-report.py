@@ -583,8 +583,10 @@ class UnitTests(unittest.TestCase):
         report = reporter.collect_report(since, until, client=client, repository="example/synthetic")
         counts = report["counts"]
 
-        # Eligible: 601, 602, 603, 604 (4 runs; 605 excluded). First-attempt success: 603, 604 (2/4 = 50.0%).
+        # Eligible: 601, 602, 603, 604 (4 runs; 600 action_required and 605 draft excluded).
+        # First-attempt success: 603, 604 (2/4 = 50.0%).
         self.assertEqual(counts["eligible_ready_pr_or_master_runs"], 4)
+        self.assertEqual(counts["incomplete_runs"], 0)
         self.assertEqual(counts["first_attempt_success_runs"], 2)
         self.assertEqual(counts["first_attempt_success_rate_pct"], 50.0)
         self.assertEqual(counts["first_attempt_failed_runs"], 2)
@@ -608,11 +610,12 @@ class UnitTests(unittest.TestCase):
             "platforms": ["linux", "windows"],
         }])
 
-        # Classification caveats surface artifact vs job_step fallback and window-bounded recovery.
+        # Classification caveats surface artifact vs job_step fallback and creation-window recovery.
         caveats = report["classification_caveats"]
         self.assertEqual(caveats["by_source"], {"artifact": 2, "annotation": 0, "job_step": 1})
         self.assertTrue(any("job/step" in note for note in caveats["notes"]))
-        self.assertTrue(any("rolling window" in note for note in caveats["notes"]))
+        self.assertTrue(any("runs created within this rolling window" in note for note in caveats["notes"]))
+        self.assertFalse(any("lacked attempt 1 metadata" in note for note in caveats["notes"]))
 
         md = reporter.render_markdown(report)
         self.assertIn("2 / 4 (50.0%)", md)

@@ -257,28 +257,7 @@ pub(crate) struct MenuHooks {
     pub(crate) sports_choose: SportsChooser,
 }
 
-fn main_window_only(item: MenuItem) -> bool {
-    matches!(
-        item,
-        MenuItem::StartFromBeginning
-            | MenuItem::Settings
-            | MenuItem::GroupSettings
-            | MenuItem::ManageFavorites
-            | MenuItem::AssignEpg
-            | MenuItem::ManageParentalBlocks
-    )
-}
-
-fn leave_out_main_window_only(rows: &mut Vec<Row>, surface: usize) {
-    if surface != 0 {
-        rows.retain(|row| !matches!(row, Row::Action { item, .. } if main_window_only(*item)));
-    }
-}
-
-fn implemented(item: MenuItem, surface: usize) -> bool {
-    if surface != 0 && main_window_only(item) {
-        return false;
-    }
+fn implemented(item: MenuItem) -> bool {
     matches!(
         item,
         MenuItem::Search
@@ -429,7 +408,6 @@ enum MenuCatalog {
 /// Feature store owning one window's context menu and description popover state.
 #[derive(Clone, Copy)]
 pub(crate) struct MenuStore {
-    surface: usize,
     menu: Signal<Option<Menu>>,
     menu_catalog: Stored<Option<MenuCatalog>>,
     menu_source_incarnation: Stored<Option<(SourceId, String)>>,
@@ -450,7 +428,6 @@ pub(crate) struct MenuStore {
 
 impl MenuStore {
     pub(crate) fn new(
-        surface: usize,
         port: impl MenuPort + 'static,
         tasks: impl TaskPort + 'static,
         notices: impl NoticePort + 'static,
@@ -458,7 +435,6 @@ impl MenuStore {
         hooks: MenuHooks,
     ) -> Self {
         let store = Self {
-            surface,
             menu: signal(None),
             menu_catalog: stored(None),
             menu_source_incarnation: stored(None),
@@ -734,17 +710,11 @@ impl MenuStore {
                 MenuItem::SortChannels => scope
                     .as_ref()
                     .is_some_and(|(_, kind)| *kind != Kind::Favorites),
-                MenuItem::CopyChannels => {
-                    self.surface == 0 && self.copy_scope(list, scope.as_ref()).is_some()
-                }
-                MenuItem::CreateGroup => {
-                    self.surface == 0 && self.management_source(list, scope.as_ref()).is_some()
-                }
-                _ => implemented(item, self.surface),
+                MenuItem::CopyChannels => self.copy_scope(list, scope.as_ref()).is_some(),
+                MenuItem::CreateGroup => self.management_source(list, scope.as_ref()).is_some(),
+                _ => implemented(item),
             },
         );
-        let auxiliary = self.surface != 0;
-        leave_out_main_window_only(&mut rows, self.surface);
         if group_target(scope.as_ref()).is_none() {
             rows.retain(|row| {
                 !matches!(
@@ -756,7 +726,7 @@ impl MenuStore {
                 )
             });
         }
-        if port.player_popups_supported() && !auxiliary && program.airing(now) == Airing::Live {
+        if port.player_popups_supported() && program.airing(now) == Airing::Live {
             rows.insert(
                 3,
                 Row::Action {
@@ -773,7 +743,8 @@ impl MenuStore {
         let port = self.port();
         let hooks = self.hooks();
         let schedule = port.schedule();
-        let new_window = (port.player_popups_supported() && self.surface == 0)
+        let new_window = port
+            .player_popups_supported()
             .then(|| (hooks.can_open_player_window)(origin.channel));
         let scope = list
             .resolve(&*schedule)
@@ -797,7 +768,6 @@ impl MenuStore {
                 }
             },
         );
-        leave_out_main_window_only(&mut rows, self.surface);
         if !current {
             for row in &mut rows {
                 if let Row::Action {
@@ -927,7 +897,6 @@ impl MenuStore {
                 enabled: true,
             });
         }
-        leave_out_main_window_only(&mut rows, self.surface);
         Some(rows)
     }
 
@@ -1040,7 +1009,7 @@ impl MenuStore {
 
     fn empty_group_list(&self) -> Option<ListId> {
         let (_, _, _, empty, _) = (self.hooks().guide_context)();
-        if self.surface != 0 || !empty {
+        if !empty {
             return None;
         }
         self.revision.get();
@@ -1840,7 +1809,7 @@ impl MenuStore {
         let program = origin_program(&*schedule, origin);
         let (now, _, entry, _, _) = (hooks.guide_context)();
         let in_history = entry == iptv_presentation::lists::RECENT;
-        let can_record = self.surface == 0 && (hooks.recording_details_can_record)(origin, now);
+        let can_record = (hooks.recording_details_can_record)(origin, now);
         Some(DescriptionView {
             title: crate::kit::listing_labels::history_title(
                 port.listing_text(&*schedule, origin.channel, program),
@@ -2607,7 +2576,6 @@ mod tests {
         let has_rows = Rc::clone(&available);
         let surfaces = SurfacesStore::new();
         let store = MenuStore::new(
-            0,
             FakeMenuPort::default(),
             NoTasks,
             Quiet,
@@ -2760,11 +2728,8 @@ mod tests {
     }
 
     #[test]
-    fn catch_up_is_available_only_on_the_primary_surface() {
-        assert!(implemented(MenuItem::StartFromBeginning, 0));
-        for surface in 1..5 {
-            assert!(!implemented(MenuItem::StartFromBeginning, surface));
-            assert!(implemented(MenuItem::Description, surface));
-        }
+    fn regular_windows_offer_catch_up_and_details() {
+        assert!(implemented(MenuItem::StartFromBeginning));
+        assert!(implemented(MenuItem::Description));
     }
 }

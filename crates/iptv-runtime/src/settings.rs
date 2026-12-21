@@ -6,6 +6,7 @@ use futures_channel::oneshot;
 use iptv_settings::keys::{self, BoolKey, DurationKey, EnumKey};
 use iptv_settings::{Settings, SettingsError, Target, Value};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -117,6 +118,7 @@ pub(crate) struct State {
     sports: std::cell::OnceCell<Arc<SportsPreference>>,
     saved: crate::Slot<RefCell<SavedSettings>>,
     changed: crate::Slot<Cell<u64>>,
+    key_revisions: crate::Slot<RefCell<HashMap<(Target, String), u64>>>,
     read_only: Cell<Option<std::io::ErrorKind>>,
     session_only_noted: Cell<bool>,
 }
@@ -126,6 +128,7 @@ impl Default for State {
             sports: Default::default(),
             saved: crate::Slot::default(),
             changed: crate::Slot::default(),
+            key_revisions: crate::Slot::default(),
             read_only: Cell::new(None),
             session_only_noted: Cell::new(false),
         }
@@ -188,6 +191,7 @@ impl crate::Runtime {
                     if sports_choice(&current) != choice {
                         apply_sports_choice(&mut current, choice);
                         replace(owner.services().shared_settings(), current);
+                        bump_key_revision(&owner, &Target::Global, keys::SPORTS_ENABLED.as_str());
                         owner.emit(crate::RuntimeEvent::SettingsChanged);
                     }
                 }
@@ -197,6 +201,66 @@ impl crate::Runtime {
             }
         });
     }
+
+    /// Monotonic revision bumped on every accepted settings mutation.
+    pub fn settings_revision(&self) -> u64 {
+        self.settings.changed.get()
+    }
+
+    /// Current revision of a global settings key (0 until mutated in this session).
+    pub fn setting_key_revision(&self, key: &str) -> u64 {
+        key_revision(self, key, &Target::Global)
+    }
+
+    /// Current revision of `key` at `at` (0 until mutated in this session).
+    pub fn setting_key_revision_in(&self, key: &str, at: &Target) -> u64 {
+        key_revision(self, key, at)
+    }
+
+    /// Applies `value` to global `key` only if its current key revision still
+    /// matches `expected_revision`. Returns `Ok(false)` on a stale conflict
+    /// without mutating live settings or queuing a write.
+    pub fn set_setting_if_revision(
+        self: &std::rc::Rc<Self>,
+        key: &str,
+        expected_revision: u64,
+        value: Value,
+    ) -> Result<bool, SaveError> {
+        self.set_setting_in_if_revision(key, &Target::Global, expected_revision, value)
+    }
+
+    /// Scoped form of [`Self::set_setting_if_revision`].
+    pub fn set_setting_in_if_revision(
+        self: &std::rc::Rc<Self>,
+        key: &str,
+        at: &Target,
+        expected_revision: u64,
+        value: Value,
+    ) -> Result<bool, SaveError> {
+        check_setting_write(self, key)?;
+        if key_revision(self, key, at) != expected_revision {
+            return Ok(false);
+        }
+        set_in(self, key, at, value).map(|()| true)
+    }
+}
+
+fn key_revision(owner: &super::Runtime, key: &str, at: &Target) -> u64 {
+    owner.settings.key_revisions.with(|revisions| {
+        revisions
+            .borrow()
+            .get(&(at.clone(), key.to_owned()))
+            .copied()
+            .unwrap_or(0)
+    })
+}
+
+fn bump_key_revision(owner: &super::Runtime, at: &Target, key: &str) {
+    owner.settings.key_revisions.with(|revisions| {
+        let mut revisions = revisions.borrow_mut();
+        let entry = revisions.entry((at.clone(), key.to_owned())).or_insert(0);
+        *entry = entry.wrapping_add(1);
+    });
 }
 
 fn apply_sports_choice(settings: &mut Arc<Settings>, choice: Option<bool>) {
@@ -552,7 +616,18 @@ fn apply_with_reply(
     if key.starts_with("parental.") {
         owner.parental_policy_changed();
     }
-    if !changes.is_empty() || sports_choice(&before) != sports_choice(&next) {
+    let sports_changed = sports_choice(&before) != sports_choice(&next);
+    let mut changed_keys: Vec<(Target, String)> = changes
+        .iter()
+        .map(|change| (change.target.clone(), change.key.to_owned()))
+        .collect();
+    if sports_changed {
+        changed_keys.push((Target::Global, keys::SPORTS_ENABLED.as_str().to_owned()));
+    }
+    for (target, changed_key) in &changed_keys {
+        bump_key_revision(owner, target, changed_key);
+    }
+    if !changes.is_empty() || sports_changed {
         log::info!("iptv settings: {key} changed");
         owner.emit(super::RuntimeEvent::SettingsChanged);
     }
@@ -605,6 +680,9 @@ fn apply_with_reply(
                         }
                     }
                     publish(&owner, &current, previous);
+                    for (target, changed_key) in &changed_keys {
+                        bump_key_revision(&owner, target, changed_key);
+                    }
                     owner.emit(super::RuntimeEvent::SettingsChanged);
                 }
             }
@@ -1117,6 +1195,186 @@ mod host_tests {
             owner.settings().text(keys::USER_AGENT, &Target::Global),
             "SyntheticAgent/3"
         );
+    }
+
+    #[derive(Default)]
+    struct ScriptedHost {
+        files: std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<u8>>>,
+        outcomes: std::sync::Mutex<std::collections::VecDeque<bool>>,
+    }
+
+    impl crate::file_host::FileHost for ScriptedHost {
+        fn read(&self, path: &Path) -> Option<Vec<u8>> {
+            self.files.lock().unwrap().get(path).cloned()
+        }
+
+        fn write(
+            &self,
+            path: &Path,
+            content: Option<Vec<u8>>,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'static>> {
+            let ok = self.outcomes.lock().unwrap().pop_front().unwrap_or(true);
+            if ok {
+                let mut files = self.files.lock().unwrap();
+                match content {
+                    Some(bytes) => files.insert(path.to_owned(), bytes),
+                    None => files.remove(path),
+                };
+            }
+            Box::pin(async move { ok })
+        }
+    }
+
+    #[test]
+    fn distinct_key_edits_compose_and_stale_same_key_conflicts() {
+        let directory = tempfile::tempdir().unwrap();
+        let host = Arc::new(ScriptedHost::default());
+        let mut ports = crate::Ports::for_tests();
+        ports.directory = directory.path().to_owned();
+        ports.execution = Arc::new(crate::execution::Cooperative::new(Arc::new(Unpolled)));
+        ports.file_host = Some(host.clone());
+        let owner = std::rc::Rc::new(crate::Runtime::new(ports));
+        let tasks = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let spawned = tasks.clone();
+        owner.bind_tasks(
+            move |task| spawned.borrow_mut().push(task),
+            |_| Box::pin(std::future::pending()),
+        );
+        owner.start_services();
+        owner.load_settings();
+
+        let ua_key = keys::USER_AGENT.as_str();
+        let span_key = keys::GUIDE_VISIBLE_MINUTES.as_str();
+        let ua_rev0 = owner.setting_key_revision(ua_key);
+        let span_rev0 = owner.setting_key_revision(span_key);
+
+        // Window A edits user_agent; Window B edits guide.visible_minutes from initial rev.
+        assert!(
+            owner
+                .set_setting_if_revision(ua_key, ua_rev0, Value::Text("WinA/1".into()))
+                .unwrap()
+        );
+        assert!(
+            owner
+                .set_setting_if_revision(span_key, span_rev0, Value::Int(180))
+                .unwrap()
+        );
+
+        // Stale same-key write from Window B using ua_rev0 must conflict without overwriting.
+        let rev_before = owner.settings_revision();
+        assert!(
+            !owner
+                .set_setting_if_revision(ua_key, ua_rev0, Value::Text("StaleB/1".into()))
+                .unwrap()
+        );
+        assert_eq!(owner.settings_revision(), rev_before);
+        assert_eq!(
+            owner.settings().text(keys::USER_AGENT, &Target::Global),
+            "WinA/1"
+        );
+        assert_eq!(
+            owner
+                .settings()
+                .int(keys::GUIDE_VISIBLE_MINUTES, &Target::Global),
+            180
+        );
+
+        // Explicit retry with the latest key revision succeeds.
+        let ua_rev1 = owner.setting_key_revision(ua_key);
+        assert_ne!(ua_rev1, ua_rev0);
+        assert!(
+            owner
+                .set_setting_if_revision(ua_key, ua_rev1, Value::Text("RetryB/2".into()))
+                .unwrap()
+        );
+
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        for task in tasks.borrow_mut().iter_mut() {
+            assert!(task.as_mut().poll(&mut context).is_ready());
+        }
+        let persisted = crate::file_host::FileHost::read(&*host, &path(directory.path())).unwrap();
+        let (reloaded, _) = Settings::from_json(std::str::from_utf8(&persisted).unwrap()).unwrap();
+        assert_eq!(reloaded.text(keys::USER_AGENT, &Target::Global), "RetryB/2");
+        assert_eq!(
+            reloaded.int(keys::GUIDE_VISIBLE_MINUTES, &Target::Global),
+            180
+        );
+    }
+
+    #[test]
+    fn failed_save_rolls_back_only_failed_key_and_bumps_its_revision() {
+        let directory = tempfile::tempdir().unwrap();
+        let host = Arc::new(ScriptedHost::default());
+        host.outcomes.lock().unwrap().extend([true, false]);
+        let mut ports = crate::Ports::for_tests();
+        ports.directory = directory.path().to_owned();
+        ports.execution = Arc::new(crate::execution::Cooperative::new(Arc::new(Unpolled)));
+        ports.file_host = Some(host.clone());
+        let owner = std::rc::Rc::new(crate::Runtime::new(ports));
+        let tasks = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let spawned = tasks.clone();
+        owner.bind_tasks(
+            move |task| spawned.borrow_mut().push(task),
+            |_| Box::pin(std::future::pending()),
+        );
+        owner.start_services();
+        owner.load_settings();
+
+        let failures = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen_failures = failures.clone();
+        let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen_changes = changes.clone();
+        owner.bind(move |event| match event {
+            crate::RuntimeEvent::SettingsSaveFailed(_) => {
+                seen_failures.set(seen_failures.get() + 1);
+            }
+            crate::RuntimeEvent::SettingsChanged => {
+                seen_changes.set(seen_changes.get() + 1);
+            }
+            _ => {}
+        });
+
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        // First write succeeds and becomes the durable saved baseline.
+        owner
+            .set_setting(keys::GUIDE_VISIBLE_MINUTES.as_str(), Value::Int(180))
+            .unwrap();
+        for task in tasks.borrow_mut().drain(..) {
+            let mut task = task;
+            assert!(task.as_mut().poll(&mut context).is_ready());
+        }
+
+        // Second write (different key) optimistically applies, then fails on disk.
+        let ua_key = keys::USER_AGENT.as_str();
+        owner
+            .set_setting(ua_key, Value::Text("WillRollback/1".into()))
+            .unwrap();
+        assert_eq!(
+            owner.settings().text(keys::USER_AGENT, &Target::Global),
+            "WillRollback/1"
+        );
+        let rev_during_optimistic = owner.setting_key_revision(ua_key);
+
+        for task in tasks.borrow_mut().drain(..) {
+            let mut task = task;
+            assert!(task.as_mut().poll(&mut context).is_ready());
+        }
+
+        // Only the failed key rolled back; the earlier committed key stayed intact.
+        assert_eq!(owner.settings().text(keys::USER_AGENT, &Target::Global), "");
+        assert_eq!(
+            owner
+                .settings()
+                .int(keys::GUIDE_VISIBLE_MINUTES, &Target::Global),
+            180
+        );
+        assert_ne!(
+            owner.setting_key_revision(ua_key),
+            rev_during_optimistic,
+            "rollback must bump the reverted key revision so stale drafts do not match"
+        );
+        assert_eq!(failures.get(), 1);
+        assert!(changes.get() >= 3);
     }
 }
 

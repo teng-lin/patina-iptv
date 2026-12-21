@@ -21,11 +21,12 @@ pub struct SessionId(pub u64);
 pub struct Session<C> {
     pub id: SessionId,
     pub surface: usize,
-    /// The channel it plays, or played last while [`Session::playing`]
-    /// is false.
+    /// Last guide channel. It remains a navigation anchor during on-demand playback.
     pub channel: C,
     /// Whether it plays (holds a stream); false after Stop.
     pub playing: bool,
+    /// An on-demand stream holds a surface without tuning the guide channel.
+    pub on_demand: bool,
     pub separate: bool,
     /// Compact PiP presentation in this session's existing player window.
     pub compact: bool,
@@ -79,6 +80,7 @@ impl<C: Clone + PartialEq> Workspace<C> {
         let id = self.open_new(channel, 1)?;
         if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
             session.playing = false;
+            session.on_demand = false;
         }
         Some(id)
     }
@@ -92,7 +94,7 @@ impl<C: Clone + PartialEq> Workspace<C> {
         if let Some(session) = self
             .sessions
             .iter_mut()
-            .find(|s| s.playing && s.channel == channel)
+            .find(|s| s.playing && !s.on_demand && s.channel == channel)
         {
             session.separate = true;
             return Some(session.id);
@@ -110,6 +112,7 @@ impl<C: Clone + PartialEq> Workspace<C> {
             surface,
             channel,
             playing: true,
+            on_demand: false,
             separate: true,
             compact: false,
             paused: false,
@@ -137,8 +140,16 @@ impl<C: Clone + PartialEq> Workspace<C> {
     /// Session `id`'s window plays `channel` now (also after Stop).
     pub fn retarget(&mut self, id: SessionId, channel: C) {
         if let Some(s) = self.sessions.iter_mut().find(|s| s.id == id) {
+            s.on_demand = false;
             s.channel = channel;
             s.playing = true;
+        }
+    }
+    /// Keep the session and sound controls while leaving the live guide.
+    pub fn play_on_demand(&mut self, id: SessionId) {
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == id) {
+            s.playing = true;
+            s.on_demand = true;
         }
     }
     /// Stop in session `id`'s window: it stays open with nothing playing,
@@ -148,6 +159,7 @@ impl<C: Clone + PartialEq> Workspace<C> {
             return;
         };
         session.playing = false;
+        session.on_demand = false;
         session.paused = false;
     }
 
@@ -189,6 +201,21 @@ pub fn secondary_surface_free(held: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn movie_keeps_audio_eligibility_without_claiming_the_last_channel() {
+        let mut windows = Workspace::default();
+        let id = windows.open_idle("channel").unwrap();
+        windows.play_on_demand(id);
+        assert!(windows.plays(id));
+        let peer = windows.open_auxiliary("channel").unwrap();
+        assert_ne!(id, peer);
+        windows.retarget(id, "next");
+        assert_eq!(windows.open_auxiliary("next"), Some(id));
+        windows.stop(id);
+        assert!(!windows.plays(id));
+        assert!(windows.plays(peer));
+    }
 
     #[test]
     fn compact_presentation_is_per_session_and_stale_actions_cannot_target_a_reused_surface() {

@@ -448,7 +448,6 @@ fn base_hooks(
 
 struct Case {
     name: &'static str,
-    surface: usize,
     port: RecordedMenuPort,
     hooks: MenuHooks,
     open: fn(MenuStore),
@@ -462,7 +461,6 @@ fn cases() -> Vec<Case> {
         // 1. Program menu: live, no archive, idle recording, non-favorite, main window, TV/tablet, ALL
         Case {
             name: "program_live_no_archive_idle_tv_all",
-            surface: 0,
             port: RecordedMenuPort::default(),
             hooks: base_hooks(90, ALL, false, false, None, false, false, None),
             open: |s| s.open(),
@@ -502,7 +500,6 @@ fn cases() -> Vec<Case> {
         // 2. Program menu: live, with archive, RecordNow, favorite, main window, desktop (can open window), ALL
         Case {
             name: "program_live_archive_record_now_favorite_desktop_all",
-            surface: 0,
             port: RecordedMenuPort {
                 catchup_days: 7,
                 player_popups_supported: true,
@@ -562,7 +559,6 @@ fn cases() -> Vec<Case> {
         // 3. Program menu: live, desktop with can_open_window=false, running recording (StopRecording)
         Case {
             name: "program_live_desktop_window_disabled_recording_running",
-            surface: 0,
             port: RecordedMenuPort {
                 player_popups_supported: true,
                 ..Default::default()
@@ -616,7 +612,6 @@ fn cases() -> Vec<Case> {
         // 4. Program menu: live, secondary player window (surface=1), desktop
         Case {
             name: "program_live_secondary_window_desktop",
-            surface: 1,
             port: RecordedMenuPort {
                 player_popups_supported: true,
                 ..Default::default()
@@ -628,21 +623,30 @@ fn cases() -> Vec<Case> {
                 focus: Some(0),
                 rows: vec![
                     a(MenuItem::Search, "Search", true),
+                    a(MenuItem::Settings, "Settings", true),
                     h("Live Match · 01:00–02:00"),
+                    a(MenuItem::WatchInNewWindow, "Watch in new window", true),
                     a(MenuItem::Description, "Details", true),
                     h("Channel 1"),
                     a(MenuItem::ToggleFavorite, "Add to favorites", true),
                     a(MenuItem::BlockChannel, "Block channel", true),
                     a(MenuItem::HideChannel, "Hide channel", true),
+                    a(MenuItem::AssignEpg, "Choose guide data…", true),
                     a(MenuItem::ChannelOptions, "Channel options…", true),
                     a(MenuItem::ProtectChannel, "Protect channel with PIN", true),
                     a(MenuItem::ChannelActions, "Channel actions…", true),
                     h("All channels"),
+                    a(MenuItem::ManageFavorites, "Manage favorites…", true),
                     a(MenuItem::ManageBlocked, "Manage blocked channels…", false),
                     a(MenuItem::ManageHidden, "Manage hidden channels…", false),
                     a(MenuItem::CopyChannels, "Copy channels to a group…", false),
                     a(MenuItem::CreateGroup, "New group…", false),
                     a(MenuItem::GroupOptions, "Group options…", false),
+                    a(
+                        MenuItem::ManageParentalBlocks,
+                        "Manage PIN-protected content…",
+                        true,
+                    ),
                     a(MenuItem::ReorderChannels, "Reorder channel", false),
                     a(MenuItem::SortChannels, "Channel order: Custom order", false),
                 ],
@@ -651,7 +655,6 @@ fn cases() -> Vec<Case> {
         // 5. Program menu: ended, no archive (catchup_days=0)
         Case {
             name: "program_ended_no_archive",
-            surface: 0,
             port: RecordedMenuPort {
                 catchup_days: 0,
                 ..Default::default()
@@ -694,7 +697,6 @@ fn cases() -> Vec<Case> {
         // 6. Program menu: ended, with archive (catchup_days=7)
         Case {
             name: "program_ended_with_archive",
-            surface: 0,
             port: RecordedMenuPort {
                 catchup_days: 7,
                 ..Default::default()
@@ -742,7 +744,6 @@ fn cases() -> Vec<Case> {
         // 7. Program menu: upcoming, recording idle
         Case {
             name: "program_upcoming_idle",
-            surface: 0,
             port: RecordedMenuPort::default(),
             hooks: base_hooks(150, ALL, false, false, None, false, false, None),
             open: |s| s.open(),
@@ -782,7 +783,6 @@ fn cases() -> Vec<Case> {
         // 8. Program menu: upcoming, scheduled recording (CancelRecording)
         Case {
             name: "program_upcoming_scheduled_recording",
-            surface: 0,
             port: RecordedMenuPort::default(),
             hooks: base_hooks(
                 150,
@@ -832,7 +832,6 @@ fn cases() -> Vec<Case> {
         // 9. Program menu: live in a named group (single playlist shown_source = Some(1))
         Case {
             name: "program_live_named_group_single_playlist",
-            surface: 0,
             port: RecordedMenuPort {
                 combined_active: false,
                 ..Default::default()
@@ -887,7 +886,6 @@ fn cases() -> Vec<Case> {
         // 10. Channel menu: main window, TV/tablet, non-favorite, recording idle
         Case {
             name: "channel_menu_tv_idle",
-            surface: 0,
             port: RecordedMenuPort::default(),
             hooks: MenuHooks {
                 stored_channel: Rc::new(|_| {
@@ -921,7 +919,6 @@ fn cases() -> Vec<Case> {
         // 11. Channel menu: main window, desktop, favorite, RecordNow
         Case {
             name: "channel_menu_desktop_favorite_record_now",
-            surface: 0,
             port: RecordedMenuPort {
                 player_popups_supported: true,
                 ..Default::default()
@@ -958,7 +955,6 @@ fn cases() -> Vec<Case> {
         // 12. Channel menu: secondary window (surface=1), desktop
         Case {
             name: "channel_menu_secondary_window_desktop",
-            surface: 1,
             port: RecordedMenuPort {
                 player_popups_supported: true,
                 ..Default::default()
@@ -970,6 +966,8 @@ fn cases() -> Vec<Case> {
                 focus: Some(0),
                 rows: vec![
                     a(MenuItem::ToggleFavorite, "Add to favorites", true),
+                    a(MenuItem::WatchInNewWindow, "Open in new window", true),
+                    a(MenuItem::AssignEpg, "Choose guide data…", true),
                     a(MenuItem::ChannelOptions, "Channel options…", true),
                     a(MenuItem::BlockChannel, "Block channel", true),
                     a(MenuItem::HideChannel, "Hide channel", true),
@@ -983,7 +981,6 @@ fn cases() -> Vec<Case> {
         // 13. Group options: ALL playlists (manual order off)
         Case {
             name: "group_options_all_playlists_manual_off",
-            surface: 0,
             port: RecordedMenuPort {
                 playlists_by_hand: false,
                 ..Default::default()
@@ -1004,7 +1001,6 @@ fn cases() -> Vec<Case> {
         // 14. Group options: ALL playlists (manual order on)
         Case {
             name: "group_options_all_playlists_manual_on",
-            surface: 0,
             port: RecordedMenuPort {
                 playlists_by_hand: true,
                 ..Default::default()
@@ -1026,7 +1022,6 @@ fn cases() -> Vec<Case> {
         // 15. Group options: FAVORITES with missing favorites + banner
         Case {
             name: "group_options_favorites_missing_with_banner",
-            surface: 0,
             port: RecordedMenuPort {
                 visible_favorite_count: 3,
                 missing_favorites_empty: false,
@@ -1057,7 +1052,6 @@ fn cases() -> Vec<Case> {
         // 16. Group options: FAVORITES with missing favorites, banner dismissed
         Case {
             name: "group_options_favorites_missing_no_banner",
-            surface: 0,
             port: RecordedMenuPort {
                 visible_favorite_count: 3,
                 missing_favorites_empty: false,
@@ -1083,7 +1077,6 @@ fn cases() -> Vec<Case> {
         // 17. Group options: FAVORITES without missing favorites, <2 visible favorites
         Case {
             name: "group_options_favorites_no_missing_one_channel",
-            surface: 0,
             port: RecordedMenuPort {
                 visible_favorite_count: 1,
                 missing_favorites_empty: true,
@@ -1102,7 +1095,6 @@ fn cases() -> Vec<Case> {
         // 18. Group options: named group (default name -> Restore group name disabled)
         Case {
             name: "group_options_named_group_default_name",
-            surface: 0,
             port: RecordedMenuPort {
                 combined_active: false,
                 group_overridden: false,
@@ -1140,7 +1132,6 @@ fn cases() -> Vec<Case> {
         // 19. Group options: named group (renamed=true, main window)
         Case {
             name: "group_options_named_group_renamed",
-            surface: 0,
             port: RecordedMenuPort {
                 combined_active: false,
                 group_overridden: true,
@@ -1178,7 +1169,6 @@ fn cases() -> Vec<Case> {
         // 20. Group settings: desktop (external_player_supported = false)
         Case {
             name: "group_settings_desktop",
-            surface: 0,
             port: RecordedMenuPort {
                 combined_active: false,
                 external_player_supported: false,
@@ -1219,7 +1209,6 @@ fn cases() -> Vec<Case> {
         // 21. Group settings: Android tablet/TV (external_player_supported & available = true)
         Case {
             name: "group_settings_android_external_player",
-            surface: 0,
             port: RecordedMenuPort {
                 combined_active: false,
                 external_player_supported: true,
@@ -1261,7 +1250,6 @@ fn cases() -> Vec<Case> {
         // 22. Group EPG offset submenu (opened from GroupSettings)
         Case {
             name: "group_epg_offset_submenu",
-            surface: 0,
             port: RecordedMenuPort {
                 combined_active: false,
                 ..Default::default()
@@ -1297,7 +1285,6 @@ fn cases() -> Vec<Case> {
         // 23. Playlist order menu (focused row tracks current sort choice)
         Case {
             name: "playlist_order_by_name",
-            surface: 0,
             port: RecordedMenuPort {
                 playlist_sort_choice: "name",
                 ..Default::default()
@@ -1318,7 +1305,6 @@ fn cases() -> Vec<Case> {
         // 24. External player reset offer
         Case {
             name: "external_player_reset_offer",
-            surface: 0,
             port: RecordedMenuPort::default(),
             hooks: base_hooks(90, ALL, false, false, None, false, false, None),
             open: |s| s.offer_external_player_reset(ListId::Group("Sports".to_owned())),
@@ -1335,7 +1321,6 @@ fn cases() -> Vec<Case> {
         // 25. Program menu opened from Favorites list with 2+ favorites (can reorder + GroupOptions)
         Case {
             name: "program_live_favorites_list_reorderable",
-            surface: 0,
             port: RecordedMenuPort {
                 visible_favorite_count: 3,
                 ..Default::default()
@@ -1378,7 +1363,6 @@ fn cases() -> Vec<Case> {
         // 26. Program menu opened from Favorites list after favorite removed (<2 visible favorites)
         Case {
             name: "program_live_favorites_list_after_favorite_removed",
-            surface: 0,
             port: RecordedMenuPort {
                 visible_favorite_count: 1,
                 ..Default::default()
@@ -1421,7 +1405,6 @@ fn cases() -> Vec<Case> {
         // 27. Channel menu opened from Favorites list with 2+ favorites (ReorderChannels enabled)
         Case {
             name: "channel_menu_favorites_list_reorderable",
-            surface: 0,
             port: RecordedMenuPort {
                 visible_favorite_count: 3,
                 ..Default::default()
@@ -1447,7 +1430,6 @@ fn cases() -> Vec<Case> {
         // 28. Channel menu opened from Favorites list after favorite removed (<2 visible favorites)
         Case {
             name: "channel_menu_favorites_list_after_favorite_removed",
-            surface: 0,
             port: RecordedMenuPort {
                 visible_favorite_count: 1,
                 ..Default::default()
@@ -1473,7 +1455,6 @@ fn cases() -> Vec<Case> {
         // 29. Group options opened from program menu on named group includes GroupSettings
         Case {
             name: "group_options_from_program_menu_includes_group_settings",
-            surface: 0,
             port: RecordedMenuPort {
                 combined_active: false,
                 ..Default::default()
@@ -1547,7 +1528,6 @@ fn TableFixture() -> impl IntoElement {
     let mut out = Vec::new();
     for case in cases() {
         let store = MenuStore::new(
-            case.surface,
             case.port,
             NoTasks,
             QuietNotices,
@@ -1564,7 +1544,6 @@ fn TableFixture() -> impl IntoElement {
 #[component]
 fn DescriptionFixture() -> impl IntoElement {
     let main = MenuStore::new(
-        0,
         RecordedMenuPort::default(),
         NoTasks,
         QuietNotices,
@@ -1578,7 +1557,6 @@ fn DescriptionFixture() -> impl IntoElement {
     let mv = main.description_view().expect("main description open");
 
     let secondary = MenuStore::new(
-        1,
         RecordedMenuPort::default(),
         NoTasks,
         QuietNotices,
@@ -1672,7 +1650,6 @@ fn ActivationFixture() -> impl IntoElement {
      -> ActivationOutcome {
         let log = Rc::clone(&port.log);
         let store = MenuStore::new(
-            0,
             port,
             ReadyTasks,
             QuietNotices,
@@ -1946,7 +1923,7 @@ fn menu_store_description_view_matches_baseline() {
             title: "Live Match".to_owned(),
             subtitle: "Channel 1 · 01:00–02:00".to_owned(),
             body: "Synthetic program summary.".to_owned(),
-            can_record: false,
+            can_record: true,
         }
     );
 }
@@ -1959,7 +1936,6 @@ fn ProgramMenuAiringFixture() -> impl IntoElement {
     hooks.recording_details_can_record =
         Rc::new(|origin, now| (origin.program_start..origin.program_start + 60).contains(&now));
     let store = MenuStore::new(
-        0,
         port,
         ReadyTasks,
         QuietNotices,
@@ -2340,7 +2316,6 @@ fn LateMenuReplyFixture() -> impl IntoElement {
     };
     hooks.can_open_player_window = Rc::new(|_| true);
     let store = MenuStore::new(
-        0,
         port,
         ReadyTasks,
         QuietNotices,
@@ -2523,7 +2498,6 @@ fn GroupRenameIncarnationFixture() -> impl IntoElement {
         org_actions_hook.borrow_mut().push(action);
     });
     let store = MenuStore::new(
-        0,
         port,
         ReadyTasks,
         RecordedNotices(Rc::clone(&notices)),
@@ -2635,7 +2609,6 @@ fn ChannelMenuAiringFixture() -> impl IntoElement {
             );
             hooks.guide_offset = Rc::new(move |_, _| read.get());
             let store = MenuStore::new(
-                0,
                 port,
                 ReadyTasks,
                 QuietNotices,
@@ -2772,7 +2745,6 @@ fn OpenProgramMenuFixture(props: OpenProgramMenuFixtureProps) -> impl IntoElemen
         });
         hooks.allow_guide_channel = Rc::new(|_| true);
         let store = MenuStore::new(
-            0,
             port,
             ReadyTasks,
             QuietNotices,
@@ -2886,7 +2858,6 @@ fn ChannelBlockFixture() -> impl IntoElement {
         });
         hooks.organization_action = Rc::new(move |action| recorded.borrow_mut().push(action));
         let store = MenuStore::new(
-            0,
             port,
             ReadyTasks,
             RecordedNotices(Rc::clone(&notices)),

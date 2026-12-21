@@ -22,7 +22,7 @@ pub(super) fn fail(
     kind: ErrorKind,
     detail: String,
 ) {
-    let Some(player) = crate::root::player::try_player(ui) else {
+    let Some((ui, player)) = super::surface_context(ui, surface) else {
         return;
     };
     let stream = player.stream(surface);
@@ -43,7 +43,7 @@ pub(super) fn fail(
     }
     if let Some(r) = retry {
         schedule_retry(ui, surface, r);
-    } else if surface == 0 {
+    } else if super::is_window_primary(ui, surface) {
         crate::playback::on_demand::flush(ui, player, crate::playback::on_demand::Flush::Close);
     }
 }
@@ -91,10 +91,10 @@ fn run_retry(ui: Owner, stream: Stream, surface: usize, retry: Retry) {
             );
             return;
         }
-        if surface == 0 && crate::root::player::main_choice_staged(ui) {
+        if super::is_window_primary(ui, surface) && crate::root::player::main_choice_staged(ui) {
             return;
         }
-        if surface == 0 {
+        if super::is_window_primary(ui, surface) {
             resume_position(ui);
         }
         // Recovery never reuses this surface's own input: marking recovery
@@ -198,11 +198,11 @@ pub(super) fn watch_stall(ui: nsh_core::prelude::Owner, surface: usize) {
 
 /// The host's `state` event from `surface`.
 pub fn on_state(ui: nsh_core::prelude::Owner, surface: usize, state: PlayerState) {
-    let Some(player) = crate::root::player::try_player(ui) else {
+    let Some((ui, player)) = super::surface_context(ui, surface) else {
         return;
     };
     let stream = player.stream(surface);
-    if surface == 0 && state == PlayerState::Ended {
+    if super::is_window_primary(ui, surface) && state == PlayerState::Ended {
         stream.finished.set(true);
         crate::playback::on_demand::flush(ui, player, crate::playback::on_demand::Flush::Ended);
         #[cfg(feature = "test-support")]
@@ -227,7 +227,9 @@ pub fn on_state(ui: nsh_core::prelude::Owner, surface: usize, state: PlayerState
 /// The host's `error` event from `surface`: Media3's code name and the
 /// HTTP status.
 pub fn on_error(ui: nsh_core::prelude::Owner, surface: usize, code: &str, http: Option<u16>) {
-    let player = crate::root::player::player(ui);
+    let Some((ui, player)) = super::surface_context(ui, surface) else {
+        return;
+    };
     let stream = player.stream(surface);
     let (code, http) = match stream.viewing_owner.with(|owner| {
         owner
@@ -239,7 +241,7 @@ pub fn on_error(ui: nsh_core::prelude::Owner, surface: usize, code: &str, http: 
         None => (code, http),
     };
     let kind = ErrorKind::from_player_code(code, http);
-    if surface == 0
+    if super::is_window_primary(ui, surface)
         && kind == ErrorKind::Format
         && let Some(preference) = player.vod.with_untracked(|playing| {
             let (_, source) = playing.as_ref()?;
@@ -287,13 +289,17 @@ pub fn retry_surface(
     preference: iptv_providers::emby::StreamPreference,
     seek_position: Option<u64>,
 ) {
+    let Some((ui, player)) = super::surface_context(ui, surface) else {
+        return;
+    };
+    let primary = super::is_window_primary(ui, surface);
     if target(ui, surface).is_none()
-        && !(surface == 0
-            && (startup::source(ui).is_some() || crate::playback::on_demand::active(ui)))
+        && !(primary
+            && ((surface == 0 && startup::source(ui).is_some())
+                || crate::playback::on_demand::active(ui)))
     {
         return;
     }
-    let player = crate::root::player::player(ui);
     let stream = player.stream(surface);
     let previous = stream.health.with_untracked(|health| health.session());
     if crate::root::player::opener_reopens(ui, surface, previous, Reopen::Retry) {
@@ -322,7 +328,7 @@ pub fn retry_surface(
     stream
         .health
         .update(|health| session = health.retry_now(now));
-    if surface == 0 {
+    if primary {
         crate::root::player::report(
             ui,
             crate::stores::player::PlayerReport::SessionContinued {

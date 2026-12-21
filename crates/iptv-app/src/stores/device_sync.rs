@@ -258,6 +258,9 @@ impl LiveDeviceSyncPort {
 /// Reactive state of the Share and Import screens.
 #[derive(Clone, Copy)]
 pub(crate) struct DeviceSyncStore {
+    // One transfer per runtime. Only the window that opened it shows its
+    // code, typed input and approval prompt.
+    active: Stored<Option<Self>>,
     owner: Owner,
     port: Stored<Rc<dyn DeviceSyncPort>>,
     role: Signal<Option<SyncRole>>,
@@ -289,9 +292,30 @@ pub(crate) struct DeviceSyncStore {
 }
 
 impl DeviceSyncStore {
-    pub(crate) fn new(port: Rc<dyn DeviceSyncPort>) -> Self {
+    pub(crate) fn new(peer: Option<Self>, port: Rc<dyn DeviceSyncPort>) -> Self {
+        let active = peer
+            .map(|host| host.active)
+            .unwrap_or_else(|| stored(None::<Self>));
+        let owner = Owner::current();
+        if peer.is_some() {
+            let port = Rc::clone(&port);
+            cleanup(move || {
+                if active.try_with(|slot| {
+                    if slot.is_some_and(|store| store.owner == owner) {
+                        *slot = None;
+                        true
+                    } else {
+                        false
+                    }
+                }) == Some(true)
+                {
+                    port.leave();
+                }
+            });
+        }
         let initial = port.current_status();
         Self {
+            active,
             owner: Owner::current(),
             port: stored(port),
             role: signal(None),
@@ -495,6 +519,13 @@ impl DeviceSyncStore {
         if !self.owner.is_live() {
             return;
         }
+        if let Some(previous) = self.active.with(|slot| *slot)
+            && previous.owner != self.owner
+            && previous.owner.is_live()
+        {
+            previous.close();
+        }
+        self.active.with(|slot| *slot = Some(self));
         let opening = self.opening.get_untracked().wrapping_add(1);
         self.opening.set(opening);
         self.end_choice();
@@ -575,7 +606,13 @@ impl DeviceSyncStore {
         self.opening.update(|n| *n = n.wrapping_add(1));
         self.end_choice();
         self.role.set(None);
-        self.port().leave();
+        if self
+            .active
+            .with(|slot| slot.is_some_and(|active| active.owner == self.owner))
+        {
+            self.active.with(|slot| *slot = None);
+            self.port().leave();
+        }
     }
 
     /// Back: takes a digit back, gives up an import, the camera or the number,
@@ -597,6 +634,19 @@ impl DeviceSyncStore {
     }
 
     pub(crate) fn on_runtime_status(self, status: SyncStatus) {
+        if !self.owner.is_live() {
+            return;
+        }
+        if let Some(active) = self.active.with(|slot| *slot)
+            && active.owner != self.owner
+        {
+            active.apply_status(status);
+            return;
+        }
+        self.apply_status(status);
+    }
+
+    fn apply_status(self, status: SyncStatus) {
         if !self.owner.is_live() {
             return;
         }
@@ -1237,7 +1287,7 @@ mod tests {
         let (owner, ()) = create_root(|| {
             let port = Rc::new(FakePort::default());
             port.camera.set(camera);
-            test(DeviceSyncStore::new(port.clone()), &port);
+            test(DeviceSyncStore::new(None, port.clone()), &port);
         });
         owner.dispose();
     }
@@ -1271,6 +1321,30 @@ mod tests {
             searching: true,
             ..SyncStatus::default()
         }
+    }
+
+    #[test]
+    fn sync_prompt_belongs_to_the_opener_and_releases_on_close() {
+        with_store(CameraKind::None, |host, _| {
+            let port = Rc::new(FakePort::default());
+            let (owner, peer) = create_root(|| DeviceSyncStore::new(Some(host), port.clone()));
+            peer.open_share();
+            report(host, sharing(None));
+            assert_eq!(peer.stage(), SyncStage::Code);
+            assert!(!host.is_open());
+            host.open_share();
+            assert!(host.is_open());
+            assert!(!peer.is_open());
+            peer.open_share();
+            owner.dispose();
+            assert_eq!(
+                port.calls(),
+                ["share", "find", "leave", "share", "find", "leave"]
+            );
+            host.open_share();
+            report(host, sharing(None));
+            assert_eq!(host.stage(), SyncStage::Code);
+        });
     }
 
     #[test]

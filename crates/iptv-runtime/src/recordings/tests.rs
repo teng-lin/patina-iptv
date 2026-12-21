@@ -2078,7 +2078,13 @@ async fn recording_file_and_relay_reject_relock_after_their_last_service_await()
             "{stage} must not return a revoked capability"
         );
         assert!(
-            owner.recordings.shared().playback.lock().unwrap().is_none(),
+            owner
+                .recordings
+                .shared()
+                .playback
+                .lock()
+                .unwrap()
+                .is_empty(),
             "an unaccepted relay must not acquire the playback lease"
         );
         assert!(owner.drain_services());
@@ -2484,5 +2490,197 @@ async fn a_missing_guide_listing_is_refused_at_the_accepting_write() {
     assert_eq!(saved.len(), 1);
     assert_eq!((saved[0].id, &saved[0].request), (id, &request));
     owner.stop_recording(id).await.unwrap();
+    assert!(owner.drain_services());
+}
+
+async fn seed_completed_recording(owner: &Runtime, id: JobId, request: &Request) {
+    let request = request.clone();
+    let services = owner.services();
+    services
+        .call(move |store| {
+            store.schedule_recording(id, &request, request.start)?;
+            assert!(store.transition_recording(
+                id,
+                Status::Scheduled,
+                Status::Completed,
+                188,
+                "Recording finished",
+            )?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    std::fs::create_dir_all(media_directory(owner.data_dir())).unwrap();
+    std::fs::write(path(&services, id, false), [0x47; 188]).unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_surfaces_keep_independent_recording_relays_progress_and_delete_guards() {
+    use iptv_core::on_demand::Progress;
+
+    let directory = tempfile::tempdir().unwrap();
+    let owner = owner(&directory.path().join("catalog"));
+    let mut request_a = seed(&owner, "https://example.test/generated-a.ts").await;
+    request_a.start = now() - 120;
+    request_a.end = now() - 60;
+    let mut request_b = request_a.clone();
+    request_b.start = now() - 60;
+    request_b.end = now();
+    let id_a = JobId(91);
+    let id_b = JobId(92);
+    seed_completed_recording(&owner, id_a, &request_a).await;
+    seed_completed_recording(&owner, id_b, &request_b).await;
+
+    let src_0 = owner.open_recording(id_a).await.unwrap();
+    let src_1 = owner.open_recording_for(1, id_a).await.unwrap();
+    let src_2 = owner.open_recording_for(2, id_b).await.unwrap();
+    assert_ne!(src_0.url, src_1.url);
+    assert_ne!(src_1.url, src_2.url);
+    assert!(!src_0.public_only && !src_1.public_only && !src_2.public_only);
+
+    let p1 = Progress::observed(10_000, Some(60_000), false);
+    let p2 = Progress::observed(20_000, Some(60_000), false);
+    let p3 = Progress::observed(30_000, Some(60_000), false);
+    // Cross-surface source mismatch must be ignored.
+    owner.save_recording_progress_for(1, id_a, &src_0, p1);
+    assert_eq!(
+        owner.recording_progress(id_a).await.unwrap(),
+        Progress::default()
+    );
+    owner.save_recording_progress_for(1, id_a, &src_1, p1);
+    owner.save_recording_progress_for(2, id_b, &src_2, p2);
+    assert_eq!(owner.recording_progress(id_a).await.unwrap(), p1);
+    assert_eq!(owner.recording_progress(id_b).await.unwrap(), p2);
+
+    // Closing surface 0 leaves surface 1's relay on id_a alive and delete-protected.
+    owner.close_recording_playback();
+    owner.save_recording_progress(id_a, &src_0, p3);
+    assert_eq!(owner.recording_progress(id_a).await.unwrap(), p1);
+    assert!(owner.delete_recording(id_a).await.is_err());
+    owner.save_recording_progress_for(1, id_a, &src_1, p3);
+    assert_eq!(owner.recording_progress(id_a).await.unwrap(), p3);
+
+    // Source-scoped close ignores a foreign/stale source and closes only the matching one.
+    assert!(!owner.close_recording_playback_source(1, &src_0));
+    assert!(owner.delete_recording(id_a).await.is_err());
+    assert!(owner.close_recording_playback_source(1, &src_1));
+    owner.delete_recording(id_a).await.unwrap();
+
+    // Surface 2's relay on id_b remains untouched until surface 2 closes.
+    assert!(owner.delete_recording(id_b).await.is_err());
+    owner.close_recording_playback_for(2);
+    owner.delete_recording(id_b).await.unwrap();
+    assert!(owner.drain_services());
+}
+
+#[tokio::test]
+async fn closing_a_surface_while_preparing_rejects_stale_completion_and_preserves_other_surfaces() {
+    use iptv_core::on_demand::Progress;
+
+    let directory = tempfile::tempdir().unwrap();
+    let owner = owner(&directory.path().join("catalog"));
+    let mut request_a = seed(&owner, "https://example.test/generated-a.ts").await;
+    request_a.start = now() - 120;
+    request_a.end = now() - 60;
+    let mut request_b = request_a.clone();
+    request_b.start = now() - 60;
+    request_b.end = now();
+    let id_a = JobId(93);
+    let id_b = JobId(94);
+    seed_completed_recording(&owner, id_a, &request_a).await;
+    seed_completed_recording(&owner, id_b, &request_b).await;
+
+    let src_1 = owner.open_recording_for(1, id_b).await.unwrap();
+    let (arrived, waiting) = tokio::sync::oneshot::channel();
+    let (release, held) = tokio::sync::oneshot::channel();
+    *owner
+        .recordings
+        .shared()
+        .playback_completion
+        .lock()
+        .unwrap() = Some(("relay", arrived, held));
+    let opening = owner.open_recording_for(0, id_a);
+    tokio::pin!(opening);
+    tokio::select! {
+        result = &mut opening => panic!("relay passed the completion hold: {result:?}"),
+        arrived = tokio::time::timeout(iptv_net::testing::scaled_duration(Duration::from_secs(5)), waiting) => arrived.unwrap().unwrap(),
+    }
+    owner.close_recording_playback_for(0);
+    release.send(()).unwrap();
+    assert!(
+        opening.await.is_err(),
+        "a preparation closed while awaiting relay startup must not activate"
+    );
+
+    // Surface 0 must not leak a lease; surface 1 must stay active.
+    owner.delete_recording(id_a).await.unwrap();
+    let p = Progress::observed(15_000, Some(60_000), false);
+    owner.save_recording_progress_for(1, id_b, &src_1, p);
+    assert_eq!(owner.recording_progress(id_b).await.unwrap(), p);
+    assert!(owner.delete_recording(id_b).await.is_err());
+    owner.close_recording_playback_for(1);
+    assert!(
+        owner
+            .recordings
+            .shared()
+            .playback
+            .lock()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(owner.drain_services());
+}
+
+#[tokio::test]
+async fn prepared_recording_rejects_wrong_surface_and_close_or_replacement_supersession() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = owner(&directory.path().join("catalog"));
+    let mut request_a = seed(&owner, "https://example.test/generated-a.ts").await;
+    request_a.start = now() - 120;
+    request_a.end = now() - 60;
+    let mut request_b = request_a.clone();
+    request_b.start = now() - 60;
+    request_b.end = now();
+    let id_a = JobId(95);
+    let id_b = JobId(96);
+    seed_completed_recording(&owner, id_a, &request_a).await;
+    seed_completed_recording(&owner, id_b, &request_b).await;
+
+    // Activating a prepared recording on a different surface must fail without leaking.
+    let prepared = owner.prepare_recording_for(1, id_a).await.unwrap();
+    assert_eq!(prepared.surface(), 1);
+    assert!(owner.activate_recording_for(2, prepared).is_err());
+    assert!(
+        owner
+            .recordings
+            .shared()
+            .playback
+            .lock()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Closing the surface before handoff invalidates the prepared recording.
+    let prepared = owner.prepare_recording_for(1, id_a).await.unwrap();
+    owner.close_recording_playback_for(1);
+    assert!(owner.activate_recording_for(1, prepared).is_err());
+    assert!(
+        owner
+            .recordings
+            .shared()
+            .playback
+            .lock()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Replacing surface 1's active recording makes a stale source-scoped close a no-op.
+    let first = owner.open_recording_for(1, id_a).await.unwrap();
+    let second = owner.open_recording_for(1, id_b).await.unwrap();
+    assert!(!owner.close_recording_playback_source(1, &first));
+    assert!(owner.delete_recording(id_b).await.is_err());
+    owner.delete_recording(id_a).await.unwrap();
+    assert!(owner.close_recording_playback_source(1, &second));
+    owner.delete_recording(id_b).await.unwrap();
     assert!(owner.drain_services());
 }

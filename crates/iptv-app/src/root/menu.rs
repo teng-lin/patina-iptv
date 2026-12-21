@@ -23,7 +23,6 @@ fn store(owner: Owner) -> Option<MenuStore> {
 pub(crate) fn build_menu_store(
     ui: nsh_core::prelude::Owner,
     rt: Rc<Runtime>,
-    surface: usize,
     surfaces: crate::stores::surfaces::SurfacesStore,
 ) -> MenuStore {
     let catalog = Rc::clone(&rt);
@@ -145,22 +144,25 @@ pub(crate) fn build_menu_store(
         }),
         open_search: Rc::new(move || crate::root::search::open(ui)),
         open_favorites_editor: Rc::new(move |list, ch| {
-            if let Some(fe) = ui.run(WindowSet::lookup).main(|main| main.favorites_editor) {
+            if let Some(fe) = ui
+                .run(WindowSet::lookup)
+                .regular(|main| main.favorites_editor)
+            {
                 fe.open(list, ch);
             }
         }),
         open_guide_assign: Rc::new(move |ch| {
-            if let Some(ga) = ui.run(WindowSet::lookup).main(|main| main.guide_assign) {
+            if let Some(ga) = ui.run(WindowSet::lookup).regular(|main| main.guide_assign) {
                 ga.open(ch);
             }
         }),
         open_custom_group_create: Rc::new(move |source| {
-            if let Some(cg) = ui.run(WindowSet::lookup).main(|main| main.custom_groups) {
+            if let Some(cg) = ui.run(WindowSet::lookup).regular(|main| main.custom_groups) {
                 cg.open(source);
             }
         }),
         open_custom_group_copy: Rc::new(move |source, channels| {
-            if let Some(cg) = ui.run(WindowSet::lookup).main(|main| main.custom_groups) {
+            if let Some(cg) = ui.run(WindowSet::lookup).regular(|main| main.custom_groups) {
                 cg.open_copy(source, channels);
             }
         }),
@@ -212,7 +214,6 @@ pub(crate) fn build_menu_store(
         }),
     };
     MenuStore::new(
-        surface,
         LiveMenuPort::new(rt),
         LiveTaskPort,
         LiveNoticePort,

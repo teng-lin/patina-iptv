@@ -312,6 +312,8 @@ type TeamImage = dyn Fn(TeamKey, Memo<bool>) -> Signal<Option<ImageSrc>>;
 type FinalCutoffChanged = dyn Fn(Option<i64>);
 
 pub(crate) struct Hooks {
+    /// Share the score preference while keeping navigation and replay local.
+    pub score_peer: Option<SportsStore>,
     pub espn_fixtures: bool,
     pub team_image: Option<Rc<TeamImage>>,
     pub final_cutoff_changed: Option<Rc<FinalCutoffChanged>>,
@@ -369,6 +371,7 @@ pub(crate) struct Hooks {
 impl Default for Hooks {
     fn default() -> Self {
         Self {
+            score_peer: None,
             espn_fixtures: false,
             team_image: None,
             final_cutoff_changed: None,
@@ -481,6 +484,11 @@ impl SportsStore {
         window: Interval,
     ) -> Self {
         let final_cutoff_changed = hooks.final_cutoff_changed.take();
+        let scores = hooks
+            .score_peer
+            .take()
+            .map(|p| p.scores)
+            .unwrap_or_else(|| signal(Scores::Hidden));
         let organization_loaded = stored(hooks.organization.is_some());
         let organization = signal(hooks.organization.clone().map(Rc::new));
         let agenda = computed(hooks.agenda);
@@ -502,7 +510,7 @@ impl SportsStore {
             today: signal(today),
             schedule_day: signal(None),
             agenda,
-            scores: signal(Scores::Hidden),
+            scores,
             revealed: signal(BTreeSet::new()),
             unscheduled_reminders: signal(BTreeMap::new()),
             failed_game: signal(None),

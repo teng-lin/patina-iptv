@@ -1335,16 +1335,13 @@ fn record_key_keeps_the_airing_when_focus_and_catalog_order_change() {
     step(app.press_key("down"));
     let held = iptv_app::hold_record_delivery();
     step(app.press_remote(nsh_tv::RemoteKey::Record));
-    let mut command = None;
-    step(app.wait_outside(
-        "Record captured before delivery",
-        Duration::from_secs(5),
-        || {
-            command = held.try_recv().ok();
-            command.is_some()
-        },
-    ));
-    let (captured, release) = command.unwrap();
+    let (captured, release) = app
+        .wait_outside_value(
+            "Record captured before delivery",
+            Duration::from_secs(5),
+            || held.try_recv().ok(),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(captured, b);
     step(app.press_key("down"));
     step(app.wait_for("id:guide-header-details >> text:C"));
@@ -1413,14 +1410,11 @@ fn replaced_source(home: &crate::isolated::Home, pending_pin: bool) {
     step(app.wait_for("role:cell[Generated live program]"));
     let held = iptv_app::hold_record_delivery();
     step(app.press_remote(nsh_tv::RemoteKey::Record));
-    let mut command = None;
-    step(
-        app.wait_outside("captured original source", Duration::from_secs(5), || {
-            command = held.try_recv().ok();
-            command.is_some()
-        }),
-    );
-    let (channel, release) = command.unwrap();
+    let (channel, release) = app
+        .wait_outside_value("captured original source", Duration::from_secs(5), || {
+            held.try_recv().ok()
+        })
+        .unwrap_or_else(|error| panic!("{error}"));
     let mut release = Some(release);
     if pending_pin {
         release.take().unwrap().send(()).unwrap();

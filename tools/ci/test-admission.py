@@ -145,6 +145,35 @@ mod tests {
         # Virtual-only lines (5-9) must have zero errors.
         self.assertTrue(all(line >= 12 for _, line in errors))
 
+    def test_paused_clock_attribute_survives_long_doc_comment(self):
+        long_doc = "\n".join(f"    /// Documentation line {i:02d} describing synthetic virtual time." for i in range(15))
+        source = f"""
+#[cfg(test)]
+mod tests {{
+    #[tokio::test(start_paused = true)]
+{long_doc}
+    async fn paused_with_long_doc() {{
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }}
+
+    #[tokio::test]
+{long_doc}
+    async fn unpaused_with_long_doc() {{
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }}
+}}
+"""
+        findings = admission.analyze_file(
+            "crates/iptv-net/src/live.rs", source, all_added(source)
+        )
+        errors = [(f.rule, f.line) for f in findings if f.severity == "error"]
+        self.assertEqual([r for r, _ in errors], ["sync-sleep"])
+        unpaused_line = next(
+            idx for idx, line in enumerate(source.splitlines(), 1)
+            if "fn unpaused_with_long_doc" in line
+        )
+        self.assertGreater(errors[0][1], unpaused_line)
+
     def test_accepts_clean_controlled_test(self):
         source = """
 #[test]

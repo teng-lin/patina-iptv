@@ -447,6 +447,8 @@ def collect_report(
                 continue
 
         attempt_records = []
+        saw_excluded_conclusion = False
+        attempt1_excluded = False
         for attempt in range(1, latest_attempt + 1):
             if attempt == latest_attempt:
                 attempt_meta = run
@@ -471,6 +473,9 @@ def collect_report(
                 })
                 continue
             if attempt_conclusion not in FAILED_CONCLUSIONS | {"success", "cancelled"}:
+                saw_excluded_conclusion = True
+                if attempt == 1:
+                    attempt1_excluded = True
                 continue
 
             jobs = timed_jobs if timed_jobs is not None else attempt_jobs(run_id, attempt, client, repository)
@@ -593,7 +598,8 @@ def collect_report(
                 failed_lanes.extend(attempt_lanes)
 
         if not attempt_records:
-            incomplete_runs += 1
+            if not saw_excluded_conclusion:
+                incomplete_runs += 1
             continue
         if all(record["superseded_cancelled"] for record in attempt_records):
             excluded_superseded_cancellations += 1
@@ -604,7 +610,8 @@ def collect_report(
         if event in HEADLINE_EVENTS:
             first_attempt = next((record for record in attempt_records if record["attempt"] == 1), None)
             if first_attempt is None:
-                incomplete_runs += 1
+                if not attempt1_excluded:
+                    incomplete_runs += 1
             elif not first_attempt["draft_gate_only"] and not first_attempt["superseded_cancelled"]:
                 eligible_runs.append({
                     "run_id": run_id,
@@ -750,7 +757,7 @@ def collect_report(
     unrecovered_lanes = sum(1 for lane in failed_lanes if not lane["commit_later_passed"])
 
     caveat_notes = [
-        "Same-SHA recovery only observes passes within this rolling window; unrecovered failures include commits never re-run or fixed on a new SHA.",
+        "Same-SHA recovery only observes runs created within this rolling window (including later re-run attempts on those runs); unrecovered failures include commits never re-run or fixed on a new SHA.",
     ]
     if source_counts.get("job_step"):
         caveat_notes.append(
