@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
-"""Rehearse Linux opt-in TSX -> native Rust rollback on local packaged binaries.
+"""Smoke-check Linux opt-in TSX -> native Rust two-phase launch on local packages.
 
 Opt-in local verification only; never touches default shipping scripts,
 release branches, or user profiles. Packages both an opt-in embedded TSX binary
 and a reverted native Rust-root binary into separate relocatable tarballs,
 extracts them into fresh roots, and runs both sequentially against ONE shared
 disposable synthetic profile (HOME, Xvfb, private D-Bus, disposable Secret
-Service, no network) to verify profile readability, encrypted store continuity,
-and clean rollback fallback.
+Service, no network) to check that both phases start cleanly without fatal
+errors.
+
+Scope limit: this script is a launch smoke check only. It does NOT import a
+synthetic playlist, drive settings edits through either renderer, validate
+persisted readback, restart the native renderer after editing, or decrypt and
+verify SQLite store contents. It therefore NEVER emits positive
+``mixed/rollout.py`` rollback evidence and NEVER claims migration, setting, or
+store continuity.
 """
 from __future__ import annotations
 
@@ -27,18 +34,39 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import package_check  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
+MIN_SQLITE_PAGE_BYTES = 4096
 
+# Admissible non-default synthetic seed (appearance.ui_transparency is 0..=80 step 5
+# in crates/iptv-settings/src/catalog/guide.rs).
 SYNTHETIC_SETTINGS = {
     "format": "iptv-rs.settings",
     "version": 7,
     "global": {
         "appearance.accent": "amber",
-        "appearance.ui_transparency": 85,
+        "appearance.ui_transparency": 65,
         "search.show_history": False,
     },
     "playlists": {},
     "groups": {},
 }
+
+
+def validate_synthetic_settings(settings: dict) -> None:
+    """Validate synthetic settings stay within admissible catalog bounds."""
+    global_cfg = settings.get("global")
+    if not isinstance(global_cfg, dict):
+        raise ValueError("synthetic settings missing 'global' object")
+    transparency = global_cfg.get("appearance.ui_transparency")
+    if (
+        isinstance(transparency, bool)
+        or not isinstance(transparency, int)
+        or not (0 <= transparency <= 80)
+        or transparency % 5 != 0
+    ):
+        raise ValueError(
+            f"synthetic settings appearance.ui_transparency={transparency!r} is outside "
+            "the admissible 0..=80 (step 5) range"
+        )
 
 REQUIRED_STARTUP_MARKERS = (
     "iptv startup: rust root",
@@ -128,11 +156,17 @@ def validate_phase_log(phase: str, log_text: str) -> None:
             raise ValueError(f"{phase}: fatal error marker {bad!r} observed in log")
 
 
-def verify_profile_persistence(data_dir: Path, expected_settings: dict) -> dict[str, object]:
-    """Verify synthetic settings.json and encrypted SQLite store survived rollback."""
+def verify_smoke_profile_artifacts(data_dir: Path, expected_settings: dict) -> dict[str, object]:
+    """Check seeded settings.json and catalog file presence after launch smoke.
+
+    This is a smoke-only artifact check: because the smoke script does not drive
+    UI settings edits or decrypt/query the catalog, continuity flags are always
+    reported as unverified (False).
+    """
+    validate_synthetic_settings(expected_settings)
     settings_path = data_dir / "settings.json"
     if not settings_path.is_file():
-        raise ValueError(f"settings.json missing after rollback in {data_dir}")
+        raise ValueError(f"settings.json missing after smoke launch in {data_dir}")
     actual = json.loads(settings_path.read_text(encoding="utf-8"))
     if actual.get("format") != expected_settings.get("format"):
         raise ValueError(
@@ -148,12 +182,23 @@ def verify_profile_persistence(data_dir: Path, expected_settings: dict) -> dict[
                 f"settings.json global.{key} mismatch: "
                 f"expected {expected_val!r}, got {actual_global.get(key)!r}"
             )
+    catalog_db = data_dir / "iptv.sqlite"
+    if not catalog_db.is_file():
+        raise ValueError(f"Expected catalog database iptv.sqlite missing in {data_dir} after smoke")
+    catalog_size = catalog_db.stat().st_size
+    if catalog_size < MIN_SQLITE_PAGE_BYTES:
+        raise ValueError(
+            f"Catalog database {catalog_db} is {catalog_size} bytes "
+            f"(smaller than one SQLite page of {MIN_SQLITE_PAGE_BYTES} bytes)"
+        )
     sqlite_files = sorted(p for p in data_dir.glob("*.sqlite*") if p.is_file() and p.stat().st_size > 0)
-    if not sqlite_files:
-        raise ValueError(f"No non-empty SQLite database found in {data_dir} after rollback")
     return {
         "settings_path": str(settings_path),
         "sqlite_files": [(p.name, p.stat().st_size) for p in sqlite_files],
+        "seeded_settings_unchanged": True,
+        "setting_continuity_verified": False,
+        "migration_continuity_verified": False,
+        "store_continuity_verified": False,
     }
 
 
@@ -167,6 +212,7 @@ def run_rollback_rehearsal(
     native_launcher = extract_native / "usr" / "bin" / "patina"
     bus_mod = runpy.run_path(str(ROOT / "tools/ci/isolated-credentials.py"))
 
+    validate_synthetic_settings(SYNTHETIC_SETTINGS)
     with tempfile.TemporaryDirectory(prefix="patina-linux-rollback-home-") as tmp:
         home = Path(tmp).resolve()
         data_dir = home / ".local" / "share" / "iptv-rs"
@@ -240,7 +286,7 @@ def run_rollback_rehearsal(
             )
         validate_phase_log("phase1-mixed", mixed_log)
         validate_phase_log("phase2-native", native_log)
-        profile = verify_profile_persistence(data_dir, SYNTHETIC_SETTINGS)
+        profile = verify_smoke_profile_artifacts(data_dir, SYNTHETIC_SETTINGS)
         return {
             "returncode": res.returncode,
             "mixed_log": mixed_log,
@@ -249,14 +295,29 @@ def run_rollback_rehearsal(
         }
 
 
-def build_rollout_evidence(evidence_paths: list[str]) -> dict[str, object]:
-    """Build a rollout.py-compatible Linux rollback evidence record."""
+def build_smoke_report(run_artifacts: list[str] | None = None) -> dict[str, object]:
+    """Build an honest smoke-only report that NEVER qualifies for rollout.py.
+
+    All rollout/continuity flags remain False so passing this file to
+    ``mixed/rollout.py --rollback-evidence`` fails closed until the full
+    interactive/persisted rollback scenario in ``mixed/rollout.md`` is run.
+    """
     return {
         "platform": "linux",
-        "tested": True,
-        "reverted_to_rust_renderer": True,
-        "isolated_package_fallback_verified": True,
-        "evidence_paths": evidence_paths,
+        "kind": "launch-smoke-only",
+        "tested": False,
+        "reverted_to_rust_renderer": False,
+        "isolated_package_fallback_verified": False,
+        "setting_continuity_verified": False,
+        "migration_continuity_verified": False,
+        "store_continuity_verified": False,
+        "unverified_requirements": [
+            "synthetic playlist import",
+            "forward renderer settings edit and persisted readback",
+            "native renderer settings readback, edit, and post-edit restart",
+            "decrypted store content continuity across rollback",
+        ],
+        "run_artifacts": list(run_artifacts or []),
     }
 
 
@@ -287,7 +348,15 @@ def main() -> int:
         help="Path to the pinned nsh CLI.",
     )
     parser.add_argument("--work-dir", type=Path, default=None)
-    parser.add_argument("--evidence-out", type=Path, default=None)
+    parser.add_argument(
+        "--smoke-report-out",
+        type=Path,
+        default=None,
+        help=(
+            "Write a smoke-only JSON summary (all rollout/continuity flags remain "
+            "False; never valid as mixed/rollout.py --rollback-evidence)."
+        ),
+    )
     parser.add_argument("--run-ms", type=int, default=3500)
     args = parser.parse_args()
 
@@ -327,11 +396,11 @@ def main() -> int:
         print("--- PHASE2_NATIVE_LOG ---")
         print(result["native_log"])
 
-        if args.evidence_out:
-            evidence = build_rollout_evidence(["mixed/linux/rollback_check.py", "mixed/linux/package_check.py"])
-            args.evidence_out.parent.mkdir(parents=True, exist_ok=True)
-            args.evidence_out.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
-            print(f"ROLLBACK_EVIDENCE_WRITTEN={args.evidence_out}")
+        if args.smoke_report_out:
+            report = build_smoke_report()
+            args.smoke_report_out.parent.mkdir(parents=True, exist_ok=True)
+            args.smoke_report_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            print(f"SMOKE_REPORT_WRITTEN={args.smoke_report_out}")
         return 0
 
     if args.work_dir:

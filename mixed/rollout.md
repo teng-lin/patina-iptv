@@ -78,3 +78,5 @@ Before recommending a staged switch on a platform, run and record an isolated ro
    - Open Settings and verify the previously saved settings (`appearance.accent`, `appearance.ui_transparency`) read back accurately on the native Rust renderer.
    - Change a setting on the native Rust renderer, restart the reverted package, and verify persistence in `settings.json`.
 4. **Discard the disposable profile** and record the command log / verification artifact path in the platform's rollback evidence JSON passed to `python3 mixed/rollout.py --platform <name> --rollback-evidence <path> --require-eligible`.
+
+> **Launch smoke checks are not rollback evidence**: Two-phase launch smoke scripts (such as `mixed/linux/rollback_check.py`) that only start and terminate both binaries without driving playlist import, forward/native settings edits, persisted readback, and post-edit restart must **never** emit positive rollback evidence (`tested: true` / `reverted_to_rust_renderer: true` / `isolated_package_fallback_verified: true`) or cite source script paths as run evidence. Keep unexecuted checks explicitly unverified until the full steps above are run and recorded.
