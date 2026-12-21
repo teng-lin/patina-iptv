@@ -32,20 +32,51 @@ python3 mixed/linux/package_check.py --profile release \
 
 The release check requires the builder's sibling `artifact.json` with
 `profile: release`, a nonzero Cargo optimization level, disabled debug
-assertions, the Settings-only `mixed-ui` feature set without `test-support`,
-the executable filename, and SHA-256 digests of the executable and bundle.
+assertions, the Settings-only `mixed-ui` feature set without `mixed-screens`,
+`mixed-pilot` or `test-support`, the executable filename, and SHA-256 digests of
+the executable and bundle. New builder manifests identify `entry: mixed/App.tsx`.
+Older Settings-only manifests that omit the entry field are supported.
 Keep the binary and manifest together when copying the artifact. The checker
 compiles the current Settings bundle, verifies both digests against the
 builder evidence, and packages a private verified copy of the executable.
 Missing or stale evidence fails the check before archiving.
 
 Each release invocation with `--work-dir` creates a fresh run directory and
-reports `VERIFIED_PROFILE=release` and `ARCHIVE_PATH` on successful extraction
-and dependency verification. The archive is named
+reports `VERIFIED_PROFILE=release`, `VERIFIED_ENTRY` and `ARCHIVE_PATH` on
+successful extraction and dependency verification. The archive is named
 `Patina-mixed-release-linux-x86_64.tar.gz`. Without `--work-dir`, temporary
 files are removed when the check ends. Omit `--skip-launch` for the isolated
 launch check. The original debug command and native rollback rehearsal
 remain available as before.
+
+## Opt-in screen release artifact
+
+Build the desktop screen artifact with the screen-enabled builder:
+
+```sh
+python3 mixed/build_desktop.py --profile release --screens
+```
+
+Verify that release artifact with the explicit screen option and binary path:
+
+```sh
+NSH_CLI="$HOME/src/nsh-patina/target/release/nsh" \
+PATINA_MPV_LIB="$HOME/src/patina-iptv/target/mpv-runtime-linux/lib" \
+python3 mixed/linux/package_check.py --profile release --screens \
+  --binary target/mixed-desktop-screens-release/patina \
+  --work-dir target/mixed-linux-screens-release-check --skip-launch
+```
+
+Screen verification compiles `mixed/Lab.tsx` and requires a matching release
+manifest containing `entry: mixed/Lab.tsx`, both `mixed-ui` and
+`mixed-screens`, with `mixed-pilot` and `test-support` excluded. The manifest
+binds the exact executable and compiled bundle through their SHA-256 digests.
+The archive is named `Patina-mixed-screens-release-linux-x86_64.tar.gz`;
+successful verification reports `VERIFIED_ENTRY=mixed/Lab.tsx`.
+The same pinned-runtime, ELF, extraction and isolated startup checks apply.
+Omit `--skip-launch` to run the isolated startup check. Interactive screen
+behavior, focus and accessibility require their own runtime verification.
+The screen option requires `--profile release` and an explicit `--binary`.
 
 Run negative-control unit tests:
 

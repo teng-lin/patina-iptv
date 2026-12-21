@@ -24,7 +24,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from mixed.desktop_artifact import sha256_file, verify_release_inputs
+from mixed.desktop_artifact import SCREENS_ENTRY, SETTINGS_ENTRY, sha256_file, verify_release_inputs
 
 RUNTIME_PIN = ROOT / "tools/mpv-runtime-unix/runtime-linux.json"
 STARTUP_TIMEOUT_MS = 15000
@@ -110,21 +110,23 @@ fi
 """
 
 
-def build_tsx_bundle(nsh_cli: Path, stage: Path) -> Path:
-    subprocess.run([str(nsh_cli), "check", "mixed/App.tsx"], cwd=ROOT, check=True)
-    subprocess.run([str(nsh_cli), "build", "mixed/App.tsx", "-o", str(stage)], cwd=ROOT, check=True)
+def build_tsx_bundle(nsh_cli: Path, stage: Path, entry: str = SETTINGS_ENTRY) -> Path:
+    subprocess.run([str(nsh_cli), "check", entry], cwd=ROOT, check=True)
+    subprocess.run([str(nsh_cli), "build", entry, "-o", str(stage)], cwd=ROOT, check=True)
     bundle = stage / "bundle.js"
     if not bundle.is_file() or bundle.stat().st_size == 0:
         raise ValueError("nsh build did not produce a non-empty bundle.js")
     return bundle
 
 
-def snapshot_release_binary(binary: Path, bundle: Path, snapshot: Path) -> Path:
+def snapshot_release_binary(
+    binary: Path, bundle: Path, snapshot: Path, *, screens: bool = False
+) -> Path:
     """Check builder evidence against a private copy of the exact input bytes."""
     # The builder can replace the published executable while verification runs.
     # Verify the private copy and use that same copy for the package.
     shutil.copy2(binary, snapshot)
-    verify_release_inputs(binary, snapshot, bundle)
+    verify_release_inputs(binary, snapshot, bundle, screens=screens)
     return snapshot
 
 
@@ -138,7 +140,7 @@ def verify_embedded_binary(binary: Path, bundle: Path) -> list[str]:
             raise ValueError(f"Not an ELF executable: {binary}")
         with mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as image:
             if not bundle_bytes or image.find(bundle_bytes) == -1:
-                raise ValueError("Executable does not embed the compiled mixed/App.tsx bundle")
+                raise ValueError("Executable does not embed the compiled TSX bundle")
     dyn = subprocess.check_output(["readelf", "-d", str(binary)], text=True)
     needed = re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", dyn)
     for required in ("libmpv.so.2", "libgtk-4.so.1", "libdbus-1.so.3"):
@@ -328,11 +330,15 @@ def main() -> int:
         "--binary",
         type=Path,
         default=None,
-        help="Path to the opt-in embedded Settings Linux binary (read-only).",
+        help="Path to the opt-in embedded Linux binary (read-only).",
     )
     parser.add_argument(
         "--profile", choices=("debug", "release"), default="debug",
         help="Release requires an explicit --binary and matching builder artifact.json.",
+    )
+    parser.add_argument(
+        "--screens", action="store_true",
+        help="Verify the opt-in mixed/Lab.tsx release artifact built with mixed-screens.",
     )
     parser.add_argument(
         "--mpv-lib",
@@ -355,6 +361,8 @@ def main() -> int:
     parser.add_argument("--run-ms", type=int, default=3500, help="Post-startup isolated launch dwell time in ms.")
     parser.add_argument("--skip-launch", action="store_true", help="Verify package/extract only.")
     args = parser.parse_args()
+    if args.screens and args.profile != "release":
+        parser.error("--screens requires --profile release")
     if args.profile == "release" and args.binary is None:
         parser.error("--profile release requires explicit --binary")
     if args.binary is None:
@@ -362,22 +370,24 @@ def main() -> int:
     if not args.skip_launch and args.run_ms <= 0:
         parser.error("--run-ms must be positive")
 
+    entry = SCREENS_ENTRY if args.screens else SETTINGS_ENTRY
+
     def run_in(work: Path) -> int:
         tsx_dir = work / "tsx"
         stage_dir = work / "stage"
         extract_dir = work / "extract"
-        archive_name = (
-            "Patina-mixed-release-linux-x86_64.tar.gz"
-            if args.profile == "release" else "Patina-mixed-linux-x86_64.tar.gz"
-        )
+        archive_name = "Patina-mixed-linux-x86_64.tar.gz"
+        if args.profile == "release":
+            mode = "mixed-screens" if args.screens else "mixed"
+            archive_name = f"Patina-{mode}-release-linux-x86_64.tar.gz"
         archive_path = work / archive_name
         tsx_dir.mkdir(parents=True, exist_ok=True)
         extract_dir.mkdir(parents=True, exist_ok=True)
 
-        bundle = build_tsx_bundle(args.nsh_cli, tsx_dir)
+        bundle = build_tsx_bundle(args.nsh_cli, tsx_dir, entry)
         binary = args.binary
         if args.profile == "release":
-            binary = snapshot_release_binary(binary, bundle, work / "release-input")
+            binary = snapshot_release_binary(binary, bundle, work / "release-input", screens=args.screens)
         needed = verify_embedded_binary(binary, bundle)
         stage_package(binary, args.mpv_lib, stage_dir, archive_path)
         archive_bytes = archive_path.stat().st_size
@@ -390,6 +400,7 @@ def main() -> int:
         extracted = verify_extracted_package(extract_dir)
         if args.profile == "release":
             print("VERIFIED_PROFILE=release")
+            print(f"VERIFIED_ENTRY={entry}")
             print(f"ARCHIVE_PATH={archive_path}")
         print(f"EMBEDDED_BUNDLE_BYTES={bundle.stat().st_size}")
         print(f"NEEDED_COUNT={len(needed)}")
