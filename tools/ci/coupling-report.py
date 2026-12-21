@@ -378,6 +378,12 @@ def architecture_changes(out, head, base):
             delta,
         ))
     heading(out, "Architecture", ("Measure", "Head", "Merge base", "Delta"), rows)
+    out.extend([
+        "",
+        "Rows marked `(checked-in)` and category edge counts come from each revision's checked-in "
+        "`architecture-data/*.tsv`; bless inventories (`IPTV_ARCHITECTURE_BLESS=1`) before comparing "
+        "an unblessed prototype against freshly scanned counts.",
+    ])
 
 
 def pair_budgets(out, ref):
@@ -493,12 +499,12 @@ def render(ref, label, *, required=False):
         pairs = Counter((consumer, owner) for consumer, owner, _ in inventory)
         out.append("The scanner reports source dependencies for review.")
     architecture = [
-        ("Converted stores", len(stores)),
+        ("Converted stores (checked-in)", len(stores)),
         ("Checked-in needs" if inventory is None else "Scanned crossings",
          len(needs) if inventory is None else len(inventory)),
-        ("Files outside shell, root and stores that name WindowStores", len(windows)),
-        ("Store and root operation edges", len(edges)),
-        ("Lateral import pairs", len(lateral)),
+        ("Files outside shell, root and stores that name WindowStores (checked-in)", len(windows)),
+        ("Store and root operation edges (checked-in)", len(edges)),
+        ("Lateral import pairs (checked-in)", len(lateral)),
     ]
     if counts is None:
         # Only a fresh scan counts; the checked-in limits of older revisions are not read.
@@ -506,6 +512,12 @@ def render(ref, label, *, required=False):
     else:
         architecture.extend(count_measures(counts))
     heading(out, "Architecture", ("Measure", "Count"), architecture)
+    out.extend([
+        "",
+        "Rows marked `(checked-in)` and category edge counts come from each revision's checked-in "
+        "`architecture-data/*.tsv`; bless inventories (`IPTV_ARCHITECTURE_BLESS=1`) before comparing "
+        "an unblessed prototype against freshly scanned counts.",
+    ])
     category_tables(out, classified)
     heading(out, "Needs by consumer", ("Consumer", "Needs"), sorted(consumers.items()))
     heading(out, "Needs by owner", ("Owner", "Needs"), sorted(owners.items()))

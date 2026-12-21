@@ -77,6 +77,8 @@ class CouplingReportTests(unittest.TestCase):
         self.rows("converted-store-needs", "")
         report = "\n".join(REPORT.render(head, "Head").lines)
         self.assertIn("| Checked-in needs | 2 |", report)
+        self.assertIn("| Store and root operation edges (checked-in) | 1 |", report)
+        self.assertIn("IPTV_ARCHITECTURE_BLESS=1", report)
         self.assertIn("| a | b | 1 | 1 |", report)
         self.assertIn("Architecture counts are not available without a scan", report)
         self.assertNotIn("| Root forwarders |", report)
@@ -114,6 +116,8 @@ class CouplingReportTests(unittest.TestCase):
 
         base = report._replace(counts={**report.counts, ("root-call-sites", "crate"): 0, ("owner-parameters", "kit"): 1})
         lines = "\n".join(REPORT.compare(report, base, "Head", "Base"))
+        self.assertIn("| Store and root operation edges (checked-in) | 0 | 0 | 0 |", lines)
+        self.assertIn("IPTV_ARCHITECTURE_BLESS=1", lines)
         self.assertIn("### Architecture count changes", lines)
         self.assertIn("| root-call-sites | crate | 1 | 0 | +1 |", lines)
         self.assertIn("| owner-parameters | kit | 0 | 1 | -1 |", lines)
