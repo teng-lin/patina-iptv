@@ -290,18 +290,7 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
                 crate::root::menu::back(ui);
                 true
             }
-            _ if top == Some(Overlay::Sports) => {
-                // Back from the hub's panel is Back from the guide's rail.
-                match crate::root::sports::store(ui) {
-                    Some(store)
-                        if !(crate::root::sports::watch_notice_allowed(ui)
-                            && crate::kit::toast::sports_key(iptv_nav::Action::Back)) =>
-                    {
-                        store.back()
-                    }
-                    _ => true,
-                }
-            }
+            _ if top == Some(Overlay::Sports) => crate::root::sports::back(ui),
             _ if top == Some(Overlay::Search) => {
                 crate::root::search::apply(ui, iptv_presentation::search::SearchAction::Back);
                 true

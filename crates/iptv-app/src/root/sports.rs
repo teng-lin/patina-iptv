@@ -139,10 +139,33 @@ pub(crate) fn search_offered(ui: Owner) -> bool {
     has_own_hub(ui) && (offered(ui) || exploring(ui))
 }
 
-pub(crate) fn watch_notice_allowed(ui: Owner) -> bool {
+fn notice_allowed_on(store: SportsStore) -> bool {
     use crate::stores::sports::Pane;
-    store(ui)
-        .is_some_and(|store| !matches!(store.pane(), Pane::StartOver(..) | Pane::FixtureConsent(_)))
+    !matches!(store.pane(), Pane::StartOver(..) | Pane::FixtureConsent(_))
+}
+
+pub(crate) fn watch_notice_allowed(ui: Owner) -> bool {
+    store(ui).is_some_and(notice_allowed_on)
+}
+
+/// An actionable watch notice gets first refusal before the Sports hub.
+fn input_target(ui: Owner, action: iptv_nav::Action) -> Option<SportsStore> {
+    let store = store(ui)?;
+    if notice_allowed_on(store) && crate::kit::toast::sports_key(action) {
+        return None;
+    }
+    Some(store)
+}
+
+pub(crate) fn key(ui: Owner, action: iptv_nav::Action) {
+    if let Some(store) = input_target(ui, action) {
+        store.key(action);
+    }
+}
+
+/// Back is consumed when Sports is absent or the notice took it.
+pub(crate) fn back(ui: Owner) -> bool {
+    input_target(ui, iptv_nav::Action::Back).is_none_or(|store| store.back())
 }
 
 fn live_banner_channel(ui: Owner) -> Option<usize> {
@@ -1956,5 +1979,30 @@ mod one_game_tests {
             reminders_on_one_game(&links, &prefs, &ReminderKey("pref-missing".into())),
             None
         );
+    }
+
+    #[test]
+    fn absent_or_disabled_sports_preserves_key_and_back_defaults() {
+        use nsh_core::element::{Runtime, create_root};
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let (owner, ()) = create_root(|| {
+            let ui = Owner::current();
+            // No SportsPreference or SportsStore installed.
+            assert!(!watch_notice_allowed(ui));
+            assert!(back(ui));
+            key(ui, iptv_nav::Action::MoveDown);
+
+            // SportsPreference present but disabled: store(ui) stays None.
+            provide_context(SportsPreference {
+                enabled: signal(false),
+                watch_enabled: false,
+            });
+            assert!(!watch_notice_allowed(ui));
+            assert!(back(ui));
+            key(ui, iptv_nav::Action::Back);
+        });
+        owner.dispose();
     }
 }

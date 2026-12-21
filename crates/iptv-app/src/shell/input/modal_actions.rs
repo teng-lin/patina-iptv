@@ -10,14 +10,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
             crate::shell::startup_view::store_failure_key(ui, action)
         }
         Some(Overlay::KeepPictureMode) => crate::root::rate_match::key(ui, action),
-        Some(Overlay::Sports) => {
-            if let Some(store) = crate::root::sports::store(ui)
-                && !(crate::root::sports::watch_notice_allowed(ui)
-                    && crate::kit::toast::sports_key(action))
-            {
-                store.key(action);
-            }
-        }
+        Some(Overlay::Sports) => crate::root::sports::key(ui, action),
         Some(Overlay::Vod) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)
