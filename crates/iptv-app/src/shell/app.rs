@@ -1094,8 +1094,10 @@ fn notice_layer(
                     toast::Placement::Top
                 } else if crate::kit::scale::tv() && menu.sports_panel().is_some() {
                     toast::Placement::BottomBeside(menu_view::panel_width(size))
-                } else if !pip::in_window(ui) && crate::root::play_bar::shows(ui) {
-                    toast::Placement::BottomAbove(crate::root::play_bar::height(ui))
+                } else if !pip::in_window(ui)
+                    && let Some(height) = crate::root::play_bar::visible_height(ui)
+                {
+                    toast::Placement::BottomAbove(height)
                 } else {
                     toast::Placement::Bottom
                 }
@@ -1166,11 +1168,7 @@ fn ui_layers(
     } = *stores;
     let kit = crate::root::chrome::kit(ui);
     let bar_bottom = move |pad: f32| {
-        if crate::root::play_bar::shows(ui) {
-            crate::root::play_bar::height(ui) + pad
-        } else {
-            40.0
-        }
+        crate::root::play_bar::visible_height(ui).map_or(40.0, |height| height + pad)
     };
     let primary_surface = stores.player.surface() == 0;
     let shown = move || pip::ui_shown(ui) && !pip::in_window(ui);

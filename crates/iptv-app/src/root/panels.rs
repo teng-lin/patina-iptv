@@ -305,9 +305,7 @@ pub(crate) fn touch_zap_zap(owner: Owner, direction: SwipeDirection) {
         crate::root::menu::close_description(owner);
     }
     crate::playback::browse_playback::zap_by(owner, to, true);
-    if untracked(|| crate::root::play_bar::shows(owner)) {
-        crate::root::play_bar::used(owner);
-    } else {
+    if !crate::root::play_bar::keep_if_shown(owner, None) {
         show_playing(owner);
     }
 }
