@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from build_desktop import publish
+from build_desktop import build_plan, publish, resolve_profile
 
 
 class DesktopArtifact(unittest.TestCase):
@@ -71,6 +71,104 @@ class DesktopArtifact(unittest.TestCase):
         ):
             self.dep.write_text(inputs + f" C:{lab_only.replace('/', chr(92))}")
             self.reject("experimental lab dependency")
+
+    def test_profile_selection_preserves_debug_default_and_allows_release_opt_in(self):
+        self.assertEqual(resolve_profile([], {}), "debug")
+        self.assertEqual(resolve_profile(["--release"], {}), "release")
+        self.assertEqual(resolve_profile(["--profile", "release"], {}), "release")
+        self.assertEqual(resolve_profile(["--profile", "debug"], {"PATINA_MIXED_PROFILE": "release"}), "debug")
+        self.assertEqual(resolve_profile([], {"PATINA_MIXED_PROFILE": "release"}), "release")
+        with self.assertRaisesRegex(ValueError, "Unsupported profile"):
+            resolve_profile([], {"PATINA_MIXED_PROFILE": "nightly"})
+
+    def test_build_plan_separates_debug_and_release_outputs_and_flags(self):
+        debug = build_plan("Linux", "x86_64", "debug", root=self.root)
+        release = build_plan("Linux", "x86_64", "release", root=self.root)
+        self.assertEqual(debug["directory"], self.root / "target/mixed-desktop")
+        self.assertEqual(release["directory"], self.root / "target/mixed-desktop-release")
+        self.assertNotIn("--release", debug["cargo_cmd"])
+        self.assertIn("--release", release["cargo_cmd"])
+        self.assertIn("mixed-ui", release["cargo_cmd"])
+        self.assertNotIn("test-support", release["cargo_cmd"])
+
+    def test_release_publish_accepts_verified_release_artifact_and_writes_manifest(self):
+        release_dir = self.root / "cargo" / "release"
+        release_dir.mkdir(parents=True)
+        release_bin = release_dir / "iptv-app"
+        release_bin.write_bytes(b"header:expected script:footer")
+        release_bin.with_suffix(".d").write_text(self.dep.read_text())
+        self.artifact["executable"] = str(release_bin)
+        self.artifact["profile"] = {
+            "opt_level": "3",
+            "debug_assertions": False,
+            "test": False,
+        }
+        (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
+        manifest = publish(self.stage, self.output, profile="release")
+        self.assertEqual(self.output.read_bytes(), release_bin.read_bytes())
+        self.assertEqual(manifest["profile"], "release")
+        self.assertEqual(manifest["opt_level"], "3")
+        self.assertFalse(manifest["debug_assertions"])
+
+    def test_release_publish_rejects_debug_or_unoptimized_or_test_artifacts(self):
+        # Negative control 1: missing profile metadata in release mode
+        (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
+        with self.assertRaisesRegex(ValueError, "release profile"):
+            publish(self.stage, self.output, profile="release")
+        self.assertEqual(self.output.read_bytes(), b"known good")
+
+        # Negative control 2: debug_assertions=True in release mode
+        self.artifact["profile"] = {"opt_level": "3", "debug_assertions": True, "test": False}
+        (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
+        with self.assertRaisesRegex(ValueError, "release profile"):
+            publish(self.stage, self.output, profile="release")
+        self.assertEqual(self.output.read_bytes(), b"known good")
+
+        # Negative control 3: opt_level="0" in release mode
+        self.artifact["profile"] = {"opt_level": "0", "debug_assertions": False, "test": False}
+        (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
+        with self.assertRaisesRegex(ValueError, "release profile"):
+            publish(self.stage, self.output, profile="release")
+        self.assertEqual(self.output.read_bytes(), b"known good")
+
+        # Negative control 4: binary located under /debug/ when release requested
+        debug_dir = self.root / "cargo" / "debug"
+        debug_dir.mkdir(parents=True)
+        debug_bin = debug_dir / "iptv-app"
+        debug_bin.write_bytes(b"header:expected script:footer")
+        debug_bin.with_suffix(".d").write_text(self.dep.read_text())
+        self.artifact["executable"] = str(debug_bin)
+        self.artifact["profile"] = {"opt_level": "3", "debug_assertions": False, "test": False}
+        (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
+        with self.assertRaisesRegex(ValueError, "release path"):
+            publish(self.stage, self.output, profile="release")
+        self.assertEqual(self.output.read_bytes(), b"known good")
+
+        # Negative control 5: test=True artifact in release mode
+        release_dir = self.root / "cargo" / "release"
+        release_dir.mkdir(parents=True)
+        release_bin = release_dir / "iptv-app"
+        release_bin.write_bytes(b"header:expected script:footer")
+        release_bin.with_suffix(".d").write_text(self.dep.read_text())
+        self.artifact["executable"] = str(release_bin)
+        self.artifact["profile"] = {"opt_level": "3", "debug_assertions": False, "test": True}
+        (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
+        with self.assertRaisesRegex(ValueError, "release profile"):
+            publish(self.stage, self.output, profile="release")
+        self.assertEqual(self.output.read_bytes(), b"known good")
+
+    def test_debug_publish_rejects_release_artifact_masquerading_as_debug(self):
+        release_dir = self.root / "cargo" / "release"
+        release_dir.mkdir(parents=True)
+        release_bin = release_dir / "iptv-app"
+        release_bin.write_bytes(b"header:expected script:footer")
+        release_bin.with_suffix(".d").write_text(self.dep.read_text())
+        self.artifact["executable"] = str(release_bin)
+        self.artifact["profile"] = {"opt_level": "3", "debug_assertions": False, "test": False}
+        (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
+        with self.assertRaisesRegex(ValueError, "debug profile"):
+            publish(self.stage, self.output, profile="debug")
+        self.assertEqual(self.output.read_bytes(), b"known good")
 
 
 if __name__ == "__main__":
