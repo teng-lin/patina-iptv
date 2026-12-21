@@ -4,9 +4,9 @@
 Verifies:
 1. Every still-native host/package/test entry keeps its Rust Settings renderer
    (view.rs, editors.rs, settings_view::layer export and shell/app.rs wiring).
-2. Any TSX replacement claiming retirement_ready=true has verified compile,
-   release artifact, and device runtime evidence on disk.
-3. No host, packaging script, or Rust App example exists outside the inventory.
+2. A ready TSX entry records compilation, release packaging and device checks
+   and links to existing evidence. Reviewers verify the evidence itself.
+3. Discovered hosts, packaging scripts and Rust App examples are inventoried.
 """
 from __future__ import annotations
 
@@ -39,6 +39,8 @@ def _discover_required_paths(repo_root: Path) -> set[str]:
     for rel in ("crates/iptv-app/src/main.rs", "crates/iptv-tui/src/main.rs"):
         if (repo_root / rel).is_file():
             required.add(rel)
+    for manifest in (repo_root / "mixed").glob("*/nsh.json"):
+        required.add(manifest.relative_to(repo_root).as_posix())
     tools_dir = repo_root / "tools"
     if tools_dir.is_dir():
         for pat in ("package-*.sh", "package-*.ps1"):
@@ -66,6 +68,9 @@ def verify(repo_root: Path, inventory_path: Path) -> list[str]:
 
     for entry in entries:
         eid = entry.get("id", "<missing>")
+        if not isinstance(eid, str) or not eid.strip() or eid == "<missing>":
+            errors.append("each host must have an id")
+            continue
         if eid in seen_ids:
             errors.append(f"duplicate entry id: {eid}")
         seen_ids.add(eid)
@@ -105,6 +110,10 @@ def verify(repo_root: Path, inventory_path: Path) -> list[str]:
                 errors.append(f"{eid}: marker file missing: {rel}")
             elif sub not in target.read_text(encoding="utf-8"):
                 errors.append(f"{eid}: marker {sub!r} not found in {rel}")
+
+        for stage, status in (("compile", compile_st), ("artifact", artifact_st), ("runtime", runtime_st)):
+            if (renderer == "rust-native") != (status == "rust-native"):
+                errors.append(f"{eid}: inconsistent {stage} status for {renderer}")
 
         if renderer == "rust-native":
             needs_rust_renderer = True

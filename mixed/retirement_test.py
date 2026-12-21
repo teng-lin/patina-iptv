@@ -55,6 +55,23 @@ class SettingsRetirementGateTests(unittest.TestCase):
         self.assertFalse(can_delete, "Rust Settings renderer must not be deletable yet")
         self.assertEqual(len(blockers), 14)
 
+    def test_new_mixed_host_requires_inventory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._stage_minimal_repo(Path(tmp))
+            manifest = root / "mixed" / "new-platform" / "nsh.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text("{}", encoding="utf-8")
+            errors = retirement.verify(root, INVENTORY_PATH)
+            self.assertTrue(any("mixed/new-platform/nsh.json" in e for e in errors), errors)
+
+    def test_native_host_cannot_claim_tsx_evidence(self) -> None:
+        def relabel(data):
+            host = next(e for e in data["entries"] if e["id"] == "android-host")
+            host["runtime_status"] = "tsx-device-verified"
+
+        errors = self._verify_mutated_inventory(relabel)
+        self.assertTrue(any("inconsistent runtime" in e for e in errors), errors)
+
     def test_negative_control_missing_rust_renderer_file_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = self._stage_minimal_repo(Path(tmp))
