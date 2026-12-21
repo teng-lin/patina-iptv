@@ -448,9 +448,7 @@ pub(crate) fn cast_playback(ui: Owner) -> CastPlayback {
     if window_surface(ui) != 0 {
         return CastPlayback::default();
     }
-    crate::root::cast::store(ui)
-        .map(|store| CastPlayback::new(store.owner, store))
-        .unwrap_or_default()
+    crate::root::cast::playback(ui)
 }
 
 impl Player {

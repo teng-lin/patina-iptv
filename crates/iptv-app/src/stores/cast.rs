@@ -219,6 +219,15 @@ struct Scans {
     running: bool,
 }
 
+/// A connecting receiver can remember the intent while local playback still owns audio.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PauseDisposition {
+    Local,
+    HeldAndLocal,
+    Held,
+    Remote,
+}
+
 /// Per-window store for Cast, AirPlay, and receiver pairing prompts.
 #[derive(Clone, Copy)]
 pub(crate) struct CastStore {
@@ -542,15 +551,6 @@ impl CastStore {
         }
     }
 
-    fn hold_paused(&self, paused: bool) -> bool {
-        if !self.busy.get_untracked() {
-            return false;
-        }
-        self.state
-            .update(|state| state.paused_intent = Some(paused));
-        self.remote.get_untracked()
-    }
-
     pub(crate) fn bump_airplay_menu(&self) {
         self.airplay_menu.update(|n| *n += 1);
     }
@@ -793,30 +793,32 @@ impl CastStore {
         }
     }
 
-    pub(crate) fn set_paused(&self, paused: bool) -> bool {
+    pub(crate) fn set_paused(&self, paused: bool) -> PauseDisposition {
         if untracked(|| self.interrupted()) {
             if !paused && !self.busy.get_untracked() {
                 self.play_here();
             }
-            return true;
+            return PauseDisposition::Remote;
         }
-        if self.hold_paused(paused) {
-            return true;
+        if self.busy.get_untracked() {
+            self.state
+                .update(|state| state.paused_intent = Some(paused));
+            return if self.remote.get_untracked() {
+                PauseDisposition::Held
+            } else {
+                PauseDisposition::HeldAndLocal
+            };
         }
         if !self.remote.get_untracked() {
-            return false;
+            return PauseDisposition::Local;
         }
-        let command = if paused {
-            Command::Pause
-        } else {
-            Command::Play
-        };
+        let command = Command::set_paused(paused);
         if untracked(|| (self.hooks().is_paused)()) != paused
             && untracked(|| self.supports(command))
         {
             self.control(command, false);
         }
-        true
+        PauseDisposition::Remote
     }
 
     pub(crate) fn stop(&self) {
@@ -3403,7 +3405,6 @@ mod pause_intent_tests {
         let runtime = Runtime::default();
         let _entered = runtime.enter();
         let (_root, out) = create_root(|| {
-            let owner = Owner::current();
             let port = FakeCastPort::default();
             let ticket = port.next_cast_intent();
             port.state.active_ticket.set(Some(ticket));
@@ -3442,7 +3443,7 @@ mod pause_intent_tests {
                 state.remote = true;
                 state.controls = controls;
             });
-            let playback = CastPlayback::new(owner, store);
+            let playback = CastPlayback::new(store);
             run(RemoteFixture {
                 store,
                 port,
@@ -3459,6 +3460,26 @@ mod pause_intent_tests {
     }
 
     #[test]
+    fn connecting_cast_holds_pause_without_taking_it_from_the_local_player() {
+        remote_fixture(Controls::NONE, |fx| {
+            fx.store.state.update(|state| {
+                state.remote = false;
+                state.busy = true;
+            });
+            assert_eq!(
+                fx.playback.route_pause(Some(true), || false, || false),
+                Some(true)
+            );
+            assert_eq!(fx.store.paused_intent(), Some(true));
+            assert!(fx.port.state.commands.borrow().is_empty());
+            fx.store.state.update(|state| state.remote = true);
+            assert_eq!(fx.playback.route_pause(None, || false, || false), None);
+            assert_eq!(fx.store.paused_intent(), Some(false));
+            assert!(fx.port.state.commands.borrow().is_empty());
+        });
+    }
+
+    #[test]
     fn play_pause_capability_gates_dispatch_and_busy_toggles_hold_intent() {
         // Unsupported Pause: play bar disables Pause and Cast consumes the toggle
         // without dispatching a command or holding intent.
@@ -3470,6 +3491,8 @@ mod pause_intent_tests {
             },
             |fx| {
                 assert!(!fx.store.supports(Command::Pause));
+                assert!(!fx.playback.can_toggle_pause(|| false));
+                assert!(fx.playback.can_toggle_pause(|| true));
                 assert!(fx.store.supports(Command::Play));
                 assert_eq!(fx.playback.route_pause(None, || false, || false), None);
                 assert!(fx.port.state.commands.borrow().is_empty());
@@ -3508,7 +3531,7 @@ mod pause_intent_tests {
 
                 // Toggle again while Pause is still in flight: route_pause sees
                 // pause_override == Some(true), requests paused = false, and
-                // hold_paused records the newer intent without a second command.
+                // the busy store records the newer intent without a second command.
                 assert_eq!(
                     fx.playback
                         .route_pause(None, || fx.local_paused.get(), || false),
@@ -3543,7 +3566,7 @@ mod pause_intent_tests {
                 let (finish_pause, pending_pause) = futures_channel::oneshot::channel();
                 *fx.port.state.pending_command.borrow_mut() = Some(pending_pause);
 
-                assert!(fx.store.set_paused(true));
+                assert_eq!(fx.store.set_paused(true), PauseDisposition::Remote);
                 fx.tasks.poll();
                 assert!(fx.store.is_busy());
                 assert_eq!(fx.store.paused_intent(), Some(true));
@@ -3613,7 +3636,7 @@ mod pause_intent_tests {
 
                 let (finish_pause, pending_pause) = futures_channel::oneshot::channel();
                 *port.state.pending_command.borrow_mut() = Some(pending_pause);
-                assert!(store.set_paused(true));
+                assert_eq!(store.set_paused(true), PauseDisposition::Remote);
                 tasks.poll();
 
                 // Receiver disconnects before the Pause reply lands.
@@ -3645,7 +3668,7 @@ mod pause_intent_tests {
             |fx| {
                 let (finish_pause, pending_pause) = futures_channel::oneshot::channel();
                 *fx.port.state.pending_command.borrow_mut() = Some(pending_pause);
-                assert!(fx.store.set_paused(true));
+                assert_eq!(fx.store.set_paused(true), PauseDisposition::Remote);
                 fx.tasks.poll();
 
                 fx.store.pending_control.replace(None);
