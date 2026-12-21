@@ -19,6 +19,7 @@ use crate::AppHeadlessExt;
 use crate::browse_fixture::bind_ok_to_info_card;
 use crate::headless::KeyPhase;
 use crate::personalization::{self, Fixture, step};
+use crate::recorded::Recorded;
 use crate::tv_shared_controls::{Lifetime, Players, persistent, record_players_into, selected};
 use iptv_settings::{KeyBinding, PressKind, Settings, Value, keys};
 use nsh_core::platform::{Idiom, Os};
@@ -396,9 +397,13 @@ fn a_long_pause_override_toggles_while_short_pause_stays_idempotent() {
     let props = crate::vod_library::observe_props(app);
     step(app.remote_tap(RemoteKey::Pause));
     step(app.remote_tap(RemoteKey::Pause));
-    assert_eq!(props.lock().unwrap()["paused"], true);
+    props.wait(app, "paused becomes true", Duration::from_secs(5), |p| {
+        p.get("paused").and_then(serde_json::Value::as_bool) == Some(true)
+    });
     hold(app, RemoteKey::Pause, 700, true);
-    assert_eq!(props.lock().unwrap()["paused"], false);
+    props.wait(app, "paused becomes false", Duration::from_secs(5), |p| {
+        p.get("paused").and_then(serde_json::Value::as_bool) == Some(false)
+    });
 }
 
 #[test]
@@ -688,20 +693,27 @@ fn a_desktop_favorite_remap_holds_repeats_and_restores_menu_navigation() {
             ]),
         )
         .unwrap();
-    let keymap = Arc::new(Mutex::new(None));
+    let keymap = Recorded::<Option<_>>::default();
     let observed = keymap.clone();
     let mut fixture = personalization::start_with_setup(home, settings, |app| {
         app.observe(move |_, batch| {
             for item in &batch.items {
                 if let nsh_core::MountItem::Keymap(keys) = item {
-                    *observed.lock().unwrap() = Some(keys.clone());
+                    observed.record(|map| *map = Some(keys.clone()));
                 }
             }
         });
     });
     let app = &mut fixture.app;
     let repeat = |app: &mut crate::Headless, key: &str| {
-        let keys = keymap.lock().unwrap().clone().expect("mounted keymap");
+        let keys = keymap
+            .wait(
+                app,
+                "mounted keymap",
+                Duration::from_secs(5),
+                Option::is_some,
+            )
+            .unwrap();
         app.repeat_key_binding(key, &keys).unwrap()
     };
 
@@ -2462,26 +2474,26 @@ fn fullscreen_channel_browse_shows_logos_and_skips_hidden_builtin_categories() {
     let app = &mut fixture.app;
     let groups = "id:guide-groups";
     let player_groups = "id:channel-list-groups";
-    let logos = Arc::new(Mutex::new(std::collections::HashSet::new()));
+    let logos = Recorded::<std::collections::HashSet<_>>::default();
     let mounted = logos.clone();
     app.observe(move |_, batch| {
-        let mut mounted = mounted.lock().unwrap();
-        for item in &batch.items {
-            if let nsh_core::MountItem::Image { id, source, .. } = item {
-                if source
-                    .as_ref()
-                    .and_then(|image| image.data.as_ref())
-                    .is_some_and(|data| data.bytes() == LOGO.as_bytes())
-                {
-                    mounted.insert(*id);
-                } else {
-                    mounted.remove(id);
+        mounted.record(|mounted| {
+            for item in &batch.items {
+                if let nsh_core::MountItem::Image { id, source, .. } = item {
+                    if source
+                        .as_ref()
+                        .and_then(|image| image.data.as_ref())
+                        .is_some_and(|data| data.bytes() == LOGO.as_bytes())
+                    {
+                        mounted.insert(*id);
+                    } else {
+                        mounted.remove(id);
+                    }
                 }
             }
-        }
+        });
     });
-    let has_logo = |screen: &nsh_testing::Screen| {
-        let mounted = logos.lock().unwrap();
+    let has_logo = |screen: &nsh_testing::Screen, mounted: &std::collections::HashSet<_>| {
         screen.layout_nodes().iter().any(|node| {
             node.test_id.as_deref() == Some("player-channel-logo")
                 && node.bounds.size.width.0 > 0.0
@@ -2514,19 +2526,20 @@ fn fullscreen_channel_browse_shows_logos_and_skips_hidden_builtin_categories() {
 
     step(app.remote_tap(RemoteKey::Left));
     step(app.wait_for("id:channel-list >> text:/Local A/"));
-    step(app.wait_until("player artwork", Duration::from_secs(5), has_logo));
+    logos.wait_with_screen(app, "player artwork", Duration::from_secs(5), has_logo);
     step(app.remote_tap(RemoteKey::Left));
     step(app.wait_for(&format!("{player_groups} >> text:News")));
     hidden(app, player_groups);
-    step(app.wait_until("player artwork", Duration::from_secs(5), has_logo));
+    logos.wait_with_screen(app, "player artwork", Duration::from_secs(5), has_logo);
     step(app.remote_tap(RemoteKey::Down));
     step(app.run_for(Duration::from_millis(400)));
     step(app.wait_for("id:channel-list >> text:/Local C/"));
     assert!(selected(app, "channel-list-groups >> role:tab[Sport]"));
-    step(
-        app.wait_until("no recycled artwork", Duration::from_secs(5), |screen| {
-            !has_logo(screen)
-        }),
+    logos.wait_with_screen(
+        app,
+        "no recycled artwork",
+        Duration::from_secs(5),
+        |screen, mounted| !has_logo(screen, mounted),
     );
 }
 

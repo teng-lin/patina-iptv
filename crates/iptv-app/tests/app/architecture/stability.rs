@@ -239,7 +239,10 @@ fn predicate(files: &[Scanned<'_>], file: usize, span: (usize, usize)) -> Predic
 fn screen_ignoring_waits(files: &[Scanned<'_>]) -> (Vec<String>, Vec<String>) {
     // Waits: (callee, index of the predicate among its arguments, whether
     // it is called as a method, so `self` is no argument).
-    let mut waits: Vec<(String, usize, bool)> = vec![("wait_until".into(), 2, false)];
+    let mut waits: Vec<(String, usize, bool)> = vec![
+        ("wait_until".into(), 2, false),
+        ("wait_with_screen".into(), 3, false),
+    ];
     let mut ignoring = Vec::new();
     let mut unknown = Vec::new();
     let mut checked = 0;
@@ -341,11 +344,13 @@ fn screen_ignoring(source: &str) -> (usize, usize) {
 fn unused_screen_wait_until_detector_catches_external_polls() {
     let source = "
         app.wait_until(\"screen\", WAIT, |s| s.matches(\"id:ok\").unwrap());
+        seen.wait_with_screen(app, \"both\", WAIT, |s, obs| s.shows(\"ok\") && obs.ready);
+        seen.wait_with_screen(app, \"unused\", WAIT, |_, obs| obs.ready);
         app.wait_until(\"fake\", Duration::from_secs(5), |_| ready());
         fixture.app.wait_until(\"moved\", WAIT, move |_screen| flag.load());
         app.wait_outside(\"ok\", WAIT, || ready());
     ";
-    assert_eq!(screen_ignoring(source), (2, 0));
+    assert_eq!(screen_ignoring(source), (3, 0));
 }
 
 #[test]
@@ -589,51 +594,6 @@ fn stability_counts_distinguish_scenarios_and_skip_safe_forms() {
     );
 }
 
-/// Exact sorted list of `tests/app/` files whose batch observers
-/// (`app.observe(…)`) lock state of their own (`.lock()` in the closure),
-/// with how many such observers each has.
-///
-/// What an observer records comes in as the test applies the app's
-/// batches, so a test that reads it right after an action, without waiting
-/// for what it needs, can read the state from before the action (#792).
-/// New observers record into a `recorded::Recorded`, which has no plain
-/// read: a test waits for what it needs (`wait`, `run_until`) or checks what
-/// never happened (`never`). Shrink-only: lower a file's count, or drop the
-/// file, as its observers move to `Recorded`.
-const OBSERVERS_LOCKING_STATE: &[(&str, usize)] = &[
-    ("archive_external.rs", 1),
-    ("casting.rs", 1),
-    ("combined_playlists.rs", 3),
-    ("combined_resume.rs", 1),
-    ("cov_data_player.rs", 1),
-    ("desktop_workflows.rs", 1),
-    ("foundation_repair.rs", 1),
-    ("guide_check_recovery.rs", 1),
-    ("guide_player_windows.rs", 1),
-    ("guide_scroll_cost.rs", 1),
-    ("interface_languages.rs", 1),
-    ("ipad_windows.rs", 1),
-    ("multiview_menu.rs", 1),
-    ("parental.rs", 1),
-    ("performance.rs", 1),
-    ("personalization_order.rs", 1),
-    ("personalization_playback.rs", 1),
-    ("personalization_selection.rs", 1),
-    ("personalization_zapping.rs", 1),
-    ("pip_control.rs", 1),
-    ("pointer.rs", 1),
-    ("rate_match.rs", 1),
-    ("sports_playback.rs", 1),
-    ("stalker_cancel.rs", 1),
-    ("store_latency.rs", 1),
-    ("tablet_gestures.rs", 1),
-    ("tablet_journey.rs", 1),
-    ("touch_zap.rs", 1),
-    ("tv_remote_journey.rs", 2),
-    ("tv_replay.rs", 1),
-    ("vod_library.rs", 2),
-];
-
 /// How many `.observe(…)` calls in `source` lock a mutex in their argument.
 fn observers_locking_state(source: &str) -> usize {
     let tokens = rust_tokens(source);
@@ -665,14 +625,9 @@ fn observers_record_into_recorded_state() {
             actual.push((name, count));
         }
     }
-    let expected: Vec<(String, usize)> = OBSERVERS_LOCKING_STATE
-        .iter()
-        .map(|&(name, count)| (name.to_owned(), count))
-        .collect();
-    assert_eq!(
-        actual, expected,
-        "batch observers locking state of their own must only shrink: record into a \
-         `recorded::Recorded` (read by waiting) and lower `OBSERVERS_LOCKING_STATE`"
+    assert!(
+        actual.is_empty(),
+        "Record batch state with recorded::Recorded and wait for the observation. Direct locks: {actual:?}"
     );
 }
 

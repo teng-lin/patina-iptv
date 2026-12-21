@@ -311,7 +311,16 @@ mutation the replay caught and how the schedule was exercised.
   ```
   Put the recorded fact itself in the wait condition: wait on the event a fake records, not on a flag it sets just before.
 - **Observers see the whole start:** pausing a controlled start's clock applies the batches the engine has sent by then. On a slow runner that includes the first frame, before a launch's setup hook can call `observe`. The first observer set before anything else is applied gets those batches replayed (`Headless::observe`, #792).
-- **Guardrail:** `observers_record_into_recorded_state` keeps a shrink-only list of observers that lock state of their own.
+- Use `Recorded::wait_with_screen` when the screen and the recording must
+  match on the same poll. The screen must contribute to the decision.
+  When only the recording matters, use `wait` with the app clock frozen
+  or `run_until` when the transition needs app time. All three return the
+  first matching snapshot, even if a writer changes the state before the
+  wait returns.
+- **Guardrail:** `observers_record_into_recorded_state` rejects every direct
+  `.lock()` in an `.observe(...)` argument in app scenarios. The token scan
+  cannot see locks inside separate helpers or tell whether a matching
+  value belongs to the action under test.
   The stability scan also flags a literal `|_| true` in four-argument
   `wait` and `run_until` calls. A matching value must acknowledge the
   event. Negative checks need an independent completion signal and history

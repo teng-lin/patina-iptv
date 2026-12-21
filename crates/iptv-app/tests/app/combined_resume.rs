@@ -254,7 +254,7 @@ fn exercise(data: &Path, combined_key: bool) {
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
-    let opened = Arc::new(Mutex::new(Vec::<String>::new()));
+    let opened = crate::recorded::Recorded::<Vec<String>>::default();
     let observed = opened.clone();
     app.observe(move |_, batch| {
         for item in &batch.items {
@@ -264,7 +264,7 @@ fn exercise(data: &Path, combined_key: bool) {
                         && let Some(source) = value.as_ref().map(crate::support::upstream_source)
                         && let Some(url) = source["url"].as_str()
                     {
-                        observed.lock().unwrap().push(url.into());
+                        observed.record(|urls| urls.push(url.into()));
                     }
                 }
             }
@@ -283,7 +283,9 @@ fn exercise(data: &Path, combined_key: bool) {
     step(app.wait_for_import("text:Ready M3U"));
     assert_eq!(iptv_app::player_opens(0), before);
     assert!(!iptv_app::player_has_source(0));
-    assert!(opened.lock().unwrap().is_empty());
+    opened.never("stream opened before authentication", |urls| {
+        !urls.is_empty()
+    });
     assert_eq!(
         app.screen().count("text:▶").unwrap(),
         0,
@@ -301,18 +303,18 @@ fn exercise(data: &Path, combined_key: bool) {
     // cannot satisfy the wait for the authenticated import.
     portal.recover_auth();
     step(app.wait_for_import("text:Authenticated portal channel"));
-    step(crate::isolated::wait_outside(
+    let opened = opened.wait(
         &mut app,
         "saved portal stream opens after its login",
         IMPORT,
-        || opened.lock().unwrap().iter().any(|url| url == STREAM),
-    ));
+        |urls| urls.iter().any(|url| url == STREAM),
+    );
     assert_eq!(
         iptv_app::player_opens(0),
         before + 1,
         "one stream open after login"
     );
-    assert_eq!(opened.lock().unwrap().as_slice(), &[STREAM]);
+    assert_eq!(opened.as_slice(), &[STREAM]);
     assert_eq!(portal.links.load(Ordering::SeqCst), 1);
     assert!(iptv_app::player_has_source(0));
 }

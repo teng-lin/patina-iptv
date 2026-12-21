@@ -80,16 +80,13 @@ fn a_film_stopped_five_minutes_from_the_end_is_saved_finished() {
     step(app.wait_for("text:Play from beginning"));
     step(app.press("text:Play"));
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
-    step(
-        app.wait_outside("VOD source published", Duration::from_secs(5), || {
-            props
-                .lock()
-                .unwrap()
-                .get("source")
-                .is_some_and(|value| !value.is_null())
-        }),
-    );
-    let token = props.lock().unwrap()["source"]["token"].clone();
+    let token = props.wait(
+        &mut app,
+        "movie source token",
+        Duration::from_secs(5),
+        |p| p.get("source").is_some_and(|s| !s["token"].is_null()),
+    )["source"]["token"]
+        .clone();
     let send = |app: &mut Headless, name: &str, data: serde_json::Value| {
         app.engine().control().dispatch_event(
             surface,
@@ -218,16 +215,13 @@ fn finished_movie(home: crate::isolated::Home, pause_after_end: bool) {
     step(app.wait_for("text:Play from beginning"));
     step(app.press("text:Play"));
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
-    step(
-        app.wait_outside("VOD source published", Duration::from_secs(5), || {
-            props
-                .lock()
-                .unwrap()
-                .get("source")
-                .is_some_and(|value| !value.is_null())
-        }),
-    );
-    let token = props.lock().unwrap()["source"]["token"].clone();
+    let token = props.wait(
+        &mut app,
+        "movie source token",
+        Duration::from_secs(5),
+        |p| p.get("source").is_some_and(|s| !s["token"].is_null()),
+    )["source"]["token"]
+        .clone();
     let send = |app: &mut Headless, name: &str, data: serde_json::Value| {
         app.engine().control().dispatch_event(
             surface,
@@ -267,14 +261,11 @@ fn finished_movie(home: crate::isolated::Home, pause_after_end: bool) {
     let opens = iptv_app::player_opens(0);
     if pause_after_end {
         step(app.press_remote(nsh_tv::RemoteKey::Pause));
-        step(
-            app.wait_outside("the player received Pause", Duration::from_secs(5), || {
-                props
-                    .lock()
-                    .unwrap()
-                    .get("paused")
-                    .is_some_and(|v| v == true)
-            }),
+        props.wait(
+            &mut app,
+            "the player received Pause",
+            Duration::from_secs(5),
+            |p| p.get("paused").is_some_and(|v| v == true),
         );
         assert_eq!(
             iptv_app::player_opens(0),

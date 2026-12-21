@@ -4005,7 +4005,7 @@ fn a_validated_extensionless_channel_hands_off_as_dash_from_runtime_playback() {
     )]);
     let channel = origin.url("/generated");
     let playlist = format!("#EXTM3U\n#EXTINF:-1 group-title=\"News\",Local A\n{channel}\n");
-    let source = Arc::new(Mutex::new(None::<String>));
+    let source = Recorded::<Option<String>>::default();
     let observed = source.clone();
     let mut settings = Settings::new();
     settings
@@ -4029,7 +4029,7 @@ fn a_validated_extensionless_channel_hands_off_as_dash_from_runtime_playback() {
                             if name.as_ref() == "source" {
                                 let url = value.as_ref().and_then(|value| value["url"].as_str());
                                 if url.is_some() {
-                                    *observed.lock().unwrap() = url.map(str::to_owned);
+                                    observed.record(|source| *source = url.map(str::to_owned));
                                 }
                             }
                         }
@@ -4042,18 +4042,17 @@ fn a_validated_extensionless_channel_hands_off_as_dash_from_runtime_playback() {
     step(app.open_guide_groups());
     step(app.press_key("right"));
     choose_fullscreen(app);
-    step(app.wait_outside(
-        "a native viewing capability",
-        Duration::from_secs(10),
-        || {
-            source
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|url| iptv_app::original_player_source(url).is_some())
-        },
-    ));
-    let local = source.lock().unwrap().clone().unwrap();
+    let local = source
+        .wait(
+            app,
+            "a native viewing capability",
+            Duration::from_secs(10),
+            |url| {
+                url.as_ref()
+                    .is_some_and(|url| iptv_app::original_player_source(url).is_some())
+            },
+        )
+        .unwrap();
     let (address, path) = local
         .strip_prefix("http://")
         .unwrap()

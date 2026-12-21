@@ -14,7 +14,7 @@
 //! picked from files.
 
 use crate::AppHeadlessExt;
-use std::sync::{Arc, Mutex};
+use crate::recorded::Recorded;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::headless::Headless;
@@ -93,13 +93,13 @@ fn playlist(guide: &str) -> String {
 
 /// The streams the player was given, in order (a retry of the same
 /// stream is not a new one).
-type Tuned = Arc<Mutex<Vec<String>>>;
+type Tuned = Recorded<Vec<String>>;
 
 fn watch_tunes(
     app: &mut Headless,
     mut observe: impl FnMut(&nsh_core::MountBatch) + Send + 'static,
 ) -> Tuned {
-    let tuned: Tuned = Arc::default();
+    let tuned = Tuned::default();
     let seen = tuned.clone();
     app.observe(move |_, batch| {
         observe(batch);
@@ -110,20 +110,17 @@ fn watch_tunes(
                         && let Some(source) = value.as_ref().map(crate::support::upstream_source)
                         && let Some(url) = source["url"].as_str()
                     {
-                        let mut seen = seen.lock().unwrap();
-                        if seen.last().map(String::as_str) != Some(url) {
-                            seen.push(url.to_owned());
-                        }
+                        seen.record(|seen| {
+                            if seen.last().map(String::as_str) != Some(url) {
+                                seen.push(url.to_owned());
+                            }
+                        });
                     }
                 }
             }
         }
     });
     tuned
-}
-
-fn streams(t: &Tuned) -> Vec<String> {
-    t.lock().unwrap().clone()
 }
 
 /// The tablet with the generated playlist imported, the switch delay at
@@ -194,12 +191,13 @@ fn start_with(
 }
 
 /// Channel `n` plays full screen, tuned by two taps on its row.
-fn full_screen(app: &mut Headless, tuned: &Tuned, n: usize) {
+fn full_screen(app: &mut Headless, tuned: &Tuned, n: usize) -> Vec<String> {
     let row = format!("text:{}", name(n));
     step(app.press(&row));
-    tunes(app, tuned, n, "the channel plays in the preview");
+    let opened = tunes(app, tuned, n, "the channel plays in the preview");
     step(app.press(&row));
     wide(app);
+    opened
 }
 
 /// The video fills the screen.
@@ -215,10 +213,10 @@ fn wide(app: &mut Headless) {
 /// The switch delay passes: channel `n`'s stream opens (authorized on a
 /// worker, while the clock stands still).
 #[track_caller]
-fn tunes(app: &mut Headless, tuned: &Tuned, n: usize, what: &str) {
+fn tunes(app: &mut Headless, tuned: &Tuned, n: usize, what: &str) -> Vec<String> {
     step(app.run_for(DELAY + Duration::from_millis(100)));
     let want = url(n);
-    step(app.wait_outside(what, WAIT, || tuned.lock().unwrap().last() == Some(&want)));
+    tuned.wait(app, what, WAIT, |streams| streams.last() == Some(&want))
 }
 
 /// Cross the switch deadline and check dispatch before a worker can hide
@@ -441,8 +439,7 @@ fn preview_top(app: &Headless) -> f32 {
 fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
     let Some(home) = isolated!() else { return };
     let (mut app, tuned) = start(&home, &[]);
-    full_screen(&mut app, &tuned, 3);
-    let opened = streams(&tuned).len();
+    let opened = full_screen(&mut app, &tuned, 3).len();
 
     // Up past the threshold, held: the banner of the channel Ch+ tunes
     // (the next channel) follows the finger.
@@ -493,11 +490,9 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
         banner_names(&app, 4),
         "the banner names channel four at once"
     );
-    assert_eq!(
-        streams(&tuned).len(),
-        opened,
-        "nothing tunes before the delay"
-    );
+    tuned.never("nothing tunes before the delay", |streams| {
+        streams.len() != opened
+    });
     tunes(&mut app, &tuned, 4, "swipe up: Ch+");
 
     // Down: Ch−, back to three.
@@ -530,7 +525,7 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
     assert!(banner_names(&app, 4), "the lift alone swiped up");
     tunes(&mut app, &tuned, 4, "a swipe reported only at its lift");
     swipe(&mut app, 300.0);
-    tunes(&mut app, &tuned, 3, "swipe down again");
+    let opened = tunes(&mut app, &tuned, 3, "swipe down again").len();
 
     // A platform that reports no press after a swipe (iOS's ends with the
     // finger's movement): a keyboard's or a screen reader's press after it
@@ -560,7 +555,6 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
     // A swipe brought back, one from the bottom edge, one from the top
     // edge and a horizontal drag change nothing.
     let requests = iptv_app::main_tune_requests();
-    let opened = streams(&tuned).len();
     let mid = (SCREEN.0 / 2.0, 400.0);
     finger(&mut app, mid, &[(mid.0, 100.0), (mid.0, 395.0)], false);
     // (Each of these three is a tap for Android's press: two of them hide
@@ -572,7 +566,7 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
     assert!(!app.screen().matches("id:swipe-preview").unwrap());
     assert!(!banner_names(&app, 2) && !banner_names(&app, 4));
     quiet(&mut app, requests);
-    assert_eq!(streams(&tuned).len(), opened, "none of them tuned");
+    tuned.never("none of them tuned", |streams| streams.len() != opened);
 
     // A chooser takes delivery mid-swipe without leaving full screen:
     // no End/Cancel need reach video. Dismissing it must not resurrect a
@@ -592,11 +586,9 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
     press_video(&mut app, 0);
     app.settle();
     quiet(&mut app, requests);
-    assert_eq!(
-        streams(&tuned).len(),
-        opened,
-        "interrupted swipe never tunes"
-    );
+    tuned.never("interrupted swipe never tunes", |streams| {
+        streams.len() != opened
+    });
 
     // Neither video nor its ancestor saw the interrupted finger's lift.
     // iOS gives the next contact a fresh ID, not the old helper's ID 1.
@@ -608,12 +600,11 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
         "a new pointer recovers after the chooser",
     );
     finger_id(&mut app, 4, mid, &[(mid.0, mid.1 + 300.0)], false);
-    tunes(&mut app, &tuned, 3, "return before the burst");
+    let opened = tunes(&mut app, &tuned, 3, "return before the burst").len();
 
     // A burst of swipes up: only the last channel's stream opens, after
     // the delay. Three up from three wraps to one.
     let requests = iptv_app::main_tune_requests();
-    let opened = streams(&tuned).len();
     let opens = iptv_app::player_opens(0);
     for _ in 0..3 {
         swipe(&mut app, -300.0);
@@ -623,16 +614,20 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
         "the banner follows the burst: {:?}",
         app.screen().texts()
     );
-    assert_eq!(streams(&tuned).len(), opened, "the burst opens nothing yet");
-    tunes(&mut app, &tuned, 1, "the burst's last channel");
+    tuned.never("the burst opens nothing yet", |streams| {
+        streams.len() != opened
+    });
+    let after = tunes(&mut app, &tuned, 1, "the burst's last channel");
+    assert_eq!(&after[opened..], &[url(1)], "only the last channel opens");
     quiet(&mut app, requests + 1);
-    let after: Vec<_> = streams(&tuned).into_iter().skip(opened).collect();
-    assert_eq!(after, [url(1)], "only the burst's last channel opens");
+    tuned.never("no delayed tune after the burst", |streams| {
+        streams != &after
+    });
+    let opened = after.len();
     assert_eq!(iptv_app::player_opens(0), opens + 1);
 
     // Ch− wraps from one to five. The swipe starts from that pending
     // channel, and Ch+ in turn starts from the swipe's pending channel.
-    let opened = streams(&tuned).len();
     let opens = iptv_app::player_opens(0);
     let requests = iptv_app::main_tune_requests();
     step(app.press_remote(RemoteKey::ChannelDown));
@@ -643,32 +638,32 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
     step(app.press_remote(RemoteKey::ChannelUp));
     assert!(banner_names(&app, 5), "Ch+ follows the pending swipe");
     step(app.run_for(DELAY - Duration::from_millis(100)));
-    assert_eq!(
-        streams(&tuned).len(),
-        opened,
-        "only the last input's switch delay can open a stream"
+    tuned.never(
+        "only the last input's switch delay can open a stream",
+        |streams| streams.len() != opened,
     );
-    tunes(&mut app, &tuned, 5, "the mixed burst's last channel");
+    let after = tunes(&mut app, &tuned, 5, "the mixed burst's last channel");
+    assert_eq!(&after[opened..], &[url(5)], "only the last channel opens");
     quiet(&mut app, requests + 1);
-    assert_eq!(&streams(&tuned)[opened..], &[url(5)]);
+    tuned.never("no delayed tune after the burst", |streams| {
+        streams != &after
+    });
     assert_eq!(iptv_app::player_opens(0), opens + 1);
 
+    let opened = after.len();
     // Multiview: a swipe on the video under it changes nothing.
     step(app.press("id:video"));
     step(app.wait_for("label:Multiview"));
     step(app.press("label:Multiview"));
     step(app.wait_for("id:multiview-picker"));
     let requests = iptv_app::main_tune_requests();
-    let opened = streams(&tuned).len();
     swipe(&mut app, -300.0);
     swipe(&mut app, 300.0);
     assert!(!app.screen().matches("id:swipe-preview").unwrap());
     quiet(&mut app, requests);
-    assert_eq!(
-        streams(&tuned).len(),
-        opened,
-        "no swipe zapping in multiview"
-    );
+    tuned.never("no swipe zapping in multiview", |streams| {
+        streams.len() != opened
+    });
 
     // Exercise a tile's actual touch path after the second player opens.
     let second = format!("id:multiview-picker >> text:/  {}$/", name(2));
@@ -676,10 +671,9 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
     step(app.press(&second));
     step(app.wait_for_gone("id:multiview-picker", WAIT));
     let second_url = url(2);
-    step(app.wait_outside("both multiview streams open", WAIT, || {
-        (0..2).all(iptv_app::player_has_source) && streams(&tuned).last() == Some(&second_url)
-    }));
-    let opened = streams(&tuned);
+    let opened = tuned.wait(&mut app, "both multiview streams open", WAIT, |streams| {
+        (0..2).all(iptv_app::player_has_source) && streams.last() == Some(&second_url)
+    });
     let requests = iptv_app::main_tune_requests();
     let opens = [0, 1].map(iptv_app::player_opens);
     let tile = "id:multiview-tile >> nth=0";
@@ -704,7 +698,9 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
     swipe_without_preview(&mut app, -300.0);
     swipe_without_preview(&mut app, 300.0);
     quiet(&mut app, requests);
-    assert_eq!(streams(&tuned), opened, "a swipe leaves both tiles tuned");
+    tuned.never("a swipe leaves both tiles tuned", |streams| {
+        streams != &opened
+    });
     assert_eq!([0, 1].map(iptv_app::player_opens), opens);
     assert_eq!(app.screen().count("id:multiview-tile").unwrap(), 2);
 }
@@ -721,15 +717,13 @@ fn a_swipe_over_a_replay_keeps_its_place() {
     step(app.press("text:Z1 Past"));
     wide(&mut app);
     let prefix = format!("{}?utc=", url(1));
-    step(
-        app.wait_outside("channel one's replay opens", Duration::from_secs(5), || {
-            streams(&tuned)
-                .last()
-                .is_some_and(|u| u.starts_with(&prefix))
-        }),
+    let replay = tuned.wait(
+        &mut app,
+        "channel one's replay opens",
+        Duration::from_secs(5),
+        |streams| streams.last().is_some_and(|u| u.starts_with(&prefix)),
     );
     let requests = iptv_app::main_tune_requests();
-    let replay = streams(&tuned);
     assert!(
         replay
             .last()
@@ -741,7 +735,7 @@ fn a_swipe_over_a_replay_keeps_its_place() {
     assert!(!app.screen().matches("id:swipe-preview").unwrap());
     assert!(!app.screen().matches("id:player-banner").unwrap());
     quiet(&mut app, requests);
-    assert_eq!(streams(&tuned), replay, "a replay takes no swipe");
+    tuned.never("a replay takes no swipe", |streams| streams != &replay);
 }
 
 #[test]
@@ -754,13 +748,12 @@ fn with_swiping_off_the_buttons_and_accessibility_actions_still_zap() {
             ("player.info_on_switch", Value::Bool(false)),
         ],
     );
-    full_screen(&mut app, &tuned, 3);
+    let opened = full_screen(&mut app, &tuned, 3).len();
     let requests = iptv_app::main_tune_requests();
-    let opened = streams(&tuned).len();
     swipe(&mut app, -300.0);
     assert!(!app.screen().matches("id:swipe-preview").unwrap());
     quiet(&mut app, requests);
-    assert_eq!(streams(&tuned).len(), opened, "the swipe is off");
+    tuned.never("the swipe is off", |streams| streams.len() != opened);
 
     // The play bar's next button, beside Play/Pause: the bar's line names
     // channel four at once.
@@ -775,7 +768,7 @@ fn with_swiping_off_the_buttons_and_accessibility_actions_still_zap() {
             .unwrap(),
         "the bar names channel four at once"
     );
-    assert_eq!(streams(&tuned).len(), opened, "it waits for the delay");
+    tuned.never("it waits for the delay", |streams| streams.len() != opened);
     tunes(&mut app, &tuned, 4, "next: Ch+");
     step(app.press("id:play-bar-previous-channel"));
     tunes(&mut app, &tuned, 3, "previous: Ch−");
@@ -785,12 +778,13 @@ fn with_swiping_off_the_buttons_and_accessibility_actions_still_zap() {
     step(app.press_remote(RemoteKey::ChannelUp));
     tunes(&mut app, &tuned, 4, "ChannelUp agrees with Next channel");
     step(app.press_remote(RemoteKey::ChannelDown));
-    tunes(
+    let opened = tunes(
         &mut app,
         &tuned,
         3,
         "ChannelDown agrees with Previous channel",
-    );
+    )
+    .len();
     if !app.screen().matches("id:play-bar-next-channel").unwrap() {
         step(app.press("id:video"));
     }
@@ -798,12 +792,13 @@ fn with_swiping_off_the_buttons_and_accessibility_actions_still_zap() {
 
     // Rapid consecutive presses before the switch delay skip channels and open
     // only the final stream (3 -> 4 -> 5).
-    let opened = streams(&tuned).len();
     step(app.press("id:play-bar-next-channel"));
     step(app.press("id:play-bar-next-channel"));
-    assert_eq!(streams(&tuned).len(), opened, "burst waits for the delay");
-    tunes(&mut app, &tuned, 5, "double next: Ch+ twice");
-    assert_eq!(&streams(&tuned)[opened..], &[url(5)]);
+    tuned.never("burst waits for the delay", |streams| {
+        streams.len() != opened
+    });
+    let after = tunes(&mut app, &tuned, 5, "double next: Ch+ twice");
+    assert_eq!(&after[opened..], &[url(5)], "only the last channel opens");
     step(app.press("id:play-bar-previous-channel"));
     step(app.press("id:play-bar-previous-channel"));
     tunes(&mut app, &tuned, 3, "double previous back to 3");
@@ -834,12 +829,11 @@ fn with_swiping_off_the_buttons_and_accessibility_actions_still_zap() {
 fn a_second_finger_on_the_play_bar_cancels_the_video_swipe() {
     let Some(home) = isolated!() else { return };
     let (mut app, tuned) = start(&home, &[]);
-    full_screen(&mut app, &tuned, 3);
+    let opened = full_screen(&mut app, &tuned, 3).len();
     step(app.press("id:video"));
     step(app.wait_for("id:play-bar-play-pause"));
     let requests = iptv_app::main_tune_requests();
     let opens = iptv_app::player_opens(0);
-    let opened = streams(&tuned).len();
     let (video, path) = video_path(&app);
     touch(
         &mut app,
@@ -890,21 +884,21 @@ fn a_second_finger_on_the_play_bar_cancels_the_video_swipe() {
         1_650.0,
     );
     quiet(&mut app, requests);
-    assert_eq!(streams(&tuned).len(), opened, "two fingers never tune");
+    tuned.never("two fingers never tune", |streams| streams.len() != opened);
     swipe(&mut app, -300.0);
-    tunes(
+    let opened = tunes(
         &mut app,
         &tuned,
         4,
         "a fresh single-finger swipe still works",
-    );
+    )
+    .len();
     assert_eq!(iptv_app::main_tune_requests(), requests + 1);
     assert_eq!(iptv_app::player_opens(0), opens + 1);
 
     // Reverse the order: a finger already held on a sibling control
     // prevents a second finger from starting a video swipe at all.
     step(app.wait_for("id:play-bar-play-pause"));
-    let opened = streams(&tuned).len();
     let (button, button_path) = element_path(&app, "id:play-bar-play-pause");
     touch_pointer(
         &mut app,
@@ -950,10 +944,9 @@ fn a_second_finger_on_the_play_bar_cancels_the_video_swipe() {
         2_650.0,
     );
     quiet(&mut app, requests + 1);
-    assert_eq!(
-        streams(&tuned).len(),
-        opened,
-        "a held control also blocks a second finger's swipe"
+    tuned.never(
+        "a held control also blocks a second finger's swipe",
+        |streams| streams.len() != opened,
     );
 }
 
@@ -961,8 +954,7 @@ fn a_second_finger_on_the_play_bar_cancels_the_video_swipe() {
 fn a_reused_pointer_recovers_after_both_multitouch_lifts_are_lost() {
     let Some(home) = isolated!() else { return };
     let (mut app, tuned) = start(&home, &[]);
-    full_screen(&mut app, &tuned, 3);
-    let opened = streams(&tuned).len();
+    let opened = full_screen(&mut app, &tuned, 3).len();
     finger_id(&mut app, 1, (640.0, 600.0), &[(640.0, 200.0)], true);
     assert!(app.screen().matches("id:swipe-preview").unwrap());
     let (video, path) = video_path(&app);
@@ -976,7 +968,9 @@ fn a_reused_pointer_recovers_after_both_multitouch_lifts_are_lost() {
     );
     app.settle();
     assert!(!app.screen().matches("id:swipe-preview").unwrap());
-    assert_eq!(streams(&tuned).len(), opened, "the second finger canceled");
+    tuned.never("the second finger canceled", |streams| {
+        streams.len() != opened
+    });
 
     // Both End/Cancel packets are lost, without changing any app overlay or
     // swipe-admission state. Exercise ID reuse at the event boundary as a
@@ -1021,10 +1015,9 @@ fn a_reused_pointer_recovers_after_both_multitouch_lifts_are_lost() {
 fn a_new_pointer_tap_clears_a_swipe_whose_lift_was_lost() {
     let Some(home) = isolated!() else { return };
     let (mut app, tuned) = start(&home, &[]);
-    full_screen(&mut app, &tuned, 3);
+    let opened = full_screen(&mut app, &tuned, 3).len();
     step(app.run_for(Duration::from_secs(15)));
     assert!(!app.screen().matches("id:play-bar-layer").unwrap());
-    let opened = streams(&tuned).len();
     finger_id(&mut app, 1, (640.0, 600.0), &[(640.0, 200.0)], true);
     assert!(app.screen().matches("id:swipe-preview").unwrap());
 
@@ -1051,7 +1044,9 @@ fn a_new_pointer_tap_clears_a_swipe_whose_lift_was_lost() {
     );
     lift_press(&mut app);
     step(app.wait_for("id:play-bar-layer"));
-    assert_eq!(streams(&tuned).len(), opened, "the fresh tap never tunes");
+    tuned.never("the fresh tap never tunes", |streams| {
+        streams.len() != opened
+    });
     finger_id(&mut app, 4, (640.0, 600.0), &[(640.0, 200.0)], false);
     tunes(
         &mut app,

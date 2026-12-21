@@ -35,28 +35,24 @@ fn playback_diagnostics_switch_updates_the_mounted_player_and_persists() {
     let props = props.unwrap();
     let app = &mut fixture.app;
     let path = fixture.path.with_file_name("settings.json");
-    let observed = |enabled| {
-        props
-            .lock()
-            .unwrap()
-            .get(iptv_player_mpv::PLAYBACK_DIAGNOSTICS_PROP)
-            .and_then(serde_json::Value::as_bool)
-            == Some(enabled)
+    let wait = |app: &mut Headless, enabled| {
+        props.wait(
+            app,
+            "player receives diagnostics preference",
+            Duration::from_secs(5),
+            |p| {
+                p.get(iptv_player_mpv::PLAYBACK_DIAGNOSTICS_PROP)
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(enabled)
+            },
+        );
     };
-    step(
-        app.wait_outside("diagnostics off on startup", Duration::from_secs(5), || {
-            observed(false)
-        }),
-    );
+    wait(app, false);
     let player = crate::vod_library::player(app);
     open_settings(app);
     for enabled in [true, false] {
         step(app.press("text:Playback diagnostics"));
-        step(app.wait_outside(
-            "player receives diagnostics preference",
-            Duration::from_secs(5),
-            || observed(enabled),
-        ));
+        wait(app, enabled);
         crate::personalization::saved_settings(app, &path, |settings| {
             settings.bool(
                 iptv_settings::keys::PLAYBACK_DIAGNOSTICS,

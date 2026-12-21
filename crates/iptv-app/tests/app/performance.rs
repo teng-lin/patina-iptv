@@ -1,6 +1,6 @@
 //! Opt-in journey evidence from real isolated scenarios. No media URLs or labels.
+use crate::recorded::Recorded;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use nsh_core::MountItem;
@@ -74,7 +74,7 @@ fn channel_selection_has_one_identified_player_acceptance() {
         !iptv_app::player_has_source(0),
         "no prior stream before selection"
     );
-    let seen = Arc::new(Mutex::new(BTreeMap::new()));
+    let seen = Recorded::<BTreeMap<u64, u64>>::default();
     let into = seen.clone();
     fixture.app.observe(move |_, batch| {
         for item in &batch.items {
@@ -83,7 +83,7 @@ fn channel_selection_has_one_identified_player_acceptance() {
                     if key.as_ref() == "source"
                         && let Some(token) = value.as_ref().and_then(|v| v["token"].as_u64())
                     {
-                        *into.lock().unwrap().entry(token).or_insert(0_u64) += 1;
+                        into.record(|counts| *counts.entry(token).or_default() += 1);
                     }
                 }
             }
@@ -99,19 +99,19 @@ fn channel_selection_has_one_identified_player_acceptance() {
         fixture.app.wait(delay).unwrap();
     }
     fixture.app.run_for(delay).unwrap();
-    fixture
-        .app
-        .wait_outside(
-            "identified player acceptance",
-            Duration::from_secs(10),
-            || !seen.lock().unwrap().is_empty(),
-        )
-        .unwrap();
+    let evidence = seen.wait(
+        &mut fixture.app,
+        "identified player acceptance",
+        Duration::from_secs(10),
+        |counts| !counts.is_empty(),
+    );
     let at_us = journey.elapsed();
     // Check that a second debounce interval cannot submit another token.
     fixture.app.run_for(delay).unwrap();
     crate::personalization::observe_native_workers(&mut fixture.app);
-    let evidence = seen.lock().unwrap();
+    seen.never("another submission after the debounce", |counts| {
+        counts != &evidence
+    });
     assert_eq!(evidence.len(), 1, "one selected source token");
     let (&token, &count) = evidence.first_key_value().unwrap();
     assert_eq!(count, 1, "one native source submission");

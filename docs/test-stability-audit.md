@@ -1,5 +1,57 @@
 # Test stability audit
 
+## Observer follow-up, 20 December 2026
+
+At `77fd332ca` (#1314), the architecture check allowed 35 calls to
+`.observe(...)` with direct locks in 31 app test files. All 35 now use
+[`Recorded`](../crates/iptv-app/tests/app/recorded.rs). The check now
+requires zero direct locks. These counts measure code patterns. They
+do not establish how often a test failed.
+
+The table names files under `crates/iptv-app/tests/app` without the Rust
+extension. Each had one site except where a count appears in parentheses.
+
+| Evidence to check | Sites | Files |
+| --- | ---: | --- |
+| Playback source, stop, handoff and cancellation | 9 | archive_external, casting, combined_playlists (3), combined_resume, cov_data_player, sports_playback, stalker_cancel |
+| Window and player identity, lifecycle and mode | 6 | desktop_workflows, guide_player_windows, ipad_windows, multiview_menu, pip_control, rate_match |
+| Repair, recovery, settings and restricted actions | 4 | foundation_repair, guide_check_recovery, interface_languages, parental |
+| Selection, ordering and tune history | 4 | personalization_order, personalization_playback, personalization_selection, personalization_zapping |
+| Input and playback across devices | 9 | pointer, tablet_gestures, tablet_journey, touch_zap, tv_remote_journey (2), tv_replay, vod_library (2) |
+| Work counts and latency | 3 | guide_scroll_cost, performance, store_latency |
+
+A screen transition alone can precede the recorded event. Seven calls in
+`foundation_repair`, `personalization_order` and `tv_remote_journey` now
+require both facts on one poll. The helper clones the matching state under
+the same lock. A deterministic regression stages a write after the match.
+In isolated copies of the helper, rereading after the wait returned 3
+instead of 2, and ignoring screen readiness accepted a premature poll.
+The regression rejected both changes.
+
+The architecture check covers direct lock syntax in observer arguments.
+It cannot follow every delegated writer, establish freshness for repeated
+equal values or prove that a negative check waited long enough. The AnTT
+model covers the observation protocol. Each Rust caller still needs a
+predicate that distinguishes its own event.
+
+On Linux, 237 selected cases passed both with and without added load.
+Another 442 passed across the changed modules. Both ignored database
+budgets passed separately, one at a time. That covers 681 distinct cases.
+The eight cases below ran 20 times per condition including the broad run.
+Eight test threads shared eight CPUs with one busy process per CPU in
+the loaded runs. These runs sample schedules and cannot rule out a race.
+
+```text
+casting::a_validated_extensionless_channel_hands_off_as_dash_from_runtime_playback
+interface_languages::a_settings_write_failure_is_localized_once_and_keeps_the_previous_value
+performance::channel_selection_has_one_identified_player_acceptance
+personalization_order::fullscreen_channel_order_preserves_the_focused_channel
+personalization_selection::explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves
+recorded::a_writer_after_the_match_cannot_replace_the_returned_observation
+recorded::contract::observer_wait_replays_tune_prefixes
+tv_remote_journey::a_desktop_favorite_remap_holds_repeats_and_restores_menu_navigation
+```
+
 ## Contract caller audit, 20 December 2026
 
 This follow-up traces the [twelve contracts](../contracts/stability/README.md#coverage-matrix)
@@ -71,8 +123,8 @@ clock settings and no injected boundary delays. Controlled mutations ran
 separately. No naturally occurring flake was needed to demonstrate either
 false pass.
 
-The next inspection queue starts with the 35 remaining mutex-backed
-observers in 31 files listed in `architecture/stability.rs`. Cross-reference
+The observer follow-up above covers the 35 mutex-backed observers in this
+baseline. The next step is to cross-reference
 the baseline's 22 `.assert_quiet(` and 29 `.never(` call sites with the event
 that concludes each operation. These are candidate counts. Check the three
 remaining `pace_socket_clock` users separately under real TCP load, and

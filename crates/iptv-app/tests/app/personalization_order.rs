@@ -636,35 +636,36 @@ fn fullscreen_channel_order(home: crate::isolated::Home, overlay: bool) {
             .set("guide.browse_mode", iptv_settings::Value::choice("overlay"))
             .unwrap();
     }
-    let visibility = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+    let visibility = crate::recorded::Recorded::<std::collections::HashMap<_, _>>::default();
     let observed = visibility.clone();
     let mut f = start_with_setup(home, settings, move |app| {
         app.observe(move |_, batch| {
             for item in &batch.items {
                 if let nsh_core::MountItem::ViewProps { id, props } = item {
-                    observed
-                        .lock()
-                        .unwrap()
-                        .insert(*id, props.accessibility.hidden);
+                    observed.record(|visible| {
+                        visible.insert(*id, props.accessibility.hidden);
+                    });
                 }
             }
         });
     });
     let app = &mut f.app;
-    let list_is_hidden = |screen: &nsh_testing::Screen| {
+    let list_is_hidden = |screen: &nsh_testing::Screen,
+                          visibility: &std::collections::HashMap<_, _>| {
         screen
             .layout_nodes()
             .iter()
             .find(|node| node.test_id.as_deref() == Some("channel-list-layer"))
-            .and_then(|node| visibility.lock().unwrap().get(&node.id).copied())
+            .and_then(|node| visibility.get(&node.id).copied())
     };
     group(app, "News");
     crate::browse_fixture::choose_fullscreen(app);
     step(app.press_key("left"));
-    step(
-        app.wait_until("the channel list opens", Duration::from_secs(5), |screen| {
-            list_is_hidden(screen) == Some(false)
-        }),
+    visibility.wait_with_screen(
+        app,
+        "the channel list opens",
+        Duration::from_secs(5),
+        |screen, state| list_is_hidden(screen, state) == Some(false),
     );
     step(app.wait_for("id:channel-list >> text:/^1  Local A/"));
     step(app.press_key("m"));
@@ -677,11 +678,12 @@ fn fullscreen_channel_order(home: crate::isolated::Home, overlay: bool) {
 
     // OK on the already playing, still focused A closes the list.
     step(app.press_key("enter"));
-    step(app.wait_until(
+    visibility.wait_with_screen(
+        app,
         "the channel list closes",
         Duration::from_secs(5),
-        |screen| list_is_hidden(screen) == Some(true),
-    ));
+        |screen, state| list_is_hidden(screen, state) == Some(true),
+    );
 
     // Target B from the player list while A keeps playing.
     let opens = iptv_app::player_opens(0);
@@ -694,11 +696,12 @@ fn fullscreen_channel_order(home: crate::isolated::Home, overlay: bool) {
     };
     let id = player(app).id;
     step(app.press_key("left"));
-    step(app.wait_until(
+    visibility.wait_with_screen(
+        app,
         "the channel list reopens",
         Duration::from_secs(5),
-        |screen| list_is_hidden(screen) == Some(false),
-    ));
+        |screen, state| list_is_hidden(screen, state) == Some(false),
+    );
     step(app.press_key("up"));
     step(app.press_key("m"));
     step(app.press("id:menu-panel >> text:Reorder channel"));

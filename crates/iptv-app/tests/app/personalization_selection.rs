@@ -1,11 +1,9 @@
 use crate::personalization;
+use crate::recorded::Recorded;
 use iptv_settings::Settings;
 use nsh_core::MountItem;
 use personalization::*;
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::time::Duration;
 fn full(app: &crate::headless::Headless) -> bool {
     app.screen()
         .layout_nodes()
@@ -23,7 +21,7 @@ fn explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves() {
     let Some(home) = isolated!() else { return };
     let mut f = start(home, Settings::new());
     let app = &mut f.app;
-    let opened: Arc<Mutex<Vec<String>>> = Arc::default();
+    let opened = Recorded::<Vec<String>>::default();
     let seen = opened.clone();
     app.observe(move |_, b| {
         for item in &b.items {
@@ -33,7 +31,7 @@ fn explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves() {
                         && let Some(source) = v.as_ref().map(crate::support::upstream_source)
                         && let Some(url) = source["url"].as_str()
                     {
-                        seen.lock().unwrap().push(url.into());
+                        seen.record(|urls| urls.push(url.into()));
                     }
                 }
             }
@@ -43,11 +41,13 @@ fn explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves() {
     step(app.press_key("enter"));
     step(app.run_for(Duration::from_millis(499)));
     observe_native_workers(app);
-    assert!(opened.lock().unwrap().is_empty());
+    opened.never("no tune expected", |urls| !urls.is_empty());
     step(app.run_for(Duration::from_millis(1)));
     assert!(!full(app));
-    loaded_stream(app, &opened, "http://example.test/a");
-    assert_eq!(*opened.lock().unwrap(), ["http://example.test/a"]);
+    assert_eq!(
+        loaded_stream(app, &opened, "http://example.test/a"),
+        ["http://example.test/a"]
+    );
     step(app.press_key("enter"));
     assert!(full(app));
     step(app.back());
@@ -59,10 +59,9 @@ fn explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves() {
     step(app.run_for(Duration::from_secs(1)));
     observe_native_workers(app);
     assert!(!full(app));
-    assert_eq!(
-        opened.lock().unwrap().len(),
-        1,
-        "navigation canceled an explicit tune even with autoplay off"
+    opened.never(
+        "navigation canceled an explicit tune even with autoplay off",
+        |urls| urls.len() != 1,
     );
     step(app.press_key("down"));
     step(app.press_key("enter"));
@@ -71,28 +70,22 @@ fn explicit_guide_and_list_choices_debounce_and_cancel_when_focus_leaves() {
     loaded_stream(app, &opened, "http://example.test/b");
     step(app.press_key("enter"));
     assert!(full(app));
-    assert_eq!(
-        opened.lock().unwrap().last().unwrap(),
-        "http://example.test/b"
-    );
+    opened.never("enter kept the chosen channel", |urls| {
+        urls.last().map(String::as_str) != Some("http://example.test/b")
+    });
     step(app.press_key("left"));
     step(app.press_key("down"));
     step(app.press_key("enter"));
     step(app.run_for(Duration::from_millis(500)));
-    loaded_stream(app, &opened, "http://example.test/c");
-    assert_eq!(
-        opened.lock().unwrap().last().unwrap(),
-        "http://example.test/c"
-    );
+    let selected = loaded_stream(app, &opened, "http://example.test/c");
     // The list is closed: OK now opens the player's card, not another selection.
     step(app.press_key("enter"));
     step(app.wait_for("id:player-card"));
     step(app.press_key("left"));
     step(app.press_key("up"));
-    let count = opened.lock().unwrap().len();
     step(app.press_key("enter"));
     step(app.back());
     step(app.run_for(Duration::from_secs(1)));
     observe_native_workers(app);
-    assert_eq!(opened.lock().unwrap().len(), count);
+    opened.never("no more selections", |urls| urls != &selected);
 }
