@@ -47,6 +47,7 @@ jobs:
       credentials: ${{ steps.select.outputs.credentials }}
       credentials_on_host: ${{ steps.select.outputs.credentials_on_host }}
       helpers_full: ${{ steps.select.outputs.helpers_full }}
+      mixed_qualify: ${{ steps.select.outputs.mixed_qualify }}
       actionlint: ${{ steps.select.outputs.actionlint }}
       windows: ${{ steps.select.outputs.windows }}
       android: ${{ steps.select.outputs.android }}
@@ -257,6 +258,12 @@ jobs:
           else
             python3 tools/ci/ownership-contracts.py
           fi
+      - name: Check mixed TSX portable qualification
+        if: needs.plan.outputs.mixed_qualify == 'true'
+        timeout-minutes: 5
+        run: |
+          python3 mixed/qualify_test.py
+          python3 mixed/qualify.py
       - name: Check CI helpers without compiling the application
         if: needs.plan.outputs.helpers_full == 'true'
         env:
