@@ -1,6 +1,7 @@
 //! Same-process app lifetimes. See two-roots-statics.md for the inventory.
 
 use crate::AppHeadlessExt;
+use crate::recordings::has_media_packet;
 use std::{fs, sync::Arc, time::Duration};
 
 use iptv_settings::{Settings, Value};
@@ -269,14 +270,6 @@ fn the_host_stop_waits_for_an_older_roots_write_while_both_are_live() {
     );
     gate.release();
     assert!(iptv_app::host_stop_flush(WAIT));
-}
-
-// NTFS directory entries can report a stale size while the recorder
-// still has the spool open for writing. Observe a fresh handle instead.
-fn has_media_packet(path: &std::path::Path) -> bool {
-    fs::File::open(path)
-        .and_then(|file| file.metadata())
-        .is_ok_and(|metadata| metadata.len() >= 188)
 }
 
 #[test]

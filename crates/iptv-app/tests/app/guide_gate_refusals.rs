@@ -21,15 +21,26 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const BANNER: &str = "id:player-banner";
 pub(crate) const REFUSED: &str = "text:Unblock this channel to play it.";
 
+// These cases issue one blocked attempt per fixture. A preexisting toast
+// cannot acknowledge the action that is about to run.
+#[track_caller]
+pub(crate) fn expect_no_refusal(app: &crate::Headless) {
+    assert!(
+        !app.screen().matches(REFUSED).unwrap(),
+        "stale channel refusal"
+    );
+}
+
 /// Blocks row `row` of the blocked-channel editor (0 = Local A, 1 = Local B)
 /// and waits until the guide has installed the new playback policy, as the
 /// tablet journey does.
-fn block_row(app: &mut crate::Headless, row: usize) {
+fn block_row(app: &mut crate::Headless, row: usize, channel: &str) {
     let row = format!("id:organization-row-{row}");
     crate::personalization::menu(app, "Manage blocked channels…");
     step(app.wait_for(&format!("{row} >> text:Unblocked")));
+    step(app.wait_for(&format!("{row} >> text:{channel}")));
     let installed = iptv_runtime::boundary_delay::hold_next("organization", "installed");
-    step(app.press(&row));
+    step(app.press(&format!("{row} >> text:{channel}")));
     step(app.wait_for(&format!("{row} >> text:Blocked")));
     step(app.wait_outside(
         "channel block applied to the guide",
@@ -41,7 +52,7 @@ fn block_row(app: &mut crate::Headless, row: usize) {
 }
 
 pub(crate) fn block_local_b(app: &mut crate::Headless) {
-    block_row(app, 1);
+    block_row(app, 1, "Local B");
 }
 
 /// Number entry: typing a blocked channel's number is refused with the
@@ -63,6 +74,7 @@ fn a_typed_number_of_a_blocked_channel_stays_on_the_guide() {
     block_local_b(app);
     assert!(!video_full_screen(app), "the guide shows before the number");
 
+    expect_no_refusal(app);
     step(app.press_key("2"));
     step(app.wait_for("id:app-notice >> text:2"));
     // The entry's own timeout: the one app timer this waits on.
@@ -103,6 +115,7 @@ fn a_search_result_for_a_blocked_channel_stays_on_the_guide() {
     step(app.run_for(Duration::from_millis(200)));
     let result = "id:search-screen >> role:button[/Local B/]";
     step(app.wait_for(result));
+    expect_no_refusal(app);
     step(app.press(result));
     step(app.wait_for(REFUSED));
     assert!(
@@ -163,9 +176,10 @@ fn last_channel_to_a_blocked_channel_leaves_the_guide_where_it_was() {
         focused(app, "Local B"),
         "the guide is on the playing channel"
     );
-    block_row(app, 0);
+    block_row(app, 0, "Local A");
     assert!(focused(app, "Local B"), "blocking does not move the guide");
 
+    expect_no_refusal(app);
     step(app.raw_key_tap("MediaTrackPrevious"));
     step(app.wait_for(REFUSED));
     assert_eq!(iptv_app::player_opens(0), 2, "nothing was opened");
@@ -245,7 +259,7 @@ fn a_replay_result_of_a_blocked_channel_stays_on_the_guide() {
     step(app.press("text:Watch"));
     step(app.wait_for_within("text:Show 0", Duration::from_secs(20)));
     step(app.set_environment("desktop layout", |env| env.idiom = Idiom::Desktop));
-    block_row(app, 0);
+    block_row(app, 0, "Test Channel One");
     assert_eq!(iptv_app::player_opens(0), 0, "autoplay is off");
 
     let field = "id:search-field";
@@ -258,6 +272,7 @@ fn a_replay_result_of_a_blocked_channel_stays_on_the_guide() {
     for _ in 0..3 {
         step(app.press_key("down"));
     }
+    expect_no_refusal(app);
     step(app.press_key("enter"));
     step(app.wait_for(REFUSED));
     assert!(

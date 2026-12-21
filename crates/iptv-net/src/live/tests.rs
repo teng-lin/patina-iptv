@@ -2488,53 +2488,66 @@ async fn hls_slow_first_byte_at_one_and_a_half_extinf_completes_without_abort() 
     input.shutdown().await;
 }
 
-/// Connect a player and wait for its reader to be registered at the current
-/// virtual instant. The blocking watchdog holds Tokio's clock while the OS
-/// delivers the loopback connection and request.
+/// These scenarios measure the relay's first-chunk deadline. Drive the real
+/// request parser and reader over a duplex stream so no kernel event competes
+/// with paused time. Register the reader before scheduling the next burst.
 async fn connect_waiting_relay(
     shared: &Arc<Shared>,
 ) -> (
-    tokio::net::TcpStream,
+    tokio::io::DuplexStream,
     tokio::task::JoinHandle<io::Result<tokio::time::Instant>>,
 ) {
-    let (connected, wait_for_connection) = std::sync::mpsc::channel::<()>();
-    let watchdog = tokio::task::spawn_blocking(move || {
-        let _ = wait_for_connection.recv_timeout(Duration::from_secs(2));
-    });
+    let started = tokio::time::Instant::now();
     let reader_id = shared.lock().reader_id;
-    let connect = async {
-        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let addr = listener.local_addr().unwrap();
-        let weak = Arc::downgrade(shared);
-        let server = tokio::spawn(async move {
-            let (socket, _) = listener.accept().await?;
-            serve(socket, "/live.ts", weak, addr.port()).await?;
-            Ok(tokio::time::Instant::now())
-        });
-        let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
-        client
-            .write_all(b"GET /live.ts HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-            .await
-            .unwrap();
+    let (mut client, socket) = tokio::io::duplex(4096);
+    let weak = Arc::downgrade(shared);
+    let server = tokio::spawn(async move {
+        serve(socket, "/live.ts", weak, 4110).await?;
+        Ok(tokio::time::Instant::now())
+    });
+    client
+        .write_all(b"GET /live.ts HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    tokio::time::timeout(FIRST_CHUNK_TIMEOUT, async {
         loop {
             let changed = shared.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
             if shared.lock().reader_id > reader_id {
-                return (client, server);
+                return;
             }
             changed.await;
         }
-    };
-    tokio::select! {
-        relay = connect => {
-            drop(connected);
-            relay
+    })
+    .await
+    .expect("live relay did not register the player reader");
+    assert_eq!(
+        started.elapsed(),
+        Duration::ZERO,
+        "registration consumed the gap"
+    );
+    (client, server)
+}
+
+async fn expect_second_burst(client: &mut tokio::io::DuplexStream, budget: Duration) {
+    tokio::time::timeout(budget, async {
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            assert!(head.len() < 4096, "unterminated relay response");
+            head.push(client.read_u8().await.unwrap());
         }
-        _ = watchdog => panic!("live relay did not register the player reader"),
-    }
+        assert!(
+            head.starts_with(b"HTTP/1.1 200 OK\r\n"),
+            "{:?}",
+            String::from_utf8_lossy(&head)
+        );
+        let mut first_packet = [0; 188];
+        client.read_exact(&mut first_packet).await.unwrap();
+        assert_eq!(first_packet.as_slice(), packet(2));
+    })
+    .await
+    .expect("new reader must receive the second burst before the credited gap expires");
 }
 
 #[tokio::test(start_paused = true)]
@@ -2564,7 +2577,6 @@ async fn serve_waits_through_twelve_second_burst_gap_without_retiring_input() {
     tokio::time::advance(Duration::from_secs(5)).await;
 
     let (mut client, server) = connect_waiting_relay(&shared).await;
-    let _clock = pace_socket_clock();
 
     // Deliver burst 2 after 11 more seconds (11 s wait > 10 s base
     // FIRST_CHUNK_TIMEOUT, still inside 24 s allowed gap).
@@ -2574,16 +2586,7 @@ async fn serve_waits_through_twelve_second_burst_gap_without_retiring_input() {
         sink
     });
 
-    let mut buf = vec![0u8; 512];
-    let n = tokio::time::timeout(Duration::from_secs(15), client.read(&mut buf))
-        .await
-        .expect("GET during allowed burst gap must receive 200 OK")
-        .unwrap();
-    let head = String::from_utf8_lossy(&buf[..n]);
-    assert!(
-        head.starts_with("HTTP/1.1 200 OK\r\n"),
-        "expected 200 OK during allowed burst gap, got: {head:?}"
-    );
+    expect_second_burst(&mut client, Duration::from_secs(15)).await;
     assert!(
         shared.lock().ended.is_none(),
         "healthy bursty input must not be retired"
@@ -2608,7 +2611,6 @@ async fn serve_returns_503_for_silent_input_within_bound() {
     }
     let (mut client, server) = connect_waiting_relay(&shared).await;
     let started = tokio::time::Instant::now();
-    let _clock = pace_socket_clock();
     let finished = tokio::time::timeout(FIRST_CHUNK_TIMEOUT + Duration::from_secs(1), server)
         .await
         .expect("the relay must answer within the first-chunk deadline")
@@ -2697,7 +2699,6 @@ async fn ts_monitor_allowed_gap_stays_anchored_across_idle_ticks_and_covers_cred
     // A second GET arrives at t=5 s (past 2 s pre-roll TTL). Burst 2 arrives at
     // t=24 s (19 s wait > 10 s FIRST_CHUNK_TIMEOUT, still inside 25 s credit).
     let (mut client, server) = connect_waiting_relay(&shared).await;
-    let _clock = pace_socket_clock();
 
     let producer = tokio::spawn(async move {
         tokio::time::sleep_until(t0 + Duration::from_secs(24)).await;
@@ -2705,16 +2706,7 @@ async fn ts_monitor_allowed_gap_stays_anchored_across_idle_ticks_and_covers_cred
         sink
     });
 
-    let mut buf = vec![0u8; 512];
-    let n = tokio::time::timeout(Duration::from_secs(22), client.read(&mut buf))
-        .await
-        .expect("GET at t=5 s must stay alive until credited burst at t=24 s")
-        .unwrap();
-    let head = String::from_utf8_lossy(&buf[..n]);
-    assert!(
-        head.starts_with("HTTP/1.1 200 OK\r\n"),
-        "expected 200 OK for burst at t=24 s, got: {head:?}"
-    );
+    expect_second_burst(&mut client, Duration::from_secs(22)).await;
     let _sink = producer.await.unwrap();
     drop(client);
     drop(keep_alive_reader);

@@ -1000,12 +1000,12 @@ mod tests {
         use iptv_core::recording::{SpaceRefusal, check_space};
 
         const TRACES: &str = include_str!("../../../../contracts/stability/space-traces.tsv");
-        assert_eq!(TRACES.lines().count(), 6);
+        assert_eq!(TRACES.lines().count(), 8);
         let now = 1_800_000_000;
         for line in TRACES.lines() {
             let [case, free_mb, remaining, seconds, admitted] =
                 line.split('\t').collect::<Vec<_>>().try_into().unwrap();
-            // Zero remaining time gives Record now no usable airing end.
+            // Less than one minute left gives Record now no usable airing end.
             let mut request = Request {
                 source: 1,
                 channel: "generated-channel".into(),

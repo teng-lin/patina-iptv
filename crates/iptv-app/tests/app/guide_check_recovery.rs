@@ -729,7 +729,7 @@ fn a_catalog_refresh_keeps_the_open_channel_menu_for_the_same_channel() {
     s.server.serve(guide("Refreshed", &["a1", "a2"]));
     iptv_app::hold_reports(true);
     s.refresh();
-    step(s.app.run_until("refresh report held", IMPORT, |_| {
+    step(s.app.wait_outside("refresh report held", IMPORT, || {
         iptv_app::reports_waiting() > 0
     }));
     to_guide(&mut s.app);
@@ -760,9 +760,12 @@ fn a_refresh_reporting_after_the_guide_was_deleted_does_not_show_it_again() {
     // The refresh has read the guide and waits to report.
     iptv_app::hold_reports(true);
     s.refresh();
-    step(s.app.run_until("the refresh read its guide", IMPORT, |_| {
-        iptv_app::reports_waiting() > 0
-    }));
+    step(
+        s.app
+            .wait_outside("the refresh read its guide", IMPORT, || {
+                iptv_app::reports_waiting() > 0
+            }),
+    );
     to_guide(&mut s.app);
     assert!(s.shows("text:Alpha Now"), "the stored guide is on screen");
     s.delete_guide_data();

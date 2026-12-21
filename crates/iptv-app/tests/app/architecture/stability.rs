@@ -453,6 +453,21 @@ fn stability_counts(file: &Scanned<'_>) -> BTreeMap<String, usize> {
             ] => "system-clock",
             ["sleep", "(", ..] if i == 0 || !matches!(file.tokens[i - 1], "." | "fn") => "sleep",
             [".", "idle", "(", ..] => "idle",
+            // Recorded::wait and run_until take four arguments. A literal
+            // success predicate turns a wait back into an immediate read.
+            [".", "wait" | "run_until", "(", ..] => {
+                let args = call_arguments(rest, 2);
+                let [_, _, _, (start, end)] = args.as_slice() else {
+                    continue;
+                };
+                if !matches!(
+                    closure_parts(&rest[*start..*end]),
+                    Some((_, ["true"] | ["{", "true", "}"]))
+                ) {
+                    continue;
+                }
+                "unconditional-observer-wait"
+            }
             ["occupy_writer", "(", ..] => "timed-writer",
             [".", "notify_waiters", "(", ..] => "notify-waiters",
             ["Instant", "::", "now", "(", ")", "+", duration @ ..]
@@ -529,6 +544,8 @@ fn stability_counts_distinguish_scenarios_and_skip_safe_forms() {
             std::thread::sleep(d);
             sleep(d);
             app.idle(d);
+            seen.wait(app, "settled", WAIT, |_| true);
+            seen.run_until(app, "any", WAIT, move |_value| { true });
             iptv_app::occupy_writer(d);
             latch.notify_waiters();
             let end = std::time::Instant::now() + Duration::from_secs(2);
@@ -543,6 +560,8 @@ fn stability_counts_distinguish_scenarios_and_skip_safe_forms() {
             let example = "app.idle(d); #[ignore] sleep(d)";
             Headless::start_controlled(cfg);
             app.wait_outside("ready", WAIT, || ready());
+            seen.wait(app, "tuned", WAIT, |value| value.ready);
+            app.run_until("three arguments", WAIT, |_| true);
             let end = Instant::now() + crate::isolated::scaled_duration(d);
             let gate = iptv_app::hold_writer();
         }
@@ -553,6 +572,7 @@ fn stability_counts_distinguish_scenarios_and_skip_safe_forms() {
         ("old system-clock", 1),
         ("old sleep", 2),
         ("old idle", 1),
+        ("old unconditional-observer-wait", 2),
         ("old timed-writer", 1),
         ("old notify-waiters", 1),
         ("old unscaled-deadline", 1),
@@ -603,7 +623,6 @@ const OBSERVERS_LOCKING_STATE: &[(&str, usize)] = &[
     ("pip_control.rs", 1),
     ("pointer.rs", 1),
     ("rate_match.rs", 1),
-    ("recordings_transport.rs", 1),
     ("sports_playback.rs", 1),
     ("stalker_cancel.rs", 1),
     ("store_latency.rs", 1),

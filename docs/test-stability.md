@@ -312,6 +312,10 @@ mutation the replay caught and how the schedule was exercised.
   Put the recorded fact itself in the wait condition: wait on the event a fake records, not on a flag it sets just before.
 - **Observers see the whole start:** pausing a controlled start's clock applies the batches the engine has sent by then. On a slow runner that includes the first frame, before a launch's setup hook can call `observe`. The first observer set before anything else is applied gets those batches replayed (`Headless::observe`, #792).
 - **Guardrail:** `observers_record_into_recorded_state` keeps a shrink-only list of observers that lock state of their own.
+  The stability scan also flags a literal `|_| true` in four-argument
+  `wait` and `run_until` calls. A matching value must acknowledge the
+  event. Negative checks need an independent completion signal and history
+  that survives a later clear.
 - **Historical examples:** `tv_remote_journey.rs` (#792), `recordings_transport.rs`, `casting.rs`.
 
 ### 6. Debug-build CPU spikes, unscaled waits, and timing assertions

@@ -23,8 +23,8 @@ Repeat them when the decision or its owner changes.
 | 6 [Release](src/Release.antt) | [3 rows](release-traces.tsv) | Serve after sender drop | Loopback HTTP with queued release, drop or forced expiry. |
 | 7 [Socket](src/Socket.antt) | [11 rows](socket-traces.tsv) | Return success on timeout | Controlled backpressure. The kernel socket pacer has separate tests. |
 | 8 [Report](src/Report.antt) | [121 rows](report-traces.tsv) | Lose release on rearm | Simulated wake for one worker. Threaded tests cover notifications. |
-| 9 [Space](src/Space.antt) | [6 rows](space-traces.tsv) | Refuse an exact fit | Synthetic free bytes and empty library, fixed estimate. |
-| 10 [Image](src/Image.antt) | [5 rows](image-traces.tsv) | Take a shared lock | Real file locks with simulated DiskImages. Native reuse requires macOS. |
+| 9 [Space](src/Space.antt) | [8 rows](space-traces.tsv) | Refuse an exact fit | Synthetic free bytes and empty library, fixed estimate. |
+| 10 [Image](src/Image.antt) | [5 rows](image-traces.tsv) | Take a shared lock | Real file locks with simulated DiskImages. Native reuse also passed on macOS 26.6. |
 | 11 [Metadata](src/Metadata.antt) | [4 rows](metadata-traces.tsv) | Require more than 188 bytes | Open file with frozen directory snapshot. Native NTFS lag unconfirmed. |
 | 12 [Hooks](src/Hooks.antt) | [191 rows](hooks-traces.tsv) | Take the other key | Two registrations. Assumes no key reuse or wraparound. |
 
@@ -178,11 +178,13 @@ pacer always detects kernel progress.
 
 ### Category 9 — Does the recording fit?
 
-Cases A–F give free decimal MB, remaining airing seconds (0 for no usable
+Cases A–H give free decimal MB, remaining airing seconds (0 for no usable
 end), effective seconds and admission. The app selects the window and
 the core checks space at 1 MB per second. The table compares 600 seconds
 and the 3600-second fallback on 700 MB, then checks both exact fits and
-one MB short. The replay bypasses OS free-space discovery.
+one MB short. With 60 MB free, 59 seconds left triggers the fallback and
+refusal, while 60 seconds fits exactly. AnTT checks the window choice
+before admission. The replay bypasses OS free-space discovery.
 
 ### Category 10 — When can the image be reused?
 

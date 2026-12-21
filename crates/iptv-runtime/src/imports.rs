@@ -2327,18 +2327,13 @@ mod shutdown_tests {
             drop(_stage);
             finished_worker.store(true, Ordering::SeqCst);
         }));
+        let budget = std::time::Duration::from_secs(5);
         entered_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(iptv_net::testing::scaled_duration(budget))
             .expect("worker did not reach before_report");
-
-        let wait_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while host.reports_waiting() == 0 {
-            assert!(
-                std::time::Instant::now() < wait_deadline,
-                "worker did not park inside before_report"
-            );
-            std::thread::yield_now();
-        }
+        iptv_net::testing::eventually("worker parked inside before_report", budget, || {
+            host.reports_waiting() > 0
+        });
 
         assert!(
             owner.drain_services(),

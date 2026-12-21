@@ -3011,6 +3011,7 @@ fn play_from_the_sports_guide(test: &str, archive: bool, listings: GuideListings
         wait_text(app, "guide-game-title", CURRENT_GAME);
         assert!(app.screen().matches(listing).unwrap(), "still listed");
         assert!(!app.screen().matches("id:guide-game-notice").unwrap());
+        crate::guide_gate_refusals::expect_no_refusal(app);
         step(app.press(listing));
         step(app.wait_for(crate::guide_gate_refusals::REFUSED));
         assert_eq!(iptv_app::player_opens(0), opens, "nothing was opened");

@@ -11,12 +11,18 @@ from std.Path use refl, ◌≡◌
 --
 -- Explicit OS / storage assumptions:
 --   1. The recorder estimates required space at 1 MB per second of capture.
---   2. Missing airing end falls back to 3600 s (3600 MB).
+--   2. Less than a minute left (including no usable end) falls back to 3600 s.
 --   3. Admission succeeds iff `requested_seconds <= free_mb` (empty library).
 
 pub data OptDur : Type 0 where
   durNone : OptDur
   durSome : ℕ → OptDur
+
+-- record_now_window normalizes the remaining seconds before space admission.
+-- A budget for durSome is valid only after this choice.
+pub data RecordWindow : ℕ → OptDur → Type 0 where
+  window_fallback : (seconds : ℕ) → seconds < 60 → RecordWindow seconds durNone
+  window_airing : (seconds : ℕ) → 60 ≤ seconds → RecordWindow seconds (durSome seconds)
 
 pub fallbackDuration : ℕ
 fallbackDuration = 3600

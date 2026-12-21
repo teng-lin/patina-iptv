@@ -51,8 +51,9 @@ def prefixes(events):
 
 
 # Whitelist complete tokens before interpolation. A string domain lists single characters.
-SPACE_INPUTS = dict(zip('ABCDEF', [
-    ('700', '0'), ('700', '600'), ('599', '600'), ('600', '600'), ('3599', '0'), ('3600', '0'),
+SPACE_INPUTS = dict(zip('ABCDEFGH', [
+    ('700', '0'), ('700', '600'), ('599', '600'), ('600', '600'),
+    ('3599', '0'), ('3600', '0'), ('60', '59'), ('60', '60'),
 ], strict=True))
 # Check all checkpoints along both clock paths, sharing the initial row.
 CLOCK_PATHS = ['-'] + [path[:i] for path in ('PPPPPWF', 'TTTTTWF') for i in range(1, len(path) + 1)]
@@ -67,7 +68,7 @@ TABLES = {
     'Socket': (['H', 'HP', 'HPP', 'HPPC', 'S', 'SA', 'SAA', 'SAAA', 'SAAAA', 'SAAAAA', 'SAAAAAT'],
                ('012345', '012', '01', '012')),
     'Report': (prefixes(trace_proofs.REPORT_EVENTS), ('01',) * 4),
-    'Space': (list(SPACE_INPUTS), (('599', '600', '700', '3599', '3600'), ('0', '600'), ('600', '3600'), '01')),
+    'Space': (list(SPACE_INPUTS), (*zip(*SPACE_INPUTS.values()), ('60', '600', '3600'), '01')),
     'Image': (['-', 'D', 'DG', 'DGU', 'DGUR'], ('01', '01', '01', '012')),
     'Metadata': (['-', 'W', 'WD', 'WH'], (('0', '188'), ('0', '188'), '01', '01')),
     'Hooks': ([t for t in prefixes('ABXY') if t.count('A') <= 1 and t.count('B') <= 1], ('012', '012')),

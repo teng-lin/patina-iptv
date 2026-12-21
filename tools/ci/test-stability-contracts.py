@@ -27,7 +27,7 @@ class Contracts(unittest.TestCase):
         self.assertEqual(sizes, {
             'Target': 5, 'Teardown': 3, 'Clock': 15, 'Freshness': 5,
             'Observer': 3, 'Release': 3, 'Socket': 11, 'Report': 121,
-            'Space': 6, 'Image': 5, 'Metadata': 4, 'Hooks': 191,
+            'Space': 8, 'Image': 5, 'Metadata': 4, 'Hooks': 191,
         })
 
     def test_each_table_needs_every_prefix_once_and_valid_values(self):
