@@ -50,7 +50,9 @@ def resolved_features(target, selection):
         name, _, _ = identity.partition(" ")
         if name not in paths:
             continue
-        if not identity.endswith(f" ({paths[name]})"):
+        # Cargo preserves the spelling of a symlinked sibling checkout.
+        _, separator, source = identity.partition(" (")
+        if not separator or not source.endswith(")") or Path(source[:-1]).resolve() != paths[name].resolve():
             raise ValueError(f"Cargo did not resolve {name} from {paths[name]}")
         enabled = frozenset(filter(None, features.split(",")))
         if name in resolved and resolved[name] != enabled:
