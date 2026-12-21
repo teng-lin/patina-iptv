@@ -201,6 +201,39 @@
       ]
     },
     {
+      "id": "android-tablet-pilot",
+      "kind": "pilot-build",
+      "entry_paths": [
+        "mixed/android/nsh.json",
+        "mixed/android/App.tsx",
+        "mixed/android/bridge/src/lib.rs",
+        "crates/iptv-app/build.rs"
+      ],
+      "marker_checks": [
+        {
+          "path": "mixed/android/App.tsx",
+          "substring": "SettingsBridge.frame(0)"
+        },
+        {
+          "path": "crates/iptv-app/build.rs",
+          "substring": "PATINA_ANDROID_MIXED_UI"
+        }
+      ],
+      "settings_renderer": "tsx-embedded",
+      "compile_status": "tsx-verified",
+      "artifact_status": "tsx-debug-only",
+      "runtime_status": "tsx-unverified",
+      "retirement_ready": false,
+      "evidence_paths": [
+        "mixed/android/build_android.py",
+        "mixed/android/build_android_test.py"
+      ],
+      "blocking_evidence": [
+        "Only an ARM64 development APK has been inspected",
+        "No physical tablet runtime or shipping package verification"
+      ]
+    },
+    {
       "id": "ios-host",
       "kind": "platform-release",
       "entry_paths": [

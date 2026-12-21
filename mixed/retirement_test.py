@@ -53,7 +53,7 @@ class SettingsRetirementGateTests(unittest.TestCase):
             REPO_ROOT, INVENTORY_PATH
         )
         self.assertFalse(can_delete, "Rust Settings renderer must not be deletable yet")
-        self.assertEqual(len(blockers), 14)
+        self.assertEqual(len(blockers), 15)
 
     def test_new_mixed_host_requires_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -177,7 +177,7 @@ class SettingsRetirementGateTests(unittest.TestCase):
         payload = json.loads(buf.getvalue())
         self.assertTrue(payload["ok"])
         self.assertFalse(payload["can_delete"])
-        self.assertEqual(payload["remaining_blockers"], 14)
+        self.assertEqual(payload["remaining_blockers"], 15)
 
 
 if __name__ == "__main__":

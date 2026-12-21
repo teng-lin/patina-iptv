@@ -8,6 +8,8 @@ Run `python3 mixed/retirement.py` to check the host inventory and list remaining
 
 Run `./mixed/tablet-check.sh` to exercise rotation, draft retention, keyboard attachment and stale actions. Run `./mixed/remote-check.sh` to compare native and TSX focus, scrolling, selection and Back behavior. Both use synthetic input and broken bundles to check that regressions are detected. Neither requires a connected device.
 
+The opt-in Android tablet entry uses a single surface and the shared TSX Settings editor. With the Android SDK, pinned NDK and Rust ARM64 target installed, run `python3 mixed/android/build_android.py` and `python3 mixed/android/build_android_test.py`. These verify the generated runner and renderer dependencies. For an ARM64 development APK, set `PATINA_ANDROID_MIXED_UI=1` when running `nsh package mixed/android/App.tsx --target android --abi arm64-v8a`. The pilot has a separate application ID. A debug signature and the embedded bundle have been checked locally. Physical tablet behavior remains unverified.
+
 The pinned Tizen runner constructs a Rust root and has no JavaScript host. Compiling the Rust bridge for WebAssembly only verifies the transport. The macOS build still depends on local runtime libraries and needs separate packaging, signing and interactive checks.
 
 ## Waves 29–31 · Replacement gate
