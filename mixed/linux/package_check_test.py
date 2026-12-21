@@ -162,7 +162,10 @@ class ReleasePackageCheck(unittest.TestCase):
 
     def test_release_cli_packages_verified_artifact_twice(self):
         self.write_manifest()
+        actual = self.root / "actual work"
+        actual.mkdir()
         work = self.root / "work"
+        work.symlink_to(actual, target_is_directory=True)
         mpv = self.root / "mpv"
         mpv.mkdir()
         (mpv / "libmpv.so.2").write_bytes(b"synthetic runtime")

@@ -105,6 +105,13 @@ LIVE_CHECKS: tuple[CommandCheckSpec, ...] = (
         ("windows",),
     ),
     CommandCheckSpec(
+        "ios-preflight-cli-syntax",
+        "mixed/ios/preflight.py",
+        ("--help",),
+        "cli-syntax-check",
+        ("ios",),
+    ),
+    CommandCheckSpec(
         "macos-package-cli-syntax",
         "mixed/macos/package.py",
         ("--help",),
@@ -133,7 +140,7 @@ UNRUN_HOST_GATES: dict[str, tuple[str, str]] = {
     ),
     "ios": (
         "iOS",
-        "iOS/iPadOS TSX embedding (unsupported) and physical device QA",
+        "mixed/ios/preflight_test.py (offline Cargo graph), iOS/iPadOS embedding and device QA",
     ),
 }
 
@@ -145,7 +152,8 @@ def _discover_mixed_tests(repo_root: Path) -> set[str]:
     found: set[str] = set()
     for path in sorted(mixed_dir.rglob("*_test.py")):
         rel = path.relative_to(repo_root).as_posix()
-        if rel == "mixed/qualify_test.py":
+        # The iOS graph suite needs the pinned sibling and a populated Cargo cache.
+        if rel in ("mixed/qualify_test.py", "mixed/ios/preflight_test.py"):
             continue
         found.add(rel)
     return found
