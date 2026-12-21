@@ -83,6 +83,15 @@ class Workflows(unittest.TestCase):
         # Workflow lint precedes the expensive compiler/NSH helper setup.
         self.assertLess(helpers.index("Lint workflow definitions"), helpers.index("Read the compiler and NSH pins"))
 
+    def test_helpers_run_mixed_portable_qualification_when_planned(self):
+        text = (ROOT / ".github/workflows/validation.yml").read_text()
+        self.assertIn("mixed_qualify: ${{ steps.select.outputs.mixed_qualify }}", text)
+        helpers = text.split("  helpers:\n", 1)[1].split("  host:\n", 1)[0]
+        step = helpers.split("      - name: Check mixed TSX portable qualification\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: needs.plan.outputs.mixed_qualify == 'true'", step)
+        self.assertIn("python3 mixed/qualify_test.py", step)
+        self.assertIn("python3 mixed/qualify.py", step)
+
     def test_every_pull_request_runs_the_changelog_guard_from_the_base_branch(self):
         text = (ROOT / ".github/workflows/validation.yml").read_text()
         helpers = text.split("  helpers:\n", 1)[1].split("  host:\n", 1)[0]
