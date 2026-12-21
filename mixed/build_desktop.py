@@ -86,16 +86,16 @@ def _verify_profile(app, binary, profile):
     if profile not in PROFILES:
         raise ValueError(f"Unsupported profile: {profile!r}")
     meta = app.get("profile")
-    parts = {part.lower() for part in binary.parts}
+    output_dir = binary.parent.name.lower()
     if profile == "release":
         if (
             not isinstance(meta, dict)
             or meta.get("test") is not False
             or meta.get("debug_assertions") is not False
-            or str(meta.get("opt_level", "0")) == "0"
+            or meta.get("opt_level") not in ("1", "2", "3", "s", "z")
         ):
             raise ValueError("Unexpected cargo metadata for release profile build")
-        if "debug" in parts or "release" not in parts:
+        if output_dir != "release":
             raise ValueError(f"Unexpected binary path for release path: {binary}")
         return str(meta.get("opt_level")), False
     if meta is not None:
@@ -105,7 +105,7 @@ def _verify_profile(app, binary, profile):
             or meta.get("debug_assertions") is False
         ):
             raise ValueError("Unexpected cargo metadata for debug profile build")
-    if "release" in parts:
+    if output_dir == "release":
         raise ValueError(f"Unexpected binary path for debug profile: {binary}")
     opt_level = str(meta.get("opt_level", "0")) if isinstance(meta, dict) else "0"
     debug_assertions = bool(meta.get("debug_assertions", True)) if isinstance(meta, dict) else True
