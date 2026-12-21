@@ -442,6 +442,33 @@ fn unused_screen_wait_until_detector_follows_helpers_and_reports_unknown_forms()
     assert_eq!(screen_ignoring(source), (2, 2));
 }
 
+/// A dropped submit leaves the database empty too. Recognize the adjacent
+/// statements in the app harness, without inferring what a helper does or
+/// treating an unrelated empty collection as a database read.
+fn empty_database_after_submit(submit: &[&str]) -> bool {
+    let Some(tail) = submit.get(group_end(submit, 2) + 1..) else {
+        return false;
+    };
+    let assertion = match tail {
+        [")", ";", rest @ ..] | [".", "unwrap", "(", ")", ";", rest @ ..] => rest,
+        _ => return false,
+    };
+    if !assertion.starts_with(&["assert", "!", "("]) {
+        return false;
+    }
+    let Some(&(start, end)) = call_arguments(assertion, 2).first() else {
+        return false;
+    };
+    let condition = &assertion[start..end];
+    matches!(
+        condition,
+        ["open_database", "(", ..] | ["crate", "::", "isolated", "::", "open_database", "(", ..]
+    ) && !condition
+        .windows(2)
+        .any(|w| matches!(w, ["&", "&"] | ["|", "|"]))
+        && condition.ends_with(&[".", "is_empty", "(", ")"])
+}
+
 /// Keep legacy waits local to the function that needs them. Removing a sleep
 /// in one scenario must never buy a sleep in another, even in the same file.
 fn stability_counts(file: &Scanned<'_>) -> BTreeMap<String, usize> {
@@ -458,6 +485,9 @@ fn stability_counts(file: &Scanned<'_>) -> BTreeMap<String, usize> {
             ] => "system-clock",
             ["sleep", "(", ..] if i == 0 || !matches!(file.tokens[i - 1], "." | "fn") => "sleep",
             [".", "idle", "(", ..] => "idle",
+            [".", "submit", "(", ..] if empty_database_after_submit(rest) => {
+                "empty-database-after-submit"
+            }
             // Recorded::wait and run_until take four arguments. A literal
             // success predicate turns a wait back into an immediate read.
             [".", "wait" | "run_until", "(", ..] => {
@@ -549,6 +579,12 @@ fn stability_counts_distinguish_scenarios_and_skip_safe_forms() {
             std::thread::sleep(d);
             sleep(d);
             app.idle(d);
+            step(app.submit("text:Enter text"));
+            // Empty even if the submit was lost.
+            assert!(crate::isolated::open_database(&path).unwrap()
+                .custom_groups(source).unwrap().is_empty());
+            app.submit(field).unwrap();
+            assert!(open_database(path).unwrap().groups().is_empty(), "no rows");
             seen.wait(app, "settled", WAIT, |_| true);
             seen.run_until(app, "any", WAIT, move |_value| { true });
             iptv_app::occupy_writer(d);
@@ -564,6 +600,15 @@ fn stability_counts_distinguish_scenarios_and_skip_safe_forms() {
             // Headless::start(cfg);
             let example = "app.idle(d); #[ignore] sleep(d)";
             Headless::start_controlled(cfg);
+            step(app.submit(field));
+            step(app.wait_for("text:Enter a group name."));
+            assert!(open_database(path).unwrap().groups().is_empty());
+            step(app.submit(field));
+            assert!(rows.is_empty());
+            step(app.submit(field));
+            assert!(open_database(path).is_ok() && rows.is_empty());
+            step(app.submit(field));
+            assert!(!open_database(path).unwrap().groups().is_empty());
             app.wait_outside("ready", WAIT, || ready());
             seen.wait(app, "tuned", WAIT, |value| value.ready);
             app.run_until("three arguments", WAIT, |_| true);
@@ -577,6 +622,7 @@ fn stability_counts_distinguish_scenarios_and_skip_safe_forms() {
         ("old system-clock", 1),
         ("old sleep", 2),
         ("old idle", 1),
+        ("old empty-database-after-submit", 2),
         ("old unconditional-observer-wait", 2),
         ("old timed-writer", 1),
         ("old notify-waiters", 1),

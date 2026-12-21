@@ -885,11 +885,26 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     assert_eq!(iptv_app::player_opens(2), c_opens);
 
     // Opening an existing auxiliary channel must not start another player.
-    let second_opens = iptv_app::player_opens(1);
+    let opens = || -> [u64; iptv_core::multiview::MAX_SURFACES] {
+        std::array::from_fn(iptv_app::player_opens)
+    };
+    let before = opens();
     step(app.right_click("id:guide-row >> text:Local B"));
     step(app.wait_for("text:Open in new window"));
     step(app.press("text:Open in new window"));
-    assert_eq!(iptv_app::player_opens(1), second_opens);
+    step(app.wait_for_gone("text:Open in new window", Duration::from_secs(3)));
+    for window in ["main", "player-window-1", "player-window-2"] {
+        assert!(
+            app.window_state(window).unwrap().is_some(),
+            "{window} stayed open"
+        );
+    }
+    assert!(app.window_state("player-window-3").unwrap().is_none());
+    assert_eq!(
+        opens(),
+        before,
+        "opening Local B again must not open any stream"
+    );
     enter_popup_pip(&mut app, 1);
     step(app.hover("id:auxiliary-player-1 >> id:pip-video"));
     step(app.press("id:auxiliary-player-1 >> id:pip-close"));

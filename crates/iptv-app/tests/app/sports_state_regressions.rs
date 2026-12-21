@@ -1596,12 +1596,19 @@ fn right_returns_to_the_last_played_channel_while_a_game_loads() {
 fn assert_previous_stays_unchanged(app: &mut Headless) {
     step(app.press("id:sports-preview"));
     wait_text(app, "player-banner-game", CURRENT_GAME);
+    // The banner exposes the Previous decision before Right can start a tune.
+    let hints = texts(app, "player-banner-hint");
+    assert!(
+        hints == ["Hold OK for Live games"] || hints == ["OK: play bar, with Live games"],
+        "the canceled channel must never become Previous: {hints:?}"
+    );
     let tunes = iptv_app::main_tune_requests();
     step(app.press_key("right"));
+    step(app.run_for(DELAY));
     assert_eq!(
         iptv_app::main_tune_requests(),
         tunes,
-        "the canceled channel must never become Previous"
+        "Right dispatched a tune"
     );
 }
 
@@ -2441,10 +2448,12 @@ fn back_restores_a_guide_channel_promoted_before_ready() {
     let opens = iptv_app::player_opens(0);
 
     // Activating the same row promotes the loading preview without a new tune.
+    let requests = iptv_app::main_tune_requests();
     step(app.press(row));
-    assert_eq!(iptv_app::player_opens(0), opens);
     send(app, "state", json!({"state": "ready", "token": token}));
     step(app.wait_for("id:player-banner >> text:/Local A/"));
+    assert_eq!(iptv_app::main_tune_requests(), requests);
+    assert_eq!(iptv_app::player_opens(0), opens);
     leave_banner_for_guide(app);
 
     open_rail_item(app, "Sports hub");
@@ -2664,9 +2673,7 @@ fn reopening_sports_hub_after_live_tv_reuses_cached_snapshot() {
     let known = hub_knows_the_channel(app);
     let before = iptv_app::sports_hub_publishes();
 
-    open_rail_item(app, "Sports hub");
-    wait_text(app, "sports-focused-event", CURRENT_GAME);
-    app.assert_quiet(Duration::from_millis(200));
+    crate::sports_ui::reopen_cached_hub(app, CURRENT_GAME);
     assert_eq!(
         iptv_app::sports_hub_publishes(),
         before,

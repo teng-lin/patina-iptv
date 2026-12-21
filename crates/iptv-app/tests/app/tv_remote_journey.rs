@@ -471,6 +471,7 @@ fn player_list_menu_and_long_ok_share_the_focused_channel_actions() {
 fn timeline_pointer_context_is_compact_on_desktop_tablet_and_tv() {
     let Some(home) = tv_isolated!() else { return };
     let (mut fixture, _, _) = tv(home, |_| {});
+    let requests = iptv_app::main_tune_requests();
     let app = &mut fixture.app;
     let cell = "id:guide-ui >> role:cell[No information] >> nth=1";
     for (device, idiom, os) in [
@@ -492,6 +493,15 @@ fn timeline_pointer_context_is_compact_on_desktop_tablet_and_tv() {
             step(app.back());
         }
     }
+    step(app.wait_for_gone(
+        "id:menu-panel >> text:Channel options…",
+        Duration::from_secs(2),
+    ));
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "context gestures never tune"
+    );
     assert_eq!(iptv_app::player_opens(0), 0, "context gestures never tune");
 }
 
@@ -878,6 +888,7 @@ fn long_ok_rapid_taps_and_a_surface_change_during_a_hold() {
 fn the_remote_journey_browses_without_retuning_and_returns_to_the_guide() {
     let Some(home) = tv_isolated!() else { return };
     let (mut fixture, lifetime, player) = tv(home, |_| {});
+    let requests = iptv_app::main_tune_requests();
     let app = &mut fixture.app;
 
     // Groups: hold Left in the guide; Right returns to the channels.
@@ -903,6 +914,12 @@ fn the_remote_journey_browses_without_retuning_and_returns_to_the_guide() {
     ));
     step(app.remote_tap(RemoteKey::Up));
     step(app.remote_tap(RemoteKey::Right));
+    step(app.wait_for_gone("id:guide-groups", Duration::from_secs(2)));
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "browsing never plays"
+    );
     assert_eq!(iptv_app::player_opens(0), 0, "browsing never plays");
 
     // Choose Local A: full screen. The controls, then Back.

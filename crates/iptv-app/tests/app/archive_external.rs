@@ -355,6 +355,7 @@ fn a_menu_archive_waits_for_parental_pin_and_cancel_opens_nothing() {
             .unwrap()
     );
     step(app.press("id:parental-cancel"));
+    step(app.wait_for_gone("id:parental-layer >> text:Enter parental PIN", WAIT));
     assert_eq!(iptv_app::player_opens(0), before);
     assert!(
         !app.screen()
@@ -363,6 +364,11 @@ fn a_menu_archive_waits_for_parental_pin_and_cancel_opens_nothing() {
     );
     menu_replay(app);
     step(app.wait_for("id:parental-layer >> text:Enter parental PIN"));
+    // A late open from Cancel must not satisfy the authorized replay below.
+    assert_eq!(iptv_app::player_opens(0), before);
+    sources.never("canceled replay reached the player", |urls| {
+        !urls.is_empty()
+    });
     pin(app);
     let current = sources.wait(app, "authorized captured archive published", WAIT, |urls| {
         iptv_app::player_opens(0) == before + 1 && !urls.is_empty()

@@ -2839,7 +2839,14 @@ async fn hls_skipped_segment_resumes_in_place_without_ending_input() {
                     );
                     socket.write_all(resp.as_bytes()).await?;
                 } else {
-                    let tag: u8 = if path == "/seg10.ts" { 1 } else { 3 };
+                    let tag = match path {
+                        "/seg10.ts" => 1,
+                        "/seg13.ts" => 3,
+                        _ => {
+                            socket.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+                            return Ok(());
+                        }
+                    };
                     let body = packet(tag).repeat(32);
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -2854,16 +2861,27 @@ async fn hls_skipped_segment_resumes_in_place_without_ending_input() {
     });
     tokio::task::yield_now().await;
 
-    let input = LiveInput::start(&url, &[], policy()).await.unwrap();
+    // Subscribe before the first segment arrives. A late live-edge reader
+    // would miss segment 10 because these packets contain no PAT pre-roll.
+    let input = begin(&url);
     let mut reader = input.subscribe();
     tokio::time::timeout(Duration::from_secs(15), async {
+        input.first_segment().await.unwrap();
+        let mut saw_first = false;
         loop {
             let bytes = reader
                 .next()
                 .await
                 .expect("input must resume in place after HLS segment skip");
-            if bytes.as_chunks::<188>().0.iter().any(|pkt| pkt[4] == 3) {
-                break;
+            for pkt in bytes.as_chunks::<188>().0 {
+                match pkt[4] {
+                    1 => saw_first = true,
+                    3 => {
+                        assert!(saw_first, "segment 13 arrived without segment 10");
+                        return;
+                    }
+                    tag => panic!("unexpected segment tag {tag}"),
+                }
             }
         }
     })
@@ -2930,12 +2948,15 @@ async fn ts_prefix_then_trickle_before_first_packet_ends_within_bound() {
         "http://{}/prefix-trickle.ts",
         listener.local_addr().unwrap()
     );
+    let trickles = Arc::new(AtomicUsize::new(0));
+    let sent = trickles.clone();
     let server = tokio::spawn(async move {
         loop {
             let Ok((mut socket, _)) = listener.accept().await else {
                 break;
             };
             let _ = socket.set_nodelay(true);
+            let sent = sent.clone();
             tokio::spawn(async move {
                 let mut head = Vec::new();
                 while !head.ends_with(b"\r\n\r\n") {
@@ -2949,11 +2970,13 @@ async fn ts_prefix_then_trickle_before_first_packet_ends_within_bound() {
                 let mut prefix = [0u8; 64];
                 prefix[0] = 0x47;
                 socket.write_all(&prefix).await?;
-                loop {
+                for n in 1.. {
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     if socket.write_all(&[0u8; 1]).await.is_err() {
                         break;
                     }
+                    // Reconnects must not combine partial attempts into one trickle.
+                    sent.fetch_max(n, Ordering::Release);
                 }
                 Ok::<(), io::Error>(())
             });
@@ -2968,6 +2991,10 @@ async fn ts_prefix_then_trickle_before_first_packet_ends_within_bound() {
         matches!(result, Err(Failure::Network)),
         "prefix-then-trickle startup must fail with Network, got: {:?}",
         result.err()
+    );
+    assert!(
+        trickles.load(Ordering::Acquire) >= 2,
+        "expected the prefix and repeated trickle writes on one connection"
     );
     assert!(
         elapsed <= Duration::from_secs(17),

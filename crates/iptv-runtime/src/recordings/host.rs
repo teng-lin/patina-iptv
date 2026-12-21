@@ -337,7 +337,11 @@ impl Runtime {
         let state = self.recordings.shared().clone();
         self.services()
             .spawn(async move {
-                tokio::time::timeout(Duration::from_secs(3), async {
+                // Hold before starting the timer so a system close can overtake
+                // a pending request even on a preempted test runner.
+                #[cfg(feature = "test-support")]
+                crate::boundary_delay::wait_for_hold("recording_startup", "before_timeout").await;
+                let result = tokio::time::timeout(Duration::from_secs(3), async {
                     loop {
                         let ready = state.job_list_ready.notified();
                         tokio::pin!(ready);
@@ -349,8 +353,12 @@ impl Runtime {
                         ready.await;
                     }
                 })
-                .await
-                .unwrap_or(Unknown)
+                .await;
+                #[cfg(feature = "test-support")]
+                if result.is_err() {
+                    crate::boundary_delay::wait_for_hold("recording_startup", "timed_out").await;
+                }
+                result.unwrap_or(Unknown)
             })
             .await
             .unwrap_or(Unknown)

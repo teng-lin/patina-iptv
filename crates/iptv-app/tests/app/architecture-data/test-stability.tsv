@@ -4,7 +4,6 @@ catalog_lint.rs::print_the_literals_the_allowlist_would_need ignore	1
 catalog_lint.rs::print_the_messages_without_a_row ignore	1
 cold_start_slow_provider.rs::serve sleep	1
 combined_playlists.rs::forty_cached_sources_open_while_both_network_workers_are_stalled sleep	1
-guide_check_recovery.rs::settle sleep	1
 headless.rs::app_headless_does_not_double_panic_when_test_already_unwinding system-clock	1
 headless.rs::app_headless_fails_on_caught_effect_panic system-clock	1
 headless.rs::app_headless_fails_on_caught_handler_panic system-clock	1

@@ -193,10 +193,14 @@ mutation the replay caught and how the schedule was exercised.
       || !iptv_app::player_has_source(0),
   ));
   ```
-  For a negative assertion after the transition has been acknowledged, use
+  To check UI quiescence after the transition has been acknowledged, use
   `app.assert_quiet(duration)` (import `crate::AppHeadlessExt`) and check the
   negative condition. This helper asserts that UI batches went quiet within
-  NSH's limit. Background workers may still be running.
+  NSH's limit. Background workers may still be running. For example, a
+  blank submit must produce its validation message before an empty store
+  can count as evidence. The architecture scan flags an empty database
+  assertion immediately after a submit. The [direct assertion report](test-stability-audit.md#direct-assertions-outside-the-helpers)
+  lists other candidates for manual review.
 - **Historical examples:** `guide_player_windows.rs`, `desktop_workflows.rs`, `pip_control.rs`, `parental.rs`, `multiview_heard.rs`, `cov_mpv_pip_window.rs`.
 
 ### 3. Manual clock advancing while waiting on async workers (`iptv-app`)

@@ -57,7 +57,7 @@ SPACE_INPUTS = dict(zip('ABCDEFGH', [
 ], strict=True))
 # Check all checkpoints along both clock paths, sharing the initial row.
 CLOCK_PATHS = ['-'] + [path[:i] for path in ('PPPPPWF', 'TTTTTWF') for i in range(1, len(path) + 1)]
-ORDERED = {'Target', 'Teardown', 'Clock', 'Freshness', 'Observer', 'Socket', 'Image', 'Metadata'}
+ORDERED = {'Target', 'Teardown', 'Clock', 'Freshness', 'Observer', 'Socket', 'Image', 'Metadata', 'Overlap'}
 NEGATIVE_PATHS = [
     'N', 'NF', 'NFD', 'ND', 'NDC', 'NDCF', 'NDCFD', 'NC', 'NCF', 'NCFD',
     'NCR', 'NCRF', 'NCRFD', 'NCD', 'NCDR', 'NCDRD', 'NCDRDF', 'NCDRDFD',
@@ -66,6 +66,12 @@ NEGATIVE_CLAIMS = (
     'cat5_finished_before_delivery', 'cat5_restored_snapshot',
     'cat5_unchanged_accepted', 'cat5_negative_safe',
 )
+OVERLAP_TEST = 'crates/iptv-runtime/src/imports/recovery_tests.rs'
+EXTRA_CLAIMS = {
+    'Observer': NEGATIVE_CLAIMS,
+    'Report': ('old_park_does_not_identify_new', 'old_receipt_does_not_identify_new',
+               'both_receipts_observed', 'import_identity_safe'),
+}
 TABLES = {
     'Target': (['-', 'P', 'PC', 'PR', 'PCR'], ('012', '01', '01')),
     'Teardown': (['-', 'S', 'R'], ('12', '01', '01')),
@@ -76,6 +82,7 @@ TABLES = {
     'Socket': (['H', 'HP', 'HPP', 'HPPC', 'S', 'SA', 'SAA', 'SAAA', 'SAAAA', 'SAAAAA', 'SAAAAAT'],
                ('012345', '012', '01', '012')),
     'Report': (prefixes(trace_proofs.REPORT_EVENTS), ('01',) * 4),
+    'Overlap': (['-', 'P', 'PN', 'PNR', 'PNRA', 'PNRAB', 'PNRABS', 'PNRABSC'], ('01',) * 4),
     'Space': (list(SPACE_INPUTS), (*zip(*SPACE_INPUTS.values()), ('60', '600', '3600'), '01')),
     'Image': (['-', 'D', 'DG', 'DGU', 'DGUR'], ('01', '01', '01', '012')),
     'Metadata': (['-', 'W', 'WD', 'WH'], (('0', '188'), ('0', '188'), '01', '01')),
@@ -120,11 +127,11 @@ def inventory(root):
         src / f'{name}.antt' for name in ['Lib', *modules]
     }:
         raise ValueError('register every stability module in Lib.antt and CONTRACTS in guide order')
-    if set(modules) != set(TABLES):
+    if set(modules) | {'Overlap'} != set(TABLES):
         raise ValueError('register a shared trace table for every category')
     for number, module, bad, good, safety, path, test in CONTRACTS:
         text = (src / f'{module}.antt').read_text()
-        extra = NEGATIVE_CLAIMS if module == 'Observer' else ()
+        extra = EXTRA_CLAIMS.get(module, ())
         for claim in (bad, good, safety, *extra):
             if not re.search(rf'^pub {claim}\s*:', text, re.M):
                 raise ValueError(f'category {number} missing {module}.{claim}')
@@ -137,8 +144,14 @@ def inventory(root):
     if (not re.search(r'^#\[test\]\s+fn negative_observer_replays_source_changes\(', playback, re.M)
             or 'contracts/stability/observer-traces.tsv' not in playback):
         raise ValueError('category 5 missing negative observer replay')
+    imports = (root / OVERLAP_TEST).read_text()
+    if (not re.search(r'^#\[tokio::test\]\s+async fn overlapping_imports_require_their_own_receipts\(', imports, re.M)
+            or 'contracts/stability/overlap-traces.tsv' not in imports):
+        raise ValueError('category 8 missing overlapping import replay')
     tables = {module: read_traces(project, module) for module in TABLES}
     matrix = (project / 'README.md').read_text()
+    if '[8 rows](overlap-traces.tsv)' not in matrix:
+        raise ValueError('update coverage matrix evidence for overlapping imports')
     for number, module, *_ in CONTRACTS:
         link = f'| {number} [{module}](src/{module}.antt) | [{len(tables[module])} rows]({module.lower()}-traces.tsv) |'
         if not any(line.startswith(link) and len(line.split('|')) == 6
@@ -161,8 +174,8 @@ def verify(output):
         if not re.search(rf'^src/{module}\.antt: [1-9]\d* declaration\(s\) admitted, 0 rejected, 0 with holes$', output, re.M):
             raise ValueError(f'no clean checker result for category {number} ({module})')
         print(f'{number:02} {module}: {safety} checked')
-        if module == 'Observer':
-            print('05 Observer: cat5_negative_safe checked')
+        if module in EXTRA_CLAIMS:
+            print(f'{number:02} {module}: {EXTRA_CLAIMS[module][-1]} checked')
 
 
 def main():
@@ -176,7 +189,8 @@ def main():
             project = shutil.copytree(ROOT / PROJECT, Path(tmp) / 'stability')
             for module, rows in tables.items():
                 appendix = trace_proofs.render(module, rows)
-                with (project / 'src' / f'{module}.antt').open('a', encoding='utf-8') as target:
+                owner = 'Report' if module == 'Overlap' else module
+                with (project / 'src' / f'{owner}.antt').open('a', encoding='utf-8') as target:
                     target.write('\n' + appendix)
             result = check(project)
         print(result.stdout, end='')

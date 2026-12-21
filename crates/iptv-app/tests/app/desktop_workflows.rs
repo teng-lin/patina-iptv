@@ -488,10 +488,12 @@ fn the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_row
     // A scheduled job is canceled, not edited (#273).
     assert!(!app.screen().matches("text:Edit recording").unwrap());
     step(app.back());
+    step(app.wait_for_gone("text:Cancel recording", Duration::from_secs(3)));
     let row = "id:recording-job >> nth=1";
     step(app.right_click(row));
     step(app.wait_for("text:Cancel recording >> nth=0"));
     step(app.back());
+    step(app.wait_for_gone("text:Cancel recording", Duration::from_secs(3)));
     assert_eq!(iptv_app::player_opens(0), opens);
 }
 
@@ -1064,6 +1066,11 @@ fn closing_the_main_window_during_recordings_hides_it_while_player_windows_play_
     show_controls(app, "id:app-ui >> label:Picture in picture");
     step(app.press("id:app-ui >> label:Picture in picture"));
     step(app.wait_for("id:pip-video"));
+    assert_eq!(
+        iptv_app::player_opens(0),
+        opens,
+        "no reopen through compact playback"
+    );
     assert!(
         app.window_state("pip").unwrap().is_none(),
         "no window of its own"
@@ -2005,10 +2012,18 @@ fn close_while_recorder_starts_quits_if_the_jobs_do_not_arrive() {
     let Some(home) = isolated!() else { return };
     let (mut fixture, reply) = start_with_recording_reply_held(home);
     let app = &mut fixture.app;
+    let timeout = iptv_runtime::boundary_delay::hold_next("recording_startup", "timed_out");
     step(app.press_window_close("main"));
+    // The recorder's timer fired, but its answer has not reached the close decision.
+    step(
+        app.wait_outside("job readiness timed out", Duration::from_secs(8), || {
+            timeout.is_entered()
+        }),
+    );
     fixture
         .seen
         .never("give the recorder time to read its jobs", |s| s.quit);
+    timeout.release();
     fixture
         .seen
         .wait(app, "Patina quits", Duration::from_secs(8), |seen| {
@@ -2054,8 +2069,14 @@ fn close_while_recorder_starts_yields_to_system_shutdown() {
     };
     let (mut fixture, reply) = start_with_recording_reply_held(home);
     let app = &mut fixture.app;
-    // The native quit request enters the same readiness wait as last-window close.
+    // Park the native quit request before its timer can compete with system shutdown.
+    let pending = iptv_runtime::boundary_delay::hold_next("recording_startup", "before_timeout");
     step(app.quit_request());
+    step(app.wait_outside(
+        "native quit awaiting recorder readiness",
+        Duration::from_secs(5),
+        || pending.is_entered(),
+    ));
     fixture.seen.never("unexpected quit", |s| s.quit);
     step(app.press_window_close("main"));
     fixture.seen.wait(
@@ -2065,5 +2086,6 @@ fn close_while_recorder_starts_yields_to_system_shutdown() {
         |seen| seen.quit,
     );
     assert!(!app.screen().matches("id:quit-confirm").unwrap());
+    pending.release();
     reply.release();
 }

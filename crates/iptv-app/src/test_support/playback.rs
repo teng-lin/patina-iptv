@@ -67,7 +67,7 @@ pub(crate) fn record_tune_request(surface: usize) {
     }
 }
 
-/// App-side work that follows one of the asynchronous playback boundaries.
+/// A test-visible decision or continuation in the playback workflow.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackContinuation {
     /// Checking the authorization result and opening or stopping playback.
@@ -76,13 +76,23 @@ pub enum PlaybackContinuation {
     LivePreparation,
     /// Handling the prepared source on the independent stream path.
     IndependentPreparation,
+    /// The native token check discarded a reauthorization before dispatch.
+    ReauthorizationRejected { token: u64 },
+    /// The on-demand player accepted this position report.
+    TimelineAccepted { token: u64, seek_id: u64, ms: u64 },
+    /// The VOD store dispatched a playlist refresh.
+    VodRefreshDispatched { source: i64 },
+    /// A hub reload reused the cached snapshot.
+    SportsHubCacheHit,
+    /// The hub requested a new guide read.
+    SportsHubRead,
 }
 
 type Observer = (usize, PlaybackContinuation, Weak<AtomicBool>);
 static OBSERVERS: Mutex<Vec<Observer>> = Mutex::new(Vec::new());
 
-/// Observe the next matching continuation as it is scheduled. The flag is
-/// set only after the continuation runs to completion on the app thread.
+/// Observe the next matching event. An asynchronous continuation reserves
+/// its observer at scheduling and signals it only after completion.
 pub fn watch_playback_continuation(surface: usize, kind: PlaybackContinuation) -> Arc<AtomicBool> {
     let complete = Arc::new(AtomicBool::new(false));
     let mut observers = OBSERVERS.lock().unwrap();
@@ -96,18 +106,26 @@ pub(crate) fn acknowledge(
     kind: PlaybackContinuation,
     continuation: impl Future<Output = ()>,
 ) -> impl Future<Output = ()> {
-    let complete = {
-        let mut observers = OBSERVERS.lock().unwrap();
-        observers.retain(|(_, _, flag)| flag.strong_count() > 0);
-        observers
-            .iter()
-            .position(|(s, k, _)| *s == surface && *k == kind)
-            .map(|index| observers.remove(index).2)
-    };
+    let complete = take_observer(surface, kind);
     async move {
         continuation.await;
         if let Some(flag) = complete.and_then(|flag| flag.upgrade()) {
             flag.store(true, Ordering::Release);
         }
     }
+}
+
+pub(crate) fn acknowledge_now(surface: usize, kind: PlaybackContinuation) {
+    if let Some(flag) = take_observer(surface, kind).and_then(|flag| flag.upgrade()) {
+        flag.store(true, Ordering::Release);
+    }
+}
+
+fn take_observer(surface: usize, kind: PlaybackContinuation) -> Option<Weak<AtomicBool>> {
+    let mut observers = OBSERVERS.lock().unwrap();
+    observers.retain(|(_, _, flag)| flag.strong_count() > 0);
+    observers
+        .iter()
+        .position(|(s, k, _)| *s == surface && *k == kind)
+        .map(|index| observers.remove(index).2)
 }

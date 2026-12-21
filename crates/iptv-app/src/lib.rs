@@ -124,6 +124,12 @@ pub fn guide_check_pending(source: iptv_runtime::model::SourceId) -> bool {
     host::host_handle().is_some_and(|owner| owner.guide_check_registered(source))
 }
 
+/// Identity of a waiting guide timer, excluding in-flight reads.
+#[cfg(feature = "test-support")]
+pub fn guide_timer_ticket(source: iptv_runtime::model::SourceId) -> Option<u64> {
+    host::host_handle()?.guide_timer_ticket(source)
+}
+
 #[cfg(feature = "test-support")]
 pub fn refuse_work(count: usize) {
     host::host_handle()

@@ -1201,7 +1201,21 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     false,
                 );
             });
+            #[cfg(feature = "test-support")]
+            if untracked(|| visible(ui)) {
+                crate::test_support::playback::acknowledge_now(
+                    0,
+                    crate::PlaybackContinuation::SportsHubCacheHit,
+                );
+            }
             return;
+        }
+        #[cfg(feature = "test-support")]
+        if untracked(|| visible(ui)) {
+            crate::test_support::playback::acknowledge_now(
+                0,
+                crate::PlaybackContinuation::SportsHubRead,
+            );
         }
         let token = CancelToken::new();
         *cancel.borrow_mut() = Some(token.clone());

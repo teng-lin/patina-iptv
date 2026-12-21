@@ -1176,6 +1176,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     step(app.wait_for("role:grid[All channels]"));
     let before_archive = wait_prop(&mut app, &props, "source", Value::is_null);
     assert!(!iptv_app::player_has_source(0), "stopped");
+    let requests = iptv_app::main_tune_requests();
     let before = opens();
     step(app.press_remote(nsh_tv::RemoteKey::Stop));
     assert_eq!(opens(), before, "nothing to stop");
@@ -1185,6 +1186,11 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     step(app.press_key("mod+left"));
     step(app.press_key("mod+left"));
     step(app.wait_for("text:/^Show -[5-7][0-9]$/"));
+    // The retained page has arrived. Check the repeated Stop through
+    // that transition before deliberately starting catch-up.
+    assert_eq!(iptv_app::main_tune_requests(), requests);
+    assert_eq!(opens(), before);
+    assert!(!iptv_app::player_has_source(0));
     step(app.press_key("enter"));
     step(app.wait_for("text:CATCH-UP"));
     let older_archive = wait_archive_source(&mut app, &props, &before_archive, false);

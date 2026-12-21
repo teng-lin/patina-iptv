@@ -229,6 +229,101 @@ async fn assert_retained(owner: &Runtime, id: SourceId, name: &str) {
         .unwrap();
 }
 
+/// A report count has no request identity. The newer import reaches the
+/// writer while the older report is parked, then stays there until the
+/// older receipt has been consumed on its own channel.
+#[tokio::test]
+async fn overlapping_imports_require_their_own_receipts() {
+    const TRACE: &str = include_str!("../../../../contracts/stability/overlap-traces.tsv");
+    fn receipt(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) -> Option<SourceId> {
+        let mut result = None;
+        while let Ok(message) = rx.try_recv() {
+            if let Msg::Playlist(report) = message {
+                let (_, imported) = report.unwrap();
+                assert!(imported.fresh_playlist);
+                assert!(
+                    result.replace(imported.source).is_none(),
+                    "duplicate receipt"
+                );
+            }
+        }
+        result
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let (old_url, _, _, old_server) = server(false);
+    let (new_url, _, _, new_server) = server(false);
+    let (owner, old_job) = fixture(directory.path(), &old_url).await;
+    let old_id = old_job.stored.unwrap();
+    let new_job = Job {
+        source: source(&new_url, "Generated second source"),
+        stored: None,
+        purpose: Purpose::Add,
+        epg_url: None,
+        edit: false,
+    };
+    let host = owner.host_handle();
+    let timeout = iptv_net::testing::scaled_duration(LIMIT);
+    let mut rows = TRACE.lines();
+    // At most one worker can enter the report gate in each phase. Before
+    // A, the newer worker is excluded by the publication gate. After A,
+    // the older worker has joined. A release is distinct from a receipt.
+    let mut check = |prefix: &str, old: Option<SourceId>, new: Option<SourceId>| {
+        let waiting = host.reports_waiting();
+        assert!(waiting <= 1);
+        let old_parked = u8::from(waiting == 1 && old.is_none());
+        let new_parked = u8::from(waiting == 1 && old.is_some());
+        let old_done = u8::from(old.is_some());
+        let new_done = u8::from(new.is_some());
+        assert_eq!(
+            rows.next().unwrap(),
+            format!("{prefix}\t{old_parked}\t{new_parked}\t{old_done}\t{new_done}")
+        );
+    };
+
+    host.hold_reports(true);
+    check("-", None, None);
+    let (old_task, mut old_rx) = start(&owner, old_job, &CancelToken::new());
+    iptv_net::testing::eventually("old report parked", LIMIT, || host.reports_waiting() == 1);
+    check("P", receipt(&mut old_rx), None);
+    let publication = host.hold_import_publication().unwrap();
+    let (new_task, mut new_rx) = start(&owner, new_job, &CancelToken::new());
+    assert!(
+        publication.wait_entered(timeout),
+        "new import reached publication"
+    );
+    check("PN", receipt(&mut old_rx), receipt(&mut new_rx));
+
+    host.hold_reports(false);
+    check("PNR", None, None);
+    tokio::time::timeout(timeout, old_task)
+        .await
+        .unwrap()
+        .unwrap();
+    let old = receipt(&mut old_rx);
+    assert_eq!(old, Some(old_id));
+    check("PNRA", old, receipt(&mut new_rx));
+
+    host.hold_reports(true);
+    publication.release();
+    iptv_net::testing::eventually("new report parked", LIMIT, || host.reports_waiting() == 1);
+    check("PNRAB", old, receipt(&mut new_rx));
+    host.hold_reports(false);
+    check("PNRABS", old, None);
+    tokio::time::timeout(timeout, new_task)
+        .await
+        .unwrap()
+        .unwrap();
+    let new = receipt(&mut new_rx);
+    assert_ne!(new, old);
+    check("PNRABSC", old, new);
+    assert!(rows.next().is_none());
+    old_server.join().unwrap();
+    new_server.join().unwrap();
+    assert_clean_stage(directory.path());
+    assert!(owner.drain_services());
+}
+
 #[tokio::test]
 async fn cancellation_during_blocked_body_preserves_catalog_and_cleans_encrypted_stage() {
     let directory = tempfile::tempdir().unwrap();
