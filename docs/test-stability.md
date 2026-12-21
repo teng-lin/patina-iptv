@@ -475,15 +475,18 @@ mutation the replay caught and how the schedule was exercised.
 - Do not let `hdiutil create` attach the image (`-srcfolder`, `-fs`): it
   attaches, formats, mounts or ejects inside one command, and a failure there
   (`create failed - Resource busy`, #1244) names no holder and can leave the
-  image attached. The cause of #1244 is unproven. A hypothesis that fits its
-  state (new image attached, nothing mounted, detach busy too) is a process
-  holding the image's device: a reader of the partition during a create with
-  `-fs` reproduces that state. `create-macos-dmg.sh` creates a blank image and
-  runs attach (`-nomount`), `newfs_apfs`, the `-nobrowse` copy mount and each
-  release as steps of its own. On a failure, `verify-macos-dmg.py --holders`
-  names what holds the image file, its volumes and its devices (`/dev/diskN*`
-  and `/dev/rdiskN*`) before anything is released. To see the old failure, hold
-  the partition open (`exec 3</dev/diskNs1`) during a `create -fs APFS`.
+  image attached. Do not use `hdiutil makehybrid -hfs` either: on macOS it
+  injects `com.apple.FinderInfo` detritus that causes `codesign --verify --deep
+  --strict` to reject the packaged app. `create-macos-dmg.sh` creates a blank
+  image with `-partitionType Apple_HFS`, attaches `-nomount` and formats with
+  `newfs_hfs` (avoiding APFS synthesized-container teardown races), copies on a
+  `-nobrowse` private mount with `ditto --norsrc` followed by `sync`, and
+  releases through `verify-macos-dmg.py --detach` after each step, while macOS
+  packaging workflows disable Spotlight indexing (`sudo mdutil -a -i off`). On
+  a failure, `verify-macos-dmg.py --holders` names what holds the image file,
+  its volumes and its devices (`/dev/diskN*` and `/dev/rdiskN*`), falling back
+  to `sudo -n lsof` when non-root `lsof` sees no holder (e.g. root-owned
+  daemons).
 - `tools/ci/script-stability.py` fails a new `-srcfolder` create, an attach
   or mount in a script that never releases through `verify-macos-dmg.py
   --detach`, and a loop around `hdiutil`, `mount` or `umount` (see Automated

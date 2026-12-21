@@ -102,12 +102,25 @@ class Verification(unittest.TestCase):
                 return value
             if argv[0] == "lsof":
                 self.assert_no_probe_open()
+                if statuses.get("lsof_empty"):
+                    return subprocess.CompletedProcess(argv, 1, "", "")
                 if "+f" in argv:
                     return subprocess.CompletedProcess(argv, 0, f"COMMAND PID NAME\ngenerated-reader 43 {argv[-1]}/file\n", "")
                 if any(argument.startswith("/dev/") for argument in argv):
                     return subprocess.CompletedProcess(argv, 0, "COMMAND PID FD TYPE NAME\n"
                                                        "generated-device-reader 44 3r BLK /dev/disk5s1\n", "")
                 return subprocess.CompletedProcess(argv, 0, "COMMAND PID NAME\ngenerated-holder 42 image\n", "")
+            if argv[:3] == ["sudo", "-n", "lsof"]:
+                self.assert_no_probe_open()
+                code = statuses.get("sudo", 0)
+                if code:
+                    return subprocess.CompletedProcess(argv, code, "", "sudo: a password is required\n")
+                if "+f" in argv:
+                    return subprocess.CompletedProcess(argv, 0, f"COMMAND PID NAME\nroot-volume-holder 53 {argv[-1]}/file\n", "")
+                if any(argument.startswith("/dev/") for argument in argv):
+                    return subprocess.CompletedProcess(argv, 0, "COMMAND PID FD TYPE NAME\n"
+                                                       "root-device-holder 54 3r BLK /dev/disk5s1\n", "")
+                return subprocess.CompletedProcess(argv, 0, "COMMAND PID NAME\nroot-file-holder 52 image\n", "")
             if argv[1:] == ["info", "-plist"]:
                 self.assert_no_probe_open()
                 images = [{"image-path": "/generated/unrelated.dmg", "system-entities": [{"dev-entry": "/dev/disk1"}]}]
@@ -321,6 +334,26 @@ class Verification(unittest.TestCase):
         self.assertIn("(no device of the image is attached)", output)
         self.assertNotIn("lsof", [argv[0] for argv in self.calls])
 
+    def test_holders_falls_back_to_non_interactive_sudo_when_lsof_sees_nothing(self):
+        self.devices = ["/dev/disk5", "/dev/disk5s1"]
+        self.mount_point = "/generated/mount"
+        code, output, _ = self.run_main([self.image, "--holders"], {"lsof_empty": True})
+        self.assertEqual(code, 0)
+        for holder in ("root-file-holder 52", "root-volume-holder 53 /generated/mount/file", "root-device-holder 54"):
+            self.assertIn(holder, output)
+        self.assertIn(["sudo", "-n", "lsof", "-nP", self.image], self.calls)
+        self.assertIn(["sudo", "-n", "lsof", "-nP", "+f", "--", "/generated/mount"], self.calls)
+        self.assertIn(["sudo", "-n", "lsof", "-nP", "--",
+                       "/dev/disk5", "/dev/rdisk5", "/dev/disk5s1", "/dev/rdisk5s1"], self.calls)
+
+        self.calls.clear()
+        code, output, _ = self.run_main([self.image, "--holders"], {"lsof_empty": True, "sudo": 1})
+        self.assertEqual(code, 0)
+        self.assertIn("(lsof names no process with the image open)", output)
+        self.assertIn("(lsof names no process with a file open there)", output)
+        self.assertIn("(lsof names no process with a device open)", output)
+        self.assertNotIn("password is required", output)
+
     def test_a_failed_verification_is_not_retried_or_attached(self):
         code, _, error = self.run_main([self.image, "--attach", "/generated/mount"], {"verify": 7})
         self.assertEqual(code, 7)
@@ -417,7 +450,7 @@ class Verification(unittest.TestCase):
 
 
 class CreateImage(unittest.TestCase):
-    """The DMG is built on a -nobrowse private mount, released once, then converted (#1244)."""
+    """The DMG is built on an HFS+ -nobrowse private mount, flushed, released once, then converted (#1244)."""
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="create-dmg-test-"))
@@ -438,11 +471,11 @@ if name == "hdiutil" and sys.argv[1] == "convert":
     pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"generated")
 if name == "hdiutil" and "-nomount" in sys.argv:
     print(os.environ.get("ATTACHED", "/dev/disk9          \\tGUID_partition_scheme          \\t\\n"
-                                     "/dev/disk9s1        \\tApple_APFS                     \\t"))
+                                     "/dev/disk9s1        \\tApple_HFS                      \\t"))
 """
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
-        for name in ("hdiutil", "ditto", "newfs_apfs"):
+        for name in ("hdiutil", "ditto", "newfs_hfs", "sync"):
             (bin_dir / name).write_text(fake)
             (bin_dir / name).chmod(0o755)
         (ci / "verify-macos-dmg.py").write_text(fake)
@@ -470,27 +503,28 @@ if name == "hdiutil" and "-nomount" in sys.argv:
                  "verify-macos-dmg.py": lambda call: f"verify {call[1]}"}
         return [named.get(call[0], lambda call: call[0])(call) for call in self.calls()]
 
-    SUCCESS = ["hdiutil create", "verify --detach", "hdiutil attach -nomount", "newfs_apfs", "verify --detach",
-               "hdiutil attach", "ditto", "verify --detach", "hdiutil convert"]
+    SUCCESS = ["hdiutil create", "verify --detach", "hdiutil attach -nomount", "newfs_hfs", "verify --detach",
+               "hdiutil attach", "ditto", "sync", "verify --detach", "hdiutil convert"]
 
     def test_create_attaches_nothing_and_the_format_and_copy_are_steps_of_their_own(self):
         result = self.create()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.names(), self.SUCCESS)
-        create, _, format_attach, newfs, _, attach, ditto, release, convert = self.calls()
+        create, _, format_attach, newfs, _, attach, ditto, sync_call, release, convert = self.calls()
         # -srcfolder and -fs both make create attach, format and eject internally (#1244).
         self.assertNotIn("-srcfolder", create)
         self.assertNotIn("-fs", create)
-        self.assertEqual(create[create.index("-partitionType") + 1], "Apple_APFS")
+        self.assertEqual(create[create.index("-partitionType") + 1], "Apple_HFS")
         staging = create[-1]
         self.assertEqual(format_attach[1:], ["attach", "-nomount", "-noverify", "-noautoopen", staging])
-        self.assertEqual(newfs, ["newfs_apfs", "-v", "Patina", "/dev/disk9s1"])
+        self.assertEqual(newfs, ["newfs_hfs", "-v", "Patina", "/dev/disk9s1"])
         self.assertEqual(release, ["verify-macos-dmg.py", "--detach", staging])
         self.assertIn("-nobrowse", attach)
         self.assertIn("-noautoopen", attach)
         mount = attach[attach.index("-mountpoint") + 1]
         self.assertTrue(mount.startswith(str(self.temp)), mount)
-        self.assertEqual(ditto, ["ditto", str(self.source.parent), mount])
+        self.assertEqual(ditto, ["ditto", "--norsrc", str(self.source.parent), mount])
+        self.assertEqual(sync_call, ["sync"])
         self.assertEqual(convert[1:], ["convert", "-quiet", staging, "-format", "UDZO", "-o", str(self.image)])
         self.assertTrue(self.image.exists())
         self.assertEqual(list(self.temp.iterdir()), [], "the stage was not removed")
@@ -514,7 +548,7 @@ if name == "hdiutil" and "-nomount" in sys.argv:
     def test_each_failed_step_names_the_holders_before_its_one_release(self):
         cases = {
             "HDIUTIL": (1, ["hdiutil create"]),
-            "NEWFS_APFS": (1, ["hdiutil create", "verify --detach", "hdiutil attach -nomount", "newfs_apfs"]),
+            "NEWFS_HFS": (1, ["hdiutil create", "verify --detach", "hdiutil attach -nomount", "newfs_hfs"]),
             "DITTO": (1, self.SUCCESS[:self.SUCCESS.index("ditto") + 1]),
         }
         for name, (call, steps) in cases.items():
@@ -528,14 +562,14 @@ if name == "hdiutil" and "-nomount" in sys.argv:
                 self.assertFalse(self.image.exists())
                 self.assertEqual(list(self.temp.iterdir()), [])
 
-    def test_an_attach_without_one_apfs_partition_formats_nothing(self):
-        for attached in ("/dev/disk9\tGUID_partition_scheme\t", "/dev/disk9s1\tApple_APFS\t\n/dev/disk9s2\tApple_APFS\t"):
+    def test_an_attach_without_one_hfs_partition_formats_nothing(self):
+        for attached in ("/dev/disk9\tGUID_partition_scheme\t", "/dev/disk9s1\tApple_HFS\t\n/dev/disk9s2\tApple_HFS\t"):
             with self.subTest(attached=attached):
                 self.log.unlink(missing_ok=True)
                 result = self.create(env={"ATTACHED": attached})
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("no single APFS partition attached", result.stderr)
-                self.assertNotIn("newfs_apfs", self.names())
+                self.assertIn("no single HFS+ partition attached", result.stderr)
+                self.assertNotIn("newfs_hfs", self.names())
                 self.assertEqual(self.names()[-2:], ["verify --holders", "verify --detach"])
 
     def test_a_caller_given_stage_is_used_and_left_for_inspection_when_attached(self):
@@ -552,6 +586,75 @@ if name == "hdiutil" and "-nomount" in sys.argv:
         self.assertIn('bash tools/ci/create-macos-dmg.sh target/dmg "$dmg" Patina || status=$?', script)
         self.assertNotIn("-fs ", script)
         self.assertNotIn("-srcfolder", script)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS hdiutil and codesign")
+    def test_native_create_and_verify_signed_bundle_preserves_clean_signature(self):
+        """Real macOS round-trip: create DMG, mount read-only, verify strict codesign and --holders, detach."""
+        repo = Path(__file__).parents[2]
+        with tempfile.TemporaryDirectory(prefix="native-dmg-roundtrip-") as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "src"
+            app = src / "Synthetic.app"
+            macos_dir = app / "Contents/MacOS"
+            macos_dir.mkdir(parents=True)
+            (app / "Contents/Info.plist").write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+                '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+                '<plist version="1.0"><dict>'
+                '<key>CFBundleExecutable</key><string>synthetic</string>'
+                '<key>CFBundleIdentifier</key><string>test.synthetic.dmg</string>'
+                '<key>CFBundleName</key><string>Synthetic</string>'
+                '<key>CFBundlePackageType</key><string>APPL</string>'
+                '<key>CFBundleVersion</key><string>1</string>'
+                '</dict></plist>\n',
+                encoding="utf-8",
+            )
+            exe = macos_dir / "synthetic"
+            shutil.copy("/usr/bin/true", exe)
+            exe.chmod(0o755)
+            (src / "Applications").symlink_to("/Applications")
+            subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app)], check=True, timeout=30)
+            subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True, timeout=30)
+
+            dmg = tmp_path / "Synthetic.dmg"
+            created = subprocess.run(
+                ["bash", str(repo / "tools/ci/create-macos-dmg.sh"), str(src), str(dmg), "Synthetic"],
+                cwd=repo, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            self.assertTrue(dmg.is_file(), "final DMG was not created")
+
+            mount = tmp_path / "mount"
+            mount.mkdir()
+            try:
+                attached = subprocess.run(
+                    [sys.executable, str(repo / "tools/ci/verify-macos-dmg.py"), "--attach", str(mount), str(dmg)],
+                    cwd=repo, capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(attached.returncode, 0, attached.stdout + attached.stderr)
+                mounted_app = mount / "Synthetic.app"
+                self.assertTrue(mounted_app.is_dir())
+                self.assertTrue((mount / "Applications").is_symlink())
+                # Strict verification catches FinderInfo / resource-fork detritus (e.g. from makehybrid -hfs).
+                verified = subprocess.run(
+                    ["codesign", "--verify", "--deep", "--strict", str(mounted_app)],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+                diag = subprocess.run(
+                    [sys.executable, str(repo / "tools/ci/verify-macos-dmg.py"), "--holders", str(dmg)],
+                    cwd=repo, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(diag.returncode, 0, diag.stderr)
+                self.assertIn("Open by:", diag.stdout)
+                self.assertIn("Open on its devices:", diag.stdout)
+            finally:
+                detached = subprocess.run(
+                    [sys.executable, str(repo / "tools/ci/verify-macos-dmg.py"), "--detach", str(dmg)],
+                    cwd=repo, capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(detached.returncode, 0, detached.stdout + detached.stderr)
 
 
 class SparkleConfiguration(unittest.TestCase):

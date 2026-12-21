@@ -359,7 +359,9 @@ jobs:
           APPLE_APP_PASSWORD: ${{ !(github.event_name == 'workflow_dispatch' && inputs.rehearsal) && secrets.APPLE_APP_PASSWORD || '' }}
           PATINA_VPN: '1'
         if: matrix.platform == 'macos'
-        run: bash tools/ci/package-macos.sh
+        run: |
+          sudo mdutil -a -i off || true
+          bash tools/ci/package-macos.sh
       - name: Signed iPad package
         if: matrix.platform == 'ios'
         env:

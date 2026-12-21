@@ -296,7 +296,9 @@ jobs:
         if: matrix.platform == 'macos'
         env:
           PATINA_VPN: '1'
-        run: bash tools/ci/package-macos.sh
+        run: |
+          sudo mdutil -a -i off || true
+          bash tools/ci/package-macos.sh
       # Homebrew libraries the app may still link beside the pinned runtime
       # (normally none, and then there is no archive): publish the sources
       # named by the formulae of the installed versions.

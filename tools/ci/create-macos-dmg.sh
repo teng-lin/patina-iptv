@@ -9,11 +9,14 @@
 # with -fs reproduces that state; who held it in CI is unknown.
 # So create here only writes a blank image, and each attach, format and release is
 # a step of its own: the partition is attached unmounted and formatted with
-# newfs_apfs, the volume is copied into on a -nobrowse private mount, and
-# verify-macos-dmg.py releases the image after each. On a failure,
-# verify-macos-dmg.py --holders names what holds the image, its volumes and its
-# devices before anything is released. Nothing retries. CREATE_DMG_STAGE, if set,
-# is the empty directory to stage in, so a caller can inspect what is left.
+# newfs_hfs (avoiding APFS synthesized-container teardown races and avoiding
+# `hdiutil makehybrid -hfs`, which injects com.apple.FinderInfo detritus that
+# fails `codesign --verify --deep --strict`), copied with `ditto --norsrc`,
+# flushed with `sync`, and released by verify-macos-dmg.py after each step.
+# On a failure, verify-macos-dmg.py --holders names what holds the image, its
+# volumes and its devices before anything is released. Nothing retries.
+# CREATE_DMG_STAGE, if set, is the empty directory to stage in, so a caller can
+# inspect what is left.
 set -euo pipefail
 [ $# -ge 2 ] || { sed -n 2p "$0" >&2; exit 2; }
 source=$(cd "$1" && pwd)
@@ -43,22 +46,23 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
-# Room for the files, APFS metadata and the copy's slack; UDZO compresses the free space away.
+# Room for the files, HFS+ metadata and the copy's slack; UDZO compresses the free space away.
 size_kb=$(du -sk "$source" | cut -f1)
 # Without -fs, create writes the partition map and attaches nothing.
 attached=1
 hdiutil create -quiet -size "$((size_kb + size_kb / 5 + 32768))k" -layout GPTSPUD \
-  -partitionType Apple_APFS -type UDIF "$staging"
+  -partitionType Apple_HFS -type UDIF "$staging"
 release
 attached=1
-partition=$(hdiutil attach -nomount -noverify -noautoopen "$staging" | awk '$2 == "Apple_APFS" { print $1 }')
-[[ "$partition" =~ ^/dev/disk[0-9]+s[0-9]+$ ]] || { echo "no single APFS partition attached: '$partition'" >&2; exit 1; }
-newfs_apfs -v "$volume" "$partition"
+partition=$(hdiutil attach -nomount -noverify -noautoopen "$staging" | awk '$2 == "Apple_HFS" { print $1 }')
+[[ "$partition" =~ ^/dev/disk[0-9]+s[0-9]+$ ]] || { echo "no single HFS+ partition attached: '$partition'" >&2; exit 1; }
+newfs_hfs -v "$volume" "$partition"
 release
 mkdir "$mount"
 attached=1
 hdiutil attach -quiet "$staging" -nobrowse -noautoopen -noverify -owners on -mountpoint "$mount"
-ditto "$source" "$mount"
+ditto --norsrc "$source" "$mount"
+sync
 release
 rm -f "$image"
 hdiutil convert -quiet "$staging" -format UDZO -o "$image"

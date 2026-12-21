@@ -123,6 +123,7 @@ jobs:
         env:
           PATINA_VPN: '1'
         run: |
+          sudo mdutil -a -i off || true
           IPTV_DMG_PATH="$RUNNER_TEMP/prepare-dmg/Patina-$VERSION-macos-arm64.dmg" \
             bash tools/ci/package-macos.sh
           mkdir -p "$RUNNER_TEMP/signing-download"
