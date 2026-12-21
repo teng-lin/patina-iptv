@@ -199,3 +199,150 @@ strict_run_safe (e ∷ es) st h = strict_run_safe es (stepStrict e st) (strict_s
 -- and no untokened stale callback can ever be applied.
 pub strict_playback_safe : (es : List PlayEvent) → PlaySafe (runStrict es)
 strict_playback_safe es = strict_run_safe es startPlay (refl, refl, λ p. absurd (grind_qf only (p)), λ p. absurd (grind_qf only (p)), refl)
+
+-- ============================================================================
+-- 4. Reopen / report ordering and refusal equivalence (`6b39d8852`):
+--    * `crates/iptv-app/src/playback/player.rs:1316-1365` (`reauthorize`)
+--    * `crates/iptv-app/src/playback/player/recover.rs:286-347` (`retry_surface`)
+--
+--    Models both callers at base and proves exact equivalence to one shared
+--    decision (`sharedReopen`) parameterized by `ReopenKind`, while explicitly
+--    preserving the distinct rules that preclude naive collapse:
+--    1. Pre-gates: `reauthorize` checks `!allowed` (stop + toast) and
+--       `primary && mainChoiceWaiting` (`MainDisplaced` before `opener_reopens`);
+--       `retry_surface` checks target/startup/VOD presence.
+--    2. Post-opener abort: `reauthorize` aborts if `health.reauthorize()` returns
+--       `None`; `retry_surface` aborts if HTTPS downgrade setting save fails.
+--    3. `SessionContinued` scope: `reauthorize` reports (and calls `resume_position`)
+--       only on `surface == 0`; `retry_surface` reports on any `primary` window
+--       (including secondary desktop windows where `primary && surface != 0`).
+-- ============================================================================
+
+pub data ReopenKind : Type 0 where
+  rkReauthorize : ReopenKind
+  rkRetry : ReopenKind
+
+pub data ReopenOutcome : Type 0 where
+  roNoop : ReopenOutcome
+  roStopRefused : ReopenOutcome
+  roMainDisplaced : ReopenOutcome
+  roOpenerReopened : ReopenOutcome
+  roOpen : Bool → Bool → Bool → ReopenOutcome
+    -- fields: (reportSessionContinued, resumePosition, beginRecovery)
+
+pub record ReopenInputs : Type 0 where
+  hasContext : Bool
+  primary : Bool
+  isSurfaceZero : Bool
+  allowed : Bool
+  mainChoiceWaiting : Bool
+  hasRetryTarget : Bool
+  openerReopens : Bool
+  healthMinted : Bool
+  httpsDowngrade : Bool
+  httpsSaveOk : Bool
+
+-- Existing `playback/player.rs:1316-1365` (`reauthorize`).
+abbrev pub legacyReauthorize : ReopenInputs → ReopenOutcome
+legacyReauthorize i =
+  cond i.hasContext
+    (cond i.allowed
+      (cond i.primary
+        (cond i.mainChoiceWaiting
+          roMainDisplaced
+          (cond i.openerReopens
+            roOpenerReopened
+            (cond i.healthMinted
+              (roOpen i.isSurfaceZero i.isSurfaceZero false)
+              roNoop)))
+        (cond i.openerReopens
+          roOpenerReopened
+          (cond i.healthMinted
+            (roOpen i.isSurfaceZero i.isSurfaceZero false)
+            roNoop)))
+      roStopRefused)
+    roNoop
+
+-- Existing `playback/player/recover.rs:286-347` (`retry_surface`).
+abbrev pub legacyRetrySurface : ReopenInputs → ReopenOutcome
+legacyRetrySurface i =
+  cond i.hasContext
+    (cond i.hasRetryTarget
+      (cond i.openerReopens
+        roOpenerReopened
+        (cond i.httpsDowngrade
+          (cond i.httpsSaveOk
+            (roOpen i.primary false true)
+            roNoop)
+          (roOpen i.primary false true)))
+      roNoop)
+    roNoop
+
+-- Shared decision preserving the common `opener_reopens` -> mint/abort -> report -> open
+-- ordering and the exact kind-specific pre-gates, abort conditions, and report scopes.
+abbrev pub sharedReopen : ReopenKind → ReopenInputs → ReopenOutcome
+sharedReopen rkReauthorize i =
+  cond i.hasContext
+    (cond i.allowed
+      (cond (cond i.primary i.mainChoiceWaiting false)
+        roMainDisplaced
+        (cond i.openerReopens
+          roOpenerReopened
+          (cond i.healthMinted
+            (let reportMain = i.isSurfaceZero in roOpen reportMain i.isSurfaceZero false)
+            roNoop)))
+      roStopRefused)
+    roNoop
+sharedReopen rkRetry i =
+  cond i.hasContext
+    (cond i.hasRetryTarget
+      (cond i.openerReopens
+        roOpenerReopened
+        (cond (cond i.httpsDowngrade (cond i.httpsSaveOk false true) false)
+          roNoop
+          (roOpen i.primary false true)))
+      roNoop)
+    roNoop
+
+-- Exact case-by-case equivalence between `sharedReopen` and both existing callers.
+pub reauthorize_equiv_shared : (i : ReopenInputs)
+  → sharedReopen rkReauthorize i ≡ legacyReauthorize i
+reauthorize_equiv_shared i = grind
+
+pub retry_surface_equiv_shared : (i : ReopenInputs)
+  → sharedReopen rkRetry i ≡ legacyRetrySurface i
+retry_surface_equiv_shared i = grind
+
+-- Concrete witness of why report scope cannot be naively unified:
+-- On a secondary desktop window (`primary = true`, `isSurfaceZero = false`),
+-- `reauthorize` opens without `SessionContinued`, whereas `retry_surface` reports it.
+pub secondary_window_report_scope_differs :
+  let sec : ReopenInputs = record {
+    hasContext = true; primary = true; isSurfaceZero = false;
+    allowed = true; mainChoiceWaiting = false; hasRetryTarget = true;
+    openerReopens = false; healthMinted = true;
+    httpsDowngrade = false; httpsSaveOk = true;
+  } in
+  (sharedReopen rkReauthorize sec ≡ roOpen false false false) ×
+  (sharedReopen rkRetry sec ≡ roOpen true false true)
+secondary_window_report_scope_differs = (refl, refl)
+
+-- Universal refusal & ordering guarantees:
+-- 1. Refused reauthorization stops surface without invoking opener or opening.
+pub reauthorize_refusal_stops_without_reopen : (i : ReopenInputs)
+  → i.hasContext ≡ true → i.allowed ≡ false
+  → sharedReopen rkReauthorize i ≡ roStopRefused
+reauthorize_refusal_stops_without_reopen i hasCtx refused = grind
+
+-- 2. Waiting main choice reports `MainDisplaced` before `opener_reopens` is offered.
+pub reauthorize_displaced_reports_before_opener : (i : ReopenInputs)
+  → i.hasContext ≡ true → i.allowed ≡ true → i.primary ≡ true → i.mainChoiceWaiting ≡ true
+  → sharedReopen rkReauthorize i ≡ roMainDisplaced
+reauthorize_displaced_reports_before_opener i hasCtx ok isPrimary waiting = grind
+
+-- 3. HTTPS downgrade persistence failure aborts `retry_surface` before minting/reporting/opening.
+pub retry_https_save_failure_aborts_before_mint : (i : ReopenInputs)
+  → i.hasContext ≡ true → i.hasRetryTarget ≡ true → i.openerReopens ≡ false
+  → i.httpsDowngrade ≡ true → i.httpsSaveOk ≡ false
+  → sharedReopen rkRetry i ≡ roNoop
+retry_https_save_failure_aborts_before_mint i hasCtx hasTgt declined downgrade saveFailed = grind

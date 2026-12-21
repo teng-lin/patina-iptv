@@ -301,44 +301,32 @@ pub fn retry_surface(
         return;
     }
     let stream = player.stream(surface);
-    let previous = stream.health.with_untracked(|health| health.session());
-    if crate::root::player::opener_reopens(ui, surface, previous, Reopen::Retry) {
-        return;
-    }
-    if stream.health.with_untracked(|h| {
-        h.failure()
-            .is_some_and(|f| f.kind == ErrorKind::HttpsDowngrade)
-    }) {
-        let saved = stream.viewing_owner.with(|owner| {
-            owner.borrow().as_ref().map(|o| {
-                o.set_setting(
-                    iptv_settings::keys::PLAYLISTS_ALLOW_HTTPS_DOWNGRADE.as_str(),
-                    iptv_settings::Value::Bool(true),
-                )
-            })
-        });
-        if let Some(Err(err)) = saved {
-            log::warn!("iptv playback: failed to allow HTTPS downgrade: {err:?}");
-            return;
+    let Some(session) = super::continue_surface_reopen(ui, surface, stream, Reopen::Retry, || {
+        if stream.health.with_untracked(|h| {
+            h.failure()
+                .is_some_and(|f| f.kind == ErrorKind::HttpsDowngrade)
+        }) {
+            let saved = stream.viewing_owner.with(|owner| {
+                owner.borrow().as_ref().map(|o| {
+                    o.set_setting(
+                        iptv_settings::keys::PLAYLISTS_ALLOW_HTTPS_DOWNGRADE.as_str(),
+                        iptv_settings::Value::Bool(true),
+                    )
+                })
+            });
+            if let Some(Err(err)) = saved {
+                log::warn!("iptv playback: failed to allow HTTPS downgrade: {err:?}");
+                return None;
+            }
         }
-    }
-    let now = crate::root::shared::now_ms(ui);
-    let mut session = 0;
-    stream.parked.set(None);
-    stream
-        .health
-        .update(|health| session = health.retry_now(now));
-    if primary {
-        crate::root::player::report(
-            ui,
-            crate::stores::player::PlayerReport::SessionContinued {
-                surface,
-                previous,
-                next: session,
-                kind: Reopen::Retry,
-            },
-        );
-    }
+        let now = crate::root::shared::now_ms(ui);
+        let mut next = 0;
+        stream.parked.set(None);
+        stream.health.update(|health| next = health.retry_now(now));
+        Some(next)
+    }) else {
+        return;
+    };
     begin_recovery(surface);
     open(ui, surface, session, preference, seek_position);
 }

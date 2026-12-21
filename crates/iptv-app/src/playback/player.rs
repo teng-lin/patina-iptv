@@ -1151,39 +1151,82 @@ fn stop_current(ui: nsh_core::prelude::Owner, handoff: Option<&iptv_core::parent
     close(ui, native_player, surface);
 }
 
+struct AdmittedOnDemand {
+    stream: Stream,
+    session: u64,
+}
+
+enum OnDemandItem {
+    Recording(iptv_core::recording::Job),
+    Vod(Box<iptv_core::vod::Playing>),
+}
+
+impl OnDemandItem {
+    fn start(&self) -> OnDemandStart {
+        match self {
+            Self::Recording(_) => OnDemandStart::Recording,
+            Self::Vod(_) => OnDemandStart::Vod,
+        }
+    }
+}
+
+/// Shared on-demand admission for [`play_recording`] and [`play_vod`]: verifies
+/// local playback eligibility, departs the previous content, publishes the typed
+/// item, unpauses, starts the next health session, and loads the source.
+fn admit_on_demand(
+    ui: nsh_core::prelude::Owner,
+    item: OnDemandItem,
+    source: PlaySource,
+) -> Option<AdmittedOnDemand> {
+    let native_player = crate::root::player::try_player(ui)?;
+    if cast_playback(ui).refuse_local_playback() {
+        return None;
+    }
+    let surface = window_surface(ui);
+    let start = item.start();
+    native_player.depart_for_on_demand(ui, start);
+    match item {
+        OnDemandItem::Recording(job) => {
+            native_player.recorded.set(Some((job, source.clone())));
+        }
+        OnDemandItem::Vod(playing) => {
+            native_player.recorded.set(None);
+            native_player.vod.set(Some((*playing, source.clone())));
+        }
+    }
+    crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPaused(false));
+    #[cfg(test)]
+    admitted_start_tests::observe(ui, admitted_start_tests::StartPhase::ChannelPublished);
+    if start == OnDemandStart::Recording {
+        release_viewing(surface);
+        #[cfg(test)]
+        admitted_start_tests::observe(ui, admitted_start_tests::StartPhase::ViewingReleased);
+    }
+    let mut session = 0;
+    let stream = native_player.main();
+    stream
+        .health
+        .update(|h| session = h.start(false, crate::root::shared::now_ms(ui)));
+    load(ui, surface, session, source);
+    Some(AdmittedOnDemand { stream, session })
+}
+
 pub fn play_recording(
     ui: nsh_core::prelude::Owner,
     job: iptv_core::recording::Job,
     source: PlaySource,
     resume_ms: u64,
 ) {
-    let Some(native_player) = crate::root::player::try_player(ui) else {
+    let Some(admitted) = admit_on_demand(ui, OnDemandItem::Recording(job), source) else {
         return;
     };
-    if cast_playback(ui).refuse_local_playback() {
-        return;
-    }
-    native_player.depart_for_on_demand(ui, OnDemandStart::Recording);
-    native_player.recorded.set(Some((job, source.clone())));
-    crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPaused(false));
-    #[cfg(test)]
-    admitted_start_tests::observe(ui, admitted_start_tests::StartPhase::ChannelPublished);
-    release_viewing(window_surface(ui));
-    #[cfg(test)]
-    admitted_start_tests::observe(ui, admitted_start_tests::StartPhase::ViewingReleased);
-    let mut session = 0;
-    let stream = native_player.main();
-    stream
-        .health
-        .update(|h| session = h.start(false, crate::root::shared::now_ms(ui)));
-    load(ui, window_surface(ui), session, source);
     crate::root::chrome::apply(
         ui,
         crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen),
     );
     // load() resets resume for the new session before preparing its source.
-    if stream.is_current(session) {
-        stream.resume_ms.set(Some(resume_ms));
+    if admitted.stream.is_current(admitted.session) {
+        admitted.stream.resume_ms.set(Some(resume_ms));
     }
 }
 
@@ -1203,32 +1246,16 @@ pub fn play_vod(
     source: PlaySource,
     full_screen: bool,
 ) {
-    let Some(native_player) = crate::root::player::try_player(ui) else {
-        return;
-    };
-    if cast_playback(ui).refuse_local_playback() {
-        return;
-    }
-    let surface = window_surface(ui);
     // Pure: computed before departing, which reads nothing it uses.
     let resume = playing
         .progress
         .resume_ms()
         .saturating_sub(source.timeline_offset_ms);
-    native_player.depart_for_on_demand(ui, OnDemandStart::Vod);
-    native_player.recorded.set(None);
-    native_player.vod.set(Some((playing, source.clone())));
-    crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPaused(false));
-    #[cfg(test)]
-    admitted_start_tests::observe(ui, admitted_start_tests::StartPhase::ChannelPublished);
-    let mut session = 0;
-    native_player
-        .main()
-        .health
-        .update(|h| session = h.start(false, crate::root::shared::now_ms(ui)));
-    load(ui, surface, session, source);
+    let Some(admitted) = admit_on_demand(ui, OnDemandItem::Vod(Box::new(playing)), source) else {
+        return;
+    };
     if resume > 0 {
-        native_player.main().resume_ms.set(Some(resume));
+        admitted.stream.resume_ms.set(Some(resume));
     }
     if full_screen {
         crate::root::chrome::apply(
@@ -1312,6 +1339,39 @@ fn close(owner: Owner, player: Player, surface: usize) {
     crate::playback::media::reset(stream, surface);
 }
 
+/// Offers `surface`'s current session to its Sports opener first; on generic
+/// fallback, runs `mint_session` (which preserves its own clock/parked order)
+/// and reports `PlayerReport::SessionContinued` for the scope of `kind`.
+fn continue_surface_reopen(
+    ui: nsh_core::prelude::Owner,
+    surface: usize,
+    stream: Stream,
+    kind: Reopen,
+    mint_session: impl FnOnce() -> Option<u64>,
+) -> Option<u64> {
+    let previous = stream.health.with_untracked(Health::session);
+    if crate::root::player::opener_reopens(ui, surface, previous, kind) {
+        return None;
+    }
+    let next = mint_session()?;
+    let report_continuation = match kind {
+        Reopen::Reauthorize => surface == 0,
+        Reopen::Retry => is_window_primary(ui, surface),
+    };
+    if report_continuation {
+        crate::root::player::report(
+            ui,
+            PlayerReport::SessionContinued {
+                surface,
+                previous,
+                next,
+                kind,
+            },
+        );
+    }
+    Some(next)
+}
+
 /// Resume through fresh authorization, separate from transport recovery/backoff.
 pub(crate) fn reauthorize(ui: nsh_core::prelude::Owner, surface: usize, allowed: bool) {
     let Some((ui, player)) = surface_context(ui, surface) else {
@@ -1332,31 +1392,24 @@ pub(crate) fn reauthorize(ui: nsh_core::prelude::Owner, surface: usize, allowed:
         crate::root::player::report(ui, PlayerReport::MainDisplaced { session: previous });
         return;
     }
-    if crate::root::player::opener_reopens(ui, surface, previous, Reopen::Reauthorize) {
-        return;
-    }
-    let mut session = None;
-    stream
-        .health
-        .update(|health| session = health.reauthorize(crate::root::shared::now_ms(ui)));
-    if let Some(session) = session {
-        stream.parked.set(None);
-        if surface == 0 {
-            crate::root::player::report(
-                ui,
-                PlayerReport::SessionContinued {
-                    surface,
-                    previous,
-                    next: session,
-                    kind: Reopen::Reauthorize,
-                },
-            );
-            recover::resume_position(ui);
+    let Some(session) = continue_surface_reopen(ui, surface, stream, Reopen::Reauthorize, || {
+        let mut next = None;
+        stream
+            .health
+            .update(|health| next = health.reauthorize(crate::root::shared::now_ms(ui)));
+        if next.is_some() {
+            stream.parked.set(None);
         }
-        #[cfg(feature = "test-support")]
-        let _prep_hint = iptv_runtime::Runtime::source_preparation_hint(surface, "reauthorize");
-        open(ui, surface, session, Default::default(), None);
+        next
+    }) else {
+        return;
+    };
+    if surface == 0 {
+        recover::resume_position(ui);
     }
+    #[cfg(feature = "test-support")]
+    let _prep_hint = iptv_runtime::Runtime::source_preparation_hint(surface, "reauthorize");
+    open(ui, surface, session, Default::default(), None);
 }
 
 fn vod_reopen_position(
