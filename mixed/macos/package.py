@@ -1,0 +1,202 @@
+"""Stage and inspect a local, ad hoc signed Settings pilot. Never launch it."""
+
+import argparse
+import hashlib
+import os
+import json
+import mmap
+from pathlib import Path
+import platform
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[2]
+APP_SOURCE = ROOT / "crates/iptv-app"
+TITLE = "Patina Settings Pilot"
+ICON = "AppIcon.icns"
+EXE = "patina"
+LIBRARY = "libmpv.2.dylib"
+RUNTIME_TOOL = ROOT / "tools/mpv-runtime-unix/runtime.py"
+RUNTIME_PIN = RUNTIME_TOOL.with_name("runtime-macos.json")
+NOTICES = {"LICENSE": ROOT / "LICENSE", "OFL.txt": APP_SOURCE / "fonts/OFL.txt"}
+
+
+def run(*args):
+    result = subprocess.run(args, capture_output=True, text=True, timeout=120)
+    if result.returncode:
+        raise ValueError(f"{args[0]} failed: {result.stderr.strip() or result.stdout.strip()}")
+    return result.stdout + result.stderr
+
+
+def expect_bundle(binary, source):
+    bundle = source.read_bytes()
+    if not binary.stat().st_size or not bundle:
+        raise ValueError("Empty executable or TSX bundle")
+    with binary.open("rb") as file:
+        with mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            if image.find(bundle) < 0:
+                raise ValueError("Executable lacks the requested TSX bundle")
+
+
+def make_icon(source, destination, scratch):
+    icons = scratch / "AppIcon.iconset"
+    icons.mkdir()
+    for size in (16, 32, 128, 256, 512):
+        for scale, suffix in ((1, ""), (2, "@2x")):
+            pixels = str(size * scale)
+            run("sips", "-z", pixels, pixels, source,
+                "--out", icons / f"icon_{size}x{size}{suffix}.png")
+    run("iconutil", "-c", "icns", icons, "-o", destination)
+
+
+def macho(path):
+    if run("lipo", "-archs", path).strip() != "arm64":
+        raise ValueError(f"Expected an arm64 Mach-O: {path.name}")
+    loads = run("otool", "-l", path)
+    rpaths = re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.+) \(offset \d+\)", loads)
+    minos = re.search(
+        r"cmd LC_BUILD_VERSION\s+cmdsize \d+\s+platform (?:1|macos)\s+minos ([\d.]+)",
+        loads, re.IGNORECASE,
+    )
+    if minos is None:
+        raise ValueError(f"Missing macOS deployment target: {path.name}")
+    refs = [line.strip().split(" (compatibility", 1)[0]
+            for line in run("otool", "-L", path).splitlines()[1:]]
+    if (f"@rpath/{LIBRARY}" not in refs
+            or any(ref != f"@rpath/{LIBRARY}" and not ref.startswith(("/usr/lib/", "/System/"))
+                   for ref in refs)):
+        raise ValueError(f"Unexpected linked libraries for {path.name}: {refs}")
+    return minos[1], rpaths
+
+
+def version(value):
+    return tuple(int(part) for part in value.split("."))
+
+
+def verify(app, bundle, runtime, expected, floor):
+    contents = app / "Contents"
+    info = plistlib.loads((contents / "Info.plist").read_bytes())
+    if (any(info.get(key) != value for key, value in expected.items())
+            or "CFBundleURLTypes" in info or "SUFeedURL" in info):
+        raise ValueError("Unexpected Settings pilot identity or registration")
+    resources = contents / "Resources"
+    with (resources / ICON).open("rb") as icon:
+        if icon.read(4) != b"icns":
+            raise ValueError("Invalid app icon")
+    for name, source in NOTICES.items():
+        if (resources / name).read_bytes() != source.read_bytes():
+            raise ValueError(f"Wrong resource: {name}")
+    media_notices = resources / "notices/mpv-runtime"
+    for name in ("NOTICE.txt", "SOURCE.txt", "components.json", "sources.lock.json",
+                 "licenses", "build-config"):
+        source = runtime / name
+        inputs = sorted(p for p in source.rglob("*") if p.is_file()) if source.is_dir() else [source]
+        if not inputs:
+            raise ValueError(f"Missing mpv runtime resource: {name}")
+        for path in inputs:
+            relative = path.relative_to(runtime)
+            sealed = media_notices / relative
+            if not path.stat().st_size or not sealed.is_file() or sealed.read_bytes() != path.read_bytes():
+                raise ValueError(f"Wrong mpv runtime resource: {relative}")
+
+    exe = contents / "MacOS" / EXE
+    if not os.access(exe, os.X_OK):
+        raise ValueError("Pilot executable is missing or not executable")
+    expect_bundle(exe, bundle)
+    frameworks = contents / "Frameworks"
+    if not all(path.resolve().is_relative_to(app.resolve())
+               for path in (exe, frameworks / LIBRARY)):
+        raise ValueError("Pilot executable or media library resolves outside the app")
+    if {path.name for path in frameworks.iterdir()} != {LIBRARY}:
+        raise ValueError("Unexpected Settings pilot frameworks")
+    run(sys.executable, "-IB", RUNTIME_TOOL, "check-bundle",
+        "--platform", "macos", "--runtime", runtime, "--libraries", frameworks)
+    for file, rpath in ((exe, "@executable_path/../Frameworks"),
+                        (frameworks / LIBRARY, "@loader_path")):
+        minos, rpaths = macho(file)
+        if rpaths != [rpath]:
+            raise ValueError(f"Unexpected rpaths for {file.name}: {rpaths}")
+        floor = max(floor, version(minos))
+    if version(info.get("LSMinimumSystemVersion", "0")) != floor:
+        raise ValueError("Info.plist minimum macOS version does not match the linked artifacts")
+    run("codesign", "--verify", "--deep", "--strict", app)
+    signature = run("codesign", "--display", "--verbose=4", app).splitlines()
+    if "Signature=adhoc" not in signature or f"Identifier={info['CFBundleIdentifier']}" not in signature:
+        raise ValueError("Expected an ad hoc signature for the Settings pilot")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime", type=Path, required=True, help="unpacked pinned macOS runtime")
+    parser.add_argument("--binary", type=Path, default=ROOT / "target/mixed-desktop/patina")
+    parser.add_argument("--bundle", type=Path, default=ROOT / "target/mixed-desktop/bundle.js")
+    parser.add_argument("--output", type=Path, default=ROOT / "target/mixed-macos" / f"{TITLE}.app")
+    parser.add_argument("--verify-only", action="store_true", help="inspect the existing output")
+    args = parser.parse_args()
+    if platform.system() != "Darwin":
+        parser.error("requires macOS")
+    if args.output.suffix != ".app" or args.output.is_symlink():
+        parser.error("output must be a non-symlink .app path")
+
+    pin = json.loads(RUNTIME_PIN.read_text(encoding="utf-8"))
+    runtime = args.runtime.resolve()
+    if json.loads((runtime / "runtime.json").read_text(encoding="utf-8")) != pin:
+        raise ValueError("Runtime manifest does not match the repository pin")
+    library = runtime / "lib" / LIBRARY
+    with library.open("rb") as source:
+        actual = hashlib.file_digest(source, "sha256").hexdigest()
+    if actual != pin["library_sha256"]:
+        raise ValueError("Runtime library does not match the repository pin")
+    floor = version(pin["macos_minimum"])
+    config = json.loads((APP_SOURCE / "nsh.json").read_text(encoding="utf-8"))
+    info = {
+        "CFBundleName": TITLE,
+        "CFBundleDisplayName": TITLE,
+        "CFBundleIdentifier": config["id"] + ".settings-pilot",
+        "CFBundleExecutable": EXE,
+        "CFBundlePackageType": "APPL",
+        "CFBundleIconFile": ICON,
+        "CFBundleShortVersionString": config["version"],
+        "CFBundleVersion": config.get("build", "1"),
+    }
+    if not args.verify_only:
+        if args.output.exists():
+            parser.error("output already exists; choose a fresh --output")
+        expect_bundle(args.binary, args.bundle)
+        _, paths = macho(args.binary)
+        if paths not in ([], [str(runtime / "lib")]):
+            raise ValueError("Input must be linked with the selected pinned libmpv runtime")
+        macho(library)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=args.output.parent) as temporary:
+            scratch = Path(temporary)
+            staged = scratch / args.output.name
+            contents = staged / "Contents"
+            resources = contents / "Resources"
+            resources.mkdir(parents=True)
+            (contents / "MacOS").mkdir()
+            (contents / "Info.plist").write_bytes(plistlib.dumps(dict(info, LSMinimumSystemVersion=pin["macos_minimum"])))
+            shutil.copyfile(args.binary, contents / "MacOS" / EXE)
+            (contents / "MacOS" / EXE).chmod(0o755)
+            make_icon(APP_SOURCE / config["icon"]["macos"], resources / ICON, scratch)
+            for name, resource in NOTICES.items():
+                shutil.copyfile(resource, resources / name)
+            run(sys.executable, "-IB", ROOT / "tools/bundle-macos.py",
+                "--runtime", runtime, staged)
+            verify(staged, args.bundle, runtime, info, floor)
+            staged.rename(args.output)
+    else:
+        verify(args.output, args.bundle, runtime, info, floor)
+    print(f"Verified {args.output}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        raise SystemExit(str(error)) from error
