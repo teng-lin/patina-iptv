@@ -250,13 +250,13 @@ class WindowsPreflightTests(unittest.TestCase):
                 release, profile="debug", opt_level="0", debug_assertions=True,
                 binary_sha256=_sha(debug_bytes),
             )), encoding="utf-8")
-            inspect("optimized Windows release artifact")
+            inspect("optimized release artifact")
 
             exe.write_bytes(release_bytes)
             for overrides, error in (
-                ({"opt_level": "0"}, "optimized Windows release artifact"),
-                ({"debug_assertions": True}, "optimized Windows release artifact"),
-                ({"binary": "patina"}, "optimized Windows release artifact"),
+                ({"opt_level": "0"}, "optimized release artifact"),
+                ({"debug_assertions": True}, "optimized release artifact"),
+                ({"binary": "patina"}, "optimized release artifact"),
                 ({"features": ["mixed-ui", "test-support"]}, "Settings-only mixed-ui"),
                 ({"bundle_sha256": _sha(b"another bundle")}, "bundle.js SHA-256"),
             ):
