@@ -1057,6 +1057,7 @@ fn closing_the_main_window_during_recordings_hides_it_while_player_windows_play_
     );
     assert!(app.window_state("player-window-1").unwrap().is_some());
     // The main window in picture in picture too: it is the compact window.
+    let requests = iptv_app::main_tune_requests();
     step(app.press(&format!("id:guide-ui >> text:{}", channel(3))));
     assert_eq!(
         iptv_app::player_opens(0),
@@ -1066,6 +1067,15 @@ fn closing_the_main_window_during_recordings_hides_it_while_player_windows_play_
     show_controls(app, "id:app-ui >> label:Picture in picture");
     step(app.press("id:app-ui >> label:Picture in picture"));
     step(app.wait_for("id:pip-video"));
+    // Cross the switch deadline before either window is closed. A delayed
+    // choice or reopen can still be pending when the compact view mounts.
+    step(app.run_for(SWITCH_DELAY));
+    step(app.wait_for_clock_work());
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "choosing the playing channel and entering compact playback dispatch no tune"
+    );
     assert_eq!(
         iptv_app::player_opens(0),
         opens,

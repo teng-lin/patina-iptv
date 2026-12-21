@@ -139,6 +139,7 @@ class RepeatChangedTests(unittest.TestCase):
                     fn gtk_only() {}
                 """,
                 "crates/iptv-core/src/lib.rs": "pub fn x() -> u32 { 1 }\n",
+                "crates/iptv-sync/src/transport/tests.rs": "#[tokio::test]\nasync fn save_ack() {}\n",
             },
             "change",
         )
@@ -149,6 +150,8 @@ class RepeatChangedTests(unittest.TestCase):
         self.assertNotIn("unchanged_test", out)
         self.assertIn("fences::runtime_fence", out)
         self.assertIn("live::tests::net_idle_reset", out)
+        self.assertIn("transport::tests::save_ack", out)
+        self.assertIn("-p iptv-sync --features native --lib -- --exact", out)
         self.assertIn("unsupported iptv-app scope: crates/iptv-app/tests/native_player.rs", out)
         self.assertIn("unsupported crate (iptv-core): crates/iptv-core/src/lib.rs", out)
         self.assertIn("threads=[1, 4, 2, 8, 1, 4]", out)
@@ -644,6 +647,96 @@ class RepeatChangedTests(unittest.TestCase):
         selected = [name for names in selection.by_suite.values() for name in names]
         self.assertEqual(selected, ["ledger_tests::ledger_case", "pin_tests::pin_case"])
         self.assertEqual(selection.inactive_target_tests, ("iptv-runtime:lib::disabled_tests::disabled_case",))
+
+    def test_resolves_explicit_path_sibling_module_in_integration_harness(self):
+        base = _commit_files(
+            self.repo,
+            {
+                "crates/iptv-app/tests/app/main.rs": "mod sports_watch;\n",
+                "crates/iptv-app/tests/app/sports_watch.rs": """\
+                    // #[path = "sports_state_regressions.rs"]
+                    // mod commented_out;
+                    #[path = "sports_state_regressions.rs"]
+                    mod regressions;
+                """,
+                "crates/iptv-app/tests/app/sports_state_regressions.rs": """\
+                    #[test]
+                    fn back_restores_a_guide_channel_promoted_before_ready() {
+                        assert_eq!(1, 1);
+                    }
+                """,
+            },
+            "base",
+        )
+        _commit_files(
+            self.repo,
+            {
+                "crates/iptv-app/tests/app/sports_state_regressions.rs": """\
+                    #[test]
+                    fn back_restores_a_guide_channel_promoted_before_ready() {
+                        assert_eq!(2, 2);
+                    }
+                """,
+            },
+            "edit aliased test",
+        )
+        exact = "sports_watch::regressions::back_restores_a_guide_channel_promoted_before_ready"
+        code, out, err = self._run_cli("--base", base, "--runs", "2", "--dry-run")
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"* {exact}", out)
+        self.assertNotIn(
+            "sports_state_regressions::back_restores_a_guide_channel_promoted_before_ready",
+            out,
+        )
+
+        fake = _write_fake_cargo(
+            self.root,
+            f"""\
+            import sys
+            args = sys.argv[1:]
+            if "--no-run" in args:
+                sys.exit(0)
+            if "--exact" in args and {exact!r} in args:
+                print("test result: ok. 1 passed; 0 failed; 0 ignored;")
+                sys.exit(0)
+            print("test result: ok. 0 passed; 0 failed; 0 ignored;")
+            """,
+        )
+        code, out, err = self._run_cli("--base", base, "--runs", "2", "--cargo", str(fake))
+        self.assertEqual(code, 0, err)
+        self.assertIn("ok: run 2/2", out)
+
+    def test_fails_closed_on_ambiguous_path_module_mappings(self):
+        base = _commit_files(
+            self.repo,
+            {
+                "crates/iptv-app/tests/app/main.rs": "mod a;\nmod b;\n",
+                "crates/iptv-app/tests/app/a.rs": '#[path = "shared.rs"]\nmod one;\n',
+                "crates/iptv-app/tests/app/b.rs": '#[path = "shared.rs"]\nmod two;\n',
+                "crates/iptv-app/tests/app/shared.rs": "#[test]\nfn case() {}\n",
+            },
+            "base",
+        )
+        _commit_files(
+            self.repo,
+            {"crates/iptv-app/tests/app/shared.rs": "#[test]\nfn case() { assert!(true); }\n"},
+            "edit shared",
+        )
+        code, _, err = self._run_cli("--base", base, "--runs", "2", "--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("ambiguous", err.lower())
+
+        _commit_files(
+            self.repo,
+            {
+                "crates/iptv-app/tests/app/main.rs": "mod a;\nmod shared;\n",
+                "crates/iptv-app/tests/app/b.rs": "// no alias\n",
+            },
+            "plain mod plus alias",
+        )
+        code, _, err = self._run_cli("--base", base, "--runs", "2", "--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("ambiguous", err.lower())
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 """Repeat changed Rust tests in supported suites with varied concurrency.
 
 Selects added or modified Rust test functions in the supported `iptv-app`,
-`iptv-runtime`, and `iptv-net` suites between `--base REF` and `HEAD`, builds
+`iptv-runtime`, `iptv-sync`, and `iptv-net` suites between `--base REF` and `HEAD`, builds
 each affected test target once, and runs the selected tests repeatedly while
 varying `--test-threads`. Fails closed on zero matches, build failures, test
 failures, or timeouts.
@@ -266,6 +266,10 @@ def classify_path(rel_path: str) -> tuple[Suite | None, bool, str | None]:
         if area == "src":
             return Suite("iptv-runtime", "--lib", None, ("test-support",)), False, None
         return None, False, f"unsupported iptv-runtime scope: {rel_path}"
+
+    if crate == "iptv-sync" and area == "src":
+        # The loopback transport tests are absent from the portable default build.
+        return Suite("iptv-sync", "--lib", None, ("native",)), False, None
 
     if crate == "iptv-net":
         if area == "tests" and len(parts) >= 4 and parts[3] == "it":
@@ -717,6 +721,11 @@ def select_changed_tests(
                 # File is not mounted in the crate/harness module tree at all.
                 unsupported.append(f"unmounted Rust file: {rel_path}")
                 continue
+            active_prefixes = sorted({"::".join(prefix) for prefix, active in file_mounts if active})
+            if len(active_prefixes) > 1:
+                raise RuntimeError(
+                    f"ambiguous module path mapping for {rel_path}: {', '.join(active_prefixes)}"
+                )
         else:
             file_mounts = [(file_module_prefix(rel_path), True)]
 

@@ -51,7 +51,8 @@ The Rust scan cannot expand macros, resolve types or follow helper calls.
 The Linux host jobs repeat up to 50 changed test functions per job ten times
 with 1, 4, 2 and 8 test threads in rotation. A passing draft job already
 includes this evidence when Ready reuses it. The selector covers app, runtime
-and net library tests and their main integration harnesses. A selected test
+and net library tests and their main integration harnesses, plus native sync
+library tests. Explicit Rust module aliases use their declared paths. A selected test
 that fails, times out or cannot be matched fails the job. Check the selection
 for ignored tests, feature gates, module aliases and omissions. For a
 helper-only change, run affected callers explicitly. The regular suite
