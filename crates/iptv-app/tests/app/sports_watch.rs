@@ -3134,3 +3134,51 @@ fn mixed_sports_renders_events_and_routes_score_visibility() {
         }),
     );
 }
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_sports_renders_header_status_and_routes_hub_controls() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(home) = sports_home!() else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        two_live_games(crate::support::now(), true),
+        |_, _| {},
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+
+    // Focused event status header must render inside TSX Sports without leaking masked scores.
+    step(app.wait_for("id:tsx-sports >> id:sports-focused-event"));
+    step(app.wait_for("id:tsx-sports >> id:sports-event-time"));
+    step(app.wait_for("id:tsx-sports >> id:sports-watch-state"));
+    step(app.wait_for("id:tsx-sports >> id:sports-header >> text:/Northport/"));
+    step(app.wait_for("id:tsx-sports >> id:sports-header >> text:/Live/"));
+    step(app.wait_for("id:tsx-sports >> id:sports-header >> text:/Local B/"));
+    step(app.wait_for("id:tsx-sports >> id:sports-controls >> role:button[Now]"));
+    step(app.wait_for("id:tsx-sports >> id:sports-controls >> role:button[Search]"));
+
+    // Score toggle updates the TSX score switch and label reactively.
+    let toggle = "id:tsx-sports >> id:sports-scores-toggle";
+    step(app.press(toggle));
+    step(app.wait_for("id:tsx-sports >> text:Hide scores"));
+    step(app.press(toggle));
+    step(app.wait_for("id:tsx-sports >> text:Show scores"));
+
+    // Activating Red Valley vs Summit focuses it and updates the TSX header.
+    step(app.press("id:tsx-sports >> id:sports-event-list >> role:button[/Red Valley/]"));
+    step(app.wait_for("id:tsx-sports >> id:sports-header >> text:/Red Valley/"));
+    step(app.wait_for("id:tsx-sports >> id:sports-header >> text:/Local C/"));
+
+    // Pressing the projected Search hub control opens the Search screen via Rust store policy.
+    step(app.press("id:tsx-sports >> id:sports-controls >> role:button[Search]"));
+    step(app.wait_for("id:search-screen"));
+}

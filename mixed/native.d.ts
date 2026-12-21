@@ -128,11 +128,18 @@ export interface SportsFrame {
   version: number;
   visible: boolean;
   title: string;
+  league: string;
+  focusedTitle: string;
+  eventTime: string;
+  watchState: string;
+  fixtureStatus: string;
+  emptyMessage: string;
   scoresLabel: string;
   scoresVisible: boolean;
   back: number;
   toggleScores: number;
   groups: (SportsItem)[];
+  controls: (SportsItem)[];
   events: (SportsItem)[];
 }
 

@@ -14,6 +14,7 @@ pub(crate) enum Action {
     ToggleScores,
     SelectGroup(GroupKey),
     ActivateEvent(EventKey),
+    Control(SportsControl),
 }
 
 #[derive(Clone, Copy)]
@@ -35,7 +36,7 @@ impl Model {
     }
 
     /// Applies one typed action using the store's live policy.
-    /// Returns `false` when a stale event is no longer listed in the active group.
+    /// Returns `false` when a stale event or control is no longer valid in the active view.
     pub(crate) fn apply(self, action: Action) -> bool {
         match action {
             Action::Back => self.store.back(),
@@ -58,6 +59,13 @@ impl Model {
                     return false;
                 }
                 self.store.control(SportsControl::Next(key));
+                true
+            }
+            Action::Control(control) => {
+                if !self.store.controls().contains(&control) {
+                    return false;
+                }
+                self.store.control(control);
                 true
             }
         }

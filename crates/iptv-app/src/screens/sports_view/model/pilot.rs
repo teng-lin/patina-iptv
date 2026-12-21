@@ -7,6 +7,7 @@ use nsh_core::prelude::*;
 
 use super::{Action, Model};
 use crate::kit::i18n::tr;
+use crate::stores::sports::{Pane, SportsControl};
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct SportsItem {
@@ -25,11 +26,18 @@ pub struct SportsFrame {
     pub version: u32,
     pub visible: bool,
     pub title: String,
+    pub league: String,
+    pub focused_title: String,
+    pub event_time: String,
+    pub watch_state: String,
+    pub fixture_status: String,
+    pub empty_message: String,
     pub scores_label: String,
     pub scores_visible: bool,
     pub back: u32,
     pub toggle_scores: u32,
     pub groups: Vec<SportsItem>,
+    pub controls: Vec<SportsItem>,
     pub events: Vec<SportsItem>,
 }
 
@@ -107,7 +115,7 @@ impl Model {
             .collect();
 
         let now = store.now();
-        let events = store
+        let events: Vec<_> = store
             .group_events(&focus.group)
             .into_iter()
             .enumerate()
@@ -129,14 +137,55 @@ impl Model {
             })
             .collect();
 
+        let header = store.hub_header();
+        let pane = store.pane();
+        let league = super::super::header_league_text(&header);
+        let focused_title = super::super::header_focused_title_text(store, &header);
+        let event_time = super::super::header_event_time_text(store, &header);
+        let watch_state = super::super::header_watch_state_text(&header);
+        let fixture_status = super::super::fixture_stale_notice(store);
+
+        let controls = store
+            .controls()
+            .into_iter()
+            .filter(|control| !matches!(control, SportsControl::Scores))
+            .enumerate()
+            .map(|(index, control)| {
+                let title = super::super::control_label(&control, store);
+                let active = pane == Pane::Controls(control.clone());
+                let action = register(Action::Control(control));
+                SportsItem {
+                    id: format!("sports-control-{index}"),
+                    title,
+                    subtitle: String::new(),
+                    score: String::new(),
+                    active,
+                    action,
+                }
+            })
+            .collect();
+
+        let empty_message = if events.is_empty() {
+            super::super::empty_state_text(store)
+        } else {
+            String::new()
+        };
+
         let frame = SportsFrame {
             visible: true,
             title: super::super::group_label(&focus.group),
+            league,
+            focused_title,
+            event_time,
+            watch_state,
+            fixture_status,
+            empty_message,
             scores_label,
             scores_visible,
             back,
             toggle_scores,
             groups,
+            controls,
             events,
             ..SportsFrame::default()
         };

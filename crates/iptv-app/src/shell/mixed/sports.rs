@@ -144,12 +144,17 @@ mod tests {
                 (store, surfaces)
             });
 
-            // 1. Score privacy: Scores::Hidden masks scores completely in the projection.
+            // 1. Score privacy: Scores::Hidden masks scores completely in the projection
+            //    (both event rows and focused header time).
             let f1 = frame.get();
             assert!(f1.visible);
             assert!(!f1.scores_visible);
             assert_eq!(f1.events.len(), 1);
             assert_eq!(f1.events[0].title, "Northport vs Lake City");
+            assert_eq!(f1.focused_title, "Northport – Lake City");
+            assert!(!f1.event_time.contains("88"));
+            assert!(!f1.watch_state.is_empty());
+            assert!(f1.empty_message.is_empty());
             assert_eq!(
                 f1.events[0].score, "",
                 "scores must stay masked when Scores::Hidden"
@@ -159,7 +164,8 @@ mod tests {
                 "subtitle must not leak masked score"
             );
 
-            // Toggle scores via typed transport command -> reactive update exposes scores.
+            // Toggle scores via typed transport command -> reactive update exposes scores
+            // in both event rows and focused header time.
             assert!(dispatch(SportsCommand {
                 surface: f1.surface,
                 mount: f1.mount,
@@ -170,6 +176,36 @@ mod tests {
             assert!(f2.version > f1.version);
             assert!(f2.scores_visible);
             assert_eq!(f2.events[0].score, "88–84");
+            assert!(f2.event_time.contains("88–84"));
+
+            // Stale control rejection: direct Model::apply rejects controls not in store.controls().
+            assert!(
+                !Model::mount(first_store).apply(Action::Control(
+                    crate::stores::sports::SportsControl::Next(EventKey("removed-game".into()))
+                )),
+                "stale control for removed event must be rejected by Rust policy"
+            );
+
+            // Empty snapshot exposes empty_message and clears event list.
+            first_store.publish(Some(Snapshot {
+                fixture_status: crate::stores::sports::FixtureCoverage::Stale,
+                ..Snapshot::default()
+            }));
+            let f_empty = frame.get();
+            assert!(f_empty.events.is_empty());
+            assert!(!f_empty.empty_message.is_empty());
+
+            // Restore game-alpha before testing stale event navigation.
+            first_store.publish(Some(Snapshot {
+                events: vec![event(
+                    "game-alpha",
+                    "Northport",
+                    "Lake City",
+                    Some([88, 84]),
+                )],
+                ..Snapshot::default()
+            }));
+            let f2 = frame.get();
 
             // 2. Stale navigation after an event changes:
             // Capture action for game-alpha, then replace snapshot with game-beta.
