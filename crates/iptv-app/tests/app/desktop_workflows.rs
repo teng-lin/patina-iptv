@@ -2173,6 +2173,14 @@ fn secondary_window_opens_settings_and_syncs_preferences_independently() {
         "id:app-ui >> id:settings-content >> role:switch[/Play the last channel on start/]";
     step(app.wait_for(secondary_screen));
     step(app.wait_for(secondary_switch));
+    #[cfg(feature = "mixed-pilot")]
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_some() {
+        if std::env::var_os("PATINA_RUST_PEER").is_some() {
+            step(app.wait_for("id:auxiliary-player-1 >> id:settings-layer"));
+        } else {
+            step(app.wait_for("id:tsx-peer >> id:row-general.resume_last_channel"));
+        }
+    }
     assert!(
         !app.screen().matches(main_screen).unwrap(),
         "opening Settings in the secondary window leaves main on its guide"
@@ -2227,6 +2235,11 @@ fn secondary_window_opens_settings_and_syncs_preferences_independently() {
         if std::env::var_os("PATINA_MIXED_BUNDLE").is_some() {
             step(app.wait_for("id:tsx-settings >> id:row-general.resume_last_channel"));
         }
+        if std::env::var_os("PATINA_STALE_PROBE").is_some() {
+            step(app.press("id:tsx-settings >> id:probe"));
+            step(app.wait_for("id:tsx-settings >> id:probed"));
+            assert!(app.screen().matches(secondary_switch).unwrap());
+        }
         step(app.press(main_switch));
         wait_for_saved_global_setting(
             app,
@@ -2257,6 +2270,10 @@ fn secondary_window_opens_settings_and_syncs_preferences_independently() {
     {
         open_window_rail_item(app, "id:app-ui", "Settings");
         step(app.wait_for(main_switch));
+        if std::env::var_os("PATINA_STALE_PROBE").is_some() {
+            step(app.press("id:tsx-settings >> id:probe"));
+            step(app.wait_for("id:tsx-settings >> id:probed"));
+        }
         assert_eq!(
             app.screen()
                 .accessibility_state(main_switch)
@@ -2452,4 +2469,19 @@ fn a_split_guide_can_open_a_peer_that_outlives_its_opener() {
     assert_eq!(iptv_app::player_opens(2), peer_opens);
     assert_eq!(iptv_app::player_opens(0), initial_opens);
     assert!(iptv_app::player_has_source(0));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_settings_types_follow_registry() {
+    let declarations = nsh_core::element::declarations(&iptv_app::mixed::registry(), &[]);
+    assert!(!declarations.is_empty());
+    let declarations =
+        format!("import type {{ ComponentHostProps, JSX }} from \"nsh\";\n\n{declarations}");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mixed/native.d.ts");
+    let declarations = format!("{}\n", declarations.trim_end());
+    if std::env::var_os("PATINA_WRITE_TYPES").is_some() {
+        std::fs::write(&path, &declarations).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(path).unwrap(), declarations);
 }

@@ -1,6 +1,6 @@
 # Patina mixed desktop pilot
 
-Local experiment on bd17dd113 (2f5599aa3 + 97e68abad). This is a headless test entry. No release launcher, packaging or platform defaults change.
+Local experiment on the tree merged in #1343 (8030341d4). This is a headless test entry. No release launcher, packaging or platform defaults change.
 
 ## Run
 
@@ -15,18 +15,24 @@ cargo test --locked -p iptv-app --features mixed-pilot --test app -- architectur
 
 The script rebuilds the TSX bundle, finds the test executable from Cargo and alternates which mode runs first. Each sample gets a fresh isolated home and a generated 40-channel catalog. Raw logs go under target/pilot-results. Both modes link the same debug binary, use a controlled clock and omit the minimize harness. The control enters the Rust App directly. The mixed mode loads JS source from disk and registers the UI set. Playback observations come from the headless host.
 
-## What the experiment establishes
+## Wave 20
 
-- The component accepting the NSH slots must also place them. Nesting the Rust App component under MixedRoot delivered both props and projected 18 Settings rows, yet neither slot rendered. Sharing the Rust app_content body between the two roots fixed both cases. Rust owns real window creation and the existing player tree.
-- TSX chooses NativeChannelList. Rust owns the store, virtual list and input handling. No channel rows cross the JS bridge. Tests require a native host ancestor, scroll through new rows, open row and group menus and verify stable player identity and open count.
-- A Rust secondary window saves a preference, the TSX main editor reads it and switches it back, and the test checks settings.json, the live secondary switch and the reopened main editor. Disabling the TSX handler in a scratch bundle failed at the disk assertion. Changing sidebar width and spacing in a separate bundle passed both workflows without recompiling Rust.
-- The primary editor exposes a versioned view and commands. Secondary windows and VPN overlays keep their Rust UI. Only the tested preference flow has demonstrated parity. Text draft retention, focus, keyboard and remote navigation, accessibility, localizations, stale callbacks, lifecycle-heavy editors and multiple simultaneous TSX editors still need work.
+The Rust and TSX Settings screens share a mounted Model for page and row reads, refresh, close, tab changes and row activation. The store retains policy. Native editor rendering still uses the existing editor methods. The model currently depends on NSH reactive primitives and lives inside the app.
 
-## Architecture decision
+The main window and first peer each have a TSX slot. Additional peers, missing Settings slots and VPN overlays use Rust. A surface number alone cannot identify an opening. The session gets a unique mount identifier. Each projection has a revision and Rust retains the actions referenced by the numbered controls. Its equality includes the private playlist incarnation, even when displayed text stays identical. The transport rejects callbacks for inactive owners, other sessions, stale revisions and unknown actions.
 
-Keep the native list. Before migrating another screen, extract one Settings view model and typed actions usable by both renderers. Move refresh and projection ownership there, then remove duplicated Rust rendering incrementally. The pilot adds six direct store references and two screen references in mixed.rs. The scanner cannot account for TypeScript consumers. A single global primary binding and string commands are pilot constraints. Require per-window ownership and explicit stale-action tests before expanding to peers.
+- The registry generates native.d.ts. After deliberate API changes, run `PATINA_WRITE_TYPES=1 ./mixed/run.sh 1` and review the generated diff. Normal runs compare it byte for byte and run the NSH type checker.
+- check-bundles.sh changes layout, disconnects the main switch, removes the peer slot and injects stale actions into the real two-window workflow. Only the disconnected switch should fail, at the disk assertion. Run `cargo test --locked -p iptv-app --features mixed-pilot --lib stores::settings_screen` for the replaced-playlist case and native Settings tests.
+- The architecture test checks Rust tokens in the mixed transport. The native host wires the Channel List directly. The Settings transport imports the model. This check cannot prove the absence of indirect dependencies or validate TypeScript behavior.
+- The pilot removes five Settings type references from the bridge and adds six in the model and projection. Net growth is one tracked reference. There is no demonstrated reduction in total structural coupling.
 
-## Linux measurements
+Before expanding, test drafts across peer refresh, editor replacement and interrupted saves. Resolve keyboard and remote focus, accessibility, localization, realistic layouts and larger lists. Avoid mirroring TV channel rows in JS.
+
+## Foundation observations
+
+The component accepting NSH slots must also place them. Nesting the Rust App component under MixedRoot delivered both props and projected 18 Settings rows, yet neither slot rendered. Sharing the Rust app_content body between the two roots fixed both cases. Rust owns real window creation and the existing player tree. The native list test requires a native host ancestor, scrolls through new rows, opens row and group menus and verifies stable player identity and open count.
+
+## Original foundation measurements before Wave 20
 
 All 24 isolated runs passed. Medians over six rounds for each scenario and mode, in wall-clock milliseconds except peak process RSS. The two Guide measurements are from separate scenarios. They start before engine configuration and end when the first channel appears. Settings includes navigation through the rail to a visible switch. List and wheel end at observable content changes. RSS comes from Linux wait4 for the test process including the isolated child high-water mark.
 

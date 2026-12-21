@@ -22,11 +22,11 @@ use iptv_runtime::parental::SettingsGuard;
 use iptv_settings::schema::ValueType;
 use iptv_settings::{Section, Settings, Value, keys};
 use nsh_core::prelude::*;
-pub(crate) use presentation_settings::screen::PlaylistControl;
 use presentation_settings::screen::{
     self as settings_screen, Ctx, Editor, Effect, Key, Offer, Page, Pane, Part, PlaylistRow, Row,
-    RowId, Screen, Status, grid,
+    Screen, Status, grid,
 };
+pub(crate) use presentation_settings::screen::{PlaylistControl, RowId};
 
 use crate::kit::i18n::{tr, trf};
 use crate::kit::settings_words::{self as words, PRIVACY_POLICY_URL};
@@ -2963,6 +2963,69 @@ mod tests {
             );
             done();
             assert_eq!(imports.get(), 0);
+        });
+        owner.dispose();
+    }
+
+    #[cfg(feature = "mixed-pilot")]
+    #[test]
+    fn mixed_playlist_action_keeps_the_original_incarnation() {
+        use crate::screens::settings_view::model::Model;
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let state = protected_settings_state();
+        state
+            .playlists
+            .borrow_mut()
+            .push(synthetic_playlist(1, "first"));
+        let (owner, ()) = nsh_core::element::create_root(|| {
+            let store = SettingsStore::new(
+                DeferredPort(Rc::clone(&state)),
+                ReadyTasks,
+                NoNotices,
+                NoKeyboard,
+                crate::stores::fakes::settings::hooks(),
+            );
+            store.open();
+            let index = store
+                .pages_view()
+                .0
+                .iter()
+                .position(|p| p.key == "playlists")
+                .unwrap();
+            store.tap_page(index);
+            let model = Model::mount(store);
+            let original = model.project();
+            let click = original
+                .frame
+                .rows
+                .iter()
+                .find(|row| row.playlist)
+                .unwrap()
+                .action;
+            assert!(original.resolve(0, String::new()).is_none());
+            assert!(original.resolve(u32::MAX, String::new()).is_none());
+            state.playlists.borrow_mut()[0].incarnation = "second".into();
+            original.resolve(click, String::new()).unwrap()(model);
+            assert!(
+                state.toggled_playlists.borrow().is_empty(),
+                "a delayed click must not toggle the replacement source"
+            );
+            store.refresh_screen();
+            let fresh = model.project();
+            assert!(
+                original != fresh,
+                "private target identity must invalidate the projection"
+            );
+            let click = fresh
+                .frame
+                .rows
+                .iter()
+                .find(|row| row.playlist)
+                .unwrap()
+                .action;
+            fresh.resolve(click, String::new()).unwrap()(model);
+            assert_eq!(state.toggled_playlists.borrow().as_slice(), &[SourceId(1)]);
         });
         owner.dispose();
     }

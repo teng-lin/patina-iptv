@@ -1128,3 +1128,52 @@ fn game_aliases_are_read_through_event_links() {
     );
     assert_eq!(result, Ok(()));
 }
+
+fn forbidden_settings_transport_dependencies(source: &str) -> BTreeSet<String> {
+    rust_tokens(source)
+        .into_iter()
+        .filter(|token| {
+            matches!(
+                *token,
+                "stores"
+                    | "root"
+                    | "runtime_owner"
+                    | "settings_screen"
+                    | "iptv_runtime"
+                    | "iptv_settings"
+                    | "SettingsStore"
+                    | "EditorAction"
+                    | "PlaylistControl"
+                    | "press_row"
+                    | "tap_page"
+                    | "editor_action"
+            )
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn mixed_settings_transport_only_dispatches_the_mounted_model() {
+    let (root, files) = app_sources();
+    let mut checked = false;
+    for file in files {
+        let name = file_name(&root, &file);
+        if name == "shell/mixed.rs" || name.starts_with("shell/mixed/") {
+            checked |= name == "shell/mixed/settings.rs";
+            let source = std::fs::read_to_string(file).unwrap();
+            let mut found = forbidden_settings_transport_dependencies(&source);
+            if name == "shell/mixed.rs" {
+                found.remove("stores");
+            } // Native Channel List is wired here.
+            assert!(
+                found.is_empty(),
+                "{name} bypasses the mounted model via {found:?}"
+            );
+        }
+    }
+    assert!(checked);
+    assert!(!forbidden_settings_transport_dependencies("use crate::{stores as data};").is_empty());
+    assert!(!forbidden_settings_transport_dependencies("session.press_row(row,None);").is_empty());
+    assert!(forbidden_settings_transport_dependencies("// use crate::stores;").is_empty());
+}

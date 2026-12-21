@@ -20,9 +20,11 @@ use crate::playback::{
     browse_playback, interruption, multiview, multiview_picker, multiview_view, pip, pip_window,
     play_bar, player, player_panels, player_windows, touch_zap, video,
 };
-use crate::screens::{cast_pairing, parental_view, recordings_view, search_view, vod_view};
 #[cfg(not(feature = "mixed-pilot"))]
-use crate::screens::{channels_view, settings_view};
+use crate::screens::channels_view;
+use crate::screens::{
+    cast_pairing, parental_view, recordings_view, search_view, settings_view, vod_view,
+};
 use crate::shell::back::{bind_back, go_back};
 use crate::shell::ports::{
     LiveClipboardPort, LiveKeyboardPort, LiveNoticePort, LiveTaskPort,
@@ -1295,7 +1297,15 @@ fn ui_layers(
             let covered = move || crate::kit::overlay::Overlay::Settings.accessibility_covered(ui);
             #[cfg(feature = "mixed-pilot")]
             {
-                crate::mixed::settings(primary_surface, covered, settings, kit, touch)
+                let surface = stores.player.surface();
+                settings_view::mixed_layer(
+                    crate::mixed::settings_slot(surface),
+                    move |model| crate::mixed::bind(surface, model, touch),
+                    covered,
+                    settings,
+                    kit,
+                    touch,
+                )
             }
             #[cfg(not(feature = "mixed-pilot"))]
             {

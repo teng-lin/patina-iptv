@@ -102,12 +102,6 @@ library_ui/playlists_view/details_card.rs	stores::playlists::PlaylistsStore
 library_ui/wizard_view.rs	stores::wizard::WizardScreen
 library_ui/wizard_view.rs	stores::wizard::WizardStore
 library_ui/wizard_view/entry.rs	stores::wizard::WizardStore
-mixed.rs	stores::channels_list::ChannelsListStore
-mixed.rs	stores::settings_screen::EditorAction
-mixed.rs	stores::settings_screen::PlaylistControl
-mixed.rs	stores::settings_screen::SettingsRowKind
-mixed.rs	stores::settings_screen::SettingsRowView
-mixed.rs	stores::settings_screen::SettingsStore
 playback/archive_playback.rs	root::external_player::request_untracked
 playback/archive_playback.rs	root::guide::focus_now_untracked
 playback/archive_playback.rs	root::guide::list_id_untracked
@@ -1273,6 +1267,13 @@ screens/settings_view/editors.rs	stores::settings_screen::EditorKind
 screens/settings_view/editors.rs	stores::settings_screen::SettingsStore
 screens/settings_view/editors.rs	stores::settings_screen::VpnAction
 screens/settings_view/editors.rs	stores::settings_screen::VpnEditorView
+screens/settings_view/model.rs	stores::settings_screen::PlaylistControl
+screens/settings_view/model.rs	stores::settings_screen::SettingsPageView
+screens/settings_view/model.rs	stores::settings_screen::SettingsRowView
+screens/settings_view/model.rs	stores::settings_screen::SettingsStore
+screens/settings_view/model/pilot.rs	stores::settings_screen::EditorAction
+screens/settings_view/model/pilot.rs	stores::settings_screen::RowId
+screens/settings_view/model/pilot.rs	stores::settings_screen::SettingsRowKind
 screens/settings_view/view.rs	stores::settings_screen::EditorAction
 screens/settings_view/view.rs	stores::settings_screen::PlaylistControl
 screens/settings_view/view.rs	stores::settings_screen::SettingsRowKind
@@ -1603,6 +1604,7 @@ shell/input/player_actions.rs	root::sports_watch::verification_shortcut
 shell/menu_view.rs	stores::menu::MenuActivation
 shell/menu_view.rs	stores::menu::MenuPanelView
 shell/menu_view.rs	stores::menu::MenuStore
+shell/mixed.rs	stores::channels_list::ChannelsListStore
 shell/overlays.rs	root::cast::pairing_open
 shell/overlays.rs	root::channels_list::is_open
 shell/overlays.rs	root::chooser::is_open

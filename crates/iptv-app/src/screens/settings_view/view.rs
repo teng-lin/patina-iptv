@@ -4,6 +4,7 @@
 use nsh_core::Checked;
 use nsh_core::prelude::*;
 
+use super::model::{Action, Model};
 use super::{DIM_ALPHA, PANEL_ALPHA, WHITE, editors};
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{LIST_ITEM, SANS, SECTION};
@@ -139,13 +140,8 @@ fn vpn_blocked_banner(
 }
 
 fn screen(store: SettingsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
-    let rows = computed(move || store.rows_view());
+    let model = Model::mount(store);
     let editing = computed(move || store.vpn_overlay().0.is_some());
-    let shown = computed(move || store.shown_pages());
-    effect(move || {
-        shown.with(|_| ());
-        untracked(|| store.refresh_screen());
-    });
     view()
         .test_id("settings-screen")
         .absolute()
@@ -158,7 +154,7 @@ fn screen(store: SettingsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl
                 .bg(tint(0x000000, 0x90))
                 .on_press(move || {
                     touch.notify();
-                    store.close();
+                    model.apply(Action::Close);
                 }),
         )
         .child(
@@ -172,14 +168,14 @@ fn screen(store: SettingsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl
                 .py(move || size.px(16.0))
                 .gap(move || size.px(10.0))
                 .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
-                .child(header(store, kit, touch, size))
+                .child(header(model, store, kit, touch, size))
                 .child(
                     view()
                         .flex_1()
                         .flex_row()
                         .gap(move || size.px(14.0))
-                        .child(pages(store, kit, touch, size))
-                        .child(rows_list(store, kit, touch, rows, size)),
+                        .child(pages(model, kit, touch, size))
+                        .child(rows_list(store, kit, touch, model, size)),
                 )
                 .child(footer(store, size)),
         )
@@ -189,7 +185,13 @@ fn screen(store: SettingsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl
         ))
 }
 
-fn header(store: SettingsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+fn header(
+    model: Model,
+    store: SettingsStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+) -> impl IntoElement {
     view()
         .flex_row()
         .items_center()
@@ -209,15 +211,15 @@ fn header(store: SettingsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl
                     size,
                     move || tr("Close"),
                     || false,
-                    move || store.close(),
+                    move || model.apply(Action::Close),
                 )
             },
         ))
 }
 
-fn pages(store: SettingsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+fn pages(model: Model, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
     let list = element_ref();
-    let state = computed(move || store.pages_view());
+    let state = model.pages;
     let chosen = computed(move || state.with(|(_, idx, _)| *idx));
     effect(move || {
         if let Some(i) = chosen.get() {
@@ -241,7 +243,7 @@ fn pages(store: SettingsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl 
             })
             .on_press(move || {
                 touch.notify();
-                store.tap_page(at.index());
+                model.apply(Action::Page(at.index()));
             })
             .child(
                 list_rows::name(size, move || page().map_or("", |p| words::page(p.key)))
@@ -265,10 +267,11 @@ fn rows_list(
     store: SettingsStore,
     kit: Kit,
     touch: TouchHook,
-    rows: Memo<Vec<SettingsRowView>>,
+    model: Model,
     size: Scale,
 ) -> impl IntoElement {
     let list = element_ref();
+    let rows = model.rows;
     let focused_row = computed(move || store.focused_row());
     let focused_control = computed(move || focused_row.get().and_then(|(_, control)| control));
     let focused_index = computed(move || {
@@ -316,6 +319,7 @@ fn rows_list(
                         })
                     };
                     row_view(
+                        model,
                         store,
                         kit,
                         touch,
@@ -346,6 +350,7 @@ fn playlist_key(row: &SettingsRowView) -> Option<(i64, String)> {
 
 #[allow(clippy::too_many_arguments)]
 fn row_view(
+    model: Model,
     store: SettingsStore,
     kit: Kit,
     touch: TouchHook,
@@ -435,7 +440,7 @@ fn row_view(
         .on_press(move || {
             touch.notify();
             if let Some(row) = current() {
-                store.press_row(&row, None);
+                model.apply(Action::Row(row, None));
             }
         })
         .on_long_press(open_actions)
@@ -528,7 +533,7 @@ fn row_view(
                     move || {
                         touch.notify();
                         if let Some(row) = current() {
-                            store.press_row(&row, Some(control));
+                            model.apply(Action::Row(row, Some(control)));
                         }
                     },
                 )
@@ -565,4 +570,32 @@ fn footer(store: SettingsStore, size: Scale) -> impl IntoElement {
         .flex_shrink_0()
         .px(move || size.px(4.0))
         .number_of_lines(4)
+}
+
+#[cfg(feature = "mixed-pilot")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(super::model::Model) + Copy + 'static,
+    covered: impl Fn() -> bool + Copy + 'static,
+    store: SettingsStore,
+    kit: Kit,
+    touch: TouchHook,
+) -> impl IntoElement {
+    if let Some(slot) = slot {
+        return when(
+            move || slot.get().is_some() && store.is_open() && store.vpn_overlay().2.is_none(),
+            move || {
+                bind(super::model::Model::mount(store));
+                view()
+                    .absolute()
+                    .inset_0()
+                    .test_id("settings-screen")
+                    .accessibility_elements_hidden(covered)
+                    .child(slot.place(|s| s.absolute().inset_0()))
+            },
+        )
+        .otherwise(move || layer(store, kit, touch, covered))
+        .into_element();
+    }
+    layer(store, kit, touch, covered).into_element()
 }
