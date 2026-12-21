@@ -1,5 +1,6 @@
 """Build the Settings-only desktop entry and publish a verified local executable."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import mmap
@@ -130,18 +131,34 @@ def _verify_profile(app, binary, profile):
         if output_dir != "release":
             raise ValueError(f"Unexpected binary path for release path: {binary}")
         return str(meta.get("opt_level")), False
-    if meta is not None:
-        if (
-            not isinstance(meta, dict)
-            or meta.get("test") is True
-            or meta.get("debug_assertions") is False
-        ):
-            raise ValueError("Unexpected cargo metadata for debug profile build")
-    if output_dir == "release":
+    if (
+        not isinstance(meta, dict)
+        or meta.get("test") is not False
+        or meta.get("debug_assertions") is not True
+        or meta.get("opt_level") not in ("0", "1", "2", "3", "s", "z")
+    ):
+        raise ValueError("Unexpected cargo metadata for debug profile build")
+    if output_dir != "debug":
         raise ValueError(f"Unexpected binary path for debug profile: {binary}")
-    opt_level = str(meta.get("opt_level", "0")) if isinstance(meta, dict) else "0"
-    debug_assertions = bool(meta.get("debug_assertions", True)) if isinstance(meta, dict) else True
-    return opt_level, debug_assertions
+    return meta["opt_level"], True
+
+
+@contextmanager
+def publication_owner(directory):
+    # mkdir is exclusive on all desktop hosts. Hold ownership across Cargo and
+    # publication so builders cannot interleave their artifacts or evidence.
+    lock = directory / ".build-lock"
+    try:
+        lock.mkdir()
+    except FileExistsError as exc:
+        raise SystemExit(
+            f"A desktop build already owns {directory}. If the build was interrupted, "
+            f"remove {lock} after confirming no builder is running."
+        ) from exc
+    try:
+        yield
+    finally:
+        lock.rmdir()
 
 
 def publish(stage, output, profile="debug", screens=False, entry=None):
@@ -189,8 +206,7 @@ def publish(stage, output, profile="debug", screens=False, entry=None):
             if not bundle or image.find(bundle) == -1:
                 raise ValueError("Desktop executable lacks the requested bundle")
             binary_sha256 = hashlib.sha256(image).hexdigest()
-    candidate.replace(output)
-    return {
+    manifest = {
         "profile": profile,
         "entry": resolved_entry,
         "opt_level": opt_level,
@@ -200,6 +216,16 @@ def publish(stage, output, profile="debug", screens=False, entry=None):
         "bundle_sha256": hashlib.sha256(bundle).hexdigest(),
         "binary_sha256": binary_sha256,
     }
+    manifest_tmp = stage / "artifact.json"
+    manifest_tmp.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    # Invalidate old evidence before changing either published input. The new
+    # manifest is the commit point; a partial publication has no valid evidence.
+    manifest_path = output.parent / "artifact.json"
+    manifest_path.unlink(missing_ok=True)
+    candidate.replace(output)
+    (stage / "bundle.js").replace(output.parent / "bundle.js")
+    manifest_tmp.replace(manifest_path)
+    return manifest
 
 
 def main(argv=None):
@@ -220,7 +246,7 @@ def main(argv=None):
     directory = plan["directory"]
     directory.mkdir(parents=True, exist_ok=True)
     output = plan["output"]
-    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+    with publication_owner(directory), tempfile.TemporaryDirectory(dir=directory) as tmp:
         stage = Path(tmp)
         subprocess.run([cli, "check", plan["entry"]], check=True)
         subprocess.run([cli, "build", plan["entry"], "-o", stage], check=True)
@@ -228,14 +254,10 @@ def main(argv=None):
         env.setdefault("CARGO_TARGET_DIR", str(directory / "cargo"))
         with (stage / "build.jsonl").open("wb") as log:
             subprocess.run(plan["cargo_cmd"], stdout=log, env=env, check=True)
-        manifest = publish(stage, output, profile=profile, screens=screens, entry=plan["entry"])
-        manifest_tmp = stage / "artifact.json"
-        manifest_tmp.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        manifest_tmp.replace(directory / "artifact.json")
-        # Keep the exact input available for strict Clippy and diagnostics.
-        (stage / "bundle.js").replace(directory / "bundle.js")
+        publish(stage, output, profile=profile, screens=screens, entry=plan["entry"])
     mode = f"{profile}, screens" if screens else profile
     print(f"Built {output} ({mode})")
+
 
 
 if __name__ == "__main__":
