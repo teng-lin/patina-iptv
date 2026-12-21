@@ -87,6 +87,10 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(script_rules("""\
             hdiutil create -volname Patina -srcfolder target/dmg -ov -format UDZO "$dmg" || status=$?
         """), ["dmg-srcfolder"])
+        self.assertEqual(script_rules("""\
+            hdiutil makehybrid -quiet -hfs -hfs-volume-name "$volume" -o "$staging" "$source"
+            hdiutil convert -quiet "$staging" -format UDZO -o "$image"
+        """), [])
 
     def test_an_attach_needs_the_bounded_release(self):
         self.assertEqual(script_rules("""\

@@ -35,12 +35,24 @@ def run(*arguments, deadline, text=True):
         raise CommandTimeout(f"{command}: timed out after {remaining:.1f}s") from error
 
 
+def run_lsof(*arguments, deadline):
+    """Run lsof, falling back to non-interactive sudo if plain lsof names no holder."""
+    result = run("lsof", "-nP", *arguments, deadline=deadline)
+    if result.stdout.strip():
+        return result
+    try:
+        elevated = run("sudo", "-n", "lsof", "-nP", *arguments, deadline=deadline)
+    except (OSError, CommandTimeout):
+        return result
+    return elevated if elevated.returncode == 0 and elevated.stdout.strip() else result
+
+
 def holders(image, deadline):
     """The processes that have the image open, as lsof lists them."""
     if not image.exists():
         return "(the image file is absent)"
     try:
-        result = run("lsof", "-nP", image, deadline=deadline)
+        result = run_lsof(image, deadline=deadline)
     except (OSError, CommandTimeout) as error:
         return f"(lsof unavailable: {error})"
     return result.stdout.strip() or result.stderr.strip() or "(lsof names no process with the image open)"
@@ -68,7 +80,7 @@ def volume_holders(image, deadline):
     listed = []
     for mount_point in mounts:
         try:
-            found = run("lsof", "-nP", "+f", "--", mount_point, deadline=deadline)
+            found = run_lsof("+f", "--", mount_point, deadline=deadline)
         except (OSError, CommandTimeout) as error:
             return f"(lsof unavailable: {error})"
         listed.append(f"{mount_point}:\n{found.stdout.strip() or '(lsof names no process with a file open there)'}")
@@ -91,7 +103,7 @@ def device_holders(image, deadline):
         return "(no device of the image is attached)"
     nodes = [node for device in devices for node in (device, device.replace("/dev/disk", "/dev/rdisk", 1))]
     try:
-        found = run("lsof", "-nP", "--", *nodes, deadline=deadline)
+        found = run_lsof("--", *nodes, deadline=deadline)
     except (OSError, CommandTimeout) as error:
         return f"(lsof unavailable: {error})"
     return f"{' '.join(devices)}:\n{found.stdout.strip() or '(lsof names no process with a device open)'}"

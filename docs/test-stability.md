@@ -468,18 +468,19 @@ mutation the replay caught and how the schedule was exercised.
   Release failed lock probes before collecting diagnostics or polling.
 - Reproduce the lifecycle with a fake delaying deregistration and a native
   synthetic image held open by DiskImages.
-- Do not let `hdiutil create` attach the image (`-srcfolder`, `-fs`): it
-  attaches, formats, mounts or ejects inside one command, and a failure there
-  (`create failed - Resource busy`, #1244) names no holder and can leave the
-  image attached. The cause of #1244 is unproven. A hypothesis that fits its
-  state (new image attached, nothing mounted, detach busy too) is a process
-  holding the image's device: a reader of the partition during a create with
-  `-fs` reproduces that state. `create-macos-dmg.sh` creates a blank image and
-  runs attach (`-nomount`), `newfs_apfs`, the `-nobrowse` copy mount and each
-  release as steps of its own. On a failure, `verify-macos-dmg.py --holders`
-  names what holds the image file, its volumes and its devices (`/dev/diskN*`
-  and `/dev/rdiskN*`) before anything is released. To see the old failure, hold
-  the partition open (`exec 3</dev/diskNs1`) during a `create -fs APFS`.
+- Do not let `hdiutil create` attach the image (`-srcfolder`, `-fs`) or build
+  the DMG on a writable mounted staging image: attaching, formatting, copying
+  and detaching races with macOS `diskimages-helper` and background daemons
+  (`create failed - Resource busy` / `couldn't eject - Resource busy`, #1244).
+  `create-macos-dmg.sh` builds the HFS+ staging image in userspace with
+  `hdiutil makehybrid -hfs` and compresses it with `hdiutil convert -format
+  UDZO`, never attaching or mounting a disk image during creation. Read-only
+  verification mounts in `package-macos.sh` and `smoke-macos-dmg.sh` go through
+  `verify-macos-dmg.py --attach` / `--detach`, with Spotlight indexing disabled
+  (`sudo mdutil -a -i off`) on macOS packaging runners. On a failure,
+  `verify-macos-dmg.py --holders` names what holds the image file, its volumes
+  and its devices (`/dev/diskN*` and `/dev/rdiskN*`), falling back to
+  `sudo -n lsof` when non-root `lsof` sees no holder (e.g. root-owned daemons).
 - `tools/ci/script-stability.py` fails a new `-srcfolder` create, an attach
   or mount in a script that never releases through `verify-macos-dmg.py
   --detach`, and a loop around `hdiutil`, `mount` or `umount` (see Automated
