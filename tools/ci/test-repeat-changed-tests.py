@@ -353,6 +353,192 @@ class RepeatChangedTests(unittest.TestCase):
         self.assertIn("omitted 1 additional test(s)", out)
         self.assertIn("iptv-net:it::many::t_ignored", out)
 
+    def test_resolves_path_aliased_modules_in_harness_and_lib(self):
+        base = _commit_files(
+            self.repo,
+            {
+                "crates/iptv-app/tests/app/main.rs": "mod sports_watch;\n",
+                "crates/iptv-app/tests/app/sports_watch.rs": """\
+                    #[path = "sports_lineup.rs"]
+                    mod lineup;
+                """,
+                "crates/iptv-app/tests/app/sports_lineup.rs": """\
+                    #[test]
+                    fn lineup_case() {
+                        assert_eq!(1, 1);
+                    }
+                """,
+                "crates/iptv-runtime/src/lib.rs": """\
+                    #[path = "aliased_impl.rs"]
+                    mod alias;
+                """,
+                "crates/iptv-runtime/src/aliased_impl.rs": """\
+                    #[test]
+                    fn lib_aliased_case() {
+                        assert_eq!(2, 2);
+                    }
+                """,
+            },
+            "base",
+        )
+        _commit_files(
+            self.repo,
+            {
+                "crates/iptv-app/tests/app/sports_lineup.rs": """\
+                    #[test]
+                    fn lineup_case() {
+                        assert_eq!(1 + 1, 2);
+                    }
+                """,
+                "crates/iptv-runtime/src/aliased_impl.rs": """\
+                    #[test]
+                    fn lib_aliased_case() {
+                        assert_eq!(2 + 2, 4);
+                    }
+                """,
+            },
+            "edit aliased tests",
+        )
+
+        code, out, err = self._run_cli("--base", base, "--runs", "2", "--dry-run")
+        self.assertEqual(code, 0, err)
+        self.assertIn("sports_watch::lineup::lineup_case", out)
+        self.assertNotIn("sports_lineup::lineup_case", out)
+        self.assertIn("alias::lib_aliased_case", out)
+        self.assertNotIn("aliased_impl::lib_aliased_case", out)
+
+    def test_excludes_cfg_inactive_tests_and_modules_on_current_target(self):
+        base = _commit_files(
+            self.repo,
+            {
+                "crates/iptv-runtime/src/lib.rs": """\
+                    mod updates;
+                    #[cfg(windows)]
+                    mod win_only_mod;
+                """,
+                "crates/iptv-runtime/src/updates.rs": """\
+                    #[test]
+                    fn cross_platform_case() {
+                        assert!(true);
+                    }
+
+                    #[cfg(windows)]
+                    #[test]
+                    fn windows_only_case() {
+                        assert!(true);
+                    }
+
+                    #[cfg(target_os = "macos")]
+                    mod macos_only {
+                        #[test]
+                        fn macos_case() {
+                            assert!(true);
+                        }
+                    }
+                """,
+                "crates/iptv-runtime/src/win_only_mod.rs": """\
+                    #[test]
+                    fn win_mod_case() {
+                        assert!(true);
+                    }
+                """,
+            },
+            "base",
+        )
+        _commit_files(
+            self.repo,
+            {
+                "crates/iptv-runtime/src/updates.rs": """\
+                    #[test]
+                    fn cross_platform_case() {
+                        assert_eq!(1, 1);
+                    }
+
+                    #[cfg(windows)]
+                    #[test]
+                    fn windows_only_case() {
+                        assert_eq!(1, 1);
+                    }
+
+                    #[cfg(target_os = "macos")]
+                    mod macos_only {
+                        #[test]
+                        fn macos_case() {
+                            assert_eq!(1, 1);
+                        }
+                    }
+                """,
+                "crates/iptv-runtime/src/win_only_mod.rs": """\
+                    #[test]
+                    fn win_mod_case() {
+                        assert_eq!(1, 1);
+                    }
+                """,
+            },
+            "edit all target variants",
+        )
+
+        linux_env = mod.TargetEnv("linux", "unix", frozenset({"test-support", "native"}))
+        selection = mod.select_changed_tests(
+            self.repo, base, max_tests=50, target_env_override=linux_env
+        )
+        selected = [name for names in selection.by_suite.values() for name in names]
+        self.assertEqual(selected, ["updates::cross_platform_case"])
+        self.assertEqual(
+            selection.inactive_target_tests,
+            (
+                "iptv-runtime:lib::updates::macos_only::macos_case",
+                "iptv-runtime:lib::updates::windows_only_case",
+                "iptv-runtime:lib::win_only_mod::win_mod_case",
+            ),
+        )
+
+    @unittest.skipUnless(sys.platform != "win32", "POSIX process-group check")
+    def test_timeout_terminates_descendant_process_tree(self):
+        import os
+        import time
+
+        base = _commit_files(
+            self.repo,
+            {"crates/iptv-net/tests/it/tree.rs": "#[test]\nfn hangs_tree() {}\n"},
+            "base",
+        )
+        _commit_files(
+            self.repo,
+            {"crates/iptv-net/tests/it/tree.rs": "#[test]\nfn hangs_tree() { assert!(true); }\n"},
+            "edit",
+        )
+        pid_file = self.root / "child.pid"
+        fake = _write_fake_cargo(
+            self.root,
+            f"""\
+            from pathlib import Path
+            import signal, subprocess, sys
+            if "--no-run" in sys.argv:
+                sys.exit(0)
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            Path({str(pid_file)!r}).write_text(str(child.pid), encoding="utf-8")
+            signal.pause()
+            """,
+        )
+
+        code, _, err = self._run_cli(
+            "--base", base, "--runs", "1", "--timeout", "0.4", "--cargo", str(fake)
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("timed out", err)
+        child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+        deadline = time.monotonic() + 2.0
+        alive = True
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                alive = False
+                break
+            time.sleep(0.05)
+        self.assertFalse(alive, f"descendant process {child_pid} survived timeout")
+
 
 if __name__ == "__main__":
     unittest.main()
