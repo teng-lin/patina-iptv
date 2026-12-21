@@ -1,9 +1,13 @@
 """Exercise distribution checks before publishing a desktop executable."""
+import hashlib
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
+import build_desktop
 from build_desktop import build_plan, publish, resolve_profile
 
 
@@ -16,7 +20,8 @@ class DesktopArtifact(unittest.TestCase):
         self.stage.mkdir()
         self.output = self.root / "patina"
         self.output.write_bytes(b"known good")
-        self.binary = self.root / "iptv-app.exe"
+        self.binary = self.root / "debug" / "iptv-app.exe"
+        self.binary.parent.mkdir()
         self.binary.write_bytes(b"header:expected script:footer")
         (self.stage / "bundle.js").write_bytes(b"expected script")
         self.dep = self.binary.with_suffix(".d")
@@ -25,7 +30,10 @@ class DesktopArtifact(unittest.TestCase):
                      for part in ("mixed", "device", "model\\contract"))
         )
         self.artifact = {"executable": str(self.binary), "features": ["mixed-ui"],
-                         "target": {"name": "iptv-app"}}
+                         "target": {"name": "iptv-app"}, "profile": {
+                             "opt_level": "0", "debuginfo": 2, "debug_assertions": True,
+                             "overflow_checks": True, "test": False,
+                         }}
 
     def publish(self):
         (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
@@ -112,6 +120,7 @@ class DesktopArtifact(unittest.TestCase):
 
     def test_release_publish_rejects_debug_or_unoptimized_or_test_artifacts(self):
         # Negative control 1: missing profile metadata in release mode
+        del self.artifact["profile"]
         (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
         with self.assertRaisesRegex(ValueError, "release profile"):
             publish(self.stage, self.output, profile="release")
@@ -170,6 +179,7 @@ class DesktopArtifact(unittest.TestCase):
                 "debug_assertions": profile == "debug",
                 "test": False,
             }
+            (self.stage / "bundle.js").write_bytes(b"expected script")
             (self.stage / "build.jsonl").write_text(json.dumps(self.artifact))
             self.assertEqual(publish(self.stage, self.output, profile)["profile"], profile)
 
@@ -185,6 +195,124 @@ class DesktopArtifact(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "debug profile"):
             publish(self.stage, self.output, profile="debug")
         self.assertEqual(self.output.read_bytes(), b"known good")
+
+    def test_debug_requires_complete_cargo_profile(self):
+        valid = self.artifact["profile"].copy()
+        for metadata in (None, {}, {**valid, "test": 0}, {**valid, "debug_assertions": 1},
+                         {**valid, "opt_level": "invalid"}):
+            with self.subTest(metadata=metadata):
+                self.artifact["profile"] = metadata
+                self.reject("debug profile")
+        self.artifact["profile"] = valid
+        self.binary.rename(self.root / "iptv-app.exe")
+        self.dep.rename(self.root / "iptv-app.d")
+        self.artifact["executable"] = str(self.root / "iptv-app.exe")
+        self.reject("debug profile")
+
+    def test_debug_accepts_optimized_dev_cargo_profile(self):
+        self.artifact["profile"]["opt_level"] = "2"
+        (self.stage / "build.jsonl").write_text(json.dumps(self.artifact))
+        manifest = publish(self.stage, self.output)
+        self.assertEqual(manifest["opt_level"], "2")
+        self.assertIs(manifest["debug_assertions"], True)
+
+
+class DesktopPublication(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        self.root = Path(tmp.name)
+        (self.root / "nsh.rev").write_text("synthetic-revision")
+        self.directory = self.root / "target/mixed-desktop-release"
+        self.output = self.directory / "patina"
+        self.manifest = self.directory / "artifact.json"
+        self.bundle = self.directory / "bundle.js"
+        self.builds = 0
+        self.bundle_bytes = b"synthetic Settings bundle"
+        for patch in (
+            mock.patch.object(build_desktop, "ROOT", self.root),
+            mock.patch.object(build_desktop.platform, "system", return_value="Linux"),
+            mock.patch.object(build_desktop, "git", side_effect=lambda *args: (
+                "synthetic-revision" if args[0] == "rev-parse" else ""
+            )),
+            mock.patch.object(build_desktop.subprocess, "run", side_effect=self.fake_run),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def fake_run(self, args, **kwargs):
+        if args[0] != "cargo":
+            if args[1] == "build":
+                (Path(args[-1]) / "bundle.js").write_bytes(self.bundle_bytes)
+            return
+        self.builds += 1
+        bundle = Path(kwargs["env"]["PATINA_COMPILED_UI"])
+        binary = bundle.parent / "release" / "iptv-app"
+        binary.parent.mkdir()
+        binary.write_bytes(f"synthetic executable {self.builds}: ".encode() + bundle.read_bytes())
+        binary.with_suffix(".d").write_text(" ".join(
+            f"/screens/settings_view/{part}.rs" for part in ("mixed", "device", "model/contract")
+        ))
+        artifact = {"reason": "compiler-artifact", "executable": str(binary),
+                    "features": ["mixed-ui"], "target": {"name": "iptv-app"},
+                    "profile": {"opt_level": "3", "debuginfo": 0, "debug_assertions": False,
+                                "overflow_checks": False, "test": False}}
+        kwargs["stdout"].write(json.dumps(artifact).encode() + b"\n")
+
+    def run_builder(self):
+        build_desktop.main(["--release"])
+
+    def assert_coherent(self):
+        evidence = json.loads(self.manifest.read_text())
+        self.assertEqual(evidence["binary_sha256"], hashlib.sha256(self.output.read_bytes()).hexdigest())
+        self.assertEqual(evidence["bundle_sha256"], hashlib.sha256(self.bundle.read_bytes()).hexdigest())
+
+    def test_overlapping_builder_cannot_replace_owned_output(self):
+        self.run_builder()
+        original_replace = Path.replace
+        attempted = []
+
+        def interleave(path, target):
+            result = original_replace(path, target)
+            if target == self.output and not attempted:
+                attempted.append(None)
+                try:
+                    self.run_builder()
+                except SystemExit as error:
+                    attempted[0] = str(error)
+            return result
+
+        with mock.patch.object(Path, "replace", interleave):
+            self.run_builder()
+        self.assertEqual(len(attempted), 1)
+        self.assertIn("already", attempted[0] or "")
+        self.assertEqual(self.builds, 2)
+        self.assert_coherent()
+        self.run_builder()
+        self.assertEqual(self.builds, 3)
+        self.assert_coherent()
+
+    def test_interrupted_publication_invalidates_evidence_and_releases_owner(self):
+        self.run_builder()
+        self.assert_coherent()
+        original_replace = Path.replace
+        previous_bundle = self.bundle.read_bytes()
+        self.bundle_bytes = b"updated synthetic Settings bundle"
+
+        def fail_bundle(path, target):
+            if target == self.bundle:
+                raise OSError("synthetic bundle publication failure")
+            return original_replace(path, target)
+
+        with mock.patch.object(Path, "replace", fail_bundle):
+            with self.assertRaisesRegex(OSError, "synthetic bundle publication failure"):
+                self.run_builder()
+        self.assertFalse(self.manifest.exists())
+        self.assertEqual(self.bundle.read_bytes(), previous_bundle)
+        self.assertIn(self.bundle_bytes, self.output.read_bytes())
+        self.run_builder()
+        self.assert_coherent()
 
 
 if __name__ == "__main__":
