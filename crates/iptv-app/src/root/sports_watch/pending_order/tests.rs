@@ -52,7 +52,7 @@ fn lane(env: &SeededEnv) -> Lane {
         epoch
     });
     let store = ui
-        .run(|| crate::root::sports::install(ui, Rc::clone(&env.runtime)))
+        .run(|| crate::root::sports::install(ui, None, Rc::clone(&env.runtime)))
         .expect("Sports installs on a desktop host");
     let schedule = env.runtime.schedule();
     let ch0_id = iptv_guide::combined::live_identity(&*schedule, 0).expect("channel 0 identity");

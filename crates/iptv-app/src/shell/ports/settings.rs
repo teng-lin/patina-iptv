@@ -111,6 +111,20 @@ impl SettingsPort for LiveSettingsPort {
         self.runtime.set_setting(key, value)
     }
 
+    fn setting_key_revision(&self, key: &str) -> Option<u64> {
+        Some(self.runtime.setting_key_revision(key))
+    }
+
+    fn set_setting_if_revision(
+        &self,
+        key: &str,
+        expected_revision: u64,
+        value: Value,
+    ) -> Result<bool, SaveError> {
+        self.runtime
+            .set_setting_if_revision(key, expected_revision, value)
+    }
+
     fn platform_offer(&self, key: &str) -> Offer {
         crate::wiring::settings_offer::offer_now(key)
     }

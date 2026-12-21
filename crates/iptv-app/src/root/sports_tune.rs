@@ -49,22 +49,30 @@ impl Destination {
         }
     }
 
-    fn purpose(self) -> StreamPurpose {
-        match self.slot() {
-            0 => StreamPurpose::SportsPreview,
-            surface => StreamPurpose::Surface(surface),
+    fn purpose(self, window_surface: usize) -> StreamPurpose {
+        match self {
+            Self::Main if window_surface == 0 => StreamPurpose::SportsPreview,
+            Self::Main => StreamPurpose::Surface(window_surface),
+            Self::NewTile => StreamPurpose::SportsPreview,
+            Self::ExistingTile(surface) => StreamPurpose::Surface(surface),
         }
     }
 
     fn surface(self, ui: Owner, channel: usize) -> Option<usize> {
         match self {
-            Self::Main => Some(0),
+            Self::Main => crate::root::player::surface(ui)
+                .or_else(|| LiveTuneEpoch::of(ui).map(|epoch| epoch.surface)),
             Self::NewTile => crate::playback::multiview::sports_surface(ui, channel),
             Self::ExistingTile(surface) => (crate::root::multiview::tile_on(ui, surface).is_some()
                 && player::target(ui, surface) == Some((channel, Playback::Live)))
             .then_some(surface),
         }
     }
+}
+
+/// Whether `id` targets `epoch`'s own main stream (physical surface `epoch.surface`).
+fn is_window_main(epoch: LiveTuneEpoch, id: TuneId) -> bool {
+    id.surface == Some(epoch.surface)
 }
 
 /// Viewer choices and the main reopen share slot 0. Each mounted tile
@@ -526,20 +534,23 @@ fn choose(
     kind: TuneKind,
     rejected: impl FnOnce() + 'static,
 ) -> Option<Rc<Request>> {
-    let epoch = LiveTuneEpoch::of(ui).filter(|epoch| epoch.surface == 0)?;
+    let epoch = LiveTuneEpoch::of(ui)?;
+    if !crate::root::sports::has_own_hub(ui) && crate::root::player::surface(ui).is_some() {
+        return None;
+    }
     let surface = destination.slot();
     let pending = Pending::on(ui, surface)?;
     let active = epoch
         .pending_at(surface)
         .and_then(|work| epoch.work_id(work))
         .filter(|id| epoch.is_original(*id));
-    if destination != Destination::Main && active.is_some_and(TuneId::is_main) {
+    if destination != Destination::Main && active.is_some_and(|id| is_window_main(epoch, id)) {
         return None;
     }
     let tune = match kind {
         TuneKind::Reopen(reason) => {
             if let Some(id) = active {
-                if id.is_main() || destination != Destination::Main {
+                if is_window_main(epoch, id) || destination != Destination::Main {
                     return None;
                 }
                 supersede(ui);
@@ -561,9 +572,9 @@ fn choose(
         }
     };
     let reopen = matches!(kind, TuneKind::Reopen(_))
-        || (tune.id.is_main() && epoch.has_deferred_reauthorization());
+        || (is_window_main(epoch, tune.id) && epoch.has_deferred_reauthorization());
     let owner = crate::wiring::runtime_owner::runtime();
-    owner.cancel_stream_resolution(destination.purpose());
+    owner.cancel_stream_resolution(destination.purpose(epoch.surface));
     let control = InspectionControl::default();
     pending.try_with(|pending| {
         *pending = Some(PendingWork {
@@ -714,7 +725,7 @@ fn admit(
         request.reject();
         return;
     };
-    if surface == 0
+    if request.destination == Destination::Main
         && !request.reopen
         && !staged_on_main(ui)
         && owner.parental_allowed(&target)
@@ -760,7 +771,10 @@ fn admit(
                 return;
             }
             LiveViewingCapacity::Closing | LiveViewingCapacity::Full => {
-                crate::root::live_tune::capacity_notice(surface, false);
+                crate::root::live_tune::capacity_notice(
+                    surface,
+                    request.destination == Destination::Main && surface != 0,
+                );
                 request.reject();
                 return;
             }
@@ -854,10 +868,10 @@ fn driven<'a>(
     }
 }
 
-/// The channel a start leaves: only the main surface has one (a tile opens
-/// beside what plays).
-fn leaving_on(surface: usize, playing: Option<Target>) -> Option<Target> {
-    playing.filter(|_| surface == 0)
+/// The channel a start leaves: only the window's main stream has one (a tile
+/// opens beside what plays).
+fn leaving_on(destination: Destination, playing: Option<Target>) -> Option<Target> {
+    playing.filter(|_| destination == Destination::Main)
 }
 
 fn prompt(request: Rc<Request>, required: Target, mut waits: Waits) {
@@ -918,21 +932,25 @@ fn prompt(request: Rc<Request>, required: Target, mut waits: Waits) {
     );
 }
 
-/// Sports follows Live TV's cast rules (B4b): a main start passes a tune's
-/// checks (a request in flight refuses with its notice; a start that is not
-/// live is refused locally while a cast target is present), and a tile has none
-/// but the guide's block, as a Live TV tile.
+/// Sports follows Live TV's cast rules (B4b): a main start on the cast-owning
+/// surface passes a tune's checks (a request in flight refuses with its notice;
+/// a start that is not live is refused locally while a cast target is present),
+/// and a tile or non-cast regular window has none but the guide's block.
 fn local_allowed(ui: Owner, destination: Destination, playback: Playback, channel: usize) -> bool {
-    (destination != Destination::Main || crate::root::live_tune::cast_allows(ui, playback))
+    (destination != Destination::Main
+        || crate::root::player::surface(ui) != Some(0)
+        || crate::root::live_tune::cast_allows(ui, playback))
         && player::allow_guide_channel(channel)
 }
 
 /// Whether a start whose stream is ready may still open a local player: a main
-/// start may not once a cast request is in flight or a cast target appeared
-/// meanwhile (the start was admitted before it, and a live one would have been
-/// handed to the device); a tile does not depend on the cast.
-fn still_local(ui: Owner, owner: &Runtime, destination: Destination) -> bool {
+/// start on the cast-owning surface may not once a cast request is in flight or
+/// a cast target appeared meanwhile (the start was admitted before it, and a
+/// live one would have been handed to the device); a tile or another regular
+/// window does not depend on surface 0's cast.
+fn still_local(ui: Owner, owner: &Runtime, destination: Destination, surface: usize) -> bool {
     destination != Destination::Main
+        || surface != 0
         || (!untracked(|| crate::root::cast::is_busy(ui)) && owner.cast_target().is_none())
 }
 
@@ -949,7 +967,7 @@ fn hand_to_cast(
     let handed = ui.run(|| {
         batch(|| {
             let leaving = leaving_on(
-                held.surface,
+                request.destination,
                 crate::root::player::playing_untracked(ui).and_then(|row| live_target(ui, row)),
             );
             crate::root::live_tune::commit_driven(ui, start, held, grant, leaving).is_ok()
@@ -990,7 +1008,7 @@ fn prepare(
         resolution => (
             None,
             Some(owner.resolve_stream(
-                request.destination.purpose(),
+                request.destination.purpose(request.epoch.surface),
                 resolution,
                 Runtime::playback_context(&*owner.schedule(), prepared.channel),
             )),
@@ -1080,7 +1098,7 @@ fn prepare(
         let ui = request.ui;
         let ready = {
             let owner = &request.owner;
-            still_local(ui, owner, request.destination)
+            still_local(ui, owner, request.destination, stage.surface)
                 && player::surface_session(ui, request.destination.slot()) == Some(stage.prior)
                 && same_opening(prepared.playback, current)
                 && request.destination.surface(ui, channel) == Some(stage.surface)
@@ -1105,7 +1123,7 @@ fn prepare(
                 // no player). A refusal leaves the reservation to the
                 // rejection below, which restores what played before.
                 let leaving = leaving_on(
-                    stage.surface,
+                    request.destination,
                     crate::root::player::playing_untracked(ui).and_then(|row| live_target(ui, row)),
                 );
                 let start = driven(
@@ -1133,7 +1151,7 @@ fn prepare(
                 request.finish();
                 #[cfg(feature = "test-support")]
                 crate::test_support::playback::record_tune_request(stage.surface);
-                if stage.surface == 0 {
+                if request.destination == Destination::Main {
                     crate::root::sports_watch::start_game_on_main(
                         ui,
                         channel,
@@ -1315,9 +1333,36 @@ mod tests {
     #[test]
     fn only_the_main_surface_leaves_a_channel() {
         let playing = Target::live(7, "chan-a");
-        assert_eq!(leaving_on(0, Some(playing.clone())), Some(playing.clone()));
-        assert_eq!(leaving_on(1, Some(playing)), None, "a tile opens beside it");
-        assert_eq!(leaving_on(0, None), None);
+        assert_eq!(
+            leaving_on(Destination::Main, Some(playing.clone())),
+            Some(playing.clone())
+        );
+        assert_eq!(
+            leaving_on(Destination::NewTile, Some(playing.clone())),
+            None,
+            "a tile opens beside it"
+        );
+        assert_eq!(
+            leaving_on(Destination::ExistingTile(1), Some(playing)),
+            None,
+            "an existing tile opens beside it"
+        );
+        assert_eq!(leaving_on(Destination::Main, None), None);
+    }
+
+    #[test]
+    fn regular_secondary_window_uses_own_surface_purpose() {
+        assert_eq!(Destination::Main.purpose(0), StreamPurpose::SportsPreview);
+        assert_eq!(Destination::Main.purpose(1), StreamPurpose::Surface(1));
+        assert_eq!(Destination::Main.purpose(2), StreamPurpose::Surface(2));
+        assert_eq!(
+            Destination::NewTile.purpose(0),
+            StreamPurpose::SportsPreview
+        );
+        assert_eq!(
+            Destination::ExistingTile(2).purpose(0),
+            StreamPurpose::Surface(2)
+        );
     }
 
     /// A runtime with a PIN, live protection, a protected channel `chan-a` and
@@ -1649,11 +1694,15 @@ mod tests {
                 assert!(!root::cast::is_remote(ui));
                 assert!(!root::cast::is_busy(ui));
                 assert!(
-                    !still_local(ui, &env.runtime, Destination::Main),
-                    "a main start must not open locally when a runtime cast_target is present, even with both UI flags clear"
+                    !still_local(ui, &env.runtime, Destination::Main, 0),
+                    "a main start on surface 0 must not open locally when a runtime cast_target is present, even with both UI flags clear"
                 );
                 assert!(
-                    still_local(ui, &env.runtime, Destination::NewTile),
+                    still_local(ui, &env.runtime, Destination::Main, 1),
+                    "a regular secondary window on surface 1 does not depend on surface 0's cast"
+                );
+                assert!(
+                    still_local(ui, &env.runtime, Destination::NewTile, 1),
                     "a tile does not depend on the cast"
                 );
 
@@ -1663,7 +1712,7 @@ mod tests {
                     .await
                     .expect("clear runtime cast target");
                 assert!(env.runtime.cast_target().is_none());
-                assert!(still_local(ui, &env.runtime, Destination::Main));
+                assert!(still_local(ui, &env.runtime, Destination::Main, 0));
 
                 fx.dispose();
             })

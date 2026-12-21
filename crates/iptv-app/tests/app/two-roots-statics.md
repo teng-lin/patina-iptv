@@ -103,7 +103,6 @@ engine may intentionally share that engine's slot.
 | `playback/player_windows.rs` `WINDOWS` | Player-window mount and cleanup | Maintain its own window registry | Desktop player-window fixture |
 | `playback/seek.rs` `HOLD` | Seek input and release | Keep its own held-key transition | Desktop phased-remote fixture |
 | `playback/seek.rs` `PRESSES` | Seek presses | Count its own presses | Desktop phased-remote fixture |
-| `shell/desktop.rs` `HIDDEN_BY_CLOSE` | Main-window close and reopen handlers | Keep its own close state | Desktop window fixture |
 | `shell/desktop.rs` `LAST_MOVE` | Pointer motion rate limiting | Rate-limit its own motion | Desktop pointer fixture |
 | `shell/desktop.rs` `POINTER` | Main-window pointer events | Track its own position | Desktop pointer fixture |
 | `shell/desktop.rs` `QUITTING` | Shutdown handler | Close only its own ingress and windows | Desktop window fixture |

@@ -1048,10 +1048,10 @@ fn window_facts(ui: Owner) -> WindowFacts {
     let main = crate::root::sports::main_window(ui);
     let window = if main.is_some() {
         Window::Player
-    } else if crate::root::player::surface(ui).is_some_and(|surface| surface != 0) {
-        Window::Tile
-    } else {
+    } else if crate::root::sports::has_own_hub(ui) || crate::root::player::surface(ui).is_none() {
         Window::Main
+    } else {
+        Window::Tile
     };
     WindowFacts {
         window,
@@ -1073,9 +1073,9 @@ pub(crate) fn game_panel_hides_results(ui: Owner) -> bool {
     !crate::root::sports::visible(ui) && replay_protects_scores(ui)
 }
 
-/// The game whose replay protects scores on the main surface, if any.
+/// The game whose replay protects scores on this window's main surface, if any.
 pub(super) fn protected_replay_event(ui: Owner) -> Option<EventKey> {
-    if crate::root::player::surface(ui).is_some_and(|surface| surface != 0) {
+    if !crate::root::sports::has_own_hub(ui) && crate::root::player::surface(ui).is_some() {
         return None;
     }
     replay_game(ui).map(|game| game.event)

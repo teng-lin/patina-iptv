@@ -16,11 +16,12 @@ use crate::stores::recordings::{RecordingStart, RecordingsPort};
 
 pub(crate) struct LiveRecordingsPort {
     runtime: Rc<Runtime>,
+    surface: usize,
 }
 
 impl LiveRecordingsPort {
-    pub(crate) fn new(runtime: Rc<Runtime>) -> Self {
-        Self { runtime }
+    pub(crate) fn new(runtime: Rc<Runtime>, surface: usize) -> Self {
+        Self { runtime, surface }
     }
 }
 
@@ -142,10 +143,14 @@ impl RecordingsPort for LiveRecordingsPort {
 
     fn prepare_recording(&self, id: JobId) -> BoxFuture<Result<RecordingStart, ()>> {
         let rt = Rc::clone(&self.runtime);
+        let surface = self.surface;
         Box::pin(async move {
-            let prepared = rt.prepare_recording(id).await.map_err(|_| ())?;
+            let prepared = rt
+                .prepare_recording_for(surface, id)
+                .await
+                .map_err(|_| ())?;
             let start: RecordingStart =
-                Box::new(move || rt.activate_recording(prepared).map_err(|_| ()));
+                Box::new(move || rt.activate_recording_for(surface, prepared).map_err(|_| ()));
             Ok(start)
         })
     }

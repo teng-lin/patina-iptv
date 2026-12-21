@@ -320,6 +320,7 @@ struct EndedEpisode {
 #[derive(Clone, Copy)]
 pub(crate) struct VodStore {
     owner: Owner,
+    surface: usize,
     screen: Signal<Screen>,
     deps: Stored<Rc<Deps>>,
     progress_refresh: Stored<ProgressRefresh>,
@@ -330,12 +331,14 @@ pub(crate) struct VodStore {
 
 impl VodStore {
     pub(crate) fn new(
+        surface: usize,
         port: impl VodPort + 'static,
         tasks: impl TaskPort + 'static,
         hooks: VodHooks,
     ) -> Self {
         Self {
             owner: Owner::current(),
+            surface,
             screen: signal(Screen::default()),
             progress_refresh: stored(ProgressRefresh::default()),
             reads: stored(Reads::default()),
@@ -1593,7 +1596,10 @@ impl VodStore {
             }
             match result {
                 Ok((playing, source)) => {
-                    if !deps.port.reserve_viewing(0, SourceId(playing.key.source)) {
+                    if !deps
+                        .port
+                        .reserve_viewing(self.surface, SourceId(playing.key.source))
+                    {
                         self.screen.update(|s| {
                             s.fail(VodMessage::CapacityFull.tag(), failed);
                         });
@@ -2000,6 +2006,7 @@ mod tests {
 
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -2046,6 +2053,7 @@ mod tests {
         let _entered = rt.enter();
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::default()),
                 QueuePort(Rc::default()),
                 VodHooks::default(),
@@ -2120,6 +2128,7 @@ mod tests {
             }));
             let (owner, store) = create_root(|| {
                 VodStore::new(
+                    0,
                     FakeVodPort(Rc::clone(&state)),
                     QueuePort(Rc::clone(&queue)),
                     VodHooks::default(),
@@ -2186,6 +2195,7 @@ mod tests {
             }));
             let (owner, store) = create_root(|| {
                 VodStore::new(
+                    0,
                     FakeVodPort(Rc::clone(&state)),
                     QueuePort(Rc::clone(&queue)),
                     VodHooks::default(),
@@ -2238,6 +2248,7 @@ mod tests {
         let state = Rc::new(RefCell::new(FakeVodState::default()));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -2287,6 +2298,7 @@ mod tests {
             let pin = Rc::clone(&held);
             let (owner, store) = create_root(|| {
                 VodStore::new(
+                    0,
                     FakeVodPort(Rc::clone(&state)),
                     QueuePort(Rc::clone(&queue)),
                     VodHooks {
@@ -2375,6 +2387,7 @@ mod tests {
         let plays = Rc::clone(&published);
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks {
@@ -2424,6 +2437,7 @@ mod tests {
         let plays = Rc::clone(&published);
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks {
@@ -2491,6 +2505,7 @@ mod tests {
             let record = Rc::clone(&asked);
             let (owner, store) = create_root(|| {
                 VodStore::new(
+                    0,
                     FakeVodPort(Rc::clone(&state)),
                     QueuePort(Rc::clone(&queue)),
                     VodHooks {
@@ -2535,6 +2550,7 @@ mod tests {
         let parental = Rc::clone(&request);
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks {
@@ -2578,6 +2594,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -2618,6 +2635,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -2653,6 +2671,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -2689,6 +2708,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -2731,6 +2751,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -2776,6 +2797,7 @@ mod tests {
 
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -2818,6 +2840,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -2873,6 +2896,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -2910,6 +2934,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -2948,6 +2973,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -3006,6 +3032,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -3055,6 +3082,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -3096,6 +3124,7 @@ mod tests {
             };
             let (owner, store) = create_root(|| {
                 VodStore::new(
+                    0,
                     FakeVodPort(Rc::clone(&state)),
                     QueuePort(Rc::clone(&queue)),
                     hooks,
@@ -3202,6 +3231,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -3279,6 +3309,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -3329,6 +3360,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -3382,6 +3414,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -3420,6 +3453,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -3465,6 +3499,7 @@ mod tests {
         }));
         let (owner, store) = create_root(|| {
             VodStore::new(
+                0,
                 FakeVodPort(Rc::clone(&state)),
                 QueuePort(Rc::clone(&queue)),
                 VodHooks::default(),
@@ -3520,5 +3555,66 @@ mod tests {
             [false, false, false, true, true]
         );
         assert!(!down_loads_more(true, 4, false));
+    }
+
+    #[test]
+    fn on_surface_reserves_viewing_for_that_windows_physical_surface() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let queue = Rc::new(TestQueue::default());
+        let first = card("m-surface");
+        let state = Rc::new(RefCell::new(FakeVodState {
+            cards: vec![first.clone()],
+            ..Default::default()
+        }));
+        let plays = Rc::new(RefCell::new(Vec::new()));
+        let played = Rc::clone(&plays);
+        let (owner, store) = create_root(|| {
+            VodStore::new(
+                2,
+                FakeVodPort(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                VodHooks {
+                    play_vod: Rc::new(move |playing, _, _| played.borrow_mut().push(playing.key)),
+                    ..VodHooks::default()
+                },
+            )
+        });
+
+        store.open(Kind::Movie);
+        queue.pump();
+        store.select(first.key.clone());
+        queue.pump();
+
+        // Refusal on surface 2 leaves play_vod uncalled and surfaces CapacityFull.
+        let (release, held) = futures_channel::oneshot::channel();
+        state.borrow_mut().play_reply = Some(held);
+        state.borrow_mut().refuse_reserve = true;
+        store.play(false);
+        release.send(()).unwrap();
+        queue.pump();
+        assert_eq!(
+            state.borrow().reserved_surfaces,
+            vec![(2, SourceId(first.key.source))]
+        );
+        assert!(plays.borrow().is_empty());
+        assert_eq!(store.chrome().error, Some(VodMessage::CapacityFull));
+
+        // Succeeding reserves on surface 2 (never surface 0) and hands off to play_vod.
+        let (release, held) = futures_channel::oneshot::channel();
+        state.borrow_mut().play_reply = Some(held);
+        state.borrow_mut().refuse_reserve = false;
+        store.play(false);
+        release.send(()).unwrap();
+        queue.pump();
+        assert_eq!(
+            state.borrow().reserved_surfaces,
+            vec![
+                (2, SourceId(first.key.source)),
+                (2, SourceId(first.key.source)),
+            ]
+        );
+        assert_eq!(*plays.borrow(), vec![first.key]);
+        owner.dispose();
     }
 }

@@ -14,10 +14,10 @@ use crate::stores::settings_screen::{
 use crate::stores::window::WindowSet;
 
 fn store(owner: Owner) -> Option<SettingsStore> {
-    owner.run(WindowSet::lookup).main(|main| main.settings)
+    owner.run(WindowSet::lookup).regular(|main| main.settings)
 }
 
-/// Creates the main-window [`SettingsStore`] with its live port and hooks.
+/// Creates this window’s [`SettingsStore`] with its live port and hooks.
 pub(crate) fn build_settings_store(
     ui: nsh_core::prelude::Owner,
     rt: Rc<Runtime>,
@@ -53,12 +53,12 @@ pub(crate) fn build_settings_store(
             BackupCommand::RequestRestore => crate::root::backup::request_restore(ui),
         }),
         share_library: Rc::new(move || {
-            if let Some(store) = ui.run(WindowSet::lookup).main(|main| main.device_sync) {
+            if let Some(store) = ui.run(WindowSet::lookup).regular(|main| main.device_sync) {
                 store.open_share();
             }
         }),
         import_library: Rc::new(move || {
-            if let Some(store) = ui.run(WindowSet::lookup).main(|main| main.device_sync) {
+            if let Some(store) = ui.run(WindowSet::lookup).regular(|main| main.device_sync) {
                 store.open_import();
             }
         }),
@@ -116,7 +116,9 @@ pub(crate) fn build_settings_store(
     nsh_core::prelude::effect(move || {
         crate::root::shared::library_version(ui);
         let _later = nsh_core::prelude::set_timeout(std::time::Duration::ZERO, move || {
-            store.playlists_changed();
+            if ui.is_live() {
+                store.playlists_changed();
+            }
         });
     });
     store

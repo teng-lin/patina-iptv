@@ -406,6 +406,89 @@ struct Execution {
 type SurfacePreparation = (CancelToken, Arc<tokio::sync::Mutex<()>>);
 
 #[derive(Default)]
+struct PlaybackRegistry {
+    next_ticket: u64,
+    generations: HashMap<usize, u64>,
+    active: HashMap<usize, ActivePlayback>,
+}
+
+struct ActivePlayback {
+    job: JobId,
+    ticket: u64,
+    relay: iptv_net::recording_file::RecordingFile,
+}
+
+impl PlaybackRegistry {
+    fn bump_generation(&mut self, surface: usize) -> u64 {
+        self.next_ticket = self.next_ticket.wrapping_add(1).max(1);
+        let ticket = self.next_ticket;
+        self.generations.insert(surface, ticket);
+        ticket
+    }
+
+    fn is_current(&self, surface: usize, ticket: u64) -> bool {
+        self.generations.get(&surface) == Some(&ticket)
+    }
+
+    fn activate(
+        &mut self,
+        surface: usize,
+        ticket: u64,
+        job: JobId,
+        relay: iptv_net::recording_file::RecordingFile,
+    ) -> bool {
+        if !self.is_current(surface, ticket) {
+            return false;
+        }
+        self.active
+            .insert(surface, ActivePlayback { job, ticket, relay });
+        true
+    }
+
+    fn matches(&self, surface: usize, job: JobId, url: &str) -> bool {
+        self.active
+            .get(&surface)
+            .is_some_and(|entry| entry.job == job && entry.relay.url == url)
+    }
+
+    fn has_job(&self, job: JobId) -> bool {
+        self.active.values().any(|entry| entry.job == job)
+    }
+
+    fn close_surface(&mut self, surface: usize) {
+        self.active.remove(&surface);
+        self.bump_generation(surface);
+    }
+
+    fn close_source(&mut self, surface: usize, url: &str) -> bool {
+        let matches = self
+            .active
+            .get(&surface)
+            .is_some_and(|entry| entry.relay.url == url);
+        if !matches {
+            return false;
+        }
+        if let Some(removed) = self.active.remove(&surface)
+            && self.generations.get(&surface) == Some(&removed.ticket)
+        {
+            self.bump_generation(surface);
+        }
+        true
+    }
+
+    fn clear_all(&mut self) {
+        self.active.clear();
+        self.generations.clear();
+        self.next_ticket = self.next_ticket.wrapping_add(1).max(1);
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.active.is_empty()
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct State {
     host: Mutex<Option<Arc<crate::store_service::Service>>>,
     data: Mutex<Data>,
@@ -434,16 +517,24 @@ pub(crate) struct State {
     shutdown_requeue: Mutex<Option<RequeueCheckpoint>>,
     #[cfg(test)]
     startup_recovery: Mutex<Option<tokio::sync::mpsc::UnboundedSender<bool>>>,
-    playback: Mutex<Option<(JobId, iptv_net::recording_file::RecordingFile)>>,
+    playback: Mutex<PlaybackRegistry>,
 }
 /// Retained media ready for the player to adopt. Dropping it closes the
 /// candidate relay and leaves the existing playback lease in place.
 pub struct PreparedRecording {
+    surface: usize,
+    ticket: u64,
     id: JobId,
     relay: iptv_net::recording_file::RecordingFile,
     target: iptv_core::parental::Target,
     services: Services,
     _media_operation: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl PreparedRecording {
+    pub fn surface(&self) -> usize {
+        self.surface
+    }
 }
 
 impl State {
@@ -1319,14 +1410,43 @@ impl Runtime {
             .await?)
     }
     pub async fn open_recording(&self, id: JobId) -> Result<PlaySource, Error> {
-        self.activate_recording(self.prepare_recording(id).await?)
+        self.open_recording_for(0, id).await
+    }
+
+    pub async fn open_recording_for(&self, surface: usize, id: JobId) -> Result<PlaySource, Error> {
+        self.activate_recording_for(surface, self.prepare_recording_for(surface, id).await?)
     }
 
     pub async fn prepare_recording(&self, id: JobId) -> Result<PreparedRecording, Error> {
+        self.prepare_recording_for(0, id).await
+    }
+
+    pub async fn prepare_recording_for(
+        &self,
+        surface: usize,
+        id: JobId,
+    ) -> Result<PreparedRecording, Error> {
+        let ticket = self
+            .recordings
+            .shared()
+            .playback
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .bump_generation(surface);
         let services = self.services();
         let media_operation = Arc::clone(&self.recordings.shared().media_ops)
             .lock_owned()
             .await;
+        if !self
+            .recordings
+            .shared()
+            .playback
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_current(surface, ticket)
+        {
+            return Err(Error::unavailable("Recording unavailable"));
+        }
         let (file, target) = self.recording_file_with_target(id).await?;
         let relay = services
             .spawn(async move { iptv_net::recording_file::RecordingFile::start(file) })
@@ -1335,10 +1455,23 @@ impl Runtime {
             .map_err(|_| Error::unavailable("Recording unavailable"))?;
         #[cfg(test)]
         self.recording_playback_checkpoint("relay").await;
-        // A filesystem/relay await must not extend the PIN grant or old owner.
+        // A filesystem/relay await must not extend the PIN grant, old owner,
+        // or a surface playback closed or superseded while preparing.
         // Keep the unaccepted relay local so rejection closes its capability.
         self.require_recording_playback(&target)?;
+        if !self
+            .recordings
+            .shared()
+            .playback
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_current(surface, ticket)
+        {
+            return Err(Error::unavailable("Recording unavailable"));
+        }
         Ok(PreparedRecording {
+            surface,
+            ticket,
             id,
             relay,
             target,
@@ -1349,6 +1482,18 @@ impl Runtime {
 
     /// Replace the previous recording capability only at player handoff.
     pub fn activate_recording(&self, prepared: PreparedRecording) -> Result<PlaySource, Error> {
+        self.activate_recording_for(prepared.surface, prepared)
+    }
+
+    /// Replace `surface`'s previous recording capability only at player handoff.
+    pub fn activate_recording_for(
+        &self,
+        surface: usize,
+        prepared: PreparedRecording,
+    ) -> Result<PlaySource, Error> {
+        if prepared.surface != surface {
+            return Err(Error::unavailable("Recording unavailable"));
+        }
         let services = self.services();
         if !prepared.services.is_current()
             || !Arc::ptr_eq(services.service(), prepared.services.service())
@@ -1359,13 +1504,16 @@ impl Runtime {
         self.require_recording_playback(&prepared.target)?;
         let mut source = PlaySource::new(prepared.relay.url.clone());
         source.public_only = false;
-        *self
+        let accepted = self
             .recordings
             .shared()
             .playback
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some((prepared.id, prepared.relay));
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .activate(surface, prepared.ticket, prepared.id, prepared.relay);
+        if !accepted {
+            return Err(Error::unavailable("Recording unavailable"));
+        }
         Ok(source)
     }
     pub async fn recording_progress_points(
@@ -1393,16 +1541,24 @@ impl Runtime {
         source: &PlaySource,
         point: iptv_core::on_demand::Progress,
     ) {
+        self.save_recording_progress_for(0, id, source, point);
+    }
+    /// Only `surface`'s active file capability may update its progress. Queues
+    /// in FIFO order before returning, including the final write during UI disposal.
+    pub fn save_recording_progress_for(
+        &self,
+        surface: usize,
+        id: JobId,
+        source: &PlaySource,
+        point: iptv_core::on_demand::Progress,
+    ) {
         let playback = self
             .recordings
             .shared()
             .playback
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if playback
-            .as_ref()
-            .is_some_and(|(playing, relay)| *playing == id && relay.url == source.url)
-        {
+        if playback.matches(surface, id, &source.url) {
             drop(
                 self.services()
                     .call(move |store| store.save_recording_progress(id, point, now())),
@@ -1410,12 +1566,24 @@ impl Runtime {
         }
     }
     pub fn close_recording_playback(&self) {
+        self.close_recording_playback_for(0);
+    }
+    pub fn close_recording_playback_for(&self, surface: usize) {
         self.recordings
             .shared()
             .playback
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+            .close_surface(surface);
+    }
+    /// Closes `surface`'s active recording relay only if it still serves `source`.
+    pub fn close_recording_playback_source(&self, surface: usize, source: &PlaySource) -> bool {
+        self.recordings
+            .shared()
+            .playback
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .close_source(surface, &source.url)
     }
     pub async fn recording_file(&self, id: JobId) -> Result<PathBuf, Error> {
         self.recording_file_with_target(id)
@@ -1472,8 +1640,7 @@ impl Runtime {
             .playback
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .is_some_and(|(playing, _)| *playing == id)
+            .has_job(id)
         {
             return Err(Error::unavailable(
                 "Stop playback before deleting this recording",

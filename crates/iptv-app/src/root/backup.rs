@@ -14,7 +14,7 @@ fn initial_host_pickers() -> Pickers {
 }
 
 fn store(window: WindowLookup) -> Option<BackupStore> {
-    window.main(|main| main.backup)
+    window.regular(|main| main.backup)
 }
 
 fn current_store() -> Option<BackupStore> {

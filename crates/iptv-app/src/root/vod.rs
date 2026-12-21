@@ -11,7 +11,7 @@ use crate::stores::window::{WindowLookup, WindowSet};
 use crate::wiring::data::Activity;
 
 fn store(window: WindowLookup) -> Option<crate::stores::vod::VodStore> {
-    window.main(|main| main.vod)
+    window.regular(|main| main.vod)
 }
 
 /// Opens the selected on-demand library in the main window.

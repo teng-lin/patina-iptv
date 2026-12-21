@@ -47,6 +47,7 @@ struct MainWindow(Owner);
 
 /// Makes `local` a player window of `main`: its protection questions about
 /// playback are answered by the main window.
+#[cfg(test)]
 pub(crate) fn follow_main_window(local: Owner, main: Owner) {
     local.run(|| provide_context(MainWindow(main)));
 }
@@ -55,6 +56,17 @@ pub(crate) fn follow_main_window(local: Owner, main: Owner) {
 /// itself has none: it is the owner of the answer.
 pub(crate) fn main_window(ui: Owner) -> Option<Owner> {
     ui.run(use_context::<MainWindow>).map(|main| main.0)
+}
+
+pub(crate) fn has_own_hub(ui: Owner) -> bool {
+    #[cfg(test)]
+    if matches!(
+        ui.run(WindowSet::lookup),
+        crate::stores::window::WindowLookup::Ready(_, WindowSet::Secondary(_))
+    ) {
+        return false;
+    }
+    main_window(ui).is_none() && crate::root::player::surface(ui).is_some()
 }
 
 #[derive(Clone, Copy)]
@@ -80,9 +92,7 @@ pub(crate) fn store(ui: Owner) -> Option<SportsStore> {
 }
 
 pub(crate) fn offered(ui: Owner) -> bool {
-    store(ui).is_some()
-        && crate::root::player::surface(ui) == Some(0)
-        && crate::root::shared::library_catalog_shown(ui)
+    store(ui).is_some() && has_own_hub(ui) && crate::root::shared::library_catalog_shown(ui)
 }
 
 pub(crate) fn fixture_explore_offered(ui: Owner) -> bool {
@@ -97,7 +107,7 @@ pub(crate) fn fixture_explore_offered(ui: Owner) -> bool {
 pub(crate) fn in_panel(ui: Owner) -> bool {
     let searching = ui
         .run(crate::stores::window::WindowSet::lookup)
-        .main(|main| main.surfaces)
+        .regular(|main| main.surfaces)
         .is_some_and(|surfaces| surfaces.contains(&Surface::Search));
     store(ui).is_some_and(|store| {
         store.is_open()
@@ -123,10 +133,10 @@ pub(crate) fn explore(ui: Owner) {
     }
 }
 
-/// Search offers Sports in the main window only: a player window is
-/// display-only for Sports and never acts on the main window's hub.
+/// Search offers Sports in windows that own a Sports hub: a display-only
+/// secondary player window never acts on another window's hub.
 pub(crate) fn search_offered(ui: Owner) -> bool {
-    crate::root::player::surface(ui) == Some(0) && (offered(ui) || exploring(ui))
+    has_own_hub(ui) && (offered(ui) || exploring(ui))
 }
 
 pub(crate) fn watch_notice_allowed(ui: Owner) -> bool {
@@ -173,36 +183,10 @@ pub(crate) fn verified_live_listing(ui: Owner) -> bool {
     })
 }
 
-/// A desktop player window follows Settings → Sports like the main window:
-/// it shares the main window's Sports preference, store and search index,
-/// and the listing classifier that reads them. The hub and games over
-/// video (`sports_watch`) stay with the main window.
-pub(crate) fn share_with(parent: Owner, local: Owner) {
-    let preference = parent.run(use_context::<SportsPreference>);
-    let index = parent.run(use_context::<SearchIndex>);
-    let store = parent.run(use_context::<SportsStore>);
-    local.run(|| {
-        if let Some(preference) = preference {
-            provide_context(preference);
-        }
-        if let Some(index) = index {
-            provide_context(index);
-        }
-        if let Some(store) = store {
-            provide_context(store);
-            crate::kit::listing_labels::provide_sports_scores(
-                move |event| store.scores(Some(event)),
-                move || crate::root::sports_watch::score_privacy(local),
-                move |title| store.snapshot().programme_teams.hides(title),
-            );
-        }
-    });
-}
-
-/// The hub is on screen in this window. Only the main window has a hub: a
-/// player window sharing the store never counts the main window's.
+/// The hub is on screen in this window. A display-only player window
+/// sharing another window's store never counts that window's hub as its own.
 pub(crate) fn visible(ui: Owner) -> bool {
-    crate::root::player::surface(ui) == Some(0)
+    has_own_hub(ui)
         && store(ui).is_some_and(|store| store.is_open())
         && crate::root::chrome::mode(ui) == crate::ViewMode::Guide
 }
@@ -211,8 +195,8 @@ pub(crate) fn visible(ui: Owner) -> bool {
 /// it, or the video was started there and stays the hub's through a switch of
 /// channel, until the viewer chooses Live TV (#1231).
 pub(crate) fn preview_waits(ui: Owner) -> bool {
-    // Back in a player window never follows the main window's open hub.
-    crate::root::player::surface(ui) == Some(0)
+    // Back in a display-only player window never follows another window's hub.
+    has_own_hub(ui)
         && store(ui).is_some_and(|store| {
             store.is_open() || (crate::root::sports_watch::hub_owns_video(ui) && offered(ui))
         })
@@ -413,7 +397,7 @@ fn reminders_on_one_game(
 }
 
 pub(crate) fn search_matches(ui: Owner, query: &str) -> Vec<SportsHit> {
-    if crate::root::player::surface(ui) != Some(0) {
+    if !has_own_hub(ui) {
         return Vec::new();
     }
     let Some(SearchIndex(index)) = ui.run(use_context::<SearchIndex>) else {
@@ -470,13 +454,17 @@ fn restore_preview_mode(ui: Owner) {
 }
 
 /// Installs dormant owner-bound Sports state on supported main windows.
-pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<SportsStore> {
+pub(crate) fn install(
+    ui: Owner,
+    parent: Option<Owner>,
+    runtime: Rc<iptv_runtime::Runtime>,
+) -> Option<SportsStore> {
     if !crate::host::sports_supported() {
         return None;
     }
     let surfaces = ui
         .run(WindowSet::lookup)
-        .main(|stores| stores.surfaces)
+        .regular(|stores| stores.surfaces)
         .expect("the main window provides its surfaces before Sports installs");
     #[cfg(feature = "test-support")]
     let espn_fixtures = if std::env::var("PATINA_TEST_SPORTS_FIXTURES").as_deref() == Ok("0") {
@@ -528,6 +516,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let channel_runtime = Rc::clone(&runtime);
     let retained_final_cutoff = signal(None);
     let hooks = Hooks {
+        score_peer: parent.and_then(store),
         final_cutoff_changed: Some(Rc::new(move |cutoff| retained_final_cutoff.set(cutoff))),
         fixture_directory: iptv_core::sports::leagues::LEAGUES
             .iter()
@@ -788,7 +777,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         add_playlist: Rc::new(move || {
             if let Some(wizard) = ui
                 .run(crate::stores::window::WindowSet::lookup)
-                .main(|main| main.wizard)
+                .regular(|main| main.wizard)
             {
                 wizard.send(iptv_presentation::wizard::WizardEvent::Tap(
                     iptv_presentation::wizard::Target::AddPlaylist,

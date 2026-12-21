@@ -10,31 +10,30 @@ use iptv_runtime::model::RecordingBackground;
 use nsh_core::desktop::{CloseReason, MenuRole, WindowMode};
 use nsh_core::prelude::{Owner, Stored, effect, px, stored, timer, untracked};
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::cell::{Cell, RefCell};
 
 use nsh_core::element::desktop::{MenuItem, WindowRef, current_window, set_application_menu};
 
 mod display_bounds;
+mod lifecycle;
 pub(crate) mod quit_confirm;
 pub(crate) mod quit_confirm_view;
+
+use self::lifecycle::{
+    CloseIntent, CloseTicket, Lifecycle, PrimaryClose, PrimaryCloseFacts, RecordingClose,
+};
+
 /// The desktop backends, where the app owns the window and the sound:
 /// Linux, macOS and Windows.
 pub const DESKTOP: bool = crate::host::DESKTOP;
 
 thread_local! {
-    static WINDOW: RefCell<Option<WindowRef>> = const { RefCell::new(None) };
+    static WINDOW: RefCell<Option<(WindowRef, DesktopClose)>> = const { RefCell::new(None) };
     /// Where the mouse last was (window points).
     static POINTER: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
     /// Stop and quit is closing the recordings (`stop_recordings_and_quit`):
     /// a close or Quit meanwhile neither asks again nor starts it twice.
     static QUITTING: Cell<bool> = const { Cell::new(false) };
-    /// Closing the main window hid it (#475): set by its hiding, cleared
-    /// once it shows again. A minimized window, or one macOS's Hide hid
-    /// (Cmd+H), is not hidden by closing.
-    static HIDDEN_BY_CLOSE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Whether closing the main window during a capture keeps recording with
@@ -53,44 +52,28 @@ fn close_keeps_recording() -> bool {
 /// Keeps the app's window; call while the app renders.
 pub fn bind(ui: nsh_core::prelude::Owner) {
     let window = current_window();
-    WINDOW.with(|w| *w.borrow_mut() = Some(window.clone()));
+    let close = DesktopClose::new(ui);
+    WINDOW.with(|w| *w.borrow_mut() = Some((window.clone(), close)));
     if !DESKTOP {
         return;
     }
     let mut attributes = nsh_core::desktop::WindowAttributes::default();
     attributes.close_on_press = Some(false);
     window.set(attributes);
-    let close = DesktopClose {
-        ui,
-        pending: stored(None),
-    };
-    // The last player window closed while closing hid the main window:
-    // that was Patina's last window, closing as the main window's own
-    // close does (#475).
-    let windows_open = std::cell::Cell::new(false);
     effect(move || {
         let open = crate::playback::player_windows::any_open(ui);
-        let was_open = windows_open.replace(open);
-        if open {
-            close.cancel_last_window();
-        } else if was_open && main_hidden() {
-            untracked(|| close.request(CloseIntent::LastHiddenWindow));
+        if let Some(intent) = close.lifecycle.with(|state| state.peers_changed(open)) {
+            untracked(|| close.request(intent));
         }
     });
-    // Shown again by the system or `on_reopen`: no longer hidden by closing.
+    // A window shown directly by the system can return without on_reopen.
     let shown_window = window.clone();
-    let was_visible = std::cell::Cell::new(false);
+    let was_visible = Cell::new(false);
     effect(move || {
         let visible = shown_window.state().is_some_and(|state| state.visible);
-        let prev = was_visible.replace(visible);
-        if visible && !prev {
-            HIDDEN_BY_CLOSE.with(|hidden| hidden.set(false));
-            if close
-                .pending
-                .with(|request| request.as_deref() == Some(&CloseIntent::LastHiddenWindow))
-            {
-                close.cancel_last_window();
-            }
+        let previous = was_visible.replace(visible);
+        if visible && !previous && close.hidden() {
+            close.reopen();
         }
     });
     window.on_close_press(move |reason| {
@@ -100,23 +83,7 @@ pub fn bind(ui: nsh_core::prelude::Owner) {
         } else {
             reason
         };
-        if reason == CloseReason::System {
-            close.quit_immediately();
-            return;
-        }
-        if QUITTING.with(Cell::get) || close.pending.with(|request| request.is_some()) {
-            return;
-        }
-        // A viewer closing the compact player first returns to the guide.
-        if crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::Close) {
-            return;
-        }
-        // Closing a window affects that window only while player windows are open.
-        if untracked(|| crate::playback::player_windows::any_open(ui)) {
-            close.hide_main();
-        } else {
-            close.request(CloseIntent::LastMainWindow);
-        }
+        close.primary(reason);
     });
     keep_reachable(window.clone());
     // Reopening from the macOS Dock or a second launch brings the hidden or
@@ -127,48 +94,61 @@ pub fn bind(ui: nsh_core::prelude::Owner) {
     });
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CloseIntent {
-    LastMainWindow,
-    LastHiddenWindow,
-    Quit,
-}
-
-type PendingClose = Stored<Option<Rc<CloseIntent>>>;
-
 #[derive(Clone, Copy)]
 struct DesktopClose {
     ui: Owner,
-    pending: PendingClose,
+    lifecycle: Stored<Lifecycle>,
 }
 
 impl DesktopClose {
-    fn cancel_last_window(self) {
-        self.pending.with(|request| {
-            if request
-                .as_deref()
-                .is_some_and(|intent| *intent != CloseIntent::Quit)
-            {
-                *request = None;
+    fn new(ui: Owner) -> Self {
+        Self {
+            ui,
+            lifecycle: stored(Lifecycle::default()),
+        }
+    }
+
+    fn hidden(self) -> bool {
+        self.lifecycle
+            .try_with(|state| state.hidden())
+            .unwrap_or(false)
+    }
+
+    fn reopen(self) {
+        let _ = self.lifecycle.try_with(Lifecycle::reopen);
+    }
+
+    fn primary(self, reason: CloseReason) {
+        let ui = self.ui;
+        let facts = PrimaryCloseFacts {
+            system: reason == CloseReason::System,
+            quitting: QUITTING.get(),
+            compact: untracked(|| crate::playback::pip::in_window(ui)),
+            peers_open: untracked(|| crate::playback::player_windows::any_open(ui)),
+        };
+        let action = self.lifecycle.with(|state| state.primary_close(facts));
+        match action {
+            PrimaryClose::Ignore => {}
+            PrimaryClose::ExitCompact => {
+                crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::Close);
             }
-        });
+            PrimaryClose::Hide => self.hide_main(),
+            PrimaryClose::CheckRecorder => self.request(CloseIntent::LastMainWindow),
+            PrimaryClose::SystemShutdown => self.quit_immediately(),
+        }
     }
 
     fn request(self, intent: CloseIntent) {
-        let Self { ui, pending } = self;
-        if QUITTING.with(Cell::get)
-            || pending.with(|request| {
-                request.as_deref().is_some_and(|current| {
-                    intent != CloseIntent::Quit || *current == CloseIntent::Quit
-                })
-            })
-        {
+        let ui = self.ui;
+        let Some(ticket) = self
+            .lifecycle
+            .with(|state| state.begin(intent, QUITTING.get()))
+        else {
             return;
-        }
-        pending.with(|request| *request = None);
+        };
         if ui
             .run(crate::stores::window::WindowSet::lookup)
-            .main(|main| main.chrome.has_store_startup_failure())
+            .regular(|main| main.chrome.has_store_startup_failure())
             .unwrap_or(false)
         {
             self.quit_immediately();
@@ -177,33 +157,31 @@ impl DesktopClose {
         let runtime = crate::wiring::runtime_owner::runtime();
         let status = runtime.recording_background();
         if status != RecordingBackground::Unknown {
-            self.finish(intent, status, &runtime);
+            self.complete(&ticket, status, &runtime);
             return;
         }
 
-        let ticket = Rc::new(intent);
-        pending.with(|request| *request = Some(Rc::clone(&ticket)));
         crate::wiring::tasks::spawn_in_app(async move {
             let status = runtime.wait_for_recording_background().await;
-            if !ui.is_live()
-                || !pending.with(|request| {
-                    let current = request
-                        .as_ref()
-                        .is_some_and(|current| Rc::ptr_eq(current, &ticket));
-                    if current {
-                        *request = None;
-                    }
-                    current
-                })
-                || QUITTING.with(Cell::get)
-                || (intent != CloseIntent::Quit
-                    && untracked(|| crate::playback::player_windows::any_open(ui)))
-                || (intent == CloseIntent::LastHiddenWindow && !main_hidden())
-            {
-                return;
+            if ui.is_live() {
+                ui.run(|| self.complete(&ticket, status, &runtime));
             }
-            ui.run(|| self.finish(intent, status, &runtime));
         });
+    }
+
+    fn complete(
+        self,
+        ticket: &CloseTicket,
+        status: RecordingBackground,
+        runtime: &iptv_runtime::Runtime,
+    ) {
+        let peers_open = untracked(|| crate::playback::player_windows::any_open(self.ui));
+        let intent = self
+            .lifecycle
+            .with(|state| state.complete(ticket, QUITTING.get(), peers_open));
+        if let Some(intent) = intent {
+            self.finish(intent, status, runtime);
+        }
     }
 
     fn finish(
@@ -225,14 +203,14 @@ impl DesktopClose {
             quit(ui, stopped);
             return;
         }
-        if intent == CloseIntent::Quit {
-            // The question shows in the main window: out of compact first.
-            crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::BackToApp);
-            quit_confirm::open(ui);
-        } else if close_keeps_recording() {
-            self.hide_main();
-        } else {
-            quit_confirm::open(ui);
+        match intent.with_recording(close_keeps_recording()) {
+            RecordingClose::Hide => self.hide_main(),
+            RecordingClose::Confirm => quit_confirm::open(ui),
+            RecordingClose::ConfirmQuit => {
+                // The question shows in the main window: out of compact first.
+                crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::BackToApp);
+                quit_confirm::open(ui);
+            }
         }
     }
 
@@ -242,14 +220,14 @@ impl DesktopClose {
     }
 
     fn exit_immediately(self) {
-        self.pending.with(|request| *request = None);
+        self.lifecycle.with(Lifecycle::clear_pending);
         QUITTING.with(|quitting| quitting.set(true));
         close_after_shutdown(self.ui);
     }
 
     fn hide_main(self) {
         crate::playback::player_keys::leave_for_background(self.ui);
-        HIDDEN_BY_CLOSE.with(|hidden| hidden.set(true));
+        self.lifecycle.with(Lifecycle::mark_hidden);
         with_window(WindowRef::hide);
     }
 }
@@ -261,12 +239,14 @@ mod hide_order_tests;
 /// Whether closing hid the main window, and it has not shown since. Not
 /// when it is only minimized or hidden with the app (macOS's Hide).
 pub(crate) fn main_hidden() -> bool {
-    HIDDEN_BY_CLOSE.with(Cell::get)
+    main_close().is_some_and(DesktopClose::hidden)
 }
 
 /// Shows the main window, in front, also when closing hid or minimized it.
 pub(crate) fn show_main() {
-    HIDDEN_BY_CLOSE.with(|hidden| hidden.set(false));
+    if let Some(close) = main_close() {
+        close.reopen();
+    }
     with_window(|window| {
         if window.state().is_some_and(|state| state.minimized) {
             window.restore();
@@ -384,7 +364,11 @@ fn recovery(
 
 /// Runs `f` on the app's window; `None` off desktops.
 pub(crate) fn with_window<T>(f: impl FnOnce(&WindowRef) -> T) -> Option<T> {
-    WINDOW.with(|w| w.borrow().as_ref().map(f))
+    WINDOW.with(|w| w.borrow().as_ref().map(|(window, _)| f(window)))
+}
+
+fn main_close() -> Option<DesktopClose> {
+    WINDOW.with(|w| w.borrow().as_ref().map(|(_, close)| *close))
 }
 
 /// Brings the app's window to the front, focused.
@@ -394,12 +378,9 @@ pub fn focus_main() {
 
 /// Whether the window is in full screen (reading subscribes).
 pub fn fullscreen() -> bool {
-    WINDOW.with(|w| {
-        w.borrow()
-            .as_ref()
-            .and_then(WindowRef::state)
-            .is_some_and(|s| s.mode == WindowMode::FullScreen)
-    })
+    with_window(WindowRef::state)
+        .flatten()
+        .is_some_and(|state| state.mode == WindowMode::FullScreen)
 }
 
 /// macOS's menu bar: the app menu (About, Settings…, Hide, Quit), File
@@ -482,15 +463,13 @@ pub fn menus(ui: nsh_core::prelude::Owner) {
 }
 
 pub fn set_fullscreen(on: bool) {
-    WINDOW.with(|w| {
-        if let Some(w) = w.borrow().as_ref() {
-            log::info!("iptv window: full screen {on}");
-            w.set_mode(if on {
-                WindowMode::FullScreen
-            } else {
-                WindowMode::Normal
-            });
-        }
+    with_window(|window| {
+        log::info!("iptv window: full screen {on}");
+        window.set_mode(if on {
+            WindowMode::FullScreen
+        } else {
+            WindowMode::Normal
+        });
     });
 }
 

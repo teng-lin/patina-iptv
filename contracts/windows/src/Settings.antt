@@ -127,3 +127,100 @@ pub cx_naive_stale_whole_snapshot_clobbers :
   let clobbered = naiveWriteWhole s1 win2Stale in
   (s1.valA ≡ 10) × (clobbered.valA ≡ 0) × (clobbered.valB ≡ 20)
 cx_naive_stale_whole_snapshot_clobbers = (refl, refl, refl)
+
+-- 8. Optimistic revision-guarded rollback (mirrors `iptv-runtime/src/settings.rs`
+--    `apply_with_reply`: `changed` revision, monotonic `saved`, and `effective`).
+pub record OptimisticState : Type 0 where
+  effective : Snapshot
+  changed : ℕ
+  durable : Snapshot
+  savedRev : ℕ
+
+abbrev pub initOptimistic : OptimisticState
+initOptimistic = record {
+  effective = initSnap;
+  changed = 0;
+  durable = initSnap;
+  savedRev = 0
+}
+
+abbrev pub optimisticPublish : OptimisticState → Key → ℕ → OptimisticState
+optimisticPublish st k v =
+  record st {
+    effective = writeKey st.effective k v;
+    changed = suc st.changed
+  }
+
+abbrev pub settleSaved : OptimisticState → ℕ → Snapshot → OptimisticState
+settleSaved st rev snap =
+  cond (ltb st.savedRev rev)
+    (record st { durable = snap; savedRev = rev })
+    st
+
+abbrev pub settleFailed : OptimisticState → ℕ → OptimisticState
+settleFailed st rev =
+  cond (eqb st.changed rev)
+    (record st { effective = st.durable })
+    st
+
+abbrev pub naiveUncheckedRollback : OptimisticState → OptimisticState
+naiveUncheckedRollback st = record st { effective = st.durable }
+
+-- Stale failure (`rev < changed`) cannot undo a newer effective edit.
+pub stale_failure_preserves_newer_effective : (st : OptimisticState) (rev : ℕ) →
+  rev < st.changed →
+  ((settleFailed st rev).effective ≡ st.effective) ×
+  ((settleFailed st rev).durable ≡ st.durable) ×
+  ((settleFailed st rev).changed ≡ st.changed)
+stale_failure_preserves_newer_effective st rev h = (grind, grind, grind)
+
+-- Current failure (`rev == changed`) restores the last durable snapshot.
+pub current_failure_restores_durable : (st : OptimisticState) →
+  ((settleFailed st st.changed).effective ≡ st.durable) ×
+  ((settleFailed st st.changed).durable ≡ st.durable) ×
+  ((settleFailed st st.changed).savedRev ≡ st.savedRev)
+current_failure_restores_durable st = (grind, grind, grind)
+
+-- Out-of-order `Settled::Saved` cannot regress `durable` or `savedRev`.
+pub stale_save_does_not_regress_durable : (st : OptimisticState) (rev : ℕ) (snap : Snapshot) →
+  rev ≤ st.savedRev →
+  settleSaved st rev snap ≡ st
+stale_save_does_not_regress_durable st rev snap h = grind
+
+-- Fresh `Settled::Saved` advances `durable` and `savedRev`.
+pub newer_save_advances_durable : (st : OptimisticState) (rev : ℕ) (snap : Snapshot) →
+  st.savedRev < rev →
+  ((settleSaved st rev snap).durable ≡ snap) ×
+  ((settleSaved st rev snap).savedRev ≡ rev)
+newer_save_advances_durable st rev snap h = (grind, grind)
+
+-- Concrete control: stale failure of edit 1 after edit 2 leaves edit 2 effective.
+pub control_stale_failure_keeps_newer_edit :
+  let s1 = optimisticPublish initOptimistic keyA 10 in
+  let s2 = optimisticPublish s1 keyB 20 in
+  let after = settleFailed s2 1 in
+  (after.effective ≡ s2.effective) ×
+  (after.effective.valA ≡ 10) ×
+  (after.effective.valB ≡ 20) ×
+  (after.durable ≡ initSnap)
+control_stale_failure_keeps_newer_edit = (refl, refl, refl, refl)
+
+-- Concrete control: current failure of edit 2 restores edit 1's durable snapshot.
+pub control_current_failure_restores_durable :
+  let s1 = optimisticPublish initOptimistic keyA 10 in
+  let s1Saved = settleSaved s1 1 s1.effective in
+  let s2 = optimisticPublish s1Saved keyB 20 in
+  let after = settleFailed s2 2 in
+  (after.effective ≡ s1.effective) ×
+  (after.effective.valA ≡ 10) ×
+  (after.effective.valB ≡ 0) ×
+  (after.durable ≡ s1.effective)
+control_current_failure_restores_durable = (refl, refl, refl, refl)
+
+-- Concrete counterexample: unguarded rollback clobbers a newer effective edit.
+pub cx_unguarded_rollback_clobbers_newer_edit :
+  let s1 = optimisticPublish initOptimistic keyA 10 in
+  let s2 = optimisticPublish s1 keyB 20 in
+  let broken = naiveUncheckedRollback s2 in
+  (s2.effective.valB ≡ 20) × (broken.effective.valA ≡ 0) × (broken.effective.valB ≡ 0)
+cx_unguarded_rollback_clobbers_newer_edit = (refl, refl, refl)

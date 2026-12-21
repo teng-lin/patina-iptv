@@ -49,7 +49,6 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
     let sports = stored(None::<SportsStore>);
     let surfaces = crate::stores::surfaces::SurfacesStore::new();
     let menu = MenuStore::new(
-        0,
         FakeMenuPort::default(),
         LiveTaskPort,
         LiveNoticePort,

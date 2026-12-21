@@ -138,7 +138,7 @@ impl State {
         self.playback
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+            .clear_all();
         if !self.background() {
             self.stop();
         }

@@ -5,7 +5,7 @@ use nsh_core::prelude::Owner;
 use super::{Action, Move, Pane, Press, RemoteKey, ViewMode};
 
 pub(super) fn transport(ui: Owner, key: RemoteKey, press: Press, action: Action) -> bool {
-    if crate::root::player::surface(ui) != Some(0) {
+    if crate::root::player::surface(ui).is_none() {
         return false;
     }
     // Transport keys control the owned playback even while an overlay has focus.
@@ -32,13 +32,6 @@ pub(super) fn transport(ui: Owner, key: RemoteKey, press: Press, action: Action)
         }
     }
     false
-}
-
-pub(super) fn auxiliary(ui: Owner, action: Action) -> bool {
-    // A player window's guide is its own (Stop, the guide and search work
-    // as in the main window; search plays live TV only there). Recording
-    // is the main window's.
-    crate::root::player::surface(ui).is_some_and(|surface| surface != 0) && action == Action::Record
 }
 
 pub(super) fn preview(

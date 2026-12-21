@@ -380,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn secondary_window_downgrades_catchup_to_details_while_preserving_other_outcomes() {
+    fn regular_windows_apply_the_same_refreshed_catchup_policy() {
         use crate::Playback;
         use iptv_core::guide::Airing;
         use iptv_presentation::search::{Focus, ResultId};
@@ -408,7 +408,7 @@ mod tests {
                 Some(Some(Playback::Live)),
                 Some(Some(Playback::Live)),
             ),
-            // Live -> refreshed to Ended with archive: main replays, secondary opens Details.
+            // Live -> refreshed to Ended with archive: both replay.
             (
                 "live-refreshed-to-ended-catchup",
                 Airing::Live,
@@ -416,9 +416,9 @@ mod tests {
                 end,
                 Some(3),
                 Some(Some(replay)),
-                Some(None),
+                Some(Some(replay)),
             ),
-            // Ended with archive: main replays, secondary opens Details.
+            // Ended with archive: both replay.
             (
                 "ended-with-catchup",
                 Airing::Ended,
@@ -426,7 +426,7 @@ mod tests {
                 start + iptv_epg::DAY,
                 Some(3),
                 Some(Some(replay)),
-                Some(None),
+                Some(Some(replay)),
             ),
             // Ended past archive expiry: both open Details.
             (

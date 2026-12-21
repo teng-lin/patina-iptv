@@ -180,13 +180,11 @@ pub(crate) fn bind_offered(owner: Owner) {
             .into_iter()
             .filter(|&control| match control {
                 Control::Record => {
-                    main && (crate::wiring::capabilities::record_now().offered()
-                        || crate::root::recordings::recording_active(owner))
+                    crate::wiring::capabilities::record_now().offered()
+                        || crate::root::recordings::recording_active(owner)
                 }
-                Control::Recordings => {
-                    main && crate::wiring::capabilities::recordings_library(owner)
-                }
-                Control::Search => main,
+                Control::Recordings => crate::wiring::capabilities::recordings_library(owner),
+                Control::Search => true,
                 Control::Multiview => {
                     main && crate::playback::multiview::offer_on(owner, device).shown()
                 }
@@ -213,7 +211,7 @@ pub(crate) fn enabled(owner: Owner, control: Control) -> bool {
     match control {
         Control::Multiview => crate::playback::multiview::availability(owner).available(),
         Control::Record => {
-            crate::root::player::surface(owner) == Some(0)
+            crate::root::player::surface(owner).is_some()
                 && crate::root::player::playback(owner) == crate::Playback::Live
                 && !crate::root::recordings::is_busy_or_starting(owner)
                 && (crate::root::recordings::recording_active(owner)
@@ -222,10 +220,10 @@ pub(crate) fn enabled(owner: Owner, control: Control) -> bool {
                             .is_some_and(|ch| crate::root::recordings::available(owner, ch))))
         }
         Control::Recordings => {
-            crate::root::player::surface(owner) == Some(0)
+            crate::root::player::surface(owner).is_some()
                 && crate::wiring::capabilities::recordings_library(owner)
         }
-        Control::Search => crate::root::player::surface(owner) == Some(0),
+        Control::Search => crate::root::player::surface(owner).is_some(),
         Control::ChannelList | Control::Favorite | Control::Scaling | Control::SleepTimer => true,
         Control::VideoTracks => choice(Track::Video),
         Control::AudioTracks => choice(Track::Audio),
