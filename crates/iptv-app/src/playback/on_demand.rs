@@ -107,6 +107,11 @@ pub fn observe(
     if !accepted {
         return;
     }
+    #[cfg(feature = "test-support")]
+    crate::test_support::playback::acknowledge_now(
+        surface,
+        crate::PlaybackContinuation::TimelineAccepted { token, seek_id, ms },
+    );
     stream.reopen_seek.set(None);
     if let Some(resume) = stream.resume_ms.get_untracked() {
         // A current native timeline is authoritative even for an unseekable

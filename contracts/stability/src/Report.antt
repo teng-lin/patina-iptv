@@ -1,0 +1,196 @@
+from std.Path use ap, refl, ◌≡◌
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+
+-- Category 8. One report initially blocked in its first hold. The observer
+-- needs separate facts about the condvar, ledger and promise to the worker.
+pub data Event : Type 0 where
+  hold : Event
+  release : Event
+  wake : Event
+
+pub record State : Type 0 where
+  closed : Bool
+  parked : Bool
+  releasedOnce : Bool
+  waiting : Bool
+
+abbrev pub start : State
+start = record { closed = true; parked = true; releasedOnce = false; waiting = true }
+
+-- Old hold replaces the Parking unconditionally. On wake only the current
+-- level matters, so a subsequent hold can also capture this worker again.
+abbrev pub old : Event → State → State
+old hold s = record s { closed = true; parked = false }
+old release s = record s { closed = false; parked = false; releasedOnce = true }
+old wake s = record s { waiting = ifClosed s.closed s.waiting }
+  where
+    ifClosed : Bool → Bool → Bool
+    ifClosed true b = b
+    ifClosed false b = false
+
+-- Keep the current registration on repeated hold. Each worker remembers
+-- its own release. A new hold has a different identity.
+abbrev pub fixed : Event → State → State
+fixed hold s = record s { closed = true }
+fixed release s = record s { closed = false; parked = false; releasedOnce = true }
+fixed wake s = record s { waiting = still s.releasedOnce s.waiting }
+  where
+    still : Bool → Bool → Bool
+    still true b = false
+    still false b = b
+
+pub runEvents : (Event → State → State) → State → List Event → State
+runEvents step s [] = s
+runEvents step s (e ∷ es) = runEvents step (step e s) es
+
+-- After a wake attempt the original worker can still be blocked iff
+-- its work is parked. Release is irrevocable for this worker.
+abbrev pub Sound : State → Type 0
+Sound s = ((fixed wake s).waiting ≡ s.parked) ×
+          (s.releasedOnce ≡ true → (fixed wake s).waiting ≡ false) ×
+          (s.releasedOnce ≡ false → s.parked ≡ true)
+
+pub duplicate_breaks_accounting :
+  (runEvents old start [ hold, wake ]).waiting ≡ true ×
+  (runEvents old start [ hold, wake ]).parked ≡ false
+unfolding runEvents
+duplicate_breaks_accounting = (refl, refl)
+
+pub rearm_recaptures :
+  (runEvents old start [ release, hold, wake ]).waiting ≡ true ×
+  (runEvents old start [ release, hold, wake ]).parked ≡ false
+unfolding runEvents
+rearm_recaptures = (refl, refl)
+
+pub rearm_control :
+  (runEvents fixed start [ hold, wake ]).parked ≡ true ×
+  (runEvents fixed start [ release, hold, wake ]).waiting ≡ false ×
+  (runEvents fixed start [ release, hold, wake ]).closed ≡ true
+unfolding runEvents
+rearm_control = (refl, refl, refl)
+
+preserve : (s : State) (e : Event) → Sound s → Sound (fixed e s)
+preserve s hold h = h
+preserve s release h = (refl, λ _. refl, λ p. absurd (grind_qf only (p)))
+preserve s wake h = grind_qf (h.0, h.1, h.2)
+
+inductive : (es : List Event) (s : State) → Sound s → Sound (runEvents fixed s es)
+unfolding runEvents
+inductive [] s h = h
+inductive (e ∷ es) s h = inductive es (fixed e s) (preserve s e h)
+
+pub report_order : (es : List Event) → Sound (runEvents fixed start es)
+report_order es = inductive es start (refl, λ p. absurd (grind_qf only (p)), λ _. refl)
+
+-- Category 8, overlapping imports. The older import starts first. A receipt
+-- means success was observed on that import's own receiver. Releasing the
+-- report gate does not establish when the sender or the receiver ran.
+pub data ImportPhase : Type 0 where
+  absent : ImportPhase
+  staging : ImportPhase
+  blocked : ImportPhase
+  released : ImportPhase
+  received : ImportPhase
+
+pub data ImportEvent : Type 0 where
+  parkOld : ImportEvent
+  startNew : ImportEvent
+  releaseOld : ImportEvent
+  receiveOld : ImportEvent
+  parkNew : ImportEvent
+  releaseNew : ImportEvent
+  receiveNew : ImportEvent
+
+pub record Imports : Type 0 where
+  older : ImportPhase
+  newer : ImportPhase
+
+abbrev pub initialImports : Imports
+initialImports = record { older = staging; newer = absent }
+
+-- A report cannot arrive before its own release. Ignore duplicate or
+-- out-of-order notifications, including a receipt before registration.
+abbrev parkImport : ImportPhase → ImportPhase
+parkImport staging = blocked
+parkImport p = p
+
+abbrev releaseImport : ImportPhase → ImportPhase
+releaseImport blocked = released
+releaseImport p = p
+
+abbrev receiveImport : ImportPhase → ImportPhase
+receiveImport released = received
+receiveImport p = p
+
+abbrev startImport : ImportPhase → ImportPhase
+startImport absent = staging
+startImport p = p
+
+abbrev pub importStep : ImportEvent → Imports → Imports
+importStep parkOld s = record s { older = parkImport s.older }
+importStep releaseOld s = record s { older = releaseImport s.older }
+importStep receiveOld s = record s { older = receiveImport s.older }
+importStep startNew s = record s { newer = startImport s.newer }
+importStep parkNew s = record s { newer = parkImport s.newer }
+importStep releaseNew s = record s { newer = releaseImport s.newer }
+importStep receiveNew s = record s { newer = receiveImport s.newer }
+
+pub runImports : Imports → List ImportEvent → Imports
+runImports s [] = s
+runImports s (e ∷ es) = runImports (importStep e s) es
+
+-- Remove all notifications belonging to the older import.
+pub onlyNew : List ImportEvent → List ImportEvent
+onlyNew [] = []
+onlyNew (parkOld ∷ es) = onlyNew es
+onlyNew (releaseOld ∷ es) = onlyNew es
+onlyNew (receiveOld ∷ es) = onlyNew es
+onlyNew (startNew ∷ es) = startNew ∷ onlyNew es
+onlyNew (parkNew ∷ es) = parkNew ∷ onlyNew es
+onlyNew (releaseNew ∷ es) = releaseNew ∷ onlyNew es
+onlyNew (receiveNew ∷ es) = receiveNew ∷ onlyNew es
+
+-- Noninterference for every interleaving, including repeated releases.
+independent : (es : List ImportEvent) (a b : Imports) → a.newer ≡ b.newer →
+  (runImports a es).newer ≡ (runImports b (onlyNew es)).newer
+unfolding runImports onlyNew
+independent [] a b h = h
+independent (parkOld ∷ es) a b h = independent es (importStep parkOld a) b h
+independent (releaseOld ∷ es) a b h = independent es (importStep releaseOld a) b h
+independent (receiveOld ∷ es) a b h = independent es (importStep receiveOld a) b h
+independent (startNew ∷ es) a b h = independent es (importStep startNew a) (importStep startNew b) (ap startImport h)
+independent (parkNew ∷ es) a b h = independent es (importStep parkNew a) (importStep parkNew b) (ap parkImport h)
+independent (releaseNew ∷ es) a b h = independent es (importStep releaseNew a) (importStep releaseNew b) (ap releaseImport h)
+independent (receiveNew ∷ es) a b h = independent es (importStep receiveNew a) (importStep receiveNew b) (ap receiveImport h)
+
+pub import_identity_safe : (es : List ImportEvent) →
+  (runImports initialImports es).newer ≡ (runImports initialImports (onlyNew es)).newer
+import_identity_safe es = independent es initialImports initialImports refl
+
+abbrev pub isParked : ImportPhase → Bool
+isParked blocked = true
+isParked p = false
+
+abbrev pub hasReceipt : ImportPhase → Bool
+hasReceipt received = true
+hasReceipt p = false
+
+abbrev pub importFacts : Imports → Bool × Bool × Bool × Bool
+importFacts s = (isParked s.older, isParked s.newer, hasReceipt s.older, hasReceipt s.newer)
+
+pub old_park_does_not_identify_new :
+  importFacts (runImports initialImports [ parkOld, startNew ]) ≡ (true, false, false, false)
+unfolding runImports
+old_park_does_not_identify_new = refl
+
+pub old_receipt_does_not_identify_new :
+  importFacts (runImports initialImports [ parkOld, startNew, releaseOld, receiveOld ]) ≡ (false, false, true, false)
+unfolding runImports
+old_receipt_does_not_identify_new = refl
+
+pub both_receipts_observed :
+  importFacts (runImports initialImports [ parkOld, startNew, releaseOld, receiveOld, parkNew, releaseNew, receiveNew ])
+    ≡ (false, false, true, true)
+unfolding runImports
+both_receipts_observed = refl

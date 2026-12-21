@@ -95,12 +95,15 @@ fn strip_game_preparing(home: crate::isolated::Home, stop: bool) {
         }),
     );
     step(app.run_for(DELAY));
-    app.assert_quiet(Duration::from_millis(300));
-    let all = sources.wait(app, "settled", WAIT, |_| true);
-    let opened = all[before..].iter().filter(|(url, _)| *url == c).count();
-    if stop {
-        assert_eq!(opened, 0, "Local C opened after Stop: {all:?}");
-    } else {
-        assert_eq!(opened, 1, "Local C opens once without Stop: {all:?}");
+    let local_c =
+        |all: &[(String, Option<u64>)]| all[before..].iter().filter(|(url, _)| *url == c).count();
+    if !stop {
+        sources.wait(app, "Local C published", WAIT, |all| local_c(all) > 0);
     }
+    // Check the entire history after the continuation has acknowledged the
+    // preparation and any resulting UI batches have settled.
+    app.assert_quiet(Duration::from_millis(300));
+    sources.never("unexpected Local C publication count", |all| {
+        local_c(all) != usize::from(!stop)
+    });
 }

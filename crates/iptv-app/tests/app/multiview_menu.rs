@@ -737,34 +737,32 @@ fn closing_the_main_window_stops_grid_streams_and_keeps_pending_recordings() {
         nsh_core::platform::Os::Linux
     };
     let mut app = Headless::start_controlled(config).unwrap();
-    let props: std::sync::Arc<
-        std::sync::Mutex<HashMap<nsh_core::NodeId, HashMap<String, serde_json::Value>>>,
-    > = Default::default();
+    type Props = HashMap<nsh_core::NodeId, HashMap<String, serde_json::Value>>;
+    let props = crate::recorded::Recorded::<Props>::default();
     let observed = props.clone();
     app.observe(move |_, batch| {
-        let mut observed = observed.lock().unwrap();
-        for item in &batch.items {
-            match item {
-                nsh_core::MountItem::ComponentProps { id, props } => {
-                    let entry = observed.entry(*id).or_default();
-                    for (name, value) in props {
-                        entry.insert(
-                            name.to_string(),
-                            value.clone().unwrap_or(serde_json::Value::Null),
-                        );
+        observed.record(|observed| {
+            for item in &batch.items {
+                match item {
+                    nsh_core::MountItem::ComponentProps { id, props } => {
+                        let entry = observed.entry(*id).or_default();
+                        for (name, value) in props {
+                            entry.insert(
+                                name.to_string(),
+                                value.clone().unwrap_or(serde_json::Value::Null),
+                            );
+                        }
                     }
+                    nsh_core::MountItem::Delete { id } => {
+                        observed.remove(id);
+                    }
+                    _ => {}
                 }
-                nsh_core::MountItem::Delete { id } => {
-                    observed.remove(id);
-                }
-                _ => {}
             }
-        }
+        })
     });
-    let active = || {
+    let active = |props: &Props| {
         props
-            .lock()
-            .unwrap()
             .values()
             .filter(|p| {
                 p.contains_key("popupSurface")
@@ -785,26 +783,26 @@ fn closing_the_main_window_stops_grid_streams_and_keeps_pending_recordings() {
     step(app.press("label:Multiview"));
     step(app.wait_for("id:multiview-picker"));
     step(app.press("id:multiview-picker >> text:2  Generated Two"));
-    step(app.wait_outside(
+    let streams = props.wait(
+        &mut app,
         "both generated grid streams",
         Duration::from_secs(10),
-        || active() == 2,
-    ));
-    let primary = *props
-        .lock()
-        .unwrap()
+        |state| active(state) == 2,
+    );
+    let primary = *streams
         .iter()
         .find(|(_, p)| p.get("popupSurface") == Some(&serde_json::json!(0)))
         .unwrap()
         .0;
     step(app.press_window_close("main"));
-    step(app.wait_outside(
+    let hidden = props.wait(
+        &mut app,
         "hidden grid streams released",
         Duration::from_secs(5),
-        || active() == 0,
-    ));
+        |state| active(state) == 0,
+    );
     assert!(
-        props.lock().unwrap().contains_key(&primary),
+        hidden.contains_key(&primary),
         "the primary player surface remains mounted when the whole window hides"
     );
     assert!(!app.window_state("main").unwrap().unwrap().visible);

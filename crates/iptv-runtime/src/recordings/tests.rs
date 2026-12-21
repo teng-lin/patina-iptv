@@ -1038,6 +1038,14 @@ async fn a_replacement_recording_preparation_keeps_the_previous_checkpoint_autho
     assert!(owner.drain_services());
 }
 
+fn live_media_bytes(file: &Path) -> Option<u64> {
+    std::fs::File::open(file)
+        .and_then(|handle| handle.metadata())
+        .ok()
+        .filter(|metadata| metadata.is_file())
+        .map(|metadata| metadata.len())
+}
+
 #[tokio::test]
 async fn record_stop_play_and_delete_preserve_real_media_and_its_lease() {
     let directory = tempfile::tempdir().unwrap();
@@ -1058,11 +1066,11 @@ async fn record_stop_play_and_delete_preserve_real_media_and_its_lease() {
     assert!(!owner.recordings.shared().lock().active[&id].1.is_canceled());
     let spool = path(&owner.services(), id, true);
     let media_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-    while !std::fs::metadata(&spool).is_ok_and(|m| m.len() >= 188) {
+    while !live_media_bytes(&spool).is_some_and(|bytes| bytes >= 188) {
         assert!(
             tokio::time::Instant::now() < media_deadline,
             "spool file never received 188 bytes (len={:?})",
-            std::fs::metadata(&spool).ok().map(|m| m.len())
+            live_media_bytes(&spool)
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -1590,6 +1598,30 @@ fn a_drained_ui_cannot_release_its_successors_viewing_lease() {
     new.drain_services();
 }
 
+// The worker can finalize between polls. A missing spool alone proves
+// nothing about progress beyond the single complete packet we seeded.
+fn resumed_media(spool: &Path, finalized: &Path) -> bool {
+    [spool, finalized]
+        .into_iter()
+        .any(|file| live_media_bytes(file).is_some_and(|bytes| bytes >= 2 * 188))
+}
+
+#[test]
+fn resumed_media_requires_an_appended_packet_even_when_the_spool_disappears() {
+    let directory = tempfile::tempdir().unwrap();
+    let spool = directory.path().join("1.part");
+    let finalized = spool.with_extension("ts");
+    assert!(!resumed_media(&spool, &finalized));
+    std::fs::write(&spool, [0x47; 200]).unwrap();
+    assert!(!resumed_media(&spool, &finalized));
+    std::fs::write(&spool, [0x47; 376]).unwrap();
+    assert!(resumed_media(&spool, &finalized));
+    std::fs::rename(&spool, &finalized).unwrap();
+    assert!(resumed_media(&spool, &finalized));
+    std::fs::write(&finalized, [0x47; 188]).unwrap();
+    assert!(!resumed_media(&spool, &finalized));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cold_native_host_resumes_a_spool_without_constructing_another_ui() {
     let directory = tempfile::tempdir().unwrap();
@@ -1635,7 +1667,8 @@ async fn a_cold_native_host_resumes_a_spool_without_constructing_another_ui() {
     // Windows CI. Observe actual appended media, then stop this one capture;
     // neither a fixed sleep nor wall-clock setup speed is the behavior here.
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    while std::fs::metadata(&spool).is_ok_and(|meta| meta.len() / 188 <= 1) {
+    let finalized = path(&services, id, false);
+    while !resumed_media(&spool, &finalized) {
         assert!(
             std::time::Instant::now() < deadline,
             "capture did not append media"
@@ -2055,7 +2088,9 @@ async fn recording_file_and_relay_reject_relock_after_their_last_service_await()
 async fn capture_accepted_media(owner: &Runtime, id: JobId) {
     until(owner, id, |job| job.status == Status::Recording).await;
     tokio::time::timeout(Duration::from_secs(5), async {
-        while !std::fs::metadata(path(&owner.services(), id, true)).is_ok_and(|m| m.len() >= 188) {
+        while !live_media_bytes(&path(&owner.services(), id, true))
+            .is_some_and(|bytes| bytes >= 188)
+        {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })

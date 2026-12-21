@@ -8,8 +8,8 @@
 //! day of catch-up, its guide a local XMLTV file.
 
 use crate::AppHeadlessExt;
+use crate::recorded::Recorded;
 use nsh_core::MountItem;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::headless::Headless;
@@ -66,9 +66,9 @@ fn a_replays_card_has_its_seek_bar_and_ok_seeks_then_opens_the_play_bar() {
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     let mut app = Headless::start_controlled(config).unwrap();
-    let lifetime: Arc<Mutex<Vec<MountItem>>> = Arc::default();
+    let lifetime = Recorded::<Vec<MountItem>>::default();
     let observed = lifetime.clone();
-    app.observe(move |_, batch| observed.lock().unwrap().extend(batch.items.iter().cloned()));
+    app.observe(move |_, batch| observed.record(|items| items.extend(batch.items.iter().cloned())));
     app.on_pick(move |_| {
         vec![PickedFile::new(
             "synthetic.m3u",
@@ -120,11 +120,12 @@ fn a_replays_card_has_its_seek_bar_and_ok_seeks_then_opens_the_play_bar() {
     pick_menu(&mut app, "Play from the beginning");
     step(app.wait_for("text:CATCH-UP"));
     let expected_start = (now - 25 * 60).to_string();
-    step(app.wait_outside(
+    lifetime.wait(
+        &mut app,
         "the native player opens the live program's archive",
         Duration::from_secs(5),
-        || {
-            let archive = lifetime.lock().unwrap().iter().rev().find_map(|item| {
+        |items| {
+            let archive = items.iter().rev().find_map(|item| {
                 let MountItem::ComponentProps { props, .. } = item else {
                     return None;
                 };
@@ -145,7 +146,7 @@ fn a_replays_card_has_its_seek_bar_and_ok_seeks_then_opens_the_play_bar() {
                     })
                 })
         },
-    ));
+    );
     step(app.press_key("g"));
     step(app.wait_for("id:guide-ui >> role:cell[Show 0]"));
 
@@ -180,8 +181,16 @@ fn a_replays_card_has_its_seek_bar_and_ok_seeks_then_opens_the_play_bar() {
     // Native named-key repeats still seek: the one-shot action policy
     // must not turn a held seek arrow into a single step.
     let keys = lifetime
-        .lock()
-        .unwrap()
+        .wait(
+            &mut app,
+            "mounted keymap",
+            Duration::from_secs(5),
+            |items| {
+                items
+                    .iter()
+                    .any(|item| matches!(item, MountItem::Keymap(_)))
+            },
+        )
         .iter()
         .rev()
         .find_map(|item| match item {
@@ -321,25 +330,21 @@ fn a_replays_card_has_its_seek_bar_and_ok_seeks_then_opens_the_play_bar() {
     }
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:chooser-layer >> text:/CC4$/", Duration::from_secs(2)));
-    let last_text_track = |lifetime: &Arc<Mutex<Vec<MountItem>>>| {
-        lifetime
-            .lock()
-            .unwrap()
-            .iter()
-            .rev()
-            .find_map(|item| match item {
-                MountItem::ComponentProps { id, props } if *id == player => props
-                    .iter()
-                    .find(|(name, _)| name.as_ref() == "textTrack")
-                    .and_then(|(_, value)| value.clone()),
-                _ => None,
-            })
+    let last_text_track = |items: &[MountItem]| {
+        items.iter().rev().find_map(|item| match item {
+            MountItem::ComponentProps { id, props } if *id == player => props
+                .iter()
+                .find(|(name, _)| name.as_ref() == "textTrack")
+                .and_then(|(_, value)| value.clone()),
+            _ => None,
+        })
     };
-    step(app.wait_outside(
+    lifetime.wait(
+        &mut app,
         "the updated chooser picks CC4",
         Duration::from_secs(2),
-        || last_text_track(&lifetime) == Some(serde_json::json!("cc4")),
-    ));
+        |items| last_text_track(items) == Some(serde_json::json!("cc4")),
+    );
     // Two audio tracks and no subtitles: the same chooser says so, then
     // links to the audio choice, which opens its own chooser.
     app.engine().control().dispatch_event(
@@ -452,22 +457,11 @@ fn a_replays_card_has_its_seek_bar_and_ok_seeks_then_opens_the_play_bar() {
         "id:chooser-layer >> text:/English$/",
         Duration::from_secs(2),
     ));
-    let text_track = lifetime
-        .lock()
-        .unwrap()
-        .iter()
-        .rev()
-        .find_map(|item| match item {
-            MountItem::ComponentProps { id, props } if *id == player => props
-                .iter()
-                .find(|(name, _)| name.as_ref() == "textTrack")
-                .and_then(|(_, value)| value.clone()),
-            _ => None,
-        });
-    assert_eq!(
-        text_track,
-        Some(serde_json::json!("t1")),
-        "the remote picked t1"
+    let history = lifetime.wait(
+        &mut app,
+        "the remote picked t1",
+        Duration::from_secs(2),
+        |items| last_text_track(items) == Some(serde_json::json!("t1")),
     );
     assert!(
         app.screen()
@@ -482,7 +476,6 @@ fn a_replays_card_has_its_seek_bar_and_ok_seeks_then_opens_the_play_bar() {
         "a track choice opens no stream"
     );
 
-    let history = lifetime.lock().unwrap();
     let components: Vec<_> = history
         .iter()
         .filter_map(|item| match item {

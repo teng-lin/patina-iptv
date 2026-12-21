@@ -1,0 +1,146 @@
+from Prim.Native.Nat use ℕ, ◌≤◌, ◌<◌
+from std.Logic use ◌≢◌
+from std.Path use refl, ◌≡◌
+
+-- Category 9: Recording fallback duration vs. runner volume space budget
+--
+-- Grounded in:
+--   - `crates/iptv-runtime/src/recordings.rs` (`space_admission`)
+--   - `crates/iptv-app/tests/app/sports_cast_pins.rs` (`MAX_RECORDING_BUDGET = 600`)
+--   - `crates/iptv-app/tests/app/recordings.rs` (up to 3600 s airing)
+--
+-- Explicit OS / storage assumptions:
+--   1. The recorder estimates required space at 1 MB per second of capture.
+--   2. Less than a minute left (including no usable end) falls back to 3600 s.
+--   3. Admission succeeds iff `requested_seconds <= free_mb` (empty library).
+
+pub data OptDur : Type 0 where
+  durNone : OptDur
+  durSome : ℕ → OptDur
+
+-- record_now_window normalizes the remaining seconds before space admission.
+-- A budget for durSome is valid only after this choice.
+pub data RecordWindow : ℕ → OptDur → Type 0 where
+  window_fallback : (seconds : ℕ) → seconds < 60 → RecordWindow seconds durNone
+  window_airing : (seconds : ℕ) → 60 ≤ seconds → RecordWindow seconds (durSome seconds)
+
+pub fallbackDuration : ℕ
+fallbackDuration = 3600
+
+pub effectiveDuration : OptDur → ℕ
+effectiveDuration durNone = 3600
+effectiveDuration (durSome d) = d
+
+pub data AdmitOutcome : Type 0 where
+  aoPending : AdmitOutcome
+  aoAdmitted : ℕ → AdmitOutcome
+  aoRefused : ℕ → AdmitOutcome
+
+pub record CapState : Type 0 where
+  free_mb : ℕ
+  airing : OptDur
+  outcome : AdmitOutcome
+
+pub initCap : ℕ → OptDur → CapState
+initCap free airing = record {
+  free_mb = free;
+  airing = airing;
+  outcome = aoPending;
+}
+
+-- Unbudgeted admission step (models `space_admission` on any fixture duration):
+pub data StepCap : CapState → CapState → Type 0 where
+  sc_admit : (s : CapState) → s.outcome ≡ aoPending
+    → effectiveDuration s.airing ≤ s.free_mb
+    → StepCap s (record s { outcome = aoAdmitted (effectiveDuration s.airing) })
+  sc_refuse : (s : CapState) → s.outcome ≡ aoPending
+    → s.free_mb < effectiveDuration s.airing
+    → StepCap s (record s { outcome = aoRefused (effectiveDuration s.airing) })
+
+pub data ReachableCap : CapState → CapState → Type 0 where
+  rcap_init : (s0 : CapState) → ReachableCap s0 s0
+  rcap_step : {s0 s t : CapState} → ReachableCap s0 s → StepCap s t → ReachableCap s0 t
+
+-- Counterexample (bad trace): on a 700 MB temporary volume, an airing without an end
+-- triggers the 3600 s fallback and is refused (leaving the job store empty).
+pub cap_fallback_refused_state : CapState
+cap_fallback_refused_state = record {
+  free_mb = 700;
+  airing = durNone;
+  outcome = aoRefused 3600;
+}
+
+pub cat9_fallback_hour_refused :
+  ReachableCap (initCap 700 durNone) cap_fallback_refused_state ×
+  (cap_fallback_refused_state.outcome ≡ aoRefused 3600)
+unfolding initCap cap_fallback_refused_state effectiveDuration
+cat9_fallback_hour_refused =
+  let r : ReachableCap (initCap 700 durNone) cap_fallback_refused_state =
+    rcap_step (rcap_init (initCap 700 durNone)) (sc_refuse (initCap 700 durNone) refl omega) in
+  (r, refl)
+
+-- Nonvacuous positive example: on the same 700 MB volume, a 600 s synthetic airing
+-- (`RECORDED_AIRING = 600` in `sports_cast_pins.rs`) is admitted.
+pub cap_short_admitted_state : CapState
+cap_short_admitted_state = record {
+  free_mb = 700;
+  airing = durSome 600;
+  outcome = aoAdmitted 600;
+}
+
+pub cat9_short_airing_admitted :
+  ReachableCap (initCap 700 (durSome 600)) cap_short_admitted_state ×
+  (cap_short_admitted_state.outcome ≡ aoAdmitted 600)
+unfolding initCap cap_short_admitted_state effectiveDuration
+cat9_short_airing_admitted =
+  let r : ReachableCap (initCap 700 (durSome 600)) cap_short_admitted_state =
+    rcap_step (rcap_init (initCap 700 (durSome 600))) (sc_admit (initCap 700 (durSome 600)) refl omega) in
+  (r, refl)
+
+-- Independent safety specification for budgeted recording fixtures:
+-- If a fixture provides an explicit airing `durSome d` within `budget` and the runner
+-- volume satisfies the storage assumption `budget <= free_mb`, then admission can never
+-- refuse it, and any admitted capture stays within `budget`.
+abbrev pub CapBudgetSafe : ℕ → CapState → Type 0
+CapBudgetSafe budget s =
+  ((r : ℕ) → s.outcome ≢ aoRefused r) ×
+  ((d : ℕ) → s.outcome ≡ aoAdmitted d → d ≤ budget)
+
+abbrev InvCapBudget : ℕ → ℕ → ℕ → CapState → Type 0
+InvCapBudget free budget d0 s =
+  (s.free_mb ≡ free) ×
+  (s.airing ≡ durSome d0) ×
+  (d0 ≤ budget) ×
+  (budget ≤ free) ×
+  CapBudgetSafe budget s
+
+inv_cap_step : {free budget d0 : ℕ} {s t : CapState}
+  → InvCapBudget free budget d0 s → StepCap s t → InvCapBudget free budget d0 t
+unfolding effectiveDuration
+inv_cap_step {d0 = d0} h (sc_admit s hp hle) =
+  (h.0, h.1, h.2, h.3,
+   (λ r eq. absurd (grind_qf only (eq)),
+    λ d eq.
+      let ed : d ≡ d0 = grind_qf only (eq, h.1) in
+      omega (ed, h.2)))
+inv_cap_step {d0 = d0} h (sc_refuse s hp hlt) =
+  let ed : effectiveDuration s.airing ≡ d0 = grind_qf only (h.1) in
+  absurd (omega (hlt, ed, h.0, h.2, h.3))
+
+inv_cap_init : (free budget d0 : ℕ) → d0 ≤ budget → budget ≤ free → InvCapBudget free budget d0 (initCap free (durSome d0))
+unfolding initCap
+inv_cap_init free budget d0 hdb hbf =
+  (refl, refl, hdb, hbf, (λ r eq. absurd (grind_qf only (eq)), λ d eq. absurd (grind_qf only (eq))))
+
+inv_cap_reachable : {free budget d0 : ℕ} {s0 s : CapState}
+  → InvCapBudget free budget d0 s0 → ReachableCap s0 s → InvCapBudget free budget d0 s
+inv_cap_reachable h0 (rcap_init _) = h0
+inv_cap_reachable h0 (rcap_step r st) = inv_cap_step (inv_cap_reachable h0 r) st
+
+-- General safety theorem (Category 9):
+pub cat9_budget_admitted_safe :
+  (free budget d0 : ℕ) → d0 ≤ budget → budget ≤ free
+  → (s : CapState) → ReachableCap (initCap free (durSome d0)) s
+  → CapBudgetSafe budget s
+cat9_budget_admitted_safe free budget d0 hdb hbf s r =
+  (inv_cap_reachable (inv_cap_init free budget d0 hdb hbf) r).4

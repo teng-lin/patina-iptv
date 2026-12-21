@@ -1,6 +1,7 @@
 //! The actual guide context menu opens independent players without tuning main.
 use crate::AppHeadlessExt;
 use crate::personalization::step;
+use crate::recorded::Recorded;
 use iptv_app::{PlaybackContinuation, watch_playback_continuation};
 use iptv_providers::{
     SecretUrl,
@@ -14,35 +15,57 @@ use nsh_engine::EngineConfig;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const SWITCH_DELAY: Duration = Duration::from_millis(500);
 
-type Props = Arc<Mutex<HashMap<NodeId, HashMap<String, Value>>>>;
+type State = HashMap<NodeId, HashMap<String, Value>>;
+type Props = Recorded<State>;
 
-fn player_node(props: &Props, surface: usize) -> NodeId {
-    let props = props.lock().unwrap();
-    *props
+fn node_for(props: &State, key: &str, surface: usize) -> Option<NodeId> {
+    props
         .iter()
-        .find(|(_, values)| values.get("popupSurface") == Some(&json!(surface)))
-        .expect("the persistent player for this surface")
-        .0
+        .find(|(_, values)| values.get(key) == Some(&json!(surface)))
+        .map(|(id, _)| *id)
 }
 
-fn prop(props: &Props, surface: usize, name: &str) -> Value {
-    let id = player_node(props, surface);
-    props.lock().unwrap()[&id][name].clone()
+fn mounted(app: &mut crate::Headless, props: &Props, key: &str, surface: usize) -> NodeId {
+    let state = props.wait(app, key, Duration::from_secs(5), |state| {
+        node_for(state, key, surface).is_some()
+    });
+    node_for(&state, key, surface).unwrap()
 }
 
-fn pip_host(props: &Props, surface: usize) -> NodeId {
-    *props
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|(_, values)| values.get("surface") == Some(&json!(surface)))
-        .expect("the persistent auxiliary video host")
-        .0
+fn value<'a>(props: &'a State, surface: usize, name: &str) -> Option<&'a Value> {
+    let key = if name == "compact" {
+        "surface"
+    } else {
+        "popupSurface"
+    };
+    let id = node_for(props, key, surface)?;
+    props[&id].get(name)
+}
+
+fn published(app: &mut crate::Headless, props: &Props, surface: usize, name: &str) -> Value {
+    let state = props.wait(app, name, Duration::from_secs(5), |state| {
+        value(state, surface, name).is_some_and(|v| name != "source" || !v.is_null())
+    });
+    value(&state, surface, name).unwrap().clone()
+}
+
+fn expect_prop(
+    app: &mut crate::Headless,
+    props: &Props,
+    surface: usize,
+    name: &str,
+    expected: Value,
+) {
+    props.wait(
+        app,
+        &format!("surface {surface} {name} = {expected}"),
+        Duration::from_secs(5),
+        |state| value(state, surface, name) == Some(&expected),
+    );
 }
 
 /// A player window's video fills that window while full screen or compact,
@@ -63,8 +86,7 @@ fn assert_video_fills_window(app: &mut crate::Headless, session: u64) {
     assert_eq!(video, window, "player window {session}");
 }
 
-fn has_published_source(props: &Props, surface: usize) -> bool {
-    let props = props.lock().unwrap();
+fn has_published_source(props: &State, surface: usize) -> bool {
     props.values().any(|values| {
         values.get("popupSurface") == Some(&json!(surface))
             && values.get("source").is_some_and(|value| !value.is_null())
@@ -86,11 +108,6 @@ fn open_in_new_window(app: &mut crate::Headless) {
         },
     ));
     step(app.press(open_item));
-}
-
-fn compact_prop(props: &Props, surface: usize) -> Value {
-    let id = pip_host(props, surface);
-    props.lock().unwrap()[&id]["compact"].clone()
 }
 
 fn enter_popup_pip(app: &mut crate::Headless, session: u64) {
@@ -157,10 +174,11 @@ fn a_player_window_stays_open_when_its_channel_leaves_the_guide() {
     step(app.wait_for("id:guide-row >> text:Local A"));
     step(app.right_click("id:guide-row >> text:Local B"));
     open_in_new_window(&mut app);
-    step(
-        app.wait_outside("the window plays", Duration::from_secs(5), || {
-            iptv_app::player_has_source(1) && has_published_source(&props, 1)
-        }),
+    props.wait(
+        &mut app,
+        "the window plays",
+        Duration::from_secs(5),
+        |state| iptv_app::player_has_source(1) && has_published_source(state, 1),
     );
 
     // The playlist update removes the channel the window plays.
@@ -277,42 +295,47 @@ fn launch_source(
     };
     let mut app = crate::Headless::start_controlled(config).unwrap();
     assert!(app.clock().is_manual());
-    let props: Props = Arc::default();
+    let props = Props::default();
     let observed = props.clone();
     let control = app.engine().control().clone();
     app.observe(move |_, batch| {
-        let mut observed = observed.lock().unwrap();
-        for item in &batch.items {
-            match item {
-                MountItem::ComponentProps { id, props } => {
-                    let entry = observed.entry(*id).or_default();
-                    for (name, value) in props {
-                        entry.insert(name.to_string(), value.clone().unwrap_or(Value::Null));
+        let mut ready = Vec::new();
+        observed.record(|observed| {
+            for item in &batch.items {
+                match item {
+                    MountItem::ComponentProps { id, props } => {
+                        let entry = observed.entry(*id).or_default();
+                        for (name, value) in props {
+                            entry.insert(name.to_string(), value.clone().unwrap_or(Value::Null));
+                        }
+                        // This scenario models successful playback. A headless
+                        // host must acknowledge each load or normal stall recovery
+                        // reopens it after 15 seconds on slower runners.
+                        if entry.contains_key("popupSurface")
+                            && props.iter().any(|(name, value)| {
+                                name.as_ref() == "source"
+                                    && value.as_ref().is_some_and(|v| !v.is_null())
+                            })
+                        {
+                            ready.push(*id);
+                        }
                     }
-                    // This scenario models successful playback. A headless
-                    // host must acknowledge each load or normal stall recovery
-                    // reopens it after 15 seconds on slower runners.
-                    if entry.contains_key("popupSurface")
-                        && props.iter().any(|(name, value)| {
-                            name.as_ref() == "source"
-                                && value.as_ref().is_some_and(|v| !v.is_null())
-                        })
-                    {
-                        control.dispatch_event(
-                            *id,
-                            EventKind::NativeEvent,
-                            EventPayload::Native {
-                                name: "state".into(),
-                                data: json!({ "state": "ready" }),
-                            },
-                        );
+                    MountItem::Delete { id } => {
+                        observed.remove(id);
                     }
+                    _ => {}
                 }
-                MountItem::Delete { id } => {
-                    observed.remove(id);
-                }
-                _ => {}
             }
+        });
+        for id in ready {
+            control.dispatch_event(
+                id,
+                EventKind::NativeEvent,
+                EventPayload::Native {
+                    name: "state".into(),
+                    data: json!({ "state": "ready" }),
+                },
+            );
         }
     });
     (app, props, server)
@@ -322,21 +345,23 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.wait_for("id:guide-row >> text:Local A"));
     step(app.press("id:guide-row >> text:Local A"));
     step(app.run_for(SWITCH_DELAY));
-    step(
-        app.wait_outside("main preview plays", Duration::from_secs(5), || {
-            iptv_app::player_has_source(0) && has_published_source(&props, 0)
-        }),
+    props.wait(
+        &mut app,
+        "main preview plays",
+        Duration::from_secs(5),
+        |state| iptv_app::player_has_source(0) && has_published_source(state, 0),
     );
     // A context-click must select B without watching it in the main player.
     step(app.right_click("id:guide-row >> text:Local B"));
     step(app.wait_for("text:Open in new window"));
     let main_opens = iptv_app::player_opens(0);
     step(app.press("text:Open in new window"));
-    step(app.wait_outside(
+    props.wait(
+        &mut app,
         "the auxiliary source is published",
         Duration::from_secs(5),
-        || iptv_app::player_has_source(1) && has_published_source(&props, 1),
-    ));
+        |state| iptv_app::player_has_source(1) && has_published_source(state, 1),
+    );
     // It opens at the main window's size, less at most a title bar where
     // that fills the display.
     let opened = app.window_state("player-window-1").unwrap().unwrap();
@@ -350,9 +375,9 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     assert!(iptv_app::player_has_source(1));
     step(app.wait_for("label:Play or pause"));
     assert!(app.screen().matches("id:play-bar-play-pause").unwrap());
-    let main_source = prop(&props, 0, "source");
-    let auxiliary_source = prop(&props, 1, "source");
-    let auxiliary_node = player_node(&props, 1);
+    let main_source = published(&mut app, &props, 0, "source");
+    let auxiliary_source = published(&mut app, &props, 1, "source");
+    let auxiliary_node = mounted(&mut app, &props, "popupSurface", 1);
     let main_mode = app.window_state("main").unwrap().unwrap().mode;
     step(app.play_bar_option("Full screen"));
     assert_eq!(
@@ -368,20 +393,20 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
 
     // These are the original player's controls, rather than a separate toolbar.
     step(app.press("label:Play or pause"));
-    assert_eq!(prop(&props, 1, "paused"), json!(true));
-    assert_eq!(prop(&props, 0, "paused"), json!(false));
+    expect_prop(&mut app, &props, 1, "paused", json!(true));
+    expect_prop(&mut app, &props, 0, "paused", json!(false));
     assert_eq!(iptv_app::player_opens(0), main_opens);
     step(app.press("label:Play or pause"));
-    assert_eq!(prop(&props, 1, "paused"), json!(false));
+    expect_prop(&mut app, &props, 1, "paused", json!(false));
 
     // Keyboard playback and sound shortcuts belong to the focused popup.
     step(app.press_key("space"));
-    assert_eq!(prop(&props, 1, "paused"), json!(true));
-    assert_eq!(prop(&props, 0, "paused"), json!(false));
+    expect_prop(&mut app, &props, 1, "paused", json!(true));
+    expect_prop(&mut app, &props, 0, "paused", json!(false));
     step(app.press_key("space"));
     step(app.press_key("ctrl+down"));
-    assert_eq!(prop(&props, 1, "volume"), json!(95));
-    assert_eq!(prop(&props, 0, "volume"), json!(100));
+    expect_prop(&mut app, &props, 1, "volume", json!(95));
+    expect_prop(&mut app, &props, 0, "volume", json!(100));
     step(app.press_key("ctrl+up"));
     step(app.hover("id:auxiliary-player-1 >> label:Video"));
     if !app
@@ -414,10 +439,10 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.hover("id:auxiliary-player-1 >> label:Video"));
     step(app.wait_for("id:auxiliary-player-1 >> label:Play or pause"));
     step(app.press("id:auxiliary-player-1 >> label:Play or pause"));
-    assert_eq!(prop(&props, 1, "paused"), json!(true));
-    assert_eq!(prop(&props, 0, "paused"), json!(false));
+    expect_prop(&mut app, &props, 1, "paused", json!(true));
+    expect_prop(&mut app, &props, 0, "paused", json!(false));
     step(app.press_key("space"));
-    assert_eq!(prop(&props, 1, "paused"), json!(false));
+    expect_prop(&mut app, &props, 1, "paused", json!(false));
     step(app.press("text:Done"));
     step(app.hover("id:auxiliary-player-1 >> label:Video"));
     if !app
@@ -449,13 +474,19 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         }
         step(app.wait_for("id:auxiliary-player-1 >> label:Play or pause"));
         step(app.press("id:auxiliary-player-1 >> label:Play or pause"));
-        assert_eq!(prop(&props, 1, "paused"), json!(true));
-        assert_eq!(prop(&props, 0, "paused"), json!(false));
+        expect_prop(&mut app, &props, 1, "paused", json!(true));
+        expect_prop(&mut app, &props, 0, "paused", json!(false));
         step(app.press_key("space"));
-        assert_eq!(prop(&props, 1, "paused"), json!(false));
-        assert_eq!(prop(&props, 0, "source"), main_source);
-        assert_eq!(prop(&props, 1, "source"), auxiliary_source);
-        assert_eq!(player_node(&props, 1), auxiliary_node);
+        expect_prop(&mut app, &props, 1, "paused", json!(false));
+        props.never("surface 0 source changed", |state| {
+            value(state, 0, "source") != Some(&main_source)
+        });
+        props.never("surface 1 source changed", |state| {
+            value(state, 1, "source") != Some(&auxiliary_source)
+        });
+        props.never("surface 1 host changed", |state| {
+            node_for(state, "popupSurface", 1) != Some(auxiliary_node)
+        });
         assert!(app.screen().matches("id:vod-screen").unwrap());
         step(app.press("id:vod-screen >> label:Close"));
         step(app.wait_for_gone("id:vod-screen", Duration::from_secs(3)));
@@ -487,7 +518,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         );
     };
     report_audio(
-        player_node(&props, 0),
+        mounted(&mut app, &props, "popupSurface", 0),
         json!([
             {"id": "main-1", "label": "Main window dialogue"},
             {"id": "main-2", "label": "Main window commentary"}
@@ -533,7 +564,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.press("id:auxiliary-player-1 >> id:play-bar-tracks"));
     step(app.press(audio_link));
     step(app.wait_for("text:/Second synthetic audio/"));
-    let main_audio_before = prop(&props, 0, "audioTrack");
+    let main_audio_before = published(&mut app, &props, 0, "audioTrack");
     report_audio(
         auxiliary_node,
         json!([
@@ -545,8 +576,11 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     let updated = "id:auxiliary-player-1 >> text:/Updated second synthetic audio/";
     step(app.wait_for(updated));
     step(app.press(updated));
-    assert_eq!(prop(&props, 1, "audioTrack"), json!("a2"));
-    assert_eq!(prop(&props, 0, "audioTrack"), main_audio_before);
+    expect_prop(&mut app, &props, 1, "audioTrack", json!("a2"));
+    assert_eq!(
+        published(&mut app, &props, 0, "audioTrack"),
+        main_audio_before
+    );
 
     // Drag the original volume control in B. Other players keep their level.
     let volume_bar = app
@@ -566,12 +600,21 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         &format!("view:{volume_bar}"),
         Point::new(px(-20.0), px(0.0)),
     ));
-    assert!(prop(&props, 1, "volume").as_u64().unwrap() < 100);
-    assert_eq!(prop(&props, 0, "volume"), json!(100));
+    props.wait(
+        &mut app,
+        "auxiliary volume reduced",
+        Duration::from_secs(5),
+        |state| {
+            value(state, 1, "volume")
+                .and_then(Value::as_u64)
+                .is_some_and(|v| v < 100)
+        },
+    );
+    expect_prop(&mut app, &props, 0, "volume", json!(100));
     // B's volume turns B's sound on and leaves the main player heard: each
     // player's sound is its own (#1199).
-    assert_eq!(prop(&props, 0, "muted"), json!(false));
-    assert_eq!(prop(&props, 1, "muted"), json!(false));
+    expect_prop(&mut app, &props, 0, "muted", json!(false));
+    expect_prop(&mut app, &props, 1, "muted", json!(false));
 
     // The main Mute mutes the main player alone, and unmuting it brings its
     // sound back with B's unchanged.
@@ -579,16 +622,16 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.hover("label:Video >> nth=0"));
     step(app.wait_for("id:play-bar-layer >> label:Mute >> nth=0"));
     step(app.press("id:play-bar-layer >> label:Mute >> nth=0"));
-    assert_eq!(prop(&props, 0, "muted"), json!(true));
-    assert_eq!(prop(&props, 1, "muted"), json!(false));
+    expect_prop(&mut app, &props, 0, "muted", json!(true));
+    expect_prop(&mut app, &props, 1, "muted", json!(false));
     step(app.press("id:play-bar-layer >> label:Mute >> nth=0"));
-    assert_eq!(prop(&props, 0, "muted"), json!(false));
-    assert_eq!(prop(&props, 1, "muted"), json!(false));
+    expect_prop(&mut app, &props, 0, "muted", json!(false));
+    expect_prop(&mut app, &props, 1, "muted", json!(false));
     // B's Mute turns B's sound off alone.
     step(app.hover("id:auxiliary-player-1 >> label:Video"));
     step(app.press("id:auxiliary-player-1 >> label:Mute"));
-    assert_eq!(prop(&props, 0, "muted"), json!(false));
-    assert_eq!(prop(&props, 1, "muted"), json!(true));
+    expect_prop(&mut app, &props, 0, "muted", json!(false));
+    expect_prop(&mut app, &props, 1, "muted", json!(true));
     let nodes = app.screen().layout_nodes();
     let main_volume = nodes
         .iter()
@@ -619,16 +662,22 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         &format!("view:{main_volume}"),
         Point::new(px(-20.0), px(0.0)),
     ));
-    assert_eq!(prop(&props, 0, "muted"), json!(false));
+    expect_prop(&mut app, &props, 0, "muted", json!(false));
     assert_eq!(
-        prop(&props, 1, "muted"),
+        published(&mut app, &props, 1, "muted"),
         json!(true),
         "the main slider moves only the main player"
     );
     step(app.press("id:play-bar-layer >> label:TV guide >> nth=0"));
-    assert_eq!(prop(&props, 0, "source"), main_source);
-    assert_eq!(prop(&props, 1, "source"), auxiliary_source);
-    assert_eq!(player_node(&props, 1), auxiliary_node);
+    props.never("surface 0 source changed", |state| {
+        value(state, 0, "source") != Some(&main_source)
+    });
+    props.never("surface 1 source changed", |state| {
+        value(state, 1, "source") != Some(&auxiliary_source)
+    });
+    props.never("surface 1 host changed", |state| {
+        node_for(state, "popupSurface", 1) != Some(auxiliary_node)
+    });
 
     // Channel changes use the auxiliary runtime slot, including connection
     // accounting; aliasing its stream into the original controls is not enough.
@@ -651,12 +700,15 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.wait_for("id:auxiliary-player-1 >> id:channel-list >> text:/Local A/"));
     step(app.press("id:auxiliary-player-1 >> id:channel-list >> text:/Local A/"));
     step(app.run_for(SWITCH_DELAY));
-    step(
-        app.wait_outside("auxiliary channel changed", Duration::from_secs(5), || {
+    props.wait(
+        &mut app,
+        "auxiliary channel changed",
+        Duration::from_secs(5),
+        |state| {
             iptv_app::player_opens(1) > auxiliary_opens
-                && has_published_source(&props, 1)
-                && prop(&props, 1, "source") != auxiliary_source
-        }),
+                && has_published_source(state, 1)
+                && value(state, 1, "source") != Some(&auxiliary_source)
+        },
     );
     assert_eq!(iptv_app::player_opens(0), main_opens);
     step(app.press("id:auxiliary-player-1 >> id:channel-list-beside"));
@@ -665,18 +717,19 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.press("label:Channel list"));
     step(app.wait_for("id:auxiliary-player-1 >> id:channel-list >> text:/Local B/"));
     let opens_before_b = iptv_app::player_opens(1);
-    let source_before_b = prop(&props, 1, "source");
+    let source_before_b = published(&mut app, &props, 1, "source");
     step(app.press("id:auxiliary-player-1 >> id:channel-list >> text:/Local B/"));
     step(app.run_for(SWITCH_DELAY));
-    step(app.wait_outside(
+    props.wait(
+        &mut app,
         "auxiliary channel returned to Local B",
         Duration::from_secs(60),
-        || {
+        |state| {
             iptv_app::player_opens(1) > opens_before_b
-                && has_published_source(&props, 1)
-                && prop(&props, 1, "source") != source_before_b
+                && has_published_source(state, 1)
+                && value(state, 1, "source") != Some(&source_before_b)
         },
-    ));
+    );
     step(app.press("id:auxiliary-player-1 >> id:channel-list-beside"));
 
     assert_eq!(
@@ -688,15 +741,16 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.right_click("id:guide-row >> text:Local C"));
     step(app.wait_for("text:Open in new window"));
     step(app.press("text:Open in new window"));
-    step(app.wait_outside(
+    props.wait(
+        &mut app,
         "the third source is published",
         Duration::from_secs(5),
-        || iptv_app::player_has_source(2) && has_published_source(&props, 2),
-    ));
+        |state| iptv_app::player_has_source(2) && has_published_source(state, 2),
+    );
     assert!(app.window_state("player-window-2").unwrap().is_some());
     assert!(iptv_app::player_has_source(1) && iptv_app::player_has_source(2));
-    let third_source = prop(&props, 2, "source");
-    let third_node = player_node(&props, 2);
+    let third_source = published(&mut app, &props, 2, "source");
+    let third_node = mounted(&mut app, &props, "popupSurface", 2);
     assert_eq!(iptv_app::player_opens(0), main_opens);
 
     assert_video_fills_window(&mut app, 1);
@@ -705,25 +759,25 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     // video host/window or opening another stream. Both can be compact at once.
     let original = app.window_state("player-window-1").unwrap().unwrap();
     let original_c = app.window_state("player-window-2").unwrap().unwrap();
-    let b_host = pip_host(&props, 1);
-    let c_host = pip_host(&props, 2);
+    let b_host = mounted(&mut app, &props, "surface", 1);
+    let c_host = mounted(&mut app, &props, "surface", 2);
     let b_opens = iptv_app::player_opens(1);
     let c_opens = iptv_app::player_opens(2);
     enter_popup_pip(&mut app, 1);
-    assert_eq!(compact_prop(&props, 1), json!(true));
-    assert_eq!(compact_prop(&props, 2), json!(false));
+    expect_prop(&mut app, &props, 1, "compact", json!(true));
+    expect_prop(&mut app, &props, 2, "compact", json!(false));
     let compact = app.window_state("player-window-1").unwrap().unwrap();
     assert_eq!(compact.bounds.size, Size::new(px(600.0), px(338.0)));
     // And follows that window as it is resized.
     assert_video_fills_window(&mut app, 1);
     step(app.press_key("space"));
-    assert_eq!(prop(&props, 1, "paused"), json!(true));
-    assert_eq!(prop(&props, 2, "paused"), json!(false));
+    expect_prop(&mut app, &props, 1, "paused", json!(true));
+    expect_prop(&mut app, &props, 2, "paused", json!(false));
     // Compact keyboard input must not zap or open unsupported screens.
     step(app.press_key("down"));
     step(app.press_key("/"));
     step(app.press_key("f"));
-    assert_eq!(compact_prop(&props, 1), json!(true));
+    expect_prop(&mut app, &props, 1, "compact", json!(true));
     assert_eq!(iptv_app::player_opens(1), b_opens);
     step(app.press_key("space"));
     assert!(
@@ -736,12 +790,12 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     );
     step(app.hover("id:auxiliary-player-1 >> id:pip-video"));
     step(app.press("id:auxiliary-player-1 >> id:pip-play"));
-    assert_eq!(prop(&props, 1, "paused"), json!(true));
-    assert_eq!(prop(&props, 2, "paused"), json!(false));
+    expect_prop(&mut app, &props, 1, "paused", json!(true));
+    expect_prop(&mut app, &props, 2, "paused", json!(false));
     step(app.press("id:auxiliary-player-1 >> id:pip-play"));
     enter_popup_pip(&mut app, 2);
-    assert_eq!(compact_prop(&props, 1), json!(true));
-    assert_eq!(compact_prop(&props, 2), json!(true));
+    expect_prop(&mut app, &props, 1, "compact", json!(true));
+    expect_prop(&mut app, &props, 2, "compact", json!(true));
     step(app.hover("id:auxiliary-player-1 >> id:pip-video"));
     step(app.press("id:auxiliary-player-1 >> id:pip-back"));
     assert_eq!(
@@ -751,8 +805,8 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
             .placement,
         original.placement
     );
-    assert_eq!(compact_prop(&props, 1), json!(false));
-    assert_eq!(compact_prop(&props, 2), json!(true));
+    expect_prop(&mut app, &props, 1, "compact", json!(false));
+    expect_prop(&mut app, &props, 2, "compact", json!(true));
     assert!(
         app.screen()
             .matches("id:auxiliary-player-1 >> label:Picture in picture")
@@ -761,21 +815,29 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     // Escape restores this popup, rather than closing it or affecting C/main.
     enter_popup_pip(&mut app, 1);
     step(app.press_key("backspace"));
-    assert_eq!(compact_prop(&props, 1), json!(false));
-    assert_eq!(compact_prop(&props, 2), json!(true));
+    expect_prop(&mut app, &props, 1, "compact", json!(false));
+    expect_prop(&mut app, &props, 2, "compact", json!(true));
     enter_popup_pip(&mut app, 1);
     step(app.press_key("escape"));
-    assert_eq!(compact_prop(&props, 1), json!(false));
-    assert_eq!(compact_prop(&props, 2), json!(true));
+    expect_prop(&mut app, &props, 1, "compact", json!(false));
+    expect_prop(&mut app, &props, 2, "compact", json!(true));
     // The same restore behavior applies to a double click on compact video.
     enter_popup_pip(&mut app, 1);
     step(app.press("id:auxiliary-player-1 >> id:pip-video"));
     step(app.press("id:auxiliary-player-1 >> id:pip-video"));
-    assert_eq!(compact_prop(&props, 1), json!(false));
-    assert_eq!(pip_host(&props, 1), b_host);
-    assert_eq!(pip_host(&props, 2), c_host);
-    assert_eq!(player_node(&props, 1), auxiliary_node);
-    assert_eq!(player_node(&props, 2), third_node);
+    expect_prop(&mut app, &props, 1, "compact", json!(false));
+    props.never("surface 1 host changed", |state| {
+        node_for(state, "surface", 1) != Some(b_host)
+    });
+    props.never("surface 2 host changed", |state| {
+        node_for(state, "surface", 2) != Some(c_host)
+    });
+    props.never("surface 1 host changed", |state| {
+        node_for(state, "popupSurface", 1) != Some(auxiliary_node)
+    });
+    props.never("surface 2 host changed", |state| {
+        node_for(state, "popupSurface", 2) != Some(third_node)
+    });
     assert_eq!(iptv_app::player_opens(0), main_opens);
     assert_eq!(iptv_app::player_opens(1), b_opens);
     assert_eq!(iptv_app::player_opens(2), c_opens);
@@ -808,11 +870,11 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         app.window_state("pip").unwrap().is_none(),
         "no window of its own"
     );
-    assert_eq!(compact_prop(&props, 2), json!(true));
+    expect_prop(&mut app, &props, 2, "compact", json!(true));
     step(app.hover("id:main-pip >> id:pip-video"));
     step(app.press("id:main-pip >> id:pip-back"));
     assert!(!app.screen().matches("id:main-pip").unwrap());
-    assert_eq!(compact_prop(&props, 2), json!(true));
+    expect_prop(&mut app, &props, 2, "compact", json!(true));
     step(app.hover("id:app-ui >> label:Video"));
     if !app.screen().matches("id:app-ui >> label:TV guide").unwrap() {
         step(app.press("id:app-ui >> label:Video"));
@@ -823,20 +885,36 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     assert_eq!(iptv_app::player_opens(2), c_opens);
 
     // Opening an existing auxiliary channel must not start another player.
-    let second_opens = iptv_app::player_opens(1);
+    let opens = || -> [u64; iptv_core::multiview::MAX_SURFACES] {
+        std::array::from_fn(iptv_app::player_opens)
+    };
+    let before = opens();
     step(app.right_click("id:guide-row >> text:Local B"));
     step(app.wait_for("text:Open in new window"));
     step(app.press("text:Open in new window"));
-    assert_eq!(iptv_app::player_opens(1), second_opens);
+    step(app.wait_for_gone("text:Open in new window", Duration::from_secs(3)));
+    for window in ["main", "player-window-1", "player-window-2"] {
+        assert!(
+            app.window_state(window).unwrap().is_some(),
+            "{window} stayed open"
+        );
+    }
+    assert!(app.window_state("player-window-3").unwrap().is_none());
+    assert_eq!(
+        opens(),
+        before,
+        "opening Local B again must not open any stream"
+    );
     enter_popup_pip(&mut app, 1);
     step(app.hover("id:auxiliary-player-1 >> id:pip-video"));
     step(app.press("id:auxiliary-player-1 >> id:pip-close"));
     step(app.wait_for_gone("id:auxiliary-player-1", Duration::from_secs(60)));
-    step(app.wait_outside(
+    props.wait(
+        &mut app,
         "auxiliary-player-1 unmounted",
         Duration::from_secs(60),
-        || !props.lock().unwrap().contains_key(&auxiliary_node),
-    ));
+        |state| !state.contains_key(&auxiliary_node),
+    );
     step(app.wait_outside(
         "player-window-1 surface freed",
         Duration::from_secs(60),
@@ -846,30 +924,43 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     assert!(app.window_state("player-window-2").unwrap().is_some());
     // Unmount can supersede the debug cache's final null-source prop.
     // Assert actual native-player deletion, not the cache's last value.
-    assert!(!props.lock().unwrap().contains_key(&auxiliary_node));
+    props.never("removed auxiliary player returned", |s| {
+        s.contains_key(&auxiliary_node)
+    });
     assert!(iptv_app::player_has_source(2));
     assert_eq!(iptv_app::player_opens(0), main_opens);
-    assert_eq!(prop(&props, 0, "source"), main_source);
-    assert_eq!(prop(&props, 2, "source"), third_source);
-    assert_eq!(player_node(&props, 2), third_node);
-    assert_eq!(compact_prop(&props, 2), json!(true));
+    props.never("surface 0 source changed", |state| {
+        value(state, 0, "source") != Some(&main_source)
+    });
+    props.never("surface 2 source changed", |state| {
+        value(state, 2, "source") != Some(&third_source)
+    });
+    props.never("surface 2 host changed", |state| {
+        node_for(state, "popupSurface", 2) != Some(third_node)
+    });
+    expect_prop(&mut app, &props, 2, "compact", json!(true));
 
     // Reopen B: reuse its free surface with a fresh session/window identity.
     step(app.right_click("id:guide-row >> text:Local B"));
     open_in_new_window(&mut app);
     step(app.wait_for_within("id:auxiliary-player-3", Duration::from_secs(60)));
-    step(
-        app.wait_outside("player-window-3 mounted", Duration::from_secs(60), || {
-            props.lock().unwrap().iter().any(|(id, values)| {
+    props.wait(
+        &mut app,
+        "player-window-3 mounted",
+        Duration::from_secs(60),
+        |state| {
+            state.iter().any(|(id, values)| {
                 *id != auxiliary_node && values.get("popupSurface") == Some(&json!(1))
             }) && iptv_app::player_has_source(1)
-                && has_published_source(&props, 1)
-        }),
+                && has_published_source(state, 1)
+        },
     );
     assert!(app.window_state("player-window-3").unwrap().is_some());
     assert!(app.window_state("player-window-1").unwrap().is_none());
-    assert_ne!(player_node(&props, 1), auxiliary_node);
-    assert_eq!(player_node(&props, 2), third_node);
+    assert_ne!(mounted(&mut app, &props, "popupSurface", 1), auxiliary_node);
+    props.never("surface 2 host changed", |state| {
+        node_for(state, "popupSurface", 2) != Some(third_node)
+    });
     assert_eq!(iptv_app::player_opens(0), main_opens);
     // Its TV guide is its own: the window stays, its player plays on in
     // the preview, and the main window's guide and player are untouched.
@@ -893,20 +984,23 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     );
     // A channel picked in its guide plays in this window only.
     let before = iptv_app::player_opens(1);
-    let before_source = prop(&props, 1, "source");
+    let before_source = published(&mut app, &props, 1, "source");
     step(app.press(&format!("{window} >> id:guide-row >> text:Local A")));
     step(app.run_for(SWITCH_DELAY));
-    step(app.wait_outside(
+    props.wait(
+        &mut app,
         "the window's guide tunes its own player",
         Duration::from_secs(5),
-        || {
+        |state| {
             iptv_app::player_opens(1) > before
-                && has_published_source(&props, 1)
-                && prop(&props, 1, "source") != before_source
+                && has_published_source(state, 1)
+                && value(state, 1, "source") != Some(&before_source)
         },
-    ));
-    assert_ne!(prop(&props, 1, "source"), auxiliary_source);
-    assert_eq!(prop(&props, 0, "source"), main_source);
+    );
+    assert_ne!(published(&mut app, &props, 1, "source"), auxiliary_source);
+    props.never("surface 0 source changed", |state| {
+        value(state, 0, "source") != Some(&main_source)
+    });
     assert_eq!(iptv_app::player_opens(0), main_opens);
     // Its preview: back to full screen, still the same stream.
     let tuned = iptv_app::player_opens(1);
@@ -935,17 +1029,18 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         step(app.right_click("id:app-ui >> id:guide-row >> text:Local B"));
         open_in_new_window(&mut app);
         step(app.wait_for(&format!("id:{root} >> label:Video")));
-        step(app.wait_outside(
+        props.wait(
+            &mut app,
             "the reopened window source is published",
             Duration::from_secs(5),
-            || iptv_app::player_has_source(1) && has_published_source(&props, 1),
-        ));
+            |state| iptv_app::player_has_source(1) && has_published_source(state, 1),
+        );
         step(app.press(&format!("id:{root} >> label:Video")));
         // Unsupported keyboard DVR must not open an invisible input overlay.
         step(app.press_remote_in(nsh_tv::RemoteKey::Record, Some(&root)));
         step(app.press_key("space"));
-        assert_eq!(prop(&props, 1, "paused"), json!(true));
-        assert_eq!(prop(&props, 0, "paused"), json!(false));
+        expect_prop(&mut app, &props, 1, "paused", json!(true));
+        expect_prop(&mut app, &props, 0, "paused", json!(false));
         step(app.press_key("space"));
         if session == 4 {
             step(app.press_remote_in(nsh_tv::RemoteKey::Stop, Some(&root)));
@@ -957,8 +1052,11 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         assert!(app.window_state(&window).unwrap().is_some());
         assert_eq!(iptv_app::player_has_source(1), session != 4);
         assert_eq!(iptv_app::player_opens(0), main_opens);
-        assert_eq!(player_node(&props, 2), third_node);
+        props.never("surface 2 host changed", |state| {
+            node_for(state, "popupSurface", 2) != Some(third_node)
+        });
         if session == 4 {
+            expect_prop(&mut app, &props, 1, "source", Value::Null);
             // Stopped, it holds no stream: with the account's three in use
             // (main, C and another window), its guide plays nothing.
             step(app.right_click("id:app-ui >> id:guide-row >> text:Local B"));
@@ -1001,12 +1099,15 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
             ));
             waiting.release();
             close.release();
-            step(app.wait_outside(
-                "the stopped window plays again",
+            props.wait(
+                &mut app,
+                "the stopped window publishes its stream again",
                 Duration::from_secs(5),
-                || iptv_app::player_has_source(1),
-            ));
-            assert_eq!(prop(&props, 0, "source"), main_source);
+                |state| iptv_app::player_has_source(1) && has_published_source(state, 1),
+            );
+            props.never("surface 0 source changed", |state| {
+                value(state, 0, "source") != Some(&main_source)
+            });
         }
         step(app.press_window_close(&window));
         step(app.wait_for_gone(&format!("id:{root}"), Duration::from_secs(60)));
@@ -1025,7 +1126,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     enter_popup_pip(&mut app, 7);
     step(app.press_remote_in(nsh_tv::RemoteKey::Stop, Some("auxiliary-player-7")));
     step(app.wait_for("id:auxiliary-player-7 >> id:guide-ui"));
-    assert_eq!(compact_prop(&props, 1), json!(false));
+    expect_prop(&mut app, &props, 1, "compact", json!(false));
     assert_eq!(
         app.window_state("player-window-7")
             .unwrap()
@@ -1038,26 +1139,29 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.wait_for_gone("id:auxiliary-player-7", Duration::from_secs(60)));
     step(app.press_window_close("player-window-2"));
     step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(60)));
-    step(app.wait_outside(
+    props.wait(
+        &mut app,
         "auxiliary players unmounted",
         Duration::from_secs(60),
-        || {
-            !props.lock().unwrap().values().any(|values| {
+        |state| {
+            !state.values().any(|values| {
                 matches!(
                     values.get("popupSurface").and_then(Value::as_u64),
                     Some(1 | 2)
                 )
             })
         },
-    ));
+    );
     // Check actual native-player deletion. The debug source counter can
     // retain its last value if unmount cancels a pending null-prop update.
-    assert!(!props.lock().unwrap().values().any(|values| {
-        matches!(
-            values.get("popupSurface").and_then(Value::as_u64),
-            Some(1 | 2)
-        )
-    }));
+    props.never("auxiliary player returned", |s| {
+        s.values().any(|values| {
+            matches!(
+                values.get("popupSurface").and_then(Value::as_u64),
+                Some(1 | 2)
+            )
+        })
+    });
     assert!(iptv_app::player_has_source(0));
 }
 
@@ -1072,18 +1176,20 @@ fn a_player_window_takes_numbers_and_search_and_multiview_opens_beside_it() {
     step(app.wait_for("id:guide-row >> text:Local A"));
     step(app.press("id:guide-row >> text:Local A"));
     step(app.run_for(Duration::from_millis(500))); // Guide switch delay.
-    step(
-        app.wait_outside("main preview plays", Duration::from_secs(5), || {
-            iptv_app::player_has_source(0) && has_published_source(&props, 0)
-        }),
+    props.wait(
+        &mut app,
+        "main preview plays",
+        Duration::from_secs(5),
+        |state| iptv_app::player_has_source(0) && has_published_source(state, 0),
     );
     let main_opens = iptv_app::player_opens(0);
     step(app.right_click("id:guide-row >> text:Local B"));
     step(app.press("text:Open in new window"));
-    step(
-        app.wait_outside("the window plays Local B", Duration::from_secs(5), || {
-            iptv_app::player_has_source(1) && has_published_source(&props, 1)
-        }),
+    props.wait(
+        &mut app,
+        "the window plays Local B",
+        Duration::from_secs(5),
+        |state| iptv_app::player_has_source(1) && has_published_source(state, 1),
     );
     step(app.wait_for(&format!("id:{root} >> label:Video")));
 
@@ -1098,17 +1204,22 @@ fn a_player_window_takes_numbers_and_search_and_multiview_opens_beside_it() {
     // The previous Local B source already differed from the main player.
     step(app.run_for(Duration::from_millis(1_500)));
     let local_c = server.url("/c");
-    step(app.wait_outside(
+    props.wait(
+        &mut app,
         "the number tunes the window to Local C",
         Duration::from_secs(10),
-        || {
+        |state| {
             iptv_app::player_opens(1) > window_opens
-                && has_published_source(&props, 1)
-                && crate::support::upstream_source(&prop(&props, 1, "source"))["url"] == local_c
+                && has_published_source(state, 1)
+                && crate::support::upstream_source(value(state, 1, "source").unwrap())["url"]
+                    == local_c
         },
-    ));
+    );
     assert_eq!(iptv_app::player_opens(0), main_opens);
-    assert_ne!(prop(&props, 1, "source"), prop(&props, 0, "source"));
+    assert_ne!(
+        published(&mut app, &props, 1, "source"),
+        published(&mut app, &props, 0, "source")
+    );
 
     // Search opens in the window, over its own guide; its Close closes it
     // there.
@@ -1128,7 +1239,7 @@ fn a_player_window_takes_numbers_and_search_and_multiview_opens_beside_it() {
 
     // Multiview in the main window, beside the window: its next tile takes
     // a free surface (2), and the window plays on untouched.
-    let window_source = prop(&props, 1, "source");
+    let window_source = published(&mut app, &props, 1, "source");
     let window_opens = iptv_app::player_opens(1);
     step(app.press("id:app-ui >> id:guide-preview"));
     step(app.hover("id:app-ui >> label:Video"));
@@ -1143,14 +1254,17 @@ fn a_player_window_takes_numbers_and_search_and_multiview_opens_beside_it() {
     let row = "id:multiview-picker >> text:/Local B$/";
     step(app.wait_for(row));
     step(app.press(row));
-    step(app.wait_outside(
+    props.wait(
+        &mut app,
         "the second tile plays beside the window",
         Duration::from_secs(10),
-        || iptv_app::player_has_source(2) && has_published_source(&props, 2),
-    ));
+        |state| iptv_app::player_has_source(2) && has_published_source(state, 2),
+    );
     assert!(app.screen().matches("id:multiview-tile >> nth=1").unwrap());
-    let tile_source = prop(&props, 2, "source");
-    assert_eq!(prop(&props, 1, "source"), window_source);
+    let tile_source = published(&mut app, &props, 2, "source");
+    props.never("surface 1 source changed", |state| {
+        value(state, 1, "source") != Some(&window_source)
+    });
     assert_eq!(iptv_app::player_opens(1), window_opens);
     assert!(app.window_state("player-window-1").unwrap().is_some());
     // New window from inside the player window opens nothing while the
@@ -1163,7 +1277,9 @@ fn a_player_window_takes_numbers_and_search_and_multiview_opens_beside_it() {
     }));
     app.assert_quiet(Duration::from_millis(300));
     assert!(app.window_state("player-window-2").unwrap().is_none());
-    assert_eq!(prop(&props, 2, "source"), tile_source);
+    props.never("surface 2 source changed", |state| {
+        value(state, 2, "source") != Some(&tile_source)
+    });
     // Leaving multiview (its pointer chrome's Exit) stops its own tile only.
     if !app.screen().matches("label:Exit multiview").unwrap() {
         step(app.press_at(
@@ -1180,7 +1296,9 @@ fn a_player_window_takes_numbers_and_search_and_multiview_opens_beside_it() {
         }),
     );
     assert!(iptv_app::player_has_source(1));
-    assert_eq!(prop(&props, 1, "source"), window_source);
+    props.never("surface 1 source changed", |state| {
+        value(state, 1, "source") != Some(&window_source)
+    });
     step(app.press_window_close("player-window-1"));
     step(app.wait_for_gone("id:auxiliary-player-1", Duration::from_secs(5)));
 }
@@ -1231,7 +1349,6 @@ fn toast_placement_clears_safe_areas_and_play_bar_without_moving_it() {
     ));
     step(app.right_click("id:guide-row >> text:Local B"));
     step(app.press("text:Open in new window"));
-    app.idle(Duration::from_millis(300)).unwrap();
     step(
         app.wait_outside("the window plays Local B", Duration::from_secs(5), || {
             iptv_app::player_has_source(1)
@@ -1427,12 +1544,16 @@ fn closing_a_player_window_mid_source_preparation_does_not_panic() {
     step(app.right_click("id:guide-row >> text:Local B"));
     step(app.wait_for("text:Open in new window"));
     step(app.press("text:Open in new window"));
-    step(app.wait_outside(
+    props.wait(
+        &mut app,
         "player window initial source published",
         Duration::from_secs(5),
-        || iptv_app::player_has_source(1) && has_published_source(&props, 1),
-    ));
-    assert_eq!(prop(&props, 1, "source")["url"], NATIVE_SOURCE);
+        |state| iptv_app::player_has_source(1) && has_published_source(state, 1),
+    );
+    assert_eq!(
+        published(&mut app, &props, 1, "source")["url"],
+        NATIVE_SOURCE
+    );
     assert!(app.window_state("player-window-2").unwrap().is_some());
     let opens_before = iptv_app::player_opens(1);
     let independent_done =
@@ -1477,10 +1598,11 @@ fn closing_during_live_authorization_does_not_publish_to_the_reused_surface() {
         step(app.press("text:Open in new window"));
     };
     open_local_b(&mut app);
-    step(
-        app.wait_outside("first auxiliary source", Duration::from_secs(5), || {
-            iptv_app::player_has_source(1) && has_published_source(&props, 1)
-        }),
+    props.wait(
+        &mut app,
+        "first auxiliary source",
+        Duration::from_secs(5),
+        |state| iptv_app::player_has_source(1) && has_published_source(state, 1),
     );
     let authorization_done =
         watch_playback_continuation(1, PlaybackContinuation::LiveAuthorization);
@@ -1495,19 +1617,21 @@ fn closing_during_live_authorization_does_not_publish_to_the_reused_surface() {
         || policy.is_entered(),
     ));
     step(app.press_window_close("player-window-1"));
-    step(app.wait_outside(
-        "player-window-1 surface freed",
+    props.wait(
+        &mut app,
+        "previous window's player removed",
         Duration::from_secs(5),
-        || !iptv_app::player_has_source(1),
-    ));
+        |state| !iptv_app::player_has_source(1) && node_for(state, "popupSurface", 1).is_none(),
+    );
     open_local_b(&mut app);
-    step(app.wait_outside(
+    let replacement = props.wait(
+        &mut app,
         "replacement auxiliary source",
         Duration::from_secs(5),
-        || iptv_app::player_has_source(1) && has_published_source(&props, 1),
-    ));
+        |state| iptv_app::player_has_source(1) && has_published_source(state, 1),
+    );
     let opens = iptv_app::player_opens(1);
-    let source = prop(&props, 1, "source");
+    let source = value(&replacement, 1, "source").unwrap().clone();
     policy.release();
     step(app.wait_outside(
         "closed window's authorization continuation completes",
@@ -1517,7 +1641,9 @@ fn closing_during_live_authorization_does_not_publish_to_the_reused_surface() {
     app.settle();
     assert!(app.window_state("player-window-2").unwrap().is_some());
     assert!(iptv_app::player_has_source(1));
-    assert_eq!(prop(&props, 1, "source"), source);
+    props.never("surface 1 source changed", |state| {
+        value(state, 1, "source") != Some(&source)
+    });
     assert_eq!(iptv_app::player_opens(1), opens);
 }
 
@@ -1531,30 +1657,35 @@ fn a_closed_windows_digit_timeout_does_not_tune_its_replacement() {
         open_in_new_window(app);
     };
     open_local_b(&mut app);
-    step(
-        app.wait_outside("first auxiliary source", Duration::from_secs(5), || {
-            iptv_app::player_has_source(1) && has_published_source(&props, 1)
-        }),
+    props.wait(
+        &mut app,
+        "first auxiliary source",
+        Duration::from_secs(5),
+        |state| iptv_app::player_has_source(1) && has_published_source(state, 1),
     );
     step(app.press_key("3"));
     step(app.wait_for("id:auxiliary-player-1 >> id:window-notice >> text:3"));
     step(app.press_window_close("player-window-1"));
-    step(app.wait_outside(
-        "player-window-1 surface freed",
+    props.wait(
+        &mut app,
+        "previous window's player removed",
         Duration::from_secs(5),
-        || !iptv_app::player_has_source(1),
-    ));
+        |state| !iptv_app::player_has_source(1) && node_for(state, "popupSurface", 1).is_none(),
+    );
     open_local_b(&mut app);
-    step(app.wait_outside(
+    let replacement = props.wait(
+        &mut app,
         "replacement auxiliary source",
         Duration::from_secs(5),
-        || iptv_app::player_has_source(1) && has_published_source(&props, 1),
-    ));
-    let source = prop(&props, 1, "source");
+        |state| iptv_app::player_has_source(1) && has_published_source(state, 1),
+    );
+    let source = value(&replacement, 1, "source").unwrap().clone();
     let opens = iptv_app::player_opens(1);
     app.fast_forward(Duration::from_secs(3)).unwrap();
     assert!(app.window_state("player-window-2").unwrap().is_some());
-    assert_eq!(prop(&props, 1, "source"), source);
+    props.never("surface 1 source changed", |state| {
+        value(state, 1, "source") != Some(&source)
+    });
     assert_eq!(iptv_app::player_opens(1), opens);
 }
 
@@ -1566,45 +1697,114 @@ fn a_closed_windows_browse_timer_does_not_tune_its_replacement() {
         step(app.wait_for("id:guide-row >> text:Local B"));
         step(app.right_click("id:guide-row >> text:Local B"));
         open_in_new_window(app);
-        step(
-            app.wait_outside("auxiliary source", Duration::from_secs(5), || {
-                iptv_app::player_has_source(1) && has_published_source(&props, 1)
-            }),
-        );
+        props.wait(app, "auxiliary source", Duration::from_secs(5), |state| {
+            iptv_app::player_has_source(1) && has_published_source(state, 1)
+        });
     };
     open_local_b(&mut app);
-    let initial = prop(&props, 1, "source");
+    let initial = published(&mut app, &props, 1, "source");
     let opens = iptv_app::player_opens(1);
+    let trace = include_str!("../../../../contracts/stability/dispatch-traces.tsv");
+    let mut rows = trace.lines();
+    let counts = || [0, 1].map(iptv_app::tune_requests);
+    let mut checkpoint = |prefix: &str, before: [u64; 2], reached: bool, published: u64| {
+        let [main, aux] = counts();
+        let verdict = |delta: u64| {
+            assert!(delta <= 1, "duplicate tune in {prefix}");
+            2 * delta + u64::from(reached)
+        };
+        let main = verdict(main - before[0]);
+        let aux = verdict(aux - before[1]);
+        let actual = format!("{prefix}\t{main}\t{aux}\t{published}");
+        assert_eq!(rows.next(), Some(actual.as_str()));
+    };
+
+    let requests = counts();
+    let deadline = app.clock().now() + SWITCH_DELAY;
+    let policy = iptv_runtime::boundary_delay::hold_next("store_results", "live_authorization");
     step(app.press_key("up"));
-    assert_eq!(iptv_app::player_opens(1), opens);
+    let published_count = || iptv_app::player_opens(1) - opens;
+    checkpoint(
+        "-",
+        requests,
+        app.clock().now() >= deadline,
+        published_count(),
+    );
     step(app.run_for(Duration::from_millis(499)));
-    assert_eq!(prop(&props, 1, "source"), initial);
+    checkpoint(
+        "T",
+        requests,
+        app.clock().now() >= deadline,
+        published_count(),
+    );
+    props.never("surface 1 source changed", |state| {
+        value(state, 1, "source") != Some(&initial)
+    });
     step(app.run_for(Duration::from_millis(1)));
+    assert_eq!(
+        iptv_app::tune_requests(1),
+        requests[1] + 1,
+        "dispatch at 500 ms"
+    );
     step(app.wait_outside(
+        "authorization parked before publication",
+        Duration::from_secs(5),
+        || policy.is_entered(),
+    ));
+    checkpoint(
+        "TLA",
+        requests,
+        app.clock().now() >= deadline,
+        published_count(),
+    );
+    policy.release();
+    props.wait(
+        &mut app,
         "live browse timer reopened the stream",
         Duration::from_secs(5),
-        || {
+        |state| {
             iptv_app::player_opens(1) > opens
-                && has_published_source(&props, 1)
-                && prop(&props, 1, "source") != initial
+                && has_published_source(state, 1)
+                && value(state, 1, "source") != Some(&initial)
         },
-    ));
-    assert_ne!(prop(&props, 1, "source"), initial);
+    );
+    assert_ne!(published(&mut app, &props, 1, "source"), initial);
 
+    checkpoint(
+        "TLAQ",
+        requests,
+        app.clock().now() >= deadline,
+        published_count(),
+    );
+
+    // Capture both slots before arming the old window. Reopening can drive timers.
+    let requests = counts();
+    let deadline = app.clock().now() + SWITCH_DELAY;
     step(app.press_key("up"));
     step(app.press_window_close("player-window-1"));
-    step(app.wait_outside(
-        "player-window-1 surface freed",
+    props.wait(
+        &mut app,
+        "previous window's player removed",
         Duration::from_secs(5),
-        || !iptv_app::player_has_source(1),
-    ));
+        |state| !iptv_app::player_has_source(1) && node_for(state, "popupSurface", 1).is_none(),
+    );
     open_local_b(&mut app);
-    let replacement = prop(&props, 1, "source");
+    let replacement = published(&mut app, &props, 1, "source");
     let opens = iptv_app::player_opens(1);
     let main_opens = iptv_app::player_opens(0);
+    assert_eq!(counts(), requests);
     app.fast_forward(Duration::from_secs(1)).unwrap();
     assert!(app.window_state("player-window-2").unwrap().is_some());
-    assert_eq!(prop(&props, 1, "source"), replacement);
+    checkpoint(
+        "TL",
+        requests,
+        app.clock().now() >= deadline,
+        iptv_app::player_opens(1) - opens,
+    );
+    assert_eq!(rows.next(), None);
+    props.never("surface 1 source changed", |state| {
+        value(state, 1, "source") != Some(&replacement)
+    });
     assert_eq!(iptv_app::player_opens(1), opens);
     assert_eq!(iptv_app::player_opens(0), main_opens);
 }
@@ -1636,9 +1836,9 @@ fn clear_with_secondary(home: &crate::isolated::Home, close_first: bool) {
     step(app.wait_for("id:guide-row >> text:Local A"));
     step(app.right_click("id:guide-row >> text:Local B"));
     open_in_new_window(&mut app);
-    step(app.wait_outside("the window plays Local B", wait, || {
-        iptv_app::player_has_source(1) && has_published_source(&props, 1)
-    }));
+    props.wait(&mut app, "the window plays Local B", wait, |state| {
+        iptv_app::player_has_source(1) && has_published_source(state, 1)
+    });
     step(app.wait_for("id:auxiliary-player-1 >> label:Video"));
     step(app.press_remote_in(nsh_tv::RemoteKey::Search, Some(root)));
     step(app.wait_for("id:auxiliary-player-1 >> id:search-screen >> text:older"));
@@ -1802,10 +2002,11 @@ fn open_two_search_windows(
     );
     step(app.right_click("id:guide-row >> text:Local B"));
     open_in_new_window(&mut app);
-    step(
-        app.wait_outside("the window plays Local B", Duration::from_secs(10), || {
-            iptv_app::player_has_source(1) && has_published_source(&props, 1)
-        }),
+    props.wait(
+        &mut app,
+        "the window plays Local B",
+        Duration::from_secs(10),
+        |state| iptv_app::player_has_source(1) && has_published_source(state, 1),
     );
     step(app.wait_for("id:auxiliary-player-1 >> label:Video"));
     // A late index publication would rerun both queries and mask a lost timer.

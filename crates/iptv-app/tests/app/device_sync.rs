@@ -5,7 +5,7 @@
 //! Synthetic data only: generated playlists.
 
 use crate::AppHeadlessExt;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 use crate::device_signals::{node, report};
@@ -152,6 +152,8 @@ fn a_nearby_device_gets_the_library_after_one_approval_against_the_same_number()
     };
     let app = &mut fixture.app;
     let (show, number) = channel();
+    let (received_tx, received) = channel();
+    let (allow_finish, finish_allowed) = tokio::sync::oneshot::channel::<()>();
     let imported = peer(async move || {
         let mut nearby = browse(&NearbyNetwork::loopback("app-near"), SyncCancel::new()).unwrap();
         let found = nearby.wait_for(|found| !found.is_empty()).await.unwrap()[0].clone();
@@ -164,6 +166,8 @@ fn a_nearby_device_gets_the_library_after_one_approval_against_the_same_number()
         });
         let import = import.await.unwrap();
         let state = import.state.clone();
+        received_tx.send(()).unwrap();
+        let _ = finish_allowed.await;
         import.finish(true).await;
         state
     });
@@ -176,8 +180,38 @@ fn a_nearby_device_gets_the_library_after_one_approval_against_the_same_number()
             .unwrap(),
         "this device shows {number} too"
     );
-    assert!(imported.try_recv().is_err(), "nothing goes out unapproved");
+    assert!(
+        !app.screen()
+            .matches("text:Sending your library to Living Room…")
+            .unwrap(),
+        "sending UI must not show before approval"
+    );
+    assert!(
+        !app.screen()
+            .matches("text:Living Room has your library")
+            .unwrap(),
+        "completion UI must not show before approval"
+    );
+    assert_eq!(
+        received.try_recv(),
+        Err(TryRecvError::Empty),
+        "peer has not received the library payload at the approval prompt"
+    );
+    assert_eq!(
+        imported.try_recv(),
+        Err(TryRecvError::Empty),
+        "peer has not completed its import at the approval prompt"
+    );
     step(app.press("id:sync-approve"));
+    step(app.wait_for_within("text:Sending your library to Living Room…", WAIT));
+    finished(app, "the living room's library payload", &received);
+    assert!(
+        !app.screen()
+            .matches("text:Living Room has your library")
+            .unwrap(),
+        "completion waits until the peer confirms saving the library"
+    );
+    allow_finish.send(()).unwrap();
     step(app.wait_for_within("text:Living Room has your library", WAIT));
     let state = finished(app, "the living room's import", &imported);
     assert_study_library(&state);

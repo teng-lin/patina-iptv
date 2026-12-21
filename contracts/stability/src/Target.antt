@@ -1,0 +1,201 @@
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool, false, true
+from std.Logic use ◌≢◌
+from std.Path use refl, ◌≡◌
+-- Category 1: Target Readiness — Actual Target vs Container
+--   Refs: `crates/iptv-app/tests/app/vod_pip.rs`, `docs/test-stability.md` Rule 1.
+
+pub record Cat1State : Type 0 where
+  containerMounted : Bool
+  targetReady : Bool
+  dispatched : Bool
+
+pub initCat1 : Cat1State
+initCat1 = record { containerMounted = false; targetReady = false; dispatched = false }
+
+-- Independent specification: dispatching an action requires the actual target to be ready.
+abbrev pub DispatchedOnReadyTarget : Cat1State → Type 0
+DispatchedOnReadyTarget s = (s.dispatched ≡ true) → s.targetReady ≡ true
+
+-- 1A. Container-only wait (hypothetical mutant removing `wait_for(MOVIE)` / keyboard dispatch):
+pub data StepCat1ContainerOnly : Cat1State → Cat1State → Type 0 where
+  c1c_mount : (s : Cat1State) → s.containerMounted ≡ false
+    → StepCat1ContainerOnly s (record s { containerMounted = true })
+  c1c_populate : (s : Cat1State) → s.containerMounted ≡ true → s.targetReady ≡ false
+    → StepCat1ContainerOnly s (record s { targetReady = true })
+  c1c_dispatch_on_container : (s : Cat1State) → s.containerMounted ≡ true → s.dispatched ≡ false
+    → StepCat1ContainerOnly s (record s { dispatched = true })
+
+pub data ReachableCat1ContainerOnly : Cat1State → Type 0 where
+  rc1c_init : ReachableCat1ContainerOnly initCat1
+  rc1c_step : {s t : Cat1State} → ReachableCat1ContainerOnly s → StepCat1ContainerOnly s t → ReachableCat1ContainerOnly t
+
+pub cat1_bad_state : Cat1State
+cat1_bad_state = record { containerMounted = true; targetReady = false; dispatched = true }
+
+pub cat1_container_only_premature_dispatch :
+  ReachableCat1ContainerOnly cat1_bad_state × ¬ (DispatchedOnReadyTarget cat1_bad_state)
+unfolding initCat1 cat1_bad_state
+cat1_container_only_premature_dispatch =
+  let s1 = record initCat1 { containerMounted = true } in
+  let r1 : ReachableCat1ContainerOnly s1 = rc1c_step rc1c_init (c1c_mount initCat1 refl) in
+  let r2 : ReachableCat1ContainerOnly cat1_bad_state = rc1c_step r1 (c1c_dispatch_on_container s1 refl refl) in
+  (r2, λ ok. grind_qf only (ok refl))
+
+-- 1B. Corrected protocol (current `vod_pip.rs`: wait for actual target before dispatch):
+pub data StepCat1Target : Cat1State → Cat1State → Type 0 where
+  c1t_mount : (s : Cat1State) → s.containerMounted ≡ false
+    → StepCat1Target s (record s { containerMounted = true })
+  c1t_populate : (s : Cat1State) → s.containerMounted ≡ true → s.targetReady ≡ false
+    → StepCat1Target s (record s { targetReady = true })
+  c1t_dispatch_on_target : (s : Cat1State) → s.targetReady ≡ true → s.dispatched ≡ false
+    → StepCat1Target s (record s { dispatched = true })
+
+pub data ReachableCat1Target : Cat1State → Type 0 where
+  rc1t_init : ReachableCat1Target initCat1
+  rc1t_step : {s t : Cat1State} → ReachableCat1Target s → StepCat1Target s t → ReachableCat1Target t
+
+inv_c1t_reachable : {s : Cat1State} → ReachableCat1Target s → DispatchedOnReadyTarget s
+unfolding initCat1
+inv_c1t_reachable rc1t_init = λ h. absurd (grind_qf only (h))
+inv_c1t_reachable (rc1t_step r (c1t_mount _ _)) = inv_c1t_reachable r
+inv_c1t_reachable (rc1t_step r (c1t_populate _ _ _)) = λ _. refl
+inv_c1t_reachable (rc1t_step r (c1t_dispatch_on_target _ ht _)) = λ _. ht
+
+pub cat1_target_wait_safe : (s : Cat1State) → ReachableCat1Target s → DispatchedOnReadyTarget s
+cat1_target_wait_safe s r = inv_c1t_reachable r
+
+pub cat1_good_state : Cat1State
+cat1_good_state = record { containerMounted = true; targetReady = true; dispatched = true }
+
+pub cat1_target_wait_positive : ReachableCat1Target cat1_good_state × DispatchedOnReadyTarget cat1_good_state
+unfolding initCat1 cat1_good_state
+cat1_target_wait_positive =
+  let s1 = record initCat1 { containerMounted = true } in
+  let r1 : ReachableCat1Target s1 = rc1t_step rc1t_init (c1t_mount initCat1 refl) in
+  let s2 = record s1 { targetReady = true } in
+  let r2 : ReachableCat1Target s2 = rc1t_step r1 (c1t_populate s1 refl refl) in
+  let r3 : ReachableCat1Target cat1_good_state = rc1t_step r2 (c1t_dispatch_on_target s2 refl refl) in
+  (r3, cat1_target_wait_safe cat1_good_state r3)
+
+-- Target replacement:
+--   Models target identity changing (`visibleTarget: 1 -> 2`) between a separate
+--   readiness check (`sawReady = true`) and dispatch, vs atomic identity-checked dispatch.
+
+pub record Cat1IdState : Type 0 where
+  intendedTarget : ℕ    -- 1 = intended movie
+  visibleTarget : ℕ     -- 0 = not yet populated, 1 = intended movie, 2 = replacement movie
+  sawReady : Bool       -- separate earlier readiness check observed `visibleTarget == 1`
+  dispatchedTarget : ℕ  -- 0 = not dispatched, >0 = target actually dispatched
+
+pub initCat1Id : Cat1IdState
+initCat1Id = record { intendedTarget = 1; visibleTarget = 0; sawReady = false; dispatchedTarget = 0 }
+
+-- Independent specification: any dispatched action must hit `intendedTarget`.
+abbrev pub DispatchedIntendedTarget : Cat1IdState → Type 0
+DispatchedIntendedTarget s = (s.dispatchedTarget ≢ 0) → s.dispatchedTarget ≡ s.intendedTarget
+
+-- Split protocol: separate readiness check (`sawReady = true`) followed by blind dispatch
+-- (e.g., keyboard `press_key("enter")` without re-checking target identity).
+pub data StepCat1Split : Cat1IdState → Cat1IdState → Type 0 where
+  c1sp_populate : (s : Cat1IdState) → s.visibleTarget ≡ 0
+    → StepCat1Split s (record s { visibleTarget = 1 })
+  c1sp_check_ready : (s : Cat1IdState) → s.visibleTarget ≡ s.intendedTarget
+    → StepCat1Split s (record s { sawReady = true })
+  c1sp_replace_target : (s : Cat1IdState) → s.visibleTarget ≡ 1
+    → StepCat1Split s (record s { visibleTarget = 2 })
+  c1sp_blind_dispatch : (s : Cat1IdState) → s.sawReady ≡ true → s.dispatchedTarget ≡ 0
+    → StepCat1Split s (record s { dispatchedTarget = s.visibleTarget })
+
+pub data ReachableCat1Split : Cat1IdState → Type 0 where
+  rc1sp_init : ReachableCat1Split initCat1Id
+  rc1sp_step : {s t : Cat1IdState} → ReachableCat1Split s → StepCat1Split s t → ReachableCat1Split t
+
+-- Counterexample: `visibleTarget = 1` -> `sawReady = true` -> replaced by `2` -> blind dispatch hits `2`!
+pub cat1_wrong_dispatch_state : Cat1IdState
+cat1_wrong_dispatch_state = record {
+  intendedTarget = 1;
+  visibleTarget = 2;
+  sawReady = true;
+  dispatchedTarget = 2;
+}
+
+pub cat1_split_check_then_replace_hits_wrong_target :
+  ReachableCat1Split cat1_wrong_dispatch_state × ¬ (DispatchedIntendedTarget cat1_wrong_dispatch_state)
+unfolding initCat1Id cat1_wrong_dispatch_state
+cat1_split_check_then_replace_hits_wrong_target =
+  let s1 = record initCat1Id { visibleTarget = 1 } in
+  let r1 : ReachableCat1Split s1 = rc1sp_step rc1sp_init (c1sp_populate initCat1Id refl) in
+  let s2 = record s1 { sawReady = true } in
+  let r2 : ReachableCat1Split s2 = rc1sp_step r1 (c1sp_check_ready s1 refl) in
+  let s3 = record s2 { visibleTarget = 2 } in
+  let r3 : ReachableCat1Split s3 = rc1sp_step r2 (c1sp_replace_target s2 refl) in
+  let r4 : ReachableCat1Split cat1_wrong_dispatch_state =
+    rc1sp_step r3 (c1sp_blind_dispatch s3 refl refl) in
+  (r4, λ ok. omega (ok (λ z. omega z)))
+
+-- Checked dispatch protocol: allows target replacement (`1 -> 2`), but dispatch itself
+-- checks `s.visibleTarget ≡ s.intendedTarget` atomically.
+pub data StepCat1IdSafe : Cat1IdState → Cat1IdState → Type 0 where
+  c1is_populate : (s : Cat1IdState) → s.visibleTarget ≡ 0
+    → StepCat1IdSafe s (record s { visibleTarget = 1 })
+  c1is_check_ready : (s : Cat1IdState) → s.visibleTarget ≡ s.intendedTarget
+    → StepCat1IdSafe s (record s { sawReady = true })
+  c1is_replace_target : (s : Cat1IdState) → s.visibleTarget ≡ 1
+    → StepCat1IdSafe s (record s { visibleTarget = 2 })
+  c1is_checked_dispatch : (s : Cat1IdState) → s.visibleTarget ≡ s.intendedTarget → s.dispatchedTarget ≡ 0
+    → StepCat1IdSafe s (record s { dispatchedTarget = s.visibleTarget })
+
+pub data ReachableCat1IdSafe : Cat1IdState → Type 0 where
+  rc1is_init : ReachableCat1IdSafe initCat1Id
+  rc1is_step : {s t : Cat1IdState} → ReachableCat1IdSafe s → StepCat1IdSafe s t → ReachableCat1IdSafe t
+
+inv_c1is_reachable : {s : Cat1IdState} → ReachableCat1IdSafe s → DispatchedIntendedTarget s
+unfolding initCat1Id
+inv_c1is_reachable rc1is_init = λ nz. absurd (nz refl)
+inv_c1is_reachable (rc1is_step r (c1is_populate _ _)) = inv_c1is_reachable r
+inv_c1is_reachable (rc1is_step r (c1is_check_ready _ _)) = inv_c1is_reachable r
+inv_c1is_reachable (rc1is_step r (c1is_replace_target _ _)) = inv_c1is_reachable r
+inv_c1is_reachable (rc1is_step r (c1is_checked_dispatch _ hv _)) = λ _. hv
+
+pub cat1_id_safe : (s : Cat1IdState) → ReachableCat1IdSafe s → DispatchedIntendedTarget s
+cat1_id_safe s r = inv_c1is_reachable r
+
+-- Non-vacuity witness: target replacement (`visibleTarget = 2`) IS reachable in `ReachableCat1IdSafe`.
+pub cat1_replaced_state : Cat1IdState
+cat1_replaced_state = record { intendedTarget = 1; visibleTarget = 2; sawReady = true; dispatchedTarget = 0 }
+
+pub cat1_replacement_reachable :
+  ReachableCat1IdSafe cat1_replaced_state × (cat1_replaced_state.visibleTarget ≢ cat1_replaced_state.intendedTarget)
+unfolding initCat1Id cat1_replaced_state
+cat1_replacement_reachable =
+  let s1 = record initCat1Id { visibleTarget = 1 } in
+  let r1 : ReachableCat1IdSafe s1 = rc1is_step rc1is_init (c1is_populate initCat1Id refl) in
+  let s2 = record s1 { sawReady = true } in
+  let r2 : ReachableCat1IdSafe s2 = rc1is_step r1 (c1is_check_ready s1 refl) in
+  let r3 : ReachableCat1IdSafe cat1_replaced_state = rc1is_step r2 (c1is_replace_target s2 refl) in
+  (r3, λ e. omega e)
+
+-- Nonvacuous positive example: checked dispatch hits intended target `1`.
+pub cat1_id_good_state : Cat1IdState
+cat1_id_good_state = record { intendedTarget = 1; visibleTarget = 1; sawReady = true; dispatchedTarget = 1 }
+
+pub cat1_id_positive_example :
+  ReachableCat1IdSafe cat1_id_good_state × DispatchedIntendedTarget cat1_id_good_state
+unfolding initCat1Id cat1_id_good_state
+cat1_id_positive_example =
+  let s1 = record initCat1Id { visibleTarget = 1 } in
+  let r1 : ReachableCat1IdSafe s1 = rc1is_step rc1is_init (c1is_populate initCat1Id refl) in
+  let s2 = record s1 { sawReady = true } in
+  let r2 : ReachableCat1IdSafe s2 = rc1is_step r1 (c1is_check_ready s1 refl) in
+  let r3 : ReachableCat1IdSafe cat1_id_good_state = rc1is_step r2 (c1is_checked_dispatch s2 refl refl) in
+  (r3, cat1_id_safe cat1_id_good_state r3)
+
+-- Necessary conditions for the replay to take the final step.
+target_dispatch_only : (s t : Cat1IdState) → s.dispatchedTarget ≡ 0
+  → t ≡ record s { dispatchedTarget = 1 } → StepCat1IdSafe s t
+  → s.visibleTarget ≡ s.intendedTarget
+target_dispatch_only _ _ hz eq (c1is_populate _ _) = absurd (grind_qf only (hz, eq))
+target_dispatch_only _ _ hz eq (c1is_check_ready _ _) = absurd (grind_qf only (hz, eq))
+target_dispatch_only _ _ hz eq (c1is_replace_target _ _) = absurd (grind_qf only (hz, eq))
+target_dispatch_only _ _ _ _ (c1is_checked_dispatch _ hv _) = hv

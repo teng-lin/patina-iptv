@@ -799,31 +799,16 @@ fn combined_browsing_routes_duplicate_keys_favorites_search_and_playback() {
     assert!((right(source) - right(star)).abs() < 1.0);
     assert!(source.origin.y.0 >= star.origin.y.0 + star.size.height.0 - 0.5);
 
-    let opened: Arc<Mutex<Vec<String>>> = Arc::default();
-    let observed = opened.clone();
-    app.observe(move |_, batch| {
-        for item in &batch.items {
-            if let MountItem::ComponentProps { props, .. } = item {
-                for (key, value) in props {
-                    if key.as_ref() == "source"
-                        && let Some(source) = value.as_ref().map(crate::support::upstream_source)
-                        && let Some(url) = source["url"].as_str()
-                    {
-                        observed.lock().unwrap().push(url.into());
-                    }
-                }
-            }
-        }
-    });
+    let opened = observe_streams(&mut app);
     step(app.press("text:/^Only Beta/"));
-    step(
-        app.wait_outside("Beta stream opened", Duration::from_secs(5), || {
-            opened
-                .lock()
-                .unwrap()
-                .iter()
+    opened.wait(
+        &mut app,
+        "Beta stream opened",
+        Duration::from_secs(5),
+        |urls| {
+            urls.iter()
                 .any(|url| url == "http://stream.example.test/Beta")
-        }),
+        },
     );
     step(app.open_guide_groups());
     let nodes = app.screen().layout_nodes();
@@ -1756,29 +1741,20 @@ fn leaving_combined_mode_cancels_a_missing_startup_channel_before_manual_return(
         .set_combined_last_channel(&format!("source:{}:{}", beta.0, channel.as_str()))
         .unwrap();
     drop(store);
-    let opened: Arc<Mutex<Vec<String>>> = Arc::default();
-    let observed = opened.clone();
-    app.observe(move |_, batch| {
-        for item in &batch.items {
-            if let MountItem::ComponentProps { props, .. } = item {
-                for (key, value) in props {
-                    if key.as_ref() == "source"
-                        && let Some(source) = value.as_ref().map(crate::support::upstream_source)
-                        && let Some(url) = source["url"].as_str()
-                    {
-                        observed.lock().unwrap().push(url.into());
-                    }
-                }
-            }
-        }
-    });
+    let opened = observe_streams(&mut app);
     playlists(&mut app);
+    let requests = iptv_app::main_tune_requests();
     step(app.press("id:settings-content >> text:Show all playlists"));
     step(app.wait_for_within("text:Only Beta", Duration::from_secs(20)));
     step(app.wait_for_within("text:Beta bulletin", Duration::from_secs(20)));
-    assert!(
-        opened.lock().unwrap().is_empty(),
-        "manual All playlists entry must not resume the old startup request"
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected main tune request"
+    );
+    opened.never(
+        "manual All playlists entry must not resume the old startup request",
+        |urls| !urls.is_empty(),
     );
 }
 
@@ -2260,22 +2236,7 @@ fn automatic_join_keeps_account_format_limit_and_the_original_guide_job_and_time
     release.release();
     step(app.wait_for_within("text:Delayed Beta guide 1", Duration::from_secs(20)));
     // This is the original Add's post-playlist Guide message, not a reimport.
-    let opened: Arc<Mutex<Vec<String>>> = Arc::default();
-    let observed = opened.clone();
-    app.observe(move |_, batch| {
-        for item in &batch.items {
-            if let MountItem::ComponentProps { props, .. } = item {
-                for (key, value) in props {
-                    if key.as_ref() == "source"
-                        && let Some(source) = value.as_ref().map(crate::support::upstream_source)
-                        && let Some(url) = source["url"].as_str()
-                    {
-                        observed.lock().unwrap().push(url.into());
-                    }
-                }
-            }
-        }
-    });
+    let opened = observe_streams(&mut app);
     let beta = crate::isolated::open_database(&path)
         .unwrap()
         .sources()
@@ -2295,17 +2256,12 @@ fn automatic_join_keeps_account_format_limit_and_the_original_guide_job_and_time
     step(app.wait_for_within("text:Delayed Beta guide 2", Duration::from_secs(20)));
     assert_eq!(accounts.load(Ordering::SeqCst), 1);
     step(app.press("text:Imported Beta One"));
-    step(app.wait_outside(
+    opened.wait(
+        &mut app,
         "TS-only account stream opened",
         Duration::from_secs(5),
-        || {
-            opened
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|url| url.ends_with("/1.ts"))
-        },
-    ));
+        |urls| urls.iter().any(|url| url.ends_with("/1.ts")),
+    );
     step(app.press("text:Imported Beta One"));
     step(app.wait_for("label:Video"));
     step(app.press("label:Video"));
@@ -3677,4 +3633,24 @@ fn an_empty_favorites_view_of_missing_favorites_offers_their_removal() {
         Duration::from_secs(5),
         || saved_favorites(&path, alpha).is_empty(),
     ));
+}
+
+fn observe_streams(app: &mut crate::Headless) -> crate::recorded::Recorded<Vec<String>> {
+    let opened = crate::recorded::Recorded::<Vec<String>>::default();
+    let observed = opened.clone();
+    app.observe(move |_, batch| {
+        for item in &batch.items {
+            if let MountItem::ComponentProps { props, .. } = item {
+                for (key, value) in props {
+                    if key.as_ref() == "source"
+                        && let Some(source) = value.as_ref().map(crate::support::upstream_source)
+                        && let Some(url) = source["url"].as_str()
+                    {
+                        observed.record(|urls| urls.push(url.into()));
+                    }
+                }
+            }
+        }
+    });
+    opened
 }

@@ -25,13 +25,13 @@ crates/iptv-app/src/stores/fakes/recordings/polling.rs	CLIENT	new	thread-local h
 crates/iptv-app/src/stores/fakes/window_tests.rs	CONSTRUCTION_CHECKS_RAN	w_typed_main_stores_are_hidden_during_secondary_construction	one installer: only that test sets and reads it, while it holds the one-main-window lock
 crates/iptv-app/src/stores/fakes/window_tests.rs	FIRST_HOLDS_ITS_WINDOW	w_a_failed_test_leaves_no_main_window_for_the_next_to_trip_over	one installer: only the cascade test sets and reads it, through its own failed-first fixture case
 crates/iptv-app/src/test_support/playback.rs	DEFERRED_TILE_PROMPTS	record_deferred_tile_prompt,deferred_tile_prompts	isolated: any app records into it, but its readers are called only by the isolated app scenarios
-crates/iptv-app/src/test_support/playback.rs	MAIN_TUNE_REQUESTS	record_tune_request,main_tune_requests	isolated: any app records into it, but its readers are called only by the isolated app scenarios
+crates/iptv-app/src/test_support/playback.rs	TUNE_REQUESTS	record_tune_request,tune_requests	isolated: any app records into it, but its readers are called only by the isolated app scenarios
 crates/iptv-app/src/test_support/sports_preferences.rs	RESTORED	record_restored,restored	isolated: any app records into it, but its reader is called only by the isolated app scenarios
 crates/iptv-app/src/wiring/device.rs	REPORTED	test_reporter	thread-local on the app thread of one test; each root installs its own reports there
 crates/iptv-app/src/wiring/runtime_owner.rs	RUNTIME	bind_test_runtime	thread-local owner handle; bind_test_runtime puts the previous one back through its guard when the test ends
-crates/iptv-app/tests/app/headless_contract.rs	NEXT_WORKER_GATE	held_worker_root	unique-key counter: fetch_add gives every test its own gate key
+crates/iptv-app/tests/app/headless_contract.rs	NEXT_WORKER_GATE	allocate_worker_gate	unique-key counter: fetch_add gives every test its own gate key
 crates/iptv-app/tests/app/headless_contract.rs	PRESS_ONCE_COUNT	press_sends_tap_only_once	one installer: only press_sends_tap_only_once counts in its own process; the two settle tests that use SinglePressApp do so only inside in_settle_child(), a child-process re-run
-crates/iptv-app/tests/app/headless_contract.rs	WORKER_GATES	held_worker_root	keyed per test: held_worker_root takes a fresh key and each app removes only its own entry (#1216)
+crates/iptv-app/tests/app/headless_contract.rs	WORKER_GATES	install_worker_gate	Each installation uses a fresh key. Only its owner removes that entry (#1216).
 crates/iptv-app/tests/app/isolated.rs	FREED	take	harness job limiter: counts the scenario child processes running at once; sharing it across tests is its purpose
 crates/iptv-app/tests/app/isolated.rs	RUNNING	take	harness job limiter: counts the scenario child processes running at once; sharing it across tests is its purpose
 crates/iptv-app/tests/native_player.rs	PLAYBACK_SAMPLE	native_gtk_player_shares_pip_frames_and_recreates_only_after_context_loss	isolated: the four ignored tests each re-run themselves in a child process through isolated_native, so these live in that child only

@@ -15,8 +15,8 @@
 //! files, and a generated on-demand catalog on a local mock server.
 
 use crate::AppHeadlessExt;
+use crate::recorded::Recorded;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::headless::Headless;
@@ -48,7 +48,7 @@ const PRESENTATIONS: [(f32, f32); 6] = [
 const TEXT: [f32; 2] = [1.3, 2.0];
 
 /// What the app gave its player, and how the player view lived.
-#[derive(Default)]
+#[derive(Default, Clone, Debug)]
 struct Seen {
     players: Vec<NodeId>,
     removed: Vec<NodeId>,
@@ -61,47 +61,50 @@ struct Seen {
     props: HashMap<String, Json>,
 }
 
-type Shared = Arc<Mutex<Seen>>;
+type Shared = Recorded<Seen>;
 
 fn observe(app: &mut Headless) -> Shared {
-    let seen: Shared = Arc::default();
+    let seen: Shared = Recorded::default();
     let shared = seen.clone();
     app.observe(move |_, batch| {
-        let mut seen = shared.lock().unwrap();
-        for item in &batch.items {
-            match item {
-                MountItem::Component { id, name } if name.as_ref() == "tv.player" => {
-                    seen.players.push(*id)
-                }
-                MountItem::ComponentProps { props, .. } => {
-                    for (key, value) in props {
-                        let value = value.clone().unwrap_or(Json::Null);
-                        // Every source the player is given, the same
-                        // stream again (a new token) included.
-                        if key.as_ref() == "source" && !value.is_null() {
-                            seen.opens.push((
-                                crate::support::upstream_source(&value)["url"]
-                                    .as_str()
-                                    .unwrap_or_default()
-                                    .to_owned(),
-                                value["token"].as_u64().unwrap_or_default(),
-                            ));
-                        }
-                        if key.as_ref() == "source"
-                            && let Some(url) =
-                                crate::support::upstream_source(&value)["url"].as_str()
-                            && seen.sources.last().map(String::as_str) != Some(url)
-                        {
-                            seen.sources.push(url.to_owned());
-                        }
-                        seen.props.insert(key.to_string(), value);
+        shared.record(|seen| {
+            for item in &batch.items {
+                match item {
+                    MountItem::Component { id, name } if name.as_ref() == "tv.player" => {
+                        seen.players.push(*id)
                     }
+                    MountItem::ComponentProps { props, .. } => {
+                        for (key, value) in props {
+                            let value = value.clone().unwrap_or(Json::Null);
+                            // Every source the player is given, the same
+                            // stream again (a new token) included.
+                            if key.as_ref() == "source" && !value.is_null() {
+                                seen.opens.push((
+                                    crate::support::upstream_source(&value)["url"]
+                                        .as_str()
+                                        .unwrap_or_default()
+                                        .to_owned(),
+                                    value["token"].as_u64().unwrap_or_default(),
+                                ));
+                            }
+                            if key.as_ref() == "source"
+                                && let Some(url) =
+                                    crate::support::upstream_source(&value)["url"].as_str()
+                                && seen.sources.last().map(String::as_str) != Some(url)
+                            {
+                                seen.sources.push(url.to_owned());
+                            }
+                            seen.props.insert(key.to_string(), value);
+                        }
+                    }
+                    MountItem::Insert { child, .. } => {
+                        *seen.inserts.entry(*child).or_default() += 1
+                    }
+                    MountItem::Remove { id } | MountItem::Delete { id } => seen.removed.push(*id),
+                    _ => {}
                 }
-                MountItem::Insert { child, .. } => *seen.inserts.entry(*child).or_default() += 1,
-                MountItem::Remove { id } | MountItem::Delete { id } => seen.removed.push(*id),
-                _ => {}
             }
-        }
+        })
     });
     seen
 }
@@ -130,10 +133,11 @@ fn player(app: &Headless) -> NodeId {
 /// The player view was mounted once and never removed or moved.
 #[track_caller]
 fn persistent(app: &Headless, seen: &Shared, surface: NodeId) {
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen.players, [surface], "one tv.player for the run");
-    assert!(!seen.removed.contains(&surface), "never detached");
-    assert_eq!(seen.inserts.get(&surface), Some(&1), "never re-parented");
+    seen.never("player replaced or moved", |state| {
+        state.players != [surface]
+            || state.removed.contains(&surface)
+            || state.inserts.get(&surface) != Some(&1)
+    });
     assert!(
         app.screen()
             .layout_nodes()
@@ -143,12 +147,16 @@ fn persistent(app: &Headless, seen: &Shared, surface: NodeId) {
     );
 }
 
-fn sources(seen: &Shared) -> Vec<String> {
-    seen.lock().unwrap().sources.clone()
+fn sources(seen: &Shared, app: &mut Headless, count: usize) -> Seen {
+    seen.wait(app, "expected player sources", WAIT, |state| {
+        state.sources.len() >= count
+    })
 }
 
-fn opens(seen: &Shared) -> Vec<(String, u64)> {
-    seen.lock().unwrap().opens.clone()
+fn paused(app: &mut Headless, seen: &Shared, expected: bool) {
+    seen.wait(app, "player pause state", WAIT, |state| {
+        (state.props.get("paused") == Some(&Json::Bool(true))) == expected
+    });
 }
 
 /// Engine idle does not include native authorization and source-preparation
@@ -339,9 +347,10 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
     // returns to the guide on the same channel.
     crate::browse_fixture::tap_fullscreen(&mut app, "text:Test Channel Two");
     full_screen(&mut app, LANDSCAPE.0);
-    assert_eq!(sources(&seen), ["http://stream.example.test/two.m3u8"]);
+    let initial = sources(&seen, &mut app, 1);
+    assert_eq!(initial.sources, ["http://stream.example.test/two.m3u8"]);
     assert_eq!(video_width(&app), LANDSCAPE.0, "full screen");
-    let live_opened = opens(&seen);
+    let live_opened = initial.opens;
     assert_eq!(live_opened.len(), 1);
     step(app.press("id:play-bar-back"));
     step(app.wait_for("text:Other 0"));
@@ -350,12 +359,10 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
         "back in the guide's preview"
     );
     observe_native_workers(&mut app);
-    assert_eq!(sources(&seen).len(), 1, "Back opens nothing");
-    assert_eq!(
-        opens(&seen),
-        live_opened,
-        "Back does not reopen the live stream"
-    );
+    seen.never("source count changed", |state| state.sources.len() != 1);
+    seen.never("unexpected opens change", |state| {
+        state.opens != live_opened
+    });
 
     // A past program in the archive: a timeline drag browses back to it,
     // and a tap replays it full screen.
@@ -365,10 +372,8 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
     assert!(app.settle(), "the released guide reaches frame/engine idle");
     step(app.press("text:Recital Replay"));
     full_screen(&mut app, LANDSCAPE.0);
-    step(app.wait_outside("replay source published", WAIT, || {
-        sources(&seen).len() == 2
-    }));
-    let replay = sources(&seen);
+    let opened_source = sources(&seen, &mut app, 2);
+    let replay = opened_source.sources;
     assert_eq!(replay.len(), 2, "{replay:?}");
     assert!(
         replay[1].contains("one"),
@@ -384,7 +389,7 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
         Some(recital_utc.as_str()),
         "Recital Replay start"
     );
-    let replay_opened = opens(&seen);
+    let replay_opened = opened_source.opens;
     assert_eq!(replay_opened.len(), live_opened.len() + 1);
     assert_eq!(&replay_opened[..live_opened.len()], live_opened.as_slice());
     assert_eq!(video_width(&app), LANDSCAPE.0);
@@ -396,11 +401,9 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
     }));
 
     observe_native_workers(&mut app);
-    assert_eq!(
-        opens(&seen),
-        replay_opened,
-        "Back does not reopen the replay"
-    );
+    seen.never("unexpected opens change", |state| {
+        state.opens != replay_opened
+    });
 
     // An upcoming program's details open by a tap and offer, by
     // visible controls, what its menu holds.
@@ -412,8 +415,10 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
     step(app.press("text:Gala Evening"));
     step(app.wait_for("id:description-layer >> text:Gala Evening"));
     observe_native_workers(&mut app);
-    assert_eq!(sources(&seen).len(), 2, "details never play");
-    assert_eq!(opens(&seen), replay_opened, "details never reopen a stream");
+    seen.never("source count changed", |state| state.sources.len() != 2);
+    seen.never("unexpected opens change", |state| {
+        state.opens != replay_opened
+    });
     persistent(&app, &seen, surface);
 }
 
@@ -439,13 +444,13 @@ fn touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_la
     step(app.wait_for_gone("id:vod-screen", WAIT));
     // Closing details precedes the runtime's asynchronous source publication.
     // Wait for that result without consuming the chrome's idle deadline.
-    step(app.wait_outside("movie source published", WAIT, || sources(&seen).len() == 1));
-    let movie = sources(&seen);
+    let opened_source = sources(&seen, &mut app, 1);
+    let movie = opened_source.sources;
     assert_eq!(movie.len(), 1);
     assert!(movie[0].ends_with("/movie/generated-user/generated-pass/10.mp4"));
-    let movie_opened = opens(&seen);
+    let movie_opened = opened_source.opens;
     assert_eq!(movie_opened.len(), 1);
-    let token = seen.lock().unwrap().props["source"]["token"].clone();
+    let token = opened_source.props["source"]["token"].clone();
     // The player reports 37 s of 2 min played.
     app.engine().control().dispatch_event(
         surface,
@@ -466,8 +471,10 @@ fn touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_la
             present(&mut app, size, text);
             show_bar(&mut app);
             let what = format!("movie at {size:?}, text {text}");
-            assert_eq!(sources(&seen), movie, "no stream opened: {what}");
-            assert_eq!(opens(&seen), movie_opened, "no stream reopened: {what}");
+            seen.never("unexpected sources change", |state| state.sources != movie);
+            seen.never("unexpected opens change", |state| {
+                state.opens != movie_opened
+            });
             assert_eq!(video_width(&app), size.0, "still full screen: {what}");
             assert!(app.shows("0:37"), "progress kept: {what}");
             for control in ["play-bar-back", "play-bar-play-pause"] {
@@ -500,20 +507,22 @@ fn touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_la
     assert_eq!(app.clock().now(), checked_at);
     show_bar(&mut app);
     step(app.press("id:play-bar-play-pause"));
-    assert_eq!(seen.lock().unwrap().props["paused"], true);
+    seen.wait(&mut app, "movie paused", WAIT, |state| {
+        state.props.get("paused") == Some(&Json::Bool(true))
+    });
     step(app.run_for(Duration::from_millis(2)));
     assert!(
         bounds(&app, "play-bar-back").is_some(),
         "the touch resets the old deadline"
     );
     step(app.press("id:play-bar-play-pause"));
-    assert_eq!(seen.lock().unwrap().props["paused"], false);
-    assert_eq!(sources(&seen), movie);
-    assert_eq!(
-        opens(&seen),
-        movie_opened,
-        "pause/play does not reopen the movie"
-    );
+    seen.wait(&mut app, "movie resumed", WAIT, |state| {
+        state.props.get("paused") == Some(&Json::Bool(false))
+    });
+    seen.never("unexpected sources change", |state| state.sources != movie);
+    seen.never("unexpected opens change", |state| {
+        state.opens != movie_opened
+    });
     step(app.run_for(idle));
     assert!(
         bounds(&app, "play-bar-back").is_none(),
@@ -537,8 +546,10 @@ fn touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_la
         "the movie's details, on Resume"
     );
     observe_native_workers(&mut app);
-    assert_eq!(sources(&seen), movie, "Back opens nothing");
-    assert_eq!(opens(&seen), movie_opened, "Back does not reopen the movie");
+    seen.never("unexpected sources change", |state| state.sources != movie);
+    seen.never("unexpected opens change", |state| {
+        state.opens != movie_opened
+    });
     persistent(&app, &seen, surface);
     step(app.press("id:vod-screen >> label:Close"));
     step(app.wait_for("label:/^Generated Aurora ·/"));
@@ -552,12 +563,8 @@ fn touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_la
     step(app.wait_for_gone("id:vod-screen", WAIT));
     in_preview(&mut app);
     observe_native_workers(&mut app);
-    assert_eq!(sources(&seen), movie, "Back opens nothing");
-    assert_eq!(
-        opens(&seen),
-        opened,
-        "Back opens nothing, not even the same title"
-    );
+    seen.never("unexpected sources change", |state| state.sources != movie);
+    seen.never("unexpected opens change", |state| state.opens != opened);
     persistent(&app, &seen, surface);
 
     // An episode: the rail item, the show, the episode.
@@ -570,13 +577,11 @@ fn touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_la
     step(app.press("text:/Generated Second/"));
     step(app.wait_for_gone("id:vod-screen", WAIT));
     full_screen(&mut app, LANDSCAPE.0);
-    step(app.wait_outside("episode source published", WAIT, || {
-        sources(&seen).len() == 2
-    }));
-    let episode = sources(&seen);
+    let opened_source = sources(&seen, &mut app, 2);
+    let episode = opened_source.sources;
     assert_eq!(episode.len(), 2, "{episode:?}");
     assert!(episode[1].ends_with("/series/generated-user/generated-pass/102.mp4"));
-    let episode_opened = opens(&seen);
+    let episode_opened = opened_source.opens;
     assert_eq!(
         episode_opened.len(),
         movie_opened.len() + 1,
@@ -588,7 +593,7 @@ fn touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_la
         "the movie open history is unchanged"
     );
     // The player reports 3 min of the episode's 10 played.
-    let token = seen.lock().unwrap().props["source"]["token"].clone();
+    let token = opened_source.props["source"]["token"].clone();
     app.engine().control().dispatch_event(
         surface,
         EventKind::NativeEvent,
@@ -613,12 +618,10 @@ fn touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_la
         "the played episode selected"
     );
     observe_native_workers(&mut app);
-    assert_eq!(sources(&seen), episode, "Back opens nothing");
-    assert_eq!(
-        opens(&seen),
-        opened,
-        "Back opens nothing, not even the same episode"
-    );
+    seen.never("unexpected sources change", |state| {
+        state.sources != episode
+    });
+    seen.never("unexpected opens change", |state| state.opens != opened);
     persistent(&app, &seen, surface);
 
     // The show's details, rotated and split at the largest text: the
@@ -646,8 +649,12 @@ fn touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_la
             let what = format!("details at {size:?}, text {text}");
             assert_eq!(episodes(&app), selected, "episode kept: {what}");
             assert!(app.shows("Generated Voyage"), "details open: {what}");
-            assert_eq!(sources(&seen), episode, "no stream opened: {what}");
-            assert_eq!(opens(&seen), episode_opened, "no stream reopened: {what}");
+            seen.never("unexpected sources change", |state| {
+                state.sources != episode
+            });
+            seen.never("unexpected opens change", |state| {
+                state.opens != episode_opened
+            });
             let close = app
                 .screen()
                 .id("id:vod-screen >> label:Close")
@@ -689,12 +696,12 @@ fn touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_la
     }
     step(app.wait_for_gone("id:vod-screen", WAIT));
     observe_native_workers(&mut app);
-    assert_eq!(sources(&seen), episode);
-    assert_eq!(
-        opens(&seen),
-        episode_opened,
-        "closing details opens nothing"
-    );
+    seen.never("unexpected sources change", |state| {
+        state.sources != episode
+    });
+    seen.never("unexpected opens change", |state| {
+        state.opens != episode_opened
+    });
     persistent(&app, &seen, surface);
 }
 
@@ -721,10 +728,11 @@ fn a_keyboard_over_search_edits_text_without_reaching_the_player() {
     // Play a channel full screen by touch.
     crate::browse_fixture::tap_fullscreen(app, "id:guide-ui >> text:/Local A$/");
     full_screen(app, LANDSCAPE.0);
-    let playing = sources(&seen);
+    let initial = sources(&seen, app, 1);
+    let playing = initial.sources;
     assert_eq!(playing.len(), 1, "{playing:?}");
-    let paused = seen.lock().unwrap().props.get("paused").cloned();
-    let muted = seen.lock().unwrap().props.get("muted").cloned();
+    let paused = initial.props.get("paused").cloned();
+    let muted = initial.props.get("muted").cloned();
 
     // Search from the guide's rail, by touch, over the playing preview.
     step(app.press("id:play-bar-back"));
@@ -765,10 +773,12 @@ fn a_keyboard_over_search_edits_text_without_reaching_the_player() {
     step(app.press_key("k"));
     step(app.press_key("m"));
     assert!(app.screen().matches("id:search-field").unwrap());
-    let props = seen.lock().unwrap().props.clone();
-    assert_eq!(props.get("paused").cloned(), paused, "typing never pauses");
-    assert_eq!(props.get("muted").cloned(), muted, "typing never mutes");
-    assert_eq!(sources(&seen), playing, "typing never zaps");
+    seen.never("typing paused or muted", |state| {
+        state.props.get("paused") != paused.as_ref() || state.props.get("muted") != muted.as_ref()
+    });
+    seen.never("unexpected sources change", |state| {
+        state.sources != playing
+    });
 
     // The keyboard goes down: the field and the results stay usable, by
     // touch and by a hardware keyboard alike.
@@ -781,7 +791,9 @@ fn a_keyboard_over_search_edits_text_without_reaching_the_player() {
     step(app.press_key("down"));
     step(app.press("text:/Channels · 3/"));
     reachable(app, "search-field", LANDSCAPE, 0.0, "keyboard down");
-    assert_eq!(sources(&seen), playing);
+    seen.never("unexpected sources change", |state| {
+        state.sources != playing
+    });
     assert_eq!(player(app), surface);
 }
 
@@ -797,10 +809,6 @@ fn audio(app: &mut Headless, surface: NodeId, change: &str) {
         },
     );
     app.settle();
-}
-
-fn paused(seen: &Shared) -> bool {
-    seen.lock().unwrap().props.get("paused") == Some(&Json::Bool(true))
 }
 
 #[test]
@@ -822,14 +830,15 @@ fn calls_and_unplugged_headphones_pause_by_policy_and_never_restart_a_stop() {
     let surface = player(app);
     crate::browse_fixture::tap_fullscreen(app, "id:guide-ui >> text:/Local A$/");
     full_screen(app, LANDSCAPE.0);
-    let playing = sources(&seen);
+    let initial = sources(&seen, app, 1);
+    let playing = initial.sources;
     assert_eq!(playing.len(), 1);
-    assert!(!paused(&seen));
+    paused(app, &seen, false);
 
     // A call: paused, and resumed when it ends. Keys that are no playback
     // action meanwhile (Info, moving a highlight) leave it the call's.
     audio(app, surface, "focusLossTransient");
-    assert!(paused(&seen), "a call pauses");
+    paused(app, &seen, true);
     // Over the play bar the tap left, Info opens the program's details
     // (#770); Back closes them.
     step(app.press_remote(nsh_tv::RemoteKey::Info));
@@ -837,12 +846,12 @@ fn calls_and_unplugged_headphones_pause_by_policy_and_never_restart_a_stop() {
     step(app.back());
     step(app.wait_for_gone("id:description-scroll >> text:/\\S/", WAIT));
     audio(app, surface, "focusGain");
-    assert!(!paused(&seen), "its end resumes");
+    paused(app, &seen, false);
 
     // During a call the viewer picks a channel a guard refuses (blocked):
     // nothing started, so the pause is still the call's.
     audio(app, surface, "focusLossTransient");
-    assert!(paused(&seen));
+    paused(app, &seen, true);
     show_bar(app);
     step(app.press("id:play-bar-back"));
     step(app.wait_until("the guide", WAIT, |s| {
@@ -866,51 +875,68 @@ fn calls_and_unplugged_headphones_pause_by_policy_and_never_restart_a_stop() {
     step(app.press("id:guide-ui >> text:/Local B$/"));
     step(app.wait_for("text:Unblock this channel to play it."));
     audio(app, surface, "focusGain");
-    assert!(!paused(&seen), "a refused pick leaves the call's pause");
+    paused(app, &seen, false);
     step(app.press("id:guide-ui >> text:/Local A$/"));
     full_screen(app, LANDSCAPE.0);
 
     // Headphones unplugged: paused for good.
     audio(app, surface, "noisy");
-    assert!(paused(&seen), "the route going away pauses");
+    paused(app, &seen, true);
     audio(app, surface, "focusGain");
-    assert!(paused(&seen), "and nothing resumes it");
+    paused(app, &seen, true);
     // The viewer resumes by the visible button.
     show_bar(app);
     step(app.press("id:play-bar-play-pause"));
-    assert!(!paused(&seen));
+    paused(app, &seen, false);
 
     // Another app takes the audio for good: paused, not resumed.
     audio(app, surface, "focusLoss");
-    assert!(paused(&seen));
+    paused(app, &seen, true);
     audio(app, surface, "focusGain");
-    assert!(paused(&seen));
+    paused(app, &seen, true);
     step(app.press("id:play-bar-play-pause"));
-    assert!(!paused(&seen));
+    paused(app, &seen, false);
 
     // During a call the viewer plays, then pauses again: their pause.
     audio(app, surface, "focusLossTransient");
-    assert!(paused(&seen));
+    paused(app, &seen, true);
     step(app.press("id:play-bar-play-pause"));
     step(app.press("id:play-bar-play-pause"));
-    assert!(paused(&seen));
+    paused(app, &seen, true);
     audio(app, surface, "focusGain");
-    assert!(paused(&seen), "the viewer's pause is kept");
+    paused(app, &seen, true);
     step(app.press("id:play-bar-play-pause"));
-    assert!(!paused(&seen));
-    assert_eq!(sources(&seen), playing, "no stream opened by any of it");
+    paused(app, &seen, false);
+    seen.never("unexpected sources change", |state| {
+        state.sources != playing
+    });
 
     // A call, then the viewer stops: the call's end restarts nothing.
+    let opens = iptv_app::player_opens(0);
+    let requests = iptv_app::main_tune_requests();
     audio(app, surface, "focusLossTransient");
     step(app.press_remote(nsh_tv::RemoteKey::Stop));
     step(app.wait_outside("stopped", WAIT, || !iptv_app::player_has_source(0)));
     audio(app, surface, "focusGain");
     step(app.run_for(Duration::from_secs(1)));
     assert!(!iptv_app::player_has_source(0), "a stop stays stopped");
-    assert_eq!(sources(&seen), playing, "no stream opened again");
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "focus requested a tune"
+    );
+    assert_eq!(
+        iptv_app::player_opens(0),
+        opens,
+        "focus reopened the same source"
+    );
+    seen.never("unexpected sources change", |state| {
+        state.sources != playing
+    });
     // Observed from after the player mounted: never removed or moved since.
-    let seen = seen.lock().unwrap();
-    assert!(!seen.removed.contains(&surface) && !seen.inserts.contains_key(&surface));
+    seen.never("surface removed or reinserted", |state| {
+        state.removed.contains(&surface) || state.inserts.contains_key(&surface)
+    });
     assert_eq!(player(app), surface);
 }
 
@@ -1035,9 +1061,9 @@ fn interruptions_pause_and_resume_the_heard_multiview_tile() {
     // Back with no dialog open leaves to the active tile, full screen.
     step(app.back());
     step(app.wait_for_gone(TILE, WAIT));
-    assert!(paused(&seen), "the kept stream stays paused");
+    paused(app, &seen, true);
     audio(app, surface, "focusGain");
-    assert!(!paused(&seen), "the call's end resumes it full screen");
+    paused(app, &seen, false);
 }
 
 // --- An Android tablet's split screen at its default text (#163) ----------
@@ -1060,10 +1086,8 @@ fn a_split_screen_tablet_keeps_every_play_bar_button_inside_the_window() {
     step(app.wait_for("text:Play"));
     step(app.press("text:Play"));
     step(app.wait_for_gone("id:vod-screen", WAIT));
-    step(app.wait_outside("movie source published", WAIT, || {
-        !sources(&seen).is_empty()
-    }));
-    let movie = sources(&seen);
+    let opened_source = sources(&seen, &mut app, 1);
+    let movie = opened_source.sources;
     assert_eq!(movie.len(), 1, "{movie:?}");
     for size in [(400.0, 1280.0), (800.0, 640.0), (640.0, 800.0)] {
         present(&mut app, size, 1.15);
@@ -1089,7 +1113,7 @@ fn a_split_screen_tablet_keeps_every_play_bar_button_inside_the_window() {
         for id in &buttons {
             reachable(&app, id, size, 0.0, &what);
         }
-        assert_eq!(sources(&seen), movie, "no stream opened: {what}");
+        seen.never("unexpected sources change", |state| state.sources != movie);
         persistent(&app, &seen, surface);
     }
 }

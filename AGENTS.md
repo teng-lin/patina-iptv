@@ -38,8 +38,8 @@
 
 ## Testing & Stability
 
-1. **Review every PR against all [recurring flake categories](docs/test-stability.md#recurring-flake-categories)
-   (currently 11).** Read the [stability guide](docs/test-stability.md) before
+1. **Review every PR against all [recurring flake categories](docs/test-stability.md#recurring-flake-categories).**
+   Read the [stability guide](docs/test-stability.md) before
    writing, changing or debugging tests. Check related existing tests,
    fixtures and shared helpers beyond the diff for the same failure patterns.
 2. **Control time and wait for evidence.** Start new headless tests with

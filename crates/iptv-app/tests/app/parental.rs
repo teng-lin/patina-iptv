@@ -815,10 +815,10 @@ fn parental_setting_without_pin_requires_setup_under_default_policy() {
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod hidden_window {
     use super::*;
+    use crate::recorded::Recorded;
     use nsh_core::element::Root;
     use nsh_core::prelude::*;
     use nsh_engine::EngineConfig;
-    use std::sync::{Arc, Mutex};
     #[component]
     fn WindowHarness() -> impl IntoElement {
         <iptv_app::App as nsh_core::element::Component>::element(())
@@ -935,9 +935,18 @@ mod hidden_window {
         let mut app = Headless::start_controlled(config).unwrap();
         // Headless excludes hidden windows from its visible screen. Observe
         // mounted content separately to check that the notice itself is gated.
-        let mounts = Arc::new(Mutex::new(nsh_testing::Screen::default()));
+        let mut mounted = nsh_testing::Screen::default();
+        let mounts = Recorded::<(bool, bool)>::default();
         let observed = mounts.clone();
-        app.observe(move |_, batch| observed.lock().unwrap().apply(batch));
+        app.observe(move |_, batch| {
+            mounted.apply(batch);
+            observed.record(|state| {
+                *state = (
+                    mounted.matches("text:Enter parental PIN").unwrap(),
+                    code(&mounted).is_some(),
+                )
+            });
+        });
         step(app.wait_for("text:Local A"));
         step(app.press_key("home"));
         step(app.press_key("enter"));
@@ -975,19 +984,14 @@ mod hidden_window {
                     .is_some()
             },
         ));
-        step(app.wait_outside(
+        let (_, revealed) = mounts.wait(
+            &mut app,
             "PIN entry mounted while hidden",
             Duration::from_secs(20),
-            || {
-                mounts
-                    .lock()
-                    .unwrap()
-                    .matches("text:Enter parental PIN")
-                    .unwrap()
-            },
-        ));
+            |state| state.0,
+        );
         assert!(
-            code(&mounts.lock().unwrap()).is_none(),
+            !revealed,
             "hidden credential results never render their code before fresh verification"
         );
         assert!(!app.window_state("main").unwrap().unwrap().visible);
@@ -1022,21 +1026,13 @@ mod hidden_window {
         let saved =
             code(app.screen()).expect("fresh PIN verification reveals the committed result");
         step(app.press_window_close("main"));
-        step(app.wait_outside(
+        let (_, revealed) = mounts.wait(
+            &mut app,
             "PIN entry mounted after hiding",
             Duration::from_secs(20),
-            || {
-                mounts
-                    .lock()
-                    .unwrap()
-                    .matches("text:Enter parental PIN")
-                    .unwrap()
-            },
-        ));
-        assert!(
-            code(&mounts.lock().unwrap()).is_none(),
-            "hiding an already visible notice gates it again"
+            |state| state.0,
         );
+        assert!(!revealed, "hiding an already visible notice gates it again");
         reopen(&mut app);
         digits(&mut app, "2468");
         continue_entry(&mut app);

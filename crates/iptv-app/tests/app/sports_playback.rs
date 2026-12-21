@@ -1,9 +1,6 @@
 //! Native Sports navigation, admission and player publication on a local lineup.
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::time::Duration;
 
 use iptv_providers::SecretUrl;
 use iptv_settings::{Settings, Value};
@@ -996,7 +993,7 @@ fn a_committed_guide_change_rejects_a_prepared_sports_stream() {
     let mut fixture = launch(home, &server, false);
     let app = &mut fixture.app;
     let surface = crate::vod_library::player(app);
-    let opened = Arc::new(Mutex::new(Vec::<String>::new()));
+    let opened = crate::recorded::Recorded::<Vec<String>>::default();
     let observed = opened.clone();
     app.observe(move |_, batch| {
         for item in &batch.items {
@@ -1008,7 +1005,7 @@ fn a_committed_guide_change_rejects_a_prepared_sports_stream() {
                         && let Some(source) = value.as_ref().map(crate::support::upstream_source)
                         && let Some(url) = source["url"].as_str()
                     {
-                        observed.lock().unwrap().push(url.to_owned());
+                        observed.record(|urls| urls.push(url.to_owned()));
                     }
                 }
             }
@@ -1060,15 +1057,10 @@ fn a_committed_guide_change_rejects_a_prepared_sports_stream() {
             iptv_app::player_has_source(0)
         }),
     );
-    let publications = opened.lock().unwrap();
-    assert!(!publications.is_empty());
-    assert!(
-        publications.iter().all(|url| url == &prior_url),
-        "only the original channel may be published after the guide change: {publications:?}"
+    opened.never(
+        "only the original channel may be published after the guide change",
+        |urls| urls.is_empty() || urls.iter().any(|url| url != &prior_url),
     );
-    // The observer above locks the same list on the engine thread: release it
-    // before the engine runs again, or `assert_quiet` waits on it forever.
-    drop(publications);
     // Step B4b (t-2): the refusal says what Live TV says for a row that moved.
     // Sports has refused this airing (`sports_rejections`) before the toast is
     // read, and the read waits on the toast itself (test-stability categories
@@ -1788,12 +1780,13 @@ fn check_due_reminder(test: &str, case: AdvanceCase) {
     );
     let fallback = "id:app-notice >> text:/Red Valley.*Summit.*Airing at/";
     if case == AdvanceCase::Expired {
-        assert!(
-            !shown
+        // Delivery can finish before the last notification batch is applied.
+        app.assert_quiet(Duration::from_millis(50));
+        commands.never("expired reminder requested a notification", |items| {
+            items
                 .iter()
                 .any(|item| matches!(item, NotificationCommand::Show { .. }))
-        );
-        app.assert_quiet(Duration::from_millis(50));
+        });
         assert!(!app.screen().matches(fallback).unwrap());
         return;
     }
@@ -2618,6 +2611,7 @@ fn hold_ok_and_menu_open_the_game_panel_and_its_channel_row_watches_full_screen(
 
     // Hold OK on a live game opens its panel instead of previewing it.
     let before = iptv_app::player_opens(0);
+    let requests = iptv_app::main_tune_requests();
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
     for _ in 0..14 {
         step(app.run_for(Duration::from_millis(50)));
@@ -2635,6 +2629,12 @@ fn hold_ok_and_menu_open_the_game_panel_and_its_channel_row_watches_full_screen(
     step(app.run_for(Duration::from_millis(400)));
     wait_text(app, "menu-title", CURRENT_GAME);
     step(app.wait_for("id:menu-panel >> role:menuitem[Local B · Verified]"));
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "a hold never tunes"
+    );
+    assert_eq!(iptv_app::player_opens(0), before);
     step(app.remote_tap(RemoteKey::Ok));
     step(app.run_for(Duration::from_millis(400)));
     wait_open(app, before);

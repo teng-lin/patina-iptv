@@ -36,6 +36,8 @@ const CHANNELS: &str = concat!(
 /// What the portal saw of the slow channel's link request.
 #[derive(Default)]
 struct Slow {
+    hold_first: bool,
+    held: Option<TcpStream>,
     requests: usize,
     asked: bool,
     asked_count: usize,
@@ -47,9 +49,19 @@ struct Slow {
 }
 
 fn serve() -> (String, Arc<(Mutex<Slow>, Condvar)>) {
+    serve_portal(false)
+}
+
+fn serve_portal(hold_first: bool) -> (String, Arc<(Mutex<Slow>, Condvar)>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    let state = Arc::new((Mutex::new(Slow::default()), Condvar::new()));
+    let state = Arc::new((
+        Mutex::new(Slow {
+            hold_first,
+            ..Slow::default()
+        }),
+        Condvar::new(),
+    ));
     let shared = state.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -89,6 +101,11 @@ fn answer(mut stream: TcpStream, state: &(Mutex<Slow>, Condvar)) {
                 let mut seen = state.0.lock().unwrap();
                 seen.asked = true;
                 seen.asked_count += 1;
+                if seen.hold_first && seen.asked_count == 1 {
+                    seen.held = Some(stream);
+                    state.1.notify_all();
+                    return;
+                }
             }
             state.1.notify_all();
             // No answer: wait until the app hangs up (or the test ends).
@@ -98,7 +115,7 @@ fn answer(mut stream: TcpStream, state: &(Mutex<Slow>, Condvar)) {
             let closed = wait_for_cancel(&mut stream, budget);
             {
                 let mut seen = state.0.lock().unwrap();
-                seen.abandoned = closed;
+                seen.abandoned |= closed;
                 if closed {
                     seen.abandoned_count += 1;
                 }
@@ -161,13 +178,21 @@ fn start_portal_on(
     home: &crate::isolated::Home,
     platform: Option<nsh_core::platform::Os>,
 ) -> (Headless, Arc<(Mutex<Slow>, Condvar)>) {
+    launch_portal(home, platform, false)
+}
+
+fn launch_portal(
+    home: &crate::isolated::Home,
+    platform: Option<nsh_core::platform::Os>,
+    hold_first: bool,
+) -> (Headless, Arc<(Mutex<Slow>, Condvar)>) {
     let data = home.data_dir();
     std::fs::create_dir_all(&data).unwrap();
     let mut settings = Settings::new();
     settings
         .set("general.resume_last_channel", Value::Bool(true))
         .unwrap();
-    let (url, state) = serve();
+    let (url, state) = serve_portal(hold_first);
     let mut store = crate::isolated::open_database(data.join("iptv.sqlite")).unwrap();
     let source = store
         .add_source(&Source {
@@ -261,7 +286,7 @@ fn retrying_an_auxiliary_player_keeps_the_main_stalker_request_alive() {
     use nsh_core::{EventKind, EventPayload, MountItem};
     use serde_json::json;
     let Some(home) = isolated!() else { return };
-    let (mut app, state) = start_portal(&home);
+    let (mut app, state) = launch_portal(&home, None, true);
     crate::isolated::wait_outside(&mut app, "pending main link", WAIT, || {
         state.0.lock().unwrap().asked
     })
@@ -277,10 +302,26 @@ fn retrying_an_auxiliary_player_keeps_the_main_stalker_request_alive() {
     .unwrap();
     app.hover("label:Video").unwrap();
     app.press("label:TV guide").unwrap();
+    let main = crate::vod_library::player(&app);
+    let opens_before = iptv_app::player_opens(0);
+    let urls = crate::recorded::Recorded::<Vec<String>>::default();
+    let history = urls.clone();
     let auxiliary = crate::recorded::Recorded::<Option<nsh_core::NodeId>>::default();
     let seen = auxiliary.clone();
     app.observe(move |_, batch| {
         for item in &batch.items {
+            if let MountItem::ComponentProps { id, props } = item
+                && *id == main
+            {
+                for (key, value) in props {
+                    if key.as_ref() == "source"
+                        && let Some(native) = value
+                        && let Some(url) = crate::support::upstream_source(native)["url"].as_str()
+                    {
+                        history.record(|items| items.push(url.to_owned()));
+                    }
+                }
+            }
             if let MountItem::ComponentProps { id, props } = item
                 && props
                     .iter()
@@ -325,10 +366,20 @@ fn retrying_an_auxiliary_player_keeps_the_main_stalker_request_alive() {
         iptv_app::player_opens(1) > opens && iptv_app::player_has_source(1)
     })
     .unwrap();
-    assert!(
-        !state.0.lock().unwrap().abandoned,
-        "retrying B must not cancel A's runtime slot"
-    );
+    // Answer only the original connection. A late disconnect or a replacement
+    // request cannot produce this publication on the main player.
+    const RESOLVED: &str = "http://stream.example.test/slow-resolved.m3u8";
+    let mut stream = state.0.lock().unwrap().held.take().unwrap();
+    let body = format!(r#"{{"js":{{"cmd":"ffmpeg {RESOLVED}"}}}}"#);
+    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+    drop(stream);
+    let published = urls.wait(&mut app, "main link published after retry", WAIT, |items| {
+        !items.is_empty()
+    });
+    assert_eq!(published, [RESOLVED]);
+    assert_eq!(iptv_app::player_opens(0), opens_before + 1);
+    assert!(iptv_app::player_has_source(1));
+    assert_eq!(state.0.lock().unwrap().asked_count, 1);
 }
 
 #[test]
@@ -439,7 +490,7 @@ fn cached_static_stalker_playback_keeps_its_origin_without_a_portal_session() {
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
-    let opened = Arc::new(Mutex::new(Vec::new()));
+    let opened = crate::recorded::Recorded::<Vec<serde_json::Value>>::default();
     let observed = opened.clone();
     app.observe(move |_, batch| {
         for item in &batch.items {
@@ -449,10 +500,9 @@ fn cached_static_stalker_playback_keeps_its_origin_without_a_portal_session() {
                         && let Some(native) = value
                         && native["url"].is_string()
                     {
-                        observed
-                            .lock()
-                            .unwrap()
-                            .push(crate::support::upstream_source(native));
+                        observed.record(|sources| {
+                            sources.push(crate::support::upstream_source(native))
+                        });
                     }
                 }
             }
@@ -469,13 +519,12 @@ fn cached_static_stalker_playback_keeps_its_origin_without_a_portal_session() {
     app.press_key("home").unwrap();
     app.press_key("enter").unwrap();
     app.run_for(SWITCH_DELAY).unwrap();
-    app.wait_outside(
+    let opened = opened.wait(
+        &mut app,
         "the cached static source reaches the native player",
         WAIT,
-        || !opened.lock().unwrap().is_empty(),
-    )
-    .unwrap();
-    let opened = opened.lock().unwrap();
+        |sources| !sources.is_empty(),
+    );
     assert_eq!(opened.len(), 1);
     assert_eq!(
         opened[0]["url"],

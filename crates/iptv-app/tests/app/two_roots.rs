@@ -1,6 +1,7 @@
 //! Same-process app lifetimes. See two-roots-statics.md for the inventory.
 
 use crate::AppHeadlessExt;
+use crate::recordings::has_media_packet;
 use std::{fs, sync::Arc, time::Duration};
 
 use iptv_settings::{Settings, Value};
@@ -272,6 +273,48 @@ fn the_host_stop_waits_for_an_older_roots_write_while_both_are_live() {
 }
 
 #[test]
+fn metadata_traces_observe_the_open_recording() {
+    use std::io::Write;
+
+    const TRACES: &str = include_str!("../../../../contracts/stability/metadata-traces.tsv");
+    assert_eq!(TRACES.lines().count(), 4);
+    for line in TRACES.lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("capture.part");
+        let (trace, expected) = line.split_once('\t').unwrap();
+        let mut writer = fs::File::create(&path).unwrap();
+        // Freeze a real directory snapshot before writing to force lag on any OS.
+        let entry = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
+        let snapshot = entry.metadata().unwrap().len();
+        let mut ready = false;
+        let mut missed = false;
+        for event in trace.chars() {
+            match event {
+                '-' => assert!(!has_media_packet(&path)),
+                'W' => {
+                    writer.write_all(&[0; 187]).unwrap();
+                    assert!(!has_media_packet(&path));
+                    writer.write_all(&[0]).unwrap();
+                }
+                'D' => {
+                    ready = snapshot >= 188;
+                    missed = !ready && writer.metadata().unwrap().len() >= 188;
+                }
+                'H' => ready = has_media_packet(&path),
+                _ => panic!("unknown metadata event {event}"),
+            }
+        }
+        let written = writer.metadata().unwrap().len();
+        let actual = format!(
+            "{written}\t{snapshot}\t{}\t{}",
+            u8::from(ready),
+            u8::from(missed)
+        );
+        assert_eq!(actual, expected, "metadata after {trace}");
+    }
+}
+
+#[test]
 fn the_shared_recorder_keeps_its_inhibitor_until_capture_stops() {
     use iptv_app::recording_inhibitor_held_for_test as held;
 
@@ -294,11 +337,7 @@ fn the_shared_recorder_keeps_its_inhibitor_until_capture_stops() {
                 && fs::read_dir(&media).is_ok_and(|entries| {
                     entries.filter_map(Result::ok).any(|entry| {
                         entry.path().extension().is_some_and(|ext| ext == "part")
-                            // NTFS directory entries can report a stale size while
-                            // the recorder still has the spool open for writing.
-                            && fs::File::open(entry.path())
-                                .and_then(|file| file.metadata())
-                                .is_ok_and(|metadata| metadata.len() >= 188)
+                            && has_media_packet(&entry.path())
                     })
                 })
         })

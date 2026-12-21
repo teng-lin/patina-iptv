@@ -28,7 +28,7 @@ use crate::AppHeadlessExt;
 use crate::browse_fixture;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::headless::Headless;
@@ -48,27 +48,29 @@ const LEN: i64 = 45 * 60;
 const CARD: &str = "id:player-card";
 
 /// The props the app last sent each native component.
-type Props = Arc<Mutex<HashMap<NodeId, HashMap<String, Value>>>>;
+type PlayerValues = HashMap<NodeId, HashMap<String, Value>>;
+type Props = crate::recorded::Recorded<PlayerValues>;
 
 fn observe_player_props(app: &mut Headless) -> Props {
-    let props: Props = Arc::default();
+    let props = Props::default();
     let observed = props.clone();
     app.observe(move |_, batch| {
-        let mut props = observed.lock().unwrap();
-        for item in &batch.items {
-            if let MountItem::ComponentProps { id, props: changed } = item {
-                let entry = props.entry(*id).or_default();
-                for (name, value) in changed {
-                    let value = value.clone().unwrap_or(Value::Null);
-                    let value = if name.as_ref() == "source" {
-                        crate::support::upstream_source(&value)
-                    } else {
-                        value
-                    };
-                    entry.insert(name.to_string(), value);
+        observed.record(|props| {
+            for item in &batch.items {
+                if let MountItem::ComponentProps { id, props: changed } = item {
+                    let entry = props.entry(*id).or_default();
+                    for (name, value) in changed {
+                        let value = value.clone().unwrap_or(Value::Null);
+                        let value = if name.as_ref() == "source" {
+                            crate::support::upstream_source(&value)
+                        } else {
+                            value
+                        };
+                        entry.insert(name.to_string(), value);
+                    }
                 }
             }
-        }
+        });
     });
     props
 }
@@ -169,57 +171,58 @@ fn network_error(app: &mut Headless) {
     );
 }
 
-/// The last value of prop `name` the app sent surface 0.
-fn prop(app: &Headless, props: &Props, name: &str) -> Value {
+#[track_caller]
+fn wait_prop(
+    app: &mut Headless,
+    props: &Props,
+    name: &str,
+    matches: impl Fn(&Value) -> bool,
+) -> Value {
     let id = player(app);
-    props
-        .lock()
-        .unwrap()
-        .get(&id)
-        .and_then(|p| p.get(name).cloned())
-        .unwrap_or(Value::Null)
-}
-
-/// The last source props observed at the native player on this screen.
-fn native_source(screen: &nsh_testing::Screen, props: &Props) -> Value {
-    let id = screen
-        .layout_nodes()
-        .into_iter()
-        .find(|node| node.test_id.as_deref() == Some("video-player"))
-        .expect("a native player")
-        .id;
-    props
-        .lock()
-        .unwrap()
-        .get(&id)
-        .and_then(|p| p.get("source"))
-        .cloned()
-        .unwrap_or(Value::Null)
-}
-
-fn wait_live_source(app: &mut Headless, props: &Props, expected: &str) {
-    step(app.wait_until(
-        "selected native live source",
+    let snapshot = props.wait(
+        app,
+        &format!("player published {name}"),
         Duration::from_secs(5),
-        |screen| {
-            let source = native_source(screen, props);
-            iptv_app::player_has_source(0)
-                && source["live"] == json!(true)
-                && source["reconnect"] == json!(false)
-                && source["url"] == expected
+        |values| {
+            values
+                .get(&id)
+                .and_then(|p| p.get(name))
+                .is_some_and(&matches)
         },
-    ));
+    );
+    snapshot[&id][name].clone()
+}
+
+#[track_caller]
+fn current_source(app: &mut Headless, props: &Props) -> Value {
+    wait_prop(app, props, "source", |value| {
+        value["token"].as_u64().is_some()
+    })
+}
+
+fn wait_live_source(app: &mut Headless, props: &Props, expected: &str) -> Value {
+    wait_prop(app, props, "source", |source| {
+        iptv_app::player_has_source(0)
+            && source["live"] == json!(true)
+            && source["reconnect"] == json!(false)
+            && source["url"] == expected
+    })
 }
 
 /// A same-URL retry must reach the native props observer before this host
 /// reads its flags or emits events for that load. The open counter alone can
 /// advance while the observer still holds the previous source props.
 fn wait_live_reload(app: &mut Headless, props: &Props, previous: &Value, reconnect: bool) -> Value {
-    step(app.run_until(
+    let id = player(app);
+    let snapshot = props.run_until(
+        app,
         "new native live retry props",
         Duration::from_secs(5),
-        |screen| {
-            let source = native_source(screen, props);
+        |values| {
+            let Some(source) = values.get(&id).and_then(|p| p.get("source")) else {
+                return false;
+            };
+
             iptv_app::player_has_source(0)
                 && source["live"] == json!(true)
                 && source["reconnect"] == json!(reconnect)
@@ -227,8 +230,8 @@ fn wait_live_reload(app: &mut Headless, props: &Props, previous: &Value, reconne
                 && source["token"] != previous["token"]
                 && source["url"] == previous["url"]
         },
-    ));
-    prop(app, props, "source")
+    );
+    snapshot[&id]["source"].clone()
 }
 
 /// The retry-timing fixture holds its manual clock during external I/O.
@@ -240,20 +243,14 @@ fn wait_live_reload_fixed(
 ) -> Value {
     // External authorization runs in real time. Pump its actual native props
     // at the current manual time, so a slow worker cannot manufacture stalls.
-    step(app.wait_until(
-        "a new native retry token",
-        Duration::from_secs(5),
-        |screen| {
-            let source = native_source(screen, props);
-            iptv_app::player_has_source(0)
-                && source["live"] == json!(true)
-                && source["reconnect"] == json!(reconnect)
-                && source["token"].as_u64().is_some()
-                && source["token"] != previous["token"]
-                && source["url"] == previous["url"]
-        },
-    ));
-    prop(app, props, "source")
+    wait_prop(app, props, "source", |source| {
+        iptv_app::player_has_source(0)
+            && source["live"] == json!(true)
+            && source["reconnect"] == json!(reconnect)
+            && source["token"].as_u64().is_some()
+            && source["token"] != previous["token"]
+            && source["url"] == previous["url"]
+    })
 }
 
 fn wait_archive_source(
@@ -264,22 +261,16 @@ fn wait_archive_source(
 ) -> Value {
     // UI labels can precede async authorization. The old archive also has
     // live=false; its token must change before this host sends ready/position.
-    step(app.wait_until(
-        "new authorized native archive source",
-        Duration::from_secs(5),
-        |screen| {
-            let source = native_source(screen, props);
-            iptv_app::player_has_source(0)
-                && source["live"] == json!(false)
-                && source["reconnect"] == json!(reconnect)
-                && source["token"].as_u64().is_some()
-                && source["token"] != previous["token"]
-                && source["url"]
-                    .as_str()
-                    .is_some_and(|url| url.contains("?utc="))
-        },
-    ));
-    prop(app, props, "source")
+    wait_prop(app, props, "source", |source| {
+        iptv_app::player_has_source(0)
+            && source["live"] == json!(false)
+            && source["reconnect"] == json!(reconnect)
+            && source["token"].as_u64().is_some()
+            && source["token"] != previous["token"]
+            && source["url"]
+                .as_str()
+                .is_some_and(|url| url.contains("?utc="))
+    })
 }
 
 fn archive_start(source: &Value) -> i64 {
@@ -336,7 +327,7 @@ fn run_published_retries(app: &mut Headless, props: &Props, clock: &Clock, time:
     let end = clock.now() + time;
     while clock.now() < end {
         let now = clock.now();
-        let previous = prop(app, props, "source");
+        let previous = current_source(app, props);
         let (retry, stall) = {
             let lines = LOG.0.lock().unwrap();
             let retry = lines.iter().rev().find_map(|(at, line)| {
@@ -425,9 +416,9 @@ fn avplay_picture_loss_covers_the_backdrop_until_the_same_source_renders_again()
     );
 
     browse_fixture::choose_fullscreen(&mut app);
-    wait_live_source(&mut app, &props, &one);
+    let live = wait_live_source(&mut app, &props, &one);
     state(&mut app, "ready");
-    let old_token = prop(&app, &props, "source")["token"].as_u64().unwrap();
+    let old_token = live["token"].as_u64().unwrap();
     send(&mut app, "firstRender", json!({ "token": old_token }));
     assert_eq!(backgrounds(&app), [None, None]);
 
@@ -439,7 +430,7 @@ fn avplay_picture_loss_covers_the_backdrop_until_the_same_source_renders_again()
         Duration::from_secs(5),
         || preparing.wait_entered(Duration::ZERO),
     ));
-    assert_eq!(prop(&app, &props, "source")["token"], json!(old_token));
+    assert_eq!(current_source(&mut app, &props)["token"], json!(old_token));
     assert_eq!(backgrounds(&app), [None, None]);
     send(&mut app, "pictureLost", json!({ "token": old_token }));
     assert_eq!(
@@ -457,7 +448,7 @@ fn avplay_picture_loss_covers_the_backdrop_until_the_same_source_renders_again()
 
     wait_live_source(&mut app, &props, &two);
     state(&mut app, "ready");
-    let source = prop(&app, &props, "source");
+    let source = current_source(&mut app, &props);
     let token = source["token"].as_u64().unwrap();
     let opened = opens();
     send(&mut app, "firstRender", json!({ "token": old_token }));
@@ -473,16 +464,16 @@ fn avplay_picture_loss_covers_the_backdrop_until_the_same_source_renders_again()
     assert_eq!(backgrounds(&app), [None, None]);
 
     step(app.press_key("space"));
-    assert_eq!(prop(&app, &props, "paused"), json!(true));
+    wait_prop(&mut app, &props, "paused", |value| value == &json!(true));
     send(&mut app, "pictureLost", json!({ "token": token }));
     assert_eq!(backgrounds(&app), opaque, "AVPlay released this picture");
     state(&mut app, "buffering");
     state(&mut app, "ready");
     assert_eq!(backgrounds(&app), opaque, "reopened while still paused");
-    assert_eq!(prop(&app, &props, "paused"), json!(true));
+    wait_prop(&mut app, &props, "paused", |value| value == &json!(true));
 
     step(app.press_key("space"));
-    assert_eq!(prop(&app, &props, "paused"), json!(false));
+    wait_prop(&mut app, &props, "paused", |value| value == &json!(false));
     assert_eq!(backgrounds(&app), opaque, "resume is not render evidence");
     send(&mut app, "firstRender", json!({ "token": token }));
     assert_eq!(backgrounds(&app), [None, None]);
@@ -497,7 +488,7 @@ fn avplay_picture_loss_covers_the_backdrop_until_the_same_source_renders_again()
         "a stale error kept the picture"
     );
     assert_eq!(player(&app), id, "the player surface stayed mounted");
-    assert_eq!(prop(&app, &props, "source"), source);
+    assert_eq!(current_source(&mut app, &props), source);
     assert_eq!(opens(), opened, "Patina kept the source and token");
     send(
         &mut app,
@@ -602,11 +593,11 @@ fn a_replaced_source_cannot_change_desktop_stream_information() {
     let app = &mut fixture.app;
     let published = &fixture.seen;
     let wait_for_source = |app: &mut Headless, name: &str, url: &str| {
-        step(app.wait_outside(name, Duration::from_secs(5), || {
-            published.has_published_source(0)
-                && crate::support::upstream_source(&published.prop(0, "source"))["url"] == url
-        }));
-        published.prop(0, "source")["token"].as_u64().unwrap()
+        let snapshot = published.wait(app, name, Duration::from_secs(5), |state| {
+            state.has_published_source(0)
+                && crate::support::upstream_source(&state.prop(0, "source"))["url"] == url
+        });
+        snapshot.prop(0, "source")["token"].as_u64().unwrap()
     };
 
     let first_channel = "id:guide-ui >> text:Desk 03";
@@ -755,7 +746,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
         }),
     );
     assert_eq!(opens(), before + 1, "nothing else opened");
-    let source = prop(&app, &props, "source");
+    let source = current_source(&mut app, &props);
     assert_eq!(source["url"], one.as_str());
     assert_eq!(
         (&source["live"], &source["reconnect"]),
@@ -814,9 +805,9 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
             opens() >= before + 2
         }),
     );
-    wait_live_reload(&mut app, &props, &source, true);
+    let retry = wait_live_reload(&mut app, &props, &source, true);
     assert_eq!(opens(), before + 2, "the retry reopened it");
-    assert_eq!(prop(&app, &props, "source")["reconnect"], json!(true));
+    assert_eq!(retry["reconnect"], json!(true));
     state(&mut app, "ready");
     step(app.wait_for_gone("text:Reconnecting…", Duration::from_secs(1)));
 
@@ -870,7 +861,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
 
     // OK tries again at once: a new session, the card gone.
     let before = opens();
-    let previous = prop(&app, &props, "source");
+    let previous = current_source(&mut app, &props);
     step(app.press_key("enter"));
     step(app.wait_for_gone("text:/^Can't play/", Duration::from_secs(1)));
     step(
@@ -891,7 +882,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     step(app.press_key("space"));
     step(app.wait_for_gone("text:PAUSED", Duration::from_secs(1)));
     let before = opens();
-    let previous = prop(&app, &props, "source");
+    let previous = current_source(&mut app, &props);
     send(
         &mut app,
         "error",
@@ -913,11 +904,11 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     // A blocked HTTPS-to-HTTP redirect stops immediately with a clear error
     // and an action that enables the setting and retries (#722).
     assert_eq!(
-        prop(&app, &props, "source")["allowHttpsDowngrade"],
+        current_source(&mut app, &props)["allowHttpsDowngrade"],
         json!(false)
     );
     let before = opens();
-    let previous = prop(&app, &props, "source");
+    let previous = current_source(&mut app, &props);
     send(
         &mut app,
         "error",
@@ -954,7 +945,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     // Try again; a stream that never plays gives the fast attempts, then
     // the card (retrying behind it).
     let before = opens();
-    let previous = prop(&app, &props, "source");
+    let previous = current_source(&mut app, &props);
     step(app.press_key("enter"));
     step(app.wait_for_gone("text:/^Can't play/", Duration::from_secs(1)));
     step(app.wait_outside(
@@ -965,7 +956,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     wait_live_reload(&mut app, &props, &previous, false);
     for attempt in 0..6 {
         let before = opens();
-        let previous = prop(&app, &props, "source");
+        let previous = current_source(&mut app, &props);
         network_error(&mut app);
         run(&mut app, Duration::from_secs(5));
         if attempt < 5 {
@@ -982,7 +973,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
 
     // A refusal names the provider's limit when it is not known.
     let before = opens();
-    let previous = prop(&app, &props, "source");
+    let previous = current_source(&mut app, &props);
     step(app.press_key("enter"));
     step(app.wait_for_gone("text:/^Can't play/", Duration::from_secs(1)));
     step(app.wait_outside(
@@ -993,7 +984,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     wait_live_reload(&mut app, &props, &previous, false);
     for attempt in 0..6 {
         let before = opens();
-        let previous = prop(&app, &props, "source");
+        let previous = current_source(&mut app, &props);
         send(
             &mut app,
             "error",
@@ -1027,7 +1018,9 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     send(&mut app, "tracks", tracks());
     send(&mut app, "tracks", tracks());
     send(&mut app, "position", json!({ "ms": 4000 }));
-    assert_eq!(prop(&app, &props, "videoTrack"), json!("auto"));
+    wait_prop(&mut app, &props, "videoTrack", |value| {
+        value == &json!("auto")
+    });
     strip(&mut app);
     for _ in 0..5 {
         step(app.press_key("right"));
@@ -1037,7 +1030,9 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     step(app.press_key("down"));
     step(app.press_key("enter"));
     app.settle();
-    let video = prop(&app, &props, "videoTrack");
+    let video = wait_prop(&mut app, &props, "videoTrack", |v| {
+        matches!(v.as_str(), Some("v1" | "v2"))
+    });
     assert!(video == json!("v1") || video == json!("v2"), "{video}");
     // Subtitles by a tap on the strip: on.
     strip(&mut app);
@@ -1045,7 +1040,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     step(app.press_key("down"));
     step(app.press_key("enter"));
     app.settle();
-    assert_eq!(prop(&app, &props, "textTrack"), json!("t1"));
+    wait_prop(&mut app, &props, "textTrack", |value| value == &json!("t1"));
     // The strip's other buttons by taps, each opening its chooser or
     // screen: the audio track, the sound's delay, the picture size, the
     // sleep timer (set, then off again), the favorite, Search, the
@@ -1058,12 +1053,18 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
         app.settle();
     };
     pick_next(&mut app, "/^Audio · /");
-    assert_eq!(prop(&app, &props, "audioTrack"), json!("a2"));
+    wait_prop(&mut app, &props, "audioTrack", |value| {
+        value == &json!("a2")
+    });
     pick_next(&mut app, "Audio delay · 0 ms");
-    assert_ne!(prop(&app, &props, "audioDelay"), json!(0));
-    let normal = prop(&app, &props, "pictureSize");
+    wait_prop(&mut app, &props, "audioDelay", |v| {
+        v.as_i64().is_some_and(|ms| ms != 0)
+    });
+    let normal = wait_prop(&mut app, &props, "pictureSize", |v| !v.is_null());
     pick_next(&mut app, "Picture size · Normal");
-    assert_ne!(prop(&app, &props, "pictureSize"), normal);
+    wait_prop(&mut app, &props, "pictureSize", |v| {
+        !v.is_null() && v != &normal
+    });
     pick_next(&mut app, "Sleep timer · Off");
     strip(&mut app);
     step(app.press("text:/^Sleep timer · 15/"));
@@ -1091,8 +1092,12 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     step(app.wait_for("id:player-banner >> text:/Test Channel One$/"));
     wait_live_source(&mut app, &props, &one);
     app.settle();
-    assert_eq!(prop(&app, &props, "videoTrack"), json!("auto"));
-    assert_eq!(prop(&app, &props, "textTrack"), json!("off"));
+    wait_prop(&mut app, &props, "videoTrack", |value| {
+        value == &json!("auto")
+    });
+    wait_prop(&mut app, &props, "textTrack", |value| {
+        value == &json!("off")
+    });
 
     // --- The remote's other keys ------------------------------------------
     // Right: the most recent channel (Two); ⏮ (P) the one before (One).
@@ -1114,7 +1119,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     // A live stream the server closed reconnects at once.
     state(&mut app, "ready");
     let before = opens();
-    let previous = prop(&app, &props, "source");
+    let previous = current_source(&mut app, &props);
     state(&mut app, "ended");
     run(&mut app, Duration::from_millis(100));
     step(
@@ -1127,7 +1132,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     state(&mut app, "ready");
     // The guide over the video (`G`) hides the status layer; again: the
     // guide alone, OK full screen again.
-    let previous = prop(&app, &props, "source");
+    let previous = current_source(&mut app, &props);
     network_error(&mut app);
     run(&mut app, Duration::from_millis(1500));
     step(app.wait_for("text:Reconnecting…"));
@@ -1169,7 +1174,9 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     // Stop (long Back): nothing plays, the guide.
     step(app.press_remote(nsh_tv::RemoteKey::Stop));
     step(app.wait_for("role:grid[All channels]"));
+    let before_archive = wait_prop(&mut app, &props, "source", Value::is_null);
     assert!(!iptv_app::player_has_source(0), "stopped");
+    let requests = iptv_app::main_tune_requests();
     let before = opens();
     step(app.press_remote(nsh_tv::RemoteKey::Stop));
     assert_eq!(opens(), before, "nothing to stop");
@@ -1179,13 +1186,18 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     step(app.press_key("mod+left"));
     step(app.press_key("mod+left"));
     step(app.wait_for("text:/^Show -[5-7][0-9]$/"));
-    let before_archive = prop(&app, &props, "source");
+    // The retained page has arrived. Check the repeated Stop through
+    // that transition before deliberately starting catch-up.
+    assert_eq!(iptv_app::main_tune_requests(), requests);
+    assert_eq!(opens(), before);
+    assert!(!iptv_app::player_has_source(0));
     step(app.press_key("enter"));
     step(app.wait_for("text:CATCH-UP"));
     let older_archive = wait_archive_source(&mut app, &props, &before_archive, false);
     state(&mut app, "ready");
     step(app.press_remote(nsh_tv::RemoteKey::Stop));
     step(app.wait_for("role:grid[All channels]"));
+    wait_prop(&mut app, &props, "source", Value::is_null);
     // Two programs back on channel one, OK replays it.
     step(app.press_key("home"));
     step(app.press_key("left"));
@@ -1220,7 +1232,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     );
     // It gives up after the fast attempts: the card says how many.
     for attempt in 0..6 {
-        let previous = prop(&app, &props, "source");
+        let previous = current_source(&mut app, &props);
         network_error(&mut app);
         run(&mut app, Duration::from_secs(5));
         // The first retry already ran above; four further native loads use
@@ -1237,7 +1249,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     // Try again, then a seek: Right chooses five minutes on, which opens
     // once the keys pause.
     let before = opens();
-    let previous = prop(&app, &props, "source");
+    let previous = current_source(&mut app, &props);
     step(app.press_key("enter"));
     step(app.wait_for_gone("text:/^Can't play/", Duration::from_secs(1)));
     step(app.wait_outside(
@@ -1248,7 +1260,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     wait_archive_source(&mut app, &props, &previous, false);
     state(&mut app, "ready");
     let before = opens();
-    let previous = prop(&app, &props, "source");
+    let previous = current_source(&mut app, &props);
     step(app.press_key("right"));
     step(app.wait_for("text:/^⇢/"));
     run(&mut app, Duration::from_secs(1));
@@ -1261,7 +1273,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     wait_archive_source(&mut app, &props, &previous, false);
     assert_eq!(opens(), before + 1, "the archive reopened at the seek");
     // Left: five minutes back.
-    let previous = prop(&app, &props, "source");
+    let previous = current_source(&mut app, &props);
     step(app.press_key("left"));
     step(app.wait_for("text:/^⇢/"));
     run(&mut app, Duration::from_secs(1));
@@ -1278,9 +1290,9 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     step(app.wait_for("text:The program has ended"));
     step(app.wait_for("text:Next (⏭) returns to live."));
     step(app.press_key("n"));
-    wait_live_source(&mut app, &props, &one);
-    assert_eq!(prop(&app, &props, "source")["live"], json!(true));
-    assert_eq!(prop(&app, &props, "source")["url"], one.as_str());
+    let live = wait_live_source(&mut app, &props, &one);
+    assert_eq!(live["live"], json!(true));
+    assert_eq!(live["url"], one.as_str());
     state(&mut app, "ready");
 
     // --- The card's action cards ------------------------------------------
@@ -1374,7 +1386,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     // The rate Android's renderer measured (`pacing`) replaces the declared
     // one for this source; a declared rate after it, and a report from an
     // earlier source, change nothing.
-    let token = prop(&app, &props, "source")["token"].as_u64().unwrap();
+    let token = current_source(&mut app, &props)["token"].as_u64().unwrap();
     assert!(token > 1, "an earlier source's token exists");
     let pacing = |token: u64, fps: f64| {
         json!({
@@ -1408,18 +1420,23 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     );
     // Mute, then the desktop's volume along its bar.
     step(app.press("label:Mute"));
-    assert_eq!(prop(&app, &props, "muted"), json!(true));
+    wait_prop(&mut app, &props, "muted", |value| value == &json!(true));
     step(app.press("label:Mute"));
-    assert_eq!(prop(&app, &props, "muted"), json!(false));
+    wait_prop(&mut app, &props, "muted", |value| value == &json!(false));
     let bar = touch_area(&app, |w, h| w == 96.0 && h == 24.0);
     step(app.drag(&bar, Point::new(px(-20.0), px(0.0))));
-    let volume = prop(&app, &props, "volume").as_u64().unwrap();
-    assert!(volume < 100, "volume {volume}");
+    let volume = wait_prop(&mut app, &props, "volume", |v| {
+        v.as_u64().is_some_and(|n| n < 100)
+    })
+    .as_u64()
+    .unwrap();
     // The keyboard's volume keys step it.
     step(app.press_key("ctrl+up"));
-    assert!(prop(&app, &props, "volume").as_u64().unwrap() > volume);
+    wait_prop(&mut app, &props, "volume", |v| {
+        v.as_u64().is_some_and(|n| n > volume)
+    });
     step(app.press_key("ctrl+down"));
-    assert_eq!(prop(&app, &props, "volume").as_u64().unwrap(), volume);
+    wait_prop(&mut app, &props, "volume", |v| v.as_u64() == Some(volume));
     // More opens the track chooser.
     step(app.play_bar_option("Subtitles and tracks"));
     step(app.wait_for("text:Subtitles"));
@@ -1447,7 +1464,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     );
     step(app.wait_for("text:Try again"));
     let before = opens();
-    let previous = prop(&app, &props, "source");
+    let previous = current_source(&mut app, &props);
     step(app.press("text:Try again"));
     step(app.wait_for_gone("text:Try again", Duration::from_secs(1)));
     step(
@@ -1455,13 +1472,13 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
             opens() > before
         }),
     );
-    wait_live_reload(&mut app, &props, &previous, false);
+    let retry = wait_live_reload(&mut app, &props, &previous, false);
     assert_eq!(opens(), before + 1, "tried again");
     state(&mut app, "ready");
     // The closed source's last report comes after the reopen and counts in
     // its one log line, written once the new source reports.
     send(&mut app, "pacing", pacing(token, 25.0));
-    let reopened = prop(&app, &props, "source")["token"].as_u64().unwrap();
+    let reopened = retry["token"].as_u64().unwrap();
     assert!(reopened > token);
     let session_logged = |token: u64| {
         LOG.0
@@ -1491,7 +1508,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     step(app.press_key("home"));
     step(app.press_key("left"));
     step(app.press_key("left"));
-    let before_archive = prop(&app, &props, "source");
+    let before_archive = current_source(&mut app, &props);
     step(app.press_key("enter"));
     step(app.wait_for("text:CATCH-UP"));
     wait_archive_source(&mut app, &props, &before_archive, false);
@@ -1499,7 +1516,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     step(app.press("label:Video"));
     step(app.wait_for("label:Fast-forward"));
     let before = opens();
-    let previous = prop(&app, &props, "source");
+    let previous = current_source(&mut app, &props);
     step(app.press("label:Fast-forward"));
     run(&mut app, Duration::from_secs(1));
     step(
@@ -1533,7 +1550,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     }
     step(app.press("id:play-bar-more"));
     step(app.wait_for("id:chooser-items >> text:Fast-forward"));
-    let previous = prop(&app, &props, "source");
+    let previous = current_source(&mut app, &props);
     step(app.press("id:chooser-items >> text:Rewind"));
     run(&mut app, Duration::from_secs(1));
     step(
@@ -1553,7 +1570,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
         "catch-up shows the interactive timeline row"
     );
     let line = touch_area(&app, |w, h| h == 20.0 && w > 100.0);
-    let previous = prop(&app, &props, "source");
+    let previous = current_source(&mut app, &props);
     step(app.drag(&line, Point::new(px(60.0), px(0.0))));
     app.settle();
     step(
@@ -1581,6 +1598,11 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     step(app.wait_for("id:pip-video"));
     step(app.press_remote(nsh_tv::RemoteKey::Stop));
     step(app.wait_for_gone("id:pip-video", Duration::from_secs(1)));
+    step(app.wait_outside(
+        "compact main playback stopped on remote Stop",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(0),
+    ));
     assert!(!iptv_app::player_has_source(0));
 }
 

@@ -11,6 +11,7 @@
 
 use crate::Headless;
 use crate::personalization::step;
+use std::cell::{OnceCell, RefCell};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -53,6 +54,31 @@ impl<T> Recorded<T> {
 }
 
 impl<T: Clone> Recorded<T> {
+    /// The wait may recheck its predicate, and a writer can run between
+    /// the successful poll and the caller resuming. Preserve that poll's
+    /// value while the predicate and clone still share a lock.
+    #[track_caller]
+    fn snapshot<C>(
+        &self,
+        done: impl FnMut(&C, &T) -> bool,
+        wait: impl FnOnce(&dyn Fn(&C) -> bool) -> Result<(), String>,
+    ) -> T {
+        let matched = OnceCell::new();
+        let done = RefCell::new(done);
+        step(wait(&|context| {
+            if matched.get().is_none() {
+                let state = self.state();
+                if done.borrow_mut()(context, &state) {
+                    matched.get_or_init(|| state.clone());
+                }
+            }
+            matched.get().is_some()
+        }));
+        matched
+            .into_inner()
+            .expect("wait succeeded without a match")
+    }
+
     /// Waits until `done` holds for what was recorded (the app's clock
     /// fixed, as [`Headless::wait_outside`]), `timeout` at most; then what
     /// was recorded, to assert on.
@@ -64,8 +90,25 @@ impl<T: Clone> Recorded<T> {
         timeout: Duration,
         mut done: impl FnMut(&T) -> bool,
     ) -> T {
-        step(app.wait_outside(what, timeout, || done(&self.state())));
-        self.state().clone()
+        self.snapshot(
+            |_, value| done(value),
+            |poll| app.wait_outside(what, timeout, || poll(&())),
+        )
+    }
+
+    /// Match the screen and recorded state on the same poll. As with
+    /// Headless::wait_until, use this when the screen is part of the evidence.
+    #[track_caller]
+    pub(crate) fn wait_with_screen(
+        &self,
+        app: &mut Headless,
+        what: &str,
+        timeout: Duration,
+        done: impl Fn(&nsh_testing::Screen, &T) -> bool,
+    ) -> T {
+        self.snapshot(done, |poll| {
+            app.wait_until(what, timeout, |screen| poll(screen))
+        })
     }
 
     /// Whether `done` already holds once the batches the app sent so far
@@ -87,7 +130,104 @@ impl<T: Clone> Recorded<T> {
         max_app_time: Duration,
         done: impl Fn(&T) -> bool,
     ) -> T {
-        step(app.run_until(what, max_app_time, |_| done(&self.state())));
-        self.state().clone()
+        self.snapshot(
+            |_, value| done(value),
+            |poll| app.run_until(what, max_app_time, poll),
+        )
+    }
+}
+
+#[test]
+fn a_writer_after_the_match_cannot_replace_the_returned_observation() {
+    let observed = Recorded::<usize>::default();
+    let result = observed.snapshot(
+        |&ready, &source| ready && source == 2,
+        |poll| {
+            assert!(!poll(&true));
+            observed.record(|source| *source = 2);
+            assert!(!poll(&false));
+            assert!(poll(&true));
+            observed.record(|source| *source = 3);
+            assert!(poll(&false));
+            Ok(())
+        },
+    );
+    assert_eq!(result, 2);
+}
+
+mod contract {
+    use super::*;
+    use nsh_core::element::{Root, signal};
+    use nsh_core::prelude::*;
+    use nsh_engine::EngineConfig;
+
+    // Separate actions force the engine acknowledgement to precede the
+    // observed source batch without relying on the scheduler.
+    #[component]
+    fn TuneApp() -> impl IntoElement {
+        let engine = signal(1usize);
+        let shown = signal(1usize);
+        view()
+            .child(text(move || format!("Engine {}", engine.get())))
+            .child(text(move || format!("Source {}", shown.get())))
+            .child(
+                view()
+                    .test_id("open")
+                    .on_press(move || engine.set(2))
+                    .child(text("Open")),
+            )
+            .child(
+                view()
+                    .test_id("apply")
+                    .on_press(move || shown.set(engine.get()))
+                    .child(text("Apply")),
+            )
+    }
+
+    #[test]
+    fn observer_wait_replays_tune_prefixes() {
+        let Some(_home) = isolated!() else { return };
+        const TRACES: &str = include_str!("../../../../contracts/stability/observer-traces.tsv");
+        const WAIT: Duration = Duration::from_secs(5);
+        let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<TuneApp>())).unwrap();
+        let observed = Recorded::<usize>::default();
+        let sink = observed.clone();
+        app.observe(move |_, batch| {
+            for item in &batch.items {
+                if let nsh_core::MountItem::Text { text, .. } = item
+                    && let Some(value) = text.visible_text().strip_prefix("Source ")
+                {
+                    sink.record(|source| *source = value.parse().unwrap());
+                }
+            }
+        });
+        let positive = TRACES.lines().take_while(|line| !line.starts_with('N'));
+        assert_eq!(positive.clone().count(), 3);
+        for line in positive {
+            let (prefix, expected) = line.split_once('\t').unwrap();
+            match prefix {
+                "-" => app.wait_for("text:Engine 1").unwrap(),
+                "O" => {
+                    app.press("id:open").unwrap();
+                    app.wait_for("text:Engine 2").unwrap();
+                }
+                "OB" => app.press("id:apply").unwrap(),
+                _ => panic!("unknown observer prefix {prefix}"),
+            }
+            let engine = if app.screen().matches("text:Engine 2").unwrap() {
+                2
+            } else {
+                1
+            };
+            let source = observed.wait(&mut app, "source batch", WAIT, |&id| {
+                if prefix == "OB" { id == 2 } else { id != 0 }
+            });
+            let ready = observed.holds(&mut app, |&id| id == 2);
+            assert_eq!(
+                format!("{engine}\t{source}\t{}", u8::from(ready)),
+                expected,
+                "after {prefix}"
+            );
+        }
     }
 }

@@ -76,7 +76,6 @@ fn enter(app: &mut Headless) {
         step(app.press_key("right"));
     }
     step(app.press_key("enter"));
-    app.idle(Duration::from_millis(300)).unwrap();
     step(app.wait_for(COMPACT));
     assert!(pip_open(app), "the main window is the compact window");
 }
@@ -105,11 +104,11 @@ fn back_in_app(app: &mut Headless) {
 
 #[test]
 fn native_pip_reports_remove_and_restore_the_control_without_reopening_playback() {
+    use crate::recorded::Recorded;
     use nsh_core::{EventKind, EventPayload, MountItem};
-    use std::sync::{Arc, Mutex};
 
     let Some(home) = isolated!() else { return };
-    let native = Arc::new(Mutex::new(None));
+    let native = Recorded::default();
     let observed = native.clone();
     let mut config = EngineConfig {
         viewport: Size::new(px(960.0), px(540.0)),
@@ -122,7 +121,7 @@ fn native_pip_reports_remove_and_restore_the_control_without_reopening_playback(
             if let MountItem::Component { id, name } = item
                 && name.as_ref() == "tv.player"
             {
-                *observed.lock().unwrap() = Some(*id);
+                observed.record(|node| *node = Some(*id));
             }
         }
     });
@@ -145,8 +144,12 @@ fn native_pip_reports_remove_and_restore_the_control_without_reopening_playback(
     step(app.wait_for(STRIP));
     step(app.wait_for(PIP));
     let node = native
-        .lock()
-        .unwrap()
+        .wait(
+            app,
+            "persistent player mounted",
+            Duration::from_secs(5),
+            Option::is_some,
+        )
         .expect("the persistent player was observed");
     let opens = iptv_app::player_opens(0);
     // A host without the window, or a TV whatever it says: the strip has
@@ -201,6 +204,7 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     // A desktop app: it has windows of its own.
     config.environment.os = Os::Linux;
     let mut app = Headless::start_controlled(config).unwrap();
+    let players = crate::tv_shared_controls::record_players(&mut app);
     crate::browse_fixture::pick_playlist(&mut app, home.path(), PLAYLIST);
 
     step(app.wait_for("id:wizard-welcome"));
@@ -220,13 +224,46 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     // Tune the channel in the preview, then go full screen.
     crate::browse_fixture::choose_fullscreen(&mut app);
     step(app.wait_for("id:player-banner"));
+    let original = players.first_player(&mut app);
+    let initial_compact = pip_open(&mut app);
     let before = main_size(&mut app);
     let opens = iptv_app::player_opens(0);
+
+    // Stopping and reopening a stream must also preserve the mounted surface.
+    let enter_compact = |app: &mut Headless| {
+        enter(app);
+        crate::tv_shared_controls::persistent(app, &players, original);
+    };
 
     // The main window itself turns compact: titled as browsers title
     // theirs, frameless and floating, 600 wide in 16:9; only its video and
     // the compact controls; no other window, and no stream opened for it.
-    enter(&mut app);
+    enter_compact(&mut app);
+    let compact = pip_open(&mut app);
+    let current = app
+        .screen()
+        .layout_nodes()
+        .iter()
+        .find(|node| node.test_id.as_deref() == Some("video-player") && !node.hidden)
+        .expect("visible player after the compact controls mounted")
+        .id;
+    const TRACES: &str = include_str!("../../../../contracts/stability/teardown-traces.tsv");
+    assert_eq!(TRACES.lines().count(), 3);
+    for line in TRACES.lines() {
+        let (trace, expected) = line.split_once('\t').unwrap();
+        let (player, ready) = match trace {
+            "-" => (original, initial_compact),
+            "S" => (current, compact),
+            // Inject a different identity while keeping the real compact
+            // controls. This is a negative control, not another app launch.
+            "R" => (original ^ 1, compact),
+            _ => panic!("unknown teardown trace {trace}"),
+        };
+        let identity = if player == original { 1 } else { 2 };
+        let accepted = ready && player == original;
+        let actual = format!("{identity}\t{}\t{}", u8::from(ready), u8::from(accepted));
+        assert_eq!(actual, expected, "teardown after {trace}");
+    }
     let attributes = last_titled_attributes(&app);
     assert_eq!(attributes.title.as_deref(), Some("Picture-in-Picture"));
     assert_eq!(attributes.frame, Some(WindowFrameStyle::None));
@@ -274,11 +311,12 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     // player full screen, the same stream.
     step(app.back());
     back_in_app(&mut app);
+    crate::tv_shared_controls::persistent(&app, &players, original);
     assert_eq!(main_size(&mut app), before);
     assert_eq!(iptv_app::player_opens(0), opens, "the same stream");
 
     // The window's own controls show while the pointer moves over it.
-    enter(&mut app);
+    enter_compact(&mut app);
     assert!(
         !app.screen().matches("id:pip-back").unwrap(),
         "hidden at rest"
@@ -291,23 +329,26 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     step(app.wait_for("label:Pause"));
     step(app.press("id:pip-back"));
     back_in_app(&mut app);
+    crate::tv_shared_controls::persistent(&app, &players, original);
 
     // Escape in the window.
-    enter(&mut app);
+    enter_compact(&mut app);
     step(app.press_key("escape"));
     back_in_app(&mut app);
+    crate::tv_shared_controls::persistent(&app, &players, original);
 
     // A double click on it.
-    enter(&mut app);
+    enter_compact(&mut app);
     step(app.press("id:pip-video"));
     step(app.press("id:pip-video"));
     back_in_app(&mut app);
+    crate::tv_shared_controls::persistent(&app, &players, original);
     assert_eq!(main_size(&mut app), before);
     assert_eq!(iptv_app::player_opens(0), opens, "never reopened");
 
     // Its ✕: playback stops and the window comes back on its guide, as it
     // was; Patina goes on.
-    enter(&mut app);
+    enter_compact(&mut app);
     step(app.hover("id:pip-video"));
     step(app.press("id:pip-close"));
     step(app.wait_outside(
@@ -328,7 +369,7 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     // The system closing it (Super+W) does the same, and never quits.
     crate::browse_fixture::choose_fullscreen(&mut app);
     step(app.wait_for("id:player-banner"));
-    enter(&mut app);
+    enter_compact(&mut app);
     step(app.press_window_close("main"));
     step(app.wait_outside(
         "compact main playback stopped on close",

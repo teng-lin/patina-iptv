@@ -33,7 +33,7 @@ use std::{
 
 const KEY: [u8; 32] = [0x71; 32];
 const TITLE: &str = "Synthetic Amber Live";
-type GuideBarrier = (Arc<AtomicBool>, mpsc::Receiver<()>);
+type GuideBarrier = (Arc<AtomicBool>, mpsc::Receiver<()>, Duration);
 type Timers = Rc<RefCell<Vec<(Instant, futures_channel::oneshot::Sender<()>)>>>;
 
 struct Server {
@@ -86,9 +86,15 @@ impl Server {
                 }
                 let body = if request.starts_with(b"GET /guide.xml ") {
                     count.fetch_add(1, Ordering::SeqCst);
-                    if let Some((entered, release)) = held.lock().unwrap().take() {
+                    if let Some((entered, release, timeout)) = held.lock().unwrap().take() {
                         entered.store(true, Ordering::SeqCst);
-                        let _ = release.recv_timeout(Duration::from_secs(10));
+                        if release.recv_timeout(timeout).is_err() {
+                            // Cancellation and expiry must never authorize the guide body.
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 503 Guide hold ended without release\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            );
+                            continue;
+                        }
                     }
                     xml.as_str()
                 } else if request.starts_with(b"GET /new.xml ") {
@@ -125,9 +131,12 @@ impl Server {
         SecretUrl::new(format!("http://{}{path}", self.address))
     }
     fn hold_next_guide(&self) -> (Arc<AtomicBool>, mpsc::Sender<()>) {
+        self.hold_next_guide_within(iptv_net::testing::scaled_duration(Duration::from_secs(10)))
+    }
+    fn hold_next_guide_within(&self, timeout: Duration) -> (Arc<AtomicBool>, mpsc::Sender<()>) {
         let entered = Arc::new(AtomicBool::new(false));
         let (release, wait) = mpsc::channel();
-        *self.barrier.lock().unwrap() = Some((entered.clone(), wait));
+        *self.barrier.lock().unwrap() = Some((entered.clone(), wait, timeout));
         (entered, release)
     }
 }
@@ -316,7 +325,9 @@ fn repair_during_old_work(hold_report: bool) {
     let requests = server.guides.load(Ordering::SeqCst);
     handle.hold_reports(false);
     if let Some((_, release)) = download {
-        let _ = release.send(());
+        release
+            .send(())
+            .expect("guide server must still be waiting for release");
     }
     host.drive(old);
     assert_eq!(
@@ -1005,7 +1016,9 @@ fn a_reused_playlist_id_cannot_receive_queued_guide_edits_clear_or_choice() {
         owner.pending_import_completion(id).is_some(),
         "stale guide action canceled the replacement playlist's active guide update"
     );
-    let _ = respond.send(());
+    respond
+        .send(())
+        .expect("guide server must still be waiting for release");
     host.until(|| update_done.get().is_some());
     assert_eq!(update_done.get(), Some(true));
 }
@@ -1912,4 +1925,59 @@ fn check_reads_edited_feeds() {
     host.until(|| server.new_guides.load(Ordering::SeqCst) == 1);
     held.release();
     assert!(host.drive(edit).unwrap());
+}
+
+fn fetch_guide_raw(address: &str) -> String {
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(iptv_net::testing::scaled_duration(
+            Duration::from_secs(5),
+        )))
+        .unwrap();
+    stream
+        .write_all(b"GET /guide.xml HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response
+}
+
+#[test]
+fn held_guide_requires_explicit_release_and_fails_closed_on_drop_or_timeout() {
+    let server = Server::new(1_800_000_000);
+    const TRACES: &str = include_str!("../../../../contracts/stability/release-traces.tsv");
+    assert_eq!(TRACES.lines().count(), 3);
+    for line in TRACES.lines() {
+        let (trace, expected) = line.split_once('\t').unwrap();
+        // Arrange the channel before the request. The hold observes either a
+        // dropped sender, a live silent sender at expiry or a queued release.
+        let (entered, release) = match trace {
+            "HT" => server.hold_next_guide_within(Duration::ZERO),
+            "HD" | "HRP" => server.hold_next_guide(),
+            _ => panic!("unknown guide trace {trace}"),
+        };
+        let released = match trace {
+            "HD" => {
+                drop(release);
+                false
+            }
+            "HRP" => {
+                release.send(()).unwrap();
+                true
+            }
+            _ => false,
+        };
+        let response = fetch_guide_raw(&server.address);
+        assert!(entered.load(Ordering::SeqCst), "missed hold after {trace}");
+        let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+        let status = if headers.starts_with("HTTP/1.1 200 OK") && body.contains(TITLE) {
+            200
+        } else if headers.starts_with("HTTP/1.1 503 ") && body.is_empty() {
+            503
+        } else {
+            panic!("unexpected guide response after {trace}: {response}");
+        };
+        let actual = format!("{}\t{status}", u8::from(released));
+        assert_eq!(actual, expected, "guide reply after {trace}");
+    }
 }

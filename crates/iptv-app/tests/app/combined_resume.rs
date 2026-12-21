@@ -209,6 +209,26 @@ pub(super) fn seed_portal(store: &mut Store, portal: &Portal) -> (SourceId, Stri
     (stalker, channel)
 }
 
+fn observe_streams(app: &mut Headless) -> crate::recorded::Recorded<Vec<String>> {
+    let opened = crate::recorded::Recorded::<Vec<String>>::default();
+    let observed = opened.clone();
+    app.observe(move |_, batch| {
+        for item in &batch.items {
+            if let MountItem::ComponentProps { props, .. } = item {
+                for (key, value) in props {
+                    if key.as_ref() == "source"
+                        && let Some(source) = value.as_ref().map(crate::support::upstream_source)
+                        && let Some(url) = source["url"].as_str()
+                    {
+                        observed.record(|urls| urls.push(url.into()));
+                    }
+                }
+            }
+        }
+    });
+    opened
+}
+
 fn exercise(data: &Path, combined_key: bool) {
     std::fs::create_dir_all(data).unwrap();
     let mut settings = Settings::new();
@@ -248,28 +268,14 @@ fn exercise(data: &Path, combined_key: bool) {
     store.set_all_playlists(true).unwrap();
     drop(store);
 
+    let requests = iptv_app::main_tune_requests();
     let before = iptv_app::player_opens(0);
     let mut app = Headless::start_controlled(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
-    let opened = Arc::new(Mutex::new(Vec::<String>::new()));
-    let observed = opened.clone();
-    app.observe(move |_, batch| {
-        for item in &batch.items {
-            if let MountItem::ComponentProps { props, .. } = item {
-                for (key, value) in props {
-                    if key.as_ref() == "source"
-                        && let Some(source) = value.as_ref().map(crate::support::upstream_source)
-                        && let Some(url) = source["url"].as_str()
-                    {
-                        observed.lock().unwrap().push(url.into());
-                    }
-                }
-            }
-        }
-    });
+    let opened = observe_streams(&mut app);
     step(app.wait_for_within("text:Saved portal channel", IMPORT));
     step(crate::isolated::wait_outside(
         &mut app,
@@ -283,7 +289,14 @@ fn exercise(data: &Path, combined_key: bool) {
     step(app.wait_for_import("text:Ready M3U"));
     assert_eq!(iptv_app::player_opens(0), before);
     assert!(!iptv_app::player_has_source(0));
-    assert!(opened.lock().unwrap().is_empty());
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected main tune request"
+    );
+    opened.never("stream opened before authentication", |urls| {
+        !urls.is_empty()
+    });
     assert_eq!(
         app.screen().count("text:▶").unwrap(),
         0,
@@ -301,18 +314,23 @@ fn exercise(data: &Path, combined_key: bool) {
     // cannot satisfy the wait for the authenticated import.
     portal.recover_auth();
     step(app.wait_for_import("text:Authenticated portal channel"));
-    step(crate::isolated::wait_outside(
+    let opened = opened.wait(
         &mut app,
         "saved portal stream opens after its login",
         IMPORT,
-        || opened.lock().unwrap().iter().any(|url| url == STREAM),
-    ));
+        |urls| urls.iter().any(|url| url == STREAM),
+    );
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests + 1,
+        "one main tune request after login"
+    );
     assert_eq!(
         iptv_app::player_opens(0),
         before + 1,
         "one stream open after login"
     );
-    assert_eq!(opened.lock().unwrap().as_slice(), &[STREAM]);
+    assert_eq!(opened.as_slice(), &[STREAM]);
     assert_eq!(portal.links.load(Ordering::SeqCst), 1);
     assert!(iptv_app::player_has_source(0));
 }
@@ -339,6 +357,15 @@ fn adding_playlist_reauthenticates_a_cached_portal_after_startup_auth_failed() {
     settings
         .set("general.resume_last_channel", Value::Bool(false))
         .unwrap();
+    let switch_delay = Duration::from_millis(
+        settings
+            .duration_ms(
+                iptv_settings::keys::SWITCH_DELAY,
+                &iptv_settings::Target::Global,
+            )
+            .max(0) as u64,
+    );
+    assert!(switch_delay > Duration::ZERO);
     std::fs::write(data.join("settings.json"), settings.to_json_string()).unwrap();
     let portal = Portal::start();
     portal.reject_auth();
@@ -346,11 +373,14 @@ fn adding_playlist_reauthenticates_a_cached_portal_after_startup_auth_failed() {
     let mut store = crate::isolated::open_database(&path).unwrap();
     let (stalker, _) = seed_portal(&mut store, &portal);
     drop(store);
+    let requests = iptv_app::main_tune_requests();
+    let before = iptv_app::player_opens(0);
     let mut app = Headless::start_controlled(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
+    let opened = observe_streams(&mut app);
     step(app.wait_for_within("text:Saved portal channel", IMPORT));
     step(crate::isolated::wait_outside(
         &mut app,
@@ -391,8 +421,14 @@ fn adding_playlist_reauthenticates_a_cached_portal_after_startup_auth_failed() {
     step(app.wait_for("text:Additional.m3u"));
     step(app.press("text:Add playlist"));
     step(app.wait_for_import("text:Playlist added"));
+    step(app.wait_for("text:Watch"));
     step(app.press("text:Watch"));
-    step(app.wait_for_import("text:Authenticated portal channel"));
+    step(app.wait_for_gone("text:Playlist added", IMPORT));
+    step(app.wait_for_import("id:guide-row >> text:Authenticated portal channel"));
+    step(app.wait_for_within("id:guide-row >> text:Ready M3U", IMPORT));
+    // Advance past the configured switch delay so any accidental autoplay or
+    // focus-triggered tune from Watch or catalog refresh would have dispatched.
+    step(app.run_for(switch_delay));
     assert!(
         portal.auth_attempts() > failed_attempts,
         "the cached portal must authenticate again"
@@ -407,8 +443,45 @@ fn adding_playlist_reauthenticates_a_cached_portal_after_startup_auth_failed() {
     );
     assert_eq!(app.screen().count("id:guide-channel-name").unwrap(), 2);
     assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "browsing must not dispatch a main tune request"
+    );
+    assert_eq!(
+        iptv_app::player_opens(0),
+        before,
+        "browsing must not open the main player"
+    );
+    assert!(!iptv_app::player_has_source(0));
+    opened.never("browsing opened a stream", |urls| !urls.is_empty());
+    assert_eq!(
         portal.links.load(Ordering::SeqCst),
         0,
         "browsing does not start a stream"
     );
+
+    // Positive control: explicitly choosing the reauthenticated portal channel
+    // waits for the configured switch delay, then dispatches one tune and
+    // resolves through the portal.
+    step(app.press("id:guide-row >> text:Authenticated portal channel"));
+    step(app.run_for(switch_delay));
+    let opened = opened.wait(
+        &mut app,
+        "explicitly chosen portal channel opens after reauthentication",
+        IMPORT,
+        |urls| urls.iter().any(|url| url == STREAM),
+    );
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests + 1,
+        "explicit selection dispatches one main tune request"
+    );
+    assert_eq!(
+        iptv_app::player_opens(0),
+        before + 1,
+        "explicit selection opens one stream"
+    );
+    assert_eq!(opened.as_slice(), &[STREAM]);
+    assert_eq!(portal.links.load(Ordering::SeqCst), 1);
+    assert!(iptv_app::player_has_source(0));
 }

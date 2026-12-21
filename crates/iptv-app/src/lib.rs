@@ -33,9 +33,9 @@ pub use test_support::sports_nba_fixture::generated_nba_lineup;
 /// Synthetic Premier League scenario controls and matching lineup data.
 #[cfg(feature = "test-support")]
 pub use test_support::sports_premier_league_fixture::{
-    PremierLeagueScenario, generated_premier_league_lineup, move_generated_club_fixture,
-    postpone_generated_club_fixture, premier_league_fixture_requests, premier_league_team_key,
-    release_premier_league_fixtures,
+    PremierLeagueFixtureDecision, PremierLeagueScenario, generated_premier_league_lineup,
+    move_generated_club_fixture, postpone_generated_club_fixture, premier_league_fixture_decisions,
+    premier_league_fixture_requests, premier_league_team_key, release_premier_league_fixtures,
 };
 
 pub mod theme;
@@ -84,12 +84,15 @@ pub use shell::input::keyboard_repeats;
 #[cfg(feature = "test-support")]
 pub use stores::backup::{Pickers, set_pickers_for_test};
 #[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use test_support::app_updates::{app_update_checks_admitted, app_update_gate_checks};
+#[cfg(feature = "test-support")]
 pub use test_support::pages::{mount_page_state, page_state_names};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use test_support::playback::{
     PlaybackContinuation, main_tune_requests, sports_hub_landed, sports_hub_publishes,
-    sports_hub_reloaded, sports_rejections, watch_playback_continuation,
+    sports_hub_reloaded, sports_rejections, tune_requests, watch_playback_continuation,
 };
 /// Whether the hub has the saved Sports preferences (headless tests).
 #[cfg(feature = "test-support")]
@@ -122,6 +125,12 @@ fn native_module(registry: &mut Registry) {
 #[cfg(feature = "test-support")]
 pub fn guide_check_pending(source: iptv_runtime::model::SourceId) -> bool {
     host::host_handle().is_some_and(|owner| owner.guide_check_registered(source))
+}
+
+/// Identity of a waiting guide timer, excluding in-flight reads.
+#[cfg(feature = "test-support")]
+pub fn guide_timer_ticket(source: iptv_runtime::model::SourceId) -> Option<u64> {
+    host::host_handle()?.guide_timer_ticket(source)
 }
 
 #[cfg(feature = "test-support")]

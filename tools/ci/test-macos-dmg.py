@@ -14,6 +14,7 @@ import plistlib
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -24,6 +25,33 @@ SPEC.loader.exec_module(VERIFY)
 SPARKLE_SPEC = importlib.util.spec_from_file_location("macos_sparkle", Path(__file__).with_name("macos-sparkle.py"))
 SPARKLE = importlib.util.module_from_spec(SPARKLE_SPEC)
 SPARKLE_SPEC.loader.exec_module(SPARKLE)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "requires native DiskImages")
+class NativeRelease(unittest.TestCase):
+    def test_release_allows_the_same_backing_file_to_be_attached_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory).resolve() / "Generated test.dmg"
+            # Use the packager's partition map without formatting or mounting a volume.
+            try:
+                result = VERIFY.hdiutil("create", "-quiet", "-size", "64m", "-layout", "GPTSPUD",
+                                        "-partitionType", "Apple_APFS", "-type", "UDIF", image,
+                                        deadline=time.monotonic() + VERIFY.WAIT)
+                self.assertEqual(result.returncode, 0)
+            finally:
+                VERIFY.release_image(image, time.monotonic() + VERIFY.WAIT)
+            for _ in range(2):
+                try:
+                    deadline = time.monotonic() + VERIFY.WAIT
+                    result = VERIFY.hdiutil("attach", "-nomount", "-noverify", "-noautoopen", image,
+                                            deadline=deadline)
+                    self.assertEqual(result.returncode, 0)
+                    self.assertTrue(VERIFY.attached_devices(image, deadline))
+                finally:
+                    VERIFY.release_image(image, time.monotonic() + VERIFY.WAIT)
+                self.assertFalse(VERIFY.attached_devices(image, time.monotonic() + VERIFY.WAIT))
+
+
 class Verification(unittest.TestCase):
     """hdiutil runs once, under a shared lock, after any exclusive holder closes the image."""
 
@@ -33,6 +61,7 @@ class Verification(unittest.TestCase):
         self.image = str(Path(directory.name).resolve() / "Patina test image.dmg")
         Path(self.image).write_bytes(b"generated image")
         self.calls = []
+        self.timeouts = []
         self.opened = []
         self.devices = []
         self.detaching = False
@@ -62,6 +91,15 @@ class Verification(unittest.TestCase):
             self.assertEqual(kwargs["env"]["LC_ALL"], "C")
             argv = [str(argument) for argument in argv]
             self.calls.append(argv)
+            timeout = kwargs["timeout"]
+            self.assertGreater(timeout, 0)
+            self.timeouts.append(timeout)
+
+            def status():
+                value = statuses.get(argv[1], 0)
+                if value == "timeout":
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                return value
             if argv[0] == "lsof":
                 self.assert_no_probe_open()
                 if "+f" in argv:
@@ -78,18 +116,18 @@ class Verification(unittest.TestCase):
                     if self.mount_point:
                         entities[-1]["mount-point"] = self.mount_point
                     images.append({"image-path": self.image, "system-entities": entities})
-                return subprocess.CompletedProcess(argv, 0, plistlib.dumps({"images": images}), b"")
+                return subprocess.CompletedProcess(argv, status(), plistlib.dumps({"images": images}), b"")
             if argv[1] == "detach":
                 self.assert_no_probe_open()
                 self.assertEqual(argv, ["hdiutil", "detach", self.devices[0]])
                 self.detaching = True
-                return subprocess.CompletedProcess(argv, statuses.get("detach", 0), "", statuses.get("detach_error", ""))
+                return subprocess.CompletedProcess(argv, status(), "", statuses.get("detach_error", ""))
             self.assertEqual(self.devices, [])
             # No process can take the image exclusively while hdiutil reads it.
             self.assertTrue(self.exclusive_is_refused())
-            code = statuses.get(argv[1], 0)
             if argv[1] == "attach":
                 self.devices.extend(self.attach_devices)
+            code = status()
             return subprocess.CompletedProcess(argv, code, f"{argv[1]} output\n", "failed\n" if code else "")
         return run
 
@@ -139,10 +177,12 @@ class Verification(unittest.TestCase):
         holder = open(self.image, "rb")
         self.addCleanup(holder.close)
         VERIFY.fcntl.flock(holder, VERIFY.fcntl.LOCK_EX)
-        ticks = iter(range(0, 1000, 30))
-        with patch.object(VERIFY.time, "monotonic", side_effect=lambda: next(ticks)), \
+        with patch.object(VERIFY.time, "monotonic", return_value=0) as clock, \
                 self.assertRaisesRegex(SystemExit, "stayed locked exclusively for 60s(.|\n)*generated-holder 42"):
-            self.run_main([self.image])
+            def advance(seconds):
+                clock.return_value += seconds
+
+            self.run_main([self.image], sleep=advance)
         self.assertEqual(self.hdiutil_calls(), [])
 
     def test_verify_detaches_the_created_image_before_acquiring_the_lock(self):
@@ -170,27 +210,48 @@ class Verification(unittest.TestCase):
         self.addCleanup(holder.close)
         VERIFY.fcntl.flock(holder, VERIFY.fcntl.LOCK_SH)
         waits = []
+        observed = []
+
+        def observe(prefix, *, reused=False):
+            # hdiutil is simulated, but each exclusive probe uses the actual backing file.
+            locked = self.exclusive_is_refused()
+            if reused:
+                self.assertFalse(self.devices)
+                self.assertFalse(locked)
+            phase = 2 if reused else int(self.detaching)
+            observed.append(f"{prefix}\t{int(not self.detaching)}\t{int(bool(self.devices))}\t{int(locked)}\t{phase}")
 
         def finish_detaching(seconds):
             self.assert_no_probe_open()
             self.assertTrue(self.detaching)
             waits.append(seconds)
             if self.devices:
+                observe("D")
                 self.devices.clear()
+                observe("DG")
             else:
                 holder.close()
+                observe("DGU")
 
+        observe("-")
         code, _, _ = self.run_main([self.image, "--detach"], sleep=finish_detaching)
         self.assertEqual(code, 0)
+        self.assert_no_probe_open()
+        # Reuse requires both deregistration and an exclusive lock after handoff.
+        observe("DGUR", reused=True)
+        table = SCRIPT.parents[2] / "contracts/stability/image-traces.tsv"
+        self.assertEqual(observed, table.read_text(encoding="utf-8").splitlines())
         self.assertEqual(waits, [VERIFY.POLL, VERIFY.POLL])
         self.assertEqual(self.hdiutil_calls(), [["hdiutil", "detach", "/dev/disk5"]])
 
     def test_detach_that_never_finishes_fails_before_verification(self):
         self.devices = ["/dev/disk5", "/dev/disk5s1"]
-        ticks = iter([0, 30, 60])
-        with patch.object(VERIFY.time, "monotonic", side_effect=lambda: next(ticks)), \
+        with patch.object(VERIFY.time, "monotonic", return_value=0) as clock, \
                 self.assertRaisesRegex(SystemExit, "stayed attached for 60s"):
-            self.run_main([self.image])
+            def advance(seconds):
+                clock.return_value += seconds
+
+            self.run_main([self.image], sleep=advance)
         self.assertEqual(self.hdiutil_calls(), [["hdiutil", "detach", "/dev/disk5"]])
 
     def test_device_that_disappears_during_detach_can_still_be_listed(self):
@@ -288,6 +349,51 @@ class Verification(unittest.TestCase):
                                    sleep=finish_detaching)
         self.assertEqual(code, 3)
         self.assertEqual(self.hdiutil_calls()[-1], ["hdiutil", "detach", "/dev/disk5"])
+
+    def test_release_timeout_names_the_command_and_uses_remaining_budget(self):
+        for operation, expected in (("info", [60]), ("detach", [60, 45])):
+            with self.subTest(operation=operation):
+                self.devices = ["/dev/disk5", "/dev/disk5s1"]
+                self.calls.clear()
+                self.timeouts.clear()
+                ticks = iter([0, 0, 15])
+                with patch.object(VERIFY.time, "monotonic", side_effect=lambda: next(ticks)), \
+                        self.assertRaisesRegex(SystemExit, f"hdiutil {operation} .*timed out"):
+                    self.run_main([self.image, "--detach"], {operation: "timeout"})
+                self.assertEqual(self.timeouts, expected)
+                self.assert_no_probe_open()
+
+    def test_expired_release_budget_does_not_launch_hdiutil(self):
+        with patch.object(VERIFY.time, "monotonic", return_value=5), \
+                patch.object(VERIFY.subprocess, "run") as run, \
+                self.assertRaisesRegex(SystemExit, "hdiutil info .*deadline expired before launch"):
+            VERIFY.release_image(Path(self.image), 5)
+        run.assert_not_called()
+
+    def test_attach_timeout_releases_a_partially_attached_device(self):
+        self.attach_devices = ["/dev/disk5", "/dev/disk5s1"]
+
+        def deregister(_):
+            self.assertTrue(self.detaching)
+            self.assert_no_probe_open()
+            self.devices.clear()
+
+        with self.assertRaisesRegex(SystemExit, "hdiutil attach .*timed out"):
+            self.run_main([self.image, "--attach", "/generated/mount"], {"attach": "timeout"},
+                          sleep=deregister)
+        self.assertEqual(self.hdiutil_calls()[-1], ["hdiutil", "detach", "/dev/disk5"])
+        self.assertEqual(self.devices, [])
+        self.assertFalse(self.exclusive_is_refused())
+
+    def test_attach_timeout_reports_a_cleanup_timeout_too(self):
+        self.attach_devices = ["/dev/disk5", "/dev/disk5s1"]
+        with self.assertRaises(SystemExit) as failure:
+            self.run_main([self.image, "--attach", "/generated/mount"],
+                          {"attach": "timeout", "detach": "timeout"})
+        primary, cleanup = str(failure.exception).splitlines()
+        self.assertRegex(primary, "hdiutil attach .*timed out")
+        self.assertRegex(cleanup, "Cleanup failed .*hdiutil detach .*timed out")
+        self.assert_no_probe_open()
 
     def test_both_scripts_use_the_same_mount_lifecycle(self):
         for name in ("package-macos.sh", "smoke-macos-dmg.sh"):

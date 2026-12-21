@@ -239,7 +239,10 @@ fn predicate(files: &[Scanned<'_>], file: usize, span: (usize, usize)) -> Predic
 fn screen_ignoring_waits(files: &[Scanned<'_>]) -> (Vec<String>, Vec<String>) {
     // Waits: (callee, index of the predicate among its arguments, whether
     // it is called as a method, so `self` is no argument).
-    let mut waits: Vec<(String, usize, bool)> = vec![("wait_until".into(), 2, false)];
+    let mut waits: Vec<(String, usize, bool)> = vec![
+        ("wait_until".into(), 2, false),
+        ("wait_with_screen".into(), 3, false),
+    ];
     let mut ignoring = Vec::new();
     let mut unknown = Vec::new();
     let mut checked = 0;
@@ -341,11 +344,13 @@ fn screen_ignoring(source: &str) -> (usize, usize) {
 fn unused_screen_wait_until_detector_catches_external_polls() {
     let source = "
         app.wait_until(\"screen\", WAIT, |s| s.matches(\"id:ok\").unwrap());
+        seen.wait_with_screen(app, \"both\", WAIT, |s, obs| s.shows(\"ok\") && obs.ready);
+        seen.wait_with_screen(app, \"unused\", WAIT, |_, obs| obs.ready);
         app.wait_until(\"fake\", Duration::from_secs(5), |_| ready());
         fixture.app.wait_until(\"moved\", WAIT, move |_screen| flag.load());
         app.wait_outside(\"ok\", WAIT, || ready());
     ";
-    assert_eq!(screen_ignoring(source), (2, 0));
+    assert_eq!(screen_ignoring(source), (3, 0));
 }
 
 #[test]
@@ -437,6 +442,33 @@ fn unused_screen_wait_until_detector_follows_helpers_and_reports_unknown_forms()
     assert_eq!(screen_ignoring(source), (2, 2));
 }
 
+/// A dropped submit leaves the database empty too. Recognize the adjacent
+/// statements in the app harness, without inferring what a helper does or
+/// treating an unrelated empty collection as a database read.
+fn empty_database_after_submit(submit: &[&str]) -> bool {
+    let Some(tail) = submit.get(group_end(submit, 2) + 1..) else {
+        return false;
+    };
+    let assertion = match tail {
+        [")", ";", rest @ ..] | [".", "unwrap", "(", ")", ";", rest @ ..] => rest,
+        _ => return false,
+    };
+    if !assertion.starts_with(&["assert", "!", "("]) {
+        return false;
+    }
+    let Some(&(start, end)) = call_arguments(assertion, 2).first() else {
+        return false;
+    };
+    let condition = &assertion[start..end];
+    matches!(
+        condition,
+        ["open_database", "(", ..] | ["crate", "::", "isolated", "::", "open_database", "(", ..]
+    ) && !condition
+        .windows(2)
+        .any(|w| matches!(w, ["&", "&"] | ["|", "|"]))
+        && condition.ends_with(&[".", "is_empty", "(", ")"])
+}
+
 /// Keep legacy waits local to the function that needs them. Removing a sleep
 /// in one scenario must never buy a sleep in another, even in the same file.
 fn stability_counts(file: &Scanned<'_>) -> BTreeMap<String, usize> {
@@ -453,6 +485,24 @@ fn stability_counts(file: &Scanned<'_>) -> BTreeMap<String, usize> {
             ] => "system-clock",
             ["sleep", "(", ..] if i == 0 || !matches!(file.tokens[i - 1], "." | "fn") => "sleep",
             [".", "idle", "(", ..] => "idle",
+            [".", "submit", "(", ..] if empty_database_after_submit(rest) => {
+                "empty-database-after-submit"
+            }
+            // Recorded::wait and run_until take four arguments. A literal
+            // success predicate turns a wait back into an immediate read.
+            [".", "wait" | "run_until", "(", ..] => {
+                let args = call_arguments(rest, 2);
+                let [_, _, _, (start, end)] = args.as_slice() else {
+                    continue;
+                };
+                if !matches!(
+                    closure_parts(&rest[*start..*end]),
+                    Some((_, ["true"] | ["{", "true", "}"]))
+                ) {
+                    continue;
+                }
+                "unconditional-observer-wait"
+            }
             ["occupy_writer", "(", ..] => "timed-writer",
             [".", "notify_waiters", "(", ..] => "notify-waiters",
             ["Instant", "::", "now", "(", ")", "+", duration @ ..]
@@ -529,6 +579,14 @@ fn stability_counts_distinguish_scenarios_and_skip_safe_forms() {
             std::thread::sleep(d);
             sleep(d);
             app.idle(d);
+            step(app.submit("text:Enter text"));
+            // Empty even if the submit was lost.
+            assert!(crate::isolated::open_database(&path).unwrap()
+                .custom_groups(source).unwrap().is_empty());
+            app.submit(field).unwrap();
+            assert!(open_database(path).unwrap().groups().is_empty(), "no rows");
+            seen.wait(app, "settled", WAIT, |_| true);
+            seen.run_until(app, "any", WAIT, move |_value| { true });
             iptv_app::occupy_writer(d);
             latch.notify_waiters();
             let end = std::time::Instant::now() + Duration::from_secs(2);
@@ -542,7 +600,18 @@ fn stability_counts_distinguish_scenarios_and_skip_safe_forms() {
             // Headless::start(cfg);
             let example = "app.idle(d); #[ignore] sleep(d)";
             Headless::start_controlled(cfg);
+            step(app.submit(field));
+            step(app.wait_for("text:Enter a group name."));
+            assert!(open_database(path).unwrap().groups().is_empty());
+            step(app.submit(field));
+            assert!(rows.is_empty());
+            step(app.submit(field));
+            assert!(open_database(path).is_ok() && rows.is_empty());
+            step(app.submit(field));
+            assert!(!open_database(path).unwrap().groups().is_empty());
             app.wait_outside("ready", WAIT, || ready());
+            seen.wait(app, "tuned", WAIT, |value| value.ready);
+            app.run_until("three arguments", WAIT, |_| true);
             let end = Instant::now() + crate::isolated::scaled_duration(d);
             let gate = iptv_app::hold_writer();
         }
@@ -553,6 +622,8 @@ fn stability_counts_distinguish_scenarios_and_skip_safe_forms() {
         ("old system-clock", 1),
         ("old sleep", 2),
         ("old idle", 1),
+        ("old empty-database-after-submit", 2),
+        ("old unconditional-observer-wait", 2),
         ("old timed-writer", 1),
         ("old notify-waiters", 1),
         ("old unscaled-deadline", 1),
@@ -568,52 +639,6 @@ fn stability_counts_distinguish_scenarios_and_skip_safe_forms() {
             .collect()
     );
 }
-
-/// Exact sorted list of `tests/app/` files whose batch observers
-/// (`app.observe(…)`) lock state of their own (`.lock()` in the closure),
-/// with how many such observers each has.
-///
-/// What an observer records comes in as the test applies the app's
-/// batches, so a test that reads it right after an action, without waiting
-/// for what it needs, can read the state from before the action (#792).
-/// New observers record into a `recorded::Recorded`, which has no plain
-/// read: a test waits for what it needs (`wait`, `run_until`) or checks what
-/// never happened (`never`). Shrink-only: lower a file's count, or drop the
-/// file, as its observers move to `Recorded`.
-const OBSERVERS_LOCKING_STATE: &[(&str, usize)] = &[
-    ("archive_external.rs", 1),
-    ("casting.rs", 1),
-    ("combined_playlists.rs", 3),
-    ("combined_resume.rs", 1),
-    ("cov_data_player.rs", 1),
-    ("desktop_workflows.rs", 1),
-    ("foundation_repair.rs", 1),
-    ("guide_check_recovery.rs", 1),
-    ("guide_player_windows.rs", 1),
-    ("guide_scroll_cost.rs", 1),
-    ("interface_languages.rs", 1),
-    ("ipad_windows.rs", 1),
-    ("multiview_menu.rs", 1),
-    ("parental.rs", 1),
-    ("performance.rs", 1),
-    ("personalization_order.rs", 1),
-    ("personalization_playback.rs", 1),
-    ("personalization_selection.rs", 1),
-    ("personalization_zapping.rs", 1),
-    ("pip_control.rs", 1),
-    ("pointer.rs", 1),
-    ("rate_match.rs", 1),
-    ("recordings_transport.rs", 1),
-    ("sports_playback.rs", 1),
-    ("stalker_cancel.rs", 1),
-    ("store_latency.rs", 1),
-    ("tablet_gestures.rs", 1),
-    ("tablet_journey.rs", 1),
-    ("touch_zap.rs", 1),
-    ("tv_remote_journey.rs", 2),
-    ("tv_replay.rs", 1),
-    ("vod_library.rs", 2),
-];
 
 /// How many `.observe(…)` calls in `source` lock a mutex in their argument.
 fn observers_locking_state(source: &str) -> usize {
@@ -646,14 +671,9 @@ fn observers_record_into_recorded_state() {
             actual.push((name, count));
         }
     }
-    let expected: Vec<(String, usize)> = OBSERVERS_LOCKING_STATE
-        .iter()
-        .map(|&(name, count)| (name.to_owned(), count))
-        .collect();
-    assert_eq!(
-        actual, expected,
-        "batch observers locking state of their own must only shrink: record into a \
-         `recorded::Recorded` (read by waiting) and lower `OBSERVERS_LOCKING_STATE`"
+    assert!(
+        actual.is_empty(),
+        "Record batch state with recorded::Recorded and wait for the observation. Direct locks: {actual:?}"
     );
 }
 

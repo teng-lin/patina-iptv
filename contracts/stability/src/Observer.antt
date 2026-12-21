@@ -1,0 +1,387 @@
+-- Category 5: Observer evidence vs player state
+-- Maps to: docs/test-stability.md crates/iptv-app/tests/app/recorded.rs
+--          crates/iptv-app/tests/app/touch_zap.rs.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use refl, ◌≡◌
+
+pub data ObsPhase : Type 0 where
+  opWaiting : ObsPhase
+  opDone : ObsPhase
+
+pub record PlayerObsState : Type 0 where
+  engineOpens : ℕ
+  engineSrc : ℕ
+  batchPending : Bool
+  observerSrc : ℕ
+  readSrc : ℕ
+  phase : ObsPhase
+
+-- Initial state: source 1 is already playing and observed by the test.
+pub initPlayerObs : PlayerObsState
+initPlayerObs = record {
+  engineOpens = 1;
+  engineSrc = 1;
+  batchPending = false;
+  observerSrc = 1;
+  readSrc = 0;
+  phase = opWaiting;
+}
+
+-- Independent specification: when the test finishes reading the new tune's
+-- source, the value it read matches the engine's actual active source.
+abbrev pub ObserverConsistent : PlayerObsState → Type 0
+ObserverConsistent s = s.phase ≡ opDone → s.readSrc ≡ s.engineSrc
+
+-- Bad protocol: wait on neighboring engine counter (`player_opens(0) == 2`),
+-- then read `observerSrc` directly without waiting for the batch to arrive.
+
+pub data StepNeighbor : PlayerObsState → PlayerObsState → Type 0 where
+  -- Engine opens new source 2 and enqueues a UI batch; observer still holds 1.
+  sn_engine_open : (s : PlayerObsState) → s.engineOpens ≡ 1 → s.engineSrc ≡ 1
+    → StepNeighbor s (record s { engineOpens = 2; engineSrc = 2; batchPending = true })
+  -- Test applies UI batches, bringing observer in sync with engine.
+  sn_apply_batch : (s : PlayerObsState) → s.batchPending ≡ true
+    → StepNeighbor s (record s { batchPending = false; observerSrc = s.engineSrc })
+  -- Anti-pattern: test waits only for `engineOpens == 2`, then reads `observerSrc`.
+  sn_read_after_neighbor : (s : PlayerObsState) → s.phase ≡ opWaiting → s.engineOpens ≡ 2
+    → StepNeighbor s (record s { readSrc = s.observerSrc; phase = opDone })
+
+pub data ReachNeighbor : PlayerObsState → Type 0 where
+  rn_init : ReachNeighbor initPlayerObs
+  rn_step : {s t : PlayerObsState} → ReachNeighbor s → StepNeighbor s t → ReachNeighbor t
+
+-- Concrete bad trace: engine opens source 2, test checks `engineOpens == 2`
+-- before the batch is applied, and reads stale `observerSrc = 1 ≠ 2`.
+pub cat5_neighbor_wait_reads_stale_observer : (s : PlayerObsState) × ReachNeighbor s × (s.phase ≡ opDone) × (s.readSrc ≢ s.engineSrc)
+unfolding initPlayerObs
+cat5_neighbor_wait_reads_stale_observer =
+  let s1 = record initPlayerObs { engineOpens = 2; engineSrc = 2; batchPending = true } in
+  let r1 : ReachNeighbor s1 = rn_step rn_init (sn_engine_open initPlayerObs refl refl) in
+  let s2 = record s1 { readSrc = 1; phase = opDone } in
+  let r2 : ReachNeighbor s2 = rn_step r1 (sn_read_after_neighbor s1 refl refl) in
+  (s2, r2, refl, λ p. omega p)
+
+-- Corrected protocol: wait on the recorded observer fact
+-- itself (`observerSrc == 2`), reading the copy returned by that wait.
+
+pub data StepRecorded : PlayerObsState → PlayerObsState → Type 0 where
+  sr_engine_open : (s : PlayerObsState) → s.engineOpens ≡ 1 → s.engineSrc ≡ 1 → s.phase ≡ opWaiting
+    → StepRecorded s (record s { engineOpens = 2; engineSrc = 2; batchPending = true })
+  sr_apply_batch : (s : PlayerObsState) → s.batchPending ≡ true → s.phase ≡ opWaiting
+    → StepRecorded s (record s { batchPending = false; observerSrc = s.engineSrc })
+  -- `Recorded::wait` succeeds only once the observer itself recorded source 2.
+  sr_recorded_wait : (s : PlayerObsState) → s.phase ≡ opWaiting → s.observerSrc ≡ 2
+    → StepRecorded s (record s { readSrc = s.observerSrc; phase = opDone })
+
+pub data ReachRecorded : PlayerObsState → Type 0 where
+  rr_init : ReachRecorded initPlayerObs
+  rr_step : {s t : PlayerObsState} → ReachRecorded s → StepRecorded s t → ReachRecorded t
+
+-- Nonvacuous positive example: engine opens 2, batch applies, wait succeeds with 2 == 2.
+pub cat5_recorded_wait_succeeds_fresh : (s : PlayerObsState) × ReachRecorded s × (s.phase ≡ opDone) × (s.readSrc ≡ s.engineSrc)
+unfolding initPlayerObs
+cat5_recorded_wait_succeeds_fresh =
+  let s1 = record initPlayerObs { engineOpens = 2; engineSrc = 2; batchPending = true } in
+  let r1 : ReachRecorded s1 = rr_step rr_init (sr_engine_open initPlayerObs refl refl refl) in
+  let s2 = record s1 { batchPending = false; observerSrc = 2 } in
+  let r2 : ReachRecorded s2 = rr_step r1 (sr_apply_batch s1 refl refl) in
+  let s3 = record s2 { readSrc = 2; phase = opDone } in
+  let r3 : ReachRecorded s3 = rr_step r2 (sr_recorded_wait s2 refl refl) in
+  (s3, r3, refl, refl)
+
+-- Auxiliary invariant: observer can only reach 2 after engine has moved to 2,
+-- and once done, readSrc == engineSrc.
+abbrev ObsInv : PlayerObsState → Type 0
+ObsInv s = ((s.observerSrc ≡ 2 → s.engineSrc ≡ 2) × (s.phase ≡ opDone → s.readSrc ≡ s.engineSrc))
+
+cat5_inv : {s : PlayerObsState} → ReachRecorded s → ObsInv s
+unfolding initPlayerObs
+cat5_inv rr_init = (λ p. absurd (omega p), λ p. absurd (cc p))
+cat5_inv (rr_step r (sr_engine_open s _ _ hw)) =
+  (λ _. refl, λ h. absurd (cc (h, hw)))
+cat5_inv (rr_step r (sr_apply_batch s _ hw)) =
+  (λ h. h, λ h. absurd (cc (h, hw)))
+cat5_inv (rr_step r (sr_recorded_wait s _ hobs)) =
+  let ih = cat5_inv r in
+  (ih.0, λ _. grind (hobs, ih.0 hobs))
+
+-- General safety theorem: for every reachable state of the Recorded::wait protocol,
+-- completing the wait implies the read source equals the engine's actual source.
+pub cat5_recorded_wait_safe : {s : PlayerObsState} → ReachRecorded s → ObserverConsistent s
+cat5_recorded_wait_safe r = (cat5_inv r).1
+
+-- Necessary conditions for the replay to take the final step.
+observer_wait_only : (s t : PlayerObsState) → t ≡ record s { readSrc = 2; phase = opDone } → StepRecorded s t
+  → (s.observerSrc ≡ 2)
+observer_wait_only _ _ eq (sr_engine_open _ _ _ hw) = absurd (grind_qf only (hw, eq))
+observer_wait_only _ _ eq (sr_apply_batch _ _ hw) = absurd (grind_qf only (hw, eq))
+observer_wait_only _ _ _ (sr_recorded_wait _ _ hobs) = hobs
+
+-- One action starts with a published source. C and R enqueue a clear
+-- and a restore. F closes the producer. D consumes the ordered prefix,
+-- including the completion marker if enqueued. Changes cannot coalesce.
+pub record NegativeState : Type 0 where
+  current : ℕ
+  emitted : ℕ
+  pending : ℕ
+  closed : ℕ
+  visible : ℕ
+  changes : ℕ
+  acknowledged : ℕ
+
+abbrev pub initialNegative : NegativeState
+initialNegative = record { current = 1; emitted = 0; pending = 0; closed = 0;
+                           visible = 1; changes = 0; acknowledged = 0 }
+
+abbrev pub changeSource : NegativeState → ℕ → NegativeState
+changeSource s v = record s { current = v; emitted = s.emitted + 1; pending = s.pending + 1 }
+
+abbrev pub finishSource : NegativeState → NegativeState
+finishSource s = record s { closed = 1 }
+
+abbrev pub drainSource : NegativeState → NegativeState
+drainSource s = record s { visible = s.current; changes = s.changes + s.pending;
+                           pending = 0; acknowledged = s.closed }
+
+pub data NegativeReach : NegativeState → Type 0 where
+  neg_start : NegativeReach initialNegative
+  neg_clear : {s : NegativeState} → NegativeReach s → s.closed ≡ 0 → s.current ≡ 1
+    → NegativeReach (changeSource s 0)
+  neg_restore : {s : NegativeState} → NegativeReach s → s.closed ≡ 0 → s.current ≡ 0
+    → NegativeReach (changeSource s 1)
+  neg_finish : {s : NegativeState} → NegativeReach s → s.closed ≡ 0
+    → NegativeReach (finishSource s)
+  neg_drain : {s : NegativeState} → NegativeReach s → NegativeReach (drainSource s)
+
+-- A worker can finish while the recording is still empty.
+pub cat5_finished_before_delivery : (s : NegativeState) × NegativeReach s ×
+  (s.closed ≡ 1) × (s.changes ≡ 0) × (s.emitted ≢ 0)
+cat5_finished_before_delivery =
+  (finishSource (changeSource initialNegative 0),
+   neg_finish (neg_clear neg_start refl refl) refl, refl, refl, λ p. omega p)
+
+-- Even a final snapshot after delivery loses the clear followed by restore.
+pub cat5_restored_snapshot : (s : NegativeState) × NegativeReach s ×
+  (s.acknowledged ≡ 1) × (s.visible ≡ 1) × (s.emitted ≢ 0)
+cat5_restored_snapshot =
+  (drainSource (finishSource (changeSource (changeSource initialNegative 0) 1)),
+   neg_drain (neg_finish (neg_restore (neg_clear neg_start refl refl) refl refl) refl),
+   refl, refl, λ p. omega p)
+
+abbrev pub NoChange : NegativeState → Type 0
+NoChange s = (s.acknowledged ≡ 1) × (s.changes ≡ 0)
+
+pub cat5_unchanged_accepted : (s : NegativeState) × NegativeReach s × NoChange s
+cat5_unchanged_accepted =
+  (drainSource (finishSource initialNegative), neg_drain (neg_finish neg_start refl), (refl, refl))
+
+abbrev NegativeInv : NegativeState → Type 0
+NegativeInv s = (s.emitted ≡ s.changes + s.pending) ×
+  (s.acknowledged ≡ 1 → (s.closed ≡ 1) × (s.pending ≡ 0))
+
+negative_inv : {s : NegativeState} → NegativeReach s → NegativeInv s
+negative_inv neg_start = (refl, λ h. absurd (omega h))
+negative_inv (neg_clear r hopen _) =
+  let ih = negative_inv r in
+  (omega ih.0, λ h. absurd (omega (hopen, (ih.1 h).0)))
+negative_inv (neg_restore r hopen _) =
+  let ih = negative_inv r in
+  (omega ih.0, λ h. absurd (omega (hopen, (ih.1 h).0)))
+negative_inv (neg_finish r _) =
+  let ih = negative_inv r in
+  (ih.0, λ h. (refl, (ih.1 h).1))
+negative_inv (neg_drain r) = (omega (negative_inv r).0, λ h. (h, refl))
+
+-- No emitted transition and no producer left able to enqueue one.
+pub cat5_negative_safe : {s : NegativeState} → NegativeReach s → NoChange s →
+  (s.emitted ≡ 0) × (s.closed ≡ 1)
+cat5_negative_safe r ok =
+  let ih = negative_inv r in
+  let done = ih.1 ok.0 in
+  (omega (ih.0, done.1, ok.1), done.0)
+
+-- ============================================================================
+-- #1319: Surface-Specific Tune Dispatch vs Publication (`test_support/playback.rs`,
+--        `tests/app/guide_player_windows.rs`).
+--   Models the gap between `record_tune_request(surface)` (monotone per-surface
+--   dispatch counter) and `player_opens(surface)` (asynchronous publication)
+--   across main (`mainSurf`) vs auxiliary (`auxSurf`) surfaces and before vs
+--   at/after a browse deadline.
+-- ============================================================================
+
+pub data Surface : Type 0 where
+  mainSurf : Surface
+  auxSurf : Surface
+
+pub data DispatchEvent : Type 0 where
+  deTickBefore : DispatchEvent
+  deReachDeadline : DispatchEvent
+  deDispatchMain : DispatchEvent
+  deDispatchAux : DispatchEvent
+  dePublishMain : DispatchEvent
+  dePublishAux : DispatchEvent
+
+pub record DispatchState : Type 0 where
+  deadlineReached : Bool
+  dispatchesMain : ℕ
+  dispatchesAux : ℕ
+  opensMain : ℕ
+  opensAux : ℕ
+  pendingMain : ℕ
+  pendingAux : ℕ
+
+abbrev pub startDispatch : DispatchState
+startDispatch = record {
+  deadlineReached = false;
+  dispatchesMain = 0;
+  dispatchesAux = 0;
+  opensMain = 0;
+  opensAux = 0;
+  pendingMain = 0;
+  pendingAux = 0;
+}
+
+abbrev pub decPending : ℕ → ℕ
+decPending zero = 0
+decPending (suc n) = n
+
+abbrev pub incOnPending : ℕ → ℕ → ℕ
+incOnPending zero o = o
+incOnPending (suc _) o = suc o
+
+-- Same-surface monotone dispatch counting; publication consumes one pending open.
+abbrev pub stepDispatch : DispatchEvent → DispatchState → DispatchState
+stepDispatch deTickBefore s = s
+stepDispatch deReachDeadline s = record s { deadlineReached = true }
+stepDispatch deDispatchMain s =
+  record s { dispatchesMain = suc s.dispatchesMain; pendingMain = suc s.pendingMain }
+stepDispatch deDispatchAux s =
+  record s { dispatchesAux = suc s.dispatchesAux; pendingAux = suc s.pendingAux }
+stepDispatch dePublishMain s =
+  record s { opensMain = incOnPending s.pendingMain s.opensMain; pendingMain = decPending s.pendingMain }
+stepDispatch dePublishAux s =
+  record s { opensAux = incOnPending s.pendingAux s.opensAux; pendingAux = decPending s.pendingAux }
+
+pub runDispatchFrom : DispatchState → List DispatchEvent → DispatchState
+runDispatchFrom s [] = s
+runDispatchFrom s (e ∷ es) = runDispatchFrom (stepDispatch e s) es
+
+abbrev pub runDispatch : List DispatchEvent → DispatchState
+runDispatch es = runDispatchFrom startDispatch es
+
+-- Checkable decision type for shared traces (main vs auxiliary, before vs at/after deadline).
+pub data DispatchVerdict : Type 0 where
+  dvQuietBeforeDeadline : DispatchVerdict
+  dvQuietAfterDeadline : DispatchVerdict
+  dvDispatchedBeforeDeadline : DispatchVerdict
+  dvDispatchedAfterDeadline : DispatchVerdict
+
+abbrev pub classifySurface : Surface → DispatchState → DispatchVerdict
+classifySurface mainSurf s =
+  cond s.deadlineReached
+    (cond (eqb s.dispatchesMain 0) dvQuietAfterDeadline dvDispatchedAfterDeadline)
+    (cond (eqb s.dispatchesMain 0) dvQuietBeforeDeadline dvDispatchedBeforeDeadline)
+classifySurface auxSurf s =
+  cond s.deadlineReached
+    (cond (eqb s.dispatchesAux 0) dvQuietAfterDeadline dvDispatchedAfterDeadline)
+    (cond (eqb s.dispatchesAux 0) dvQuietBeforeDeadline dvDispatchedBeforeDeadline)
+
+-- Counterexample 1: unchanged `opensAux` (and `dispatchesMain`) hides a pending aux dispatch
+-- before the deadline; `classifySurface auxSurf` catches it as `dvDispatchedBeforeDeadline`.
+pub cat5_opens_hides_pending_dispatch :
+  let s = runDispatch [ deDispatchAux ] in
+  (s.opensAux ≡ 0) × (s.dispatchesMain ≡ 0) × (s.pendingAux ≡ 1) ×
+  (classifySurface auxSurf s ≡ dvDispatchedBeforeDeadline)
+unfolding runDispatchFrom
+cat5_opens_hides_pending_dispatch = (refl, refl, refl, refl)
+
+-- Counterexample 2: after deadline, unchanged `opensAux` still hides a pending aux dispatch.
+pub cat5_opens_hides_pending_after_deadline :
+  let s = runDispatch [ deReachDeadline, deDispatchAux ] in
+  (s.deadlineReached ≡ true) × (s.opensAux ≡ 0) × (s.pendingAux ≡ 1) ×
+  (classifySurface auxSurf s ≡ dvDispatchedAfterDeadline)
+unfolding runDispatchFrom
+cat5_opens_hides_pending_after_deadline = (refl, refl, refl, refl)
+
+-- Positive control: main dispatch before deadline leaves aux quiet (`dvQuietBeforeDeadline`),
+-- and aux dispatch + publish after deadline yields `dvDispatchedAfterDeadline` with `opensAux = 1`.
+pub cat5_surface_dispatch_positive_control :
+  let before = runDispatch [ deTickBefore, deDispatchMain ] in
+  let after = runDispatch [ deTickBefore, deDispatchMain, deReachDeadline, deDispatchAux, dePublishAux ] in
+  (classifySurface auxSurf before ≡ dvQuietBeforeDeadline) ×
+  (classifySurface mainSurf before ≡ dvDispatchedBeforeDeadline) ×
+  (classifySurface auxSurf after ≡ dvDispatchedAfterDeadline) ×
+  (after.opensAux ≡ 1) × (after.pendingAux ≡ 0)
+unfolding runDispatchFrom
+cat5_surface_dispatch_positive_control = (refl, refl, refl, refl, refl)
+
+-- Positive negative-check control: closed window reaches deadline with zero aux dispatches.
+pub cat5_closed_window_quiet_after_deadline :
+  let s = runDispatch [ deTickBefore, deReachDeadline ] in
+  (classifySurface auxSurf s ≡ dvQuietAfterDeadline) × (s.opensAux ≡ 0) × (s.pendingAux ≡ 0)
+unfolding runDispatchFrom
+cat5_closed_window_quiet_after_deadline = (refl, refl, refl)
+
+-- Accounting invariant over arbitrary traces: each surface's monotone dispatch counter
+-- equals its published opens plus pending (unpublished) dispatches.
+abbrev DispatchInv : DispatchState → Type 0
+DispatchInv s =
+  (s.dispatchesMain ≡ s.opensMain + s.pendingMain) ×
+  (s.dispatchesAux ≡ s.opensAux + s.pendingAux)
+
+publish_preserves : (o p : ℕ) → incOnPending p o + decPending p ≡ o + p
+publish_preserves o zero = refl
+publish_preserves o (suc p) = omega
+
+dispatch_step_inv : (e : DispatchEvent) (s : DispatchState) → DispatchInv s → DispatchInv (stepDispatch e s)
+dispatch_step_inv deTickBefore s h = h
+dispatch_step_inv deReachDeadline s h = h
+dispatch_step_inv deDispatchMain s h = (omega h.0, h.1)
+dispatch_step_inv deDispatchAux s h = (h.0, omega h.1)
+dispatch_step_inv dePublishMain s h =
+  (omega (h.0, publish_preserves s.opensMain s.pendingMain), h.1)
+dispatch_step_inv dePublishAux s h =
+  (h.0, omega (h.1, publish_preserves s.opensAux s.pendingAux))
+
+dispatch_run_inv : (es : List DispatchEvent) (s : DispatchState) → DispatchInv s → DispatchInv (runDispatchFrom s es)
+unfolding runDispatchFrom
+dispatch_run_inv [] s h = h
+dispatch_run_inv (e ∷ es) s h = dispatch_run_inv es (stepDispatch e s) (dispatch_step_inv e s h)
+
+-- Helper lemmas connecting `classifySurface` verdicts to `(deadlineReached, dispatches == 0)`.
+quiet_before_main : (s : DispatchState) → classifySurface mainSurf s ≡ dvQuietBeforeDeadline
+  → (s.deadlineReached ≡ false) × (s.dispatchesMain ≡ 0)
+quiet_before_main s h = grind (h)
+
+quiet_after_main : (s : DispatchState) → classifySurface mainSurf s ≡ dvQuietAfterDeadline
+  → (s.deadlineReached ≡ true) × (s.dispatchesMain ≡ 0)
+quiet_after_main s h = grind (h)
+
+quiet_before_aux : (s : DispatchState) → classifySurface auxSurf s ≡ dvQuietBeforeDeadline
+  → (s.deadlineReached ≡ false) × (s.dispatchesAux ≡ 0)
+quiet_before_aux s h = grind (h)
+
+quiet_after_aux : (s : DispatchState) → classifySurface auxSurf s ≡ dvQuietAfterDeadline
+  → (s.deadlineReached ≡ true) × (s.dispatchesAux ≡ 0)
+quiet_after_aux s h = grind (h)
+
+-- General safety theorem over arbitrary traces `es : List DispatchEvent`:
+-- Whenever `classifySurface` reports a quiet verdict (`dvQuietBeforeDeadline` or `dvQuietAfterDeadline`)
+-- on main or aux, that surface has zero published opens AND zero pending dispatches, with matching deadline state.
+pub cat5_dispatch_surface_safe : (es : List DispatchEvent) →
+  let s = runDispatch es in
+  ((classifySurface mainSurf s ≡ dvQuietBeforeDeadline) → (s.deadlineReached ≡ false) × (s.opensMain ≡ 0) × (s.pendingMain ≡ 0)) ×
+  ((classifySurface mainSurf s ≡ dvQuietAfterDeadline) → (s.deadlineReached ≡ true) × (s.opensMain ≡ 0) × (s.pendingMain ≡ 0)) ×
+  ((classifySurface auxSurf s ≡ dvQuietBeforeDeadline) → (s.deadlineReached ≡ false) × (s.opensAux ≡ 0) × (s.pendingAux ≡ 0)) ×
+  ((classifySurface auxSurf s ≡ dvQuietAfterDeadline) → (s.deadlineReached ≡ true) × (s.opensAux ≡ 0) × (s.pendingAux ≡ 0))
+cat5_dispatch_surface_safe es =
+  let inv = dispatch_run_inv es startDispatch (refl, refl) in
+  (λ h. let q = quiet_before_main (runDispatch es) h in (q.0, omega (inv.0, q.1), omega (inv.0, q.1)),
+   λ h. let q = quiet_after_main (runDispatch es) h in (q.0, omega (inv.0, q.1), omega (inv.0, q.1)),
+   λ h. let q = quiet_before_aux (runDispatch es) h in (q.0, omega (inv.1, q.1), omega (inv.1, q.1)),
+   λ h. let q = quiet_after_aux (runDispatch es) h in (q.0, omega (inv.1, q.1), omega (inv.1, q.1)))

@@ -2104,14 +2104,21 @@ fn explicit_media_keys_are_idempotent_and_share_the_play_bar_transport() {
     let mut fixture = select_generated_tv(home, &fake);
     let app = &mut fixture.app;
     ready_controls(app);
+    // A redundant key leaves no new event to wait for. Check the full
+    // receiver history at idle, then again after the next real command.
     step(app.press_remote(nsh_tv::RemoteKey::Play));
     step(app.press_remote(nsh_tv::RemoteKey::Play));
-    assert!(!fake.events.lock().unwrap().contains(&"pause"));
+    step(
+        app.wait_outside("idle after repeated Play", Duration::from_secs(10), || {
+            !iptv_app::cast_busy()
+        }),
+    );
+    assert_eq!(*fake.events.lock().unwrap(), ["load", "allow"]);
     step(app.press_remote(nsh_tv::RemoteKey::Pause));
     step(app.wait_outside("paused", Duration::from_secs(10), || {
-        fake.events.lock().unwrap().contains(&"pause") && !iptv_app::cast_busy()
+        fake.paused.load(Ordering::SeqCst) && !iptv_app::cast_busy()
     }));
-    show_controls_afresh(app);
+    ready_controls(app);
     assert_eq!(
         app.screen()
             .accessibility_state("id:play-bar-play-pause")
@@ -2120,20 +2127,16 @@ fn explicit_media_keys_are_idempotent_and_share_the_play_bar_transport() {
         Some(nsh_core::Checked::False)
     );
     step(app.press_remote(nsh_tv::RemoteKey::Pause));
-    assert_eq!(
-        fake.events
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|e| **e == "pause")
-            .count(),
-        1
-    );
-    show_controls_afresh(app);
+    ready_controls(app);
+    assert_eq!(*fake.events.lock().unwrap(), ["load", "allow", "pause"]);
     step(app.press("id:play-bar-play-pause"));
     step(app.wait_outside("resumed", Duration::from_secs(10), || {
-        fake.events.lock().unwrap().contains(&"play")
+        !fake.paused.load(Ordering::SeqCst) && !iptv_app::cast_busy()
     }));
+    assert_eq!(
+        *fake.events.lock().unwrap(),
+        ["load", "allow", "pause", "play"]
+    );
 }
 
 #[test]
@@ -4005,7 +4008,7 @@ fn a_validated_extensionless_channel_hands_off_as_dash_from_runtime_playback() {
     )]);
     let channel = origin.url("/generated");
     let playlist = format!("#EXTM3U\n#EXTINF:-1 group-title=\"News\",Local A\n{channel}\n");
-    let source = Arc::new(Mutex::new(None::<String>));
+    let source = Recorded::<Option<String>>::default();
     let observed = source.clone();
     let mut settings = Settings::new();
     settings
@@ -4029,7 +4032,7 @@ fn a_validated_extensionless_channel_hands_off_as_dash_from_runtime_playback() {
                             if name.as_ref() == "source" {
                                 let url = value.as_ref().and_then(|value| value["url"].as_str());
                                 if url.is_some() {
-                                    *observed.lock().unwrap() = url.map(str::to_owned);
+                                    observed.record(|source| *source = url.map(str::to_owned));
                                 }
                             }
                         }
@@ -4042,18 +4045,17 @@ fn a_validated_extensionless_channel_hands_off_as_dash_from_runtime_playback() {
     step(app.open_guide_groups());
     step(app.press_key("right"));
     choose_fullscreen(app);
-    step(app.wait_outside(
-        "a native viewing capability",
-        Duration::from_secs(10),
-        || {
-            source
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|url| iptv_app::original_player_source(url).is_some())
-        },
-    ));
-    let local = source.lock().unwrap().clone().unwrap();
+    let local = source
+        .wait(
+            app,
+            "a native viewing capability",
+            Duration::from_secs(10),
+            |url| {
+                url.as_ref()
+                    .is_some_and(|url| iptv_app::original_player_source(url).is_some())
+            },
+        )
+        .unwrap();
     let (address, path) = local
         .strip_prefix("http://")
         .unwrap()

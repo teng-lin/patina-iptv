@@ -305,6 +305,14 @@ fn wait_for_jobs(
     step(app.wait_outside(what, Duration::from_secs(15), || done(&jobs(path))));
 }
 
+// NTFS directory entries can report a stale size while the recorder
+// still has the spool open for writing. Observe a fresh handle instead.
+pub(super) fn has_media_packet(path: &std::path::Path) -> bool {
+    std::fs::File::open(path)
+        .and_then(|file| file.metadata())
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() >= 188)
+}
+
 /// Hold app time while the recorder writes its first packet, then trigger
 /// the recordings store's one-second refresh. The caller waits for its UI.
 #[track_caller]
@@ -312,7 +320,7 @@ fn refresh_after_capture(app: &mut Headless, home: &crate::isolated::Home, path:
     let media = iptv_runtime::recordings::media_directory(&home.data_dir());
     wait_for_jobs(app, path, "the capture writes media", |jobs| {
         matches!(jobs, [job] if job.status == iptv_core::recording::Status::Recording
-            && std::fs::metadata(media.join(format!("{}.part", job.id.0))).is_ok_and(|file| file.len() >= 188))
+            && has_media_packet(&media.join(format!("{}.part", job.id.0))))
     });
     step(app.run_for(Duration::from_secs(1)));
 }
@@ -984,7 +992,7 @@ fn play_bar_records_immediately_without_a_form_or_reopening_the_player() {
     assert_eq!(job.request.end, end);
     let spool = iptv_runtime::recordings::media_directory(&home.data_dir())
         .join(format!("{}.part", job.id.0));
-    while !std::fs::metadata(&spool).is_ok_and(|file| file.is_file() && file.len() >= 188) {
+    while !has_media_packet(&spool) {
         let remaining = start_deadline.saturating_duration_since(std::time::Instant::now());
         assert!(
             !remaining.is_zero(),
@@ -1362,7 +1370,7 @@ fn record_key_keeps_the_airing_when_focus_and_catalog_order_change() {
                 .join(format!("{}.part", job.id.0));
             job.request.channel == b
                 && job.status == iptv_core::recording::Status::Recording
-                && std::fs::metadata(spool).is_ok_and(|file| file.len() >= 188)
+                && has_media_packet(&spool)
         },
     ));
     app.run_for(Duration::from_secs(1)).unwrap();

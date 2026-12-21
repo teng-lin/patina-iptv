@@ -554,7 +554,11 @@ mod scheduler_tests {
     }
 
     fn run<F: std::future::Future<Output = ()>>(
-        f: impl FnOnce(Rc<crate::Runtime>, tokio::sync::watch::Receiver<usize>) -> F,
+        f: impl FnOnce(
+            Rc<crate::Runtime>,
+            tokio::sync::watch::Receiver<usize>,
+            tokio::sync::watch::Sender<usize>,
+        ) -> F,
     ) {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -572,19 +576,33 @@ mod scheduler_tests {
             ports.execution = execution.clone();
             let owner = Rc::new(crate::Runtime::new(ports));
             let (timer_tx, timer_rx) = tokio::sync::watch::channel(0usize);
+            let (release_tx, release_rx) = tokio::sync::watch::channel(0usize);
             owner.bind_tasks(
                 |fut| {
                     tokio::task::spawn_local(fut);
                 },
                 move |duration| {
-                    timer_tx.send_modify(|count| *count += 1);
-                    Box::pin(tokio::time::sleep(duration))
+                    // Only the scheduler's one-minute wait marks a completed sweep.
+                    if duration != Duration::from_secs(60) {
+                        return Box::pin(tokio::time::sleep(duration));
+                    }
+                    let mut released = release_rx.clone();
+                    let target = *timer_tx.borrow() + 1;
+                    timer_tx.send_modify(|count| *count = target);
+                    Box::pin(async move {
+                        if released.wait_for(|&n| n >= target).await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    })
                 },
             );
             owner.start_services();
-            tokio::time::timeout(Duration::from_secs(15), f(owner.clone(), timer_rx))
-                .await
-                .expect("scheduler test timed out");
+            tokio::time::timeout(
+                Duration::from_secs(15),
+                f(owner.clone(), timer_rx, release_tx),
+            )
+            .await
+            .expect("scheduler test timed out");
             let running_ids: Vec<SourceId> = owner
                 .imports
                 .imports
@@ -601,7 +619,7 @@ mod scheduler_tests {
 
     #[test]
     fn start_scheduler_skips_source_disabled_while_refresh_sources_waits() {
-        run(async |owner, mut timer_rx| {
+        run(async |owner, mut timer_rx, _release_tx| {
             let id = owner
                 .services()
                 .call(|store| {
@@ -672,7 +690,7 @@ mod scheduler_tests {
 
     #[test]
     fn start_scheduler_skips_refresh_when_backgrounded_while_refresh_sources_waits() {
-        run(async |owner, mut timer_rx| {
+        run(async |owner, mut timer_rx, _release_tx| {
             let id = owner
                 .services()
                 .call(|store| {
@@ -735,7 +753,7 @@ mod scheduler_tests {
     /// durable SQLite `enabled = false` policy, while an enabled due control still runs.
     #[test]
     fn start_scheduler_respects_durable_disable_and_rejects_uncommitted_pending_enable() {
-        run(async |owner, mut timer_rx| {
+        run(async |owner, mut timer_rx, _release_tx| {
             let (durable_disabled, pending_enable, active_control) = owner
                 .services()
                 .call(|store| {
@@ -845,7 +863,7 @@ mod scheduler_tests {
     /// authoritative even when the installed snapshot still carries a stale due cadence.
     #[test]
     fn start_scheduler_respects_durable_disabled_cadence_over_stale_due_snapshot() {
-        run(async |owner, mut timer_rx| {
+        run(async |owner, mut timer_rx, _release_tx| {
             let (durable_no_refresh, active_control) = owner
                 .services()
                 .call(|store| {
@@ -914,7 +932,7 @@ mod scheduler_tests {
 
     #[test]
     fn start_scheduler_skips_source_replaced_with_new_incarnation_while_refresh_sources_waits() {
-        run(async |owner, mut timer_rx| {
+        run(async |owner, mut timer_rx, _release_tx| {
             let id = owner
                 .services()
                 .call(|store| {
@@ -973,6 +991,84 @@ mod scheduler_tests {
             assert!(
                 started.borrow().is_empty(),
                 "scheduler contacted replaced incarnation for source {id:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn start_scheduler_sweeps_startup_b_then_periodic_a_and_skips_disabled_c() {
+        run(async |owner, mut timer_rx, release_tx| {
+            let (a, b, c) = owner
+                .services()
+                .call(|store| {
+                    let a = store.add_source(&synthetic("Synthetic A"))?;
+                    let b = store.add_source(&synthetic("Synthetic B"))?;
+                    let c = store.add_source(&synthetic("Synthetic C"))?;
+                    store.set_source_policy(
+                        a,
+                        SourcePolicy {
+                            enabled: true,
+                            refresh_on_start: false,
+                            refresh_seconds: 0,
+                        },
+                    )?;
+                    store.set_source_policy(b, SourcePolicy::default())?;
+                    store.set_source_policy(
+                        c,
+                        SourcePolicy {
+                            enabled: false,
+                            refresh_on_start: true,
+                            refresh_seconds: 1,
+                        },
+                    )?;
+                    Ok((a, b, c))
+                })
+                .await
+                .unwrap();
+            install(&owner, snapshot(&owner).await.unwrap());
+
+            let started = Rc::new(RefCell::new(Vec::<SourceId>::new()));
+            let seen = started.clone();
+            owner.bind(move |event| {
+                if let crate::RuntimeEvent::RefreshProgress(source, Some(Activity::Running(_))) =
+                    event
+                {
+                    seen.borrow_mut().push(source);
+                }
+            });
+
+            // Sweep 1 (startup): only B is due; A has refresh_on_start = false and C is disabled.
+            start_scheduler(&owner);
+            timer_rx.wait_for(|&count| count >= 1).await.unwrap();
+            assert_eq!(
+                *started.borrow(),
+                vec![b],
+                "startup sweep must select only B (not A or disabled C)"
+            );
+
+            // Enable periodic refresh on A and release the scheduler's delay barrier.
+            owner
+                .services()
+                .call(move |store| {
+                    store.set_source_policy(
+                        a,
+                        SourcePolicy {
+                            enabled: true,
+                            refresh_on_start: false,
+                            refresh_seconds: 1,
+                        },
+                    )
+                })
+                .await
+                .unwrap();
+            install(&owner, snapshot(&owner).await.unwrap());
+
+            release_tx.send(1).unwrap();
+            timer_rx.wait_for(|&count| count >= 2).await.unwrap();
+            assert_eq!(
+                *started.borrow(),
+                vec![b, a],
+                "periodic sweep must select A after B, keeping disabled C ({c:?}) absent"
             );
         });
     }

@@ -1,0 +1,264 @@
+-- Category 7: Paused Tokio virtual timeout racing real I/O vs explicit progress
+-- Maps to: docs/test-stability.md crates/iptv-net/src/live/tests.rs
+--          (`pace_socket_clock()`), crates/iptv-app/tests/app/architecture/crate_stability.rs.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, false, true
+from std.Logic use ◌≢◌
+from std.Path use refl, ◌≡◌
+
+pub data IoOutcome : Type 0 where
+  outRunning : IoOutcome
+  outCompleted : IoOutcome
+  outTimedOut : IoOutcome
+
+pub record TokioIoState : Type 0 where
+  vTime : ℕ
+  ioRemaining : ℕ
+  ioStalled : Bool
+  outcome : IoOutcome
+
+-- Deadline is 5 virtual ticks; healthy real I/O needs 2 real-time progress ticks.
+pub initHealthyIo : TokioIoState
+initHealthyIo = record {
+  vTime = 0;
+  ioRemaining = 2;
+  ioStalled = false;
+  outcome = outRunning;
+}
+
+pub initStalledIo : TokioIoState
+initStalledIo = record {
+  vTime = 0;
+  ioRemaining = 2;
+  ioStalled = true;
+  outcome = outRunning;
+}
+
+-- Independent specification: a healthy (non-stalled) real I/O operation must
+-- never fail with a premature virtual timeout.
+abbrev pub NoPrematureTimeout : TokioIoState → Type 0
+NoPrematureTimeout s = s.ioStalled ≡ false → s.outcome ≢ outTimedOut
+
+-- Bad protocol (`start_paused = true` without pacing): when all Tokio tasks
+-- park on real loopback socket or `spawn_blocking` I/O, Tokio auto-advances
+-- virtual time directly to the deadline (5), tripping the timeout prematurely.
+
+pub data StepAutoAdvance : TokioIoState → TokioIoState → Type 0 where
+  sa_real_io_progress : (s : TokioIoState) → (n : ℕ) → s.outcome ≡ outRunning → s.ioStalled ≡ false → s.ioRemaining ≡ suc n
+    → StepAutoAdvance s (record s { ioRemaining = n })
+  sa_io_complete : (s : TokioIoState) → s.outcome ≡ outRunning → s.ioRemaining ≡ 0
+    → StepAutoAdvance s (record s { outcome = outCompleted })
+  -- Tokio auto-advance while tasks are parked on real I/O: jumps vTime to 5!
+  sa_tokio_auto_advance : (s : TokioIoState) → s.outcome ≡ outRunning
+    → StepAutoAdvance s (record s { vTime = 5 })
+  sa_timeout_fires : (s : TokioIoState) → s.outcome ≡ outRunning → 5 ≤ s.vTime
+    → StepAutoAdvance s (record s { outcome = outTimedOut })
+
+pub data ReachAutoAdvance : TokioIoState → Type 0 where
+  ra_init : ReachAutoAdvance initHealthyIo
+  ra_step : {s t : TokioIoState} → ReachAutoAdvance s → StepAutoAdvance s t → ReachAutoAdvance t
+
+-- Concrete bad trace: healthy I/O (ioStalled == false) hits premature timeout!
+pub cat7_auto_advance_premature_timeout : (s : TokioIoState) × ReachAutoAdvance s × (s.ioStalled ≡ false) × (s.outcome ≡ outTimedOut)
+unfolding initHealthyIo
+cat7_auto_advance_premature_timeout =
+  let s1 = record initHealthyIo { vTime = 5 } in
+  let r1 : ReachAutoAdvance s1 = ra_step ra_init (sa_tokio_auto_advance initHealthyIo refl) in
+  let s2 = record s1 { outcome = outTimedOut } in
+  let r2 : ReachAutoAdvance s2 = ra_step r1 (sa_timeout_fires s1 refl omega) in
+  (s2, r2, refl, refl)
+
+-- Corrected protocol (`pace_socket_clock` / explicit progress):
+-- virtual time advances only by paced 1-tick steps tied to real time, so
+-- healthy I/O finishes (vTime = 2 < 5) before the deadline, while genuinely
+-- stalled I/O still reaches vTime = 5 and times out.
+
+pub data StepPaced : TokioIoState → TokioIoState → Type 0 where
+  -- Paced real-time tick while healthy I/O is in flight: real I/O advances by 1
+  -- and virtual clock advances by 1 (no unbounded auto-advance jump).
+  sp_paced_healthy_tick : (s : TokioIoState) → (n : ℕ) → s.outcome ≡ outRunning → s.ioStalled ≡ false → s.ioRemaining ≡ suc n
+    → StepPaced s (record s { vTime = suc s.vTime; ioRemaining = n })
+  -- Paced real-time tick while I/O is genuinely stalled: only virtual clock advances.
+  sp_paced_stalled_tick : (s : TokioIoState) → s.outcome ≡ outRunning → s.ioStalled ≡ true
+    → StepPaced s (record s { vTime = suc s.vTime })
+  sp_io_complete : (s : TokioIoState) → s.outcome ≡ outRunning → s.ioRemaining ≡ 0
+    → StepPaced s (record s { outcome = outCompleted })
+  sp_timeout_fires : (s : TokioIoState) → s.outcome ≡ outRunning → 5 ≤ s.vTime
+    → StepPaced s (record s { outcome = outTimedOut })
+
+pub data ReachPaced : TokioIoState → TokioIoState → Type 0 where
+  rpa_init : (s0 : TokioIoState) → ReachPaced s0 s0
+  rpa_step : {s0 s t : TokioIoState} → ReachPaced s0 s → StepPaced s t → ReachPaced s0 t
+
+-- Nonvacuous positive example 1: healthy I/O completes at vTime = 2 < 5.
+pub cat7_paced_healthy_io_completes : (s : TokioIoState) × ReachPaced initHealthyIo s × (s.outcome ≡ outCompleted) × (s.vTime < 5)
+unfolding initHealthyIo
+cat7_paced_healthy_io_completes =
+  let s1 = record initHealthyIo { vTime = 1; ioRemaining = 1 } in
+  let r1 : ReachPaced initHealthyIo s1 = rpa_step (rpa_init initHealthyIo) (sp_paced_healthy_tick initHealthyIo 1 refl refl refl) in
+  let s2 = record s1 { vTime = 2; ioRemaining = 0 } in
+  let r2 : ReachPaced initHealthyIo s2 = rpa_step r1 (sp_paced_healthy_tick s1 0 refl refl refl) in
+  let s3 = record s2 { outcome = outCompleted } in
+  let r3 : ReachPaced initHealthyIo s3 = rpa_step r2 (sp_io_complete s2 refl refl) in
+  (s3, r3, refl, omega)
+
+-- Nonvacuous positive example 2 (timeout control): genuinely stalled I/O still times out at vTime = 5.
+pub cat7_paced_stalled_io_times_out : (s : TokioIoState) × ReachPaced initStalledIo s × (s.ioStalled ≡ true) × (s.outcome ≡ outTimedOut)
+unfolding initStalledIo
+cat7_paced_stalled_io_times_out =
+  let s1 = record initStalledIo { vTime = 1 } in
+  let r1 : ReachPaced initStalledIo s1 = rpa_step (rpa_init initStalledIo) (sp_paced_stalled_tick initStalledIo refl refl) in
+  let s2 = record s1 { vTime = 2 } in
+  let r2 : ReachPaced initStalledIo s2 = rpa_step r1 (sp_paced_stalled_tick s1 refl refl) in
+  let s3 = record s2 { vTime = 3 } in
+  let r3 : ReachPaced initStalledIo s3 = rpa_step r2 (sp_paced_stalled_tick s2 refl refl) in
+  let s4 = record s3 { vTime = 4 } in
+  let r4 : ReachPaced initStalledIo s4 = rpa_step r3 (sp_paced_stalled_tick s3 refl refl) in
+  let s5 = record s4 { vTime = 5 } in
+  let r5 : ReachPaced initStalledIo s5 = rpa_step r4 (sp_paced_stalled_tick s4 refl refl) in
+  let s6 = record s5 { outcome = outTimedOut } in
+  let r6 : ReachPaced initStalledIo s6 = rpa_step r5 (sp_timeout_fires s5 refl omega) in
+  (s6, r6, refl, refl)
+
+-- Inductive invariant for healthy I/O: vTime + ioRemaining <= 2 (so vTime < 5 always)
+-- and outcome is never outTimedOut.
+abbrev PacedInv : TokioIoState → Type 0
+PacedInv s = (s.ioStalled ≡ false) × (s.vTime + s.ioRemaining ≤ 2) × (s.outcome ≢ outTimedOut)
+
+cat7_inv : {s : TokioIoState} → ReachPaced initHealthyIo s → PacedInv s
+unfolding initHealthyIo
+cat7_inv (rpa_init _) = (refl, omega, λ h. absurd (cc h))
+cat7_inv (rpa_step r (sp_paced_healthy_tick s n _ _ hrem)) =
+  let ih = cat7_inv r in
+  (ih.0, omega (ih.1, hrem), ih.2)
+cat7_inv (rpa_step r (sp_paced_stalled_tick s _ hst)) =
+  let ih = cat7_inv r in
+  absurd (cc (ih.0, hst))
+cat7_inv (rpa_step r (sp_io_complete s _ _)) =
+  let ih = cat7_inv r in
+  (ih.0, ih.1, λ h. absurd (cc h))
+cat7_inv (rpa_step r (sp_timeout_fires s _ hge)) =
+  let ih = cat7_inv r in
+  absurd (omega (ih.1, hge))
+
+-- General safety theorem (CONDITIONAL on bounded-lag progress: 1 I/O unit per tick):
+-- for every reachable state starting from healthy I/O under lockstep-paced
+-- virtual-clock progression, a premature timeout is impossible.
+pub cat7_paced_no_premature_timeout : {s : TokioIoState} → ReachPaced initHealthyIo s → NoPrematureTimeout s
+cat7_paced_no_premature_timeout r _ = (cat7_inv r).2
+
+-- Decoupled paced protocol (faithful to real `pace_socket_clock()` at
+-- `crates/iptv-net/src/live/tests.rs`):
+-- the background `spawn_blocking` sleeper advances `vTime` by 100 ms every
+-- 1 ms of real time WITHOUT enforcing one I/O unit per tick. If the OS
+-- scheduler delays otherwise healthy real I/O past the deadline budget,
+-- bounded ticks still permit a premature timeout.
+
+pub data StepDecoupledPaced : TokioIoState → TokioIoState → Type 0 where
+  -- Background pacing sleeper ticks `vTime` independently of I/O progress.
+  sdp_clock_tick : (s : TokioIoState) → s.outcome ≡ outRunning
+    → StepDecoupledPaced s (record s { vTime = suc s.vTime })
+  -- Healthy real I/O advances only when scheduled.
+  sdp_io_progress : (s : TokioIoState) → (n : ℕ) → s.outcome ≡ outRunning → s.ioStalled ≡ false → s.ioRemaining ≡ suc n
+    → StepDecoupledPaced s (record s { ioRemaining = n })
+  sdp_io_complete : (s : TokioIoState) → s.outcome ≡ outRunning → s.ioRemaining ≡ 0
+    → StepDecoupledPaced s (record s { outcome = outCompleted })
+  sdp_timeout_fires : (s : TokioIoState) → s.outcome ≡ outRunning → 5 ≤ s.vTime
+    → StepDecoupledPaced s (record s { outcome = outTimedOut })
+
+pub data ReachDecoupledPaced : TokioIoState → TokioIoState → Type 0 where
+  rdp_init : (s0 : TokioIoState) → ReachDecoupledPaced s0 s0
+  rdp_step : {s0 s t : TokioIoState} → ReachDecoupledPaced s0 s → StepDecoupledPaced s t → ReachDecoupledPaced s0 t
+
+-- Explicit checked counterexample: even with bounded 1-tick pacing, decoupled
+-- ticks permit a premature timeout for healthy I/O delayed by the scheduler.
+pub cat7_decoupled_pace_premature_timeout : (s : TokioIoState) × ReachDecoupledPaced initHealthyIo s × (s.ioStalled ≡ false) × (s.outcome ≡ outTimedOut)
+unfolding initHealthyIo
+cat7_decoupled_pace_premature_timeout =
+  let s1 = record initHealthyIo { vTime = 1 } in
+  let r1 : ReachDecoupledPaced initHealthyIo s1 = rdp_step (rdp_init initHealthyIo) (sdp_clock_tick initHealthyIo refl) in
+  let s2 = record s1 { vTime = 2 } in
+  let r2 : ReachDecoupledPaced initHealthyIo s2 = rdp_step r1 (sdp_clock_tick s1 refl) in
+  let s3 = record s2 { vTime = 3 } in
+  let r3 : ReachDecoupledPaced initHealthyIo s3 = rdp_step r2 (sdp_clock_tick s2 refl) in
+  let s4 = record s3 { vTime = 4 } in
+  let r4 : ReachDecoupledPaced initHealthyIo s4 = rdp_step r3 (sdp_clock_tick s3 refl) in
+  let s5 = record s4 { vTime = 5 } in
+  let r5 : ReachDecoupledPaced initHealthyIo s5 = rdp_step r4 (sdp_clock_tick s4 refl) in
+  let s6 = record s5 { outcome = outTimedOut } in
+  let r6 : ReachDecoupledPaced initHealthyIo s6 = rdp_step r5 (sdp_timeout_fires s5 refl omega) in
+  (s6, r6, refl, refl)
+
+-- Explicit readiness/stall handshake protocol (safety under an explicit stall signal):
+-- virtual time is NOT advanced while healthy real I/O is still in flight;
+-- only an explicit stall/handshake gate (testing timeout behavior) advances
+-- `vTime`. Requires NO bounded-lag scheduler assumption.
+
+pub data StepHandshake : TokioIoState → TokioIoState → Type 0 where
+  sh_io_progress : (s : TokioIoState) → (n : ℕ) → s.outcome ≡ outRunning → s.ioStalled ≡ false → s.ioRemaining ≡ suc n
+    → StepHandshake s (record s { ioRemaining = n })
+  sh_io_complete : (s : TokioIoState) → s.outcome ≡ outRunning → s.ioRemaining ≡ 0
+    → StepHandshake s (record s { outcome = outCompleted })
+  -- Virtual clock advances only after the explicit stall handshake is entered.
+  sh_stalled_advance : (s : TokioIoState) → s.outcome ≡ outRunning → s.ioStalled ≡ true
+    → StepHandshake s (record s { vTime = suc s.vTime })
+  sh_timeout_fires : (s : TokioIoState) → s.outcome ≡ outRunning → 5 ≤ s.vTime
+    → StepHandshake s (record s { outcome = outTimedOut })
+
+pub data ReachHandshake : TokioIoState → TokioIoState → Type 0 where
+  rh_init : (s0 : TokioIoState) → ReachHandshake s0 s0
+  rh_step : {s0 s t : TokioIoState} → ReachHandshake s0 s → StepHandshake s t → ReachHandshake s0 t
+
+-- Nonvacuous positive example: healthy I/O completes at vTime = 0 regardless of
+-- arbitrary scheduler delay.
+pub cat7_handshake_healthy_completes : (s : TokioIoState) × ReachHandshake initHealthyIo s × (s.outcome ≡ outCompleted) × (s.vTime ≡ 0)
+unfolding initHealthyIo
+cat7_handshake_healthy_completes =
+  let s1 = record initHealthyIo { ioRemaining = 1 } in
+  let r1 : ReachHandshake initHealthyIo s1 = rh_step (rh_init initHealthyIo) (sh_io_progress initHealthyIo 1 refl refl refl) in
+  let s2 = record s1 { ioRemaining = 0 } in
+  let r2 : ReachHandshake initHealthyIo s2 = rh_step r1 (sh_io_progress s1 0 refl refl refl) in
+  let s3 = record s2 { outcome = outCompleted } in
+  let r3 : ReachHandshake initHealthyIo s3 = rh_step r2 (sh_io_complete s2 refl refl) in
+  (s3, r3, refl, refl)
+
+-- Nonvacuous timeout control: explicitly stalled I/O still times out at vTime = 5.
+pub cat7_handshake_stalled_times_out : (s : TokioIoState) × ReachHandshake initStalledIo s × (s.ioStalled ≡ true) × (s.outcome ≡ outTimedOut)
+unfolding initStalledIo
+cat7_handshake_stalled_times_out =
+  let s1 = record initStalledIo { vTime = 1 } in
+  let r1 : ReachHandshake initStalledIo s1 = rh_step (rh_init initStalledIo) (sh_stalled_advance initStalledIo refl refl) in
+  let s2 = record s1 { vTime = 2 } in
+  let r2 : ReachHandshake initStalledIo s2 = rh_step r1 (sh_stalled_advance s1 refl refl) in
+  let s3 = record s2 { vTime = 3 } in
+  let r3 : ReachHandshake initStalledIo s3 = rh_step r2 (sh_stalled_advance s2 refl refl) in
+  let s4 = record s3 { vTime = 4 } in
+  let r4 : ReachHandshake initStalledIo s4 = rh_step r3 (sh_stalled_advance s3 refl refl) in
+  let s5 = record s4 { vTime = 5 } in
+  let r5 : ReachHandshake initStalledIo s5 = rh_step r4 (sh_stalled_advance s4 refl refl) in
+  let s6 = record s5 { outcome = outTimedOut } in
+  let r6 : ReachHandshake initStalledIo s6 = rh_step r5 (sh_timeout_fires s5 refl omega) in
+  (s6, r6, refl, refl)
+
+abbrev HandshakeInv : TokioIoState → Type 0
+HandshakeInv s = (s.ioStalled ≡ false) × (s.vTime ≡ 0) × (s.outcome ≢ outTimedOut)
+
+cat7_handshake_inv : {s : TokioIoState} → ReachHandshake initHealthyIo s → HandshakeInv s
+unfolding initHealthyIo
+cat7_handshake_inv (rh_init _) = (refl, refl, λ h. absurd (cc h))
+cat7_handshake_inv (rh_step r (sh_io_progress s n _ _ _)) = cat7_handshake_inv r
+cat7_handshake_inv (rh_step r (sh_io_complete s _ _)) =
+  let ih = cat7_handshake_inv r in
+  (ih.0, ih.1, λ h. absurd (cc h))
+cat7_handshake_inv (rh_step r (sh_stalled_advance s _ hst)) =
+  let ih = cat7_handshake_inv r in
+  absurd (cc (ih.0, hst))
+cat7_handshake_inv (rh_step r (sh_timeout_fires s _ hge)) =
+  let ih = cat7_handshake_inv r in
+  absurd (omega (ih.1, hge))
+
+-- Unconditional safety theorem: under an explicit readiness/stall handshake,
+-- healthy I/O can never hit a premature virtual timeout regardless of scheduler lag.
+pub cat7_handshake_no_premature_timeout : {s : TokioIoState} → ReachHandshake initHealthyIo s → NoPrematureTimeout s
+cat7_handshake_no_premature_timeout r _ = (cat7_handshake_inv r).2

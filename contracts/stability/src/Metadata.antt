@@ -1,0 +1,156 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌, ◌<◌
+from std.Bool use Bool, false, true
+from std.Path use refl, ◌≡◌
+-- Category 11: Windows directory enumeration vs. open file-handle observations
+--
+-- Grounded in:
+--   - `crates/iptv-app/tests/app/two_roots.rs`
+--     (`fs::File::open(entry.path()).and_then(|file| file.metadata()).is_ok_and(|m| m.len() >= 188)`)
+--
+-- Explicit OS / NTFS assumptions:
+--   1. A live recording writer opens a `.part` file (`writer_open = true`) and writes
+--      MPEG-TS packets (`written_bytes` advances monotonically, e.g. +188 bytes).
+--   2. On Windows/NTFS, directory enumeration (`DirEntry::metadata().len()`) may report a
+--      stale size `dir_len <= written_bytes` (e.g. `0`) while `writer_open = true`.
+--   3. Opening a file handle (`File::open(path)?.metadata()?.len()`) observes the live
+--      `written_bytes` directly, independent of `dir_len`.
+
+pub packetBytes : ℕ
+packetBytes = 188
+
+pub record WinObsState : Type 0 where
+  writer_open : Bool
+  written_bytes : ℕ
+  dir_len : ℕ
+  observed_ready : Bool
+  stale_miss : Bool
+
+pub initWinObs : WinObsState
+initWinObs = record {
+  writer_open = true;
+  written_bytes = 0;
+  dir_len = 0;
+  observed_ready = false;
+  stale_miss = false;
+}
+
+-- Bad protocol: polling `DirEntry::metadata().len() >= 188` on Windows while writer is open.
+pub data StepDirObs : WinObsState → WinObsState → Type 0 where
+  -- Writer writes `k` bytes; NTFS directory entry may remain stale (`dir_len` unchanged).
+  sdo_write_stale : (s : WinObsState) → (k : ℕ) → s.writer_open ≡ true
+    → StepDirObs s (record s { written_bytes = s.written_bytes + k })
+  -- Directory entry check sees `dir_len < 188` even though `188 <= written_bytes` -> stale miss!
+  sdo_poll_stale_miss : (s : WinObsState) → 188 ≤ s.written_bytes → s.dir_len < 188
+    → StepDirObs s (record s { stale_miss = true })
+  -- Directory entry check succeeds when `188 <= dir_len`.
+  sdo_poll_hit : (s : WinObsState) → 188 ≤ s.dir_len
+    → StepDirObs s (record s { observed_ready = true })
+
+pub data ReachableDirObs : WinObsState → WinObsState → Type 0 where
+  rdo_init : (s0 : WinObsState) → ReachableDirObs s0 s0
+  rdo_step : {s0 s t : WinObsState} → ReachableDirObs s0 s → StepDirObs s t → ReachableDirObs s0 t
+
+-- Counterexample (bad trace): writer writes 188 bytes, NTFS `dir_len` stays 0, and
+-- directory-entry polling hits `stale_miss = true` while `observed_ready = false`.
+pub win_stale_miss_state : WinObsState
+win_stale_miss_state = record {
+  writer_open = true;
+  written_bytes = 188;
+  dir_len = 0;
+  observed_ready = false;
+  stale_miss = true;
+}
+
+pub cat11_dir_entry_misses_live_media :
+  ReachableDirObs initWinObs win_stale_miss_state ×
+  (188 ≤ win_stale_miss_state.written_bytes) ×
+  (win_stale_miss_state.observed_ready ≡ false) ×
+  (win_stale_miss_state.stale_miss ≡ true)
+unfolding initWinObs win_stale_miss_state
+cat11_dir_entry_misses_live_media =
+  let s1 = record initWinObs { written_bytes = 188 } in
+  let r1 : ReachableDirObs initWinObs s1 = rdo_step (rdo_init initWinObs) (sdo_write_stale initWinObs 188 refl) in
+  let r2 : ReachableDirObs initWinObs win_stale_miss_state =
+    rdo_step r1 (sdo_poll_stale_miss s1 omega omega) in
+  (r2, omega, refl, refl)
+
+-- Corrected protocol (`two_roots.rs`): open the file handle and read `metadata.len()`,
+-- which under the OS handle-visibility assumption reads `written_bytes` directly.
+pub data StepHandleObs : WinObsState → WinObsState → Type 0 where
+  sho_write_stale : (s : WinObsState) → (k : ℕ) → s.writer_open ≡ true
+    → StepHandleObs s (record s { written_bytes = s.written_bytes + k })
+  sho_os_sync_dir : (s : WinObsState) → (d : ℕ) → d ≤ s.written_bytes
+    → StepHandleObs s (record s { dir_len = d })
+  sho_writer_close : (s : WinObsState) → s.writer_open ≡ true
+    → StepHandleObs s (record s { writer_open = false; dir_len = s.written_bytes })
+  -- Handle poll reads `written_bytes` directly, independent of `dir_len`.
+  sho_poll_handle_hit : (s : WinObsState) → 188 ≤ s.written_bytes
+    → StepHandleObs s (record s { observed_ready = true })
+
+pub data ReachableHandleObs : WinObsState → WinObsState → Type 0 where
+  rho_init : (s0 : WinObsState) → ReachableHandleObs s0 s0
+  rho_step : {s0 s t : WinObsState} → ReachableHandleObs s0 s → StepHandleObs s t → ReachableHandleObs s0 t
+
+-- Nonvacuous positive example: same NTFS lag (`written_bytes = 188`, `dir_len = 0`, `writer_open = true`)
+-- succeeds immediately via open-handle `metadata().len()`.
+pub win_handle_ok_state : WinObsState
+win_handle_ok_state = record {
+  writer_open = true;
+  written_bytes = 188;
+  dir_len = 0;
+  observed_ready = true;
+  stale_miss = false;
+}
+
+pub cat11_handle_observes_live_media :
+  ReachableHandleObs initWinObs win_handle_ok_state ×
+  (win_handle_ok_state.dir_len ≡ 0) ×
+  (win_handle_ok_state.observed_ready ≡ true) ×
+  (win_handle_ok_state.stale_miss ≡ false)
+unfolding initWinObs win_handle_ok_state
+cat11_handle_observes_live_media =
+  let s1 = record initWinObs { written_bytes = 188 } in
+  let r1 : ReachableHandleObs initWinObs s1 = rho_step (rho_init initWinObs) (sho_write_stale initWinObs 188 refl) in
+  let r2 : ReachableHandleObs initWinObs win_handle_ok_state =
+    rho_step r1 (sho_poll_handle_hit s1 omega) in
+  (r2, refl, refl, refl)
+
+-- Independent safety specification (Category 11):
+-- 1. Never enters `stale_miss = true`.
+-- 2. Soundness (no fabrication): `observed_ready = true` implies `188 <= written_bytes`.
+-- 3. NTFS directory-entry invariant: `dir_len <= written_bytes`.
+abbrev pub HandleObsSafe : WinObsState → Type 0
+HandleObsSafe s =
+  (s.stale_miss ≡ false) ×
+  (s.observed_ready ≡ true → 188 ≤ s.written_bytes) ×
+  (s.dir_len ≤ s.written_bytes)
+
+inv_handle_step : {s t : WinObsState} → HandleObsSafe s → StepHandleObs s t → HandleObsSafe t
+inv_handle_step h (sho_write_stale s k ho) =
+  (h.0, λ hr. omega (h.1 hr), omega h.2)
+inv_handle_step h (sho_os_sync_dir s d hd) =
+  (h.0, h.1, hd)
+inv_handle_step h (sho_writer_close s ho) =
+  (h.0, h.1, omega)
+inv_handle_step h (sho_poll_handle_hit s hw) =
+  (h.0, λ _. hw, h.2)
+
+inv_handle_init : HandleObsSafe initWinObs
+unfolding initWinObs
+inv_handle_init = (refl, λ hr. absurd (grind_qf only (hr)), omega)
+
+inv_handle_reachable : {s0 s : WinObsState} → HandleObsSafe s0 → ReachableHandleObs s0 s → HandleObsSafe s
+inv_handle_reachable h0 (rho_init _) = h0
+inv_handle_reachable h0 (rho_step r st) = inv_handle_step (inv_handle_reachable h0 r) st
+
+-- General safety theorem (Category 11):
+pub cat11_handle_protocol_safe : (s : WinObsState) → ReachableHandleObs initWinObs s → HandleObsSafe s
+cat11_handle_protocol_safe s r = inv_handle_reachable inv_handle_init r
+
+-- Progress / lag-independence theorem: for ANY state with `188 <= s.written_bytes`
+-- and ANY stale `s.dir_len` (including 0), a single handle poll observes readiness.
+pub cat11_handle_observes_despite_any_dir_lag :
+  (s : WinObsState) → 188 ≤ s.written_bytes
+  → (t : WinObsState) × StepHandleObs s t × (t.observed_ready ≡ true)
+cat11_handle_observes_despite_any_dir_lag s hw =
+  (record s { observed_ready = true }, sho_poll_handle_hit s hw, refl)

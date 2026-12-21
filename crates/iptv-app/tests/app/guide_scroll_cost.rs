@@ -14,8 +14,8 @@
 //! guide of half-hour programs for each.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::headless::Headless;
@@ -105,7 +105,7 @@ impl TextEngine for Counting {
 
 /// What the mounted batches did: changes by kind (`ViewStyle`, `Text`,
 /// `Frame`, ...) while counting, and each view's opacity.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Mounted {
     counting: bool,
     kinds: BTreeMap<String, usize>,
@@ -150,18 +150,19 @@ fn a_down_press_mounts_little_and_the_guide_draws_no_empty_cells_or_layers() {
     let engine = Counting::default();
     let counts = engine.clone();
     let mut app = Headless::start_controlled_with_text_engine(config, move || engine).unwrap();
-    let mounted: Arc<Mutex<Mounted>> = Arc::default();
+    let mounted = crate::recorded::Recorded::<Mounted>::default();
     let into = mounted.clone();
     app.observe(move |_, batch| {
-        let mut m = into.lock().unwrap();
-        for item in &batch.items {
-            if let MountItem::ViewStyle { id, style } = item {
-                m.opacity.insert(*id, style.opacity);
+        into.record(|m| {
+            for item in &batch.items {
+                if let MountItem::ViewStyle { id, style } = item {
+                    m.opacity.insert(*id, style.opacity);
+                }
+                if m.counting {
+                    *m.kinds.entry(kind(item)).or_default() += 1;
+                }
             }
-            if m.counting {
-                *m.kinds.entry(kind(item)).or_default() += 1;
-            }
-        }
+        });
     });
     app.on_pick(move |_| {
         vec![PickedFile::new(
@@ -189,7 +190,7 @@ fn a_down_press_mounts_little_and_the_guide_draws_no_empty_cells_or_layers() {
         step(app.press_key("down"));
     }
 
-    mounted.lock().unwrap().counting = true;
+    mounted.record(|state| state.counting = true);
     let (prepared, laid_out) = (
         counts.prepared.load(Ordering::Relaxed),
         counts.laid_out.load(Ordering::Relaxed),
@@ -205,7 +206,12 @@ fn a_down_press_mounts_little_and_the_guide_draws_no_empty_cells_or_layers() {
     let per = |n: usize| n as f32 / PRESSES as f32;
     let prepared = per(counts.prepared.load(Ordering::Relaxed) - prepared);
     let laid_out = per(counts.laid_out.load(Ordering::Relaxed) - laid_out);
-    let m = mounted.lock().unwrap();
+    let m = mounted.wait(
+        &mut app,
+        "guide mounted scroll changes",
+        std::time::Duration::ZERO,
+        |state| !state.kinds.is_empty(),
+    );
     let (drawn, layers) = drawn(&app, &m.opacity);
     let of = |k: &str| per(m.kinds.get(k).copied().unwrap_or(0));
     let report = format!(

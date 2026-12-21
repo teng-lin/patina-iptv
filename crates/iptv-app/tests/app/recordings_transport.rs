@@ -15,13 +15,75 @@ use nsh_core::{
 };
 use nsh_engine::EngineConfig;
 use serde_json::{Value, json};
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::time::Duration;
 
-type Observed = Arc<Mutex<HashMap<String, Value>>>;
+#[derive(Clone, Debug, Default)]
+struct Playback {
+    source: Value,
+    source_changes: usize,
+    resumes: usize,
+    seek: Value,
+    paused: Value,
+}
+
+impl Playback {
+    fn observe_source(&mut self, value: &Value) {
+        // Count transitions before overwriting the value, even within one batch.
+        self.source_changes += usize::from(self.source != *value);
+        self.source = value.clone();
+    }
+}
+
+/// Replay the same source reducer used by the player observer. The fixture
+/// queues completion behind every prop for this action. A worker finishing
+/// alone leaves the queue, and therefore the observation, incomplete.
+#[test]
+fn negative_observer_replays_source_changes() {
+    enum Event {
+        Source(Value),
+        Finished,
+    }
+    const TRACES: &str = include_str!("../../../../contracts/stability/observer-traces.tsv");
+    let negative = TRACES.lines().filter(|line| line.starts_with('N'));
+    assert_eq!(negative.clone().count(), 18);
+    for line in negative {
+        let (prefix, expected) = line.split_once('\t').unwrap();
+        let playing = json!({"token": 1});
+        let mut state = Playback {
+            source: playing.clone(),
+            ..Playback::default()
+        };
+        let mut queue = Vec::new();
+        let mut acknowledged = false;
+        for event in prefix[1..].chars() {
+            match event {
+                'C' => queue.push(Event::Source(Value::Null)),
+                'R' => queue.push(Event::Source(playing.clone())),
+                'F' => queue.push(Event::Finished),
+                'D' => {
+                    for message in queue.drain(..) {
+                        match message {
+                            Event::Source(value) => state.observe_source(&value),
+                            Event::Finished => acknowledged = true,
+                        }
+                    }
+                }
+                _ => panic!("unknown negative observer event {event}"),
+            }
+        }
+        let visible = u8::from(state.source == playing);
+        let changes = state.source_changes;
+        let accepted = u8::from(acknowledged && changes == 0);
+        assert_eq!(
+            format!("{visible}\t{changes}\t{accepted}"),
+            expected,
+            "after {prefix}"
+        );
+    }
+}
+
+type Observed = crate::recorded::Recorded<Playback>;
+
 fn saved_fixture(home: &crate::isolated::Home) -> (Headless, std::path::PathBuf, JobId, Observed) {
     saved_fixture_with_protection(home, false)
 }
@@ -121,19 +183,35 @@ fn saved_fixture_with_protection(
     };
     config.environment.idiom = Idiom::Tv;
     let mut app = Headless::start_controlled(config).unwrap();
-    let props = Arc::new(Mutex::new(HashMap::<String, Value>::new()));
+    let props = Observed::default();
     let observed = props.clone();
+    let mut player = None;
     app.observe(move |_, batch| {
-        for item in &batch.items {
-            if let MountItem::ComponentProps { props, .. } = item {
-                for (name, value) in props {
-                    observed
-                        .lock()
-                        .unwrap()
-                        .insert(name.to_string(), value.clone().unwrap_or(Value::Null));
+        observed.record(|state| {
+            for item in &batch.items {
+                match item {
+                    MountItem::Component { id, name } if name.as_ref() == "tv.player" => {
+                        player = Some(*id);
+                    }
+                    MountItem::ComponentProps { id, props } if Some(*id) == player => {
+                        for (name, value) in props {
+                            let value = value.as_ref().unwrap_or(&Value::Null);
+                            match name.as_ref() {
+                                "source" => state.observe_source(value),
+                                "seek" => state.seek = value.clone(),
+                                "paused" => {
+                                    state.resumes +=
+                                        usize::from(state.paused == true && *value != true);
+                                    state.paused = value.clone();
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
-        }
+        });
     });
     step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
     step(app.open_guide_groups());
@@ -143,32 +221,26 @@ fn saved_fixture_with_protection(
 }
 
 fn wait_for_source(app: &mut Headless, props: &Observed) -> Value {
-    step(
-        app.wait_outside("recording source published", Duration::from_secs(5), || {
-            props
-                .lock()
-                .unwrap()
-                .get("source")
-                .is_some_and(|value| !value.is_null())
-        }),
-    );
-    props.lock().unwrap()["source"].clone()
+    props
+        .wait(
+            app,
+            "recording source published",
+            Duration::from_secs(5),
+            |state| !state.source.is_null(),
+        )
+        .source
 }
 
 #[track_caller]
 fn wait_for_seek(app: &mut Headless, props: &Observed, ms: u64) -> Value {
-    step(app.wait_outside(
-        &format!("recording seeks to {ms} ms"),
-        Duration::from_secs(5),
-        || {
-            props
-                .lock()
-                .unwrap()
-                .get("seek")
-                .is_some_and(|seek| seek["ms"] == ms)
-        },
-    ));
-    props.lock().unwrap()["seek"].clone()
+    props
+        .wait(
+            app,
+            &format!("recording seeks to {ms} ms"),
+            Duration::from_secs(5),
+            |state| state.seek["ms"] == ms,
+        )
+        .seek
 }
 
 #[test]
@@ -216,10 +288,11 @@ fn saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfac
     );
     let before = iptv_app::player_opens(0);
     step(app.press_key("space"));
-    step(
-        app.wait_outside("the recording pauses", Duration::from_secs(5), || {
-            props.lock().unwrap().get("paused") == Some(&Value::Bool(true))
-        }),
+    let paused = props.wait(
+        &mut app,
+        "the recording pauses",
+        Duration::from_secs(5),
+        |state| state.paused == true,
     );
     step(app.press_key("left"));
     let seek = wait_for_seek(&mut app, &props, 0);
@@ -231,7 +304,9 @@ fn saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfac
         before,
         "native seek keeps the open stream"
     );
-    assert_eq!(props.lock().unwrap()["paused"], true);
+    props.never("seek resumed playback", |state| {
+        state.resumes != paused.resumes || state.paused != true
+    });
     send(
         &mut app,
         "timeline",
@@ -246,24 +321,21 @@ fn saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfac
     step(app.wait_for("text:Playback finished"));
     step(app.press("text:Play again"));
     // The open counts before its batch comes: wait for the new source too.
-    step(
-        app.wait_outside("recording reopened", Duration::from_secs(10), || {
-            iptv_app::player_opens(0) == before + 1 && {
-                let props = props.lock().unwrap();
-                props["source"]["token"]
+    let reopened = props.wait(
+        &mut app,
+        "recording reopened",
+        Duration::from_secs(10),
+        |state| {
+            iptv_app::player_opens(0) == before + 1
+                && state.source["token"]
                     .as_u64()
                     .is_some_and(|next| next != token)
-                    && props["paused"] == false
-            }
-        }),
+                && state.paused == false
+        },
     );
-    let next_token = props.lock().unwrap()["source"]["token"].as_u64().unwrap();
+    let next_token = reopened.source["token"].as_u64().unwrap();
     assert_ne!(next_token, token);
-    assert_eq!(
-        props.lock().unwrap()["paused"],
-        false,
-        "Play again resumes playback"
-    );
+    assert_eq!(reopened.paused, false, "Play again resumes playback");
     send(&mut app, "state", json!({"state":"ready"}));
     send(
         &mut app,
@@ -272,6 +344,12 @@ fn saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfac
     );
     // Touch users get the same recording timeline and can seek without reopening.
     step(app.press_key("space"));
+    let paused = props.wait(
+        &mut app,
+        "the recording pauses",
+        Duration::from_secs(5),
+        |state| state.paused == true,
+    );
     step(app.set_environment("a tablet", |e| {
         e.idiom = Idiom::Pad;
         e.window = Size::new(px(1920.), px(1080.));
@@ -281,7 +359,9 @@ fn saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfac
     let touch_opens = iptv_app::player_opens(0);
     step(app.drag("id:play-bar-seek", Point::new(px(0.0), px(0.0))));
     let touch_seek = wait_for_seek(&mut app, &props, 60_000);
-    assert_eq!(props.lock().unwrap()["paused"], true);
+    props.never("seek resumed playback", |state| {
+        state.resumes != paused.resumes || state.paused != true
+    });
     assert_eq!(iptv_app::player_opens(0), touch_opens);
     send(
         &mut app,
@@ -475,7 +555,9 @@ fn tv_saved_playback_returns_through_guide_preview_without_reopening_the_player(
         step(app.press("id:guide-groups >> text:All channels"));
         step(app.press_key("right"));
         assert_eq!(iptv_app::player_opens(0), opens);
-        assert_eq!(props.lock().unwrap()["source"], source);
+        props.never("recording source changed", |state| {
+            state.source_changes != 1 || state.source != source
+        });
     }
     step(app.press_key("tab"));
     step(app.press_key("left"));
@@ -490,7 +572,9 @@ fn tv_saved_playback_returns_through_guide_preview_without_reopening_the_player(
     step(app.wait_for("id:player-panels >> text:Generated saved program"));
     step(app.wait_for("id:player-time-line"));
     assert_eq!(iptv_app::player_opens(0), opens);
-    assert_eq!(props.lock().unwrap()["source"], source);
+    props.never("recording source changed", |state| {
+        state.source_changes != 1 || state.source != source
+    });
     assert!(
         app.screen()
             .layout_nodes()
@@ -523,7 +607,9 @@ fn back_returns_to_the_library_and_delete_handles_the_playing_file_after_consent
     step(app.press("id:play-bar-back"));
     step(app.wait_for("id:recordings-screen"));
     step(app.wait_for("id:recording-return-to-player"));
-    assert_eq!(props.lock().unwrap()["source"], source);
+    props.never("recording source changed", |state| {
+        state.source_changes != 1 || state.source != source
+    });
     step(app.press("id:recording-return-to-player"));
     step(app.wait_for_gone("id:recordings-screen", Duration::from_secs(2)));
     assert_eq!(iptv_app::player_opens(0), opens);
@@ -576,12 +662,17 @@ fn back_returns_to_the_library_and_delete_handles_the_playing_file_after_consent
         "label:/^Delete recording · Generated other program/",
         Duration::from_secs(10),
     ));
-    assert_eq!(props.lock().unwrap()["source"], source);
+    props.never("recording source changed", |state| {
+        state.source_changes != 1 || state.source != source
+    });
     assert_eq!(iptv_app::player_opens(0), opens);
     step(app.press("label:/^Delete recording · Generated saved program/"));
     step(app.wait_for("id:recording-delete-confirmation"));
     step(app.press("id:recording-delete-confirmation >> text:Cancel"));
-    assert_eq!(props.lock().unwrap()["source"], source);
+    step(app.wait_for_gone("id:recording-delete-confirmation", Duration::from_secs(2)));
+    props.never("recording source changed", |state| {
+        state.source_changes != 1 || state.source != source
+    });
     assert!(
         crate::isolated::open_database(&database)
             .unwrap()
@@ -592,11 +683,12 @@ fn back_returns_to_the_library_and_delete_handles_the_playing_file_after_consent
     step(app.press("label:/^Delete recording · Generated saved program/"));
     step(app.press("id:recording-delete-confirmation >> text:Delete recording"));
     step(app.wait_for_within("text:/No recordings here/", Duration::from_secs(10)));
-    step(app.wait_outside(
+    props.wait(
+        &mut app,
         "deletion clears the player source",
         Duration::from_secs(10),
-        || props.lock().unwrap()["source"].is_null(),
-    ));
+        |state| state.source.is_null(),
+    );
     assert!(
         !iptv_runtime::recordings::media_directory(&home.data_dir())
             .join("97.ts")
@@ -670,13 +762,10 @@ fn a_saved_recording_grant_revoked_during_preparation_never_reaches_the_native_p
         before,
         "no native source may be submitted after revocation"
     );
-    assert!(
-        props
-            .lock()
-            .unwrap()
-            .get("source")
-            .is_none_or(Value::is_null)
-    );
+    // A later clear must not erase evidence of a transient publication.
+    props.never("revoked recording was published", |state| {
+        state.source_changes != 0
+    });
 }
 
 #[test]
@@ -706,22 +795,28 @@ fn foreground_before_ready_reauthorizes_retained_recording_without_transport_err
         },
     );
     // The open counts before its batch comes: wait for the new token too.
-    step(app.wait_outside(
+    let renewed = props.wait(
+        &mut app,
         "foreground publishes a newly authorized token",
         Duration::from_secs(10),
-        || {
+        |state| {
             iptv_app::player_opens(0) > before
-                && props.lock().unwrap()["source"]["token"]
+                && state.source["token"]
                     .as_u64()
                     .is_some_and(|next| next != token)
         },
-    ));
-    let next = props.lock().unwrap()["source"]["token"].as_u64().unwrap();
+    );
+    let next = renewed.source["token"].as_u64().unwrap();
     assert_ne!(next, token);
     assert!(
         !app.screen()
             .matches("text:On-demand playback unavailable")
             .unwrap()
+    );
+    let opens = iptv_app::player_opens(0);
+    let rejected = iptv_app::watch_playback_continuation(
+        0,
+        iptv_app::PlaybackContinuation::ReauthorizationRejected { token },
     );
     app.engine().control().dispatch_event(
         player,
@@ -731,10 +826,19 @@ fn foreground_before_ready_reauthorizes_retained_recording_without_transport_err
             data: json!({"token":token,"allowed":true}),
         },
     );
-    app.assert_quiet(Duration::from_millis(100));
+    // Rejection returns before any preparation worker can be scheduled.
+    step(app.wait_outside(
+        "the native event handler rejected the old recording token",
+        Duration::from_secs(5),
+        || rejected.load(std::sync::atomic::Ordering::Acquire),
+    ));
     assert_eq!(
-        props.lock().unwrap()["source"]["token"].as_u64(),
-        Some(next),
-        "old foreground event cannot reopen a newer source"
+        iptv_app::player_opens(0),
+        opens,
+        "stale token reopened playback"
     );
+    props.never("old foreground event reopened a newer source", |state| {
+        state.source_changes != renewed.source_changes
+            || state.source["token"].as_u64() != Some(next)
+    });
 }

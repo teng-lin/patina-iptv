@@ -90,6 +90,8 @@ python3 tools/ci/test-interface-catalog.py
 python3 tools/ci/test-layers.py
 python3 tools/ci/test-shipped-features.py
 python3 tools/ci/test-script-stability.py
+python3 tools/ci/test-stability-contracts.py
+python3 tools/ci/test-audit-negative-assertions.py
 python3 tools/ci/test-validation-plan.py
 python3 tools/ci/test-validation-timeline.py
 python3 tools/ci/test-fuzz-targets.py

@@ -348,15 +348,34 @@ fn delayed_android_distribution_does_not_cache_the_wrong_package_channel() {
     ));
     about(app);
     step(app.wait_for("id:app-update-panel >> text:Checking…"));
-    step(app.wait(Duration::from_millis(250)));
+    step(app.wait_outside(
+        "app update schedule restored before Android metadata",
+        Duration::from_secs(10),
+        || iptv_app::app_update_gate_checks() > 0,
+    ));
+    assert_eq!(
+        iptv_app::app_update_checks_admitted(),
+        0,
+        "unknown is not a store distribution"
+    );
     assert_eq!(api.requests(), 0, "unknown is not a store distribution");
+    let gate_checks = iptv_app::app_update_gate_checks();
     android_distribution(app, serde_json::json!({"directApk":true}));
-    step(app.wait(Duration::from_millis(250)));
+    step(app.wait_outside(
+        "incomplete Android metadata evaluated by update gate",
+        Duration::from_secs(10),
+        || iptv_app::app_update_gate_checks() > gate_checks,
+    ));
     assert!(
         app.screen()
             .matches("id:app-update-panel >> text:Checking…")
             .unwrap(),
         "incomplete direct package metadata keeps waiting"
+    );
+    assert_eq!(
+        iptv_app::app_update_checks_admitted(),
+        0,
+        "direct package identity is still incomplete"
     );
     assert_eq!(
         api.requests(),
@@ -368,6 +387,11 @@ fn delayed_android_distribution_does_not_cache_the_wrong_package_channel() {
         serde_json::json!({"directApk":true,"versionCode":42,"androidApi":36}),
     );
     step(app.wait_for("id:app-update-panel >> text:Update available"));
+    assert_eq!(
+        iptv_app::app_update_checks_admitted(),
+        1,
+        "the waiting manual request is admitted once after complete Android metadata"
+    );
     assert_eq!(
         api.requests(),
         1,
@@ -402,7 +426,16 @@ fn android_store_report_releases_startup_check_without_offering_a_direct_apk() {
         Duration::from_secs(5),
         |screen| screen.texts().contains(&"tv expanded dpad"),
     ));
-    step(app.wait(Duration::from_millis(250)));
+    step(app.wait_outside(
+        "app update schedule restored before Android metadata",
+        Duration::from_secs(10),
+        || iptv_app::app_update_gate_checks() > 0,
+    ));
+    assert_eq!(
+        iptv_app::app_update_checks_admitted(),
+        0,
+        "startup waits for an explicit channel report"
+    );
     assert_eq!(
         api.requests(),
         0,
@@ -419,6 +452,7 @@ fn android_store_report_releases_startup_check_without_offering_a_direct_apk() {
             screen.opened_urls() == ["https://github.com/teng-lin/patina-iptv/releases/tag/v9.8.7"]
         },
     ));
+    assert_eq!(iptv_app::app_update_checks_admitted(), 1);
     assert_eq!(api.requests(), 1);
     about(app);
     step(app.wait_for("id:app-update-panel >> text:A newer version is available, but there is no compatible package for this installation."));
@@ -448,7 +482,17 @@ fn android_tv_launch_notice_waits_for_the_settings_overlay_to_close() {
     step(app.open_guide_groups());
     step(app.press("id:navigation-rail >> role:tab[Settings]"));
     step(app.wait_for("id:settings-screen"));
+    step(app.wait_outside(
+        "app update schedule restored before Android metadata",
+        Duration::from_secs(10),
+        || iptv_app::app_update_gate_checks() > 0,
+    ));
 
+    assert_eq!(
+        iptv_app::app_update_checks_admitted(),
+        0,
+        "launch waits for Android package metadata before admitting a check"
+    );
     assert_eq!(
         api.requests(),
         0,
@@ -462,6 +506,11 @@ fn android_tv_launch_notice_waits_for_the_settings_overlay_to_close() {
         app.wait_outside("automatic update request", Duration::from_secs(10), || {
             api.requests() == 1
         }),
+    );
+    assert_eq!(
+        iptv_app::app_update_checks_admitted(),
+        1,
+        "Android package metadata admits one startup check"
     );
     api.serve(
         200,
@@ -487,6 +536,11 @@ fn android_tv_launch_notice_waits_for_the_settings_overlay_to_close() {
     step(app.press_key("right"));
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:app-update-notice", Duration::from_secs(5)));
+    assert_eq!(
+        iptv_app::app_update_checks_admitted(),
+        1,
+        "no second discovery is admitted"
+    );
     assert_eq!(api.requests(), 1, "no second discovery is needed");
 }
 
@@ -1012,6 +1066,16 @@ fn closing_a_manual_check_before_android_metadata_does_not_discard_it_under_neve
     step(app.wait_for("id:app-update-panel >> text:Checking…"));
     step(app.press("id:app-update-panel >> text:Later"));
     step(app.wait_for_gone("id:app-update-panel", Duration::from_secs(5)));
+    step(app.wait_outside(
+        "app update schedule restored before Android metadata",
+        Duration::from_secs(10),
+        || iptv_app::app_update_gate_checks() > 0,
+    ));
+    assert_eq!(
+        iptv_app::app_update_checks_admitted(),
+        0,
+        "manual check waits for Android package metadata before admission"
+    );
     assert_eq!(api.requests(), 0);
     android_distribution(
         app,
@@ -1024,6 +1088,11 @@ fn closing_a_manual_check_before_android_metadata_does_not_discard_it_under_neve
         step(app.back());
     }
     step(app.wait_for("id:app-update-notice"));
+    assert_eq!(
+        iptv_app::app_update_checks_admitted(),
+        1,
+        "the accepted manual request is admitted once after Android metadata arrives"
+    );
     assert_eq!(
         api.requests(),
         1,

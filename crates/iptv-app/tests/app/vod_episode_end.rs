@@ -58,7 +58,7 @@ const FIRST: &str = "label:/^1 · Generated First/";
 const SECOND: &str = "label:/^2 · Generated Second/";
 const SERIES: &str = "label:/^Generated Voyage ·/";
 
-type Props = Arc<Mutex<HashMap<String, Value>>>;
+type Props = crate::recorded::Recorded<HashMap<String, Value>>;
 
 struct Run {
     app: Headless,
@@ -68,21 +68,27 @@ struct Run {
     series: iptv_core::vod::Key,
 }
 
-fn source_url(props: &Props) -> Option<String> {
-    props
-        .lock()
-        .unwrap()
-        .get("source")
-        .and_then(|s| s["url"].as_str().map(str::to_owned))
+fn playing_token(run: &mut Run) -> Value {
+    run.props.wait(
+        &mut run.app,
+        "playing episode token",
+        Duration::from_secs(10),
+        |p| p.get("source").is_some_and(|s| !s["token"].is_null()),
+    )["source"]["token"]
+        .clone()
 }
-
 fn plays(app: &mut Headless, props: &Props, episode: &str) {
     let suffix = format!("/series/generated-user/generated-pass/{episode}.mp4");
-    step(app.wait_outside(
+    props.wait(
+        app,
         &format!("episode {episode} plays"),
         Duration::from_secs(10),
-        || source_url(props).is_some_and(|url| url.ends_with(&suffix)),
-    ));
+        |p| {
+            p.get("source")
+                .and_then(|s| s["url"].as_str())
+                .is_some_and(|url| url.ends_with(&suffix))
+        },
+    );
 }
 
 fn seed_series(
@@ -306,7 +312,7 @@ fn revoking_a_series_grant_hides_existing_and_pending_details() {
 
 /// The player reports the playing episode's last frame, then its end.
 fn end(run: &mut Run) {
-    let token = run.props.lock().unwrap()["source"]["token"].clone();
+    let token = playing_token(run);
     for (name, data) in [
         (
             "timeline",
@@ -388,7 +394,7 @@ fn opens_on_next(run: &mut Run) {
 fn vod_durable_checkpoint_delta_and_end_preserve_the_series_resume() {
     let Some(home) = isolated!() else { return };
     let mut run = watch(home, At::Guide, false, Lock::None);
-    let token = run.props.lock().unwrap()["source"]["token"]
+    let token = playing_token(&mut run)
         .as_u64()
         .expect("the playing episode has a numeric token");
     let first = episode_key(&run.series, "101");
@@ -510,7 +516,7 @@ fn series_details_with_autoplay_play_the_next_episode_in_the_preview() {
     );
     assert!(run.app.shows("Season 2"));
     // OK on Play takes it full screen the usual way.
-    let preview_token = run.props.lock().unwrap()["source"]["token"]
+    let preview_token = playing_token(&mut run)
         .as_u64()
         .expect("the preview has a numeric source token");
     step(run.app.press_key("enter"));
@@ -518,11 +524,11 @@ fn series_details_with_autoplay_play_the_next_episode_in_the_preview() {
         run.app
             .wait_for_gone("id:vod-screen", Duration::from_secs(5)),
     );
-    step(run.app.wait_outside(
+    run.props.wait(
+        &mut run.app,
         "a new full-screen source for episode 201 is published",
         Duration::from_secs(10),
-        || {
-            let props = run.props.lock().unwrap();
+        |props| {
             let source = &props["source"];
             iptv_app::player_opens(0) == opens + 3
                 && source["token"]
@@ -532,7 +538,7 @@ fn series_details_with_autoplay_play_the_next_episode_in_the_preview() {
                     url.ends_with("/series/generated-user/generated-pass/201.mp4")
                 })
         },
-    ));
+    );
 }
 
 #[test]
@@ -733,6 +739,7 @@ fn up_and_down_during_vod_open_controls_instead_of_switching_to_live_tv() {
     assert_eq!(played.sources.len(), 1);
     let opens = iptv_app::player_opens(0);
 
+    let requests = iptv_app::main_tune_requests();
     // Dismiss any initial info card so keys arrive over bare full-screen VOD.
     if app.screen().matches("id:player-card").unwrap() {
         step(app.back());
@@ -758,6 +765,11 @@ fn up_and_down_during_vod_open_controls_instead_of_switching_to_live_tv() {
         iptv_app::player_opens(0),
         opens,
         "Down must not tune a live channel"
+    );
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "live tune dispatched during VOD"
     );
     lifetime.never("Down switched away from VOD", |l| {
         l.sources.iter().any(|url| !episode_url(url))
@@ -787,6 +799,11 @@ fn up_and_down_during_vod_open_controls_instead_of_switching_to_live_tv() {
         iptv_app::player_opens(0),
         opens,
         "channel keys must not leave VOD for live TV"
+    );
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "live tune dispatched during VOD"
     );
     lifetime.never("any key switched away from VOD", |l| {
         l.sources.iter().any(|url| !episode_url(url))

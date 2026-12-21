@@ -1,12 +1,10 @@
 use crate::AppHeadlessExt;
 use crate::personalization;
+use crate::recorded::Recorded;
 use iptv_settings::{Settings, Value};
 use nsh_core::MountItem;
 use personalization::*;
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::time::Duration;
 fn preview(app: &crate::headless::Headless) -> bool {
     app.screen()
         .layout_nodes()
@@ -203,7 +201,7 @@ fn rapid_navigation_cancels_tuning_menus_cancel_preview_and_input_extends_fullsc
     ] {
         s.set(k, v).unwrap();
     }
-    let opened: Arc<Mutex<Vec<String>>> = Arc::default();
+    let opened = Recorded::<Vec<String>>::default();
     let observed = opened.clone();
     let mut f = start_with_setup(home, s, |app| {
         app.observe(move |_, batch| {
@@ -215,7 +213,7 @@ fn rapid_navigation_cancels_tuning_menus_cancel_preview_and_input_extends_fullsc
                                 value.as_ref().map(crate::support::upstream_source)
                             && let Some(url) = source["url"].as_str()
                         {
-                            observed.lock().unwrap().push(url.into());
+                            observed.record(|urls| urls.push(url.into()));
                         }
                     }
                 }
@@ -227,23 +225,37 @@ fn rapid_navigation_cancels_tuning_menus_cancel_preview_and_input_extends_fullsc
     step(app.run_for(Duration::from_millis(600)));
     loaded_stream(app, &opened, "http://example.test/a");
     assert!(preview(app));
-    opened.lock().unwrap().clear();
+    opened.record(Vec::clear);
+    let requests = iptv_app::main_tune_requests();
     step(app.press_key("down"));
     step(app.run_for(Duration::from_millis(150)));
     step(app.press_key("down"));
     step(app.run_for(Duration::from_millis(499)));
     observe_native_workers(app);
-    assert!(opened.lock().unwrap().is_empty());
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected main tune request"
+    );
+    opened.never("no tune expected", |urls| !urls.is_empty());
     step(app.run_for(Duration::from_millis(1)));
-    loaded_stream(app, &opened, "http://example.test/c");
-    assert_eq!(*opened.lock().unwrap(), ["http://example.test/c"]);
+    assert_eq!(
+        loaded_stream(app, &opened, "http://example.test/c"),
+        ["http://example.test/c"]
+    );
     // Browsing a future cell cancels preview work. Returning to now
     // resumes it for the same playing channel without reopening its stream.
-    opened.lock().unwrap().clear();
+    opened.record(Vec::clear);
+    let requests = iptv_app::main_tune_requests();
     step(app.press_key("right"));
     step(app.run_for(Duration::from_millis(600)));
     observe_native_workers(app);
-    assert!(opened.lock().unwrap().is_empty());
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected main tune request"
+    );
+    opened.never("no tune expected", |urls| !urls.is_empty());
     step(app.press_key("home"));
     // A non-navigation input extends the inactivity deadline.
     step(app.run_for(Duration::from_millis(1900)));
@@ -257,27 +269,37 @@ fn rapid_navigation_cancels_tuning_menus_cancel_preview_and_input_extends_fullsc
     step(app.back());
     step(app.back());
     assert!(preview(app));
-    opened.lock().unwrap().clear();
+    opened.record(Vec::clear);
+    let requests = iptv_app::main_tune_requests();
     step(app.press_key("up"));
     step(app.press_key("m"));
     step(app.wait_for("id:menu-panel >> text:Channel options…"));
     step(app.run_for(Duration::from_secs(1)));
     observe_native_workers(app);
-    assert!(
-        opened.lock().unwrap().is_empty(),
-        "menu cancels a pending tune"
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected main tune request"
     );
+    opened.never("menu cancels a pending tune", |urls| !urls.is_empty());
     step(app.back());
     step(app.run_for(Duration::from_millis(500)));
     observe_native_workers(app);
-    assert!(
-        opened.lock().unwrap().is_empty(),
-        "closing context actions keeps autoplay held, like a touch hold"
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        requests,
+        "unexpected main tune request"
+    );
+    opened.never(
+        "closing context actions keeps autoplay held, like a touch hold",
+        |urls| !urls.is_empty(),
     );
     step(app.press_key("enter"));
     step(app.run_for(Duration::from_millis(500)));
-    loaded_stream(app, &opened, "http://example.test/b");
-    assert_eq!(*opened.lock().unwrap(), ["http://example.test/b"]);
+    assert_eq!(
+        loaded_stream(app, &opened, "http://example.test/b"),
+        ["http://example.test/b"]
+    );
     // An explicit choice on the playing preview goes full screen immediately.
     step(app.press_key("enter"));
     assert!(!preview(app));
@@ -285,11 +307,13 @@ fn rapid_navigation_cancels_tuning_menus_cancel_preview_and_input_extends_fullsc
     step(app.press_key("shift+left"));
     step(app.wait_for("id:guide-timeline"));
     step(app.press_key("up"));
-    opened.lock().unwrap().clear();
+    opened.record(Vec::clear);
     step(app.press_key("enter"));
     step(app.run_for(Duration::from_millis(500)));
-    loaded_stream(app, &opened, "http://example.test/a");
-    assert_eq!(*opened.lock().unwrap(), ["http://example.test/a"]);
+    assert_eq!(
+        loaded_stream(app, &opened, "http://example.test/a"),
+        ["http://example.test/a"]
+    );
     assert!(preview(app));
     step(app.back());
     assert!(!preview(app));

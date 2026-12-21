@@ -1606,7 +1606,9 @@ fn start_summit_before_ready(app: &mut Headless) {
 
 #[test]
 fn a_due_frame_rate_switch_waits_for_the_game_question_to_yield() {
-    use crate::rate_match::{Props, display, observe_props, pacing, requested, send, source_token};
+    use crate::rate_match::{
+        Props, display, no_request, observe_props, pacing, requested, send, source_token,
+    };
     use iptv_settings::{Settings, Value, keys};
     use serde_json::json;
     use std::time::Duration;
@@ -1657,7 +1659,7 @@ fn a_due_frame_rate_switch_waits_for_the_game_question_to_yield() {
     // The same 50 Hz candidate can switch after this dwell in the AFR
     // harness. While the game question owns input, even the notice waits.
     step(app.run_for(Duration::from_secs(7)));
-    assert_eq!(requested(app, &props), None, "the game question owns input");
+    no_request(app, &props, "the game question owns input");
     assert!(!app.screen().matches("id:rate-match-notice").unwrap());
     assert!(app.screen().matches("id:game-check-later").unwrap());
 
@@ -1667,7 +1669,7 @@ fn a_due_frame_rate_switch_waits_for_the_game_question_to_yield() {
     step(app.run_for(Duration::from_millis(
         iptv_presentation::rate_match::NOTICE_MS,
     )));
-    assert_eq!(requested(app, &props), Some(2));
+    assert_eq!(requested(app, &props, Some(2)), Some(2));
     assert_eq!(source_token(app, &props, Some("/c.m3u8")), token);
 }
 
@@ -3011,6 +3013,7 @@ fn play_from_the_sports_guide(test: &str, archive: bool, listings: GuideListings
         wait_text(app, "guide-game-title", CURRENT_GAME);
         assert!(app.screen().matches(listing).unwrap(), "still listed");
         assert!(!app.screen().matches("id:guide-game-notice").unwrap());
+        crate::guide_gate_refusals::expect_no_refusal(app);
         step(app.press(listing));
         step(app.wait_for(crate::guide_gate_refusals::REFUSED));
         assert_eq!(iptv_app::player_opens(0), opens, "nothing was opened");

@@ -4,7 +4,8 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-static MAIN_TUNE_REQUESTS: AtomicU64 = AtomicU64::new(0);
+static TUNE_REQUESTS: [AtomicU64; iptv_core::multiview::MAX_SURFACES] =
+    [const { AtomicU64::new(0) }; iptv_core::multiview::MAX_SURFACES];
 static DEFERRED_TILE_PROMPTS: AtomicU64 = AtomicU64::new(0);
 static SPORTS_REJECTIONS: AtomicU64 = AtomicU64::new(0);
 static SPORTS_HUB_RELOADED: AtomicU64 = AtomicU64::new(0);
@@ -13,7 +14,12 @@ static SPORTS_HUB_PUBLISHES: AtomicU64 = AtomicU64::new(0);
 
 /// Number of live tune requests dispatched to the main surface.
 pub fn main_tune_requests() -> u64 {
-    MAIN_TUNE_REQUESTS.load(Ordering::Acquire)
+    tune_requests(0)
+}
+
+/// Number of live tune requests dispatched to this surface, including pending opens.
+pub fn tune_requests(surface: usize) -> u64 {
+    TUNE_REQUESTS[surface].load(Ordering::Acquire)
 }
 
 /// Number of protected tile PIN prompts deferred while the main gate was busy.
@@ -62,12 +68,10 @@ pub(crate) fn record_deferred_tile_prompt() {
 }
 
 pub(crate) fn record_tune_request(surface: usize) {
-    if surface == 0 {
-        MAIN_TUNE_REQUESTS.fetch_add(1, Ordering::Release);
-    }
+    TUNE_REQUESTS[surface].fetch_add(1, Ordering::Release);
 }
 
-/// App-side work that follows one of the asynchronous playback boundaries.
+/// A test-visible decision or continuation in the playback workflow.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackContinuation {
     /// Checking the authorization result and opening or stopping playback.
@@ -76,13 +80,25 @@ pub enum PlaybackContinuation {
     LivePreparation,
     /// Handling the prepared source on the independent stream path.
     IndependentPreparation,
+    /// The native token check discarded a reauthorization before dispatch.
+    ReauthorizationRejected { token: u64 },
+    /// The on-demand player accepted this position report.
+    TimelineAccepted { token: u64, seek_id: u64, ms: u64 },
+    /// The main player processed an end event for its current stream.
+    PlaybackEnded { token: u64 },
+    /// The VOD store dispatched a playlist refresh.
+    VodRefreshDispatched { source: i64 },
+    /// A hub reload reused the cached snapshot.
+    SportsHubCacheHit,
+    /// The hub requested a new guide read.
+    SportsHubRead,
 }
 
 type Observer = (usize, PlaybackContinuation, Weak<AtomicBool>);
 static OBSERVERS: Mutex<Vec<Observer>> = Mutex::new(Vec::new());
 
-/// Observe the next matching continuation as it is scheduled. The flag is
-/// set only after the continuation runs to completion on the app thread.
+/// Observe the next matching event. An asynchronous continuation reserves
+/// its observer at scheduling and signals it only after completion.
 pub fn watch_playback_continuation(surface: usize, kind: PlaybackContinuation) -> Arc<AtomicBool> {
     let complete = Arc::new(AtomicBool::new(false));
     let mut observers = OBSERVERS.lock().unwrap();
@@ -96,18 +112,26 @@ pub(crate) fn acknowledge(
     kind: PlaybackContinuation,
     continuation: impl Future<Output = ()>,
 ) -> impl Future<Output = ()> {
-    let complete = {
-        let mut observers = OBSERVERS.lock().unwrap();
-        observers.retain(|(_, _, flag)| flag.strong_count() > 0);
-        observers
-            .iter()
-            .position(|(s, k, _)| *s == surface && *k == kind)
-            .map(|index| observers.remove(index).2)
-    };
+    let complete = take_observer(surface, kind);
     async move {
         continuation.await;
         if let Some(flag) = complete.and_then(|flag| flag.upgrade()) {
             flag.store(true, Ordering::Release);
         }
     }
+}
+
+pub(crate) fn acknowledge_now(surface: usize, kind: PlaybackContinuation) {
+    if let Some(flag) = take_observer(surface, kind).and_then(|flag| flag.upgrade()) {
+        flag.store(true, Ordering::Release);
+    }
+}
+
+fn take_observer(surface: usize, kind: PlaybackContinuation) -> Option<Weak<AtomicBool>> {
+    let mut observers = OBSERVERS.lock().unwrap();
+    observers.retain(|(_, _, flag)| flag.strong_count() > 0);
+    observers
+        .iter()
+        .position(|(s, k, _)| *s == surface && *k == kind)
+        .map(|index| observers.remove(index).2)
 }

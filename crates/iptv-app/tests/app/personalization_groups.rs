@@ -90,6 +90,9 @@ fn custom_groups_filter_select_copy_move_rename_delete_and_restore_focus() {
     // Blank and canceled drafts do not create groups.
     step(app.press("text:New group"));
     step(app.submit("text:Enter text"));
+    step(app.wait_for("text:Enter a group name."));
+    step(app.press("text:Cancel"));
+    step(app.wait_for_gone("text:Group name", Duration::from_secs(5)));
     assert!(
         crate::isolated::open_database(&f.path)
             .unwrap()
@@ -97,7 +100,6 @@ fn custom_groups_filter_select_copy_move_rename_delete_and_restore_focus() {
             .unwrap()
             .is_empty()
     );
-    step(app.press("text:Cancel"));
     new_group(app, "My group");
     new_group(app, "Second group");
     step(app.press("text:Browse all channels"));

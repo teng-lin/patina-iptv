@@ -964,8 +964,35 @@ fn check_near_term_reminder(test: &str, surface: ReminderSurface, expire: bool) 
         }
         step(app.wait_for(guide));
     }
+    // A hub reload can land before the guide import completes. Only the
+    // new listing proves the changed source actually reached the viewer.
+    let file = fixture.home.path().join("generated-club-guide.xml");
+    let xml = std::fs::read_to_string(&file).unwrap();
+    let changed = xml.replace("Generated Evening News", "Generated Evening Update");
+    assert_ne!(changed, xml);
+    std::fs::write(file, changed).unwrap();
     open_rail_item(app, "Sports hub");
+    let prior = iptv_app::sports_hub_reloaded();
     step(app.press("role:button[Update guide]"));
+    step(
+        app.wait_outside("Update guide requested a hub reload", WAIT, || {
+            iptv_app::sports_hub_reloaded() > prior
+        }),
+    );
+    let requested = iptv_app::sports_hub_reloaded();
+    step(
+        app.wait_outside("the requested hub rebuild landed", WAIT, || {
+            iptv_app::sports_hub_landed() >= requested
+        }),
+    );
+    crate::sports_ui::leave_the_hub(app);
+    step(app.wait_for_within("text:Generated Evening Update", WAIT));
+    open_rail_item(app, "Sports hub");
+    crate::sports_ui::wait_text(
+        app,
+        "sports-focused-event",
+        "Fenwick & Holme Albion – West Halden United",
+    );
     step(app.fast_forward(Duration::from_secs(30)));
     assert!(!app.screen().matches(notice).unwrap());
     speech.never("reminder was delivered twice", |texts| {

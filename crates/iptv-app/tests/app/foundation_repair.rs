@@ -1,5 +1,6 @@
 //! Existing UI preview/apply/verify/undo with actual durable results.
 use crate::AppHeadlessExt;
+use crate::recorded::Recorded;
 use crate::support::{self, Server, T};
 use iptv_epg::FeedId;
 use iptv_providers::{
@@ -10,12 +11,8 @@ use iptv_store_sqlite::{GuideSource, SourcePolicy};
 use nsh_core::{
     EventKind, EventPayload, MountItem, NodeId, Size, ViewProps, element::Root, prelude::*,
 };
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
-
-#[derive(Default)]
+use std::collections::HashMap;
+#[derive(Clone, Debug, Default)]
 struct PlaybackObserved {
     views: HashMap<NodeId, ViewProps>,
     commands: Vec<NodeId>,
@@ -24,26 +21,44 @@ struct PlaybackObserved {
 }
 
 fn assert_playback_unchanged(
-    t: &T,
-    observed: &Arc<Mutex<PlaybackObserved>>,
+    t: &mut T,
+    observed: &Recorded<PlaybackObserved>,
     player: NodeId,
     ancestry: &[NodeId],
-    command_count: usize,
+    baseline: &PlaybackObserved,
     opens: u64,
 ) {
-    let state = observed.lock().unwrap();
-    assert_eq!(
-        state.commands.iter().filter(|id| **id == player).count(),
-        command_count,
-        "repair sends no player commands"
+    observed.wait_with_screen(
+        &mut t.app,
+        "focus retains the same viewer channel with clean channel name",
+        std::time::Duration::from_secs(5),
+        |screen, state| {
+            screen.layout_nodes().iter().any(|node| {
+                state.views.get(&node.id).is_some_and(|props| {
+                    props.accessibility.label.as_deref() == Some("Synthetic Viewer")
+                        && props.accessibility.state.selected
+                })
+            })
+        },
     );
-    assert!(
-        !state.structural.iter().any(|id| ancestry.contains(id)),
-        "repair never detaches, replaces or reparents the primary surface or its ancestors"
+    observed.never("repair sends no player commands", |state| {
+        state.commands[baseline.commands.len()..].contains(&player)
+    });
+    observed.never(
+        "repair never detaches, replaces or reparents the primary surface or its ancestors",
+        |state| {
+            state.structural[baseline.structural.len()..]
+                .iter()
+                .any(|id| ancestry.contains(id))
+        },
     );
-    assert!(
-        !state.hidden.iter().any(|id| ancestry.contains(id)),
-        "repair never hides the primary surface or its ancestors"
+    observed.never(
+        "repair never hides the primary surface or its ancestors",
+        |state| {
+            state.hidden[baseline.hidden.len()..]
+                .iter()
+                .any(|id| ancestry.contains(id))
+        },
     );
     assert_eq!(
         iptv_app::player_opens(0),
@@ -59,15 +74,6 @@ fn assert_playback_unchanged(
     assert_eq!(players.len(), 1);
     assert_eq!(players[0].id, player);
     assert!(!players[0].hidden);
-    assert!(
-        nodes
-            .iter()
-            .any(|node| state.views.get(&node.id).is_some_and(|props| {
-                props.accessibility.label.as_deref() == Some("Synthetic Viewer")
-                    && props.accessibility.state.selected
-            })),
-        "focus retains the same viewer channel with clean channel name"
-    );
 }
 
 use nsh_engine::EngineConfig;
@@ -250,25 +256,28 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     });
-    let observed = Arc::new(Mutex::new(PlaybackObserved::default()));
+    let observed = Recorded::<PlaybackObserved>::default();
     let changes = observed.clone();
     t.app.observe(move |_, batch| {
-        let mut state = changes.lock().unwrap();
-        for item in &batch.items {
-            match item {
-                MountItem::ViewProps { id, props } => {
-                    state.views.insert(*id, (**props).clone());
+        changes.record(|state| {
+            for item in &batch.items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        state.views.insert(*id, (**props).clone());
+                    }
+                    MountItem::AccessibilityLabel { id, label } => {
+                        state.views.entry(*id).or_default().accessibility.label = label.clone();
+                    }
+                    MountItem::ComponentProps { id, .. } => state.commands.push(*id),
+                    MountItem::Insert { child, .. } => state.structural.push(*child),
+                    MountItem::Remove { id } | MountItem::Delete { id } => {
+                        state.structural.push(*id)
+                    }
+                    MountItem::ViewStyle { id, style } if style.hidden => state.hidden.push(*id),
+                    _ => {}
                 }
-                MountItem::AccessibilityLabel { id, label } => {
-                    state.views.entry(*id).or_default().accessibility.label = label.clone();
-                }
-                MountItem::ComponentProps { id, .. } => state.commands.push(*id),
-                MountItem::Insert { child, .. } => state.structural.push(*child),
-                MountItem::Remove { id } | MountItem::Delete { id } => state.structural.push(*id),
-                MountItem::ViewStyle { id, style } if style.hidden => state.hidden.push(*id),
-                _ => {}
             }
-        }
+        });
     });
     t.wait("text:/Synthetic Viewer/", 10);
     if protected {
@@ -338,13 +347,13 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
         parent = node.parent;
     }
     let opens = iptv_app::player_opens(0);
-    let command_count = {
-        let mut state = observed.lock().unwrap();
-        state.structural.clear();
-        state.hidden.clear();
-        state.commands.iter().filter(|id| **id == player).count()
-    };
-    assert_playback_unchanged(&t, &observed, player, &ancestry, command_count, opens);
+    let baseline = observed.wait(
+        &mut t.app,
+        "initial player commands",
+        std::time::Duration::from_secs(10),
+        |state| state.commands.contains(&player),
+    );
+    assert_playback_unchanged(&mut t, &observed, player, &ancestry, &baseline, opens);
     if protected {
         // Every use asks: closed since, the settings ask again.
         settings_unlocked(&mut t, true);
@@ -380,7 +389,7 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
     t.press("text:Add this guide choice");
     t.wait("id:guide-repair-screen", 5);
     previewed(&mut t);
-    assert_playback_unchanged(&t, &observed, player, &ancestry, command_count, opens);
+    assert_playback_unchanged(&mut t, &observed, player, &ancestry, &baseline, opens);
     assert!(
         crate::isolated::open_database(directory.join("iptv.sqlite"))
             .unwrap()
@@ -446,7 +455,7 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
     t.ok("configured staged repair refresh", refreshed);
     t.press("text:Verify guide changes");
     t.wait("text:Guide coverage verified", 10);
-    assert_playback_unchanged(&t, &observed, player, &ancestry, command_count, opens);
+    assert_playback_unchanged(&mut t, &observed, player, &ancestry, &baseline, opens);
     let store = crate::isolated::open_database(directory.join("iptv.sqlite")).unwrap();
     assert_eq!(store.epg_overrides(sources[1]).unwrap().len(), 2);
     assert_eq!(store.active_source().unwrap(), Some(sources[0]));
@@ -481,7 +490,7 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
         t.press("text:Undo guide changes");
     }
     t.wait("text:Guide changes undone", 10);
-    assert_playback_unchanged(&t, &observed, player, &ancestry, command_count, opens);
+    assert_playback_unchanged(&mut t, &observed, player, &ancestry, &baseline, opens);
     assert!(
         crate::isolated::open_database(directory.join("iptv.sqlite"))
             .unwrap()

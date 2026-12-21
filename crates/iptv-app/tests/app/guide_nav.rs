@@ -215,6 +215,7 @@ fn the_timeline_pans_by_touch_and_left_reaches_retained_listings() {
     wait_focused(&mut app, "Other -3");
 
     let old_unmapped_cell = "id:guide-ui >> role:cell[No information] >> nth=0";
+    let requests = iptv_app::main_tune_requests();
     step(app.press(old_unmapped_cell));
     assert_eq!(iptv_app::player_opens(0), 0);
     step(app.right_click(old_unmapped_cell));
@@ -232,6 +233,10 @@ fn the_timeline_pans_by_touch_and_left_reaches_retained_listings() {
     step(app.press_key("left"));
     step(app.press_key("enter"));
     step(app.wait_for("id:search-field"));
+    // Check through the transition to Search, including requests that
+    // reached admission but have not published a native source.
+    assert_eq!(iptv_app::main_tune_requests(), requests);
+    assert_eq!(iptv_app::player_opens(0), 0);
     step(app.back());
     step(gone(&mut app, "id:search-field"));
     step(app.press_key("home"));

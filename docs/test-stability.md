@@ -59,7 +59,7 @@ A test can pass every CI run while reading stale state or missing a late event.
 ## Assessing existing tests
 
 For each PR, review new and modified tests alongside existing tests that
-exercise the same operation, fixture or helper. Use all 11
+exercise the same operation, fixture or helper. Use all
 [recurring categories](#recurring-flake-categories) as a checklist. Record
 which apply and explain any important coverage gaps. For a suite-wide review,
 use the [audit inventory and reporting format](test-stability-audit.md).
@@ -75,13 +75,18 @@ use the [audit inventory and reporting format](test-stability-audit.md).
    For a held gesture, refresh or scroll until the target moves or its cell
    is reused. Verify the original action is canceled, then verify that a
    fresh gesture dispatches exactly once. Keep a control where the same
-   identity should survive.
+   identity should survive. A gate can force an order that real callers never
+   encounter. Trace how the caller could reach that order and use a probe
+   to see whether it actually does.
 3. **Record what ran.** Capture the revision, platform, exact test names,
    fixture, trigger and outcome. Verify the filter selected the intended
    tests, including nested modules. For [boundary delays](#boundary-delay-testing),
    record operation, delay, seed if used and actual hits on each revision.
    Zero hits leave that boundary untested. For a scheduler race, record
-   the order forced by the test gates instead.
+   the order forced by the test gates instead. Repeat timing-sensitive tests under ordinary
+   conditions and under CPU pressure. Match the run count for each condition
+   before and after the change. Record test outcomes, observed event orders
+   and missing observations separately. CPU pressure can hide a race too.
 4. **Verify the fix.** Match the trigger and controls on both revisions.
    Use the expected outcomes below. Include the category, evidence and
    remaining platform gaps in the PR. A passing retry alone leaves the
@@ -145,6 +150,15 @@ an account playlist too: only an account's provider reports one.
 
 ## Recurring Flake Categories
 
+Each category has an [AnTT contract](../contracts/stability/README.md)
+with a failing trace, a successful trace and a safety property. Use those
+traces to design a test. Establish separately whether the implementation
+can reach them. Use the [coverage matrix](../contracts/stability/README.md#coverage-matrix)
+to distinguish controlled schedules from native observations. When adding
+a category, register its proof, shared table and executable replay in
+[the inventory](../tools/ci/stability-contracts.py) and record which
+mutation the replay caught and how the schedule was exercised.
+
 ### 1. Container or action mounts before async data / state settles (`iptv-app`)
 - **Symptom:** `press(...)` or `assert!` fails immediately after `open_rail_item`, `right_click`, `drag`, or `scroll` because the shell mounted synchronously while SQLite/EPG/menu state was still loading on a worker thread.
 - **Anti-pattern:**
@@ -179,10 +193,14 @@ an account playlist too: only an account's provider reports one.
       || !iptv_app::player_has_source(0),
   ));
   ```
-  For a negative assertion after the transition has been acknowledged, use
+  To check UI quiescence after the transition has been acknowledged, use
   `app.assert_quiet(duration)` (import `crate::AppHeadlessExt`) and check the
   negative condition. This helper asserts that UI batches went quiet within
-  NSH's limit. Background workers may still be running.
+  NSH's limit. Background workers may still be running. For example, a
+  blank submit must produce its validation message before an empty store
+  can count as evidence. The architecture scan flags an empty database
+  assertion immediately after a submit. The [direct assertion report](test-stability-audit.md#direct-assertions-outside-the-helpers)
+  lists other candidates for manual review.
 - **Historical examples:** `guide_player_windows.rs`, `desktop_workflows.rs`, `pip_control.rs`, `parental.rs`, `multiview_heard.rs`, `cov_mpv_pip_window.rs`.
 
 ### 3. Manual clock advancing while waiting on async workers (`iptv-app`)
@@ -286,7 +304,7 @@ an account playlist too: only an account's provider reports one.
   step(app.wait_outside("reopened", WAIT, || iptv_app::player_opens(0) == before + 1));
   let token = props.lock().unwrap()["source"]["token"].clone(); // may still be the old one
   ```
-- **Preferred:** Record into a `recorded::Recorded` (`tests/app/recorded.rs`). It has no plain read. Wait for the state you need, and assert on the copy the wait returns. To check that something did not happen once a wait acknowledged the transition, use `never`:
+- **Preferred:** Record into a `recorded::Recorded` (`tests/app/recorded.rs`). It has no plain read. Wait for the state you need, and assert on the copy the wait returns. Both `wait` and `run_until` copy the first matching value under the same lock as the predicate. A separate read could return a later value that fails the predicate. To check that something did not happen once a wait acknowledged the transition, use `never`:
   ```rust
   let lifetime = Players::default(); // tv_shared_controls: Recorded<Lifetime>
   // ... record_players_into(app, lifetime.clone()) in the launch's setup hook
@@ -297,7 +315,30 @@ an account playlist too: only an account's provider reports one.
   ```
   Put the recorded fact itself in the wait condition: wait on the event a fake records, not on a flag it sets just before.
 - **Observers see the whole start:** pausing a controlled start's clock applies the batches the engine has sent by then. On a slow runner that includes the first frame, before a launch's setup hook can call `observe`. The first observer set before anything else is applied gets those batches replayed (`Headless::observe`, #792).
-- **Guardrail:** `observers_record_into_recorded_state` keeps a shrink-only list of observers that lock state of their own.
+- Use `Recorded::wait_with_screen` when the screen and the recording must
+  match on the same poll. The screen must contribute to the decision.
+  When only the recording matters, use `wait` with the app clock frozen
+  or `run_until` when the transition needs app time. All three return the
+  first matching snapshot, even if a writer changes the state before the
+  wait returns.
+- **Guardrail:** `observers_record_into_recorded_state` rejects every direct
+  `.lock()` in an `.observe(...)` argument in app scenarios. The token scan
+  cannot see locks inside separate helpers or tell whether a matching
+  value belongs to the action under test.
+  The stability scan also flags a literal `|_| true` in four-argument
+  `wait` and `run_until` calls. A matching value must acknowledge the
+  event. Negative checks need an independent completion signal and history
+  that survives a later clear.
+- **Choose the evidence for a negative claim.** A final value answers
+  “what is playing now?” To show that nothing reopened, compare the
+  dispatch count before the action and after its deadline or acknowledgement.
+  To show that a source never disappeared, retain transitions including
+  clears. To show that the same URL reopened, require a fresh source
+  token. UI quiet alone cannot tell whether a worker has finished.
+  A completion marker is sufficient only if it follows every relevant
+  event from every writer and the observer retains those transitions.
+  See the [negative assertion audit](test-stability-audit.md#negative-assertions)
+  and the [category 5 contract](../contracts/stability/README.md#when-can-a-test-conclude-that-the-source-never-changed).
 - **Historical examples:** `tv_remote_journey.rs` (#792), `recordings_transport.rs`, `casting.rs`.
 
 ### 6. Debug-build CPU spikes, unscaled waits, and timing assertions

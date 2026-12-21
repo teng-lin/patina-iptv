@@ -13,7 +13,7 @@ use iptv_presentation::i18n::{self, Arg, Language};
 use iptv_settings::{Settings, Target, Value, keys};
 use nsh_testing::DialogAnswer;
 use std::sync::{
-    Arc, Mutex,
+    Arc,
     atomic::{AtomicUsize, Ordering},
 };
 use std::time::Duration;
@@ -527,7 +527,7 @@ fn a_settings_write_failure_is_localized_once_and_keeps_the_previous_value() {
             .id
     };
     let original_row = row_node(app);
-    let announcements = Arc::new(Mutex::new(Vec::<String>::new()));
+    let announcements = crate::recorded::Recorded::<Vec<String>>::default();
     let heard = announcements.clone();
     app.observe(move |_, batch| {
         for item in &batch.items {
@@ -536,7 +536,7 @@ fn a_settings_write_failure_is_localized_once_and_keeps_the_previous_value() {
                 ..
             } = item
             {
-                heard.lock().unwrap().push(text.clone());
+                heard.record(|texts| texts.push(text.clone()));
             }
         }
     });
@@ -555,7 +555,12 @@ fn a_settings_write_failure_is_localized_once_and_keeps_the_previous_value() {
     );
     assert_eq!(row_node(app), original_row, "the active row stays mounted");
     assert_eq!(
-        *announcements.lock().unwrap(),
+        announcements.wait(
+            app,
+            "localized failure announcement",
+            Duration::from_secs(5),
+            |texts| texts.iter().any(|text| text == &notice)
+        ),
         [notice],
         "one localized announcement"
     );

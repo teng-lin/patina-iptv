@@ -378,13 +378,35 @@ impl Scenario {
         self.app.screen().matches(selector).unwrap()
     }
 
-    /// Gives work off the UI thread a second of real time to arrive, for
-    /// what must not happen.
-    fn settle(&mut self) {
-        for _ in 0..40 {
-            step(self.app.run_for(Duration::from_millis(50)));
-            std::thread::sleep(Duration::from_millis(25));
-        }
+    /// Preserve the two app seconds observed after each action. Workers
+    /// finish on their own clock, including any results posted to the UI.
+    fn observe_guide_work(&mut self) {
+        step(self.app.run_for(Duration::from_secs(2)));
+        step(self.app.wait_for_clock_work());
+    }
+
+    /// A cache read can be pending before the back-off timer is restored.
+    fn timer(&mut self) -> u64 {
+        let source = self.source;
+        let mut ticket = None;
+        step(self.app.wait_outside("a guide timer is armed", IMPORT, || {
+            ticket = iptv_app::guide_timer_ticket(source);
+            ticket.is_some()
+        }));
+        ticket.unwrap()
+    }
+
+    /// An early check could start a download that reaches the server only
+    /// after the request count is sampled. Even a rearmed timer has a new ID.
+    fn check_stays_deferred(&mut self) {
+        let before = self.timer();
+        step(self.app.fast_forward(RETRY));
+        self.observe_guide_work();
+        assert_eq!(
+            iptv_app::guide_timer_ticket(self.source),
+            Some(before),
+            "the same guide timer must still be waiting"
+        );
     }
 
     /// From the guide: the playlists screen's "Refresh now".
@@ -460,14 +482,14 @@ fn a_failed_refresh_over_a_canceled_guide_download_keeps_the_guide_timer() {
 fn a_guide_check_due_during_a_refresh_waits_for_it() {
     let Some(home) = isolated!() else { return };
     let mut s = Scenario::start(&home, true, true);
-    let notices = Arc::new(Mutex::new(Vec::new()));
+    let notices = crate::recorded::Recorded::<Vec<String>>::default();
     let observed = notices.clone();
     s.app.observe(move |_, batch| {
         for item in &batch.items {
             if let nsh_core::MountItem::Text { text, .. } = item {
                 let text = text.text.to_string();
                 if matches!(text.as_str(), "Guide data deleted" | "Guide updated") {
-                    observed.lock().unwrap().push(text);
+                    observed.record(|items| items.push(text));
                 }
             }
         }
@@ -513,7 +535,10 @@ fn a_guide_check_due_during_a_refresh_waits_for_it() {
         || iptv_app::guide_check_pending(source),
     ));
     assert!(s.shows("id:app-notice >> text:Guide data deleted"));
-    assert_eq!(notices.lock().unwrap().as_slice(), ["Guide data deleted"]);
+    let notices = notices.wait(&mut s.app, "guide deletion confirmation", IMPORT, |items| {
+        items.iter().any(|item| item == "Guide data deleted")
+    });
+    assert_eq!(notices.as_slice(), ["Guide data deleted"]);
     // Registration is visible before the engine polls the task that arms its
     // timer. Let it set the deadline on the current clock before jumping ahead.
     s.app.settle();
@@ -552,8 +577,7 @@ fn deleting_guide_data_during_a_refresh_keeps_the_guide_timer() {
     s.until_pending("the revoked refresh kept a guide check");
     s.server.serve(guide("Soon", &["a1", "a2"]));
     let asked = s.server.requests();
-    step(s.app.fast_forward(RETRY));
-    s.settle();
+    s.check_stays_deferred();
     assert_eq!(s.server.requests(), asked, "not fetched again at once");
     assert!(s.pending());
     s.check_downloads("Later", LATER);
@@ -599,7 +623,7 @@ fn a_failed_add_keeps_the_guide_timer_of_the_playlist_on_screen() {
         }
         step(s.app.back());
     }
-    s.settle();
+    s.observe_guide_work();
     s.check_downloads("Fresh", RETRY);
 }
 
@@ -622,7 +646,7 @@ fn manual_guide_updates_arm_no_check_after_failed_work() {
     let asked = s.server.requests();
     to_guide(&mut s.app);
     step(s.app.fast_forward(RETRY));
-    s.settle();
+    s.observe_guide_work();
     assert!(!s.pending(), "no check without automatic updates");
     assert_eq!(s.server.requests(), asked, "and no download");
     assert!(!s.app.screen().matches("text:Fresh Now").unwrap());
@@ -637,9 +661,11 @@ fn a_refused_guide_check_comes_back_quietly() {
     // Nothing stored, so the check has a guide to download.
     s.delete_guide_data();
     let asked = s.server.requests();
+    let before = s.timer();
     iptv_app::refuse_work(1);
     step(s.app.fast_forward(LONGEST));
-    s.settle();
+    s.observe_guide_work();
+    assert_ne!(s.timer(), before, "refusal must rearm the guide timer");
     assert!(s.pending(), "the refused check waits");
     assert_eq!(s.server.requests(), asked, "refused: nothing downloaded");
     assert!(!s.shows(BUSY), "a background check says nothing");
@@ -695,8 +721,7 @@ fn manual_guide_updates_keep_the_backoff_that_refused_work_canceled() {
     s.server.serve(guide("Fresh", &["a1", "a2"]));
     let asked = s.server.requests();
     to_guide(&mut s.app);
-    step(s.app.fast_forward(RETRY));
-    s.settle();
+    s.check_stays_deferred();
     assert_eq!(s.server.requests(), asked, "the back-off is an hour");
     assert!(s.pending());
     // The hour itself goes by the wall clock, which the test cannot move:
@@ -711,7 +736,7 @@ fn manual_guide_updates_keep_the_backoff_that_refused_work_canceled() {
         !iptv_app::guide_check_pending(source)
     }));
     step(s.app.fast_forward(LATER));
-    s.settle();
+    s.observe_guide_work();
     assert!(!s.pending(), "no periodic check with updates on request");
 }
 
@@ -729,7 +754,7 @@ fn a_catalog_refresh_keeps_the_open_channel_menu_for_the_same_channel() {
     s.server.serve(guide("Refreshed", &["a1", "a2"]));
     iptv_app::hold_reports(true);
     s.refresh();
-    step(s.app.run_until("refresh report held", IMPORT, |_| {
+    step(s.app.wait_outside("refresh report held", IMPORT, || {
         iptv_app::reports_waiting() > 0
     }));
     to_guide(&mut s.app);
@@ -760,9 +785,12 @@ fn a_refresh_reporting_after_the_guide_was_deleted_does_not_show_it_again() {
     // The refresh has read the guide and waits to report.
     iptv_app::hold_reports(true);
     s.refresh();
-    step(s.app.run_until("the refresh read its guide", IMPORT, |_| {
-        iptv_app::reports_waiting() > 0
-    }));
+    step(
+        s.app
+            .wait_outside("the refresh read its guide", IMPORT, || {
+                iptv_app::reports_waiting() > 0
+            }),
+    );
     to_guide(&mut s.app);
     assert!(s.shows("text:Alpha Now"), "the stored guide is on screen");
     s.delete_guide_data();
@@ -771,7 +799,7 @@ fn a_refresh_reporting_after_the_guide_was_deleted_does_not_show_it_again() {
     rail(&mut s.app, "Playlists");
     refreshed(&mut s.app, "first");
     to_guide(&mut s.app);
-    s.settle();
+    s.observe_guide_work();
     assert!(
         !s.shows("text:/ Now$/"),
         "the deleted programs came back with the refresh's report"
@@ -809,7 +837,7 @@ fn deleting_guide_data_stops_a_guide_check_that_is_downloading() {
     s.until_asked(asked);
     s.delete_guide_data();
     s.server.serve(guide("Again", &["a1", "a2"]));
-    s.settle();
+    s.observe_guide_work();
     assert!(
         !s.shows("text:/ Now$/"),
         "the stopped download showed the guide again"
@@ -820,8 +848,7 @@ fn deleting_guide_data_stops_a_guide_check_that_is_downloading() {
     );
     assert!(s.pending(), "the stopped check stays owed");
     let asked = s.server.requests();
-    step(s.app.fast_forward(RETRY));
-    s.settle();
+    s.check_stays_deferred();
     assert_eq!(s.server.requests(), asked, "not fetched again at once");
     s.check_downloads("Later", BACKOFF);
 }
@@ -917,14 +944,17 @@ fn manual_guide_updates_keep_a_backoff_asked_for_during_a_failed_add() {
                 noted.is_some_and(|guide| guide.last_error.is_some())
             }),
     );
-    s.settle();
+    s.observe_guide_work();
     assert!(!s.pending(), "not set under the Add's generation");
     second.serve("not a playlist".to_owned());
     s.until_pending("the failed Add left the back-off the update asked for");
     s.leave_wizard(&second.link);
     // A timer, not the read of the stored guide that follows a failed Add.
-    s.settle();
-    assert!(s.pending(), "the back-off stays");
+    s.observe_guide_work();
+    assert!(
+        iptv_app::guide_timer_ticket(s.source).is_some(),
+        "the back-off stays"
+    );
 }
 
 /// With guide updates on request only: a back-off is set; an update
@@ -962,11 +992,11 @@ fn manual_guide_updates_keep_no_check_the_update_answered_during_a_failed_add() 
         let noted = store(&data).epg_guide(source).unwrap();
         noted.is_some_and(|guide| guide.last_error.is_none() && guide.replaced_at.is_some())
     }));
-    s.settle();
+    s.observe_guide_work();
     second.serve("not a playlist".to_owned());
     s.leave_wizard(&second.link);
     step(s.app.wait_for_import("text:Fresh Now"));
-    s.settle();
+    s.observe_guide_work();
     assert!(!s.pending(), "the update answered: no check is owed");
     assert!(
         s.stored_guide()
@@ -1031,8 +1061,11 @@ fn manual_guide_updates_keep_the_backoff_across_a_failed_refresh_and_a_failed_ad
     second.serve("not a playlist".to_owned());
     s.until_pending("the failed Add left the playlist its back-off");
     s.leave_wizard(&second.link);
-    s.settle();
-    assert!(s.pending(), "the back-off stays");
+    s.observe_guide_work();
+    assert!(
+        iptv_app::guide_timer_ticket(s.source).is_some(),
+        "the back-off stays"
+    );
 }
 
 /// With guide updates on request only: a back-off is set; an update
@@ -1077,8 +1110,11 @@ fn manual_guide_updates_keep_the_backoff_when_work_ends_under_an_older_generatio
     drop(writer);
     s.until_pending("the failed Add left the playlist its back-off");
     s.leave_wizard(&second.link);
-    s.settle();
-    assert!(s.pending(), "the back-off stays");
+    s.observe_guide_work();
+    assert!(
+        iptv_app::guide_timer_ticket(s.source).is_some(),
+        "the back-off stays"
+    );
     assert_eq!(s.server.requests(), asked, "refused: nothing downloaded");
     assert_eq!(
         second.requests(),
@@ -1109,7 +1145,7 @@ fn a_refused_restore_after_a_failed_add_says_nothing() {
     iptv_app::refuse_work(1);
     second.serve("not a playlist".to_owned());
     s.until_pending("the failed Add kept the shown playlist a guide check");
-    s.settle();
+    s.observe_guide_work();
     assert!(!s.shows(BUSY), "a read nobody asked for says nothing");
     assert!(s.pending());
     s.leave_wizard(&second.link);

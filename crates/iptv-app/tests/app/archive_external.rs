@@ -15,7 +15,7 @@ use std::{
 };
 
 const WAIT: Duration = Duration::from_secs(10);
-type Sources = Arc<Mutex<Vec<String>>>;
+type Sources = crate::recorded::Recorded<Vec<String>>;
 
 #[test]
 fn external_completion_is_observed_without_a_ui_batch() {
@@ -81,7 +81,7 @@ fn external_completion_is_observed_without_a_ui_batch() {
 
 struct Streams {
     _server: Server,
-    _requests: Sources,
+    _requests: Arc<Mutex<Vec<String>>>,
 }
 
 #[cfg(target_os = "linux")]
@@ -93,7 +93,7 @@ impl Streams {
 
 fn start(home: crate::isolated::Home, external_sport: bool) -> (Fixture, Streams, Sources, i64) {
     let now = crate::support::now().div_euclid(60) * 60;
-    let requests: Sources = Arc::default();
+    let requests: Arc<Mutex<Vec<String>>> = Arc::default();
     let received = requests.clone();
     // The relay sniffs bytes and rejects unknown printable text. Serve a
     // generated HLS playlist and its transport packet, rather than prose.
@@ -145,7 +145,7 @@ fn start(home: crate::isolated::Home, external_sport: bool) -> (Fixture, Streams
     ] {
         settings.set(key, value).unwrap();
     }
-    let sources: Sources = Arc::default();
+    let sources = Sources::default();
     let observed = sources.clone();
     let mut fixture = personalization::launch_playlist(
         home,
@@ -189,7 +189,7 @@ fn start(home: crate::isolated::Home, external_sport: bool) -> (Fixture, Streams
                             {
                                 let source = crate::support::upstream_source(source);
                                 if let Some(url) = source["url"].as_str() {
-                                    observed.lock().unwrap().push(url.into());
+                                    observed.record(|urls| urls.push(url.into()));
                                 }
                             }
                         }
@@ -255,19 +255,24 @@ fn both_archive_entries_fall_back_once_without_an_external_handler() {
     iptv_app::set_external_player_handler(Some(false));
     let (mut fixture, _server, sources, at) = start(home, false);
     let app = &mut fixture.app;
+    let mut published = 0;
     for menu in [false, true] {
         previous(app);
         let before = iptv_app::player_opens(0);
-        let published = sources.lock().unwrap().len();
+
+        sources.never("unexpected source before archive action", |urls| {
+            urls.len() != published
+        });
         if menu {
             menu_replay(app);
         } else {
             step(app.press_key("enter"));
         }
-        step(app.wait_outside("one internal archive open", WAIT, || {
-            iptv_app::player_opens(0) == before + 1 && sources.lock().unwrap().len() > published
-        }));
-        exact_archive(sources.lock().unwrap().last().unwrap(), at);
+        let current = sources.wait(app, "one internal archive open", WAIT, |urls| {
+            iptv_app::player_opens(0) == before + 1 && urls.len() > published
+        });
+        published = current.len();
+        exact_archive(current.last().unwrap(), at);
         assert_eq!(iptv_app::player_opens(0), before + 1);
         // The missing-handler reset offer can stay over the guide. Dismiss it
         // before returning from full screen, without changing the preference.
@@ -331,7 +336,7 @@ fn a_menu_archive_waits_for_parental_pin_and_cancel_opens_nothing() {
             .unwrap()
     );
     assert_eq!(iptv_app::player_opens(0), before);
-    assert!(sources.lock().unwrap().is_empty());
+    sources.never("unauthorized archive opened", |urls| !urls.is_empty());
 
     personalization::group(app, "News");
     step(app.wait_for("id:guide-row >> label:Local A"));
@@ -350,6 +355,7 @@ fn a_menu_archive_waits_for_parental_pin_and_cancel_opens_nothing() {
             .unwrap()
     );
     step(app.press("id:parental-cancel"));
+    step(app.wait_for_gone("id:parental-layer >> text:Enter parental PIN", WAIT));
     assert_eq!(iptv_app::player_opens(0), before);
     assert!(
         !app.screen()
@@ -358,13 +364,16 @@ fn a_menu_archive_waits_for_parental_pin_and_cancel_opens_nothing() {
     );
     menu_replay(app);
     step(app.wait_for("id:parental-layer >> text:Enter parental PIN"));
+    // A late open from Cancel must not satisfy the authorized replay below.
+    assert_eq!(iptv_app::player_opens(0), before);
+    sources.never("canceled replay reached the player", |urls| {
+        !urls.is_empty()
+    });
     pin(app);
-    step(
-        app.wait_outside("authorized captured archive published", WAIT, || {
-            iptv_app::player_opens(0) == before + 1 && !sources.lock().unwrap().is_empty()
-        }),
-    );
-    exact_archive(sources.lock().unwrap().last().unwrap(), at);
+    let current = sources.wait(app, "authorized captured archive published", WAIT, |urls| {
+        iptv_app::player_opens(0) == before + 1 && !urls.is_empty()
+    });
+    exact_archive(current.last().unwrap(), at);
     assert_eq!(iptv_app::player_opens(0), before + 1);
 }
 
@@ -376,11 +385,11 @@ fn fullscreen_restart_keeps_the_playing_channel_outside_the_browse_group() {
     let app = &mut fixture.app;
     previous(app);
     step(app.press_key("enter"));
-    step(
-        app.wait_outside("first captured archive playing", WAIT, || {
-            !sources.lock().unwrap().is_empty()
-        }),
-    );
+    let mut published = sources
+        .wait(app, "first captured archive playing", WAIT, |urls| {
+            !urls.is_empty()
+        })
+        .len();
     // Only hosts that support external playback offer a reset and show a
     // fallback notice. Clear the News notice before testing Sport's policy.
     if cfg!(any(target_os = "android", target_os = "linux")) {
@@ -411,14 +420,19 @@ fn fullscreen_restart_keeps_the_playing_channel_outside_the_browse_group() {
             step(app.wait_for("id:menu-panel >> text:Play from the beginning"));
         }
         let before = iptv_app::player_opens(0);
-        let published = sources.lock().unwrap().len();
+
+        sources.never("unexpected source before archive action", |urls| {
+            urls.len() != published
+        });
         step(app.press("id:menu-panel >> text:Play from the beginning"));
-        step(
-            app.wait_outside("one restart of the captured playing channel", WAIT, || {
-                iptv_app::player_opens(0) == before + 1 && sources.lock().unwrap().len() > published
-            }),
+        let current = sources.wait(
+            app,
+            "one restart of the captured playing channel",
+            WAIT,
+            |urls| iptv_app::player_opens(0) == before + 1 && urls.len() > published,
         );
-        exact_archive(sources.lock().unwrap().last().unwrap(), at + 3600);
+        published = current.len();
+        exact_archive(current.last().unwrap(), at + 3600);
         assert_eq!(iptv_app::player_opens(0), before + 1);
         assert!(
             !app.screen()
@@ -446,10 +460,11 @@ fn fullscreen_same_group_restart_transfers_the_captured_player_once() {
     let app = &mut fixture.app;
     previous(app);
     step(app.press_key("enter"));
-    step(
-        app.wait_outside("internal archive prepared before transfer", WAIT, || {
-            !sources.lock().unwrap().is_empty()
-        }),
+    sources.wait(
+        app,
+        "internal archive prepared before transfer",
+        WAIT,
+        |urls| !urls.is_empty(),
     );
     if app.screen().matches("id:menu-panel").unwrap() {
         step(app.back());

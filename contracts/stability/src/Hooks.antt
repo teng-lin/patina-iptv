@@ -1,0 +1,62 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use cond
+from std.Logic use ◌≢◌
+from std.Path use refl, ◌≡◌
+from std.List use List, [], ◌∷◌
+-- Category 12. A cell contains the owner's receiver identity. Observe
+-- only one key; an edit's key and receiver identity need not coincide.
+
+pub data Cell : Type 0 where
+  empty : Cell
+  receiver : ℕ → Cell
+
+pub record Edit : Type 0 where
+  key : ℕ
+  value : Cell
+
+abbrev pub put : ℕ → ℕ → Edit
+put k id = record { key = k; value = receiver id }
+
+abbrev pub take : ℕ → Edit
+take k = record { key = k; value = empty }
+
+-- A map is represented extensionally at an arbitrary observation key.
+abbrev pub update : ℕ → Cell → Edit → Cell
+update k c e = cond (eqb k e.key) e.value c
+
+pub applyAll : ℕ → Cell → List Edit → Cell
+applyAll k c [] = c
+applyAll k c (e ∷ es) = applyAll k (update k c e) es
+
+pub data Foreign (k : ℕ) : List Edit → Type 0 where
+  done : Foreign k []
+  more : (e : Edit) {es : List Edit} → k ≢ e.key → Foreign k es → Foreign k (e ∷ es)
+
+pub isolation : (k : ℕ) (c : Cell) (es : List Edit) → Foreign k es → applyAll k c es ≡ c
+unfolding applyAll
+isolation k c [] done = refl
+isolation k c (e ∷ es) (more x ne rest) =
+  let unchanged : update k c x ≡ c = grind in
+  rw unchanged (isolation k c es rest)
+
+pub own_once : (k id : ℕ) (es : List Edit) → Foreign k es →
+  (applyAll k (update k empty (put k id)) es ≡ receiver id) ×
+  (update k (applyAll k (receiver id) es) (take k) ≡ empty)
+own_once k id es h =
+  (rw (isolation k (update k empty (put k id)) es h) grind, grind)
+
+-- Collapsing the keys to one physical cell also models key reuse.
+pub shared_overwrite : applyAll 0 empty [ put 0 17, put 0 21 ] ≡ receiver 21
+unfolding applyAll
+shared_overwrite = refl
+
+pub shared_cleanup : applyAll 0 empty [ put 0 17, put 0 21, take 0 ] ≡ empty
+unfolding applyAll
+shared_cleanup = refl
+
+pub distinct_control :
+  (applyAll 0 empty [ put 0 17, put 1 21, take 1 ] ≡ receiver 17) ×
+  (applyAll 1 empty [ put 0 17, put 1 21, take 1 ] ≡ empty)
+unfolding applyAll
+distinct_control = (refl, refl)

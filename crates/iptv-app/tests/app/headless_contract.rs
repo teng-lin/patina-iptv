@@ -30,6 +30,24 @@ static WORKER_GATES: Mutex<BTreeMap<u32, oneshot::Receiver<&'static str>>> =
     Mutex::new(BTreeMap::new());
 static NEXT_WORKER_GATE: AtomicU32 = AtomicU32::new(0);
 
+fn allocate_worker_gate() -> u32 {
+    NEXT_WORKER_GATE.fetch_add(1, Ordering::SeqCst)
+}
+
+fn install_worker_gate(gate: u32, rx: oneshot::Receiver<&'static str>) {
+    WORKER_GATES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(gate, rx);
+}
+
+fn take_worker_gate(gate: u32) -> Option<oneshot::Receiver<&'static str>> {
+    WORKER_GATES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&gate)
+}
+
 #[derive(Clone, PartialEq, Props)]
 struct HeldWorkerProps {
     gate: u32,
@@ -39,11 +57,8 @@ struct HeldWorkerProps {
 /// releases that gate's worker with the label to show.
 fn held_worker_root() -> (Root, oneshot::Sender<&'static str>) {
     let (tx, rx) = oneshot::channel();
-    let gate = NEXT_WORKER_GATE.fetch_add(1, Ordering::SeqCst);
-    WORKER_GATES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(gate, rx);
+    let gate = allocate_worker_gate();
+    install_worker_gate(gate, rx);
     (
         Root::new::<HeldWorkerApp>(move || HeldWorkerProps { gate }),
         tx,
@@ -53,10 +68,7 @@ fn held_worker_root() -> (Root, oneshot::Sender<&'static str>) {
 #[component]
 fn HeldWorkerApp(props: HeldWorkerProps) -> impl IntoElement {
     let label = signal("Initial");
-    let rx = WORKER_GATES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&props.gate);
+    let rx = take_worker_gate(props.gate);
     if let Some(rx) = rx {
         let _task = spawn(async move {
             if let Ok(next) = rx.await {
@@ -65,6 +77,46 @@ fn HeldWorkerApp(props: HeldWorkerProps) -> impl IntoElement {
         });
     }
     view().child(text(move || label.get()))
+}
+
+/// Each row gets real, disjoint keys. A sent label identifies the receiver,
+/// including when a take removes the last evidence of it from the map.
+#[test]
+fn worker_gates_replay_hooks_contract_traces() {
+    const TRACES: &str = include_str!("../../../../contracts/stability/hooks-traces.tsv");
+    fn take(key: u32) -> &'static str {
+        take_worker_gate(key).map_or("0", |mut rx| rx.try_recv().expect("label sent on install"))
+    }
+
+    let states: BTreeMap<_, _> = TRACES
+        .lines()
+        .map(|line| {
+            let (trace, cells) = line.split_once('\t').unwrap();
+            (trace, cells.split_once('\t').unwrap())
+        })
+        .collect();
+    assert_eq!(states.len(), 191);
+    for (&trace, &expected) in &states {
+        let a = allocate_worker_gate();
+        let b = allocate_worker_gate();
+        assert_ne!(a, b);
+        for (i, event) in trace.char_indices() {
+            let before = states[if i == 0 { "-" } else { &trace[..i] }];
+            match event {
+                '-' => (),
+                'A' | 'B' => {
+                    let (tx, rx) = oneshot::channel();
+                    let (key, label) = if event == 'A' { (a, "1") } else { (b, "2") };
+                    install_worker_gate(key, rx);
+                    tx.send(label).unwrap();
+                }
+                'X' => assert_eq!(take(a), before.0, "{trace} at {i}"),
+                'Y' => assert_eq!(take(b), before.1, "{trace} at {i}"),
+                _ => panic!("unknown hook event {event}"),
+            }
+        }
+        assert_eq!((take(a), take(b)), expected, "hook trace {trace}");
+    }
 }
 
 #[component]
@@ -671,6 +723,85 @@ fn long_press_on_long_press_only_target_dispatches_promptly() {
     );
     app.wait_for("text:Long pressed").unwrap();
     assert!(app.shows("Long pressed"));
+}
+
+/// Poll the same external channel with frozen and deliberately advancing
+/// app time. The unrelated 10 ms timer distinguishes the two paths.
+#[test]
+fn clock_traces_distinguish_worker_polls_from_app_time() {
+    let Some(_home) = isolated!() else { return };
+    const TRACES: &str = include_str!("../../../../contracts/stability/clock-traces.tsv");
+    const TICK: Duration = Duration::from_millis(2);
+    assert_eq!(TRACES.lines().count(), 15);
+    for path in ['P', 'T'] {
+        let mut app =
+            Headless::start_controlled(EngineConfig::new(Root::of::<ShortTimerApp>())).unwrap();
+        app.wait_for("text:Waiting").unwrap();
+        let start = app.clock().now();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut published = false;
+        let mut done = false;
+        for line in TRACES.lines() {
+            let (prefix, expected) = line.split_once('\t').unwrap();
+            if prefix != "-" && !prefix.starts_with(path) {
+                continue;
+            }
+            match prefix.chars().last().unwrap() {
+                '-' => (),
+                'P' => {
+                    let err = app
+                        .wait_outside("external evidence", Duration::from_millis(20), || {
+                            done = done || rx.try_recv().is_ok();
+                            done
+                        })
+                        .expect_err("the worker has not published");
+                    assert!(err.contains("external evidence never happened"), "{err}");
+                }
+                'T' => {
+                    app.run_for(TICK).unwrap();
+                    if prefix == "TTTTT" {
+                        app.wait_for("text:Timer fired").unwrap();
+                    }
+                }
+                'W' => {
+                    tx.send(()).unwrap();
+                    published = true;
+                }
+                'F' => {
+                    let mut polls = 0usize;
+                    app.wait_outside("external evidence", Duration::from_secs(5), || {
+                        polls += 1;
+                        // W published the value. Delay observing it until the
+                        // wait has gone past both initial predicate checks.
+                        if polls >= 3 {
+                            done = done || rx.try_recv().is_ok();
+                        }
+                        done
+                    })
+                    .unwrap();
+                    assert!(
+                        polls >= 3,
+                        "expected blocking poll loop before completion after {prefix}, saw {polls} poll(s)"
+                    );
+                }
+                _ => panic!("unknown clock trace {prefix}"),
+            }
+            let (ticks, flags) = expected.split_once('\t').unwrap();
+            assert_eq!(
+                app.clock().now(),
+                start + TICK * ticks.parse::<u32>().unwrap(),
+                "time after {prefix}"
+            );
+            let expired = app.shows("Timer fired");
+            let actual = format!(
+                "{}\t{}\t{}",
+                u8::from(published),
+                u8::from(expired),
+                u8::from(done)
+            );
+            assert_eq!(actual, flags, "clock after {prefix}");
+        }
+    }
 }
 
 #[test]
@@ -2252,6 +2383,117 @@ fn failure_does_not_call_a_busy_writer_idle() {
     );
     assert_eq!(store, "nothing queued", "{err}");
     drop(writer);
+}
+
+struct TwoAttemptsState {
+    gates: Mutex<std::collections::VecDeque<tokio::sync::oneshot::Receiver<()>>>,
+    started: AtomicUsize,
+    completed: AtomicUsize,
+}
+
+fn two_attempts_state() -> &'static TwoAttemptsState {
+    static STATE: std::sync::OnceLock<TwoAttemptsState> = std::sync::OnceLock::new();
+    STATE.get_or_init(|| TwoAttemptsState {
+        gates: Mutex::new(std::collections::VecDeque::new()),
+        started: AtomicUsize::new(0),
+        completed: AtomicUsize::new(0),
+    })
+}
+
+/// Models two consecutive cast-like refusal attempts that display the same
+/// toast text on a paused manual clock (where the first toast does not
+/// auto-dismiss unless app time advances).
+#[component]
+fn TwoAttemptsToastApp() -> impl IntoElement {
+    let toast = signal(Option::<&'static str>::None);
+    let last_attempt = signal(0usize);
+    view()
+        .child(
+            view()
+                .test_id("toast-layer")
+                .child(text(move || toast.get().unwrap_or(""))),
+        )
+        .child(text(move || {
+            format!("Attempt {} refused", last_attempt.get())
+        }))
+        .child(
+            view()
+                .test_id("try-cast")
+                .on_press(move || {
+                    let state = two_attempts_state();
+                    let id = state.started.fetch_add(1, Ordering::SeqCst) + 1;
+                    let gate = state
+                        .gates
+                        .lock()
+                        .unwrap()
+                        .pop_front()
+                        .expect("one gate per attempt");
+                    let _task = nsh_core::element::spawn(async move {
+                        if gate.await.is_err() {
+                            return;
+                        }
+                        toast.set(Some("Could not start playback on the selected device."));
+                        last_attempt.set(id);
+                        state.completed.store(id, Ordering::SeqCst);
+                    });
+                })
+                .child(text("Try")),
+        )
+}
+
+/// A persistent toast can satisfy the second wait before its action finishes.
+/// The completion identity must still belong to the first attempt.
+#[test]
+fn a_stale_toast_cannot_prove_the_second_attempt_finished() {
+    let Some(_home) = isolated!() else { return };
+    let (tx1, rx1) = tokio::sync::oneshot::channel();
+    let (tx2, rx2) = tokio::sync::oneshot::channel();
+    let state = two_attempts_state();
+    state.gates.lock().unwrap().extend([rx1, rx2]);
+    let mut app =
+        Headless::start_controlled(EngineConfig::new(Root::of::<TwoAttemptsToastApp>())).unwrap();
+
+    const TRACES: &str = include_str!("../../../../contracts/stability/freshness-traces.tsv");
+    const TOAST: &str = "text:Could not start playback on the selected device.";
+    let mut releases = [tx1, tx2].into_iter();
+    app.wait_for("id:try-cast").unwrap();
+    assert_eq!(TRACES.lines().count(), 5);
+    for line in TRACES.lines() {
+        let (prefix, expected) = line.split_once('\t').unwrap();
+        match prefix {
+            "-" => (),
+            "I" | "IDI" => app.press("id:try-cast").unwrap(),
+            "ID" | "IDID" => {
+                releases.next().unwrap().send(()).unwrap();
+                let request = state.started.load(Ordering::SeqCst);
+                app.wait_for(&format!("text:Attempt {request} refused"))
+                    .unwrap();
+                app.wait_for(TOAST).unwrap();
+            }
+            _ => panic!("unknown freshness prefix {prefix}"),
+        }
+
+        let issued = state.started.load(Ordering::SeqCst);
+        let delivered = state.completed.load(Ordering::SeqCst);
+        let toast = app.screen().matches(TOAST).unwrap();
+        let ready = issued != 0
+            && toast
+            && app
+                .screen()
+                .matches(&format!("text:Attempt {issued} refused"))
+                .unwrap();
+        if prefix == "IDI" {
+            // The bare wait passes even while the second sender is still held.
+            app.wait_for(TOAST).unwrap();
+            assert_eq!(state.completed.load(Ordering::SeqCst), 1);
+        }
+        let actual = format!(
+            "{issued}\t{delivered}\t{}\t{}",
+            u8::from(toast),
+            u8::from(ready)
+        );
+        assert_eq!(actual, expected, "freshness after {prefix}");
+    }
 }
 
 #[test]

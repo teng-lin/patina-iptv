@@ -4,8 +4,6 @@ catalog_lint.rs::print_the_literals_the_allowlist_would_need ignore	1
 catalog_lint.rs::print_the_messages_without_a_row ignore	1
 cold_start_slow_provider.rs::serve sleep	1
 combined_playlists.rs::forty_cached_sources_open_while_both_network_workers_are_stalled sleep	1
-guide_check_recovery.rs::settle sleep	1
-guide_player_windows.rs::toast_placement_clears_safe_areas_and_play_bar_without_moving_it idle	1
 headless.rs::app_headless_does_not_double_panic_when_test_already_unwinding system-clock	1
 headless.rs::app_headless_fails_on_caught_effect_panic system-clock	1
 headless.rs::app_headless_fails_on_caught_handler_panic system-clock	1
@@ -31,7 +29,6 @@ isolated.rs::wait_failure_diagnostics_include_clock_kind_app_time_delta_and_moun
 isolated.rs::wait_outside_helpers_handle_requested_frames_and_clock_budget sleep	1
 isolated.rs::wait_outside_sees_late_worker_reply_on_idle_screen_with_manual_clock_fixed sleep	1
 library_refresh.rs::startup_and_periodic_refresh_skip_disabled_sources_and_failures_keep_the_cache sleep	1
-pip_control.rs::enter idle	1
 recordings.rs::local_capture sleep	1
 recordings.rs::serve_capture sleep	1
 store_latency.rs::a_store_read_does_not_wait_for_a_busy_writer ignore	1

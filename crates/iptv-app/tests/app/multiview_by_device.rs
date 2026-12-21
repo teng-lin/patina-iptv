@@ -36,14 +36,21 @@ fn resize(app: &mut Headless, (width, height): (f32, f32)) {
 }
 
 /// Engine source flags can change before the observer sees the players.
-fn wait_for_tiles(app: &mut Headless, seen: &Observed, count: usize) {
-    step(
-        app.wait_outside("all tile sources published", Duration::from_secs(5), || {
+fn wait_for_tiles(
+    app: &mut Headless,
+    seen: &Observed,
+    count: usize,
+) -> crate::desktop_workflows::Desktop {
+    seen.wait(
+        app,
+        "all tile sources published",
+        Duration::from_secs(5),
+        |seen| {
             (0..count).all(|surface| {
                 iptv_app::player_has_source(surface) && seen.has_published_source(surface)
             })
-        }),
-    );
+        },
+    )
 }
 
 /// Desk 03 full screen.
@@ -114,11 +121,11 @@ fn a_tablet_collapses_multiview_to_the_heard_tile_in_split_screen() {
     step(app.wait_for(&row));
     step(app.press(&row));
     step(app.wait_for_gone(PICKER, Duration::from_secs(2)));
-    wait_for_tiles(app, &fixture.seen, 2);
+    let tiles = wait_for_tiles(app, &fixture.seen, 2);
     assert_eq!(app.screen().count(TILE).unwrap(), 2);
     let opens = iptv_app::player_opens(0);
-    let main = fixture.seen.player(0).expect("the full-screen player");
-    let second = fixture.seen.player(1).expect("the second tile's player");
+    let main = tiles.player(0).expect("the full-screen player");
+    let second = tiles.player(1).expect("the second tile's player");
 
     // Upright (an 800 × 1280 window): the session stays, its tiles one
     // above the other across the width, with no stream opened.
@@ -211,12 +218,12 @@ fn an_ipad_offers_multiview_as_an_android_tablet_does() {
     assert!(!iptv_app::player_has_source(1), "nor while picking");
     step(app.press(&row));
     step(app.wait_for_gone(PICKER, Duration::from_secs(2)));
-    wait_for_tiles(app, &fixture.seen, 2);
+    let tiles = wait_for_tiles(app, &fixture.seen, 2);
     assert_eq!(app.screen().count(TILE).unwrap(), 2);
     // Upright (an iPad, 10th generation: 820 × 1180): the tiles one above
     // the other, and Multiview in the bar's row.
-    let main = fixture.seen.player(0).expect("the full-screen player");
-    let second = fixture.seen.player(1).expect("the second tile's player");
+    let main = tiles.player(0).expect("the full-screen player");
+    let second = tiles.player(1).expect("the second tile's player");
     resize(app, (820.0, 1180.0));
     assert_eq!(app.screen().count(TILE).unwrap(), 2);
     assert_stacked(app, main, second, 820.0);
@@ -362,9 +369,9 @@ fn a_phone_metered_network_hides_multiview_and_collapses_the_session() {
     let row = format!("{PICKER} >> text:/  {}$/", channel(5));
     step(app.wait_for(&row));
     step(app.press(&row));
-    wait_for_tiles(app, &fixture.seen, 2);
-    let main = fixture.seen.player(0).expect("main player");
-    let second = fixture.seen.player(1).expect("second player");
+    let tiles = wait_for_tiles(app, &fixture.seen, 2);
+    let main = tiles.player(0).expect("main player");
+    let second = tiles.player(1).expect("second player");
     let opens = iptv_app::player_opens(0);
     metered(app, true);
     step(app.wait_for_gone(TILE, Duration::from_secs(2)));
@@ -478,13 +485,13 @@ fn a_decoder_budget_drop_collapses_four_tiles_even_while_multiview_stays_offered
             step(app.press("id:multiview-menu >> text:Add screen"));
         }
     }
-    wait_for_tiles(app, &fixture.seen, 4);
+    let tiles = wait_for_tiles(app, &fixture.seen, 4);
     assert_eq!(app.screen().count(TILE).unwrap(), 4);
     step(app.wait_for("id:multiview-ui >> role:button[/^Desk 03/] >> id:multiview-heard"));
-    let main = fixture.seen.player(0).expect("persistent player");
+    let main = tiles.player(0).expect("persistent player");
     let opened = iptv_app::player_opens(0);
     let extra: Vec<_> = (1..4)
-        .map(|surface| fixture.seen.player(surface).unwrap())
+        .map(|surface| tiles.player(surface).unwrap())
         .collect();
 
     // Two decoders still offer multiview, but the open session admitted four.
