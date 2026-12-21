@@ -956,12 +956,12 @@ impl VpnControls for SettingsStore {
                     // Parental PIN prompt is pending; let the user unlock Settings first.
                     return;
                 }
+                let ticket = self.vpn_ticket();
                 let port = self.port();
                 let task = port.vpn_command(VpnCommand::InspectSummary);
                 self.tasks().spawn(Box::pin(async move {
                     if let VpnReply::Summary(summary) = task.await
-                        && store.owner.is_live()
-                        && store.is_open_untracked()
+                        && store.vpn_ticket_current(ticket)
                     {
                         let has_servers = !summary.servers.is_empty();
                         store.vpn_summary.set(summary);
@@ -1810,6 +1810,28 @@ mod tests {
 
                 state.inner.vpn.set(VpnState::Blocked);
                 assert_eq!(store.vpn_ui_inner().blocked, Some(0));
+
+                // Leave the summary queued, then replace the opening before
+                // delivering it. It must not open a picker on the new page.
+                assert!(store.vpn_banner_key(Key::Ok));
+                store.close();
+                store.open();
+                pool.run_until_stalled();
+                assert!(store.vpn_ui_inner().editor.is_none(), "retired opening");
+                store.close();
+
+                // The same opening can also acquire a different editor.
+                assert!(store.vpn_banner_key(Key::Ok));
+                store.open_vpn_enter_link(false);
+                pool.run_until_stalled();
+                assert!(
+                    matches!(
+                        store.vpn_ui_inner().editor,
+                        Some(VpnEditorView::Link { .. })
+                    ),
+                    "retired flow"
+                );
+                store.close();
 
                 // Focus 0 -> OpenBlockedSwitchServer
                 assert!(store.vpn_banner_key(Key::Ok));
