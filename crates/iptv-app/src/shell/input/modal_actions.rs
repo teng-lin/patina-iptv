@@ -118,7 +118,10 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
         Some(Overlay::Settings) => {
             #[cfg(feature = "mixed-ui")]
             if action == Action::Select
-                && crate::root::player::surface(ui).is_some_and(crate::mixed::forward_text_ok)
+                && ui
+                    .run(crate::stores::window::WindowSet::lookup)
+                    .regular(|main| main.player.surface())
+                    .is_some_and(crate::mixed::forward_text_ok)
             {
                 return true;
             }

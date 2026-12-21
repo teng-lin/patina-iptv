@@ -1581,7 +1581,6 @@ shell/input/modal_actions.rs	root::channels_list::key
 shell/input/modal_actions.rs	root::menu::key_description
 shell/input/modal_actions.rs	root::menu::key_menu
 shell/input/modal_actions.rs	root::multiview::picker_key
-shell/input/modal_actions.rs	root::player::surface
 shell/input/modal_actions.rs	root::rate_match::key
 shell/input/modal_actions.rs	root::search::key
 shell/input/modal_actions.rs	root::settings_screen::key

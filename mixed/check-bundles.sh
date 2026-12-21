@@ -115,3 +115,13 @@ if PATINA_MIXED_BUNDLE="$dir/no-submit/bundle.js" "$bin" --exact \
     exit 1
 fi
 test "$(grep -Fc 'id:tsx-settings >> id:settings-editor` gone never happened' "$dir/no-submit.log")" = 2
+
+# A dim tab can still explain why its settings are unavailable. Render all
+# tabs with that visual state while keeping their real action identities.
+cp mixed/TextEditor.tsx "$dir/"
+sed 's/const { read, sender, probeSlot } = props;/const { sender, probeSlot } = props; const read = () => ({ ...props.read(), pages: props.read().pages.map(p => ({...p, disabled: true})) });/' \
+    mixed/SettingsPageView.tsx >"$dir/SettingsPageView.tsx"
+grep -Fq 'disabled: true' "$dir/SettingsPageView.tsx"
+"$cli" build "$dir/App.tsx" -o "$dir/dim-tabs"
+PATINA_MIXED_BUNDLE="$dir/dim-tabs/bundle.js" "$bin" --exact \
+    desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import
