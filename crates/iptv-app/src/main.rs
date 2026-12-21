@@ -6,24 +6,35 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(target_os = "linux")]
-fn main() -> impl std::process::Termination {
-    iptv_app::configure_allocator();
-    iptv_app::install_diagnostics();
-    iptv_app::exit_background_recorder_launch();
-    use nsh_platform_linux as platform;
-    platform::set_components(iptv_app::components);
-    // Only the explicit desktop pilot build supplies this cfg and bundle.
+use nsh_platform_linux as platform;
+#[cfg(target_os = "macos")]
+use nsh_platform_macos as platform;
+#[cfg(windows)]
+use nsh_platform_windows as platform;
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn app_source() -> platform::AppSource {
     #[cfg(patina_embedded_ui)]
-    let source = {
+    {
         platform::set_ui_sets(vec![nsh_base::registry(), iptv_app::mixed::registry()]);
         platform::AppSource::Bundle(platform::Bundle::source(
             include_str!(env!("PATINA_COMPILED_UI")).to_owned(),
         ))
-    };
+    }
     #[cfg(not(patina_embedded_ui))]
-    let source = platform::AppSource::Rust(platform::Root::of::<iptv_app::App>());
+    {
+        platform::AppSource::Rust(platform::Root::of::<iptv_app::App>())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn main() -> impl std::process::Termination {
+    iptv_app::configure_allocator();
+    iptv_app::install_diagnostics();
+    iptv_app::exit_background_recorder_launch();
+    platform::set_components(iptv_app::components);
     let code = platform::run_app(
-        source,
+        app_source(),
         platform::AppOptions {
             title: "Patina".to_owned(),
             app_id: "com.hantekllc.iptvrs".to_owned(),
@@ -40,10 +51,9 @@ fn main() -> impl std::process::Termination {
 fn main() -> impl std::process::Termination {
     iptv_app::install_diagnostics();
     iptv_app::exit_background_recorder_launch();
-    use nsh_platform_macos as platform;
     platform::set_components(iptv_app::components);
     let code = platform::run_app(
-        platform::AppSource::Rust(platform::Root::of::<iptv_app::App>()),
+        app_source(),
         platform::AppOptions {
             title: "Patina".to_owned(),
             app_id: "com.hantekllc.iptvrs".to_owned(),
@@ -60,10 +70,9 @@ fn main() -> impl std::process::Termination {
     iptv_app::hold_install_mutex();
     iptv_app::install_diagnostics();
     iptv_app::exit_background_recorder_launch();
-    use nsh_platform_windows as platform;
     platform::set_components(iptv_app::components);
     let code = platform::run_app(
-        platform::AppSource::Rust(platform::Root::of::<iptv_app::App>()),
+        app_source(),
         platform::AppOptions {
             title: "Patina".to_owned(),
             app_id: "com.hantekllc.iptvrs".to_owned(),

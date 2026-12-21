@@ -16,7 +16,10 @@ fn main() {
     println!("cargo:rerun-if-env-changed=PATINA_COMPILED_UI");
     if std::env::var_os("CARGO_FEATURE_MIXED_UI").is_some()
         && std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none()
-        && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+        && matches!(
+            std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+            Ok("linux" | "macos" | "windows")
+        )
         && std::env::var_os("PATINA_COMPILED_UI").is_some()
     {
         println!("cargo:rustc-cfg=patina_embedded_ui");

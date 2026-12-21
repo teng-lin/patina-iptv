@@ -2,7 +2,7 @@ import { nativeModule, Text, View } from "nsh";
 
 import type { RecordingsActionItem, RecordingsFrame } from "./native";
 
-const { RecordingsPilot } = nativeModule<typeof import("./native")>("patina/pilot");
+const { RecordingsPilot } = nativeModule<typeof import("./native")>("patina/desktop");
 
 export function Recordings(panel: RecordingsFrame) {
   if (!panel.open) return null;

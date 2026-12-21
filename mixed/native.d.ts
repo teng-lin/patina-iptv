@@ -177,12 +177,12 @@ export interface SearchPilotModule {
 
 export declare const SearchPilot: SearchPilotModule;
 
-export interface SettingsPilotModule {
+export interface SettingsBridgeModule {
   frame(surface: number): Promise<Accessor<Frame>>;
   send(command: Command): void;
 }
 
-export declare const SettingsPilot: SettingsPilotModule;
+export declare const SettingsBridge: SettingsBridgeModule;
 
 export interface SportsPilotModule {
   frame(surface: number): Promise<Accessor<SportsFrame>>;

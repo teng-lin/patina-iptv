@@ -1,6 +1,6 @@
 import { type JSX, cleanup, computed, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import type { Frame, SettingsPilotModule } from "./native";
+import type { Frame, SettingsBridgeModule } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
 import { VpnLinkSheet } from "./Vpn";
 
@@ -8,7 +8,7 @@ import { VpnLinkSheet } from "./Vpn";
 // fast typing never drops characters or remounts the input; commit sends the
 // full draft atomically to Rust, avoiding any revision-latch wedge on repeated
 // invalid submits or no-op frames.
-export function editorFor(read: () => Frame, api: SettingsPilotModule, render: (panel: Frame) => JSX.Element, pages: (read: () => Frame) => JSX.Element) {
+export function editorFor(read: () => Frame, api: SettingsBridgeModule, render: (panel: Frame) => JSX.Element, pages: (read: () => Frame) => JSX.Element) {
   const editing = computed(() => {
     const p = read();
     return p.form === "text" ? JSON.stringify([p.surface, p.mount, p.subject]) : "";
@@ -24,7 +24,7 @@ export function editorFor(read: () => Frame, api: SettingsPilotModule, render: (
     : pageMount() ? pages(read) : render(read());
 }
 
-function TextSheet(props: { read: () => Frame; api: SettingsPilotModule }) {
+function TextSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
   const read = () => props.read();
   const draft = signal(read().initial);
   const editedAfterSubmit = signal(false);

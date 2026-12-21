@@ -1,0 +1,426 @@
+{
+  "schema_version": 1,
+  "scope": "Patina IPTV Settings parity inventory (Rust vs TSX mixed desktop pilot)",
+  "pages": [
+    {
+      "key": "general",
+      "renderer": "tsx",
+      "status": "parity-covered",
+      "gating": "always-offered",
+      "rust_workflows": [
+        "cov_settings_screen::menus_favorites_and_settings"
+      ],
+      "mixed_workflows": [
+        "cov_settings_screen::menus_favorites_and_settings",
+        "cov_settings_screen::mixed_settings_editors_preserve_text_focus_validation_and_parity",
+        "desktop_workflows::mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface",
+        "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
+      ],
+      "known_gaps": [
+        "Real OS locale switching and physical device IME entry remain outside headless checks."
+      ]
+    },
+    {
+      "key": "playlists",
+      "renderer": "tsx-with-native-overlays",
+      "status": "parity-covered",
+      "gating": "always-offered",
+      "rust_workflows": [
+        "desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility",
+        "cov_sources::playlists_and_their_guide_sources",
+        "cov_sources::manage_playlists_is_offered_for_hidden_sources_and_disappears_when_empty",
+        "cov_settings_wizard::the_wizard_and_the_choosers",
+        "cov_settings_wizard::a_late_result_from_a_closed_wizard_cannot_complete_its_reopened_successor",
+        "personalization_overlay::disabling_the_playing_playlist_keeps_the_overlay_and_player_surface"
+      ],
+      "mixed_workflows": [
+        "desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility",
+        "cov_sources::playlists_and_their_guide_sources",
+        "cov_sources::manage_playlists_is_offered_for_hidden_sources_and_disappears_when_empty",
+        "cov_settings_wizard::the_wizard_and_the_choosers",
+        "cov_settings_wizard::a_late_result_from_a_closed_wizard_cannot_complete_its_reopened_successor",
+        "personalization_overlay::disabling_the_playing_playlist_keeps_the_overlay_and_player_surface",
+        "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
+      ],
+      "known_gaps": [
+        "Add-playlist wizard, playlist options menus, and device-transfer/file pickers remain native overlays invoked behind TSX row actions."
+      ]
+    },
+    {
+      "key": "epg",
+      "renderer": "tsx-with-native-overlays",
+      "status": "parity-covered",
+      "gating": "always-offered",
+      "rust_workflows": [
+        "cov_sources::playlists_and_their_guide_sources",
+        "cov_sources::reusing_existing_guide_source_across_playlists_shares_download",
+        "parental::guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store"
+      ],
+      "mixed_workflows": [
+        "cov_sources::playlists_and_their_guide_sources",
+        "cov_sources::reusing_existing_guide_source_across_playlists_shares_download",
+        "parental::guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store",
+        "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
+      ],
+      "known_gaps": [
+        "Guide source management choosers and PIN prompts remain native overlays behind TSX actions."
+      ]
+    },
+    {
+      "key": "appearance",
+      "renderer": "tsx",
+      "status": "parity-covered",
+      "gating": "always-offered",
+      "rust_workflows": [],
+      "mixed_workflows": [
+        "desktop_workflows::mixed_appearance_distinguishes_focused_and_saved_colors_across_windows",
+        "desktop_workflows::mixed_draft_survives_peer_change_and_commits_to_disk",
+        "personalization_appearance::changing_the_guide_layout_preference_retires_the_keyboard_override",
+        "personalization_appearance::category_switches_remap_focus_to_the_same_channel_and_preserve_favorites",
+        "personalization_appearance::appearance_controls_apply_live_persist_and_change_actual_guide_geometry",
+        "personalization_appearance::the_current_time_line_can_be_kept_in_the_time_bar_or_hidden",
+        "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
+      ],
+      "known_gaps": [
+        "Physical assistive-technology announcement verification for swatch focus remains outside headless checks."
+      ]
+    },
+    {
+      "key": "playback",
+      "renderer": "tsx",
+      "status": "parity-covered",
+      "gating": "always-offered",
+      "rust_workflows": [
+        "play_bar_customization::tv_customizes_the_bar_and_opens_search_from_more"
+      ],
+      "mixed_workflows": [
+        "play_bar_customization::tv_customizes_the_bar_and_opens_search_from_more",
+        "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
+      ],
+      "known_gaps": [
+        "Real hardware decoder / display refresh-rate matching behavior is not exercised in headless runs."
+      ]
+    },
+    {
+      "key": "remote",
+      "renderer": "tsx",
+      "status": "parity-covered",
+      "gating": "conditional-on-keyboard-or-dpad",
+      "rust_workflows": [
+        "keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once",
+        "keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key"
+      ],
+      "mixed_workflows": [
+        "keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once",
+        "keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key",
+        "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
+      ],
+      "known_gaps": [
+        "Page visibility depends on keyboard/D-pad attachment; physical TV remote hardware keycodes remain outside headless checks."
+      ]
+    },
+    {
+      "key": "parental",
+      "renderer": "tsx-with-native-overlays",
+      "status": "parity-covered",
+      "gating": "always-offered",
+      "rust_workflows": [
+        "parental::aggregate_playlist_reorder_requires_the_settings_pin",
+        "parental::guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store",
+        "parental::number_key_entry_protects_settings_and_changes_an_existing_pin",
+        "parental::parental_setting_without_pin_requires_setup_under_default_policy"
+      ],
+      "mixed_workflows": [
+        "parental::aggregate_playlist_reorder_requires_the_settings_pin",
+        "parental::guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store",
+        "parental::number_key_entry_protects_settings_and_changes_an_existing_pin",
+        "parental::parental_setting_without_pin_requires_setup_under_default_policy",
+        "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
+      ],
+      "known_gaps": [
+        "PIN entry pad and recovery dialogs remain native overlays (Overlay::Parental)."
+      ]
+    },
+    {
+      "key": "other",
+      "renderer": "tsx",
+      "status": "parity-covered",
+      "gating": "always-offered",
+      "rust_workflows": [],
+      "mixed_workflows": [
+        "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
+      ],
+      "known_gaps": [
+        "Only search history toggle is directly exercised in mixed_run; recordings/VOD-specific rows on Other rely on shared row/editor parity."
+      ]
+    },
+    {
+      "key": "advanced",
+      "renderer": "tsx-with-native-overlays",
+      "status": "parity-covered",
+      "gating": "always-offered",
+      "rust_workflows": [
+        "keyboard_remote_settings::handheld_replay_jumps_are_editable_in_advanced_without_connected_keys"
+      ],
+      "mixed_workflows": [
+        "keyboard_remote_settings::handheld_replay_jumps_are_editable_in_advanced_without_connected_keys",
+        "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
+      ],
+      "known_gaps": [
+        "Backup export/restore OS file pickers and diagnostics share remain native host interactions."
+      ]
+    },
+    {
+      "key": "sports",
+      "renderer": "tsx",
+      "status": "parity-covered-with-native-hub-fallback",
+      "gating": "always-offered",
+      "rust_workflows": [],
+      "mixed_workflows": [
+        "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import",
+        "sports_ui::sports_master_setting_defaults_off_and_updates_the_live_rail"
+      ],
+      "known_gaps": [
+        "Sports Settings toggles work in TSX, but the Sports hub TSX slot is partial; full fixture-status tests require omitting the hub slot to fall back to the native hub (check-bundles.sh)."
+      ]
+    },
+    {
+      "key": "vpn",
+      "renderer": "tsx-with-native-device-dialogs",
+      "status": "partial-native-device-dialogs",
+      "gating": "host-vpn-offered-or-PATINA_TEST_VPN",
+      "rust_workflows": [],
+      "mixed_workflows": [
+        "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import",
+        "device_sync::mixed_vpn_blocked_banner_link_draft_and_server_picker"
+      ],
+      "known_gaps": [
+        "VpnPhoneSetup and VpnScanQr stay native device dialogs (settings_view/device.rs) with visibility fencing.",
+        "Headless tests use PATINA_TEST_VPN=1 synthetic host without a real tunnel, camera, or phone pairing."
+      ]
+    },
+    {
+      "key": "about",
+      "renderer": "tsx",
+      "status": "parity-covered",
+      "gating": "always-offered",
+      "rust_workflows": [
+        "personalization_appearance::the_about_page_shows_the_privacy_address_before_opening_and_after_browser_failure",
+        "personalization_appearance::the_about_update_action_keeps_manual_downloads_viewer_initiated"
+      ],
+      "mixed_workflows": [
+        "personalization_appearance::the_about_page_shows_the_privacy_address_before_opening_and_after_browser_failure",
+        "personalization_appearance::the_about_update_action_keeps_manual_downloads_viewer_initiated",
+        "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
+      ],
+      "known_gaps": [
+        "External browser launch and OS installer handoff remain host-native."
+      ]
+    }
+  ],
+  "editors": [
+    {
+      "id": "pages",
+      "editor_kind": null,
+      "pilot_form": "pages",
+      "renderer": "tsx",
+      "tsx_file": "mixed/SettingsPageView.tsx",
+      "actions": ["Page", "Row", "Hold", "Close"],
+      "workflows": [
+        "cov_settings_screen::menus_favorites_and_settings",
+        "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
+      ],
+      "known_gaps": []
+    },
+    {
+      "id": "choice",
+      "editor_kind": "Choice",
+      "pilot_form": "choice",
+      "renderer": "tsx",
+      "tsx_file": "mixed/Settings.tsx",
+      "actions": ["Pick", "Cancel"],
+      "workflows": [
+        "desktop_workflows::mixed_appearance_distinguishes_focused_and_saved_colors_across_windows"
+      ],
+      "known_gaps": []
+    },
+    {
+      "id": "number",
+      "editor_kind": "Number",
+      "pilot_form": "number",
+      "renderer": "tsx",
+      "tsx_file": "mixed/Settings.tsx",
+      "actions": ["Step", "Commit", "Cancel"],
+      "workflows": [
+        "desktop_workflows::mixed_draft_survives_peer_change_and_commits_to_disk"
+      ],
+      "known_gaps": []
+    },
+    {
+      "id": "text",
+      "editor_kind": "Text",
+      "pilot_form": "text",
+      "renderer": "tsx",
+      "tsx_file": "mixed/TextEditor.tsx",
+      "actions": ["SetText", "CommitText", "Cancel"],
+      "workflows": [
+        "cov_settings_screen::mixed_settings_editors_preserve_text_focus_validation_and_parity"
+      ],
+      "known_gaps": [
+        "Physical IME composition on TV/mobile devices is not covered by headless tests."
+      ]
+    },
+    {
+      "id": "confirm",
+      "editor_kind": "Confirm",
+      "pilot_form": "confirm",
+      "renderer": "tsx",
+      "tsx_file": "mixed/Settings.tsx",
+      "actions": ["Commit", "Cancel"],
+      "workflows": [
+        "cov_settings_screen::mixed_settings_editors_preserve_text_focus_validation_and_parity"
+      ],
+      "known_gaps": []
+    },
+    {
+      "id": "vpn-link",
+      "editor_kind": "VpnLink",
+      "pilot_form": "vpn-link",
+      "renderer": "tsx",
+      "tsx_file": "mixed/Vpn.tsx",
+      "actions": ["VpnLink", "VpnSaveImport", "VpnCancel"],
+      "workflows": [
+        "device_sync::mixed_vpn_blocked_banner_link_draft_and_server_picker",
+        "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
+      ],
+      "known_gaps": []
+    },
+    {
+      "id": "vpn-server-picker",
+      "editor_kind": "VpnServerPicker",
+      "pilot_form": "vpn-server-picker",
+      "renderer": "tsx",
+      "tsx_file": "mixed/Vpn.tsx",
+      "actions": ["VpnPickServer", "VpnCancel"],
+      "workflows": [
+        "device_sync::mixed_vpn_blocked_banner_link_draft_and_server_picker"
+      ],
+      "known_gaps": []
+    },
+    {
+      "id": "vpn-blocked",
+      "editor_kind": null,
+      "pilot_form": "vpn-blocked",
+      "renderer": "tsx",
+      "tsx_file": "mixed/Vpn.tsx",
+      "actions": ["VpnBlocked"],
+      "workflows": [
+        "device_sync::mixed_vpn_blocked_banner_link_draft_and_server_picker"
+      ],
+      "known_gaps": []
+    },
+    {
+      "id": "vpn-phone-setup",
+      "editor_kind": "VpnPhoneSetup",
+      "pilot_form": null,
+      "renderer": "native-device-dialog",
+      "tsx_file": null,
+      "actions": [],
+      "workflows": [],
+      "known_gaps": [
+        "Intentionally rendered by native device::vpn_phone_setup in settings_view/mixed.rs; JS commands are visibility-fenced while open and return gets a fresh mount."
+      ]
+    },
+    {
+      "id": "vpn-scan-qr",
+      "editor_kind": "VpnScanQr",
+      "pilot_form": null,
+      "renderer": "native-device-dialog",
+      "tsx_file": null,
+      "actions": [],
+      "workflows": [],
+      "known_gaps": [
+        "Intentionally rendered by native device::vpn_scan_qr in settings_view/mixed.rs; requires native camera viewfinder."
+      ]
+    }
+  ],
+  "actions": {
+    "model": ["Page", "Row", "Hold", "Close", "Editor"],
+    "edit": [
+      "Cancel",
+      "Commit",
+      "CommitText",
+      "SetText",
+      "Step",
+      "Pick",
+      "VpnCancel",
+      "VpnLink",
+      "VpnPickServer",
+      "VpnSaveImport",
+      "VpnBlocked"
+    ],
+    "blocked_vpn": ["SwitchServer", "Retry", "TurnOff", "OpenSettings"]
+  },
+  "window_slots": [
+    {
+      "surface": 0,
+      "rust_prop": "settings",
+      "tsx_prop": "settings",
+      "test_id": "tsx-settings",
+      "workflow": "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
+    },
+    {
+      "surface": 1,
+      "rust_prop": "peer_settings",
+      "tsx_prop": "peerSettings",
+      "test_id": "tsx-peer",
+      "workflow": "desktop_workflows::mixed_appearance_distinguishes_focused_and_saved_colors_across_windows"
+    },
+    {
+      "surface": 2,
+      "rust_prop": "peer_settings_2",
+      "tsx_prop": "peerSettings2",
+      "test_id": "tsx-peer-2",
+      "workflow": "desktop_workflows::mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface"
+    },
+    {
+      "surface": 3,
+      "rust_prop": "peer_settings_3",
+      "tsx_prop": "peerSettings3",
+      "test_id": "tsx-peer-3",
+      "workflow": "desktop_workflows::mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface"
+    }
+  ],
+  "gated_and_gaps": [
+    {
+      "id": "native-device-dialogs",
+      "kind": "native-device-dialog",
+      "items": ["VpnPhoneSetup", "VpnScanQr"],
+      "reason": "Camera viewfinder and phone-pairing dialog remain in Rust settings_view/device.rs; mixed_layer fences JS commands while open."
+    },
+    {
+      "id": "native-overlays-behind-tsx",
+      "kind": "native-overlay-host",
+      "items": ["Overlay::Parental", "playlist-wizard", "playlist-context-menu", "epg-source-choosers", "backup-file-pickers", "external-browser"],
+      "reason": "TSX Settings dispatches typed store actions; Rust owns modal security/system overlays and persistence."
+    },
+    {
+      "id": "host-gated-pages",
+      "kind": "gated-by-host-offer",
+      "items": ["vpn (PATINA_TEST_VPN=1 / host VPN)", "remote (attached keyboard or D-pad)"],
+      "reason": "Pages appear dynamically based on host capabilities and connected input devices."
+    },
+    {
+      "id": "partial-sports-hub-fallback",
+      "kind": "known-gap",
+      "items": ["sports hub slot"],
+      "reason": "Sports Settings page works in TSX, while full Sports hub fixture states still require native fallback (exercised in mixed/check-bundles.sh)."
+    },
+    {
+      "id": "device-only-validation",
+      "kind": "untested-on-device",
+      "items": ["real-IME", "physical-screen-reader", "physical-tv-remote", "real-vpn-tunnel", "real-camera-qr"],
+      "reason": "Headless synthetic tests cannot prove physical device input, assistive technology, or live network/camera hardware."
+    }
+  ]
+}

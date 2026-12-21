@@ -16,7 +16,7 @@ test = false
 
 [features]
 # Desktop embedding uses the JS runtime without fixture ports or input injection.
-mixed-ui = ["nsh-platform-linux/js"]
+mixed-ui = ["nsh-platform-linux/js", "nsh-platform-macos/js", "nsh-platform-windows/js"]
 mixed-pilot = ["mixed-ui", "nsh-core/declarations", "nsh-engine/js", "test-support"]
 # Linux development builds include the separately built engine.
 vpn = []

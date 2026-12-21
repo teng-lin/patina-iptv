@@ -1,7 +1,7 @@
 import { cleanup, signal, Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
 
-import type { Command, Frame, Item, SettingsPilotModule } from "./native";
+import type { Command, Frame, Item, SettingsBridgeModule } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
 import { revealAfterLayout } from "./SettingsPageView";
 
@@ -9,7 +9,7 @@ import { revealAfterLayout } from "./SettingsPageView";
 // Input node and local draft across same-editor revisions (e.g. validation
 // errors or busy state) without module-level state, and drops the draft on
 // unmount (Back, cancel, close window, or navigating away).
-export function VpnLinkSheet(props: { read: () => Frame; api: SettingsPilotModule }) {
+export function VpnLinkSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
   const read = () => props.read();
   const input = signal(read().initial);
   let live = true;

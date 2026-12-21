@@ -70,11 +70,12 @@ function pageTab(read: () => Frame, item: () => Item, sender: Sender) {
   };
   effect(reveal);
   // A keyboard can insert a tab, renumbering every following action.
+  // A dim tab may still open a page explaining unavailable options.
   const select = () => {
     if (!live) return;
     const panel = read();
     const current = panel.pages.find(p => p.id === item().id);
-    if (current && !current.disabled) sender(panel)(current.action, current.id);
+    if (current && current.action) sender(panel)(current.action, current.id);
   };
   return (
     <View
@@ -83,9 +84,8 @@ function pageTab(read: () => Frame, item: () => Item, sender: Sender) {
       testID={item().id}
       accessible
       role="tab"
-      accessibilityState={{ selected: item().active, disabled: item().disabled }}
+      accessibilityState={{ selected: item().active }}
       accessibilityLabel={item().label || item().title}
-      disabled={item().disabled}
       onPress={select}
       style={{
         minHeight: 44,

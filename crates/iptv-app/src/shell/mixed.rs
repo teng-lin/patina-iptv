@@ -1,4 +1,4 @@
-//! Opt-in integration pilot. The Rust root still owns windows and player surfaces.
+//! Desktop UI integration. The Rust root still owns windows and player surfaces.
 use std::rc::Rc;
 mod recordings;
 mod search;
@@ -6,7 +6,7 @@ mod session;
 mod settings;
 mod sports;
 
-use settings::SettingsPilot;
+use settings::SettingsBridge;
 
 use nsh_core::prelude::*;
 
@@ -105,14 +105,14 @@ pub(crate) fn guide(primary: bool, render: impl Fn() -> AnyElement + 'static) ->
 }
 
 pub fn registry() -> Registry {
-    let mut r = Registry::ui_set("patina/pilot");
+    let mut r = Registry::ui_set("patina/desktop");
     r.register::<MixedRoot>()
         .register::<NativeChannelList>()
         .register::<NativeGuideGrid>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
         .module::<recordings::RecordingsPilot>()
-        .module::<SettingsPilot>();
+        .module::<SettingsBridge>();
     r
 }
 

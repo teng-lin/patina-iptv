@@ -21,9 +21,10 @@ PATINA_MIXED_BUNDLE="$dir/layout/bundle.js" "$bin" --exact "$settings" "$channel
 cp mixed/settingsTheme.ts "$dir/settingsTheme.ts"
 
 # 2. Disconnected switch bundle (negative control: main window ignores resume_last_channel).
-sed 's/SettingsPilot.send({/if (panel.surface === 0 \&\& _id === "row-general.resume_last_channel") return; SettingsPilot.send({/' mixed/App.tsx >"$dir/broken.tsx"
-grep -q 'row-general.resume_last_channel' "$dir/broken.tsx"
-"$cli" build "$dir/broken.tsx" -o "$dir/broken"
+sed 's/SettingsBridge.send({/if (panel.surface === 0 \&\& _id === "row-general.resume_last_channel") return; SettingsBridge.send({/' mixed/Settings.tsx >"$dir/Settings.tsx"
+grep -q 'row-general.resume_last_channel' "$dir/Settings.tsx"
+"$cli" build "$dir/App.tsx" -o "$dir/broken"
+cp mixed/Settings.tsx "$dir/"
 if PATINA_MIXED_BUNDLE="$dir/broken/bundle.js" "$bin" --exact "$settings" --nocapture >"$dir/broken.log" 2>&1; then
     echo "The disconnected switch escaped detection" >&2
     exit 1
@@ -47,13 +48,14 @@ sed '/peerSettings={/d' mixed/App.tsx >"$dir/single.tsx"
 PATINA_RUST_PEER=1 PATINA_MIXED_BUNDLE="$dir/single/bundle.js" "$bin" --exact "$settings"
 
 # 4. Explicit stale/misrouted command probe bundle.
-python3 mixed/probe.py "$dir/probe.tsx"
-"$cli" build "$dir/probe.tsx" -o "$dir/probe"
+python3 mixed/probe.py "$dir/Settings.tsx"
+"$cli" build "$dir/App.tsx" -o "$dir/probe"
+cp mixed/Settings.tsx "$dir/"
 PATINA_STALE_PROBE=1 PATINA_MIXED_BUNDLE="$dir/probe/bundle.js" "$bin" --exact "$settings" \
     desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import --test-threads=1
 
 # Native performance surfaces remain usable with both optional slots omitted.
-sed '/guide={<NativeGuideGrid/d; /channels={<NativeChannelList/d' mixed/App.tsx >"$dir/no-native-slots.tsx"
+sed '/guide={<NativeGuideGrid/d; /channels={<NativeChannelList/d' mixed/Lab.tsx >"$dir/no-native-slots.tsx"
 "$cli" build "$dir/no-native-slots.tsx" -o "$dir/no-native-slots"
 PATINA_MIXED_BUNDLE="$dir/no-native-slots/bundle.js" "$bin" --exact "$settings" desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows --test-threads=1
 
@@ -72,8 +74,7 @@ grep -F 'last accent visible after keyboard navigation never happened' "$dir/no-
 # Exercise the TSX Sports settings against the complete native hub.
 # The pilot hub only renders a subset of the native fixture states.
 cp mixed/SettingsPageView.tsx "$dir/"
-sed '/sports={<View/d' mixed/App.tsx >"$dir/native-hub.tsx"
-"$cli" build "$dir/native-hub.tsx" -o "$dir/native-hub"
+"$cli" build "$dir/App.tsx" -o "$dir/native-hub"
 sports=sports_ui::sports_master_setting_defaults_off_and_updates_the_live_rail
 "$bin" --list --exact "$sports" | grep -Fx "$sports: test"
 PATINA_MIXED_BUNDLE="$dir/native-hub/bundle.js" "$bin" --exact "$sports"

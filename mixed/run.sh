@@ -8,6 +8,7 @@ cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run --mes
 bin=$(app_binary)
 "$bin" --exact desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/App.tsx
+"$cli" build mixed/Lab.tsx -o target/mixed/lab
 settings=(
     desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility
     cov_settings_screen::menus_favorites_and_settings
@@ -28,7 +29,7 @@ settings=(
     personalization_appearance::the_about_update_action_keeps_manual_downloads_viewer_initiated
     personalization_overlay::disabling_the_playing_playlist_keeps_the_overlay_and_player_surface
 )
-workflows=(
+desktop=(
     desktop_workflows::mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface
     cov_settings_screen::mixed_settings_editors_preserve_text_focus_validation_and_parity
     device_sync::mixed_vpn_blocked_banner_link_draft_and_server_picker
@@ -39,16 +40,21 @@ workflows=(
     personalization_appearance::appearance_controls_apply_live_persist_and_change_actual_guide_geometry
     personalization_appearance::the_current_time_line_can_be_kept_in_the_time_bar_or_hidden
     desktop_workflows::mixed_appearance_distinguishes_focused_and_saved_colors_across_windows
-    desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
+    sports_ui::sports_master_setting_defaults_off_and_updates_the_live_rail
     desktop_workflows::mixed_draft_survives_peer_change_and_commits_to_disk
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
+    desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
+)
+lab=(
+    desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility
     search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
 )
 "$bin" --list >target/mixed/tests.txt
-for workflow in "${workflows[@]}"; do
+for workflow in "${desktop[@]}" "${lab[@]}"; do
     grep -Fxq "$workflow: test" target/mixed/tests.txt
 done
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
-PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${workflows[@]}"
+PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
+PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
 python3 mixed/compare.py "$bin" "$PWD/target/mixed/bundle.js" "${1:-1}"

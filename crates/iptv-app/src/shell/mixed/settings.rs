@@ -2,7 +2,7 @@
 use crate::kit::facts::TouchHook;
 use crate::screens::settings_view::model::{
     Model,
-    pilot::{Frame, Projection},
+    contract::{Frame, Projection},
 };
 use nsh_core::prelude::*;
 
@@ -39,9 +39,9 @@ pub struct Command {
 }
 
 #[module]
-pub struct SettingsPilot;
+pub struct SettingsBridge;
 #[module]
-impl SettingsPilot {
+impl SettingsBridge {
     pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<Frame> {
         Sessions::<Model>::frame(surface)
     }

@@ -6,7 +6,7 @@ use crate::stores::settings_screen::{
 use nsh_core::prelude::*;
 
 #[cfg(feature = "mixed-ui")]
-pub(crate) mod pilot;
+pub(crate) mod contract;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Model {
@@ -24,7 +24,7 @@ pub(super) enum Action {
     Hold(SettingsRowView),
     Close,
     #[cfg(feature = "mixed-ui")]
-    Editor(pilot::Edit),
+    Editor(contract::Edit),
 }
 
 impl Model {
