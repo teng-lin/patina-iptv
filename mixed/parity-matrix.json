@@ -240,6 +240,7 @@
       "tsx_file": "mixed/Settings.tsx",
       "actions": ["Pick", "Cancel"],
       "workflows": [
+        "desktop_workflows::mixed_settings_reopen_after_cancel_and_save",
         "desktop_workflows::mixed_appearance_distinguishes_focused_and_saved_colors_across_windows"
       ],
       "known_gaps": []
@@ -264,6 +265,8 @@
       "tsx_file": "mixed/TextEditor.tsx",
       "actions": ["SetText", "CommitText", "Cancel"],
       "workflows": [
+        "cov_settings_screen::mixed_text_editor_hardware_ok_commits_live_draft_across_focus_keyboard_and_remote",
+        "cov_settings_screen::mixed_text_editor_remote_ok_commits_live_draft_without_stale_submission",
         "cov_settings_screen::mixed_settings_editors_preserve_text_focus_validation_and_parity"
       ],
       "known_gaps": [

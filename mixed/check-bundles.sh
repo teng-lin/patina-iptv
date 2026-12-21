@@ -101,3 +101,17 @@ if PATINA_MIXED_BUNDLE="$dir/no-context/bundle.js" "$bin" --exact "$playlist" --
     exit 1
 fi
 grep -Fq 'playlist-menu-panel' "$dir/no-context.log"
+
+# The two hardware confirmation paths must reach the mounted TSX draft.
+cp mixed/SettingsPageView.tsx "$dir/"
+sed 's/^      onCommit(true);/      \/\/ Dropped hardware request./' mixed/TextEditor.tsx >"$dir/TextEditor.tsx"
+grep -q 'Dropped hardware request' "$dir/TextEditor.tsx"
+"$cli" build "$dir/App.tsx" -o "$dir/no-submit"
+if PATINA_MIXED_BUNDLE="$dir/no-submit/bundle.js" "$bin" --exact \
+    cov_settings_screen::mixed_text_editor_hardware_ok_commits_live_draft_across_focus_keyboard_and_remote \
+    cov_settings_screen::mixed_text_editor_remote_ok_commits_live_draft_without_stale_submission \
+    --test-threads=1 >"$dir/no-submit.log" 2>&1; then
+    echo "Dropped keyboard/remote request escaped detection" >&2
+    exit 1
+fi
+test "$(grep -Fc 'id:tsx-settings >> id:settings-editor` gone never happened' "$dir/no-submit.log")" = 2
