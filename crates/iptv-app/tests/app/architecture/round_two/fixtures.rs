@@ -15,7 +15,8 @@ fn fixture(rows: &[(&str, &str, &str)]) -> Vec<Source> {
             "window",
             "struct WindowStores { player: Option<PlayerStore>, guide: Option<GuideStore> }
              struct MainStores { player: PlayerStore, guide: GuideStore }
-             enum WindowSet { Main(MainStores) }",
+             enum WindowSet { Main(MainStores) }
+             enum WindowLookup { Ready(WindowSet) }",
         ),
         Source::parse(
             "root/player.rs",
@@ -81,6 +82,46 @@ fn a_forwarder_and_a_direct_call_have_the_same_record() {
         "#,
     )]);
     assert_eq!(typed, routed);
+}
+
+#[test]
+fn legacy_main_and_regular_window_projections_resolve_the_same_crossing() {
+    for (receiver, projection) in [
+        ("owner.run(Set::lookup)", "main"),
+        ("owner.run(Set::lookup)", "regular"),
+        ("lookup", "regular"),
+    ] {
+        let code = format!(
+            "use crate::stores::window::{{WindowLookup as Lookup, WindowSet as Set}};
+             fn next(owner: Owner, lookup: Lookup) {{
+                 if let Some(player) = {receiver}.{projection}(|window| window.player) {{
+                     player.pause();
+                 }}
+             }}"
+        );
+        assert_eq!(
+            crossings(&[("screens/pilot.rs", "pilot", &code)]),
+            ["pilot\tplayer\tpause\tmethod"],
+            "{receiver}.{projection}"
+        );
+    }
+}
+
+#[test]
+fn regular_projections_require_a_window_receiver_and_its_field() {
+    let result = crossings(&[(
+        "screens/pilot.rs",
+        "pilot",
+        "fn next(owner: Owner, other: Other) {
+            if let Some(player) = other.regular(|window| window.player) {
+                player.pause();
+            }
+            if let Some(player) = owner.run(WindowSet::lookup).regular(|_| other.player) {
+                player.pause();
+            }
+        }",
+    )]);
+    assert!(result.is_empty(), "{result:?}");
 }
 
 #[test]
