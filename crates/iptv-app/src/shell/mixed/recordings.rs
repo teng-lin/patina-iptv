@@ -280,4 +280,67 @@ mod tests {
 
         replacement.dispose();
     }
+
+    #[test]
+    fn four_surfaces_dispatch_independent_actions_and_reject_cross_window_stale_commands() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let surfaces = crate::playback::player::SURFACES;
+        assert_eq!(surfaces, 4);
+
+        let harnesses = [
+            RecordingsHarness::open(vec![sample_job(100, "Main Rec", Status::Completed)]),
+            RecordingsHarness::open(vec![sample_job(200, "Peer 1 Rec", Status::Completed)]),
+            RecordingsHarness::open(vec![sample_job(300, "Peer 2 Rec", Status::Completed)]),
+            RecordingsHarness::open(vec![sample_job(400, "Peer 3 Rec", Status::Completed)]),
+        ];
+        let mut touches = Vec::with_capacity(surfaces);
+        for (surface, h) in harnesses.iter().enumerate() {
+            let (hook, count) = RecordingsHarness::touch_hook();
+            h.owner.run(|| bind(surface, h.model, hook));
+            h.open_actions();
+            touches.push(count);
+        }
+
+        let frames: Vec<_> = (0..surfaces).map(current_frame).collect();
+        for (surface, frame) in frames.iter().enumerate() {
+            assert!(frame.open, "surface {surface} open");
+            assert_eq!(frame.surface, surface as u32);
+            harnesses[surface].clear_calls();
+        }
+        // A valid Close action must still be rejected on every other surface,
+        // even if the destination version happens to match.
+        for (from, frame) in frames.iter().enumerate() {
+            for (to, target) in frames.iter().enumerate() {
+                if from != to {
+                    dispatch(RecordingsCommand {
+                        surface: target.surface,
+                        mount: frame.mount,
+                        version: target.version,
+                        action: frame.close,
+                    });
+                }
+            }
+        }
+        for (surface, h) in harnesses.iter().enumerate() {
+            assert!(h.is_open(), "misrouted command closed surface {surface}");
+            assert!(h.calls().is_empty(), "misrouted command reached the store");
+            assert_eq!(touches[surface].get(), 0);
+        }
+
+        // Each command is live on its own surface, including after peers close.
+        for (surface, h) in harnesses.into_iter().enumerate() {
+            let frame = &frames[surface];
+            dispatch(RecordingsCommand {
+                surface: frame.surface,
+                mount: frame.mount,
+                version: frame.version,
+                action: frame.close,
+            });
+            assert!(!h.is_open());
+            assert_eq!(touches[surface].get(), 1);
+            h.dispose();
+        }
+    }
 }
