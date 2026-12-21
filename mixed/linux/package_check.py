@@ -229,7 +229,8 @@ def verify_extracted_package(extract_root: Path) -> dict[str, str]:
     ldd_out = subprocess.check_output(["ldd", str(binary)], env=env, text=True)
     mpv_line = next((line.strip() for line in ldd_out.splitlines() if "libmpv.so.2" in line), "")
     expected_resolved = str(libmpv.resolve())
-    if expected_resolved not in mpv_line:
+    mapped = re.fullmatch(r"libmpv\.so\.2\s+=>\s+(.+)\s+\(0x[0-9a-fA-F]+\)", mpv_line)
+    if not mapped or Path(mapped[1]).resolve() != libmpv.resolve():
         raise ValueError(
             f"libmpv.so.2 did not resolve to packaged runtime ({expected_resolved}): {mpv_line}"
         )
