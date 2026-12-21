@@ -864,9 +864,14 @@ fn stage_into_scratch(
         {
             return Err(Error::from("Backup is incomplete").damaged());
         }
-        output
-            .sync_all()
-            .context("Could not finish staging backup files")?;
+        // `iptv.sqlite` is immediately rewritten by `Store::open` and `seal`
+        // before publication, so flushing its raw extracted copy only stalls
+        // Windows I/O without adding durability.
+        if name != "iptv.sqlite" {
+            output
+                .sync_all()
+                .context("Could not finish staging backup files")?;
+        }
     }
     let mut extra = [0];
     if input.read(&mut extra).context("Could not read backup")? != 0 {
@@ -905,13 +910,10 @@ fn stage_into_scratch(
         store
             .discard_recording_jobs()
             .context("Could not clear host recording jobs")?;
+        // Check rewritten local references point to files included in this archive.
+        referenced_documents(root, &work.0, &store, DocumentCheck::Restore)
+            .map_err(Error::invalid_reference)?;
     }
-    // Check rewritten local references point to files included in this archive.
-    let store =
-        Store::open(work.0.join("iptv.sqlite")).context("Could not check backup library")?;
-    referenced_documents(root, &work.0, &store, DocumentCheck::Restore)
-        .map_err(Error::invalid_reference)?;
-    drop(store);
     // All archive validation and reference rewriting succeeded. Encrypt the
     // persistent pending tree before its rename can make it survive restart.
     seal(&work.0)?;

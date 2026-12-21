@@ -340,6 +340,9 @@ pub struct Headless {
     /// How this scenario waits for the work its steps start; `None` when it or
     /// its module is excluded (`ledger-wait-modules.tsv`).
     ledger_wait: Option<ledger_wait::Mode>,
+    /// Optional unscaled minimum bound for the current step's ledger wait
+    /// ([`Headless::with_ledger_wait_limit`]).
+    ledger_wait_limit: Option<Duration>,
     /// The holds released when this scenario last settled
     /// (`work_ledger::releases`): a release since then is waited for, as an
     /// action is, before the next step.
@@ -703,6 +706,24 @@ impl Headless {
         }
     }
 
+    /// Runs `step` with a ledger-wait bound of at least `budget` (scaled by
+    /// [`wait_scale`], unless `IPTV_TEST_LEDGER_WAIT_LIMIT_MS` lowers it).
+    ///
+    /// Use only for a single step whose legitimate background work (such as
+    /// SQLCipher backup staging) has an explicit wait budget larger than the
+    /// default 10 s ledger limit. The ledger wait still runs and fails naming
+    /// any held tokens if the work does not finish within the scaled bound.
+    pub fn with_ledger_wait_limit<T>(
+        &mut self,
+        budget: Duration,
+        step: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let previous = self.ledger_wait_limit.replace(budget);
+        let result = step(self);
+        self.ledger_wait_limit = previous;
+        result
+    }
+
     /// After advancing the controlled clock, apply the results of work the
     /// timers started without advancing time further. Deliberately parked
     /// work is excluded. The ledger belongs to one isolated scenario.
@@ -734,7 +755,10 @@ impl Headless {
             }
             ledger_wait::Mode::Ledger => {}
         }
-        let limit = ledger_wait::limit();
+        let limit = match self.ledger_wait_limit {
+            Some(budget) => ledger_wait::limit_for(budget),
+            None => ledger_wait::limit(),
+        };
         let started = Instant::now();
         let mut first: Option<Vec<(String, usize)>> = None;
         loop {
@@ -1232,6 +1256,7 @@ impl Headless {
                     ledger_wait: std::env::var("IPTV_TEST_SCENARIO")
                         .ok()
                         .and_then(|scenario| ledger_wait::mode(&scenario)),
+                    ledger_wait_limit: None,
                     releases_seen: audit::releases(),
                     wait_point_hook: None,
                     _parked_at_end: std::env::var("IPTV_TEST_SCENARIO")
