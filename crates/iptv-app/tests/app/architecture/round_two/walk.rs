@@ -391,8 +391,7 @@ impl<'a> Walk<'a> {
                                 return None;
                             };
                             if projection.inputs.len() != 1
-                                || binding(projection.inputs.first()?)?
-                                    != base.path.get_ident()?.to_string()
+                                || *base.path.get_ident()? != binding(projection.inputs.first()?)?
                             {
                                 return None;
                             }
