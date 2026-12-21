@@ -1,7 +1,7 @@
 //! The Sports destination uses the normal window's video rectangle and guide style.
 
 mod agenda;
-#[cfg(feature = "mixed-ui")]
+#[cfg(feature = "mixed-pilot")]
 pub(crate) mod model;
 mod timeline;
 
@@ -113,7 +113,7 @@ pub(crate) fn layer(
         ))
 }
 
-#[cfg(feature = "mixed-ui")]
+#[cfg(feature = "mixed-pilot")]
 pub(crate) fn mixed_layer(
     slot: Option<Prop<Option<Slot>>>,
     bind: impl Fn(model::Model) + Copy + 'static,

@@ -161,6 +161,26 @@ class AndroidMixedChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "bundle.nshc"):
                 mod.check_bundle_stage(stage)
 
+    def test_negative_rejects_experimental_lab_dependencies(self):
+        for lab_only in (
+            "/shell/mixed/search.rs",
+            "/shell/mixed/sports.rs",
+            "/shell/mixed/recordings.rs",
+            "/screens/search_view/model.rs",
+            "/screens/recordings_view/model.rs",
+            "/screens/recordings_view/model/pilot.rs",
+            "/screens/sports_view/model.rs",
+            "/screens/sports_view/model/pilot.rs",
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                _, _, _, _, _, dep, jsonl = write_valid_fixture(Path(tmp))
+                dep.write_text(
+                    dep.read_text(encoding="utf-8") + f" /repo/crates/iptv-app/src{lab_only}\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, "experimental lab dependency"):
+                    mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True)
+
 
 if __name__ == "__main__":
     unittest.main()

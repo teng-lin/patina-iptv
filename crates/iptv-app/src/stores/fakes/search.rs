@@ -186,7 +186,7 @@ mod tests {
         fn dismiss_keyboard(&self) {}
     }
 
-    #[cfg(feature = "mixed-ui")]
+    #[cfg(feature = "mixed-pilot")]
     #[test]
     fn search_clear_rejects_replaced_queries_and_openings() {
         use crate::kit::facts::TouchHook;
