@@ -16,7 +16,7 @@ use nsh_core::prelude::*;
 
 const _: () = assert!(
     crate::playback::player::SURFACES == 4,
-    "update MixedRootProps and settings_slot when MAX_SURFACES changes"
+    "update MixedRootProps, settings_slot and recordings_slot when MAX_SURFACES changes"
 );
 
 #[derive(Debug, Clone, PartialEq, Props)]
@@ -31,6 +31,10 @@ pub struct MixedRootProps {
     pub recordings: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-pilot")]
     pub peer_recordings: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-pilot")]
+    pub peer_recordings_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-pilot")]
+    pub peer_recordings_3: Prop<Option<Slot>>,
     pub settings: Prop<Option<Slot>>,
     pub peer_settings: Prop<Option<Slot>>,
     pub peer_settings_2: Prop<Option<Slot>>,
@@ -176,6 +180,8 @@ pub(crate) fn recordings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
         .and_then(|props| match surface {
             0 => Some(props.recordings),
             1 => Some(props.peer_recordings),
+            2 => Some(props.peer_recordings_2),
+            3 => Some(props.peer_recordings_3),
             _ => None,
         })
 }

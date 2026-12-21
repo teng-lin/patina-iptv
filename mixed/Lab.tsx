@@ -15,6 +15,8 @@ const [
   sportsMain,
   mainRecordings,
   peerRecordings,
+  peerRecordings2,
+  peerRecordings3,
   main,
   peer,
   peer2,
@@ -24,6 +26,8 @@ const [
   sportsFrame(0),
   RecordingsPilot.frame(0),
   RecordingsPilot.frame(1),
+  RecordingsPilot.frame(2),
+  RecordingsPilot.frame(3),
   SettingsBridge.frame(0),
   SettingsBridge.frame(1),
   SettingsBridge.frame(2),
@@ -43,6 +47,8 @@ mount(() => (
       sports={<View testID="tsx-sports" style={{flex:1}}>{() => Sports(sportsMain())}</View>}
       recordings={<View testID="tsx-recordings">{() => Recordings(mainRecordings())}</View>}
       peerRecordings={<View testID="tsx-peer-recordings">{() => Recordings(peerRecordings())}</View>}
+      peerRecordings2={<View testID="tsx-peer-recordings-2">{() => Recordings(peerRecordings2())}</View>}
+      peerRecordings3={<View testID="tsx-peer-recordings-3">{() => Recordings(peerRecordings3())}</View>}
       guide={<NativeGuideGrid />}
       channels={<NativeChannelList />}
       settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View>}

@@ -151,6 +151,8 @@ export interface MixedRootProps extends ComponentHostProps {
   sports?: JSX.Element;
   recordings?: JSX.Element;
   peerRecordings?: JSX.Element;
+  peerRecordings2?: JSX.Element;
+  peerRecordings3?: JSX.Element;
   settings?: JSX.Element;
   peerSettings?: JSX.Element;
   peerSettings2?: JSX.Element;
