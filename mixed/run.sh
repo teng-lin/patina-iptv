@@ -36,6 +36,7 @@ settings=(
     personalization_overlay::disabling_the_playing_playlist_keeps_the_overlay_and_player_surface
 )
 desktop=(
+    cov_settings_screen::mixed_tablet_touch_settings_rotation_draft_keyboard_and_stale_mount_safety
     cov_settings_screen::mixed_text_editor_hardware_ok_commits_live_draft_across_focus_keyboard_and_remote
     cov_settings_screen::mixed_text_editor_remote_ok_commits_live_draft_without_stale_submission
     desktop_workflows::mixed_settings_reopen_after_cancel_and_save

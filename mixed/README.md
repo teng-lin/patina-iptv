@@ -2,6 +2,12 @@
 
 The desktop entry in `App.tsx` replaces the general Settings renderer on all four window surfaces. Other screens use their native implementations. The separate `Lab.tsx` entry exercises partial Sports, Search, Recordings and native slot experiments. Normal Cargo launches and release packages still use the Rust root.
 
+## Waves 33–35 · Platform coverage and retirement
+
+Run `python3 mixed/retirement.py` to check the host inventory and list remaining blockers. Use `--require-ready` before deleting either native Settings renderer file. It currently exits with an error by design. The inventory checks source markers and recorded evidence. Reviewers still need to verify the actual release packages and device results when changing a status.
+
+The pinned Tizen runner constructs a Rust root and has no JavaScript host. Compiling the Rust bridge for WebAssembly only verifies the transport. The macOS build still depends on local runtime libraries and needs separate packaging, signing and interactive checks.
+
 ## Waves 29–31 · Replacement gate
 
 Build from a clean sibling NSH checkout matching `nsh.rev`. Set `NSH_CLI` to its matching executable if it lives outside the default path. The build performs a type check, embeds the bundle, verifies Cargo dependencies, and checks the copied executable contains the requested bytes before replacing the previous local executable. It never runs the application.
@@ -9,7 +15,7 @@ Build from a clean sibling NSH checkout matching `nsh.rev`. Set `NSH_CLI` to its
 | Host | Command | Scope |
 |---|---|---|
 | Linux | `./mixed/build-desktop.sh` | Local preview with the pinned mpv runtime |
-| macOS | `python3 mixed/build_desktop.py` | Native build on Apple Silicon, no runtime qualification yet |
+| macOS | `python3 mixed/build_desktop.py` | Apple Silicon build and headless workflows verified, distribution pending |
 | Windows | `python mixed/build_desktop.py` | Requires the Windows SDK and MSVC build tools, unqualified |
 
 The builder selects the host desktop launcher. Use a dedicated Cargo target directory if running concurrent builds. The application still needs its runtime libraries. No installer, updater or signing configuration changes are included.
