@@ -13,8 +13,8 @@ from std.Path use refl, ◌≡◌
 --
 -- Models one reusable secondary player surface (`surf1`) with monotonic `SessionId` (`nextWinId`),
 -- two multiview tiles (`pTile0`, `pTile1`) plus `pMain`, single-sound ownership with 1-deep prior
--- handback (`beforeOwner`), explicit fallback mute (`fallbackOff`), close/stop handoff, and tile
--- removal (without assuming a prior tile stays live).
+-- handback (`beforeOwner`), per-player explicit mute (`mainOff`/`tile0Off`/`tile1Off`), close/stop
+-- handoff, and tile removal (without assuming a prior tile stays live).
 
 pub data SoundPlayer : Type 0 where
   pMain : SoundPlayer
@@ -34,7 +34,9 @@ pub record SoundState : Type 0 where
   soundOwner : SoundPlayer
   hasBefore : Bool
   beforeOwner : SoundPlayer
-  fallbackOff : Bool
+  mainOff : Bool
+  tile0Off : Bool
+  tile1Off : Bool
 
 pub data SoundEvent : Type 0 where
   evOpenWin : SoundEvent
@@ -42,7 +44,7 @@ pub data SoundEvent : Type 0 where
   evCloseWin : ℕ → SoundEvent
   evStopWin : ℕ → SoundEvent
   evRemoveTile0 : SoundEvent
-  evMuteFallback : SoundEvent
+  evMute : SoundPlayer → SoundEvent
 
 abbrev pub playerEq : SoundPlayer → SoundPlayer → Bool
 playerEq pMain pMain = true
@@ -66,8 +68,22 @@ startSound = record {
   soundOwner = pTile0;
   hasBefore = false;
   beforeOwner = pMain;
-  fallbackOff = false;
+  mainOff = false;
+  tile0Off = false;
+  tile1Off = false;
 }
+
+abbrev pub isMuted : SoundState → SoundPlayer → Bool
+isMuted st pMain = st.mainOff
+isMuted st pTile0 = st.tile0Off
+isMuted st pTile1 = st.tile1Off
+isMuted _ (pWin _) = false
+
+abbrev pub markMuted : SoundPlayer → SoundState → SoundState
+markMuted pMain st = record st { mainOff = true }
+markMuted pTile0 st = record st { tile0Off = true }
+markMuted pTile1 st = record st { tile1Off = true }
+markMuted (pWin _) st = st
 
 -- Eligibility predicate: a player may own sound only while currently live/playing.
 abbrev pub isEligible : SoundState → SoundPlayer → Bool
@@ -86,7 +102,7 @@ fallbackPlayer st =
 -- Safe handoff when `goneP` loses sound:
 -- * If `goneP` did not own sound, only scrub `goneP` from `before`.
 -- * If `goneP` owned sound, restore `beforeOwner` iff `hasBefore && isEligible st beforeOwner`;
---   otherwise fall back to `fallbackPlayer st` iff `!fallbackOff && isEligible st fb`.
+--   otherwise fall back to `fallbackPlayer st` iff `!isMuted st fb && isEligible st fb`.
 abbrev pub handoffGone : SoundPlayer → SoundState → SoundState
 handoffGone goneP st =
   let scrubbed : SoundState =
@@ -101,7 +117,7 @@ handoffGone goneP st =
         hasBefore = false;
       })
       (let fb : SoundPlayer = fallbackPlayer scrubbed in
-       cond (cond (not scrubbed.fallbackOff) (isEligible scrubbed fb) false)
+       cond (cond (not (isMuted scrubbed fb)) (isEligible scrubbed fb) false)
          (record scrubbed {
            hasSound = true;
            soundOwner = fb;
@@ -152,8 +168,12 @@ stepSafe evRemoveTile0 st =
   cond (cond ws.hasSound (playerEq ws.soundOwner pTile0) false)
     (handoffGone pTile0 ws)
     ws
-stepSafe evMuteFallback st =
-  record st { fallbackOff = true }
+stepSafe (evMute p) st =
+  let marked : SoundState = markMuted p st in
+  record marked {
+    hasSound = cond (playerEq marked.soundOwner p) false marked.hasSound;
+    hasBefore = cond (playerEq marked.beforeOwner p) false marked.hasBefore;
+  }
 
 -- Negative control 1 (unverified prior tile): assumes `beforeOwner` is still live
 -- when handing back sound, so a removed prior tile regains sound.
@@ -233,10 +253,35 @@ unfolding runSoundWith
 removed_prior_tile_skipped_to_fallback = (refl, refl, refl, refl)
 
 pub muted_fallback_stays_silent_when_prior_gone :
-  let st = runSafe [ evOpenWin, evListenOnlyWin 1, evRemoveTile0, evMuteFallback, evStopWin 1 ] in
+  let st = runSafe [ evOpenWin, evListenOnlyWin 1, evRemoveTile0, evMute pTile1, evStopWin 1 ] in
   (st.surf1Open ≡ true) × (st.surf1Playing ≡ false) × (st.hasSound ≡ false)
 unfolding runSoundWith
 muted_fallback_stays_silent_when_prior_gone = (refl, refl, refl)
+
+-- Repeated-window mute: `pTile1` regains sound via fallback after win 1 closes, becomes prior
+-- when win 2 takes sound, and is explicitly muted before win 2 closes. Muting scrubs `pTile1`
+-- from `beforeOwner` (preserving win 2's current ownership) and marks `pTile1` off, so closing
+-- win 2 stays silent.
+pub muted_prior_stays_scrubbed_on_repeated_window :
+  let afterMute = runSafe
+        [ evOpenWin, evListenOnlyWin 1, evRemoveTile0, evCloseWin 1
+        , evOpenWin, evListenOnlyWin 2, evMute pTile1 ] in
+  let afterClose = stepSafe (evCloseWin 2) afterMute in
+  (afterMute.hasSound ≡ true) × (afterMute.soundOwner ≡ pWin 2) ×
+  (afterMute.hasBefore ≡ false) × (afterMute.tile1Off ≡ true) ×
+  (afterClose.surf1Open ≡ false) × (afterClose.hasSound ≡ false) ×
+  (afterClose.hasBefore ≡ false)
+unfolding runSoundWith
+muted_prior_stays_scrubbed_on_repeated_window = (refl, refl, refl, refl, refl, refl, refl)
+
+-- Contrast witness: muting prior `pTile0` scrubs it from handback history without silencing an
+-- unmuted live fallback (`pTile1`), distinguishing prior scrubbing from fallback suppression.
+pub muted_prior_skips_to_unmuted_fallback :
+  let st = runSafe [ evOpenWin, evListenOnlyWin 1, evMute pTile0, evCloseWin 1 ] in
+  (st.tile0Live ≡ true) × (st.tile0Off ≡ true) × (st.hasSound ≡ true) ×
+  (st.soundOwner ≡ pTile1) × (isEligible st st.soundOwner ≡ true)
+unfolding runSoundWith
+muted_prior_skips_to_unmuted_fallback = (refl, refl, refl, refl, refl)
 
 pub stale_close_on_reused_surface_preserves_replacement :
   let opened2 = runSafe [ evOpenWin, evCloseWin 1, evOpenWin, evListenOnlyWin 2 ] in
@@ -292,7 +337,7 @@ stepSafe_preserves_inv (evListenOnlyWin wid) st (hElig, hPlay, hId) = (grind, gr
 stepSafe_preserves_inv (evCloseWin wid) st (hElig, hPlay, hId) = (grind, grind, grind)
 stepSafe_preserves_inv (evStopWin wid) st (hElig, hPlay, hId) = (grind, grind, grind)
 stepSafe_preserves_inv evRemoveTile0 st (hElig, hPlay, hId) = (grind, grind, grind)
-stepSafe_preserves_inv evMuteFallback st (hElig, hPlay, hId) = (grind, grind, grind)
+stepSafe_preserves_inv (evMute p) st (hElig, hPlay, hId) = (grind, grind, grind)
 
 runSafe_preserves_inv : (es : List SoundEvent) (st : SoundState) → SoundSafe st → SoundSafe (runSoundWith stepSafe st es)
 unfolding runSoundWith

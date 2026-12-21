@@ -37,6 +37,8 @@ CLAIMS = {
         "prior_live_tile_regains_sound_on_close",
         "removed_prior_tile_skipped_to_fallback",
         "muted_fallback_stays_silent_when_prior_gone",
+        "muted_prior_stays_scrubbed_on_repeated_window",
+        "muted_prior_skips_to_unmuted_fallback",
         "stale_close_on_reused_surface_preserves_replacement",
         "stopped_window_cannot_take_sound",
         "stale_window_id_preserves_surface_occupant",
@@ -230,6 +232,12 @@ MUTATIONS = (
         "(cond (cond scrubbed.hasBefore (isEligible scrubbed scrubbed.beforeOwner) false)",
         "(cond scrubbed.hasBefore",
         "removed_prior_tile_skipped_to_fallback",
+    ),
+    (
+        "SoundHandoff",
+        "    hasBefore = cond (playerEq marked.beforeOwner p) false marked.hasBefore;",
+        "    hasBefore = marked.hasBefore;",
+        "muted_prior_stays_scrubbed_on_repeated_window",
     ),
     (
         "SoundHandoff",

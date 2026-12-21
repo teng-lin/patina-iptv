@@ -19,7 +19,7 @@ fn player_windows_forbidden_refs(shipped_source: &str) -> Vec<String> {
         }
     }
     for token in rust_tokens(shipped_source) {
-        if token == "multiview" {
+        if token == "multiview" || token == "media" {
             hits.insert(token.to_owned());
         }
     }
@@ -82,7 +82,7 @@ fn end_window_bypass_callers(files: &[(String, String)]) -> Vec<&str> {
         ) {
             continue;
         }
-        let code = shipped(&without_line_comments(raw));
+        let code = shipped(raw);
         let toks = rust_tokens(&code);
         let has_bypass = toks.iter().enumerate().any(|(i, &tok)| {
             tok == "end_window" && !(i >= 2 && toks[i - 1] == "::" && toks[i - 2] == "media")
@@ -98,7 +98,7 @@ fn end_window_bypass_callers(files: &[(String, String)]) -> Vec<&str> {
 fn player_windows_has_no_multiview_or_media_dependency() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let raw = std::fs::read_to_string(root.join("root/player_windows.rs")).unwrap();
-    let code = shipped(&without_line_comments(&raw));
+    let code = shipped(&raw);
     let hits = player_windows_forbidden_refs(&code);
     assert!(
         hits.is_empty(),
@@ -110,7 +110,7 @@ fn player_windows_has_no_multiview_or_media_dependency() {
 fn window_command_cannot_bypass_sound_handoff_with_raw_close_or_stop() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let raw = std::fs::read_to_string(root.join("stores/player_windows.rs")).unwrap();
-    let code = shipped(&without_line_comments(&raw));
+    let code = shipped(&raw);
     let hits = raw_window_end_commands(&code);
     assert!(
         hits.is_empty(),
@@ -138,12 +138,18 @@ fn only_root_media_calls_player_windows_end_window() {
 
 #[test]
 fn sound_handoff_guards_reject_deliberate_bypasses() {
-    // Forbidden multiview / media refs including super::media and aliased imports.
+    // Forbidden multiview / media refs including super::media, glob imports, and aliased imports.
     assert!(
         !player_windows_forbidden_refs("crate::root::multiview::tile_id_on(owner, 0);").is_empty()
     );
     assert!(!player_windows_forbidden_refs("super::media::end_window(owner, id, end);").is_empty());
     assert!(!player_windows_forbidden_refs("use super::media as m;").is_empty());
+    assert!(
+        !player_windows_forbidden_refs(
+            "use super::*; fn bad(owner: Owner) { media::player_on(owner, 0); }"
+        )
+        .is_empty()
+    );
 
     // Struct variants before Close/Stop must not truncate enum scanning.
     assert_eq!(
@@ -171,6 +177,10 @@ fn sound_handoff_guards_reject_deliberate_bypasses() {
             "playback/raw_store.rs".to_owned(),
             "fn bad(store: PlayerWindowsStore) { store.end_window(id, end, fb, &|_| false); }".to_owned(),
         ),
+        (
+            "playback/url_before_raw_store.rs".to_owned(),
+            "let url = \"https://example.test\";\nfn bad(store: PlayerWindowsStore) { store.end_window(id, end, fb, &|_| false); }".to_owned(),
+        ),
     ];
     assert_eq!(
         end_window_bypass_callers(&fake_files),
@@ -178,6 +188,7 @@ fn sound_handoff_guards_reject_deliberate_bypasses() {
             "playback/direct.rs",
             "playback/aliased.rs",
             "playback/raw_store.rs",
+            "playback/url_before_raw_store.rs",
         ]
     );
 }

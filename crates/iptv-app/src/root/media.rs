@@ -523,6 +523,113 @@ mod sound_handoff_tests {
     }
 
     #[test]
+    fn muted_prior_stays_scrubbed_on_repeated_window_and_unmuted_fallback_still_receives_sound() {
+        // 1. Presentation-level `Heard::set_on(p, false)` matches `SoundHandoff.antt`'s
+        //    `evMute`: scrubbing `p` from `before` and recording `p` in `off` even when
+        //    another window is currently sounding.
+        let mut direct = iptv_presentation::heard::Heard::new(Player::Tile(0));
+        direct.listen_only(Player::Window(SessionId(1)));
+        direct.gone(Player::Window(SessionId(1)), Player::Tile(1), |p| {
+            p == Player::Tile(1)
+        });
+        assert!(direct.alone(Player::Tile(1)));
+        direct.listen_only(Player::Window(SessionId(2)));
+        direct.set_on(Player::Tile(1), false);
+        assert!(direct.alone(Player::Window(SessionId(2))));
+        direct.gone(Player::Window(SessionId(2)), Player::Tile(1), |p| {
+            p == Player::Tile(1)
+        });
+        assert_eq!(
+            direct.on(),
+            &[],
+            "Heard::set_on(tile1, false) scrubs prior and suppresses muted fallback"
+        );
+
+        // 2. Store-level `PlayerWindowsStore::set_sound` + `root::media::end_window`:
+        //    `set_sound(p, false)` only runs when `is_on(p)` is true.
+        with_fixture(|fx| {
+            let ui = fx.owner;
+            let grid = install_grid(ui, &[10, 20]);
+            let tile0 = grid.tiles()[0].id();
+            let tile1 = grid.tiles()[1].id();
+
+            // Repeated-window trace: tile1 sounds -> win1 listens -> tile1 removed ->
+            // win1 closes (tile0 fallback regains sound) -> viewer mutes tile0 while on ->
+            // win2 opens & listens -> win2 closes -> silent.
+            crate::root::player_windows::command(
+                ui,
+                WindowCommand::ListenOnly(Player::Tile(tile1)),
+            );
+            let (win1, _) = open_window(ui, "ch-w1");
+            crate::root::player_windows::command(
+                ui,
+                WindowCommand::ListenOnly(Player::Window(win1)),
+            );
+            let mut shrunk = grid.clone();
+            assert!(shrunk.remove_tile(1));
+            crate::root::multiview::command(ui, MultiviewCommand::Install(shrunk));
+            end_window(ui, win1, WindowEnd::Close);
+            assert!(crate::root::player_windows::heard_alone(
+                ui,
+                Player::Tile(tile0)
+            ));
+
+            // Muting tile0 while it is sounding clears `on` and records `tile0` in `off`.
+            crate::root::player_windows::command(
+                ui,
+                WindowCommand::SetSound(Player::Tile(tile0), false),
+            );
+            let (win2, _) = open_window(ui, "ch-w2");
+            crate::root::player_windows::command(
+                ui,
+                WindowCommand::ListenOnly(Player::Window(win2)),
+            );
+            assert!(crate::root::player_windows::heard_alone(
+                ui,
+                Player::Window(win2)
+            ));
+            end_window(ui, win2, WindowEnd::Close);
+            assert_eq!(
+                crate::root::player_windows::heard_untracked(ui).on(),
+                &[],
+                "muted fallback tile0 stays silent after repeated window closes"
+            );
+
+            // Contrast control: muting prior tile1 (while on) with unmuted fallback tile0
+            // hands sound to tile0 rather than staying silent or restoring muted tile1.
+            crate::root::multiview::command(ui, MultiviewCommand::Install(grid));
+            crate::root::player_windows::command(
+                ui,
+                WindowCommand::SetSound(Player::Tile(tile0), true),
+            );
+            crate::root::player_windows::command(
+                ui,
+                WindowCommand::ListenOnly(Player::Tile(tile1)),
+            );
+            let (win3, _) = open_window(ui, "ch-w3");
+            crate::root::player_windows::command(
+                ui,
+                WindowCommand::ListenOnly(Player::Window(win3)),
+            );
+            // Toggle tile1 on then off while win3 sounds: scrubs tile1 and records it off.
+            crate::root::player_windows::command(
+                ui,
+                WindowCommand::SetSound(Player::Tile(tile1), true),
+            );
+            crate::root::player_windows::command(
+                ui,
+                WindowCommand::SetSound(Player::Tile(tile1), false),
+            );
+            end_window(ui, win3, WindowEnd::Close);
+            assert!(crate::root::player_windows::heard_alone(
+                ui,
+                Player::Tile(tile0)
+            ));
+            assert!(!crate::root::player_windows::is_on(ui, Player::Tile(tile1)));
+        });
+    }
+
+    #[test]
     fn multi_sound_closing_one_window_preserves_other_sounding_player() {
         with_fixture(|fx| {
             let ui = fx.owner;
