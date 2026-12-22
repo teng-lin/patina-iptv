@@ -7,6 +7,7 @@ import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { pickerChrome } from "./PickerChrome";
 import { Playlists } from "./Playlists";
 import { Recordings } from "./Recordings";
+import { RemoteEditor } from "./RemoteEditor";
 import { Sports, sportsFrame } from "./Sports";
 import { Updates } from "./Updates";
 import { Wizard } from "./Wizard";
@@ -17,12 +18,26 @@ import { Window } from "nsh/desktop";
 import { editorFor } from "./TextEditor";
 import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
 
-const { BackupPilot, GuideInspectPilot, GuideRepairPilot, GuideSourcesPilot, PickerChrome, PlaylistsPilot, RecordingsPilot, SearchPilot, UpdatesPilot, WizardPilot, NativeGuideGrid, NativeChannelList } =
-  nativeModule<typeof import("./native")>("patina/desktop");
+const {
+  BackupPilot,
+  GuideInspectPilot,
+  GuideRepairPilot,
+  GuideSourcesPilot,
+  PickerChrome,
+  PlaylistsPilot,
+  RecordingsPilot,
+  RemoteEditorPilot,
+  SearchPilot,
+  UpdatesPilot,
+  WizardPilot,
+  NativeGuideGrid,
+  NativeChannelList,
+} = nativeModule<typeof import("./native")>("patina/desktop");
 const [
   backupMain,
   mainGuideRepair,
   mainPlaylists,
+  remoteEditor,
   wizardMain,
   searchMain,
   searchPeer,
@@ -50,6 +65,7 @@ const [
   BackupPilot.frame(0),
   GuideRepairPilot.frame(0),
   PlaylistsPilot.frame(0),
+  RemoteEditorPilot.frame(),
   WizardPilot.frame(0),
   SearchPilot.frame(0),
   SearchPilot.frame(1),
@@ -146,6 +162,11 @@ mount(() => {
         peerRecordings2={<View testID="tsx-peer-recordings-2">{() => Recordings(peerRecordings2())}</View>}
         peerRecordings3={<View testID="tsx-peer-recordings-3">{() => Recordings(peerRecordings3())}</View>}
         updatesNotes={<View testID="tsx-update-notes" style={{width:"100%"}}>{() => Updates(updatesNotes())}</View>}
+        remoteEditor={
+          <View testID="tsx-remote-editor-host" style={{ flex: 1 }}>
+            {() => RemoteEditor(remoteEditor(), (cmd) => RemoteEditorPilot.send(cmd))}
+          </View>
+        }
         guide={<NativeGuideGrid />}
         channels={<NativeChannelList />}
         settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View>}

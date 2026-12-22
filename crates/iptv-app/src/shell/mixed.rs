@@ -16,6 +16,8 @@ mod playlists;
 #[cfg(feature = "mixed-screens")]
 mod recordings;
 #[cfg(feature = "mixed-screens")]
+mod remote_editor;
+#[cfg(feature = "mixed-screens")]
 mod search;
 mod session;
 mod settings;
@@ -160,6 +162,8 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub playlists: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
+    pub remote_editor: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
     pub wizard: Prop<Option<Slot>>,
 }
 
@@ -252,6 +256,23 @@ pub(crate) fn guide(primary: bool, render: impl Fn() -> AnyElement + 'static) ->
     render()
 }
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn remote_editor_slot(
+    primary: bool,
+    model: crate::shell::remote_editor::RemoteEditorModel,
+    touch: crate::kit::facts::TouchHook,
+    fallback: impl FnOnce() -> View,
+) -> AnyElement {
+    if primary
+        && let Some(props) = global::<Option<MixedRootProps>>().get_untracked()
+        && props.remote_editor.get_untracked().is_some()
+    {
+        remote_editor::bind(model, touch);
+        return props.remote_editor.place(|s| s.flex_1());
+    }
+    fallback().into_element()
+}
+
 pub fn registry() -> Registry {
     let mut r = Registry::ui_set("patina/desktop");
     r.register::<MixedRoot>().module::<SettingsBridge>();
@@ -264,9 +285,10 @@ pub fn registry() -> Registry {
         .module::<guide_sources::GuideSourcesPilot>()
         .module::<pickers::PickerChrome>()
         .module::<playlists::PlaylistsPilot>()
+        .module::<recordings::RecordingsPilot>()
+        .module::<remote_editor::RemoteEditorPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
-        .module::<recordings::RecordingsPilot>()
         .module::<updates::UpdatesPilot>()
         .module::<wizard::WizardPilot>();
     r
@@ -497,6 +519,7 @@ mod tests {
                     "PickerChrome",
                     "PlaylistsPilot",
                     "RecordingsPilot",
+                    "RemoteEditorPilot",
                     "SearchPilot",
                     "SettingsBridge",
                     "SportsPilot",

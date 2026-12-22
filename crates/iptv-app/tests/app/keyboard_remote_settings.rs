@@ -92,6 +92,12 @@ fn keys_page(app: &mut Headless, page: &str, edit: &str) {
 fn editor_keys(app: &mut Headless, edit: &str, title: &str) -> Vec<String> {
     step(app.press(&format!("text:{edit}")));
     step(app.wait_for_within(&format!("text:{title}"), WAIT));
+    if cfg!(feature = "mixed-screens")
+        && std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && std::env::var_os("PATINA_MIXED_BUNDLE").is_some()
+    {
+        step(app.wait_for("id:tsx-remote-editor"));
+    }
     let key = || "id:remote-Key";
     step(app.wait_for(key()));
     // Once round: a remote's every key, its digits and a keyboard's own.
