@@ -3683,7 +3683,6 @@ dependencies = [
  "iptv-guide",
  "iptv-import",
  "iptv-library",
- "iptv-net",
  "iptv-providers",
  "iptv-sqlcipher-init",
  "iptv-sync",
