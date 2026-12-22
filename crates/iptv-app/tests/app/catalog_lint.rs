@@ -1604,6 +1604,41 @@ fn the_reader_finds_literals_with_their_calls_outside_test_code() {
     );
 }
 
+/// Test-only fields must not consume neighboring fields or production functions.
+#[test]
+fn test_only_fields_leave_production_code_visible() {
+    let source = r##"
+        struct Service {
+            #[cfg(all(test, feature = "test-support"))]
+            boundary_holds: OnceLock<Controller>,
+            #[cfg(test)]
+            pair: Option<(u8, u8)>,
+            #[cfg(test)]
+            generic: Map<u8, String>,
+            #[cfg(test)]
+            last: bool
+        }
+        impl Service {
+            fn new() -> Self {
+                Self {
+                    #[cfg(test)]
+                    boundary_holds: OnceLock::new(),
+                    #[cfg(test)]
+                    pair: Some((0, 1)),
+                    #[cfg(test)]
+                    generic: Map::new(),
+                    #[cfg(test)]
+                    last: text("hidden field")
+                }
+            }
+            fn open_store() { text("cannot create data directory"); }
+        }
+        fn after() { text("visible after service"); }
+    "##;
+    let found: Vec<_> = literals("f.rs", source).into_iter().map(|l| l.text).collect();
+    assert_eq!(found, ["cannot create data directory", "visible after service"]);
+}
+
 /// A character literal ends at its own quote, whatever it escapes: one
 /// that ran on would swallow the code after it, or open a string in it.
 #[test]
