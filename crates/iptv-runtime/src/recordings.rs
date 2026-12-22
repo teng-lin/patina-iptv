@@ -1440,6 +1440,8 @@ impl Runtime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .bump_generation(surface);
+        #[cfg(feature = "test-support")]
+        crate::boundary_delay::wait_for_hold("recording_playback", "ticket_issued").await;
         let media_operation = Arc::clone(&self.recordings.shared().media_ops)
             .lock_owned()
             .await;
@@ -1656,6 +1658,8 @@ impl Runtime {
         // Admission and deletion stay mutually exclusive across store/file awaits.
         // Cancellation drops this guard too, so a failed operation cannot strand it.
         let _operation = self.recordings.shared().media_ops.lock().await;
+        #[cfg(feature = "test-support")]
+        crate::boundary_delay::wait_for_hold("recording_delete", "media_locked").await;
         let id = expected.id;
         let job = self
             .services()

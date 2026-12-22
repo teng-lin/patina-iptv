@@ -3703,6 +3703,46 @@ fn quit_confirmation_covers_the_recording_delete_backdrop() {
     step(app.wait_for(row));
 }
 
+#[test]
+fn secondary_window_recording_delete_preserves_new_playback() {
+    let Some(home) = isolated!() else { return };
+    use iptv_core::recording::{JobId, Status};
+
+    let database = home.data_dir().join("iptv.sqlite");
+    let media = iptv_runtime::recordings::media_directory(&home.data_dir());
+    let mut fixture = start_with_store(
+        home,
+        |_| {},
+        3,
+        2,
+        |store| {
+            std::fs::create_dir_all(&media).unwrap();
+            for id in [JobId(890), JobId(891)] {
+                assert!(
+                    store
+                        .transition_recording(id, Status::Scheduled, Status::Completed, 18800, "")
+                        .unwrap()
+                );
+                std::fs::write(media.join(format!("{}.ts", id.0)), vec![0x47; 18800]).unwrap();
+            }
+        },
+    );
+    let app = &mut fixture.app;
+    step(app.press_key("mod+n"));
+    let window = "id:auxiliary-player-1";
+    step(app.wait_for(&format!("{window} >> id:guide-ui")));
+    open_window_rail_item(app, window, "Recordings");
+    crate::recordings_transport::play_during_recording_delete(
+        app,
+        &database,
+        1,
+        [
+            (JobId(890), "Generated recording 01"),
+            (JobId(891), "Generated recording 02"),
+        ],
+    );
+}
+
 /// A replacement window gets a fresh Recordings control bar in the freed
 /// surface. Closing that bar must leave the other window's controls mounted.
 #[cfg(feature = "mixed-pilot")]
