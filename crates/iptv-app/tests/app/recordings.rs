@@ -347,6 +347,11 @@ fn exercise(home: crate::isolated::Home, idiom: Idiom) {
     step(app.back());
     step(app.wait_for_gone("text:Manage favorites…", Duration::from_secs(2)));
 
+    if idiom == Idiom::Pad && std::env::var_os("IPTV_TEST_PLATFORM").is_some() {
+        // Handhelds show Recordings after the library's one-second refresh
+        // discovers the seeded jobs. The rail wait observes the worker result.
+        step(app.run_for(Duration::from_secs(1)));
+    }
     crate::browse_fixture::open_rail_item(&mut app, "Recordings");
     step(app.wait_for("id:recordings-screen"));
     // Newest start first.
