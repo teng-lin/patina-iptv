@@ -24,7 +24,13 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from mixed.desktop_artifact import SCREENS_ENTRY, SETTINGS_ENTRY, sha256_file, verify_release_inputs
+from mixed.desktop_artifact import (
+    SCREENS_ENTRY,
+    SETTINGS_ENTRY,
+    sha256_file,
+    verify_bundle_file,
+    verify_release_inputs,
+)
 
 RUNTIME_PIN = ROOT / "tools/mpv-runtime-unix/runtime-linux.json"
 STARTUP_TIMEOUT_MS = 15000
@@ -111,11 +117,14 @@ fi
 
 
 def build_tsx_bundle(nsh_cli: Path, stage: Path, entry: str = SETTINGS_ENTRY) -> Path:
+    if entry not in (SETTINGS_ENTRY, SCREENS_ENTRY):
+        raise ValueError(f"Unsupported desktop entry: {entry!r}")
     subprocess.run([str(nsh_cli), "check", entry], cwd=ROOT, check=True)
     subprocess.run([str(nsh_cli), "build", entry, "-o", str(stage)], cwd=ROOT, check=True)
     bundle = stage / "bundle.js"
     if not bundle.is_file() or bundle.stat().st_size == 0:
         raise ValueError("nsh build did not produce a non-empty bundle.js")
+    verify_bundle_file(bundle, screens=entry == SCREENS_ENTRY, subject="Linux")
     return bundle
 
 
@@ -127,10 +136,13 @@ def snapshot_release_binary(
     # Verify the private copy and use that same copy for the package.
     shutil.copy2(binary, snapshot)
     verify_release_inputs(binary, snapshot, bundle, screens=screens)
+    verify_bundle_file(bundle, screens=screens, subject="Linux")
     return snapshot
 
 
-def verify_embedded_binary(binary: Path, bundle: Path) -> list[str]:
+def verify_embedded_binary(
+    binary: Path, bundle: Path, *, screens: bool | None = None
+) -> list[str]:
     """Verify ELF executable embeds the exact bundle and leaks no build RUNPATH."""
     if not binary.is_file():
         raise ValueError(f"Missing binary: {binary}")
@@ -141,6 +153,8 @@ def verify_embedded_binary(binary: Path, bundle: Path) -> list[str]:
         with mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as image:
             if not bundle_bytes or image.find(bundle_bytes) == -1:
                 raise ValueError("Executable does not embed the compiled TSX bundle")
+    if screens is not None:
+        verify_bundle_file(bundle, screens=screens, subject="Linux")
     dyn = subprocess.check_output(["readelf", "-d", str(binary)], text=True)
     needed = re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", dyn)
     for required in ("libmpv.so.2", "libgtk-4.so.1", "libdbus-1.so.3"):
@@ -388,7 +402,7 @@ def main() -> int:
         binary = args.binary
         if args.profile == "release":
             binary = snapshot_release_binary(binary, bundle, work / "release-input", screens=args.screens)
-        needed = verify_embedded_binary(binary, bundle)
+        needed = verify_embedded_binary(binary, bundle, screens=args.screens)
         stage_package(binary, args.mpv_lib, stage_dir, archive_path)
         archive_bytes = archive_path.stat().st_size
 
@@ -396,7 +410,7 @@ def main() -> int:
             tar.extractall(extract_dir, filter="data")
 
         if args.profile == "release":
-            verify_embedded_binary(extract_dir / "opt/patina/patina", bundle)
+            verify_embedded_binary(extract_dir / "opt/patina/patina", bundle, screens=args.screens)
         extracted = verify_extracted_package(extract_dir)
         if args.profile == "release":
             print("VERIFIED_PROFILE=release")
