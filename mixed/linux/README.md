@@ -155,7 +155,7 @@ Run the focused argument/artifact checks with
 
 ### Check saved preferences across two DEB packages
 
-Use `bsdtar` and the isolated desktop tools above. Supply an independently
+Use `ar` from binutils and the isolated desktop tools above. Supply an independently
 verified SHA-256 digest for each complete package. These examples use the
 [opt-in Screens candidate](https://github.com/teng-lin/patina-iptv/actions/runs/50960502307)
 and the published native beta.5 and beta.7 packages.

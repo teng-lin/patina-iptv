@@ -134,7 +134,7 @@ def normalize_sha256(value, label):
 
 def _single_member(members, prefix, label):
     matches = [m for m in members if m.startswith(prefix)]
-    # bsdtar treats its member argument as a pattern. Only pass literal DEB names.
+    # Only use canonical DEB member names for temporary files and ar lookups.
     valid_names = {prefix + suffix for suffix in ("", ".gz", ".xz", ".bz2", ".lzma", ".zst")}
     if len(matches) != 1 or matches[0] not in valid_names:
         raise ValueError(f"Expected exactly one {label} member in DEB, found {matches!r}")
@@ -144,7 +144,7 @@ def _single_member(members, prefix, label):
 def _extract_ar_member(deb_path, member, dest_file):
     with dest_file.open("wb") as out:
         subprocess.run(
-            ["bsdtar", "xOf", str(deb_path), member],
+            ["ar", "p", str(deb_path), member],
             stdout=out,
             check=True,
             timeout=EXTRACT_TIMEOUT,
@@ -153,7 +153,7 @@ def _extract_ar_member(deb_path, member, dest_file):
 
 def read_deb_control(deb_path, work):
     members = subprocess.check_output(
-        ["bsdtar", "tf", str(deb_path)], text=True, timeout=EXTRACT_TIMEOUT
+        ["ar", "t", str(deb_path)], text=True, timeout=EXTRACT_TIMEOUT
     ).splitlines()
     control_member = _single_member(members, "control.tar", "control.tar*")
     control_tar = work / f"{deb_path.name}.{control_member}"
@@ -179,7 +179,7 @@ def read_deb_control(deb_path, work):
 
 def extract_deb_payload(deb_path, dest, work):
     members = subprocess.check_output(
-        ["bsdtar", "tf", str(deb_path)], text=True, timeout=EXTRACT_TIMEOUT
+        ["ar", "t", str(deb_path)], text=True, timeout=EXTRACT_TIMEOUT
     ).splitlines()
     data_member = _single_member(members, "data.tar", "data.tar*")
     data_tar = work / f"{deb_path.name}.{data_member}"
