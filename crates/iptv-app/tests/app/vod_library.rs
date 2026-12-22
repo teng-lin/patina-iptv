@@ -2911,10 +2911,14 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         .unwrap();
     drop(store);
 
-    let mut config = engine(nsh_core::platform::Idiom::Desktop);
+    let config = engine(nsh_core::platform::Idiom::Desktop);
     #[cfg(feature = "mixed-pilot")]
-    let mounted_tsx = crate::headless::mount_mixed_bundle(&mut config)
-        && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let (config, mounted_tsx) = {
+        let mut config = config;
+        let mounted = crate::headless::mount_mixed_bundle(&mut config)
+            && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+        (config, mounted)
+    };
     #[cfg(not(feature = "mixed-pilot"))]
     let mounted_tsx = false;
 
