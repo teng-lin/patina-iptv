@@ -16,7 +16,7 @@ def write_valid_fixture(root: Path):
         'import { SettingsBridge, Settings, Pages } from "../Settings";\n'
         'const { MixedRoot } = nativeModule<typeof import("../native")>("patina/desktop");\n'
         'const main = await SettingsBridge.frame(0);\n'
-        'mount(() => <MixedRoot settings={<View testID="tsx-settings">{editorFor(main, SettingsBridge, Settings, Pages)}</View>} />);\n',
+        'mount(() => <MixedRoot renderSettings={({ surface }) => surface === 0 ? <View testID="tsx-settings">{editorFor(main, SettingsBridge, Settings, Pages)}</View> : null} />);\n',
         encoding="utf-8",
     )
     manifest = root / "nsh.json"
@@ -33,7 +33,7 @@ def write_valid_fixture(root: Path):
     stage.mkdir()
     (stage / "app.json").write_text('{"entry":"bundle.js"}', encoding="utf-8")
     (stage / "bundle.js").write_text(
-        'nativeModule("patina/desktop"); SettingsBridge; MixedRoot; "tsx-settings";',
+        'nativeModule("patina/desktop"); SettingsBridge; MixedRoot; renderSettings; "tsx-settings";',
         encoding="utf-8",
     )
     (stage / "bundle.nshc").write_bytes(b"NSHC\x01\x00\x00\x00")
@@ -188,33 +188,39 @@ class AndroidMixedChecksTest(unittest.TestCase):
         screens_tsx = root / "Screens.tsx"
         screens_tsx.write_text(
             'import { mount, nativeModule, View } from "nsh";\n'
-            'import { Recordings } from "./Recordings";\n'
+            'import { recordingsChrome } from "./Recordings";\n'
             'import { Sports, sportsFrame } from "./Sports";\n'
             'import { searchChromeRenderers } from "./Search";\n'
             'import { editorFor } from "./TextEditor";\n'
             'import { SettingsBridge, Settings, Pages } from "./Settings";\n'
-            'const { MixedRoot, RecordingsPilot, SearchPilot } = nativeModule<typeof import("./native")>("patina/desktop");\n'
-            'const [sportsMain, mainRecordings, main] = await Promise.all([\n'
-            '  sportsFrame(0), RecordingsPilot.frame(0), SettingsBridge.frame(0),\n'
+            'const { MixedRoot, SearchPilot } = nativeModule<typeof import("./native")>("patina/desktop");\n'
+            'const [sportsMain, main] = await Promise.all([\n'
+            '  sportsFrame(0), SettingsBridge.frame(0),\n'
             + "".join(f"  {pilot}.frame(0),\n" for pilot in mod.LIBRARY_FRAME_PILOTS)
             + "".join(f"  {call},\n" for call in (*mod.EDITOR_FRAME_CALLS, *mod.NAVIGATION_FRAME_CALLS))
             + ']);\n'
             'const sendSearch = (c) => SearchPilot.send(c);\n'
             'const search = searchChromeRenderers(sendSearch);\n'
+            'const guide = pickerChromeRenderers(true);\n'
+            'const channel = pickerChromeRenderers(false);\n'
             'mount(() => {\n'
             '  return (\n'
             '    <MixedRoot\n'
             + "".join(f'      {slot}={{<View testID="{marker}" />}}\n'
                       for slot, marker in mod.MOBILE_VIEW_SLOTS.items())
             + f"      {mod.LIBRARY_RENDERER_PROP}\n"
-            + '      renderSearchTitle={search.title}\n'
+            + '      renderGuideAssignTitle={guide.title}\n'
+            '      renderGuideAssignActions={guide.actions}\n'
+            '      renderChannelPickerTitle={channel.title}\n'
+            '      renderChannelPickerActions={channel.actions}\n'
+            '      renderSearchTitle={search.title}\n'
             '      renderSearchControls={search.controls}\n'
             '      renderSearchHint={search.hint}\n'
             '      renderSearchHistory={search.history}\n'
             '      renderSearchResults={search.results}\n'
             '      sports={<View testID="tsx-sports" style={{ flex: 1 }}>{() => Sports(sportsMain())}</View>}\n'
-            '      recordings={<View testID="tsx-recordings">{() => Recordings(mainRecordings())}</View>}\n'
-            '      settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View>}\n'
+            '      renderRecordings={recordingsChrome}\n'
+            '      renderSettings={({ surface }) => surface === 0 ? <View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View> : null}\n'
             '    />\n'
             '  );\n'
             '});\n',
@@ -222,9 +228,10 @@ class AndroidMixedChecksTest(unittest.TestCase):
         )
         (stage / "bundle.js").write_text(
             'nativeModule("patina/desktop"); SettingsBridge; RecordingsPilot; SearchPilot; SportsPilot; '
-            'MixedRoot; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-title"; '
+            'MixedRoot; renderSettings; renderRecordings; renderGuideInspect; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-title"; '
             '"tsx-search-results"; "tsx-search-status"; renderSearchTitle; renderSearchControls; '
-            'renderSearchHint; renderSearchHistory; renderSearchResults; renderGuideInspect; '
+            'renderSearchHint; renderSearchHistory; renderSearchResults; '
+            'renderGuideAssignTitle; renderGuideAssignActions; renderChannelPickerTitle; renderChannelPickerActions; '
             + "; ".join((*MOBILE_PILOTS, *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()))),
             encoding="utf-8",
         )
@@ -316,9 +323,16 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'peerSearchControls={<View />}',
             'peerGuideInspect={<View />}',
             "GuideInspectPilot.frame(0)", "guideInspect={<View />}",
+            'RecordingsPilot.frame(0)',
+            'recordings={<View />}',
+            'settings={<View />}',
             'peerGuideSourcesModal={<View />}',
             'guideAssignPeerTitle={<View />}',
             'channelPickerPeerActions={<View />}',
+            'PickerChrome.guideFrame(0)',
+            'PickerChrome.channelFrame(0)',
+            'guideAssignTitle={<View />}',
+            'channelPickerActions={<View />}',
             'searchStatus={<View />}',
             'SettingsBridge.frame(1)',
             'railFrame(1)',
@@ -545,7 +559,14 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 write_valid_fixture(settings_dir)
             )
             orig_settings = settings_tsx.read_text(encoding="utf-8")
-            for bad in ("renderSearchTitle={x}", "searchChromeRenderers", "peerSearch"):
+            for bad in (
+                "renderSearchTitle={x}",
+                "searchChromeRenderers",
+                "peerSearch",
+                "settings={<View />}",
+                "renderRecordings={recordingsChrome}",
+                "RecordingsPilot.frame(0)",
+            ):
                 with self.subTest(settings_bad=bad):
                     settings_tsx.write_text(orig_settings + f"\n// {bad}\n", encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, "must not include"):
@@ -553,12 +574,12 @@ class AndroidMixedChecksTest(unittest.TestCase):
                             settings_tsx, settings_manifest, settings_shipping, screens=False
                         )
             settings_bundle = settings_stage / "bundle.js"
-            settings_bundle.write_text(
-                settings_bundle.read_text(encoding="utf-8") + " renderSearchTitle;",
-                encoding="utf-8",
-            )
-            with self.assertRaisesRegex(ValueError, "renderSearchTitle"):
-                mod.check_bundle_stage(settings_stage, screens=False)
+            orig_bundle = settings_bundle.read_text(encoding="utf-8")
+            for bad in ("renderSearchTitle", "renderRecordings", "renderGuideInspect", "RecordingsPilot"):
+                with self.subTest(settings_bundle_bad=bad):
+                    settings_bundle.write_text(orig_bundle + f" {bad};", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, bad):
+                        mod.check_bundle_stage(settings_stage, screens=False)
 
 
 if __name__ == "__main__":

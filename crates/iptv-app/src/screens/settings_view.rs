@@ -10,7 +10,7 @@ pub(crate) mod model;
 mod view;
 
 #[cfg(feature = "mixed-ui")]
-pub(crate) use mixed::mixed_layer;
+pub(crate) use mixed::{SettingsSurface, mixed_layer};
 #[cfg(any(test, not(patina_embedded_ui)))]
 pub(crate) use view::layer;
 

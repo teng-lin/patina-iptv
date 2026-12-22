@@ -123,12 +123,14 @@ class ArtifactIdentity(unittest.TestCase):
                 build_ios.checked_runner(records, manifest)
 
     def test_mobile_bundle_tiers_reject_each_other_and_desktop_symbols(self):
-        settings = 'nativeModule("patina/desktop").SettingsBridge; "tsx-settings";'
+        settings = 'nativeModule("patina/desktop").SettingsBridge; renderSettings; "tsx-settings";'
         screens = (
-            settings + " SearchPilot; RecordingsPilot; SportsPilot; "
+            settings + " SearchPilot; RecordingsPilot; SportsPilot; renderRecordings; renderGuideInspect; "
             '"tsx-search-title"; "tsx-search-results"; "tsx-search-status"; "tsx-sports"; "tsx-recordings"; '
             "renderSearchTitle; renderSearchControls; renderSearchHint; "
-            "renderSearchHistory; renderSearchResults; renderGuideInspect; "
+            "renderSearchHistory; renderSearchResults; "
+            "renderGuideAssignTitle; renderGuideAssignActions; "
+            "renderChannelPickerTitle; renderChannelPickerActions; "
             + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
         )
         with tempfile.TemporaryDirectory() as scratch:

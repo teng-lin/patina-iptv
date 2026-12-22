@@ -13,7 +13,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
-    EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
+    EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
     LIBRARY_RENDERER_PROP, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
     DESKTOP_NAVIGATION_MARKERS, MOBILE_MARKERS, MOBILE_SLOTS, NAVIGATION_FRAME_CALLS,
     SCREENS_BUNDLE_MARKERS, DESKTOP_BUNDLE_MARKERS,
@@ -131,6 +131,12 @@ def check_app_entry(
             "searchHistory=",
             "searchResults=",
             "guideInspect=", "GuideInspectPilot.frame(",
+            "settings=",
+            "recordings=",
+            "RecordingsPilot.frame(",
+            "PickerChrome.guideFrame(", "PickerChrome.channelFrame(",
+            "guideAssignTitle=", "guideAssignActions=",
+            "channelPickerTitle=", "channelPickerActions=",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
         required_tokens = (
@@ -140,14 +146,16 @@ def check_app_entry(
             "./Recordings",
             "./Sports",
             "SettingsBridge.frame(0)",
-            "RecordingsPilot.frame(0)",
+            "recordingsChrome",
             "sportsFrame(0)",
             "SearchPilot.send",
             "searchChromeRenderers",
+            "pickerChromeRenderers",
             "MixedRoot",
             "tsx-settings",
             "tsx-sports",
-            "tsx-recordings",
+            "renderSettings=",
+            "renderRecordings=",
             "renderSearchTitle=",
             "renderSearchControls=",
             "renderSearchHint=",
@@ -158,6 +166,7 @@ def check_app_entry(
             *EDITOR_FRAME_CALLS,
             *NAVIGATION_FRAME_CALLS,
             *(f"{slot}=" for slot in MOBILE_VIEW_SLOTS),
+            *(f"{prop}=" for prop in EDITOR_RENDERER_PROPS),
         )
         label = "Android screens entry"
         checked_source = combined
@@ -171,7 +180,13 @@ def check_app_entry(
             "guide=",
             "channels=",
             "sports=",
+            "settings=",
             "recordings=",
+            "renderRecordings=",
+            "recordingsChrome",
+            "RecordingsPilot.frame(",
+            "guideInspect=",
+            "GuideInspectPilot.frame(",
             "searchTitle=",
             "searchControls=",
             "searchHint=",
@@ -194,6 +209,7 @@ def check_app_entry(
             "../TextEditor",
             "SettingsBridge.frame(0)",
             "MixedRoot",
+            "renderSettings=",
             "tsx-settings",
         )
         label = "Android Settings-only entry"
@@ -224,7 +240,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Missing or empty Android TSX build artifact: {name}")
     bundle = (stage / "bundle.js").read_text(encoding="utf-8")
-    required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "tsx-settings")
+    required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "renderSettings", "tsx-settings")
     forbidden_tokens = DESKTOP_BUNDLE_MARKERS
     if screens:
         required_tokens += SCREENS_BUNDLE_MARKERS

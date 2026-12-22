@@ -78,7 +78,7 @@ def bundle_ui(cli, staging, config, *, screens=False):
 
 def check_bundle(bundle, *, screens=False):
     js = (bundle / "bundle.js").read_text()
-    required = ("patina/desktop", "SettingsBridge", "tsx-settings")
+    required = ("patina/desktop", "SettingsBridge", "renderSettings", "tsx-settings")
     forbidden = DESKTOP_BUNDLE_MARKERS
     if screens:
         required += SCREENS_BUNDLE_MARKERS

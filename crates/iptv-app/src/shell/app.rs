@@ -1286,7 +1286,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 multiview_picker::mixed::layer(
-                    crate::mixed::picker_slots(surface, false),
+                    crate::mixed::picker_renderers(false),
                     move |model| crate::mixed::bind_channel_picker(surface, model, touch),
                     multiview,
                     kit,
@@ -1393,7 +1393,8 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 settings_view::mixed_layer(
-                    crate::mixed::settings_slot(surface),
+                    surface,
+                    crate::mixed::settings_renderer(surface),
                     move |model| crate::mixed::bind(surface, model, touch),
                     covered,
                     settings,
@@ -1450,7 +1451,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 recordings_view::mixed_layer(
-                    crate::mixed::recordings_slot(surface),
+                    crate::mixed::recordings_renderer(),
                     move |model| crate::mixed::bind_recordings(surface, model, touch),
                     covered,
                     recordings,
@@ -1469,7 +1470,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 guide_assign_view::mixed::layer(
-                    crate::mixed::picker_slots(surface, true),
+                    crate::mixed::picker_renderers(true),
                     move |model| crate::mixed::bind_guide_assign(surface, model, touch),
                     guide_assign,
                     kit,

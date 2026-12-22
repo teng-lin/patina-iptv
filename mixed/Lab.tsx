@@ -7,10 +7,10 @@ import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { DescriptionBody, MenuBody } from "./Menu";
-import { pickerChrome } from "./PickerChrome";
+import { pickerChromeRenderers } from "./PickerChrome";
 import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
 import { guideHeaderChrome } from "./GuideHeader";
-import { Recordings } from "./Recordings";
+import { recordingsChrome } from "./Recordings";
 import { Rail, railFrame } from "./Rail";
 import { RemoteEditor } from "./RemoteEditor";
 import { Confirmation } from "./Confirmation";
@@ -24,8 +24,7 @@ import { searchChromeRenderers } from "./Search";
 import type { DescriptionCommand, GuideHeaderCommand, MenuCommand, SearchCommand } from "./native";
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { editorFor } from "./TextEditor";
-import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
+import { MixedRoot, SettingsBridge, settingsRenderer } from "./Settings";
 
 const {
   BackupPilot,
@@ -38,9 +37,7 @@ const {
   GuideSourcesPilot,
   MenuPilot,
   OrganizationPilot,
-  PickerChrome,
   PlaylistsPilot,
-  RecordingsPilot,
   RemoteEditorPilot,
   SearchPilot,
   UpdatesPilot,
@@ -84,10 +81,6 @@ const [
   peerGuideSources,
   peerGuideSources2,
   peerGuideSources3,
-  mainRecordings,
-  peerRecordings,
-  peerRecordings2,
-  peerRecordings3,
   main,
   peer,
   peer2,
@@ -134,10 +127,6 @@ const [
   GuideSourcesPilot.frame(1),
   GuideSourcesPilot.frame(2),
   GuideSourcesPilot.frame(3),
-  RecordingsPilot.frame(0),
-  RecordingsPilot.frame(1),
-  RecordingsPilot.frame(2),
-  RecordingsPilot.frame(3),
   SettingsBridge.frame(0),
   SettingsBridge.frame(1),
   SettingsBridge.frame(2),
@@ -147,8 +136,6 @@ const [
   railFrame(2),
   railFrame(3),
 ]);
-const guidePickerFrames = await Promise.all([0, 1, 2, 3].map(surface => PickerChrome.guideFrame(surface)));
-const channelPickerFrames = await Promise.all([0, 1, 2, 3].map(surface => PickerChrome.channelFrame(surface)));
 // The closed JS window keeps NSH from synthesizing another main window.
 // Patina owns the actual main window, secondary windows and native surfaces.
 mount(() => {
@@ -162,8 +149,8 @@ mount(() => {
   const sendMenu = (command: MenuCommand) => MenuPilot.sendMenu(command);
   const sendPlaylistMenu = (command: MenuCommand) => MenuPilot.sendPlaylistMenu(command);
   const recordDescription = (command: DescriptionCommand) => MenuPilot.recordDescription(command);
-  const guidePickers = guidePickerFrames.map(frame => pickerChrome(frame, true));
-  const channelPickers = channelPickerFrames.map(frame => pickerChrome(frame, false));
+  const guidePicker = pickerChromeRenderers(true);
+  const channelPicker = pickerChromeRenderers(false);
   const search = searchChromeRenderers(sendSearch);
   const [favorites, peerFavorites, peerFavorites2, peerFavorites3] =
     [favoritesMain, favoritesPeer, favoritesPeer2, favoritesPeer3].map(favoritesChrome);
@@ -178,22 +165,10 @@ mount(() => {
         playlists={<View testID="tsx-playlists" style={{ width: "100%" }}>{() => PlaylistsHeader(mainPlaylists())}</View>}
         playlistsModal={<View testID="tsx-playlists-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => PlaylistsModal(mainPlaylists())}</View>}
         wizard={<View testID="tsx-wizard" style={{ flex: 1 }}>{() => Wizard(wizardMain())}</View>}
-        guideAssignTitle={guidePickers[0].title}
-        guideAssignActions={guidePickers[0].actions}
-        guideAssignPeerTitle={guidePickers[1].title}
-        guideAssignPeerActions={guidePickers[1].actions}
-        guideAssignPeer2Title={guidePickers[2].title}
-        guideAssignPeer2Actions={guidePickers[2].actions}
-        guideAssignPeer3Title={guidePickers[3].title}
-        guideAssignPeer3Actions={guidePickers[3].actions}
-        channelPickerTitle={channelPickers[0].title}
-        channelPickerActions={channelPickers[0].actions}
-        channelPickerPeerTitle={channelPickers[1].title}
-        channelPickerPeerActions={channelPickers[1].actions}
-        channelPickerPeer2Title={channelPickers[2].title}
-        channelPickerPeer2Actions={channelPickers[2].actions}
-        channelPickerPeer3Title={channelPickers[3].title}
-        channelPickerPeer3Actions={channelPickers[3].actions}
+        renderGuideAssignTitle={guidePicker.title}
+        renderGuideAssignActions={guidePicker.actions}
+        renderChannelPickerTitle={channelPicker.title}
+        renderChannelPickerActions={channelPicker.actions}
         favoritesHeader={favorites.header}
         favoritesMenu={favorites.menu}
         peerFavoritesHeader={peerFavorites.header}
@@ -261,10 +236,7 @@ mount(() => {
         peerGuideSourcesModal2={<View testID="tsx-peer-guide-sources-modal-2" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources2())}</View>}
         peerGuideSources3={<View testID="tsx-peer-guide-sources-3">{() => GuideSourcesHeader(peerGuideSources3())}</View>}
         peerGuideSourcesModal3={<View testID="tsx-peer-guide-sources-modal-3" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources3())}</View>}
-        recordings={<View testID="tsx-recordings">{() => Recordings(mainRecordings())}</View>}
-        peerRecordings={<View testID="tsx-peer-recordings">{() => Recordings(peerRecordings())}</View>}
-        peerRecordings2={<View testID="tsx-peer-recordings-2">{() => Recordings(peerRecordings2())}</View>}
-        peerRecordings3={<View testID="tsx-peer-recordings-3">{() => Recordings(peerRecordings3())}</View>}
+        renderRecordings={recordingsChrome}
         updatesNotes={<View testID="tsx-update-notes" style={{width:"100%"}}>{() => Updates(updatesNotes())}</View>}
         remoteEditor={
           <View testID="tsx-remote-editor-host" style={{ flex: 1 }}>
@@ -279,10 +251,7 @@ mount(() => {
         peerRail={<View style={{ flex: 1 }}>{() => Rail(peerRail())}</View>}
         peerRail2={<View style={{ flex: 1 }}>{() => Rail(peerRail2())}</View>}
         peerRail3={<View style={{ flex: 1 }}>{() => Rail(peerRail3())}</View>}
-        settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View>}
-        peerSettings={<View testID="tsx-peer" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer, SettingsBridge, Settings, Pages)}</View>}
-        peerSettings2={<View testID="tsx-peer-2" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer2, SettingsBridge, Settings, Pages)}</View>}
-        peerSettings3={<View testID="tsx-peer-3" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer3, SettingsBridge, Settings, Pages)}</View>}
+        renderSettings={settingsRenderer([main, peer, peer2, peer3])}
       />
     </>
   );

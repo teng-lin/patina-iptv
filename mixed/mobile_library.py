@@ -26,15 +26,20 @@ LIBRARY_PEER_MARKERS = ("peerGuideInspect", "peerGuideSources")
 EDITOR_TSX = ("CustomGroups.tsx", "PickerChrome.tsx", "RemoteEditor.tsx")
 EDITOR_PILOTS = ("CustomGroupsPilot", "PickerChrome", "RemoteEditorPilot")
 EDITOR_SLOTS = {
-    "guideAssignTitle": "tsx-guide-assign-title",
-    "guideAssignActions": "tsx-guide-assign-actions",
-    "channelPickerTitle": "tsx-channel-picker-title",
-    "channelPickerActions": "tsx-channel-picker-actions",
+    "renderGuideAssignTitle": "tsx-guide-assign-title",
+    "renderGuideAssignActions": "tsx-guide-assign-actions",
+    "renderChannelPickerTitle": "tsx-channel-picker-title",
+    "renderChannelPickerActions": "tsx-channel-picker-actions",
     "customGroups": "tsx-custom-groups",
     "remoteEditor": "tsx-remote-editor",
 }
+EDITOR_RENDERER_PROPS = (
+    "renderGuideAssignTitle",
+    "renderGuideAssignActions",
+    "renderChannelPickerTitle",
+    "renderChannelPickerActions",
+)
 EDITOR_FRAME_CALLS = (
-    "PickerChrome.guideFrame(0)", "PickerChrome.channelFrame(0)",
     "customGroupsFrame()", "RemoteEditorPilot.frame()",
 )
 EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
@@ -57,6 +62,7 @@ SCREENS_BUNDLE_MARKERS = (
     "tsx-search-results", "tsx-search-status", "tsx-sports", "tsx-recordings",
     "renderSearchTitle", "renderSearchControls", "renderSearchHint",
     "renderSearchHistory", "renderSearchResults", "renderGuideInspect",
+    "renderRecordings", *EDITOR_RENDERER_PROPS,
 )
 DESKTOP_BUNDLE_MARKERS = (
     "nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
@@ -65,7 +71,10 @@ DESKTOP_BUNDLE_MARKERS = (
 )
 MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **NAVIGATION_SLOTS}
 LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot != "renderGuideInspect"}
-MOBILE_VIEW_SLOTS = {slot: marker for slot, marker in MOBILE_SLOTS.items() if slot != "renderGuideInspect"}
+MOBILE_VIEW_SLOTS = {
+    slot: marker for slot, marker in MOBILE_SLOTS.items()
+    if slot != "renderGuideInspect" and slot not in EDITOR_RENDERER_PROPS
+}
 LIBRARY_RENDERER_PROP = "renderGuideInspect={guideInspectChrome}"
 LIBRARY_FRAME_PILOTS = tuple(pilot for pilot in LIBRARY_PILOTS if pilot != "GuideInspectPilot")
 MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *NAVIGATION_PILOTS)

@@ -5,28 +5,35 @@ use crate::kit::facts::{Kit, TouchHook};
 use crate::stores::settings_screen::{EditorKind, SettingsStore};
 use nsh_core::prelude::*;
 
+#[derive(Clone, Debug, PartialEq, Eq, JsObject)]
+pub struct SettingsSurface {
+    pub surface: u32,
+}
+
 pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
+    surface: usize,
+    render: Option<Prop<Option<Renderer<SettingsSurface>>>>,
     bind: impl Fn(Model) + Copy + 'static,
     covered: impl Fn() -> bool + Copy + 'static,
     store: SettingsStore,
     kit: Kit,
     touch: TouchHook,
 ) -> impl IntoElement {
-    let slot = slot.filter(|s| s.get_untracked().is_some());
+    let render = render.filter(|r| r.get_untracked().is_some());
     #[cfg(not(patina_embedded_ui))]
-    let Some(slot) = slot else {
+    let Some(render) = render else {
         return super::layer(store, kit, touch, covered).into_element();
     };
     #[cfg(patina_embedded_ui)]
-    let slot = slot.expect("embedded Settings requires a registered window surface");
+    let render = render.expect("embedded Settings requires a registered Settings renderer");
+    let surface_id = u32::try_from(surface).expect("surface index fits in u32");
 
     // Keep one model for the full opening, including trips to native device
     // dialogs. Visibility fences JS commands while a device dialog is up.
     when(
         move || store.is_open(),
         move || {
-            let model = Model::mount(store).with_kit(kit);
+            let model = Model::mount(store).with_kit(kit).with_cover(covered);
             let kind = computed(move || match store.vpn_overlay().0 {
                 Some(k @ (EditorKind::VpnPhoneSetup | EditorKind::VpnScanQr)) => Some(k),
                 _ => None,
@@ -49,7 +56,19 @@ pub(crate) fn mixed_layer(
                             // A return from a native dialog gets a fresh mount, even
                             // if every visible row is identical to the old projection.
                             bind(model);
-                            slot.place(|s| s.absolute().inset_0()).into_element()
+                            let key = format!("settings:{surface_id}");
+                            render
+                                .get_untracked()
+                                .expect("Settings renderer registered")
+                                .render(
+                                    key,
+                                    SettingsSurface {
+                                        surface: surface_id,
+                                    },
+                                )
+                                .absolute()
+                                .inset_0()
+                                .into_element()
                         }
                     })
                 }))
@@ -59,18 +78,28 @@ pub(crate) fn mixed_layer(
         when(
             move || !store.is_open() && store.vpn_overlay().1.is_some(),
             move || {
-                bind(Model::mount(store).with_kit(kit));
+                bind(Model::mount(store).with_kit(kit).with_cover(covered));
+                let key = format!("settings-vpn:{surface_id}");
                 view()
                     .absolute()
                     .inset_0()
                     .pointer_events(PointerEvents::BoxNone)
                     .test_id("settings-layer")
                     .accessibility_elements_hidden(covered)
-                    .child(slot.place(|s| {
-                        s.absolute()
+                    .child(
+                        render
+                            .get_untracked()
+                            .expect("Settings renderer registered")
+                            .render(
+                                key,
+                                SettingsSurface {
+                                    surface: surface_id,
+                                },
+                            )
+                            .absolute()
                             .inset_0()
-                            .pointer_events(PointerEvents::BoxNone)
-                    }))
+                            .pointer_events(PointerEvents::BoxNone),
+                    )
             },
         )
     })

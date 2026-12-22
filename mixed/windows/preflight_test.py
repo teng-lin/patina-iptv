@@ -27,7 +27,7 @@ REAL_ICO = REPO_ROOT / "crates/iptv-app/icon.ico"
 VALID_DESKTOP_BUNDLE = (
     b'/* synthetic desktop bundle */ '
     b'nativeModule("patina/desktop"); SettingsBridge.frame(0); '
-    b'MixedRoot({ settings: "tsx-settings", peerSettings: "tsx-peer" });'
+    b'MixedRoot({ renderSettings: () => ["tsx-settings", "tsx-peer"] });'
 )
 
 
@@ -412,6 +412,8 @@ class WindowsPreflightTests(unittest.TestCase):
         for bad_bundle in (
             b"MZ",
             b'nativeModule("patina/desktop"); SettingsBridge; MixedRoot; tsx-settings;',
+            VALID_DESKTOP_BUNDLE.replace(b"renderSettings", b"peerSettings"),
+            VALID_DESKTOP_BUNDLE.replace(b"tsx-peer", b"missing-peer"),
         ):
             with tempfile.TemporaryDirectory() as tmp:
                 stage, pin, bundle, dep = self._build_synthetic_stage(

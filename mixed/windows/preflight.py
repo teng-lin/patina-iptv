@@ -71,7 +71,8 @@ DESKTOP_TSX_BUNDLE_MARKERS = (
     "SettingsBridge",
     "MixedRoot",
     "tsx-settings",
-    "peerSettings",
+    "renderSettings",
+    "tsx-peer",
 )
 
 DESKTOP_TSX_SOURCES = (

@@ -689,12 +689,24 @@ export interface RecordingsCommand {
   action: number;
 }
 
+export interface RecordingsDeleteConfirm {
+  title: string;
+  recordingTitle: string;
+  playingWarning: string;
+  cancelLabel: string;
+  confirmLabel: string;
+  cancelAction: number;
+  confirmAction: number;
+  confirmSelected: boolean;
+}
+
 export interface RecordingsFrame {
   surface: number;
   mount: number;
   version: number;
   open: boolean;
   close: number;
+  closeLabel: string;
   total: number;
   active: number;
   statusSummary: string;
@@ -703,6 +715,7 @@ export interface RecordingsFrame {
   focusedStatus: string;
   focusedBusy: boolean;
   actions: (RecordingsActionItem)[];
+  confirm?: RecordingsDeleteConfirm | null;
 }
 
 export interface RemoteEditorCommand {
@@ -775,6 +788,10 @@ export interface SearchHeaderFrame {
   sectionTextSize: number;
   compact: boolean;
   accent: string;
+}
+
+export interface SettingsSurface {
+  surface: number;
 }
 
 export interface SportsCommand {
@@ -899,30 +916,14 @@ export interface MixedRootProps extends ComponentHostProps {
   peerGuideSourcesModal2?: JSX.Element;
   peerGuideSources3?: JSX.Element;
   peerGuideSourcesModal3?: JSX.Element;
-  recordings?: JSX.Element;
-  peerRecordings?: JSX.Element;
-  peerRecordings2?: JSX.Element;
-  peerRecordings3?: JSX.Element;
-  guideAssignTitle?: JSX.Element;
-  guideAssignActions?: JSX.Element;
-  guideAssignPeerTitle?: JSX.Element;
-  guideAssignPeerActions?: JSX.Element;
-  guideAssignPeer2Title?: JSX.Element;
-  guideAssignPeer2Actions?: JSX.Element;
-  guideAssignPeer3Title?: JSX.Element;
-  guideAssignPeer3Actions?: JSX.Element;
-  channelPickerTitle?: JSX.Element;
-  channelPickerActions?: JSX.Element;
-  channelPickerPeerTitle?: JSX.Element;
-  channelPickerPeerActions?: JSX.Element;
-  channelPickerPeer2Title?: JSX.Element;
-  channelPickerPeer2Actions?: JSX.Element;
-  channelPickerPeer3Title?: JSX.Element;
-  channelPickerPeer3Actions?: JSX.Element;
-  settings?: JSX.Element;
-  peerSettings?: JSX.Element;
-  peerSettings2?: JSX.Element;
-  peerSettings3?: JSX.Element;
+  renderRecordings?: (value: RecordingsFrame) => JSX.Element;
+  renderGuideAssignTitle?: (value: PickerChromeFrame) => JSX.Element;
+  renderGuideAssignActions?: (value: PickerChromeFrame) => JSX.Element;
+  renderChannelPickerTitle?: (value: PickerChromeFrame) => JSX.Element;
+  renderChannelPickerActions?: (value: PickerChromeFrame) => JSX.Element;
+  renderSettings?: (value: SettingsSurface) => JSX.Element;
+  /** Mobile entries only acquire a Settings frame for the primary surface. */
+  primarySettingsOnly?: boolean | null;
   backup?: JSX.Element;
   deviceSync?: JSX.Element;
   favoritesHeader?: JSX.Element;
@@ -1083,8 +1084,6 @@ export interface OrganizationPilotModule {
 export declare const OrganizationPilot: OrganizationPilotModule;
 
 export interface PickerChromeModule {
-  guideFrame(surface: number): Promise<Accessor<PickerChromeFrame>>;
-  channelFrame(surface: number): Promise<Accessor<PickerChromeFrame>>;
   guideSend(command: PickerChromeCommand): void;
   channelSend(command: PickerChromeCommand): void;
 }
@@ -1106,7 +1105,6 @@ export interface RailPilotModule {
 export declare const RailPilot: RailPilotModule;
 
 export interface RecordingsPilotModule {
-  frame(surface: number): Promise<Accessor<RecordingsFrame>>;
   send(command: RecordingsCommand): void;
 }
 
