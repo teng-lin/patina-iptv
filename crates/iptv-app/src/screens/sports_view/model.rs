@@ -78,10 +78,7 @@ impl Model {
                 self.store.select_group(group);
                 true
             }
-            Action::OpenGroupOptions(group) => {
-                self.store.open_group_options(group);
-                true
-            }
+            Action::OpenGroupOptions(group) => self.store.open_group_options(group),
             Action::ActivateEvent { row, key } => {
                 if !self.event_in_current_group(&key) || !self.store.focus_event(row.as_ref(), &key)
                 {
