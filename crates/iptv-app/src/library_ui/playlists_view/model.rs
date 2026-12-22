@@ -31,7 +31,8 @@ pub(super) enum Action {
     Add,
     RefreshAll,
     AllPlaylists,
-    Dismiss,
+    DismissActions(SourceId),
+    DismissConfirm(SourceId),
     Act(SourceId, Act),
     Confirm(SourceId, bool),
     EditParam(SourceId, Param),
@@ -171,18 +172,58 @@ impl Model {
     }
 
     pub(crate) fn paint_focus(self, frame: &mut PlaylistsFrame) {
-        if self.kit.keys_shown() {
+        if !frame.open || !self.kit.keys_shown() {
             return;
         }
         if !frame.hint.is_empty() {
-            frame.hint = words::hint(false, Layer::List).to_owned();
+            frame.hint = words::hint(true, Layer::List).to_owned();
         }
-        for item in frame.actions.iter_mut().chain(&mut frame.sheet_actions) {
-            item.focused = false;
-        }
-        for field in &mut frame.sheet_fields {
-            field.focused = false;
-        }
+        self.store.read_screen(|s| match s.layer() {
+            Layer::List => {
+                let target = match s.focus() {
+                    Item::Add => Some("playlists-action-add"),
+                    Item::RefreshAll => Some("playlists-action-refresh-all"),
+                    Item::AllPlaylists => Some("playlists-action-all"),
+                    Item::Playlist(_) => None,
+                };
+                if let Some(target) = target
+                    && let Some(item) = frame.actions.iter_mut().find(|a| a.id == target)
+                {
+                    item.focused = true;
+                }
+            }
+            Layer::Actions { id, focus } => {
+                if let Some(idx) = s.acts(id).iter().position(|act| *act == focus)
+                    && let Some(item) = frame.sheet_actions.get_mut(idx)
+                {
+                    item.focused = true;
+                }
+            }
+            Layer::Confirm { delete, .. } => {
+                let idx = usize::from(delete);
+                if let Some(item) = frame.sheet_actions.get_mut(idx) {
+                    item.focused = true;
+                }
+            }
+            Layer::Details { .. } => {
+                if let Some(f) = s.details() {
+                    match f.focus {
+                        Some(param) => {
+                            if let Some(idx) = f.params().iter().position(|p| *p == param)
+                                && let Some(field) = frame.sheet_fields.get_mut(idx)
+                            {
+                                field.focused = true;
+                            }
+                        }
+                        None => {
+                            if let Some(item) = frame.sheet_actions.first_mut() {
+                                item.focused = true;
+                            }
+                        }
+                    }
+                }
+            }
+        });
     }
 
     pub(crate) fn project(self) -> Projection {
@@ -191,22 +232,20 @@ impl Model {
         }
         let store = self.store;
         let covered_overlay = self.covered.get();
-        let (layer, focus, editing, task, playlist_count, has_add, has_refresh_all, has_all) =
-            store
-                .read_screen(|s| {
-                    let items = s.items();
-                    (
-                        s.layer(),
-                        Some(s.focus()),
-                        s.editing().is_some(),
-                        s.opened_for(),
-                        s.rows().len() as u32,
-                        items.contains(&Item::Add),
-                        items.contains(&Item::RefreshAll),
-                        items.contains(&Item::AllPlaylists),
-                    )
-                })
-                .unwrap_or((Layer::List, None, false, None, 0, false, false, false));
+        let (layer, editing, task, playlist_count, has_add, has_refresh_all, has_all) = store
+            .read_screen(|s| {
+                let items = s.items();
+                (
+                    s.layer(),
+                    s.editing().is_some(),
+                    s.opened_for(),
+                    s.rows().len() as u32,
+                    items.contains(&Item::Add),
+                    items.contains(&Item::RefreshAll),
+                    items.contains(&Item::AllPlaylists),
+                )
+            })
+            .unwrap_or((Layer::List, false, None, 0, false, false, false));
 
         let (refreshing_count, showing_all) = store.read_library(|lib| {
             let active = lib
@@ -245,7 +284,7 @@ impl Model {
             frame.close = if in_list { register(Action::Close) } else { 0 };
             frame.close_label = tr("Close").to_owned();
             frame.title = tr("Playlists").to_owned();
-            frame.hint = words::hint(true, Layer::List).to_owned();
+            frame.hint = words::hint(false, Layer::List).to_owned();
 
             let count_text = trf(
                 "{count, plural, one {# playlist} other {# playlists}}",
@@ -263,7 +302,7 @@ impl Model {
                     id: "playlists-action-add".to_owned(),
                     title: tr("+ Add playlist").to_owned(),
                     active: false,
-                    focused: in_list && focus == Some(Item::Add),
+                    focused: false,
                     destructive: false,
                     disabled: header_disabled,
                     action: if in_list { register(Action::Add) } else { 0 },
@@ -274,7 +313,7 @@ impl Model {
                     id: "playlists-action-refresh-all".to_owned(),
                     title: tr("Refresh all playlists").to_owned(),
                     active: refreshing_count > 0,
-                    focused: in_list && focus == Some(Item::RefreshAll),
+                    focused: false,
                     destructive: false,
                     disabled: header_disabled,
                     action: if in_list {
@@ -289,7 +328,7 @@ impl Model {
                     id: "playlists-action-all".to_owned(),
                     title: tr("All playlists").to_owned(),
                     active: showing_all,
-                    focused: in_list && focus == Some(Item::AllPlaylists),
+                    focused: false,
                     destructive: false,
                     disabled: header_disabled,
                     action: if in_list {
@@ -303,7 +342,7 @@ impl Model {
 
         match layer {
             Layer::List => {}
-            Layer::Actions { id, focus } => {
+            Layer::Actions { id, .. } => {
                 let guide = task == Some(Only::GuideActions);
                 let contextual = guide || matches!(task, Some(Only::Actions { .. }));
                 let side_panel = contextual || task == Some(Only::Management);
@@ -341,21 +380,21 @@ impl Model {
                 frame.sheet_detail = detail;
                 frame.sheet_notice = notice;
                 frame.sheet_notice_error = !frame.sheet_notice.is_empty();
-                frame.sheet_dismiss = register(Action::Dismiss);
+                frame.sheet_dismiss = register(Action::DismissActions(id));
 
                 for (idx, act) in acts.into_iter().enumerate() {
                     frame.sheet_actions.push(PlaylistsActionItem {
                         id: format!("playlist-act-{idx}"),
                         title: action_label(store, id, act, guide, running),
                         active: false,
-                        focused: focus == act,
+                        focused: false,
                         destructive: act == Act::Delete,
                         disabled: covered,
                         action: register(Action::Act(id, act)),
                     });
                 }
             }
-            Layer::Confirm { id, delete } => {
+            Layer::Confirm { id, .. } => {
                 let (title, message) = store
                     .read_screen(|s| {
                         let p = s.row(id)?;
@@ -379,12 +418,12 @@ impl Model {
                 frame.sheet_test_id = "playlist-delete-confirmation".to_owned();
                 frame.sheet_title = title;
                 frame.sheet_subtitle = message;
-                frame.sheet_dismiss = register(Action::Dismiss);
+                frame.sheet_dismiss = register(Action::DismissConfirm(id));
                 frame.sheet_actions.push(PlaylistsActionItem {
                     id: "playlist-confirm-keep".to_owned(),
                     title: tr("Keep it").to_owned(),
                     active: false,
-                    focused: !delete,
+                    focused: false,
                     destructive: false,
                     disabled: covered,
                     action: register(Action::Confirm(id, false)),
@@ -393,7 +432,7 @@ impl Model {
                     id: "playlist-confirm-delete".to_owned(),
                     title: tr("Delete").to_owned(),
                     active: false,
-                    focused: delete,
+                    focused: false,
                     destructive: true,
                     disabled: covered,
                     action: register(Action::Confirm(id, true)),
@@ -405,7 +444,6 @@ impl Model {
                         let f = s.details()?;
                         let kind = f.kind();
                         let checking = f.checking;
-                        let focus = f.focus;
                         let http_warning = f.params().iter().any(|p| {
                             p.is_link()
                                 && f.value(*p)
@@ -413,7 +451,7 @@ impl Model {
                                     .to_ascii_lowercase()
                                     .starts_with("http://")
                         });
-                        let fields: Vec<(Param, String, String, String, bool)> = f
+                        let fields: Vec<(Param, String, String, String)> = f
                             .params()
                             .iter()
                             .copied()
@@ -428,25 +466,15 @@ impl Model {
                                     words::param(p).to_owned(),
                                     words::param_value_with(f, p, LinkDisplay::OriginOnly),
                                     err,
-                                    focus == Some(p),
                                 )
                             })
                             .collect();
                         let notice = s.notice();
-                        Some((
-                            kind,
-                            checking,
-                            focus.is_none(),
-                            http_warning,
-                            fields,
-                            notice,
-                        ))
+                        Some((kind, checking, http_warning, fields, notice))
                     })
                     .flatten();
 
-                if let Some((kind, checking, check_focused, http_warning, fields, notice)) =
-                    details_data
-                {
+                if let Some((kind, checking, http_warning, fields, notice)) = details_data {
                     let (status_text, status_error) = if let Some(n) = notice {
                         (words::notice(n).to_owned(), true)
                     } else {
@@ -482,15 +510,13 @@ impl Model {
                     // Details intentionally refuses backdrop dismiss so edits are not lost.
                     frame.sheet_dismiss = 0;
 
-                    for (idx, (param, label, value, error, focused)) in
-                        fields.into_iter().enumerate()
-                    {
+                    for (idx, (param, label, value, error)) in fields.into_iter().enumerate() {
                         frame.sheet_fields.push(PlaylistsDetailField {
                             id: format!("playlist-detail-{idx}"),
                             label,
                             value,
                             error,
-                            focused,
+                            focused: false,
                             action: register(Action::EditParam(id, param)),
                         });
                     }
@@ -503,7 +529,7 @@ impl Model {
                         }
                         .to_owned(),
                         active: false,
-                        focused: check_focused,
+                        focused: false,
                         destructive: false,
                         disabled: covered,
                         action: register(Action::CheckDetails(id)),
@@ -550,8 +576,13 @@ impl Model {
                     self.store.tap(Item::AllPlaylists);
                 }
             }
-            Action::Dismiss => {
-                if matches!(layer, Layer::Actions { .. } | Layer::Confirm { .. }) {
+            Action::DismissActions(id) => {
+                if matches!(layer, Layer::Actions { id: active, .. } if active == id) {
+                    self.store.dismiss();
+                }
+            }
+            Action::DismissConfirm(id) => {
+                if matches!(layer, Layer::Confirm { id: active, .. } if active == id) {
                     self.store.dismiss();
                 }
             }
