@@ -27,6 +27,7 @@ done
 "$cli" build "$mobile_source/ios/Screens.tsx" -o target/mixed/mobile
 "$cli" build "$mobile_source/android/Screens.tsx" -o target/mixed/android
 settings=(
+    desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
     desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
     keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
     desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility
@@ -116,8 +117,10 @@ lab=(
     personalization_order::restoring_provider_order_cannot_reorder_a_replacement_playlist
     desktop_workflows::a_secondary_chooser_reopens_its_child_and_applies_the_focused_choice
     personalization_overlay::a_host_that_asks_before_leaving_confirms_back_on_the_welcome_screen
+    combined_playlists::an_empty_favorites_view_of_missing_favorites_offers_their_removal
     desktop_workflows::mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces
     desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
+    desktop_workflows::mixed_peer_remote_editor_and_custom_groups_isolate_and_reopen
     desktop_workflows::search_chrome_is_independent_across_desktop_windows_and_surface_reuse
     search_history::search_tabs_switch_between_native_channel_and_program_rows
     search_history::keyboard_search_keeps_the_editor_and_reaches_named_results_at_narrow_width
@@ -129,6 +132,7 @@ lab=(
     desktop_workflows::recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
+    sports_watch::mixed_sports_keeps_peer_navigation_local_and_survives_surface_reuse
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility
     sports_watch::mixed_sports_renders_header_status_and_routes_hub_controls
     sports_playback::a_hub_opened_over_a_search_covers_it_and_the_search_returns_when_it_closes
@@ -139,6 +143,7 @@ lab=(
 )
 mobile_shared=("${library[@]}" search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer)
 navigation=tablet_journey::tablet_welcome_rail_and_menu_route_through_the_primary_surface
+mobile_sports=sports_watch::mixed_sports_renders_events_and_routes_score_visibility
 check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "$navigation"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
@@ -153,7 +158,7 @@ for platform in ipad android; do
     mobile_bundle="$PWD/$mobile_dir/bundle.js"
     PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_shared[@]}"
     IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
-        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "$navigation" "$playlist_navigation" "$inspect"
+        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "$navigation" "$playlist_navigation" "$inspect" "$mobile_sports"
 done
 cargo test --locked -p iptv-app --features mixed-pilot --lib shell::mixed::
 python3 mixed/compare.py "$bin" "$PWD/target/mixed/bundle.js" "${1:-1}"

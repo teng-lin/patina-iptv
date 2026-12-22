@@ -78,16 +78,31 @@ impl Panel for DescriptionModel {
     }
 }
 
-pub(crate) fn bind_menu(surface: usize, model: MenuPanelModel<false>, touch: TouchHook) {
+pub(crate) fn bind_menu(
+    surface: usize,
+    model: MenuPanelModel<false>,
+    touch: TouchHook,
+) -> Memo<MenuFrame> {
     Sessions::bind(surface, model, Some(touch));
+    Sessions::<MenuPanelModel<false>>::frame(surface as u32)
 }
 
-pub(crate) fn bind_playlist_menu(surface: usize, model: MenuPanelModel<true>, touch: TouchHook) {
+pub(crate) fn bind_playlist_menu(
+    surface: usize,
+    model: MenuPanelModel<true>,
+    touch: TouchHook,
+) -> Memo<MenuFrame> {
     Sessions::bind(surface, model, Some(touch));
+    Sessions::<MenuPanelModel<true>>::frame(surface as u32)
 }
 
-pub(crate) fn bind_description(surface: usize, model: DescriptionModel, touch: TouchHook) {
+pub(crate) fn bind_description(
+    surface: usize,
+    model: DescriptionModel,
+    touch: TouchHook,
+) -> Memo<DescriptionFrame> {
     Sessions::bind(surface, model, Some(touch));
+    Sessions::<DescriptionModel>::frame(surface as u32)
 }
 
 fn send_menu_command<const PLAYLIST: bool>(command: MenuCommand) {
@@ -137,18 +152,6 @@ pub struct MenuPilot;
 
 #[module]
 impl MenuPilot {
-    pub fn menu_frame(surface: u32, _cx: &mut ModuleCx) -> Memo<MenuFrame> {
-        Sessions::<MenuPanelModel<false>>::frame(surface)
-    }
-
-    pub fn playlist_menu_frame(surface: u32, _cx: &mut ModuleCx) -> Memo<MenuFrame> {
-        Sessions::<MenuPanelModel<true>>::frame(surface)
-    }
-
-    pub fn description_frame(surface: u32, _cx: &mut ModuleCx) -> Memo<DescriptionFrame> {
-        Sessions::<DescriptionModel>::frame(surface)
-    }
-
     pub fn send_menu(command: MenuCommand, _cx: &mut ModuleCx) {
         send_menu_command::<false>(command);
     }
@@ -630,12 +633,13 @@ mod tests {
         let touches = signal(0u32);
         let touch = TouchHook::new(move || touches.update(|n| *n += 1));
         let store = MenuStore::new(port.clone(), NoTasks, Quiet, SurfacesStore::new(), hooks());
-        bind_menu(
-            0,
-            MenuPanelModel::<false>::new(store, kit, computed(|| false), test_layout()),
-            touch,
-        );
-        let menu_frame = Sessions::<MenuPanelModel<false>>::frame(0);
+        let (old_owner, menu_frame) = nsh_core::element::create_root(|| {
+            bind_menu(
+                0,
+                MenuPanelModel::<false>::new(store, kit, computed(|| false), test_layout()),
+                touch,
+            )
+        });
 
         // Open channel 0 under keyboard input so the menu paints keyboard focus.
         store.open_channel(0);
@@ -670,6 +674,45 @@ mod tests {
             "keyboard-to-pointer focus paint change must not retire a valid menu press"
         );
         assert_eq!(touches.get_untracked(), 1);
+
+        // Replacing the owner retires the old mount and protects the replacement
+        // against late disposal of old_owner.
+        let port_new = TestMenuPort::new();
+        let store_new = MenuStore::new(
+            port_new.clone(),
+            NoTasks,
+            Quiet,
+            SurfacesStore::new(),
+            hooks(),
+        );
+        let (new_owner, new_frame) = nsh_core::element::create_root(|| {
+            bind_menu(
+                0,
+                MenuPanelModel::<false>::new(store_new, kit, computed(|| false), test_layout()),
+                touch,
+            )
+        });
+        store_new.open_channel(1);
+        let fresh = new_frame.get_untracked();
+        assert_ne!(fresh.mount, keys_frame.mount);
+        old_owner.dispose();
+        send_menu_command::<false>(MenuCommand {
+            surface: keys_frame.surface,
+            mount: keys_frame.mount,
+            version: keys_frame.version,
+            action: fav_action,
+            context: false,
+        });
+        assert!(port_new.favorites.borrow().is_empty());
+        send_menu_command::<false>(MenuCommand {
+            surface: fresh.surface,
+            mount: fresh.mount,
+            version: fresh.version,
+            action: fav_action,
+            context: false,
+        });
+        assert_eq!(*port_new.favorites.borrow(), vec![1]);
+        new_owner.dispose();
 
         text("menu-keyboard-to-pointer-ok")
     }

@@ -3,8 +3,8 @@
 // no desktop-only guide or channel host slots.
 import { mount, nativeModule, View } from "nsh";
 import { Backup } from "./Backup";
-import { CustomGroups, customGroupsFrame } from "./CustomGroups";
-import { MenuBody } from "./Menu";
+import { customGroupsChrome } from "./CustomGroups";
+import { menuChromeRenderers } from "./Menu";
 import { Rail, railFrame } from "./Rail";
 import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
@@ -12,53 +12,45 @@ import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { pickerChromeRenderers } from "./PickerChrome";
 import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
 import { recordingsChrome } from "./Recordings";
-import { RemoteEditor } from "./RemoteEditor";
-import { Sports, sportsFrame } from "./Sports";
+import { remoteEditorChrome } from "./RemoteEditor";
+import { sportsChrome } from "./Sports";
 import { Wizard } from "./Wizard";
 import { searchChromeRenderers } from "./Search";
-import type { MenuCommand, RemoteEditorCommand, SearchCommand } from "./native";
+import type { SearchCommand } from "./native";
 import { editorFor } from "./TextEditor";
 import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
-  BackupPilot, GuideRepairPilot, GuideSourcesPilot, MenuPilot,
-  MixedRoot, PlaylistsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
+  BackupPilot, GuideRepairPilot, GuideSourcesPilot,
+  MixedRoot, PlaylistsPilot, SearchPilot, WizardPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
 export async function mountMobileScreens() {
   const [
     backup, guideRepair, guideSources, playlists, wizard,
-    sportsMain, mainSettings,
-    customGroups, remoteEditor,
-    rail, menu, playlistMenu,
+    mainSettings,
+    rail,
   ] = await Promise.all([
     BackupPilot.frame(0),
     GuideRepairPilot.frame(0),
     GuideSourcesPilot.frame(0),
     PlaylistsPilot.frame(0),
     WizardPilot.frame(0),
-    sportsFrame(0),
     SettingsBridge.frame(0),
-    customGroupsFrame(),
-    RemoteEditorPilot.frame(),
     railFrame(0),
-    MenuPilot.menuFrame(0),
-    MenuPilot.playlistMenuFrame(0),
   ]);
 
-  const sendMenu = (command: MenuCommand) => MenuPilot.sendMenu(command);
-  const sendPlaylistMenu = (command: MenuCommand) => MenuPilot.sendPlaylistMenu(command);
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
-  const sendRemote = (command: RemoteEditorCommand) => RemoteEditorPilot.send(command);
   mount(() => {
     const search = searchChromeRenderers(sendSearch);
+    const menu = menuChromeRenderers();
     const guide = pickerChromeRenderers(true);
     const channel = pickerChromeRenderers(false);
     return (
       <MixedRoot
         rail={<View style={{ flex: 1 }}>{() => Rail(rail())}</View>}
-        menu={<View testID="tsx-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(menu(), sendMenu)}</View>}
-        playlistMenu={<View testID="tsx-playlist-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(playlistMenu(), sendPlaylistMenu)}</View>}
+        renderMenu={menu.menu}
+        renderPlaylistMenu={menu.playlistMenu}
         backup={
           <View testID="tsx-backup" style={{ flex: 1 }}>
             {() => Backup(backup())}
@@ -97,18 +89,14 @@ export async function mountMobileScreens() {
         renderGuideAssignActions={guide.actions}
         renderChannelPickerTitle={channel.title}
         renderChannelPickerActions={channel.actions}
-        customGroups={<View>{() => CustomGroups(customGroups())}</View>}
-        remoteEditor={<View style={{ flex: 1 }}>{() => RemoteEditor(remoteEditor(), sendRemote)}</View>}
+        renderCustomGroups={customGroupsChrome}
+        renderRemoteEditor={remoteEditorChrome}
         renderSearchTitle={search.title}
         renderSearchControls={search.controls}
         renderSearchHint={search.hint}
         renderSearchHistory={search.history}
         renderSearchResults={search.results}
-        sports={
-          <View testID="tsx-sports" style={{ flex: 1 }}>
-            {() => Sports(sportsMain())}
-          </View>
-        }
+        renderSports={sportsChrome}
         renderRecordings={recordingsChrome}
         primarySettingsOnly={true}
         renderSettings={({ surface }) =>
