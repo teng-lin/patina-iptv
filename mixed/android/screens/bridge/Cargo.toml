@@ -1,0 +1,10 @@
+[package]
+name = "patina-android-mixed-screens"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+iptv-app = { path = "../../../../crates/iptv-app", features = ["mixed-screens"] }
+nsh-core = { path = "../../../../../nsh-patina/crates/nsh-core" }
