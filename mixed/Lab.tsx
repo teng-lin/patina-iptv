@@ -257,6 +257,7 @@ mount(() => {
         renderVodBrowse={vodBrowseText}
         renderVodDetail={renderVodDetail}
         supportsSportsSchedule={true}
+        supportsSportsDialogs={true}
         renderSports={sportsChrome}
         renderSportsPreview={sportsPreviewChrome}
         renderSportsRail={sportsRailChrome}

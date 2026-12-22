@@ -141,6 +141,7 @@ export async function mountMobileScreens({
         renderSearchResults={search.results}
         renderVodBrowse={vodBrowseText}
         supportsSportsSchedule={true}
+        supportsSportsDialogs={true}
         renderSports={sportsChrome}
         renderPlayBarHeader={playBarHeader}
         playBar={<View testID="tsx-play-bar-host" style={{ width: "100%" }}>{() => PlayBar(playBar())}</View>}

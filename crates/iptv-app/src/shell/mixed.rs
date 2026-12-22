@@ -107,6 +107,8 @@ pub struct MixedRootProps {
     // Older bundles expose the header callback but cannot draw the full screen.
     pub supports_sports_schedule: Prop<Option<bool>>,
     #[cfg(feature = "mixed-screens")]
+    pub supports_sports_dialogs: Prop<Option<bool>>,
+    #[cfg(feature = "mixed-screens")]
     pub render_sports: Prop<Option<Renderer<sports::SportsFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_sports_preview: Prop<Option<Renderer<sports::SportsFrame>>>,
@@ -907,6 +909,7 @@ pub(crate) fn sports_renderers() -> Option<crate::screens::sports_view::SportsRe
             .filter(|props| props.supports_sports_schedule.get_untracked() == Some(true))
             .map(|props| crate::screens::sports_view::SportsRenderers {
                 header: props.render_sports,
+                dialogs: props.supports_sports_dialogs,
                 preview: props.render_sports_preview,
                 rail: props.render_sports_rail,
             })

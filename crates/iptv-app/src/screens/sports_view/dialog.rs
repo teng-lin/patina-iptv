@@ -180,7 +180,7 @@ pub(super) fn layer(
             };
             #[cfg(feature = "mixed-screens")]
             if let Some(mounted) = mounted
-                && let Some(render) = mounted.renderers.header.get()
+                && let Some(render) = mounted.renderers.dialog()
             {
                 return Some(card.child(dynamic(move || {
                     let frame = mounted.frame.get();

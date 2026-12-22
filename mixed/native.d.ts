@@ -1554,6 +1554,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerRail2?: JSX.Element;
   peerRail3?: JSX.Element;
   supportsSportsSchedule?: boolean | null;
+  supportsSportsDialogs?: boolean | null;
   renderSports?: (value: SportsFrame) => JSX.Element;
   renderSportsPreview?: (value: SportsFrame) => JSX.Element;
   renderSportsRail?: (value: SportsFrame) => JSX.Element;

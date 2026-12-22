@@ -76,9 +76,19 @@ pub(super) type HeaderRenderer = (
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy)]
 pub(crate) struct SportsRenderers {
+    pub dialogs: Prop<Option<bool>>,
     pub header: Prop<Option<Renderer<model::pilot::SportsFrame>>>,
     pub preview: Prop<Option<Renderer<model::pilot::SportsFrame>>>,
     pub rail: Prop<Option<Renderer<model::pilot::SportsFrame>>>,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl SportsRenderers {
+    fn dialog(self) -> Option<Renderer<model::pilot::SportsFrame>> {
+        self.header
+            .get()
+            .filter(|_| self.dialogs.get() == Some(true))
+    }
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -141,11 +151,7 @@ pub(crate) fn mixed_layer(
                 label: std::rc::Rc::new(label),
                 has_fixture,
                 dialog_height: computed(move || {
-                    renderers
-                        .header
-                        .get()
-                        .is_some()
-                        .then(|| control_height(size).0)
+                    renderers.dialog().is_some().then(|| control_height(size).0)
                 }),
             },
         );

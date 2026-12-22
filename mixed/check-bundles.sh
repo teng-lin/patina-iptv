@@ -109,6 +109,17 @@ check_workflows "$bin" "${legacy_sections[@]}"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$dir/legacy-sections/bundle.js" \
     "$bin" --test-threads=1 --exact "${legacy_sections[@]}"
 
+# A schedule-only callback must never receive a Watch or consent question.
+sed '/supportsSportsDialogs=/d' mixed/Lab.tsx >"$dir/schedule-only.tsx"
+"$cli" build "$dir/schedule-only.tsx" -o "$dir/schedule-only"
+native_questions=(
+    sports_ui::fixture_browsing_starts_enabled_and_back_returns_to_setup
+    sports_playback::late_join_watch_live_opens_full_screen_and_back_restores_the_game
+)
+check_workflows "$bin" "${native_questions[@]}"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$dir/schedule-only/bundle.js" \
+    "$bin" --test-threads=1 --exact "${native_questions[@]}"
+
 # Replay a captured TSX menu press after its tile's player slot has been reused.
 # Use the native Sports hub to reach its context menu's Add to multiview.
 python3 mixed/multiview_probe.py "$dir/Multiview.tsx"
