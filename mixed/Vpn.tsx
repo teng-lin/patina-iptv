@@ -11,15 +11,26 @@ import { revealAfterLayout } from "./SettingsPageView";
 // unmount (Back, cancel, close window, or navigating away).
 export function VpnLinkSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
   const read = () => props.read();
-  const input = signal(read().initial);
+  const opened = read();
+  const input = signal(opened.initial);
   let live = true;
   cleanup(() => {
     live = false;
   });
 
+  function matches(p: Frame) {
+    return (
+      live &&
+      p.form === "vpn-link" &&
+      p.surface === opened.surface &&
+      p.mount === opened.mount &&
+      p.subject === opened.subject
+    );
+  }
+
   function send(kind: "commit" | "dismiss", submit = false) {
     const p = read();
-    if (!live || p.form !== "vpn-link") return;
+    if (!matches(p)) return;
     const action = p[kind];
     if (!action) return;
     (submit ? props.api.submit : props.api.send)({
@@ -29,6 +40,11 @@ export function VpnLinkSheet(props: { read: () => Frame; api: SettingsBridgeModu
       action,
       input: kind === "commit" ? input() : "",
     });
+  }
+
+  function onChange(value: string) {
+    if (!matches(read())) return;
+    input.set(value);
   }
 
   return (
@@ -82,7 +98,7 @@ export function VpnLinkSheet(props: { read: () => Frame; api: SettingsBridgeModu
             testID="vpn-link-input"
             accessibilityLabel={read().subject}
             value={input()}
-            onChange={({ value }) => input.set(value)}
+            onChange={({ value }) => onChange(value)}
             onSubmit={() => send("commit", true)}
             style={{
               height: 48,

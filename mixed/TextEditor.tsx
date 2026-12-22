@@ -26,32 +26,48 @@ export function editorFor(read: () => Frame, api: SettingsBridgeModule, render: 
 
 function TextSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
   const read = () => props.read();
-  const draft = signal(read().initial);
+  const opened = read();
+  const draft = signal(opened.initial);
   const editedAfterSubmit = signal(false);
   let input: InputRef | null = null;
-  let seenCommit = read().commitRequest;
+  let seenCommit = opened.commitRequest;
   let live = true;
   cleanup(() => { live = false; });
 
+  function matches(p: Frame) {
+    return (
+      live &&
+      p.form === "text" &&
+      p.surface === opened.surface &&
+      p.mount === opened.mount &&
+      p.subject === opened.subject
+    );
+  }
+
   function send(kind: "commit" | "dismiss", input = "", submit = false) {
     const p = read();
-    if (!live || p.form !== "text") return;
-    (submit ? props.api.submit : props.api.send)({ surface: p.surface, mount: p.mount, version: p.version, action: p[kind], input });
+    if (!matches(p)) return;
+    const action = p[kind];
+    if (!action) return;
+    (submit ? props.api.submit : props.api.send)({ surface: p.surface, mount: p.mount, version: p.version, action, input });
   }
 
   function onChange(value: string) {
-    if (!live) return;
+    if (!matches(read())) return;
     draft.set(value);
     editedAfterSubmit.set(true);
   }
 
   function onCommit(submit: boolean) {
+    if (!matches(read())) return;
     editedAfterSubmit.set(false);
     send("commit", draft(), submit);
   }
 
   effect(() => {
-    const req = read().commitRequest;
+    const p = read();
+    if (!matches(p)) return;
+    const req = p.commitRequest;
     if (req !== seenCommit) {
       seenCommit = req;
       onCommit(true);
