@@ -104,6 +104,10 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub render_sports: Prop<Option<Renderer<sports::SportsFrame>>>,
     #[cfg(feature = "mixed-screens")]
+    pub render_sports_preview: Prop<Option<Renderer<sports::SportsFrame>>>,
+    #[cfg(feature = "mixed-screens")]
+    pub render_sports_rail: Prop<Option<Renderer<sports::SportsFrame>>>,
+    #[cfg(feature = "mixed-screens")]
     pub render_guide_inspect: Prop<Option<Renderer<guide_inspect::Frame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_missing_favorites_banner:
@@ -813,9 +817,16 @@ pub(crate) fn settings_renderer(surface: usize) -> Option<Prop<Option<Renderer<S
 #[cfg(feature = "mixed-screens")]
 pub(crate) use sports::bind as bind_sports;
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn sports_renderer() -> Option<Prop<Option<Renderer<sports::SportsFrame>>>> {
-    global::<Option<MixedRootProps>>()
-        .with_untracked(|config| config.as_ref().map(|props| props.render_sports))
+pub(crate) fn sports_renderers() -> Option<crate::screens::sports_view::SportsRenderers> {
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        config
+            .as_ref()
+            .map(|props| crate::screens::sports_view::SportsRenderers {
+                header: props.render_sports,
+                preview: props.render_sports_preview,
+                rail: props.render_sports_rail,
+            })
+    })
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use device_sync::bind as bind_device_sync;

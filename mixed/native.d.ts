@@ -1123,6 +1123,8 @@ export interface SportsFrame {
   emptyMessage: string;
   scoresVisible: boolean;
   back: number;
+  preview: SportsPreview;
+  rail: SportsRail;
   groups: (SportsItem)[];
   controls: (SportsItem)[];
   events: (SportsItem)[];
@@ -1138,6 +1140,57 @@ export interface SportsItem {
   checked: boolean;
   action: number;
   detailsAction: number;
+}
+
+export interface SportsPreview {
+  width: number;
+  height: number;
+  playing: boolean;
+  canOpen: boolean;
+  openLabel: string;
+  openAction: number;
+  idleLabel: string;
+  idleBackground: string;
+  caption: string;
+  captionFontFamily: string;
+  captionFontSize: number;
+  captionPadX: number;
+  captionPadY: number;
+  backShown: boolean;
+  backLabel: string;
+  backAction: number;
+  backBackground: string;
+  backIcon: string | ImageAsset;
+  backLeft: number;
+  backTop: number;
+  backSize: number;
+}
+
+export interface SportsRail {
+  visible: boolean;
+  expanded: boolean;
+  width: number;
+  background: string;
+  gap: number;
+  margin: number;
+  padding: number;
+  radius: number;
+  iconSize: number;
+  textSize: number;
+  fontFamily: string;
+  rows: (SportsRailItem)[];
+}
+
+export interface SportsRailItem {
+  action: number;
+  label: string;
+  icon: string | ImageAsset;
+  bottom: boolean;
+  selected: boolean;
+  color: string;
+  background: string;
+  height: number;
+  sideMargin: number;
 }
 
 export interface UpdatesButton {
@@ -1294,6 +1347,8 @@ export interface MixedRootProps extends ComponentHostProps {
   peerRail2?: JSX.Element;
   peerRail3?: JSX.Element;
   renderSports?: (value: SportsFrame) => JSX.Element;
+  renderSportsPreview?: (value: SportsFrame) => JSX.Element;
+  renderSportsRail?: (value: SportsFrame) => JSX.Element;
   renderGuideInspect?: (value: GuideInspectFrame) => JSX.Element;
   renderMissingFavoritesBanner?: (value: MissingFavoritesBannerFrame) => JSX.Element;
   renderExitConfirmation?: (value: PassiveToastFrame) => JSX.Element;

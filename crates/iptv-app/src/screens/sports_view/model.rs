@@ -4,19 +4,35 @@
 pub(crate) mod pilot;
 
 use iptv_core::sports::EventKey;
+use iptv_presentation::browse::RailItem;
 use iptv_presentation::sports::{GroupKey, RowKey};
-use nsh_core::prelude::{Memo, computed};
+use nsh_core::prelude::{Memo, Stored, computed, stored};
+use std::rc::Rc;
 
+use crate::kit::facts::Kit;
+use crate::kit::layout::GuideHeader;
+use crate::kit::scale::Scale;
 use crate::stores::sports::{Pane, SportsControl, SportsStore};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     Back,
+    ReturnToPlayer(String),
+    ChooseDestination(RailItem),
     SelectGroup(GroupKey),
     OpenGroupOptions(GroupKey),
     ActivateEvent { row: Option<RowKey>, key: EventKey },
     OpenEventDetails { row: Option<RowKey>, key: EventKey },
     Control(SportsControl),
+}
+
+pub(crate) struct WideChrome {
+    pub(crate) kit: Kit,
+    pub(crate) size: Scale,
+    pub(crate) layout: Rc<dyn Fn() -> GuideHeader>,
+    pub(crate) playing: Rc<dyn Fn() -> bool>,
+    pub(crate) label: Rc<dyn Fn() -> String>,
+    pub(crate) has_fixture: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -25,9 +41,11 @@ pub(crate) struct Model {
     covered: Memo<bool>,
     slot_present: Memo<bool>,
     agenda: Memo<bool>,
+    pub(super) wide: Option<Stored<WideChrome>>,
 }
 
 impl Model {
+    #[cfg(test)]
     pub(crate) fn mount(store: SportsStore, covered: Memo<bool>, slot_present: Memo<bool>) -> Self {
         Self {
             store,
@@ -35,7 +53,37 @@ impl Model {
             slot_present,
             // The bridge reads frames outside the window's reactive owner.
             agenda: computed(crate::kit::layout::sports_agenda),
+            wide: None,
         }
+    }
+
+    pub(crate) fn mount_wide(
+        store: SportsStore,
+        covered: Memo<bool>,
+        slot_present: Memo<bool>,
+        wide: WideChrome,
+    ) -> Self {
+        Self {
+            store,
+            covered,
+            slot_present,
+            // The bridge reads frames outside the window's reactive owner.
+            agenda: computed(crate::kit::layout::sports_agenda),
+            wide: Some(stored(wide)),
+        }
+    }
+
+    pub(super) fn preview_identity(self) -> Option<String> {
+        if self.agenda.get() {
+            return None;
+        }
+        self.wide
+            .and_then(|w| {
+                w.try_with(|chrome| {
+                    (!chrome.has_fixture && (chrome.playing)()).then(|| (chrome.label)())
+                })
+            })
+            .flatten()
     }
 
     /// Whether TSX Sports chrome is available and the hub is open
@@ -71,6 +119,23 @@ impl Model {
         }
         match action {
             Action::Back => self.store.back(),
+            Action::ReturnToPlayer(expected) => {
+                if self.preview_identity().as_deref() != Some(expected.as_str()) {
+                    return false;
+                }
+                self.store.key(iptv_nav::Action::ReturnToPlayer);
+                true
+            }
+            Action::ChooseDestination(item) => {
+                if self.agenda.get()
+                    || self.store.exploring()
+                    || !self.store.rail_items().contains(&item)
+                {
+                    return false;
+                }
+                self.store.choose_destination(item);
+                true
+            }
             Action::SelectGroup(group) => {
                 if !self.store.groups().contains(&group) {
                     return false;

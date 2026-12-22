@@ -1125,7 +1125,9 @@ pub(super) fn protected_replay_event(ui: Owner) -> Option<EventKey> {
     if !crate::root::sports::has_own_hub(ui) && crate::root::player::surface(ui).is_some() {
         return None;
     }
-    replay_game(ui).map(|game| game.event)
+    replay_game(ui)
+        .or_else(|| crate::root::sports::main_window(ui).and_then(replay_game))
+        .map(|game| game.event)
 }
 
 pub(super) fn replay_protects_scores(ui: Owner) -> bool {

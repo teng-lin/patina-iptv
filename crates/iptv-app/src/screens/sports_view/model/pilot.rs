@@ -3,11 +3,105 @@
 //! and never expose postponed scores.
 
 use iptv_core::sports::{Event, EventStatus};
+use iptv_presentation::browse::RailItem;
 use iptv_presentation::sports::{GroupKey, Scores};
-use nsh_core::prelude::*;
+use nsh_core::{element::ImageSrc, prelude::*};
 
 use super::{Action, Model};
-use crate::stores::sports::{Pane, SportsControl};
+use crate::kit::fonts::LIST_ITEM;
+use crate::kit::i18n::tr;
+use crate::kit::layout::PREVIEW_MARGIN;
+use crate::kit::navigation_rail as nav_rail;
+use crate::kit::ui_kit::{self, TOUCH};
+use crate::stores::sports::{HubHint, Pane, SportsControl};
+use crate::theme::{FOCUSED_CELL, RADIUS};
+use crate::tint;
+
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SportsPreview {
+    pub width: f32,
+    pub height: f32,
+    pub playing: bool,
+    pub can_open: bool,
+    pub open_label: String,
+    pub open_action: u32,
+    pub idle_label: String,
+    pub idle_background: String,
+    pub caption: String,
+    pub caption_font_family: String,
+    pub caption_font_size: f32,
+    pub caption_pad_x: f32,
+    pub caption_pad_y: f32,
+    pub back_shown: bool,
+    pub back_label: String,
+    pub back_action: u32,
+    pub back_background: String,
+    pub back_icon: ImageSrc,
+    pub back_left: f32,
+    pub back_top: f32,
+    pub back_size: f32,
+}
+
+impl Default for SportsPreview {
+    fn default() -> Self {
+        Self {
+            width: 0.0,
+            height: 0.0,
+            playing: false,
+            can_open: false,
+            open_label: String::new(),
+            open_action: 0,
+            idle_label: String::new(),
+            idle_background: String::new(),
+            caption: String::new(),
+            caption_font_family: String::new(),
+            caption_font_size: 0.0,
+            caption_pad_x: 0.0,
+            caption_pad_y: 0.0,
+            back_shown: false,
+            back_label: String::new(),
+            back_action: 0,
+            back_background: String::new(),
+            back_icon: ImageSrc::svg_markup(""),
+            back_left: 0.0,
+            back_top: 0.0,
+            back_size: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SportsRailItem {
+    pub action: u32,
+    pub label: String,
+    pub icon: ImageSrc,
+    pub bottom: bool,
+    pub selected: bool,
+    pub color: String,
+    pub background: String,
+    pub height: f32,
+    pub side_margin: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct SportsRail {
+    pub visible: bool,
+    pub expanded: bool,
+    pub width: f32,
+    pub background: String,
+    pub gap: f32,
+    pub margin: f32,
+    pub padding: f32,
+    pub radius: f32,
+    pub icon_size: f32,
+    pub text_size: f32,
+    pub font_family: String,
+    pub rows: Vec<SportsRailItem>,
+}
+
+fn css(color: Rgba) -> String {
+    format!("#{:08X}", u32::from(color))
+}
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct SportsItem {
@@ -39,6 +133,8 @@ pub struct SportsFrame {
     pub empty_message: String,
     pub scores_visible: bool,
     pub back: u32,
+    pub preview: SportsPreview,
+    pub rail: SportsRail,
     pub groups: Vec<SportsItem>,
     pub controls: Vec<SportsItem>,
     pub events: Vec<SportsItem>,
@@ -48,6 +144,8 @@ pub struct SportsFrame {
 pub(crate) struct SportsProjection {
     pub(crate) frame: SportsFrame,
     actions: Vec<Action>,
+    preview_identity: Option<String>,
+    replay_shielded: bool,
 }
 
 impl SportsProjection {
@@ -188,16 +286,25 @@ impl Model {
         };
         if agenda {
             // The virtualized native agenda reads events directly from the store.
-            return SportsProjection { frame, actions };
+            return SportsProjection {
+                frame,
+                actions,
+                preview_identity: None,
+                replay_shielded: false,
+            };
         }
 
         let now = store.now();
         let group_events = store.group_events(&focus.group);
         let absences = store.absences(&focus.group);
+        let mut replay_shielded = false;
         let mut events = Vec::new();
         for (row_index, row) in store.rows(&group_events, &absences).into_iter().enumerate() {
             for (event_index, event) in row.events.into_iter().enumerate() {
                 let scores = store.scores(Some(&event.key));
+                if scores != global_scores {
+                    replay_shielded = true;
+                }
                 let active = focus.event.as_ref() == Some(&event.key)
                     && (focus.row.is_none() || focus.row.as_ref() == Some(&row.key));
                 let title = event_title(event);
@@ -235,6 +342,161 @@ impl Model {
         frame.watch_state = super::super::header_watch_state_text(&header);
         frame.ok_hint = super::super::header_ok_hint_text(&header);
         frame.fixture_status = super::super::fixture_stale_notice(store);
-        SportsProjection { frame, actions }
+
+        let mut preview_identity = None;
+        let (preview, rail) = self
+            .wide
+            .and_then(|wide| {
+            wide.try_with(|chrome| {
+                let layout = (chrome.layout)();
+                let playing = (chrome.playing)();
+                let can_open = playing && !chrome.has_fixture;
+                let live_label = if playing {
+                    (chrome.label)()
+                } else {
+                    String::new()
+                };
+                if can_open {
+                    preview_identity = Some(live_label.clone());
+                }
+                let open_action = if can_open {
+                    register(Action::ReturnToPlayer(live_label.clone()))
+                } else {
+                    0
+                };
+                let caption = if !playing {
+                    String::new()
+                } else if !chrome.has_fixture && header.hint == Some(HubHint::FullScreen) {
+                    tr(if ui_kit::touch_surface() {
+                        "Current preview"
+                    } else {
+                        "Preview · OK for full screen"
+                    })
+                    .to_owned()
+                } else if !chrome.has_fixture && header.generic_caption {
+                    tr("Current preview").to_owned()
+                } else {
+                    live_label
+                };
+                let rail_expanded = matches!(pane, Pane::Rail(_));
+                let back_shown = store.exploring() || !rail_expanded;
+                let back_action = if back_shown {
+                    register(Action::Back)
+                } else {
+                    0
+                };
+                let back_icon = ImageSrc::svg_markup(
+                    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24' \
+                     fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' \
+                     stroke-linejoin='round'><path d='M15 4.5L7.5 12l7.5 7.5'/></svg>",
+                );
+                let preview = SportsPreview {
+                    width: layout.preview.0,
+                    height: layout.preview.1,
+                    playing,
+                    can_open,
+                    open_label: tr("Back to the player").to_owned(),
+                    open_action,
+                    idle_label: tr("Nothing playing").to_owned(),
+                    idle_background: css(rgb(chrome.kit.with_theme(|t| t.guide().cell))),
+                    caption,
+                    caption_font_family: crate::kit::fonts::SANS.to_owned(),
+                    caption_font_size: chrome.size.text_px(LIST_ITEM).0,
+                    caption_pad_x: chrome.size.of(10.0),
+                    caption_pad_y: chrome.size.of(4.0),
+                    back_shown,
+                    back_label: tr("Back").to_owned(),
+                    back_action,
+                    back_background: css(tint(
+                        chrome.kit.with_theme(|t| t.background.panel),
+                        0xE0,
+                    )),
+                    back_icon,
+                    back_left: 20.0 - PREVIEW_MARGIN,
+                    back_top: 16.0 - PREVIEW_MARGIN,
+                    back_size: TOUCH,
+                };
+
+                let rail_visible = !store.exploring();
+                let items = store.rail_items();
+                let inset = safe_area();
+                let available = crate::kit::viewport::size().height.0
+                    - layout.height
+                    - inset.top.0
+                    - inset.bottom.0
+                    - 16.0;
+                let base_height = nav_rail::item_height_for(available, items.len());
+                let rows = if rail_visible {
+                    items
+                        .into_iter()
+                        .map(|item| {
+                            let selected = item == RailItem::Sports;
+                            let touch_sports = nav_rail::touch_sports(item, rail_expanded);
+                            let action = register(Action::ChooseDestination(item));
+                            SportsRailItem {
+                                action,
+                                label: nav_rail::label(item).to_owned(),
+                                icon: nav_rail::icon(item),
+                                bottom: item.at_bottom(),
+                                selected,
+                                color: css(nav_rail::item_color(chrome.kit, false, selected)),
+                                background: css(rgba(0)),
+                                height: nav_rail::button_height(base_height, touch_sports),
+                                side_margin: nav_rail::side_margin(touch_sports),
+                            }
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let rail = SportsRail {
+                    visible: rail_visible,
+                    expanded: rail_expanded,
+                    width: if rail_expanded {
+                        chrome.size.of(nav_rail::RAIL_OPEN_W)
+                    } else {
+                        nav_rail::RAIL_W
+                    },
+                    background: css(rgb(chrome.kit.with_theme(|t| t.background.panel))),
+                    gap: chrome.size.of(nav_rail::ITEM_GAP),
+                    margin: nav_rail::ITEM_MARGIN,
+                    padding: nav_rail::ITEM_PADDING,
+                    radius: RADIUS,
+                    icon_size: base_height.min(nav_rail::ICON),
+                    text_size: nav_rail::text_size(chrome.size, base_height).0,
+                    font_family: crate::kit::fonts::SANS.to_owned(),
+                    rows,
+                };
+                (preview, rail)
+            })
+        })
+        .unwrap_or_default();
+        frame.preview = preview;
+        frame.rail = rail;
+        SportsProjection {
+            frame,
+            actions,
+            preview_identity,
+            replay_shielded,
+        }
+    }
+
+    pub(crate) fn paint_focus(self, frame: &mut SportsFrame) {
+        let Some(kit) = self.wide.and_then(|w| w.try_with(|c| c.kit)) else {
+            return;
+        };
+        if !frame.rail.visible || frame.rail.rows.is_empty() {
+            return;
+        }
+        let Pane::Rail(focused_item) = self.store.pane() else {
+            return;
+        };
+        let focused_label = nav_rail::label(focused_item);
+        for row in &mut frame.rail.rows {
+            if row.label == focused_label {
+                row.color = css(nav_rail::item_color(kit, true, row.selected));
+                row.background = css(rgb(FOCUSED_CELL));
+            }
+        }
     }
 }

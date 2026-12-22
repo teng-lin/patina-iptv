@@ -3531,17 +3531,61 @@ fn mixed_sports_keeps_peer_navigation_local_and_survives_surface_reuse() {
     sports_ready(app, PEER);
     let peer_show = control(PEER, "Show scores");
     step(app.wait_for(&peer_show));
-    if !projected {
-        assert!(
-            !app.screen()
-                .matches("id:auxiliary-player-1 >> id:tsx-sports")
-                .unwrap()
-        );
-    }
+    let preview_sel = |window| {
+        let section = if projected {
+            " >> id:tsx-sports-preview"
+        } else {
+            ""
+        };
+        format!("{window} >> id:sports-screen{section} >> id:sports-preview")
+    };
+    let rail_sel = |window, label| {
+        let section = if projected {
+            " >> id:tsx-sports-rail"
+        } else {
+            ""
+        };
+        format!(
+            "{window} >> id:sports-screen{section} >> id:sports-navigation-rail >> role:tab[{label}]"
+        )
+    };
+    step(app.wait_for(&preview_sel(PEER)));
+    step(app.wait_for(&rail_sel(PEER, "Sports hub")));
+    assert!(
+        app.screen()
+            .accessibility_state(&rail_sel(PEER, "Sports hub"))
+            .unwrap()
+            .selected,
+        "peer Sports rail tab must expose selected state"
+    );
+    assert!(
+        app.screen()
+            .accessibility_state(&preview_sel(PEER))
+            .unwrap()
+            .disabled,
+        "idle peer Sports preview must expose disabled state"
+    );
     open(app, MAIN);
     sports_ready(app, MAIN);
     let main_show = control(MAIN, "Show scores");
     step(app.wait_for(&main_show));
+    step(app.wait_for(&preview_sel(MAIN)));
+    step(app.wait_for(&rail_sel(MAIN, "Sports hub")));
+    assert!(
+        app.screen()
+            .accessibility_state(&rail_sel(MAIN, "Sports hub"))
+            .unwrap()
+            .selected,
+        "main Sports rail tab must expose selected state"
+    );
+
+    // Rail navigation on PEER returns PEER to Live TV while MAIN stays on Sports.
+    step(app.press(&rail_sel(PEER, "Live TV")));
+    step(app.wait_for_gone("id:auxiliary-player-1 >> id:sports-screen", WAIT));
+    step(app.wait_for(&main_show));
+    open(app, PEER);
+    sports_ready(app, PEER);
+    step(app.wait_for(&peer_show));
 
     // Score visibility is shared. Opening Search is local to its Sports window.
     step(app.press(&peer_show));
@@ -3570,6 +3614,8 @@ fn mixed_sports_keeps_peer_navigation_local_and_survives_surface_reuse() {
     step(app.wait_for("id:auxiliary-player-2 >> id:guide-ui"));
     open(app, REPLACEMENT);
     sports_ready(app, REPLACEMENT);
+    step(app.wait_for(&preview_sel(REPLACEMENT)));
+    step(app.wait_for(&rail_sel(REPLACEMENT, "Sports hub")));
     step(app.press(&control(REPLACEMENT, "Hide scores")));
     step(app.wait_for(&control(REPLACEMENT, "Show scores")));
     step(app.wait_for(&main_show));
