@@ -348,126 +348,126 @@ impl Model {
         let (preview, rail) = self
             .wide
             .and_then(|wide| {
-            wide.try_with(|chrome| {
-                let layout = (chrome.layout)();
-                let playing = (chrome.playing)();
-                let target = if playing && !chrome.has_fixture {
-                    (chrome.target)()
-                } else {
-                    None
-                };
-                let can_open = target.is_some();
-                preview_target = target;
-                let open_action =
-                    target.map_or(0, |target| register(Action::ReturnToPlayer(target)));
-                let live_label = if playing {
-                    (chrome.label)()
-                } else {
-                    String::new()
-                };
-                let caption = if !playing {
-                    String::new()
-                } else if !chrome.has_fixture && header.hint == Some(HubHint::FullScreen) {
-                    tr(if ui_kit::touch_surface() {
-                        "Current preview"
+                wide.try_with(|chrome| {
+                    let layout = (chrome.layout)();
+                    let playing = (chrome.playing)();
+                    let target = if playing && !chrome.has_fixture {
+                        (chrome.target)()
                     } else {
-                        "Preview · OK for full screen"
-                    })
-                    .to_owned()
-                } else if !chrome.has_fixture && header.generic_caption {
-                    tr("Current preview").to_owned()
-                } else {
-                    live_label
-                };
-                let rail_expanded = matches!(pane, Pane::Rail(_));
-                let back_shown = store.exploring() || !rail_expanded;
-                let back_action = if back_shown {
-                    register(Action::Back)
-                } else {
-                    0
-                };
-                let back_icon = ui_kit::back_chevron();
-                let preview = SportsPreview {
-                    width: layout.preview.0,
-                    height: layout.preview.1,
-                    playing,
-                    can_open,
-                    open_label: tr("Back to the player").to_owned(),
-                    open_action,
-                    idle_label: tr("Nothing playing").to_owned(),
-                    idle_background: css(rgb(chrome.kit.with_theme(|t| t.guide().cell))),
-                    caption,
-                    caption_font_family: crate::kit::fonts::SANS.to_owned(),
-                    caption_font_size: chrome.size.text_px(LIST_ITEM).0,
-                    caption_pad_x: chrome.size.of(10.0),
-                    caption_pad_y: chrome.size.of(4.0),
-                    back_shown,
-                    back_label: tr("Back").to_owned(),
-                    back_action,
-                    back_background: css(tint(
-                        chrome.kit.with_theme(|t| t.background.panel),
-                        0xE0,
-                    )),
-                    back_icon,
-                    back_left: 20.0 - PREVIEW_MARGIN,
-                    back_top: 16.0 - PREVIEW_MARGIN,
-                    back_size: TOUCH,
-                };
-
-                let rail_visible = !store.exploring();
-                let items = store.rail_items();
-                let inset = safe_area();
-                let available = crate::kit::viewport::size().height.0
-                    - layout.height
-                    - inset.top.0
-                    - inset.bottom.0
-                    - 16.0;
-                let base_height = nav_rail::item_height_for(available, items.len());
-                let rows = if rail_visible {
-                    items
-                        .into_iter()
-                        .map(|item| {
-                            let selected = item == RailItem::Sports;
-                            let touch_sports = nav_rail::touch_sports(item, rail_expanded);
-                            let action = register(Action::ChooseDestination(item));
-                            SportsRailItem {
-                                action,
-                                label: nav_rail::label(item).to_owned(),
-                                icon: nav_rail::icon(item),
-                                bottom: item.at_bottom(),
-                                selected,
-                                color: css(nav_rail::item_color(chrome.kit, false, selected)),
-                                background: css(rgba(0)),
-                                height: nav_rail::button_height(base_height, touch_sports),
-                                side_margin: nav_rail::side_margin(touch_sports),
-                            }
+                        None
+                    };
+                    let can_open = target.is_some();
+                    preview_target = target;
+                    let open_action =
+                        target.map_or(0, |target| register(Action::ReturnToPlayer(target)));
+                    let live_label = if playing {
+                        (chrome.label)()
+                    } else {
+                        String::new()
+                    };
+                    let caption = if !playing {
+                        String::new()
+                    } else if !chrome.has_fixture && header.hint == Some(HubHint::FullScreen) {
+                        tr(if ui_kit::touch_surface() {
+                            "Current preview"
+                        } else {
+                            "Preview · OK for full screen"
                         })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                let rail = SportsRail {
-                    visible: rail_visible,
-                    expanded: rail_expanded,
-                    width: if rail_expanded {
-                        chrome.size.of(nav_rail::RAIL_OPEN_W)
+                        .to_owned()
+                    } else if !chrome.has_fixture && header.generic_caption {
+                        tr("Current preview").to_owned()
                     } else {
-                        nav_rail::RAIL_W
-                    },
-                    background: css(rgb(chrome.kit.with_theme(|t| t.background.panel))),
-                    gap: chrome.size.of(nav_rail::ITEM_GAP),
-                    margin: nav_rail::ITEM_MARGIN,
-                    padding: nav_rail::ITEM_PADDING,
-                    radius: RADIUS,
-                    icon_size: base_height.min(nav_rail::ICON),
-                    text_size: nav_rail::text_size(chrome.size, base_height).0,
-                    font_family: crate::kit::fonts::SANS.to_owned(),
-                    rows,
-                };
-                (preview, rail)
+                        live_label
+                    };
+                    let rail_expanded = matches!(pane, Pane::Rail(_));
+                    let back_shown = store.exploring() || !rail_expanded;
+                    let back_action = if back_shown {
+                        register(Action::Back)
+                    } else {
+                        0
+                    };
+                    let back_icon = ui_kit::back_chevron();
+                    let preview = SportsPreview {
+                        width: layout.preview.0,
+                        height: layout.preview.1,
+                        playing,
+                        can_open,
+                        open_label: tr("Back to the player").to_owned(),
+                        open_action,
+                        idle_label: tr("Nothing playing").to_owned(),
+                        idle_background: css(rgb(chrome.kit.with_theme(|t| t.guide().cell))),
+                        caption,
+                        caption_font_family: crate::kit::fonts::SANS.to_owned(),
+                        caption_font_size: chrome.size.text_px(LIST_ITEM).0,
+                        caption_pad_x: chrome.size.of(10.0),
+                        caption_pad_y: chrome.size.of(4.0),
+                        back_shown,
+                        back_label: tr("Back").to_owned(),
+                        back_action,
+                        back_background: css(tint(
+                            chrome.kit.with_theme(|t| t.background.panel),
+                            0xE0,
+                        )),
+                        back_icon,
+                        back_left: 20.0 - PREVIEW_MARGIN,
+                        back_top: 16.0 - PREVIEW_MARGIN,
+                        back_size: TOUCH,
+                    };
+
+                    let rail_visible = !store.exploring();
+                    let items = store.rail_items();
+                    let inset = safe_area();
+                    let available = crate::kit::viewport::size().height.0
+                        - layout.height
+                        - inset.top.0
+                        - inset.bottom.0
+                        - 16.0;
+                    let base_height = nav_rail::item_height_for(available, items.len());
+                    let rows = if rail_visible {
+                        items
+                            .into_iter()
+                            .map(|item| {
+                                let selected = item == RailItem::Sports;
+                                let touch_sports = nav_rail::touch_sports(item, rail_expanded);
+                                let action = register(Action::ChooseDestination(item));
+                                SportsRailItem {
+                                    action,
+                                    label: nav_rail::label(item).to_owned(),
+                                    icon: nav_rail::icon(item),
+                                    bottom: item.at_bottom(),
+                                    selected,
+                                    color: css(nav_rail::item_color(chrome.kit, false, selected)),
+                                    background: css(rgba(0)),
+                                    height: nav_rail::button_height(base_height, touch_sports),
+                                    side_margin: nav_rail::side_margin(touch_sports),
+                                }
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let rail = SportsRail {
+                        visible: rail_visible,
+                        expanded: rail_expanded,
+                        width: if rail_expanded {
+                            chrome.size.of(nav_rail::RAIL_OPEN_W)
+                        } else {
+                            nav_rail::RAIL_W
+                        },
+                        background: css(rgb(chrome.kit.with_theme(|t| t.background.panel))),
+                        gap: chrome.size.of(nav_rail::ITEM_GAP),
+                        margin: nav_rail::ITEM_MARGIN,
+                        padding: nav_rail::ITEM_PADDING,
+                        radius: RADIUS,
+                        icon_size: base_height.min(nav_rail::ICON),
+                        text_size: nav_rail::text_size(chrome.size, base_height).0,
+                        font_family: crate::kit::fonts::SANS.to_owned(),
+                        rows,
+                    };
+                    (preview, rail)
+                })
             })
-        })
-        .unwrap_or_default();
+            .unwrap_or_default();
         frame.preview = preview;
         frame.rail = rail;
         SportsProjection {
