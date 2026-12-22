@@ -344,6 +344,8 @@ pub(crate) struct Service {
     pub(crate) guide_checks: super::guide_checks::Mirror,
     #[cfg(feature = "test-support")]
     pub(crate) hooks: super::workers::Hooks,
+    #[cfg(all(test, feature = "test-support"))]
+    boundary_holds: OnceLock<crate::boundary_delay::Controller>,
     #[cfg(feature = "test-support")]
     pub(crate) reads: AtomicU64,
 }
@@ -382,6 +384,8 @@ impl Service {
             guide_checks: Default::default(),
             #[cfg(feature = "test-support")]
             hooks: Default::default(),
+            #[cfg(all(test, feature = "test-support"))]
+            boundary_holds: OnceLock::new(),
             #[cfg(feature = "test-support")]
             reads: AtomicU64::new(0),
         }
@@ -851,6 +855,26 @@ async fn cooperative_import_turn<'a>(
 }
 
 impl Services {
+    /// Arm a hold for this owner in an in-process runtime unit test.
+    #[cfg(all(test, feature = "test-support"))]
+    pub(crate) fn hold_boundary(
+        &self,
+        operation: &str,
+        phase: &str,
+    ) -> crate::boundary_delay::BoundaryHold {
+        self.service
+            .boundary_holds
+            .get_or_init(|| crate::boundary_delay::Controller::new(Default::default()))
+            .hold_next(operation, phase)
+    }
+
+    #[cfg(all(test, feature = "test-support"))]
+    pub(crate) async fn wait_for_boundary_hold(&self, operation: &str, phase: &str) {
+        if let Some(holds) = self.service.boundary_holds.get() {
+            holds.wait(operation, phase, None).await;
+        }
+    }
+
     pub(crate) fn parental(&self) -> ParentalRepo {
         ParentalRepo {
             services: self.clone(),

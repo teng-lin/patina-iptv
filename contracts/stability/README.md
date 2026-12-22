@@ -350,12 +350,13 @@ that the OS schedules a wake or that every caller reaches these sequences.
 
 [Clock](src/Clock.antt) proves the exact future-timestamp predicate and checks both stamps independently. If both writes precede publication, and the consumer samples the same nondecreasing host clock after publication, neither stamp is in the future. [Report](src/Report.antt) shows how any fixed lead can be exceeded. The mutation suite drops the progress check and separately freezes the import stamp. These are model results. The two lineup tests exercise the handoff in Rust with the consumer initially five seconds behind. The assumptions exclude backward host clock jumps and a new publication between synchronization and the read.
 
-The table covers all 15 direct settings in `crates/iptv-app/tests/app`. Each helper entry includes its callers. Recheck affected callers when adding a setting or changing a fixture. A scheduled fixture's lead is a conditional assumption, including on relaunch.
+The table covers all 16 direct settings in `crates/iptv-app/tests/app`. Each helper entry includes its callers. Recheck affected callers when adding a setting or changing a fixture. A scheduled fixture's lead is a conditional assumption, including on relaunch.
 
 | File and setting owner | Clock relationship and review finding |
 | --- | --- |
 | `recordings.rs::stationary_long_press_keeps_the_airing_across_guide_rollover` | Local fixture starts before noon. The assertion concerns guide rollover and has no Sports freshness dependency. |
-| `sports_admission_pins.rs::a_parental_lock_during_an_in_flight_read_does_not_cache_the_old_snapshot` | Initial banner publication can precede clock alignment. It checks receipt only. The parked read follows a 300 s jump and tests parental revision invalidation. |
+| `sports_admission_pins.rs::a_parental_lock_during_an_in_flight_read_does_not_cache_the_old_snapshot` | The initial cacheable banner read establishes readiness. The parked read follows a 300 s jump and tests parental revision invalidation, waiting for a cacheable read under the current revision. |
+| `sports_admission_pins.rs::a_parental_lock_during_a_truncated_read_accepts_the_locked_retry` | Uses the same 300 s jump and parked read, forces truncation and observes the usable locked-revision retry before hub entry. |
 | `sports_final_cutoffs.rs::check` | Generated final scenarios use UTC kickoff or 24-hour boundaries. They test final visibility independently of live guide verification. |
 | `sports_lineup.rs::a_channel_confirmed_from_the_guide_and_the_strip` | The former startup clock could leave Game Check in control. Synchronize after guide publication, before selecting a feed. |
 | `sports_lineup.rs::a_sports_refresh_keeps_the_groups_column_open_in_a_games_guide` | Same startup helper. Keep the subsequent 61 s refresh jump separate. |
