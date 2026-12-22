@@ -12,6 +12,12 @@ import build_desktop
 from build_desktop import build_plan, publish, resolve_options, resolve_profile
 
 
+SCREENS_BUNDLE = (
+    b'const status = () => View({testID:"tsx-player-status"});'
+    b'const recovery = () => View({testID:"tsx-startup-recovery"});'
+    b'MixedRoot({renderPlayerStatus:status,renderStartupRecovery:recovery});'
+)
+
 
 class DesktopArtifact(unittest.TestCase):
     def setUp(self):
@@ -255,6 +261,8 @@ class DesktopArtifact(unittest.TestCase):
         (self.stage / "bundle.js").write_bytes((self.output.parent / "bundle.js").read_bytes())
 
         self.output.write_bytes(b"known good")
+        (self.stage / "bundle.js").write_bytes(SCREENS_BUNDLE)
+        self.binary.write_bytes(b"header:" + SCREENS_BUNDLE + b":footer")
         self.dep.write_text(self._screens_deps())
         self.artifact["features"] = ["mixed-ui", "mixed-screens"]
         (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
@@ -269,7 +277,11 @@ class DesktopArtifact(unittest.TestCase):
         release_dir = self.root / "cargo" / "release"
         release_dir.mkdir(parents=True)
         release_bin = release_dir / "iptv-app"
-        release_bin.write_bytes(b"header:expected script:footer")
+        script = SCREENS_BUNDLE.replace(
+            b"renderPlayerStatus:status", b'"renderPlayerStatus" : status'
+        ).replace(b"renderStartupRecovery:recovery", b"'renderStartupRecovery': recovery")
+        (self.stage / "bundle.js").write_bytes(script)
+        release_bin.write_bytes(b"header:" + script + b":footer")
         release_bin.with_suffix(".d").write_text(self._screens_deps())
         self.artifact["executable"] = str(release_bin)
         self.artifact["features"] = ["mixed-ui", "mixed-screens"]
@@ -297,6 +309,46 @@ class DesktopArtifact(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "screens bridge dependency"):
                     publish(self.stage, self.output, screens=True, entry="mixed/Lab.tsx")
                 self.assertEqual(self.output.read_bytes(), b"known good")
+
+    def test_screens_publish_rejects_missing_required_renderers(self):
+        self.artifact["features"] = ["mixed-ui", "mixed-screens"]
+        (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
+        self.dep.write_text(self._screens_deps())
+        previous_bundle = self.output.parent / "bundle.js"
+        previous_manifest = self.output.parent / "artifact.json"
+        previous_bundle.write_bytes(b"known good bundle")
+        previous_manifest.write_bytes(b"known good manifest")
+        for prop, binding, marker in (
+            (b"renderPlayerStatus", b"status", b"tsx-player-status"),
+            (b"renderStartupRecovery", b"recovery", b"tsx-startup-recovery"),
+        ):
+            assignment = prop + b":" + binding
+            for missing, script in (
+                (prop, SCREENS_BUNDLE.replace(assignment, b"unused:" + binding)),
+                (prop, SCREENS_BUNDLE.replace(assignment, prop + b":undefined")),
+                (prop, SCREENS_BUNDLE.replace(assignment, prop + b":null")),
+                (prop, SCREENS_BUNDLE.replace(assignment, prop + b":void 0")),
+                (marker, SCREENS_BUNDLE.replace(marker, marker + b"-other")),
+            ):
+                with self.subTest(missing=missing, script=script):
+                    (self.stage / "bundle.js").write_bytes(script)
+                    self.binary.write_bytes(b"header:" + script + b":footer")
+                    with self.assertRaisesRegex(ValueError, missing.decode()):
+                        publish(self.stage, self.output, screens=True)
+                    self.assertEqual(self.output.read_bytes(), b"known good")
+                    self.assertEqual(previous_bundle.read_bytes(), b"known good bundle")
+                    self.assertEqual(previous_manifest.read_bytes(), b"known good manifest")
+
+    def test_required_renderer_registry_matches_lab_sources(self):
+        lab = (build_desktop.ROOT / build_desktop.SCREENS_ENTRY).read_text()
+        for prop, binding, component in (
+            ("renderPlayerStatus", "playerStatusChrome", "PlayerStatus.tsx"),
+            ("renderStartupRecovery", "startupRecoveryChrome", "Recovery.tsx"),
+        ):
+            with self.subTest(prop=prop):
+                self.assertIn(f"{prop}={{{binding}}}", lab)
+                source = (build_desktop.ROOT / "mixed" / component).read_text()
+                self.assertIn(f'testID="{build_desktop.SCREENS_REQUIRED_RENDERERS[prop]}"', source)
 
     def test_publish_rejects_test_only_and_mismatched_features(self):
         self.dep.write_text(self._screens_deps())
