@@ -117,7 +117,7 @@ def verify(repo_root: Path, matrix_path: Path) -> list[str]:
     shell_mixed_src = (
         repo_root / "crates/iptv-app/src/shell/mixed.rs"
     ).read_text(encoding="utf-8")
-    app_tsx_src = (repo_root / "mixed/App.tsx").read_text(encoding="utf-8")
+    lab_tsx_src = (repo_root / "mixed/Lab.tsx").read_text(encoding="utf-8")
     settings_tsx_src = (repo_root / "mixed/Settings.tsx").read_text(encoding="utf-8")
     multiview_src = (
         repo_root / "crates/iptv-core/src/multiview.rs"
@@ -164,7 +164,7 @@ def verify(repo_root: Path, matrix_path: Path) -> list[str]:
                 errors.append(f"editor {eid}: missing tsx_file {tsx_rel!r}")
                 continue
             tsx_src = (repo_root / tsx_rel).read_text(encoding="utf-8")
-            # For text/vpn-link, App.tsx/Vpn.tsx route via editorFor / vpn- fallback;
+            # For text/vpn-link, Lab.tsx/Vpn.tsx route via editorFor / vpn- fallback;
             # verify either the literal form string or the delegated module symbol exists.
             if form == "text":
                 if "editorFor" not in tsx_src and "TextEditor" not in tsx_src:
@@ -197,7 +197,7 @@ def verify(repo_root: Path, matrix_path: Path) -> list[str]:
                 f"missing={sorted(actual - declared)} extra={sorted(declared - actual)}"
             )
 
-    # 5. Window slots: match MAX_SURFACES, shell/mixed.rs props, and mixed/App.tsx props/testIDs.
+    # 5. Window slots: match MAX_SURFACES, shell/mixed.rs props, and mixed/Lab.tsx props/testIDs.
     max_surfaces = _extract_max_surfaces(multiview_src)
     slots = matrix["window_slots"]
     if [s["surface"] for s in slots] != list(range(max_surfaces)):
@@ -211,16 +211,16 @@ def verify(repo_root: Path, matrix_path: Path) -> list[str]:
         tid = slot["test_id"]
         if f"pub {rprop}:" not in shell_mixed_src:
             errors.append(f"window_slot {surface}: pub {rprop} missing in shell/mixed.rs")
-        has_prop = f"{tprop}={{" in app_tsx_src
-        has_frame = f"SettingsBridge.frame({surface})" in app_tsx_src
+        has_prop = f"{tprop}={{" in lab_tsx_src
+        has_frame = f"SettingsBridge.frame({surface})" in lab_tsx_src
         has_tid = (
-            f'testID="{tid}"' in app_tsx_src
+            f'testID="{tid}"' in lab_tsx_src
             or f'"{tid}"' in settings_tsx_src
             or (surface >= 2 and "`tsx-peer-${surface}`" in settings_tsx_src)
         )
         if not (has_prop and has_frame and has_tid):
             errors.append(
-                f"window_slot {surface}: {tprop} / frame({surface}) / testID={tid} missing in mixed/App.tsx or mixed/Settings.tsx"
+                f"window_slot {surface}: {tprop} / frame({surface}) / testID={tid} missing in mixed/Lab.tsx or mixed/Settings.tsx"
             )
 
     # 6. Workflows: every referenced Rust & mixed workflow must exist in tests/app and mixed/run.sh.

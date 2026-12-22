@@ -46,7 +46,7 @@ LANE_WORKFLOWS = {
 }
 PYATV_NOTICE = "crates/iptv-cast/NOTICE-pyatv.md"
 ANDROID_SCREENS_LOCK = "tools/ci/android-screens.Cargo.lock"
-MIXED_DESKTOP_ONLY = ("mixed/App.tsx", "mixed/Lab.tsx")
+MIXED_DESKTOP_ONLY = ("mixed/Lab.tsx",)
 MIXED_MOBILE_ONLY = ("mixed/MobileScreens.tsx", "mixed/mobile_library.py")
 MIXED_DESKTOP_PACKAGING = ("mixed/build_desktop.py", "mixed/build-desktop.sh", "mixed/desktop_artifact.py",
                            "mixed/env.sh", "mixed/check-features.py")
@@ -55,8 +55,7 @@ MIXED_LINUX_PACKAGING = ("mixed/linux/package_check.py", "mixed/linux/rollback_c
 MIXED_MACOS_PACKAGING = ("mixed/macos/package.py",)
 MIXED_WINDOWS_PACKAGING = ("mixed/windows/preflight.py",)
 MIXED_ANDROID_PACKAGING = ("mixed/android/Cargo.lock", "mixed/android/Cargo.toml", "mixed/android/screens/**",
-                           "mixed/android/Screens.tsx", "mixed/android/App.tsx", "mixed/android/nsh.json",
-                           "mixed/android/tsconfig.json", "mixed/android/bridge/**",
+                           "mixed/android/Screens.tsx", "mixed/android/tsconfig.json",
                            "mixed/android/build_android.py", "mixed/android/build_host_apk.py")
 MIXED_IOS_PACKAGING = ("mixed/ios/Screens.tsx", "mixed/ios/runner/**", "mixed/ios/build_ios.py",
                        "mixed/ios/preflight.py", "mixed/ios/release-runner/**", "tools/ci/ios-release-host.py",
