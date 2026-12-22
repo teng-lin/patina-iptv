@@ -1,6 +1,7 @@
-# Wave 40 Local Mixed Qualification Runner
+# Local mixed qualification
 
-`mixed/qualify.py` provides a single, lightweight, repeatable command to verify all existing platform script tests and inventory/rollout policy checks on a local candidate without device access and without replacing `mixed/run.sh`.
+From the repository root, run the portable qualification suite and its runner
+tests:
 
 ```sh
 python3 mixed/qualify.py
@@ -8,57 +9,47 @@ python3 mixed/qualify.py --json
 python3 mixed/qualify_test.py -v
 ```
 
-## Design Principles
+The runner executes the registered Python fixture suites and live parity,
+retirement, rollout and Windows contract checks. It also checks the iOS
+preflight and macOS package command syntax. Missing, failing, empty or
+unlisted suites fail qualification. Host recommendations and retirement
+eligibility come from the [inventory](retirement-inventory.json) through
+[retirement](retirement.py) and [rollout](rollout.py). Use
+`python3 mixed/retirement.py --require-ready` as the deletion gate for the
+native Settings renderer.
 
-- **No second status registry**: Host release/pilot status and switch eligibility are read directly from `mixed/retirement-inventory.json` via `mixed/rollout.py` and `mixed/retirement.py`.
-- **Fail closed on missing or silent tests**: Fails if any expected `*_test.py` script is missing, exits non-zero, executes `0` tests, or if a new `mixed/**/*_test.py` is added without being wired into `mixed/qualify.py`.
-- **Does not replace `mixed/run.sh`**: Headless NSH/Cargo integration tests (`mixed/run.sh`, `mixed/check-bundles.sh`, `mixed/tablet-check.sh`, `mixed/remote-check.sh`) remain separate commands.
+## Evidence by check
 
-## Tested Local Fixtures vs. Unrun / Unsupported Actual Host Gates
+| Check | Evidence |
+| --- | --- |
+| `mixed/qualify.py` | Portable script fixtures, source contracts and policy. Host release and device gates are reported separately as `unrun` or `unsupported-on-host`. |
+| [Headless workflows](README.md#developer-checks) | Mounted Rust and TSX controls, simulated tablet and TV input, stale action rejection, and missing-renderer controls. |
+| [Host build paths](README.md#build-paths) | Artifact and runner checks for the selected entry. Use `python3 mixed/ios/preflight.py --screens` for the locked iOS feature graph and `python3 mixed/ios/preflight_test.py` for graph tests with a populated Cargo cache. The [opt-in iOS simulator runner](ios/README.md) has its own artifact checks. |
+| Host and device checks | Startup and installation on the intended host, physical touch and remote input, IME, assistive technology, and live services such as VPN. |
 
-Passing `python3 mixed/qualify.py` proves only that the portable unit fixtures, static contracts, and policy gates are intact. It **never** reports an unrun or unsupported actual host gate as passed:
+The runner’s iOS `unsupported-on-host` row describes device qualification
+in this command. The separate simulator and `--bundle-only` build paths
+cover their stated checks. Use the host-specific [Linux package and rollback
+checks](linux/README.md), [macOS packager](macos/package.py), and
+[Windows preflight](windows/preflight.py) for package evidence. See the
+[rollout guide](rollout.md) for the evidence needed to change a release default.
 
-| Platform | Tested Locally by `mixed/qualify.py` | Actual Host Gate Status (Not Run Here) |
-|---|---|---|
-| `linux` | `parity_test.py`, `retirement_test.py`, `rollout_test.py`, `build_desktop_test.py`, `linux/package_check_test.py`, `linux/rollback_check_test.py`, `parity.py`, `retirement.py`, `rollout.py` | `unrun` (release-signed package, physical IME, assistive technology, live VPN, and `mixed/run.sh` headless suite) |
-| `macos` | `parity_test.py`, `retirement_test.py`, `rollout_test.py`, `build_desktop_test.py`, `macos/package_test.py`, `macos/package.py --help` | `unsupported-on-host` on non-macOS (`unrun` on macOS: signed/notarized `.app`, VoiceOver, IME, multi-window runtime) |
-| `windows` | `parity_test.py`, `retirement_test.py`, `rollout_test.py`, `build_desktop_test.py`, `windows/preflight_test.py`, `windows/preflight.py contracts` | `unsupported-on-host` on non-Windows (`unrun` on Windows: native startup/WM_CLOSE, DLL load probe, Inno install/rollback, IME, Narrator/NVDA) |
-| `android` | `retirement_test.py`, `rollout_test.py`, `android/build_android_test.py`, `android/build_host_apk_test.py`, `android/vpn_check_test.py`, `retirement.py`, `rollout.py` | `unsupported-on-host` (no device access: physical tablet APK launch, touch/IME/rotation runtime, shipping release packaging) |
-| `ios` | `retirement_test.py`, `rollout_test.py`, `retirement.py`, `rollout.py` | `unsupported-on-host` (iOS/iPadOS TSX embedding unsupported; requires native Rust Settings renderer) |
+## Windows Screens installer check
 
-Run `python3 mixed/ios/preflight_test.py` separately with a clean pinned NSH sibling and a populated Cargo cache. It checks the locked normal dependency graph for both device and simulator. The portable runner checks the iOS CLI only. A passing graph check leaves actual startup and device behavior unverified.
-
-
-## Windows mixed-screens installer qualification
-
-Dispatch **Windows package check** on the candidate revision with `ui_mode=mixed-screens` and
-`repetitions=1` (up to 5). The existing Windows 2025 job has a two-hour limit and
-a separate installer-screens cache. It fetches the checksum-pinned NSH CLI,
-checks the locked Windows normal feature graph, builds the optimized desktop
-screens executable, and passes that artifact to the real Inno staging recipe.
-For a branch carrying this change while the default branch still exposes only
-the repetitions input, use explicit CLI inputs and select the published branch
-(or tag) that contains the new workflow version:
+The [Windows package check workflow](../.github/workflows/windows-package-check.yml)
+accepts `ui_mode=mixed-screens` and one to five synthetic smoke repetitions.
+Use a published candidate ref that contains the workflow inputs:
 
 ```sh
-gh workflow run windows-package-check.yml --ref <candidate-branch> -f ui_mode=mixed-screens -f repetitions=1
+gh workflow run windows-package-check.yml --ref "$candidate_ref" -f ui_mode=mixed-screens -f repetitions=1
 ```
 
-The workflow must already exist on the default branch, as it does here. Check
-that the selected run's commit matches the candidate and its build step logs
-`Windows installer renderer: mixed-screens`. An interactive default-branch
-form may omit the new input. If dispatch is rejected, no Windows proof has
-been collected.
-
-The installer is isolated under `target/windows-screens-qualification/installer`.
-The default `native` mode and the release selection remain unchanged.
-
-The stage evidence includes the builder manifest, positive preflight, and
-native-inspection negative control. The installed smoke compares the executable
-hash to the manifest, verifies the existing DLL, icon, package, close and uninstall
-contracts and waits for startup phases in a fresh synthetic profile. Collect
-the `windows-screens-stage-*` and `windows-close-evidence-*` artifacts.
-The negative control rejects the mixed executable under native inspection;
-an actual native rollback/upgrade installation, interactive screen behavior,
-physical IME, Narrator/NVDA, signing and publishing require separate evidence.
-The opt-in workflow does not change retirement eligibility.
+Verify the commit in the run and the `Windows installer renderer: mixed-screens`
+log. The job uses the pinned Windows NSH CLI and MSVC feature graph, stages the
+optimized artifact with Inno, and checks the installed executable against
+the manifest before launching it with a fresh synthetic profile.
+The installer is under `target/windows-screens-qualification/installer`.
+Collect the `windows-screens-stage-*` and `windows-close-evidence-*` artifacts
+for manifest, staging and installed startup/close evidence. Keep installation
+upgrade and rollback, interactive accessibility and signing evidence separate.
+The workflow defaults to `native`.
