@@ -23,8 +23,9 @@ percentage of user-visible screens.
 ## What changed structurally
 
 We compared the alpha source `fa5b9bc45` with the combined implementation
-at `ce2c11918`, before the final regression fixes. Run the same dependency
-scanner at both revisions and keep each graph's definition fixed.
+at `0a584e034`. A fresh scan from the six-PR integration to `70d723b72`
+after the accessibility fix confirmed the same graph counts. Keep graph
+definitions fixed when repeating the comparison.
 
 | Measure | Alpha | Integration |
 | --- | ---: | ---: |
@@ -38,10 +39,12 @@ scanner at both revisions and keep each graph's definition fixed.
 | Reachable ordered pairs across features | 2,621 | 2,621 |
 
 Removing whole hosts accounts for most of the reduction. The combined
-diff removed about 11,580 net lines. Excluding the terminal crate and
-both Tizen host directories, the diff added 1,709 net lines across
-implementation, tests, tooling and documentation. The smaller package
-surface did not untangle the root feature graph.
+diff through `70d723b72` removed 10,293 net lines. Excluding the terminal crate and
+both Tizen host directories, the diff added 2,996 net lines across
+implementation, tests, tooling and documentation. The checked-in
+operation inventory gained two references, one in the native PiP module
+and one in the Settings router. The smaller package surface did not
+untangle the root feature graph.
 
 The practical question for a new change is whether one owner can change a
 rule without coordinating callers. For example, a renderer may display a
@@ -67,10 +70,17 @@ how often an end user could encounter that ordering.
 
 ## Runtime sample
 
-On Linux under Sway, we ran embedded Screens development binaries with
-one warm-up and seven fresh launches per revision. Median readiness was
-230.7 ms versus 232.1 ms. The ranges overlapped (210.2–254.1 ms and
-210.6–319.1 ms). Median steady resident memory was 339.4 versus 337.7 MiB.
-Stripped copies measured 194.76 versus 194.49 MiB. These samples establish
-no material speed or size improvement. Release optimization, mobile devices
-and sustained playback require separate measurements.
+On Linux under Sway, we compared the alpha source and `70d723b72`
+using embedded Screens development binaries with one warm-up and seven
+fresh launches per revision in alternating order. Median readiness was
+208.6 ms versus 209.4 ms. The ranges overlapped (189.6–228.3 ms and
+188.7–209.9 ms). Median steady resident memory was 337.5 versus 337.6 MiB.
+Stripped copies measured 194.76 versus 194.50 MiB. These samples establish
+no material speed or size improvement.
+
+Two dependency-warm development builds per revision took 28.54 and 30.02
+seconds on the alpha source and 23.33 and 23.59 seconds at `0a584e034`.
+They used separate bundle paths and a shared Cargo target directory.
+Build order and host load were uncontrolled. No cold or release build
+speedup can be inferred. Release optimization, mobile devices and sustained
+playback require separate measurements.
