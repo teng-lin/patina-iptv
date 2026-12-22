@@ -371,8 +371,11 @@ fn guide_group_controls_and_channel_visibility_work_without_a_pin() {
         wait_for_editor_focus(app, "id:organization-choice-1", "Confirm");
         step(app.press_key("up"));
         wait_for_editor_focus(app, "id:organization-choice-0", "Cancel");
+        #[cfg(feature = "mixed-pilot")]
+        crate::headless::press_with_queued_mouse_move(app, "id:organization-choice-0");
+    } else {
+        step(app.press_key("enter")); // Cancel is the default.
     }
-    step(app.press_key("enter")); // Cancel is the default.
     step(app.wait_for_gone("text:Confirm", Duration::from_secs(5)));
     assert!(checked(nsh_core::Checked::True)(app.screen()));
     step(app.press("id:organization-row-1"));
