@@ -556,6 +556,36 @@ fn mixed_mobile_playback_controls_keep_the_native_player_and_overlays() {
             "id:player-actions >> text:More controls"
         };
         step(app.wait_for(more));
+        let mixed_body = mixed && std::env::var_os("PATINA_NATIVE_PLAYER_INFO").is_none();
+        let header = if mixed_body {
+            "id:tsx-player-info-header"
+        } else {
+            "id:player-card"
+        };
+        step(app.wait_for(header));
+        if !mixed_body {
+            assert!(!app.screen().matches("id:tsx-player-info-header").unwrap());
+        }
+        step(app.wait_for(&format!("{header} >> text:/Local A$/")));
+        let timeline = "id:player-card >> id:player-time-line";
+        step(app.wait_for(timeline));
+        let timeline_node = app.screen().id(timeline).unwrap();
+        crate::rate_match::send(
+            app,
+            "video-player",
+            "format",
+            serde_json::json!({ "fps": 50.0, "channels": 6 }),
+        );
+        step(app.wait_for(&format!("{header} >> text:50 fps")));
+        crate::rate_match::send(
+            app,
+            "video-player",
+            "format",
+            serde_json::json!({ "fps": 25.0, "channels": 2 }),
+        );
+        step(app.wait_for(&format!("{header} >> text:25 fps")));
+        step(app.wait_for_gone(&format!("{header} >> text:50 fps"), WAIT));
+        assert_eq!(app.screen().id(timeline), Ok(timeline_node));
         if !mixed {
             assert!(
                 !app.screen().matches("id:tsx-player-panel").unwrap(),

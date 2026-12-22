@@ -60,7 +60,8 @@ EDITOR_RENDERER_PROPS = (
 EDITOR_FRAME_CALLS = ()
 EDITOR_PEER_MARKERS = ("guideAssignPeer", "channelPickerPeer")
 PLAYBACK_TSX = (
-    "PlayBar.tsx", "PlayerPanels.tsx", "PlayerStatus.tsx", "Multiview.tsx", "Notifications.tsx", "ToastBubble.tsx",
+    "PlayBar.tsx", "PlayerPanels.tsx", "PlayerStatus.tsx", "PlayerInfo.tsx", "Multiview.tsx",
+    "Notifications.tsx", "ToastBubble.tsx",
     "GameCheck.tsx", "CastPairing.tsx", "Parental.tsx", "Vod.tsx",
 )
 PLAYBACK_PILOTS = (
@@ -72,6 +73,7 @@ PLAYBACK_SLOTS = {
     "playBar": "tsx-play-bar-host",
     "playerPanel": "tsx-player-panel-host",
     "renderPlayerStatus": "tsx-player-status",
+    "renderPlayerInfo": "tsx-player-info-header",
     "multiviewMenu": "tsx-multiview-menu",
     "gameCheck": "tsx-game-check",
     "toast": "tsx-toast-host",
@@ -81,7 +83,7 @@ PLAYBACK_SLOTS = {
     "parental": "tsx-parental",
     "renderVodDetail": "tsx-vod-detail",
 }
-PLAYBACK_RENDERER_PROPS = ("renderPlayerStatus", "renderVodDetail")
+PLAYBACK_RENDERER_PROPS = ("renderPlayerStatus", "renderVodDetail", "renderPlayerInfo")
 PLAYBACK_FRAME_CALLS = (
     "PlayBarPilot.frame(0)", "PlayerPanelsPilot.frame(0)", "MultiviewPilot.frame()",
     "NotificationsPilot.toast(0)", "NotificationsPilot.warning()", "NotificationsPilot.trial()",
@@ -251,7 +253,9 @@ SCREENS_BUNDLE_MARKERS = (
     *RECORDINGS_RENDERER, "renderSports", *EDITOR_RENDERER_PROPS,
     *NAVIGATION_RENDERER_PROPS, *PLAYBACK_RENDERER_PROPS, *MOBILE_CONTENT_MARKERS,
 )
+DESKTOP_PIP_MARKERS = ("renderPipControls", "PipControlsPilot", "pipControlsChrome", "tsx-pip-controls")
 DESKTOP_BUNDLE_MARKERS = (
+    *DESKTOP_PIP_MARKERS,
     "nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
     "NativeChannelList", *PLAYBACK_PEER_MARKERS, *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
     *DESKTOP_NAVIGATION_MARKERS, *SPORTS_STALE_MARKERS,

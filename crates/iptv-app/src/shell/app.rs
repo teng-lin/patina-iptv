@@ -436,7 +436,7 @@ fn ready_app(
                     .test_id("main-pip")
                     .absolute()
                     .inset_0()
-                    .child(pip_window::chrome(pip, touch))
+                    .child(pip_window::chrome(0, pip, touch))
             },
         ))
 }
@@ -1314,7 +1314,22 @@ fn ui_layers(
                         )
                     }
                 })
-                .child(player_panels::layer(panels, kit, touch, panel_actions)),
+                .child(player_panels::layer(
+                    panels,
+                    kit,
+                    touch,
+                    {
+                        #[cfg(feature = "mixed-screens")]
+                        {
+                            crate::mixed::player_info_body(surface)
+                        }
+                        #[cfg(not(feature = "mixed-screens"))]
+                        {
+                            player_panels::InfoBody::default()
+                        }
+                    },
+                    panel_actions,
+                )),
         )
         .child({
             #[cfg(feature = "mixed-screens")]

@@ -22,8 +22,6 @@ http://stream.example.test/one.m3u8
 http://stream.example.test/two.m3u8
 ";
 
-const CONTROLS: &str = "id:pip-back";
-
 fn step(r: Result<(), String>) {
     r.unwrap_or_else(|e| panic!("{e}"));
 }
@@ -33,8 +31,16 @@ fn pip_open(app: &mut Headless) -> bool {
     app.window_state("pip").unwrap().is_none() && app.screen().matches("id:pip-video").unwrap()
 }
 
+fn controls_selector() -> &'static str {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        "id:tsx-pip-controls >> id:pip-back"
+    } else {
+        "id:pip-back"
+    }
+}
+
 fn shows_controls(app: &Headless) -> bool {
-    app.screen().matches(CONTROLS).unwrap()
+    app.screen().matches(controls_selector()).unwrap()
 }
 
 #[test]
@@ -44,7 +50,19 @@ fn the_pip_windows_controls_follow_the_pointer() {
         viewport: Size::new(px(960.0), px(540.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
-    config.environment.os = Os::Linux;
+    config.environment.os = if cfg!(target_os = "macos") {
+        Os::MacOs
+    } else {
+        Os::Linux
+    };
+    #[cfg(feature = "mixed-pilot")]
+    let mounted = crate::headless::mount_mixed_bundle(&mut config);
+    #[cfg(not(feature = "mixed-pilot"))]
+    let mounted = false;
+    assert!(
+        std::env::var_os("PATINA_LAB_SLOTS").is_none() || mounted,
+        "PATINA_LAB_SLOTS=1 requires PATINA_MIXED_BUNDLE"
+    );
     let mut app = Headless::start_controlled(config).unwrap();
     app.on_pick(|_| {
         vec![PickedFile::new(
@@ -89,21 +107,38 @@ fn the_pip_windows_controls_follow_the_pointer() {
 
     // Over the video: the controls; the pointer resting (on one of them):
     // they hide by themselves.
+    let controls = controls_selector();
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
     step(app.hover("id:pip-video"));
-    step(app.wait_for(CONTROLS));
-    step(app.hover(CONTROLS));
+    step(app.wait_for(controls));
+    if !mixed {
+        assert!(
+            !app.screen().matches("id:tsx-pip-controls").unwrap(),
+            "native fallback must not mount TSX PiP controls"
+        );
+    }
+    let background = |app: &Headless| {
+        app.screen()
+            .view_style(controls)
+            .unwrap()
+            .unwrap()
+            .background_color
+    };
+    assert_eq!(background(&app), Some(0x00000099));
+    step(app.hover(controls));
+    assert_eq!(background(&app), Some(0x303030e0));
     step(app.run_for(Duration::from_millis(HIDE_AFTER_MS - 1)));
     assert!(shows_controls(&app));
     step(app.run_until(
         "pointer controls hide on the next frame",
         Duration::from_millis(100),
-        |screen| !screen.matches(CONTROLS).unwrap(),
+        |screen| !screen.matches(controls).unwrap(),
     ));
     assert!(pip_open(&mut app));
 
     // Moving again shows them.
     step(app.hover("id:pip-video"));
-    step(app.wait_for(CONTROLS));
+    step(app.wait_for(controls));
 
     // One click, and another well after it: two clicks, not a double
     // click (the window stays); the video drags the window again between.
@@ -115,4 +150,25 @@ fn the_pip_windows_controls_follow_the_pointer() {
     assert!(pip_open(&mut app), "not a double click");
     step(app.run_for(Duration::from_millis(DOUBLE_CLICK_MS + 1)));
     assert!(pip_open(&mut app));
+
+    // Back button exits PiP cleanly, and re-entering PiP mounts a fresh hover session.
+    step(app.hover("id:pip-video"));
+    step(app.wait_for(controls));
+    step(app.press(controls));
+    step(app.wait_for_gone("id:pip-video", Duration::from_secs(5)));
+    assert!(!pip_open(&mut app));
+
+    // Re-enter PiP (window replacement / fresh mount) and verify hover controls work again.
+    step(app.press_key("m"));
+    step(app.wait_for("text:Picture in picture"));
+    for _ in 0..4 {
+        step(app.press_key("right"));
+    }
+    step(app.press_key("enter"));
+    step(app.wait_for("id:pip-video"));
+    assert!(pip_open(&mut app));
+    step(app.hover("id:pip-video"));
+    step(app.wait_for(controls));
+    step(app.press(controls));
+    step(app.wait_for_gone("id:pip-video", Duration::from_secs(5)));
 }

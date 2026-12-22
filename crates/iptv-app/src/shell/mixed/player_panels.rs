@@ -1,8 +1,8 @@
 //! NSH transport for a window's mounted player Info action panel and status overlay.
 
 use crate::kit::facts::TouchHook;
-pub use crate::playback::player_panels::PlayerStatusFrame;
 use crate::playback::player_panels::pilot::{Model, PlayerPanelFrame, Projection};
+pub use crate::playback::player_panels::{PlayerInfoFrame, PlayerStatusFrame};
 use crate::playback::player_panels::{StatusActionIdentity, StatusActionStamp, StatusModel};
 use nsh_core::prelude::*;
 

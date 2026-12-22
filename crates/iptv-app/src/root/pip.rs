@@ -24,6 +24,11 @@ pub(crate) fn build_pip_store(owner: Owner, is_main_window: bool) -> PipStore {
             video_size: Rc::new(move || {
                 crate::root::player::try_player(owner).and_then(|p| p.main().size.get())
             }),
+            #[cfg(feature = "mixed-screens")]
+            playback_identity: Rc::new(move || {
+                let stream = crate::root::player::try_player(owner)?.main();
+                Some((stream.health.try_get()?.session(), stream.token.try_get()?))
+            }),
             listen_choice: Rc::new(move || crate::wiring::listen::choice(owner)),
             listen_heard: Rc::new(move || crate::wiring::listen::heard_alone(owner)),
             listen_sounding: Rc::new(move || crate::wiring::listen::sounding(owner)),

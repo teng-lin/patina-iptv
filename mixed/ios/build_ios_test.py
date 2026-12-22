@@ -10,9 +10,10 @@ import unittest
 from unittest import mock
 
 import build_ios
-from mixed.desktop_artifact import REQUIRED_SCREENS_RENDERERS
+from mixed.desktop_artifact import SHARED_SCREENS_RENDERERS
 from mixed.mobile_library import (
-    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, ANDROID_UPDATES_MARKERS, DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS,
+    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, ANDROID_UPDATES_MARKERS, DESKTOP_NAVIGATION_MARKERS, DESKTOP_PIP_MARKERS,
+    EDITOR_SLOTS,
     MOBILE_RENDERER_MARKERS, MOBILE_CONTENT_MARKERS, MOBILE_MARKERS, MOBILE_PILOTS,
     MOBILE_SLOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS, SPORTS_STALE_MARKERS,
     RECOVERY_BRIDGE_MARKERS, RECOVERY_IDS, RECOVERY_MARKERS,
@@ -134,7 +135,7 @@ class ArtifactIdentity(unittest.TestCase):
             '"tsx-recordings"; "recording-delete-confirmation";'
             "renderSports; renderSearchTitle; renderSearchControls; renderSearchHint; "
             "renderSearchHistory; renderSearchResults; renderGuideInspect; "
-            "renderMissingFavoritesBanner; renderPlayerStatus; "
+            "renderMissingFavoritesBanner; renderPlayerStatus; renderPlayerInfo; "
             '"missing-favorites-review"; "missing-favorites-dismiss"; '
             "renderGuideAssignTitle; renderGuideAssignActions; "
             "renderChannelPickerTitle; renderChannelPickerActions; "
@@ -146,7 +147,7 @@ class ArtifactIdentity(unittest.TestCase):
                 *RECOVERY_BRIDGE_MARKERS,
                 *(f"`{id_}`" for id_ in (*MOBILE_SLOTS.values(), *RECOVERY_IDS)),
                 *(f"`{marker}`" for marker in MOBILE_CONTENT_MARKERS),
-            )) + ";({" + ",".join(f"{prop}:renderer" for prop, _ in REQUIRED_SCREENS_RENDERERS) + "});"
+            )) + ";({" + ",".join(f"{prop}:renderer" for prop, _ in SHARED_SCREENS_RENDERERS) + "});"
         )
         with tempfile.TemporaryDirectory() as scratch:
             bundle = Path(scratch)
@@ -194,7 +195,7 @@ class ArtifactIdentity(unittest.TestCase):
                     js.write_text(screens.replace(literal, ""))
                     with self.assertRaisesRegex(ValueError, f"missing {marker}"):
                         build_ios.check_bundle(bundle, screens=True)
-            for prop, _ in REQUIRED_SCREENS_RENDERERS:
+            for prop, _ in SHARED_SCREENS_RENDERERS:
                 with self.subTest(binding=prop):
                     js.write_text(screens.replace(f"{prop}:renderer", f"{prop}:undefined"))
                     with self.assertRaisesRegex(ValueError, f"renderer binding: {prop}"):
@@ -205,6 +206,11 @@ class ArtifactIdentity(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, f"missing {control}"):
                         build_ios.check_bundle(bundle, screens=True)
             for screens_mode, original in ((False, settings), (True, screens)):
+                for token in DESKTOP_PIP_MARKERS:
+                    with self.subTest(screens=screens_mode, desktop_pip=token):
+                        js.write_text(f'{original} "{token}";')
+                        with self.assertRaisesRegex(ValueError, token):
+                            build_ios.check_bundle(bundle, screens=screens_mode)
                 for prop in (
                     "guideHeaderDetails", "guideRulerLabel", "guideEmptyState",
                     "playerStatus", "startupRecovery",
