@@ -56,6 +56,7 @@ pub(crate) struct FakeCastState {
     pub(crate) authorize_grant: RefCell<Option<ExternalPlaybackAuthorization>>,
     pub(crate) resolve_source: RefCell<Option<PlaySource>>,
     pub(crate) pending_prepare_native: RefCell<Option<PendingPrepared>>,
+    pub(crate) pending_prepare_network: RefCell<Option<PendingPrepared>>,
     pub(crate) allow_reserve_and_load: Cell<bool>,
     pub(crate) pending_admit:
         RefCell<Option<futures_channel::oneshot::Receiver<Result<bool, Error>>>>,
@@ -105,6 +106,7 @@ impl Default for FakeCastState {
             authorize_grant: RefCell::new(None),
             resolve_source: RefCell::new(None),
             pending_prepare_native: RefCell::new(None),
+            pending_prepare_network: RefCell::new(None),
             allow_reserve_and_load: Cell::new(false),
             pending_admit: RefCell::new(None),
             canceled_resolutions: RefCell::new(Vec::new()),
@@ -308,7 +310,13 @@ impl CastPort for FakeCastPort {
         _grant: ExternalPlaybackAuthorization,
         _pairing: PairingPrompt,
     ) -> BoxFuture<Result<Box<dyn Prepared>, Error>> {
-        Box::pin(async { Err(Error::Unavailable) })
+        let pending = self.state.pending_prepare_network.borrow_mut().take();
+        Box::pin(async move {
+            match pending {
+                Some(rx) => rx.await.unwrap_or(Err(Error::Unavailable)),
+                None => Err(Error::Unavailable),
+            }
+        })
     }
 
     fn prepare_native_cast(

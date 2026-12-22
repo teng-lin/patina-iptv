@@ -76,6 +76,8 @@ pub(crate) struct ActionTarget {
     pub(crate) vod: Option<iptv_core::vod::Key>,
     pub(crate) recording: Option<iptv_core::recording::JobId>,
     pub(crate) program: Option<(usize, i32, i32)>,
+    // The last admitted Cast ticket and whether it still owns transport.
+    pub(crate) cast_transport: Option<(u64, bool)>,
 }
 
 /// Cross-owner hooks for [`PlayBarStore`].

@@ -76,6 +76,9 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                         program: crate::root::player::playing(owner)
                             .and_then(|_| coord.program())
                             .map(|(channel, p)| (channel, p.start, p.end)),
+                        cast_transport: (surface == 0)
+                            .then(|| crate::root::cast::playback(owner).transport_target())
+                            .flatten(),
                     })
                 }),
                 back_controls: Rc::new(move || crate::root::chrome::back_controls(owner)),

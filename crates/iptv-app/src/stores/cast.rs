@@ -228,6 +228,15 @@ pub(crate) enum PauseDisposition {
     Remote,
 }
 
+/// Transport state shared by the window's playback controls.
+#[derive(Clone, Copy)]
+pub(crate) struct CastTransport {
+    pub(crate) remote: bool,
+    /// Retained after returning to local playback to distinguish round trips.
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) admitted_ticket: Option<u64>,
+}
+
 /// Per-window store for Cast, AirPlay, and receiver pairing prompts.
 #[derive(Clone, Copy)]
 pub(crate) struct CastStore {
@@ -241,7 +250,7 @@ pub(crate) struct CastStore {
     picker_open: Memo<bool>,
     discovering: Memo<bool>,
     remote: Memo<bool>,
-    admitted_ticket: Stored<Option<u64>>,
+    admitted_ticket: Signal<Option<u64>>,
     interrupted: Signal<Option<Interrupted>>,
     stopping: Stored<bool>,
     pending_control: Stored<Option<(u64, Command)>>,
@@ -339,7 +348,7 @@ impl CastStore {
             picker_open: computed(move || state.with(|state| state.picker_open)),
             discovering,
             remote: computed(move || state.with(|state| state.remote)),
-            admitted_ticket: stored(None),
+            admitted_ticket: signal(None),
             interrupted: signal(None),
             stopping: stored(false),
             pending_control: stored(None),
@@ -388,8 +397,16 @@ impl CastStore {
         self.deps.with(|d| d.is_main_window)
     }
 
-    pub(crate) fn is_remote(&self) -> bool {
+    fn is_remote(&self) -> bool {
         self.remote.get()
+    }
+
+    pub(crate) fn transport(&self) -> CastTransport {
+        CastTransport {
+            remote: self.is_remote(),
+            #[cfg(feature = "mixed-screens")]
+            admitted_ticket: self.admitted_ticket.get(),
+        }
     }
 
     pub(crate) fn is_busy(&self) -> bool {
@@ -1378,9 +1395,11 @@ impl CastStore {
                     });
                     #[cfg(feature = "test-support")]
                     record_handoff_write(CastHandoffWrite::RemoteControls);
-                    store.admitted_ticket.replace(Some(ticket));
-                    store.clear_interruption();
-                    store.state.update(|state| state.remote = true);
+                    batch(|| {
+                        store.admitted_ticket.set(Some(ticket));
+                        store.clear_interruption();
+                        store.state.update(|state| state.remote = true);
+                    });
                     #[cfg(feature = "test-support")]
                     record_handoff_write(CastHandoffWrite::RemoteActive);
                     (hooks.handoff_set_paused)(paused, false);
@@ -1503,7 +1522,7 @@ impl CastStore {
                     | Err(Error::StopUnconfirmed | Error::ProviderStopUnconfirmed))
                         if store.owner.is_live()
                             && port.cast_target().is_none()
-                            && store.admitted_ticket.with(|active| *active == Some(ticket))
+                            && store.admitted_ticket.get_untracked() == Some(ticket)
                             && store.remote.get_untracked() =>
                     {
                         let unconfirmed = ended == Err(Error::ProviderStopUnconfirmed);
@@ -2539,6 +2558,9 @@ mod tests {
     }
 }
 
+#[cfg(all(test, feature = "mixed-screens"))]
+pub(crate) use eligibility_tests::with_session;
+
 #[cfg(test)]
 mod eligibility_tests {
     //! A connection, active receiver, and pending return have different UI effects.
@@ -2695,11 +2717,11 @@ mod eligibility_tests {
         });
     }
 
-    struct Session {
-        ui: Owner,
-        store: CastStore,
-        port: FakeCastPort,
-        tasks: DeferredTasks,
+    pub(crate) struct Session {
+        pub(crate) ui: Owner,
+        pub(crate) store: CastStore,
+        pub(crate) port: FakeCastPort,
+        pub(crate) tasks: DeferredTasks,
         log: RecordingUi,
         key: String,
     }
@@ -2728,7 +2750,47 @@ mod eligibility_tests {
         }
     }
 
-    fn with_session(test: impl FnOnce(Session, &dyn Fn()) + Send + 'static) {
+    #[cfg(feature = "mixed-screens")]
+    impl Session {
+        pub(crate) fn connect_network(&self, receiver: Receiver) {
+            self.port.state.native_cast_available.set(false);
+            self.port.state.cast_controls.set(Some(Controls::ALL));
+            let (finish_prep, prep_rx) = futures_channel::oneshot::channel();
+            *self.port.state.pending_prepare_network.borrow_mut() = Some(prep_rx);
+            let (finish_admit, admit_rx) = futures_channel::oneshot::channel();
+            *self.port.state.pending_admit.borrow_mut() = Some(admit_rx);
+            self.store.select(receiver.clone());
+            self.tasks.poll();
+            assert!(self.store.is_busy());
+            assert!(finish_prep.send(Ok(fake_prepared())).is_ok());
+            self.tasks.poll();
+            assert!(finish_admit.send(Ok(false)).is_ok());
+            self.tasks.poll();
+            assert!(self.store.is_remote());
+            assert!(!self.store.is_busy());
+            // Publish the fake host's admitted receiver and ticket for controls and replacement.
+            *self.port.state.cast_target.borrow_mut() =
+                Some((Target::Network(receiver), self.key.clone()));
+            self.port
+                .state
+                .active_ticket
+                .set(Some(self.port.state.intent.get()));
+            assert_eq!(
+                self.store.destination(CastButton::Cast),
+                DestinationLook::default()
+            );
+        }
+
+        pub(crate) fn disconnect_network(&self) {
+            self.store.local_action(LocalAction::PlayHere);
+            self.tasks.poll();
+            assert!(!self.store.is_remote());
+            self.port.state.cast_target.borrow_mut().take();
+            self.port.state.active_ticket.set(None);
+        }
+    }
+
+    pub(crate) fn with_session(test: impl FnOnce(Session, &dyn Fn()) + Send + 'static) {
         run_seeded_async(SeedOptions::default(), |env| {
             Box::pin(async move {
                 let schedule = env.runtime.schedule();
@@ -2783,9 +2845,11 @@ mod eligibility_tests {
                         log.clone(),
                         h,
                     );
-                    let player = crate::playback::player::Player::new();
-                    provide_context(player);
-                    FixtureStores::default().with(store).provide();
+                    let (player_store, _) = crate::root::player::build_player_store();
+                    FixtureStores::default()
+                        .with(store)
+                        .with(player_store)
+                        .provide();
                     store
                 });
                 test(

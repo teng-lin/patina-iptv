@@ -35,6 +35,14 @@ impl CastPlayback {
         self.0.as_ref().filter(|store| store.owner.is_live())
     }
 
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn transport_target(&self) -> Option<(u64, bool)> {
+        let transport = self.live()?.transport();
+        transport
+            .admitted_ticket
+            .map(|ticket| (ticket, transport.remote))
+    }
+
     /// Delegate restriction inputs and presentation policy to `CastStore`.
     pub(crate) fn restriction(&self) -> Option<LocalPlaybackRestriction> {
         self.live()
@@ -49,7 +57,7 @@ impl CastPlayback {
 
     /// A pending request blocks admission but leaves the grid offer visible.
     pub(crate) fn blocks_multiview_offer(&self) -> bool {
-        self.live().is_some_and(CastStore::is_remote)
+        self.live().is_some_and(|store| store.transport().remote)
     }
 
     pub(crate) fn has_pause_intent(&self) -> bool {

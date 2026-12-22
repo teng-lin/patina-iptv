@@ -20,7 +20,7 @@ pub(crate) fn airplay_ports() -> (u16, u16) {
 }
 
 pub(crate) fn is_remote(owner: Owner) -> bool {
-    store(owner).is_some_and(|s| s.is_remote())
+    store(owner).is_some_and(|s| s.transport().remote)
 }
 
 pub(crate) fn is_busy(owner: Owner) -> bool {
