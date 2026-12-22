@@ -96,7 +96,7 @@ fn clicks_reach_the_guide_under_the_hidden_layers() {
     let step = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{e}"));
 
     // First run: add the playlist from a file.
-    step(app.wait_for("id:wizard-welcome"));
+    step(app.wait_for_first_run_wizard("id:wizard-welcome"));
     step(app.press("id:wizard-welcome-add"));
     step(app.press("id:wizard-source-type"));
     step(app.wait_for("text:Playlist file"));
@@ -556,7 +556,7 @@ fn back_navigation_with_mode(home: &crate::isolated::Home, device: Idiom, overla
     let mut app = Headless::start_controlled(config).unwrap();
     app.on_pick(|_| crate::support::picked(PLAYLIST.to_owned()));
     let step = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{e}"));
-    step(app.wait_for("id:wizard-welcome"));
+    step(app.wait_for_first_run_wizard("id:wizard-welcome"));
     step(app.press("id:wizard-welcome-add"));
     step(app.press("id:wizard-source-type"));
     step(app.wait_for("text:Playlist file"));

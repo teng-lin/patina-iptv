@@ -122,13 +122,7 @@ fn the_first_run_screen_dismisses_the_splash_on_a_fixed_clock() {
     app.wait_for("id:startup-splash").unwrap();
     let clock = app.clock().now();
     hold.release();
-    // Bypass the app harness's startup wait to keep app time fixed.
-    std::ops::DerefMut::deref_mut(&mut app)
-        .wait_until("first-run wizard with no splash", IMPORT, |screen| {
-            screen.matches("id:wizard-welcome-add") == Ok(true)
-                && screen.matches("id:startup-splash") == Ok(false)
-        })
-        .unwrap();
+    app.wait_for_first_run_wizard("id:wizard-welcome").unwrap();
     assert_eq!(app.clock().now(), clock);
 }
 
