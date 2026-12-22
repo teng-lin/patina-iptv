@@ -18,7 +18,8 @@ from preflight import NSH, ROOT, SHIPPED_FEATURES, app_feature_problems, fixture
 
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
-    EDITOR_PEER_MARKERS, EDITOR_TSX, LIBRARY_PEER_MARKERS, LIBRARY_TSX, slot_bundle_problems,
+    DESKTOP_BUNDLE_MARKERS, EDITOR_TSX, LIBRARY_TSX, NAVIGATION_TSX,
+    SCREENS_BUNDLE_MARKERS, slot_bundle_problems,
 )
 
 
@@ -32,16 +33,8 @@ SHARED_TSX = (
     "settingsTheme.ts", "native.d.ts",
 )
 SCREENS_TSX = (
-    "MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx", *LIBRARY_TSX, *EDITOR_TSX,
+    "MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx", *LIBRARY_TSX, *EDITOR_TSX, *NAVIGATION_TSX,
 )
-SCREENS_MARKERS = (
-    "SearchPilot", "RecordingsPilot", "SportsPilot", "tsx-search-title",
-    "tsx-search-results", "tsx-sports", "tsx-recordings",
-    "renderSearchTitle", "renderSearchControls", "renderSearchHint",
-    "renderSearchHistory", "renderSearchResults", "renderGuideInspect",
-)
-DESKTOP_MARKERS = ("nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
-                   "NativeChannelList", "UpdatesPilot", "tsx-root", *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS)
 CARGO_PROFILE = {"opt_level": "0", "debug_assertions": True, "test": False}
 
 
@@ -86,11 +79,11 @@ def bundle_ui(cli, staging, config, *, screens=False):
 def check_bundle(bundle, *, screens=False):
     js = (bundle / "bundle.js").read_text()
     required = ("patina/desktop", "SettingsBridge", "tsx-settings")
-    forbidden = DESKTOP_MARKERS
+    forbidden = DESKTOP_BUNDLE_MARKERS
     if screens:
-        required += SCREENS_MARKERS
+        required += SCREENS_BUNDLE_MARKERS
     else:
-        forbidden += SCREENS_MARKERS
+        forbidden += SCREENS_BUNDLE_MARKERS
     problems = [f"missing {marker}" for marker in required if marker not in js]
     problems += [f"unexpected {marker}" for marker in forbidden if marker in js]
     problems += slot_bundle_problems(js, screens=screens)

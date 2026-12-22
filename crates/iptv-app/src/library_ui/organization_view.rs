@@ -5,6 +5,9 @@
 
 use std::rc::Rc;
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod mixed;
+
 use iptv_core::organization::BlockReading;
 use iptv_library::OrganizationScope as Kind;
 use iptv_presentation::organization::{Action as Edit, LEAVE_CHOICES, Mode, Open, Placement};
@@ -20,6 +23,25 @@ use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::kit::ui_kit::entry::{KitSheet, panel_kit};
 use crate::stores::organization::{OrganizationStore, block_reading, is_contents_hidden};
+
+#[derive(Clone, Copy)]
+pub(crate) struct OrganizationSlots {
+    pub(crate) header: Prop<Option<Slot>>,
+    pub(crate) controls: Prop<Option<Slot>>,
+    pub(crate) modal: Prop<Option<Slot>>,
+}
+
+fn slot_or(slot: Option<Prop<Option<Slot>>>, fallback: impl FnOnce() -> AnyElement) -> AnyElement {
+    slot.map_or_else(fallback, |slot| slot.place(|s| s))
+}
+
+fn mixed_modal(slots: OrganizationSlots) -> AnyElement {
+    slots.modal.place(|s| {
+        s.absolute()
+            .inset_0()
+            .pointer_events(PointerEvents::BoxNone)
+    })
+}
 
 fn label(edit: Edit, hidden: bool, blocked: bool, groups: bool) -> &'static str {
     match edit {
@@ -132,18 +154,22 @@ fn order_selection(store: OrganizationStore) -> Option<usize> {
 }
 
 fn reorder_hint(store: OrganizationStore, kit: Kit) -> &'static str {
+    reorder_hint_for(store, kit.keys_shown())
+}
+
+fn reorder_hint_for(store: OrganizationStore, keys_shown: bool) -> &'static str {
     let meta = store.view_meta();
     if !reordering(store) {
         ""
     } else if matches!(placement(store), Placement::Guide { .. }) {
-        if meta.drag_editing && !kit.keys_shown() {
+        if meta.drag_editing && !keys_shown {
             tr("Drag a handle to move a channel.")
         } else if meta.is_desktop {
             tr("Enter picks up or places · ↑/↓ move · ←/→ jump to either end")
         } else {
             tr("OK picks up or places · ↑/↓ move · ←/→ jump to either end")
         }
-    } else if meta.drag_editing && !kit.keys_shown() {
+    } else if meta.drag_editing && !keys_shown {
         tr("Drag the handles to reorder.")
     } else {
         let selected = order_selection(store).is_some();
@@ -262,8 +288,10 @@ fn item_row(
         .flex_row()
         .items_center()
         .on_press(move || {
-            touch.notify();
-            if let Some(i) = item() {
+            if !contents_hidden(store)
+                && let Some(i) = item()
+            {
+                touch.notify();
                 store.activate_row(i.id);
             }
         })
@@ -467,22 +495,47 @@ fn modal(
         )
 }
 
+fn sort_sheet_title(s: &Open) -> &'static str {
+    match (
+        matches!(s.placement, Placement::Sort(_)),
+        s.kind() == Some(&Kind::Groups),
+    ) {
+        (true, true) => tr("Group order"),
+        (true, false) => tr("Channel order"),
+        _ => tr("Sort order"),
+    }
+}
+
+fn order_choice_label(choice: LeaveChoice) -> &'static str {
+    match choice {
+        LeaveChoice::Save => tr("Save order"),
+        LeaveChoice::Discard => tr("Discard changes"),
+        LeaveChoice::Stay => tr("Keep editing"),
+    }
+}
+
+fn name_placeholder(placement: &Placement) -> &'static str {
+    if matches!(
+        placement,
+        Placement::RenameGroup {
+            restore_name: false
+        }
+    ) {
+        tr("Enter text")
+    } else {
+        tr("Empty restores the provider name")
+    }
+}
+
 fn sort_sheet(
     store: OrganizationStore,
     kit: Kit,
     touch: TouchHook,
     size: Scale,
 ) -> impl IntoElement {
-    let title = match store.read_screen(|s| {
-        (
-            matches!(s.placement, Placement::Sort(_)),
-            s.kind() == Some(&Kind::Groups),
-        )
-    }) {
-        Some((true, true)) => tr("Group order"),
-        Some((true, false)) => tr("Channel order"),
-        _ => tr("Sort order"),
-    };
+    let title = store
+        .read_screen(sort_sheet_title)
+        .unwrap_or(tr("Sort order"));
     let scroll = ui_kit::FocusScroll::new();
     let sorts = store.read_screen(|s| s.editor.sorts()).unwrap_or_default();
     modal(
@@ -576,16 +629,11 @@ fn confirm_order_sheet(
         size,
         tr("Save the new order?"),
         view().children(LEAVE_CHOICES.map(|choice| {
-            let label = match choice {
-                LeaveChoice::Save => tr("Save order"),
-                LeaveChoice::Discard => tr("Discard changes"),
-                LeaveChoice::Stay => tr("Keep editing"),
-            };
             ui_kit::action_kit(
                 kit,
                 touch,
                 size,
-                label,
+                order_choice_label(choice),
                 move || {
                     store
                         .read_screen(|s| s.editor.leave_choice == choice)
@@ -604,6 +652,7 @@ fn reorder_panel(
     touch: TouchHook,
     size: Scale,
     covered: impl Fn() -> bool + Copy + 'static,
+    slots: Option<OrganizationSlots>,
 ) -> impl IntoElement {
     let title = move || store.read_screen(screen_title).unwrap_or("");
     let saves = move || reordering(store) && !contents_hidden(store);
@@ -635,7 +684,7 @@ fn reorder_panel(
                 .py(move || size.px(14.0))
                 .gap(move || size.px(8.0))
                 .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
-                .child(
+                .child(slot_or(slots.map(|s| s.header), || {
                     view()
                         .accessibility_elements_hidden(move || contents_hidden(store))
                         .gap(px(4.0))
@@ -644,42 +693,47 @@ fn reorder_panel(
                             move || !scope().is_empty(),
                             move || ui_kit::label(size, scope),
                         ))
-                        .child(ui_kit::caption(size, move || reorder_hint(store, kit))),
-                )
+                        .child(ui_kit::caption(size, move || reorder_hint(store, kit)))
+                        .into_element()
+                }))
                 .child(editor_rows(store, kit, touch, size))
-                .child(when(
-                    move || saves() && store.view_meta().drag_editing,
-                    move || {
-                        view()
-                            .flex_row()
-                            .justify_between()
-                            .child(ui_kit::action_kit(
-                                kit,
-                                touch,
-                                size,
-                                tr("Close"),
-                                || false,
-                                0xFFFFFF,
-                                move || {
-                                    store.back();
-                                },
-                            ))
-                            .child(ui_kit::action_kit(
-                                kit,
-                                touch,
-                                size,
-                                tr("Done"),
-                                || false,
-                                0xFFFFFF,
-                                move || store.save_order(),
-                            ))
-                    },
-                )),
+                .child(slot_or(slots.map(|s| s.controls), || {
+                    when(
+                        move || saves() && store.view_meta().drag_editing,
+                        move || {
+                            view()
+                                .flex_row()
+                                .justify_between()
+                                .child(ui_kit::action_kit(
+                                    kit,
+                                    touch,
+                                    size,
+                                    tr("Close"),
+                                    || false,
+                                    0xFFFFFF,
+                                    move || {
+                                        store.back();
+                                    },
+                                ))
+                                .child(ui_kit::action_kit(
+                                    kit,
+                                    touch,
+                                    size,
+                                    tr("Done"),
+                                    || false,
+                                    0xFFFFFF,
+                                    move || store.save_order(),
+                                ))
+                        },
+                    )
+                    .into_element()
+                })),
         )
         .child(when(
-            move || confirming_order(store),
+            move || slots.is_none() && confirming_order(store),
             move || confirm_order_sheet(store, kit, touch, size),
         ))
+        .children(slots.map(mixed_modal))
 }
 
 fn inline_order(
@@ -689,6 +743,7 @@ fn inline_order(
     size: Scale,
     covered: impl Fn() -> bool + Copy + 'static,
     inline_layout: impl Fn() -> (f32, f32, f32) + Copy + 'static,
+    slots: Option<OrganizationSlots>,
 ) -> impl IntoElement {
     let groups = move || placement(store) == Placement::Groups;
     view()
@@ -711,58 +766,65 @@ fn inline_order(
                 .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
                 .p(size.px(12.0))
                 .accessibility_elements_hidden(move || contents_hidden(store))
-                .child(ui_kit::label(size, move || {
-                    store.read_screen(screen_title).unwrap_or("")
+                .child(slot_or(slots.map(|s| s.header), || {
+                    ui_kit::label(size, move || store.read_screen(screen_title).unwrap_or(""))
+                        .into_element()
                 }))
                 .max_w(move || px((crate::kit::viewport::size().width.0 - size.of(40.0)).max(0.0)))
-                .child(ui_kit::caption(size, move || reorder_hint(store, kit)))
                 .child(when(
-                    move || {
-                        let meta = store.view_meta();
-                        meta.is_top_overlay
-                            && meta.drag_editing
-                            && reordering(store)
-                            && !contents_hidden(store)
-                            && store
-                                .read_screen(|s| !s.dragging && !s.saving)
-                                .unwrap_or(false)
-                    },
-                    move || {
-                        view()
-                            .flex_row()
-                            .justify_end()
-                            .gap(move || size.px(10.0))
-                            .child(ui_kit::action_kit(
-                                kit,
-                                touch,
-                                size,
-                                move || {
-                                    if store
-                                        .read_screen(|s| s.saved_playlist_positions.is_some())
-                                        .unwrap_or(false)
-                                    {
-                                        tr("Close")
-                                    } else {
-                                        tr("Cancel")
-                                    }
-                                },
-                                || false,
-                                0xFFFFFF,
-                                move || {
-                                    store.back();
-                                },
-                            ))
-                            .child(ui_kit::action_kit(
-                                kit,
-                                touch,
-                                size,
-                                tr("Save"),
-                                || false,
-                                0xFFFFFF,
-                                move || store.save_order(),
-                            ))
-                    },
-                )),
+                    move || slots.is_none(),
+                    move || ui_kit::caption(size, move || reorder_hint(store, kit)),
+                ))
+                .child(slot_or(slots.map(|s| s.controls), || {
+                    when(
+                        move || {
+                            let meta = store.view_meta();
+                            meta.is_top_overlay
+                                && meta.drag_editing
+                                && reordering(store)
+                                && !contents_hidden(store)
+                                && store
+                                    .read_screen(|s| !s.dragging && !s.saving)
+                                    .unwrap_or(false)
+                        },
+                        move || {
+                            view()
+                                .flex_row()
+                                .justify_end()
+                                .gap(move || size.px(10.0))
+                                .child(ui_kit::action_kit(
+                                    kit,
+                                    touch,
+                                    size,
+                                    move || {
+                                        if store
+                                            .read_screen(|s| s.saved_playlist_positions.is_some())
+                                            .unwrap_or(false)
+                                        {
+                                            tr("Close")
+                                        } else {
+                                            tr("Cancel")
+                                        }
+                                    },
+                                    || false,
+                                    0xFFFFFF,
+                                    move || {
+                                        store.back();
+                                    },
+                                ))
+                                .child(ui_kit::action_kit(
+                                    kit,
+                                    touch,
+                                    size,
+                                    tr("Save"),
+                                    || false,
+                                    0xFFFFFF,
+                                    move || store.save_order(),
+                                ))
+                        },
+                    )
+                    .into_element()
+                })),
         )
         .child(when(groups, move || {
             view()
@@ -777,9 +839,10 @@ fn inline_order(
                 .child(editor_rows(store, kit, touch, size))
         }))
         .child(when(
-            move || confirming_order(store),
+            move || slots.is_none() && confirming_order(store),
             move || confirm_order_sheet(store, kit, touch, size),
         ))
+        .children(slots.map(mixed_modal))
 }
 
 fn editor_rows(
@@ -838,16 +901,7 @@ fn name_sheet(store: OrganizationStore, kit: Kit, touch: TouchHook) -> View {
         touch,
         KitSheet {
             label: tr("Display name").to_owned(),
-            placeholder: if matches!(
-                placement(store),
-                Placement::RenameGroup {
-                    restore_name: false
-                }
-            ) {
-                tr("Enter text")
-            } else {
-                tr("Empty restores the provider name")
-            },
+            placeholder: name_placeholder(&placement(store)),
             keyboard: KeyboardType::Default,
             masked: false,
             current: Rc::new(move || {
@@ -870,11 +924,25 @@ pub(crate) fn layer(
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
     inline_layout: impl Fn() -> (f32, f32, f32) + Copy + 'static,
+    #[cfg(feature = "mixed-screens")] slots: Option<OrganizationSlots>,
+    #[cfg(feature = "mixed-screens")] bind: impl Fn(mixed::Model) + Copy + 'static,
 ) -> impl IntoElement {
     let size = Scale::new();
+    #[cfg(not(feature = "mixed-screens"))]
+    let slots: Option<OrganizationSlots> = None;
+    #[cfg(feature = "mixed-screens")]
+    let slots = slots.filter(|s| {
+        s.header.get_untracked().is_some()
+            && s.controls.get_untracked().is_some()
+            && s.modal.get_untracked().is_some()
+    });
     when(
         move || store.is_open(),
         move || {
+            #[cfg(feature = "mixed-screens")]
+            if slots.is_some() {
+                bind(mixed::Model::new(store, computed(covered), kit, size));
+            }
             view()
                 .absolute()
                 .inset_0()
@@ -886,11 +954,11 @@ pub(crate) fn layer(
                             Placement::Groups | Placement::Guide { .. }
                         )
                     },
-                    move || inline_order(store, kit, touch, size, covered, inline_layout),
+                    move || inline_order(store, kit, touch, size, covered, inline_layout, slots),
                 ))
                 .child(when(
                     move || matches!(placement(store), Placement::Panel(_)),
-                    move || reorder_panel(store, kit, touch, size, covered),
+                    move || reorder_panel(store, kit, touch, size, covered, slots),
                 ))
                 .child(when(
                     move || matches!(placement(store), Placement::Sort(_)),
@@ -902,17 +970,30 @@ pub(crate) fn layer(
                             .accessibility_elements_hidden(covered)
                             .child(when(
                                 move || {
-                                    store
-                                        .read_screen(|s| s.editor.sort_focus.is_some())
-                                        .unwrap_or(false)
+                                    slots.is_none()
+                                        && store
+                                            .read_screen(|s| s.editor.sort_focus.is_some())
+                                            .unwrap_or(false)
                                 },
                                 move || sort_sheet(store, kit, touch, size),
                             ))
+                            .children(slots.map(mixed_modal))
+                            .into_element()
                     },
                 ))
                 .child(when(
                     move || placement(store) == Placement::Screen,
                     move || {
+                        if let Some(slots) = slots {
+                            return ui_kit::screen_kit(kit, size)
+                                .test_id("organization-screen")
+                                .accessibility_elements_hidden(covered)
+                                .child(slots.header.place(|s| s))
+                                .child(editor_rows(store, kit, touch, size))
+                                .child(slots.controls.place(|s| s))
+                                .child(mixed_modal(slots))
+                                .into_element();
+                        }
                         ui_kit::screen_kit(kit, size)
                             .test_id("organization-screen")
                             .accessibility_elements_hidden(covered)
@@ -1050,15 +1131,34 @@ pub(crate) fn layer(
                                 },
                                 move || sort_sheet(store, kit, touch, size),
                             ))
+                            .into_element()
                     },
                 ))
                 .child(when(
                     move || {
-                        store
-                            .read_screen(|s| s.editor.text.is_some())
-                            .unwrap_or(false)
+                        slots.is_none()
+                            && store
+                                .read_screen(|s| s.editor.text.is_some())
+                                .unwrap_or(false)
                     },
                     move || name_sheet(store, kit, touch).test_id("organization-name-sheet"),
+                ))
+                .child(when(
+                    move || {
+                        slots.is_some()
+                            && matches!(
+                                placement(store),
+                                Placement::RenameGroup { .. } | Placement::RenameChannel { .. }
+                            )
+                    },
+                    move || {
+                        view()
+                            .absolute()
+                            .inset_0()
+                            .pointer_events(PointerEvents::BoxNone)
+                            .accessibility_elements_hidden(covered)
+                            .children(slots.map(mixed_modal))
+                    },
                 ))
         },
     )

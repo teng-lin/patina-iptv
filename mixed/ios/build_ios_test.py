@@ -10,7 +10,9 @@ import unittest
 from unittest import mock
 
 import build_ios
-from mixed.mobile_library import EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS
+from mixed.mobile_library import (
+    DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS,
+)
 
 
 class ArtifactIdentity(unittest.TestCase):
@@ -124,7 +126,7 @@ class ArtifactIdentity(unittest.TestCase):
         settings = 'nativeModule("patina/desktop").SettingsBridge; "tsx-settings";'
         screens = (
             settings + " SearchPilot; RecordingsPilot; SportsPilot; "
-            '"tsx-search-title"; "tsx-search-results"; "tsx-sports"; "tsx-recordings"; '
+            '"tsx-search-title"; "tsx-search-results"; "tsx-search-status"; "tsx-sports"; "tsx-recordings"; '
             "renderSearchTitle; renderSearchControls; renderSearchHint; "
             "renderSearchHistory; renderSearchResults; renderGuideInspect; "
             + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
@@ -144,6 +146,7 @@ class ArtifactIdentity(unittest.TestCase):
             for token in (
                 "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
                 "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
+                *DESKTOP_NAVIGATION_MARKERS,
             ):
                 with self.subTest(token=token):
                     js.write_text(f'{screens} "{token}";')
@@ -160,7 +163,7 @@ class ArtifactIdentity(unittest.TestCase):
                     js.write_text(f"{screens} {stale}")
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):
                         build_ios.check_bundle(bundle, screens=True)
-            for marker in EDITOR_SLOTS.values():
+            for marker in (*EDITOR_SLOTS.values(), *NAVIGATION_SLOTS.values()):
                 with self.subTest(marker=marker):
                     js.write_text(f'{settings} "{marker}";')
                     with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):

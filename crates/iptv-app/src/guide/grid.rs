@@ -71,10 +71,65 @@ pub(crate) fn guide(
     touch: TouchHook,
     rows: ElementRef,
 ) -> impl IntoElement {
+    guide_inner(
+        store,
+        kit,
+        touch,
+        rows,
+        #[cfg(feature = "mixed-screens")]
+        false,
+        #[cfg(feature = "mixed-screens")]
+        false,
+        #[cfg(feature = "mixed-screens")]
+        None,
+    )
+}
+
+#[cfg(feature = "mixed-screens")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mixed_guide(
+    tsx_ruler_label: bool,
+    tsx_empty_state: bool,
+    ruler_binding: crate::guide::header::model::RulerBinding,
+    store: GuideStore,
+    kit: Kit,
+    touch: TouchHook,
+    rows: ElementRef,
+) -> impl IntoElement {
+    guide_inner(
+        store,
+        kit,
+        touch,
+        rows,
+        tsx_ruler_label,
+        tsx_empty_state,
+        Some(ruler_binding),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn guide_inner(
+    store: GuideStore,
+    kit: Kit,
+    touch: TouchHook,
+    rows: ElementRef,
+    #[cfg(feature = "mixed-screens")] tsx_ruler_label: bool,
+    #[cfg(feature = "mixed-screens")] tsx_empty_state: bool,
+    #[cfg(feature = "mixed-screens")] ruler_binding: Option<
+        crate::guide::header::model::RulerBinding,
+    >,
+) -> impl IntoElement {
     // The program area's width: the window always spans all of it.
     let width = signal(0.0_f32);
     let size = Scale::new();
     let pan = Pan::new(store, touch, width);
+    #[cfg(feature = "mixed-screens")]
+    if let Some(binding) = ruler_binding {
+        binding.attach(pan.band().base, pan.away(), Rc::new(move || pan.to_now()));
+        effect(move || {
+            binding.update(pan.band().base, pan.away());
+        });
+    }
     let drag = DragList::new(kit, touch, size, rows, (store.hooks().drag_callbacks)())
         .guide(channel_width);
     let now = computed(move || store.focus_now());
@@ -261,7 +316,16 @@ pub(crate) fn guide(
                     )
             },
         ))
-        .child(empty_state(store, kit, touch, size))
+        .child({
+            #[cfg(feature = "mixed-screens")]
+            if tsx_empty_state {
+                view().into_element()
+            } else {
+                empty_state(store, kit, touch, size).into_element()
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            empty_state(store, kit, touch, size).into_element()
+        })
         .child(hint_card(store, kit));
     // Favorites missing from their playlists' latest updates: a line above
     // the channels, never a row (`missing_favorites`).
@@ -322,7 +386,17 @@ pub(crate) fn guide(
     view()
         .flex_1()
         .bg(move || (store.hooks().surface_bg)(kit.with_theme(|t| t.background.window)))
-        .child(ruler::ruler(store, kit, size, column, pan, now_x, width))
+        .child(ruler::ruler(
+            store,
+            kit,
+            size,
+            column,
+            pan,
+            now_x,
+            width,
+            #[cfg(feature = "mixed-screens")]
+            tsx_ruler_label,
+        ))
         .child(missing_banner)
         .child(if is_tui_mode {
             // `nsh-platform-tui` does not implement `StickyCells`, which

@@ -153,6 +153,35 @@ no rollout or rollback evidence. Temporary files are removed on exit.
 Run the focused argument/artifact checks with
 `python3 -m unittest mixed/linux/interaction_check_test.py`.
 
+### Edit and restart after reverting to native Settings
+
+Use `--screens` for the multi-screen archive, or omit it for Settings only.
+Add `--rollback` to build the native release binary from this checkout,
+package it with the same pinned mpv library, and exercise both renderers in
+one private profile. This mode requires Cargo and the native build inputs.
+
+```sh
+python3 mixed/linux/interaction_check.py --screens --rollback \
+  --binary target/mixed-desktop-screens-release/patina \
+  --archive "$ARCHIVE_PATH"
+```
+
+Each launch imports or finds the synthetic channel. The mixed build cancels
+a draft, saves 70% transparency and reads it again after a restart. The
+native build must open the same editor at 70%, save 75% and show 75% again
+in a fresh process. Every Settings launch must retain the amber accent.
+Each launch must match the verified executable and SHA-256 via
+`/proc/<pid>/exe`. The native build uses a dedicated locked
+`patina-rollback` directory under the Cargo target directory. The driver
+checks the X window owner, requests a normal window close and checks the process status
+and persisted values after shutdown. A forced stop only cleans up a failed
+run. Look for `NATIVE_EDIT_VALUE=75`, `NATIVE_RESTART_EDITOR_VALUE=75` and
+five successful `CLEAN_EXIT` lines in order.
+
+The check uses private package layouts. It does not install over a user's
+application or change the rollout recommendation. Verify the exact shipping
+package and its rollback separately before switching a platform default.
+
 ## Checking an installer transition
 
 Run the package manager in a disposable Ubuntu guest with the application

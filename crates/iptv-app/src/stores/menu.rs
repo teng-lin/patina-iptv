@@ -60,6 +60,9 @@ pub(crate) struct MenuRowView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MenuPanelView {
     pub(crate) open: bool,
+    pub(crate) sports_panel: bool,
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) ordinary_identity: Option<(Target, ListId, Option<i32>, bool)>,
     pub(crate) fixed_heading: Option<String>,
     pub(crate) matchup: Option<iptv_presentation::sports::MatchupLabels>,
     /// A smaller line above the heading (a game's league).
@@ -101,6 +104,8 @@ pub(crate) type SportsChooser = Rc<dyn Fn(&Panel, SportsItem) -> PanelOutcome>;
 /// Projected program description popover rendered by `shell/menu_view.rs`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DescriptionView {
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) origin: Origin,
     pub(crate) title: String,
     pub(crate) subtitle: String,
     pub(crate) body: String,
@@ -1582,12 +1587,16 @@ impl MenuStore {
 
     pub(crate) fn panel_view(&self) -> MenuPanelView {
         self.revision.get();
+        let sports_surface = self.surfaces.panel().is_some();
         let port = self.port();
         let hooks = self.hooks();
         self.menu.with(|menu| {
             let Some(menu) = menu.as_ref() else {
                 return MenuPanelView {
                     open: false,
+                    sports_panel: sports_surface,
+                    #[cfg(feature = "mixed-screens")]
+                    ordinary_identity: None,
                     fixed_heading: None,
                     matchup: None,
                     kicker: None,
@@ -1723,6 +1732,16 @@ impl MenuStore {
                 .collect();
             MenuPanelView {
                 open: true,
+                sports_panel: sports_surface,
+                #[cfg(feature = "mixed-screens")]
+                ordinary_identity: (!sports_surface).then(|| {
+                    (
+                        menu.target.clone(),
+                        menu.list.clone(),
+                        menu.group_offset,
+                        menu.playing_context,
+                    )
+                }),
                 fixed_heading,
                 matchup: None,
                 kicker: None,
@@ -1786,6 +1805,9 @@ impl MenuStore {
             .unwrap_or_else(|| tr("OK to choose · Back to close").to_owned());
         MenuPanelView {
             open: true,
+            sports_panel: true,
+            #[cfg(feature = "mixed-screens")]
+            ordinary_identity: None,
             fixed_heading: Some(source.title),
             matchup: source.matchup,
             kicker: (!source.kicker.is_empty()).then_some(source.kicker),
@@ -1813,6 +1835,8 @@ impl MenuStore {
         let in_history = entry == iptv_presentation::lists::RECENT;
         let can_record = (hooks.recording_details_can_record)(origin, now);
         Some(DescriptionView {
+            #[cfg(feature = "mixed-screens")]
+            origin,
             title: crate::kit::listing_labels::history_title(
                 port.listing_text(&*schedule, origin.channel, program),
                 in_history,

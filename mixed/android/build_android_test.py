@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 import build_android as mod
-from mixed.mobile_library import EDITOR_SLOTS, MOBILE_PILOTS
+from mixed.mobile_library import DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_PILOTS, NAVIGATION_SLOTS
 
 
 def write_valid_fixture(root: Path):
@@ -197,7 +197,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'const [sportsMain, mainRecordings, main] = await Promise.all([\n'
             '  sportsFrame(0), RecordingsPilot.frame(0), SettingsBridge.frame(0),\n'
             + "".join(f"  {pilot}.frame(0),\n" for pilot in mod.LIBRARY_FRAME_PILOTS)
-            + "".join(f"  {call},\n" for call in mod.EDITOR_FRAME_CALLS)
+            + "".join(f"  {call},\n" for call in (*mod.EDITOR_FRAME_CALLS, *mod.NAVIGATION_FRAME_CALLS))
             + ']);\n'
             'const sendSearch = (c) => SearchPilot.send(c);\n'
             'const search = searchChromeRenderers(sendSearch);\n'
@@ -262,15 +262,18 @@ class AndroidMixedChecksTest(unittest.TestCase):
         jsonl.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
         return screens_tsx, manifest, shipping, stage, runner_lib, dep, jsonl
 
-    def test_settings_bundle_rejects_mounted_editor_markers(self):
+    def test_settings_bundle_rejects_non_settings_markers(self):
         with tempfile.TemporaryDirectory() as tmp:
             _, _, _, stage, _, _, _ = write_valid_fixture(Path(tmp))
             bundle = stage / "bundle.js"
             settings = bundle.read_text(encoding="utf-8")
-            for marker in EDITOR_SLOTS.values():
+            for marker in (
+                *EDITOR_SLOTS.values(), *NAVIGATION_SLOTS.values(), "RecordingsPilot", "SportsPilot", "renderSearchControls",
+                "NativeGuideGrid", "NativeChannelList", "UpdatesPilot", "tsx-root", "peerRecordings",
+            ):
                 with self.subTest(marker=marker):
                     bundle.write_text(settings + "; " + json.dumps(marker), encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):
+                    with self.assertRaisesRegex(ValueError, marker):
                         mod.check_bundle_stage(stage)
 
     def test_real_repo_screens_entry_passes_static_checks(self):
@@ -318,6 +321,9 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'channelPickerPeerActions={<View />}',
             'searchStatus={<View />}',
             'SettingsBridge.frame(1)',
+            'railFrame(1)',
+            'MenuPilot.playlistMenuFrame(2)',
+            *DESKTOP_NAVIGATION_MARKERS,
         ):
             with tempfile.TemporaryDirectory() as tmp:
                 screens_tsx, manifest, shipping, _, _, _, _ = self._write_screens_fixture(Path(tmp))
@@ -378,9 +384,11 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):
                         mod.check_bundle_stage(stage, screens=True)
 
-            bundle.write_text(original + " NativeGuideGrid;", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "NativeGuideGrid"):
-                mod.check_bundle_stage(stage, screens=True)
+            for marker in ("NativeGuideGrid", "NativeChannelList", "UpdatesPilot", *DESKTOP_NAVIGATION_MARKERS):
+                with self.subTest(desktop_marker=marker):
+                    bundle.write_text(original + "; " + json.dumps(marker), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, marker):
+                        mod.check_bundle_stage(stage, screens=True)
 
     def test_negative_screens_cargo_rejects_missing_feature_test_flags_and_missing_bridges(self):
         with tempfile.TemporaryDirectory() as tmp:

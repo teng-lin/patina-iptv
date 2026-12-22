@@ -641,6 +641,11 @@ fn favorites_bulk_removal_keeps_other_lists() {
     let Some(home) = isolated!() else { return };
     let mut fixture = crate::personalization::start(home, iptv_settings::Settings::default());
     let app = &mut fixture.app;
+    let mixed = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let header = "id:favorites-editor";
+    let modal = "id:favorites-clear-confirmation";
+    let cancel = "id:favorites-clear-confirmation >> role:button[/^Cancel$/]";
+    let confirm = "id:favorites-clear-confirmation >> role:button[/^Remove all$/]";
     // Wait for the initial startup refresh to finish publishing on the UI
     // thread so it cannot land mid-test and close the favorites editor
     // (docs/test-stability.md category 1).
@@ -649,17 +654,49 @@ fn favorites_bulk_removal_keeps_other_lists() {
     step(app.close_settings());
     crate::personalization::menu(app, "Manage favorites…");
     step(app.wait_for("text:/ · 3 of 3$/"));
+    if mixed {
+        step(app.wait_for("id:favorites-editor >> id:tsx-favorites-header"));
+    }
+    step(app.wait_for(&format!(
+        "{header} >> id:favorites-native-rows >> role:checkbox[/Local C/]"
+    )));
+    step(app.press(&format!("{header} >> role:button[/^Remove all$/]")));
+    step(app.wait_for(cancel));
+    if mixed {
+        step(app.wait_for(&format!("{modal} >> id:tsx-favorites-menu")));
+    }
+    step(app.press(cancel));
+    step(app.wait_for_gone(modal, GONE));
     step(app.back());
     crate::personalization::group(app, "News");
     crate::personalization::menu(app, "Manage favorites…");
     step(app.wait_for("text:/ · 2 of 2$/"));
     step(app.press_key("left"));
     step(app.wait_for("text:/ · 2 of 2$/"));
-    // Up from the first row reaches Add all, then Right reaches Remove all.
+    // Up from the first row reaches Add all, then Right reaches Remove all and Done.
     step(app.press_key("up"));
+    let toolbar_focus = "id:tsx-favorites-header >> id:tsx-favorites-focused";
+    if mixed {
+        crate::personalization::wait_for_editor_focus(app, toolbar_focus, "Add all");
+    }
     step(app.press_key("right"));
+    if mixed {
+        crate::personalization::wait_for_editor_focus(app, toolbar_focus, "Remove all");
+    }
+    step(app.press_key("right"));
+    if mixed {
+        crate::personalization::wait_for_editor_focus(app, toolbar_focus, "Done");
+    }
+    step(app.press_key("left"));
     step(app.press_key("enter"));
-    step(app.wait_for("id:favorites-clear-confirmation"));
+    step(app.wait_for(cancel));
+    if mixed {
+        crate::personalization::wait_for_editor_focus(
+            app,
+            "id:tsx-favorites-menu >> id:tsx-favorites-focused",
+            "Cancel",
+        );
+    }
     // The modal blocks touches on channels and toolbar actions behind it.
     step(app.press("id:favorites-editor >> text:Local A"));
     step(app.press("id:favorites-editor >> text:Add all"));
@@ -670,9 +707,21 @@ fn favorites_bulk_removal_keeps_other_lists() {
     step(app.wait_for_gone("id:favorites-clear-confirmation", GONE));
     step(app.wait_for("text:/ · 2 of 2$/"));
     step(app.press_key("enter"));
-    step(app.wait_for("id:favorites-clear-confirmation"));
+    step(app.wait_for(cancel));
+    step(app.press(cancel));
+    step(app.wait_for_gone(modal, GONE));
+    step(app.wait_for("text:/ · 2 of 2$/"));
+    step(app.press(&format!("{header} >> role:button[/^Remove all$/]")));
+    step(app.wait_for(confirm));
     step(app.press_key("down"));
-    step(app.press_key("enter"));
+    if mixed {
+        crate::personalization::wait_for_editor_focus(
+            app,
+            "id:tsx-favorites-menu >> id:tsx-favorites-focused",
+            "Remove all",
+        );
+    }
+    step(app.press(confirm));
     step(app.wait_for_gone("id:favorites-clear-confirmation", GONE));
     step(app.wait_for("text:/ · 0 of 2$/"));
     step(app.back());

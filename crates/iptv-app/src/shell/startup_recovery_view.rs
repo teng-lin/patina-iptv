@@ -4,6 +4,7 @@ use iptv_presentation::library_recovery::{
     Action as RecoveryAction, Cause as RecoveryCause, ConfirmChoice, Recovery, Retry,
 };
 
+use super::confirmation::{Choice, Confirmation, Kind, Prompt};
 use super::startup_view::{Cause, Notice};
 use crate::kit::facts::{Kit, TouchHook};
 use crate::stores::chrome::ChromeStore;
@@ -13,7 +14,6 @@ pub(crate) fn store_failure_layer(
     kit: Kit,
     touch: TouchHook,
 ) -> impl nsh_core::prelude::IntoElement {
-    use crate::kit::fonts::MEDIUM;
     use crate::kit::i18n::tr;
     use crate::{kit::scale::Scale, kit::setup_view, kit::ui_kit};
     use nsh_core::prelude::*;
@@ -41,7 +41,6 @@ pub(crate) fn store_failure_layer(
             && confirming().is_none()
             && controls().is_some_and(|controls| controls.focus() == action)
     };
-    let confirm_focus = move |choice| chrome.keys_shown() && confirming() == Some(choice);
     when(
         move || controls().is_some(),
         move || {
@@ -76,68 +75,21 @@ pub(crate) fn store_failure_layer(
                 },
             );
             let confirm_fresh_card = move || {
-                let cancel_focused = move || confirm_focus(ConfirmChoice::Cancel);
-                let fresh_focused = move || confirm_focus(ConfirmChoice::StartFresh);
+                let confirmation = Confirmation {
+                    kind: Kind::Recovery,
+                    read: confirm_fresh_prompt,
+                    choose: |chrome, choice| match choice {
+                        ConfirmChoice::Cancel => (chrome.hooks().recovery_cancel_fresh)(),
+                        ConfirmChoice::StartFresh => (chrome.hooks().recovery_confirm_fresh)(),
+                    },
+                };
                 view()
                     .test_id("store-recovery-confirm-fresh")
                     .role(AccessibilityRole::Alert)
                     .p(move || size.px(16.0))
-                    .gap(move || size.px(12.0))
                     .rounded(px(crate::theme::RADIUS))
                     .bg(move || rgb(kit.with_theme(|t| t.background.window)))
-                    .child(
-                        ui_kit::body(size, move || tr("Start with an empty library?"))
-                            .font_weight(MEDIUM)
-                            .text_color(rgb(crate::theme::BRIGHT_TEXT)),
-                    )
-                    .child(ui_kit::body(size, move || {
-                        tr(
-                            "Your current library will be kept in a backup folder; the app will start empty. \
-                             Your app settings and device credentials will be kept, and you can add your playlists again.",
-                        )
-                    }))
-                    .child(
-                        view()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap(move || size.px(8.0))
-                            .child(
-                                scrolling.control(
-                                    ui_kit::button_kit(
-                                        kit,
-                                        touch,
-                                        size,
-                                        move || tr("Cancel"),
-                                        cancel_focused,
-                                        move || (chrome.hooks().recovery_cancel_fresh)(),
-                                    )
-                                    .test_id("store-recovery-cancel-fresh")
-                                    .accessibility_state(move || AccessibilityState {
-                                        disabled: working(),
-                                        ..Default::default()
-                                    }),
-                                    cancel_focused,
-                                ),
-                            )
-                            .child(
-                                scrolling.control(
-                                    setup_view::primary_kit(
-                                        kit,
-                                        touch,
-                                        size,
-                                        move || tr("Start fresh"),
-                                        fresh_focused,
-                                        move || (chrome.hooks().recovery_confirm_fresh)(),
-                                    )
-                                    .test_id("store-recovery-confirm-fresh-button")
-                                    .accessibility_state(move || AccessibilityState {
-                                        disabled: working(),
-                                        ..Default::default()
-                                    }),
-                                    fresh_focused,
-                                ),
-                            ),
-                    )
+                    .child(confirmation.body(chrome, kit, touch, size))
             };
             let instructions = move || {
                 tr(match cause_kind() {
@@ -215,6 +167,37 @@ pub(crate) fn store_failure_layer(
             .accessibility_elements_hidden(move || (chrome.hooks().recovery_covered)())
         },
     )
+}
+
+fn confirm_fresh_prompt(chrome: ChromeStore) -> Prompt<ConfirmChoice> {
+    use crate::kit::i18n::tr;
+
+    let controls = chrome
+        .store_startup_failure()
+        .map(|failure| failure.controls);
+    Prompt {
+        title: tr("Start with an empty library?"),
+        body: tr(
+            "Your current library will be kept in a backup folder; the app will start empty. \
+             Your app settings and device credentials will be kept, and you can add your playlists again.",
+        ),
+        choices: [
+            Choice {
+                action: ConfirmChoice::Cancel,
+                id: "store-recovery-cancel-fresh",
+                label: tr("Cancel"),
+                primary: false,
+            },
+            Choice {
+                action: ConfirmChoice::StartFresh,
+                id: "store-recovery-confirm-fresh-button",
+                label: tr("Start fresh"),
+                primary: true,
+            },
+        ],
+        focused: controls.and_then(Recovery::confirming_start_fresh),
+        disabled: controls.is_some_and(Recovery::working) || (chrome.hooks().recovery_covered)(),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -1,10 +1,20 @@
 //! Desktop UI integration. The Rust root still owns windows and player surfaces.
 #[cfg(feature = "mixed-screens")]
+mod chooser;
+#[cfg(feature = "mixed-screens")]
+mod confirmation;
+#[cfg(feature = "mixed-screens")]
 mod custom_groups;
 #[cfg(feature = "mixed-screens")]
 use std::rc::Rc;
 #[cfg(feature = "mixed-screens")]
 mod backup;
+#[cfg(feature = "mixed-screens")]
+mod device_sync;
+#[cfg(feature = "mixed-screens")]
+mod favorites;
+#[cfg(feature = "mixed-screens")]
+mod guide_header;
 #[cfg(feature = "mixed-screens")]
 mod guide_inspect;
 #[cfg(feature = "mixed-screens")]
@@ -12,9 +22,15 @@ mod guide_repair;
 #[cfg(feature = "mixed-screens")]
 mod guide_sources;
 #[cfg(feature = "mixed-screens")]
+mod menu;
+#[cfg(feature = "mixed-screens")]
+mod organization;
+#[cfg(feature = "mixed-screens")]
 mod pickers;
 #[cfg(feature = "mixed-screens")]
 mod playlists;
+#[cfg(feature = "mixed-screens")]
+mod rail;
 #[cfg(feature = "mixed-screens")]
 mod recordings;
 #[cfg(feature = "mixed-screens")]
@@ -46,7 +62,39 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub guide: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
+    pub guide_header_details: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_ruler_label: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_empty_state: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_header_details: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_ruler_label: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_empty_state: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_header_details_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_ruler_label_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_empty_state_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_header_details_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_ruler_label_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_empty_state_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
     pub channels: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub rail: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_rail: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_rail_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_rail_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub sports: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -114,6 +162,24 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub backup: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
+    pub device_sync: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub favorites_header: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub favorites_menu: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_favorites_header: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_favorites_menu: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_favorites_header_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_favorites_menu_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_favorites_header_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_favorites_menu_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
     pub render_search_title: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_search_controls: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
@@ -123,6 +189,22 @@ pub struct MixedRootProps {
     pub render_search_history: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_search_results: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
+    #[cfg(feature = "mixed-screens")]
+    pub chooser_items: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub leave_items: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_chooser_items: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_leave_items: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_chooser_items_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_leave_items_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_chooser_items_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_leave_items_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub updates_notes: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -135,6 +217,58 @@ pub struct MixedRootProps {
     pub remote_editor: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub wizard: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub quit_dialog: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub recovery_dialog: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub organization_header: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub organization_controls: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub organization_modal: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_organization_header: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_organization_controls: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_organization_modal: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_organization_header_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_organization_controls_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_organization_modal_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_organization_header_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_organization_controls_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_organization_modal_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub menu: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub playlist_menu: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub description: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_menu: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_playlist_menu: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_description: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_menu_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_playlist_menu_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_description_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_menu_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_playlist_menu_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_description_3: Prop<Option<Slot>>,
 }
 
 #[component]
@@ -257,18 +391,164 @@ pub fn registry() -> Registry {
         .register::<NativeGuideGrid>()
         .module::<backup::BackupPilot>()
         .module::<custom_groups::CustomGroupsPilot>()
+        .module::<device_sync::DeviceSyncPilot>()
         .module::<guide_inspect::GuideInspectPilot>()
         .module::<guide_repair::GuideRepairPilot>()
         .module::<guide_sources::GuideSourcesPilot>()
+        .module::<menu::MenuPilot>()
         .module::<pickers::PickerChrome>()
         .module::<playlists::PlaylistsPilot>()
+        .module::<rail::RailPilot>()
         .module::<recordings::RecordingsPilot>()
         .module::<remote_editor::RemoteEditorPilot>()
+        .module::<favorites::FavoritesPilot>()
+        .module::<guide_header::GuideHeaderPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
         .module::<updates::UpdatesPilot>()
-        .module::<wizard::WizardPilot>();
+        .module::<chooser::ChooserPilot>()
+        .module::<organization::OrganizationPilot>()
+        .module::<wizard::WizardPilot>()
+        .module::<confirmation::DialogPilot>();
     r
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) use confirmation::bind as bind_confirmation;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn confirmation_slot(kind: super::confirmation::Kind) -> Option<Prop<Option<Slot>>> {
+    use super::confirmation::Kind;
+
+    if nsh_core::element::desktop::current_window().id() != "main" {
+        return None;
+    }
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    let slot = match kind {
+        Kind::Quit => props.quit_dialog,
+        Kind::Recovery => props.recovery_dialog,
+    };
+    slot.get_untracked().is_some().then_some(slot)
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) use favorites::bind as bind_favorites;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn favorites_slots(surface: usize) -> Option<crate::guide::fav_editor::FavoritesSlots> {
+    use crate::guide::fav_editor::FavoritesSlots;
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    Some(match surface {
+        0 => FavoritesSlots {
+            header: props.favorites_header,
+            menu: props.favorites_menu,
+        },
+        1 => FavoritesSlots {
+            header: props.peer_favorites_header,
+            menu: props.peer_favorites_menu,
+        },
+        2 => FavoritesSlots {
+            header: props.peer_favorites_header_2,
+            menu: props.peer_favorites_menu_2,
+        },
+        3 => FavoritesSlots {
+            header: props.peer_favorites_header_3,
+            menu: props.peer_favorites_menu_3,
+        },
+        _ => return None,
+    })
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) use menu::{bind_description, bind_menu, bind_playlist_menu};
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn menu_slots(surface: usize) -> Option<crate::shell::menu_view::MenuSlots> {
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    Some(match surface {
+        0 => crate::shell::menu_view::MenuSlots {
+            menu: props.menu,
+            playlist_menu: props.playlist_menu,
+            description: props.description,
+        },
+        1 => crate::shell::menu_view::MenuSlots {
+            menu: props.peer_menu,
+            playlist_menu: props.peer_playlist_menu,
+            description: props.peer_description,
+        },
+        2 => crate::shell::menu_view::MenuSlots {
+            menu: props.peer_menu_2,
+            playlist_menu: props.peer_playlist_menu_2,
+            description: props.peer_description_2,
+        },
+        3 => crate::shell::menu_view::MenuSlots {
+            menu: props.peer_menu_3,
+            playlist_menu: props.peer_playlist_menu_3,
+            description: props.peer_description_3,
+        },
+        _ => return None,
+    })
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) use chooser::bind as bind_chooser;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn chooser_slot(surface: usize, leave: bool) -> Option<Prop<Option<Slot>>> {
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    Some(match (surface, leave) {
+        (0, false) => props.chooser_items,
+        (0, true) => props.leave_items,
+        (1, false) => props.peer_chooser_items,
+        (1, true) => props.peer_leave_items,
+        (2, false) => props.peer_chooser_items_2,
+        (2, true) => props.peer_leave_items_2,
+        (3, false) => props.peer_chooser_items_3,
+        (3, true) => props.peer_leave_items_3,
+        _ => return None,
+    })
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) use guide_header::{GuideHeaderSlots, bind as bind_guide_header};
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn guide_header_slots(surface: usize) -> Option<GuideHeaderSlots> {
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    let slots = match surface {
+        0 => GuideHeaderSlots {
+            details: props.guide_header_details,
+            ruler: props.guide_ruler_label,
+            empty: props.guide_empty_state,
+        },
+        1 => GuideHeaderSlots {
+            details: props.peer_guide_header_details,
+            ruler: props.peer_guide_ruler_label,
+            empty: props.peer_guide_empty_state,
+        },
+        2 => GuideHeaderSlots {
+            details: props.peer_guide_header_details_2,
+            ruler: props.peer_guide_ruler_label_2,
+            empty: props.peer_guide_empty_state_2,
+        },
+        3 => GuideHeaderSlots {
+            details: props.peer_guide_header_details_3,
+            ruler: props.peer_guide_ruler_label_3,
+            empty: props.peer_guide_empty_state_3,
+        },
+        _ => return None,
+    };
+    (slots.details.get_untracked().is_some()
+        || slots.ruler.get_untracked().is_some()
+        || slots.empty.get_untracked().is_some())
+    .then_some(slots)
+}
+#[cfg(feature = "mixed-screens")]
+pub(crate) use rail::bind as bind_rail;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn rail_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    surface_slot(surface, |p| {
+        [p.rail, p.peer_rail, p.peer_rail_2, p.peer_rail_3]
+    })
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -318,6 +598,12 @@ pub(crate) use sports::bind as bind_sports;
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn sports_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     primary_slot(surface, |p| p.sports)
+}
+#[cfg(feature = "mixed-screens")]
+pub(crate) use device_sync::bind as bind_device_sync;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn device_sync_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    primary_slot(surface, |p| p.device_sync)
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) type PlaylistsSlots = (Prop<Option<Slot>>, Prop<Option<Slot>>);
@@ -428,6 +714,44 @@ pub(crate) fn picker_slots(
     Some(crate::kit::picker_chrome::Slots { title, actions })
 }
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) use organization::{bind as bind_organization, forward_name_ok};
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn organization_slots(
+    surface: usize,
+) -> Option<crate::library_ui::organization_view::OrganizationSlots> {
+    use crate::library_ui::organization_view::OrganizationSlots;
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    let (header, controls, modal) = match surface {
+        0 => (
+            props.organization_header,
+            props.organization_controls,
+            props.organization_modal,
+        ),
+        1 => (
+            props.peer_organization_header,
+            props.peer_organization_controls,
+            props.peer_organization_modal,
+        ),
+        2 => (
+            props.peer_organization_header_2,
+            props.peer_organization_controls_2,
+            props.peer_organization_modal_2,
+        ),
+        3 => (
+            props.peer_organization_header_3,
+            props.peer_organization_controls_3,
+            props.peer_organization_modal_3,
+        ),
+        _ => return None,
+    };
+    Some(OrganizationSlots {
+        header,
+        controls,
+        modal,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,12 +791,20 @@ mod tests {
                 modules,
                 vec![
                     "BackupPilot",
+                    "ChooserPilot",
                     "CustomGroupsPilot",
+                    "DeviceSyncPilot",
+                    "DialogPilot",
+                    "FavoritesPilot",
+                    "GuideHeaderPilot",
                     "GuideInspectPilot",
                     "GuideRepairPilot",
                     "GuideSourcesPilot",
+                    "MenuPilot",
+                    "OrganizationPilot",
                     "PickerChrome",
                     "PlaylistsPilot",
+                    "RailPilot",
                     "RecordingsPilot",
                     "RemoteEditorPilot",
                     "SearchPilot",
