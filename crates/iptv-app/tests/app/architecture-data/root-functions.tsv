@@ -397,6 +397,7 @@ root/player.rs	published_main_live	builder-or-workflow	-
 root/player.rs	report	command	-
 root/player.rs	report_interruption	command	-
 root/player.rs	request_start	command	-
+root/player.rs	seek_draft_untracked	fact	-
 root/player.rs	seek_target	fact	-
 root/player.rs	seek_target_untracked	fact	-
 root/player.rs	set_surface_channel	command	-

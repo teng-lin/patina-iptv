@@ -3230,7 +3230,9 @@ mod admitted_start_tests {
             provide_context(observed.clone());
             player.command(PlayerCommand::SetPlaying(Some(0)));
             player.command(PlayerCommand::SetPaused(true));
-            player.command(PlayerCommand::SetSeekTarget(Some(5)));
+            player.command(PlayerCommand::SetSeekDraft(Some(
+                crate::kit::play_signal::SeekDraft::new(5, None),
+            )));
             player.command(PlayerCommand::SetPlayback(old_kind));
             let source = PlaySource::new("https://example.test/on-demand.ts");
             if from_vod {

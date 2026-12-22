@@ -3,8 +3,8 @@
 
 use std::cell::Cell;
 
+use crate::kit::play_signal::{SeekAction, SeekIdentity, SeekSpan};
 use crate::kit::playback_schedule::PlaybackSchedule;
-use crate::playback::seek::{SeekAction, SeekIdentity, SeekSpan};
 use iptv_presentation::play_bar::Control;
 use nsh_core::platform::Idiom;
 use nsh_core::prelude::*;
@@ -209,6 +209,14 @@ struct ActiveDrag {
     identity: SeekIdentity,
 }
 
+impl ActiveDrag {
+    fn cancel(self, current: Option<SeekIdentity>) -> Option<SeekAction> {
+        current
+            .filter(|identity| self.identity.same_stream(*identity))
+            .map(|_| SeekAction::Cancel(self.identity))
+    }
+}
+
 /// Tracks the single active touch pointer and the [`SeekIdentity`] it began
 /// dragging on, rejecting accidental secondary touches, stale releases after
 /// playback replacement or archive program rollover, and dangling drafts on
@@ -248,11 +256,10 @@ impl TimelineDrag {
                     .points
                     .iter()
                     .find(|p| p.id == active.pointer && p.changed)?;
-                let span = span?;
-                if span.identity != active.identity {
+                let Some(span) = span.filter(|span| span.identity == active.identity) else {
                     self.active.set(None);
-                    return None;
-                }
+                    return active.cancel(current);
+                };
                 Some(SeekAction::Preview(seek_target(
                     p.location.x.0,
                     width,
@@ -268,10 +275,9 @@ impl TimelineDrag {
                     .find(|p| p.id == active.pointer && p.changed)
                 {
                     self.active.set(None);
-                    let span = span?;
-                    if span.identity != active.identity {
-                        return None;
-                    }
+                    let Some(span) = span.filter(|span| span.identity == active.identity) else {
+                        return active.cancel(current);
+                    };
                     return Some(SeekAction::Commit(seek_target(
                         p.location.x.0,
                         width,
@@ -288,7 +294,7 @@ impl TimelineDrag {
                 // No changed point for the active pointer at End: clear drag
                 // and cancel any leftover draft on the same stream.
                 self.active.set(None);
-                (current == Some(active.identity)).then_some(SeekAction::Cancel)
+                active.cancel(current)
             }
             TouchPhase::Cancel => {
                 let active = self.active.get()?;
@@ -300,7 +306,7 @@ impl TimelineDrag {
                     return None;
                 }
                 self.active.set(None);
-                (current == Some(active.identity)).then_some(SeekAction::Cancel)
+                active.cancel(current)
             }
         }
     }
@@ -347,12 +353,12 @@ mod tests {
         }
     }
 
-    fn catchup_span(session: u64, token: u64, channel: usize, from: i64, length: i32) -> SeekSpan {
+    fn catchup_span(session: u64, token: u64, from: i64, length: i32) -> SeekSpan {
         SeekSpan {
             identity: SeekIdentity {
                 session,
                 token,
-                program: Some((channel, from, length)),
+                program: Some((from, length)),
             },
             length,
             limit: length,
@@ -400,7 +406,7 @@ mod tests {
     #[test]
     fn timeline_drag_fences_second_finger_no_changed_point_end_and_stale_cancel() {
         let drag = TimelineDrag::default();
-        let s1 = Some(span(1, 1, 600));
+        let s1 = span(1, 1, 600);
         let s2 = Some(span(2, 2, 300));
 
         // Finger 1 starts at x=100 (100s).
@@ -408,7 +414,7 @@ mod tests {
             drag.handle(
                 &touch_event(TouchPhase::Start, vec![touch_point(1, 100.0, true)]),
                 600.0,
-                s1
+                Some(s1)
             ),
             Some(SeekAction::Preview(100))
         );
@@ -420,7 +426,7 @@ mod tests {
                     vec![touch_point(1, 100.0, false), touch_point(2, 400.0, true)],
                 ),
                 600.0,
-                s1,
+                Some(s1),
             ),
             None
         );
@@ -431,7 +437,7 @@ mod tests {
                     vec![touch_point(1, 100.0, false), touch_point(2, 450.0, true)],
                 ),
                 600.0,
-                s1,
+                Some(s1),
             ),
             None
         );
@@ -442,7 +448,7 @@ mod tests {
                     vec![touch_point(1, 100.0, false), touch_point(2, 450.0, true)],
                 ),
                 600.0,
-                s1,
+                Some(s1),
             ),
             None
         );
@@ -451,7 +457,7 @@ mod tests {
             drag.handle(
                 &touch_event(TouchPhase::End, vec![touch_point(1, 200.0, true)]),
                 600.0,
-                s1
+                Some(s1)
             ),
             Some(SeekAction::Commit(200))
         );
@@ -461,20 +467,20 @@ mod tests {
             drag.handle(
                 &touch_event(TouchPhase::Start, vec![touch_point(3, 150.0, true)]),
                 600.0,
-                s1
+                Some(s1)
             ),
             Some(SeekAction::Preview(150))
         );
         assert_eq!(
-            drag.handle(&touch_event(TouchPhase::End, Vec::new()), 600.0, s1),
-            Some(SeekAction::Cancel)
+            drag.handle(&touch_event(TouchPhase::End, Vec::new()), 600.0, Some(s1)),
+            Some(SeekAction::Cancel(s1.identity))
         );
         // Drag is not wedged: a fresh Start works immediately.
         assert_eq!(
             drag.handle(
                 &touch_event(TouchPhase::Start, vec![touch_point(4, 300.0, true)]),
                 600.0,
-                s1
+                Some(s1)
             ),
             Some(SeekAction::Preview(300))
         );
@@ -512,7 +518,7 @@ mod tests {
             drag.handle(
                 &touch_event(TouchPhase::Start, vec![touch_point(1, 100.0, true)]),
                 600.0,
-                s1
+                Some(s1)
             ),
             Some(SeekAction::Preview(100))
         );
@@ -549,13 +555,13 @@ mod tests {
 
         // Issue 4 witness (seek60proof): archive program rollover on same (session, token)
         // fences the stale drag release.
-        let p1 = Some(catchup_span(1, 1, 0, 1_000, 600));
-        let p2 = Some(catchup_span(1, 1, 0, 1_600, 600));
+        let p1 = catchup_span(1, 1, 1_000, 600);
+        let p2 = Some(catchup_span(1, 1, 1_600, 600));
         assert_eq!(
             drag.handle(
                 &touch_event(TouchPhase::Start, vec![touch_point(7, 100.0, true)]),
                 600.0,
-                p1
+                Some(p1)
             ),
             Some(SeekAction::Preview(100))
         );
@@ -565,7 +571,7 @@ mod tests {
                 600.0,
                 p2
             ),
-            None
+            Some(SeekAction::Cancel(p1.identity))
         );
     }
 
@@ -597,7 +603,7 @@ mod tests {
             .map(|&(tok, act)| match act {
                 SeekAction::Preview(s) => format!("t{tok}:preview:{s}"),
                 SeekAction::Commit(s) => format!("t{tok}:commit:{s}"),
-                SeekAction::Cancel => format!("t{tok}:cancel"),
+                SeekAction::Cancel(_) => format!("t{tok}:cancel"),
             })
             .collect();
         format!("seeks=[{}]", items.join(","))
@@ -616,7 +622,7 @@ mod tests {
             match action {
                 SeekAction::Preview(t) => crate::playback::seek::to(owner, t, false),
                 SeekAction::Commit(t) => crate::playback::seek::to(owner, t, true),
-                SeekAction::Cancel => crate::playback::seek::cancel(owner),
+                SeekAction::Cancel(_) => crate::playback::seek::cancel(owner),
             }
             main_log.update(|log| log.push((tok, action)));
         });
@@ -788,5 +794,278 @@ mod tests {
             },
         )
         .unwrap();
+    }
+    fn rollover_guide(
+        epoch: i64,
+        start: i64,
+        end: i64,
+        reordered: bool,
+    ) -> iptv_guide::EpgSchedule {
+        use iptv_epg::{
+            ChannelKey, EpgRef, FeedId, GuideStore, MatchKind, ParseOptions, SourceBuilder,
+            StoreOptions, format_xmltv_time, parse_xmltv,
+        };
+        use iptv_guide::playback::SourceAuthority;
+        use iptv_providers::{
+            SecretUrl,
+            model::{M3uSourceConfig, SourceConfig},
+        };
+
+        let playlist = iptv_providers::m3u::parse_m3u(concat!(
+            "#EXTM3U\n",
+            "#EXTINF:-1 tvg-id=\"one\" catchup=\"shift\" catchup-days=\"3\",Generated One\n",
+            "https://stream.example.test/one.ts\n",
+            "#EXTINF:-1 tvg-id=\"two\" catchup=\"shift\" catchup-days=\"3\",Generated Two\n",
+            "https://stream.example.test/two.ts\n",
+        ));
+        let xml = format!(
+            "<tv><channel id=\"one\"><display-name>Generated One</display-name></channel>
+             <programme channel=\"one\" start=\"{}\" stop=\"{}\"><title>Generated airing</title></programme></tv>",
+            format_xmltv_time(start), format_xmltv_time(end),
+        );
+        let parsed = parse_xmltv(xml.as_bytes(), ParseOptions::default()).unwrap();
+        let feed = FeedId(1);
+        let mut builder = SourceBuilder::new(feed, 0, StoreOptions::default(), epoch);
+        for channel in parsed.channels {
+            builder.push_channel(channel);
+        }
+        for program in parsed.programs {
+            builder.push_program(program);
+        }
+        let mut channels = playlist.channels.items;
+        let one = ChannelKey::new(channels[0].id.as_str());
+        let mut guide = GuideStore::new();
+        guide.replace_source(builder.finish());
+        guide.set_matches(
+            [(
+                one,
+                vec![EpgRef {
+                    source: feed,
+                    epg_id: "one".into(),
+                    kind: MatchKind::TvgId,
+                }],
+            )]
+            .into(),
+        );
+        if reordered {
+            channels.reverse();
+        }
+        iptv_guide::EpgSchedule::from_catalog(&playlist.groups, &channels, guide, epoch)
+            .with_source_authority(Some(std::sync::Arc::new(SourceAuthority::new(
+                7,
+                "generated-original".into(),
+                SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new("https://stream.example.test/generated.m3u"),
+                    user_agent: None,
+                    referrer: None,
+                    origin: None,
+                }),
+            ))))
+    }
+
+    #[component]
+    fn RolloverTimelineHarness() -> impl IntoElement {
+        use iptv_core::guide::Schedule;
+
+        let owner = Owner::current();
+        let directory = stored(tempfile::tempdir().unwrap());
+        let runtime = Rc::new(crate::wiring::runtime_owner::new_runtime(
+            directory.with(|dir| dir.path().to_owned()),
+        ));
+        crate::wiring::runtime_owner::bind_test_runtime(Rc::clone(&runtime));
+        let epoch = crate::kit::clock::wall_unix().div_euclid(60) * 60;
+        let start = epoch - 3600;
+        let end = start + 1800;
+        let original = rollover_guide(epoch, start, end, false);
+        let playback = crate::Playback::CatchUp {
+            start: original.minute(start),
+            offset: 0,
+            window: None,
+        };
+        let original: Rc<dyn Schedule> = Rc::new(original);
+        runtime.set_test_schedule(Rc::clone(&original));
+
+        let (player_store, player) = crate::root::player::build_player_store();
+        FixtureStores::default().with(player_store).provide();
+        crate::playback::player::begin_main(owner, 0, playback).unwrap();
+        let stream = player.main();
+        stream.position_ms.set(17_000);
+        let initial = stream.identity_untracked();
+        let revision = signal("original");
+        let roll_on_release = signal(false);
+        let refreshed: Rc<dyn Schedule> = Rc::new(rollover_guide(epoch, start - 600, end, false));
+        let seek_runtime = Rc::clone(&runtime);
+        let mut h = fake_hooks();
+        h.playing_kind = Rc::new(move || crate::root::player::kind(owner));
+        h.seek_elapsed = Rc::new(move || {
+            revision.get();
+            crate::playback::seek::elapsed(owner)
+        });
+        h.seek_span = Rc::new(move || crate::playback::seek::span(owner));
+        h.seek_to = Rc::new(move |action| match action {
+            SeekAction::Preview(target) => crate::playback::seek::to(owner, target, false),
+            SeekAction::Commit(target) => {
+                crate::playback::seek::to(owner, target, true);
+                if roll_on_release.get_untracked() {
+                    // Publish the live guide update before the zero-delay timer runs.
+                    seek_runtime.set_test_schedule(Rc::clone(&refreshed));
+                    assert_eq!(stream.identity_untracked(), initial);
+                    revision.set("rolled after release");
+                }
+            }
+            SeekAction::Cancel(identity) => crate::playback::seek::cancel_drag(owner, identity),
+        });
+        let bar = PlayBarStore::new(
+            FakePlayBarPort {
+                state: Rc::new(FakePlayBarState::default()),
+            },
+            h,
+        );
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Pointer)),
+        );
+        view()
+            .w(px(600.0))
+            .gap(px(10.0))
+            .child(line(bar, kit))
+            .children(
+                [
+                    ("Refresh listing", "rolled", epoch, start - 600, false),
+                    ("Remap same listing", "remapped", epoch + 3600, start, true),
+                ]
+                .map(|(label, name, epoch, start, reordered)| {
+                    let runtime = Rc::clone(&runtime);
+                    view()
+                        .label(label)
+                        .w(px(250.0))
+                        .h(px(36.0))
+                        .on_press(move || {
+                            runtime.set_test_schedule(Rc::new(rollover_guide(
+                                epoch, start, end, reordered,
+                            )));
+                            assert_eq!(stream.identity_untracked(), initial);
+                            revision.set(name);
+                        })
+                }),
+            )
+            .child(
+                view()
+                    .label("Refresh after release")
+                    .w(px(250.0))
+                    .h(px(36.0))
+                    .on_press(move || roll_on_release.set(true)),
+            )
+            .child(
+                view()
+                    .label("Choose a fresh seek")
+                    .w(px(250.0))
+                    .h(px(36.0))
+                    .on_press(move || assert!(crate::playback::seek::step(owner, 30))),
+            )
+            .child(text(move || {
+                format!("refresh after release:{}", roll_on_release.get())
+            }))
+            .child(text(move || format!("guide:{}", revision.get())))
+            .child(text(move || {
+                format!("position:{}", stream.position_ms.get())
+            }))
+            .child(text(move || match player_store.seek_target() {
+                Some(at) => format!("draft:{at}"),
+                None => "draft:none".to_owned(),
+            }))
+    }
+
+    fn begin_rollover_scrub() -> crate::test_support::headless::Headless {
+        let mut config = nsh_engine::EngineConfig::new(Root::of::<RolloverTimelineHarness>());
+        config.viewport = nsh_core::Size::new(px(640.0), px(420.0));
+        config.clock = crate::host::manual_test_clock();
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        app.wait_for("id:play-bar-seek").unwrap();
+        app.wait_for("text:position:17000").unwrap();
+        app.touch(&[TouchPointer::new(
+            1,
+            vec![TouchAction::Down {
+                target: "id:play-bar-seek".into(),
+                position: Some(Point::new(px(100.0), px(10.0))),
+            }],
+        )])
+        .unwrap();
+        app.wait_for("text:/^draft:[0-9]+$/").unwrap();
+        app
+    }
+
+    #[test]
+    fn held_scrub_does_not_commit_after_the_active_listing_rolls() {
+        let mut app = begin_rollover_scrub();
+        app.press("label:Refresh listing").unwrap();
+        app.wait_for("text:guide:rolled").unwrap();
+        app.fast_forward(Duration::from_millis(900)).unwrap();
+        app.wait_for("text:draft:none").unwrap();
+        assert!(
+            app.screen().shows("position:17000"),
+            "held scrub invoked archive seek after rollover"
+        );
+        app.touch(&[TouchPointer::new(1, vec![TouchAction::Up])])
+            .unwrap();
+    }
+
+    #[test]
+    fn released_scrub_does_not_commit_after_the_active_listing_rolls() {
+        let mut app = begin_rollover_scrub();
+        app.press("label:Refresh listing").unwrap();
+        app.wait_for("text:guide:rolled").unwrap();
+        app.touch(&[TouchPointer::new(1, vec![TouchAction::Up])])
+            .unwrap();
+        app.wait_for("text:draft:none").unwrap();
+        app.fast_forward(Duration::from_millis(900)).unwrap();
+        app.wait_for("text:draft:none").unwrap();
+        assert!(
+            app.screen().shows("position:17000"),
+            "released scrub invoked archive seek after rollover"
+        );
+    }
+
+    #[test]
+    fn released_scrub_rechecks_the_listing_before_the_queued_commit_runs() {
+        let mut app = begin_rollover_scrub();
+        app.press("label:Refresh after release").unwrap();
+        app.wait_for("text:refresh after release:true").unwrap();
+        app.touch(&[TouchPointer::new(1, vec![TouchAction::Up])])
+            .unwrap();
+        app.wait_for("text:guide:rolled after release").unwrap();
+        app.fast_forward(Duration::from_millis(900)).unwrap();
+        app.wait_for("text:draft:none").unwrap();
+        assert!(
+            app.screen().shows("position:17000"),
+            "the queued commit used the previous listing"
+        );
+    }
+
+    #[test]
+    fn late_cancel_leaves_the_next_listings_seek_intact() {
+        let mut app = begin_rollover_scrub();
+        app.press("label:Refresh listing").unwrap();
+        app.wait_for("text:guide:rolled").unwrap();
+        app.press("label:Choose a fresh seek").unwrap();
+        // The new seek starts at the player's 17 seconds, plus the 30 s step.
+        app.wait_for("text:draft:47").unwrap();
+        app.touch(&[TouchPointer::new(1, vec![TouchAction::Cancel])])
+            .unwrap();
+        app.fast_forward(Duration::from_millis(900)).unwrap();
+        app.wait_for("text:draft:none").unwrap();
+        app.wait_for("text:position:0").unwrap();
+    }
+
+    #[test]
+    fn held_scrub_still_commits_after_the_same_listing_moves_to_another_row() {
+        let mut app = begin_rollover_scrub();
+        app.press("label:Remap same listing").unwrap();
+        app.wait_for("text:guide:remapped").unwrap();
+        app.fast_forward(Duration::from_millis(900)).unwrap();
+        app.wait_for("text:draft:none").unwrap();
+        app.wait_for("text:position:0").unwrap();
+        app.touch(&[TouchPointer::new(1, vec![TouchAction::Cancel])])
+            .unwrap();
     }
 }

@@ -512,9 +512,9 @@ playback/seek.rs	root::player::command
 playback/seek.rs	root::player::playback
 playback/seek.rs	root::player::player
 playback/seek.rs	root::player::playing
+playback/seek.rs	root::player::seek_draft_untracked
 playback/seek.rs	root::player::seek_target
 playback/seek.rs	root::player::seek_target_untracked
-playback/seek.rs	root::player::surface
 playback/seek.rs	root::player::surface_play_untracked
 playback/seek.rs	root::player::try_player
 playback/seek.rs	root::shared::now_ms

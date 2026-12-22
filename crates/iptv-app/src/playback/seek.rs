@@ -12,13 +12,19 @@
 //! (`iptv_presentation::seek_hold`); OK opens the archive at the target at once.
 
 use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
+use iptv_core::guide::Schedule;
 use iptv_presentation::seek_hold::SeekHold;
 use iptv_settings::{Settings, Target, keys};
 use nsh_core::prelude::*;
 
 use crate::Playback;
+use crate::kit::play_signal::{SeekDraft, SeekIdentity, SeekSpan};
+use crate::playback::player::Stream;
+use crate::root::player::PlayerCommand;
+use crate::wiring::runtime_owner::schedule;
 
 /// Seek steps in seconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,8 +55,8 @@ const COMMIT_AFTER: Duration = Duration::from_millis(900);
 const END_MARGIN: i32 = 10;
 
 thread_local! {
-    /// The latest seek key; an older commit timer does nothing.
-    static PRESSES: Cell<u64> = const { Cell::new(0) };
+    /// Gives successive drafts distinct timer identities, even at the same target.
+    static DRAFTS: Cell<u64> = const { Cell::new(0) };
     /// The seek key being held.
     static HOLD: Cell<SeekHold> = Cell::new(SeekHold::default());
 }
@@ -59,36 +65,53 @@ fn bounds(
     channel: usize,
     start: i32,
     window: Option<iptv_guide::playback::Archive>,
+    schedule: impl FnOnce() -> Rc<dyn Schedule>,
 ) -> Option<(i64, i32)> {
     if let Some(window) = window {
         let length = i32::try_from(window.end.checked_sub(window.start)?).ok()?;
         return (length > 0).then_some((window.start, length));
     }
-    let schedule = crate::wiring::runtime_owner::schedule();
+    let schedule = schedule();
     let p = schedule.program_at(channel, start);
-    Some((
-        iptv_core::guide::unix_of(&*schedule, p.start),
-        (p.end - p.start) * 60,
-    ))
+    let length = p.end.checked_sub(p.start)?.checked_mul(60)?;
+    (length > 0).then(|| (iptv_core::guide::unix_of(&*schedule, p.start), length))
 }
 
-/// The archived program playing: its channel, Unix start, current offset,
-/// length in seconds, and how far into it the archive can go now.
-fn program(owner: Owner) -> Option<(usize, i64, i32, i32, i32)> {
+/// Read the span at the archive choice's resolved row and UTC anchor.
+/// The presented row and guide minute may still belong to the old schedule.
+fn program(owner: Owner) -> Option<(SeekSpan, i32)> {
     let play = crate::root::player::surface_play_untracked(owner);
-    let channel = play.channel()?;
-    let Playback::CatchUp {
-        start,
-        offset,
-        window,
-    } = play.playback()
-    else {
+    let Playback::CatchUp { offset, .. } = play.playback() else {
         return None;
     };
-    let (from, length) = bounds(channel, start, window)?;
-    let aired = crate::kit::clock::wall_unix() - from;
-    let limit = length.min(i32::try_from(aired).unwrap_or(i32::MAX)) - END_MARGIN;
-    Some((channel, from, offset, length, limit.max(0)))
+    let stream = crate::root::player::try_player(owner)?.main();
+    let schedule = schedule();
+    let (row, playback) = stream.seek_target(&*schedule, play.playback(), offset)?;
+    Some((archive_span(stream, &schedule, row, playback)?, offset))
+}
+
+fn archive_span(
+    stream: Stream,
+    schedule: &Rc<dyn Schedule>,
+    row: usize,
+    playback: Playback,
+) -> Option<SeekSpan> {
+    let Playback::CatchUp { start, window, .. } = playback else {
+        return None;
+    };
+    let (from, length) = bounds(row, start, window, || Rc::clone(schedule))?;
+    let (session, token) = stream.identity_untracked();
+    let aired = crate::kit::clock::wall_unix().saturating_sub(from);
+    let limit = length.min(aired.clamp(0, i64::from(i32::MAX)) as i32);
+    Some(SeekSpan {
+        identity: SeekIdentity {
+            session,
+            token,
+            program: Some((from, length)),
+        },
+        length,
+        limit: (limit - END_MARGIN).max(0),
+    })
 }
 
 /// Seconds into the archived program: the seek being chosen, else where
@@ -110,7 +133,7 @@ pub fn elapsed(owner: Owner) -> Option<(i32, i32)> {
         return None;
     };
     let channel = crate::root::player::playing(owner)?;
-    let (_, length) = bounds(channel, start, window)?;
+    let (_, length) = bounds(channel, start, window, schedule)?;
     let at = crate::root::player::seek_target(owner).unwrap_or_else(|| {
         let played =
             i32::try_from(crate::root::player::player(owner).main().position_ms.get() / 1000)
@@ -130,27 +153,33 @@ pub fn step(ui: nsh_core::prelude::Owner, delta: i32) -> bool {
         }
         return moved;
     }
-    let Some((_, _, offset, _, limit)) = program(ui) else {
+    let Some((span, offset)) = program(ui) else {
         return false;
     };
-    let from = crate::root::player::seek_target_untracked(ui).unwrap_or_else(|| {
-        let played = i32::try_from(
-            crate::root::player::player(ui)
-                .main()
-                .position_ms
-                .get_untracked()
-                / 1000,
-        )
-        .unwrap_or(i32::MAX);
-        offset.saturating_add(played)
-    });
+    let from = crate::root::player::seek_draft_untracked(ui)
+        .filter(|draft| draft.identity == Some(span.identity))
+        .map(|draft| draft.target)
+        .unwrap_or_else(|| {
+            let played = i32::try_from(
+                crate::root::player::player(ui)
+                    .main()
+                    .position_ms
+                    .get_untracked()
+                    / 1000,
+            )
+            .unwrap_or(i32::MAX);
+            offset.saturating_add(played)
+        });
     crate::playback::interruption::viewer_acted(ui);
-    crate::root::player::command(
+    arm(
         ui,
-        crate::root::player::PlayerCommand::SetSeekTarget(Some((from + delta).clamp(0, limit))),
+        SeekDraft::new(
+            from.saturating_add(delta).clamp(0, span.limit),
+            Some(span.identity),
+        ),
+        COMMIT_AFTER,
     );
     show_info(ui);
-    commit_later(ui, COMMIT_AFTER);
     true
 }
 
@@ -178,54 +207,48 @@ pub fn pending(owner: Owner) -> bool {
 /// Retires the old archive's draft whenever playback changes or stops.
 pub(crate) fn cancel(owner: Owner) {
     if pending(owner) {
-        PRESSES.with(|p| p.set(p.get().wrapping_add(1)));
-        crate::root::player::command(
-            owner,
-            crate::root::player::PlayerCommand::SetSeekTarget(None),
-        );
+        crate::root::player::command(owner, PlayerCommand::SetSeekDraft(None));
+    }
+}
+
+/// A rollover or late touch must clear only the draft from its own timeline.
+pub(crate) fn cancel_drag(owner: Owner, identity: SeekIdentity) {
+    if crate::root::player::seek_draft_untracked(owner)
+        .is_some_and(|draft| draft.identity == Some(identity))
+    {
+        crate::root::player::command(owner, PlayerCommand::SetSeekDraft(None));
     }
 }
 
 /// OK while a seek is being chosen: the archive opens there now.
-pub fn commit_now(ui: nsh_core::prelude::Owner) {
-    PRESSES.with(|p| p.set(p.get() + 1));
-    commit(ui);
+pub fn commit_now(ui: Owner) {
+    if let Some(draft) = crate::root::player::seek_draft_untracked(ui) {
+        commit(ui, draft);
+    }
 }
 
-/// Identity of the active seekable timeline: stream `(session, token)` plus
-/// archive program `(channel, start_unix, length)` for CatchUp so neither
-/// stream replacement nor archive program rollover can alias an active drag.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SeekIdentity {
-    pub session: u64,
-    pub token: u64,
-    pub program: Option<(usize, i64, i32)>,
-}
-
-/// Seekable span of the active stream, stamped with its [`SeekIdentity`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SeekSpan {
-    pub identity: SeekIdentity,
-    pub length: i32,
-    pub limit: i32,
-}
-
-/// Typed timeline gesture action from the play bar's progress bar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SeekAction {
-    Preview(i32),
-    Commit(i32),
-    Cancel,
+impl SeekDraft {
+    pub(crate) fn new(target: i32, identity: Option<SeekIdentity>) -> Self {
+        let serial = DRAFTS.with(|last| {
+            let serial = last.get().wrapping_add(1);
+            last.set(serial);
+            serial
+        });
+        Self {
+            serial,
+            identity,
+            target,
+        }
+    }
 }
 
 /// The program playing from the archive: its length in seconds, how far into
 /// it a seek may go now, and the active stream's [`SeekIdentity`].
 /// `None` unless a seekable stream plays.
 pub fn span(owner: Owner) -> Option<SeekSpan> {
-    let player = crate::root::player::try_player(owner)?;
-    let surface = crate::root::player::surface(owner)?;
-    let (session, token) = player.stream(surface).identity_untracked();
     if crate::playback::on_demand::active(owner) {
+        let player = crate::root::player::try_player(owner)?;
+        let (session, token) = player.main().identity_untracked();
         if !crate::playback::on_demand::seekable(owner) {
             return None;
         }
@@ -240,15 +263,7 @@ pub fn span(owner: Owner) -> Option<SeekSpan> {
             limit: length,
         });
     }
-    program(owner).map(|(channel, from, _, length, limit)| SeekSpan {
-        identity: SeekIdentity {
-            session,
-            token,
-            program: Some((channel, from, length)),
-        },
-        length,
-        limit,
-    })
+    program(owner).map(|(span, _)| span)
 }
 
 /// A seek to `target` seconds into the archived program being chosen
@@ -260,13 +275,11 @@ pub fn to(ui: nsh_core::prelude::Owner, target: i32, commit_now: bool) {
         crate::playback::on_demand::seek_to(ui, target.max(0) as u64 * 1000, commit_now);
         return;
     }
+    let identity = span(ui).map(|s| s.identity);
     crate::playback::interruption::viewer_acted(ui);
-    crate::root::player::command(
+    arm(
         ui,
-        crate::root::player::PlayerCommand::SetSeekTarget(Some(target.max(0))),
-    );
-    commit_later(
-        ui,
+        SeekDraft::new(target.max(0), identity),
         if commit_now {
             Duration::ZERO
         } else {
@@ -275,16 +288,14 @@ pub fn to(ui: nsh_core::prelude::Owner, target: i32, commit_now: bool) {
     );
 }
 
-/// Opens the archive at the target after `wait`, unless another seek came.
-fn commit_later(ui: nsh_core::prelude::Owner, wait: Duration) {
-    let press = PRESSES.with(|p| {
-        p.set(p.get() + 1);
-        p.get()
-    });
+/// A timer owns one draft in one window. Replacing or taking that draft
+/// retires the timer even if the next destination uses the same offset.
+fn arm(ui: Owner, draft: SeekDraft, wait: Duration) {
+    crate::root::player::command(ui, PlayerCommand::SetSeekDraft(Some(draft)));
     ui.run(|| {
         let _task = set_timeout(wait, move || {
-            if PRESSES.with(Cell::get) == press {
-                commit(ui);
+            if ui.is_live() && crate::root::player::seek_draft_untracked(ui) == Some(draft) {
+                commit(ui, draft);
             }
         });
     });
@@ -301,28 +312,35 @@ fn show_info(ui: nsh_core::prelude::Owner) {
     }
 }
 
-/// Opens the archive at the chosen target.
-fn commit(ui: nsh_core::prelude::Owner) {
-    let Some(target) = crate::root::player::seek_target_untracked(ui) else {
+/// Accept the draft against the current archive on the same schedule used
+/// for the channel/UTC remap. The old offset only belongs to that program.
+fn commit(ui: Owner, draft: SeekDraft) {
+    crate::root::player::command(ui, PlayerCommand::SetSeekDraft(None));
+    let Some(armed) = draft.identity else {
         return;
     };
     let Some(player) = crate::root::player::try_player(ui) else {
         return;
     };
+    if crate::playback::on_demand::active(ui) {
+        return;
+    }
     let stream = player.main();
     let play = crate::root::player::surface_play_untracked(ui);
-    let playback = play.playback();
-    let choice = play.channel().and_then(|_| {
-        stream.seek_target(&*crate::wiring::runtime_owner::schedule(), playback, target)
-    });
-    let Some((channel, playback)) = choice else {
-        crate::root::player::command(ui, crate::root::player::PlayerCommand::SetSeekTarget(None));
+    let schedule = schedule();
+    let Some((channel, playback)) = stream.seek_target(&*schedule, play.playback(), draft.target)
+    else {
         return;
     };
-    log::info!("iptv seek: catch-up to {target} s into the program");
+    let Some(current) = archive_span(stream, &schedule, channel, playback) else {
+        return;
+    };
+    if armed != current.identity {
+        return;
+    }
+    log::info!("iptv seek: catch-up to {} s into the program", draft.target);
     stream.position_ms.set(0);
     crate::root::sports_watch::seek_replay(ui, channel, playback);
-    crate::root::player::command(ui, crate::root::player::PlayerCommand::SetSeekTarget(None));
     show_info(ui);
 }
 
@@ -342,10 +360,9 @@ mod tests {
         let main_owner = Owner::current();
         let (main, _) = crate::root::player::build_player_store();
         FixtureStores::default().with(main).provide();
-        let (secondary_owner, secondary) = create_root(|| {
+        let (secondary_owner, ()) = create_root(|| {
             let (secondary, _) = crate::root::player::build_secondary_player_store(main_owner, 1);
             FixtureStores::default().with(secondary).provide();
-            secondary
         });
         cleanup(move || {
             if secondary_owner.is_live() {
@@ -359,8 +376,7 @@ mod tests {
                     .w(px(220.))
                     .h(px(40.))
                     .on_press(move || {
-                        main.command(PlayerCommand::SetSeekTarget(Some(200)));
-                        commit_later(main_owner, COMMIT_AFTER);
+                        arm(main_owner, SeekDraft::new(200, None), COMMIT_AFTER);
                     }),
             )
             .child(
@@ -369,9 +385,8 @@ mod tests {
                     .w(px(220.))
                     .h(px(40.))
                     .on_press(move || {
-                        main.command(PlayerCommand::SetSeekTarget(Some(333)));
-                        secondary.command(PlayerCommand::SetSeekTarget(Some(400)));
-                        commit_later(secondary_owner, COMMIT_AFTER);
+                        main.command(PlayerCommand::SetSeekDraft(Some(SeekDraft::new(333, None))));
+                        arm(secondary_owner, SeekDraft::new(400, None), COMMIT_AFTER);
                         secondary_owner.dispose();
                     }),
             )

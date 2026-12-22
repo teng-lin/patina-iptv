@@ -286,7 +286,11 @@ pub(crate) fn seek_target(owner: Owner) -> Option<i32> {
 }
 
 pub(crate) fn seek_target_untracked(owner: Owner) -> Option<i32> {
-    store(owner).and_then(|s| s.seek_target_untracked())
+    seek_draft_untracked(owner).map(|draft| draft.target)
+}
+
+pub(crate) fn seek_draft_untracked(owner: Owner) -> Option<crate::kit::play_signal::SeekDraft> {
+    store(owner).and_then(|s| s.seek_draft_untracked())
 }
 
 pub(crate) fn report_interruption(

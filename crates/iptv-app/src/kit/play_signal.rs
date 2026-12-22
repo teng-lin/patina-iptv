@@ -86,3 +86,42 @@ impl PlaySignal {
             .set(self.value.get_untracked().with_playback(mode));
     }
 }
+
+/// Identity of the active seekable timeline. The archive program uses UTC
+/// start and length so a different row or guide epoch can still name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SeekIdentity {
+    pub session: u64,
+    pub token: u64,
+    pub program: Option<(i64, i32)>,
+}
+
+impl SeekIdentity {
+    pub(crate) fn same_stream(self, other: Self) -> bool {
+        self.session == other.session && self.token == other.token
+    }
+}
+
+/// A window's pending destination and the timeline that supplied it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SeekDraft {
+    pub(crate) serial: u64,
+    pub(crate) identity: Option<SeekIdentity>,
+    pub(crate) target: i32,
+}
+
+/// Seekable span of the active stream, stamped with its [`SeekIdentity`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SeekSpan {
+    pub identity: SeekIdentity,
+    pub length: i32,
+    pub limit: i32,
+}
+
+/// Typed timeline gesture action from the play bar's progress bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SeekAction {
+    Preview(i32),
+    Commit(i32),
+    Cancel(SeekIdentity),
+}
