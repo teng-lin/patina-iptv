@@ -1,7 +1,10 @@
 """Slot and bridge expectations shared by the opt-in mixed-screens checks."""
 import re
 
-from mixed.desktop_artifact import required_screens_renderer_problems
+if __package__:
+    from .desktop_artifact import required_screens_renderer_problems
+else:
+    from desktop_artifact import required_screens_renderer_problems
 
 SPORTS_STALE_MARKERS = ("sportsFrame", "SportsPilot.frame", "peerSports", "tsx-peer-sports")
 
