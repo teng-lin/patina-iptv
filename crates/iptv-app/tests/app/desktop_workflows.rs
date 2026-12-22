@@ -3715,6 +3715,7 @@ fn secondary_window_recording_delete_preserves_new_playback() {
         |_| {},
         3,
         2,
+        Os::Linux,
         |store| {
             std::fs::create_dir_all(&media).unwrap();
             for id in [JobId(890), JobId(891)] {
