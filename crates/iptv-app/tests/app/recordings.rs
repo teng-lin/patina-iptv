@@ -286,8 +286,7 @@ fn seed_recording_job(
     id: i64,
     channel: &str,
     title: &str,
-    start: i64,
-    end: i64,
+    airing: std::ops::Range<i64>,
     now: i64,
 ) -> iptv_core::recording::JobId {
     use iptv_core::recording::{JobId, Request};
@@ -299,8 +298,8 @@ fn seed_recording_job(
                 channel: channel.into(),
                 channel_name: "Generated channel".into(),
                 title: title.into(),
-                start,
-                end,
+                start: airing.start,
+                end: airing.end,
             },
             now,
         )
@@ -318,8 +317,7 @@ fn seed_scheduled(store: &mut iptv_store_sqlite::Store, source: iptv_library::So
         1,
         &channel,
         "Generated scheduled recording",
-        now + 3600,
-        now + 5400,
+        now + 3600..now + 5400,
         now,
     );
     seed_recording_job(
@@ -328,8 +326,7 @@ fn seed_scheduled(store: &mut iptv_store_sqlite::Store, source: iptv_library::So
         2,
         &channel,
         "Generated later recording",
-        now + 7200,
-        now + 9000,
+        now + 7200..now + 9000,
         now,
     );
 }
@@ -1185,8 +1182,7 @@ fn one_recording_list_keeps_scheduled_and_finished_jobs_visible() {
                     slot,
                     &channel,
                     &format!("Generated library job {slot}"),
-                    now + 3600 * slot,
-                    now + 3600 * (slot + 1),
+                    now + 3600 * slot..now + 3600 * (slot + 1),
                     now,
                 );
                 if status != Status::Scheduled {
@@ -1326,8 +1322,7 @@ fn channel_menu_cancels_a_job_scheduled_before_scheduling_was_retired() {
         1,
         &channel,
         "Generated future program",
-        start,
-        end,
+        start..end,
         crate::support::now(),
     );
     drop(store);

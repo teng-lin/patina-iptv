@@ -1658,13 +1658,14 @@ fn DescriptionFixture() -> impl IntoElement {
 
 #[component]
 fn ActivationFixture() -> impl IntoElement {
-    let activation_cases: [(
+    type ActivationCase = (
         &'static str,
         RecordedMenuPort,
         HookSpec,
         fn(MenuStore),
         MenuItem,
-    ); 9] = [
+    );
+    let activation_cases: [ActivationCase; 9] = [
         (
             "Record",
             RecordedMenuPort::default(),
