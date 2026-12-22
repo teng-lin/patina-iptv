@@ -112,14 +112,11 @@ the profile. Initial authentication and the rejected public-only request account
 for the two extra DNS queries before the interrupted transfer.
 The fixed fixture has no direct mode. Shipping hosts do not register the fixture.
 
-The optional additional-proxies feature builds VMess, VLESS including Vision,
-and Hysteria 2 alongside WireGuard. The Linux and Android TV x86_64 WireGuard
-probes passed with these features. The additional-proxies feature also compiles Vision. The app profile parser only accepts basic VLESS over TLS. At upstream tag v0.31.2 the following Linux test selection
+The probe uses the proxy adapters enabled by `iptv-tunnel`. The app accepts
+basic VLESS over TLS. At upstream tag v0.31.2 the following Linux test selection
 passed 190 tests across the three adapters.
 
 ```sh
-# In this experiment
-cargo +1.99.1 run --locked --release --features additional-proxies
 # In a separate checkout of meow-rs at v0.31.2
 cargo +1.99.1 test --locked -p meow-proxy --no-default-features \
   --features wireguard,vmess,vless,vless-vision,hysteria2 --lib -- \
