@@ -2,7 +2,11 @@
 
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 fn main() {
-    nsh_platform_ios::set_ui_sets(vec![nsh_base::registry(), iptv_app::mixed::registry()]);
+    #[cfg(feature = "screens")]
+    let registry = iptv_app::mixed::screens_registry();
+    #[cfg(not(feature = "screens"))]
+    let registry = iptv_app::mixed::registry();
+    nsh_platform_ios::set_ui_sets(vec![nsh_base::registry(), registry]);
     nsh_platform_ios::set_components(iptv_app::components);
     nsh_ios_app::main();
 }

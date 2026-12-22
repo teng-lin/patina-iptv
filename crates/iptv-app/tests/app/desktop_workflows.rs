@@ -273,6 +273,9 @@ fn start_with_store(
     config.viewport = Size::new(px(1280.0), px(720.0));
     config.environment.os = nsh_core::platform::Os::Linux;
     config.environment.idiom = Idiom::Desktop;
+    if std::env::var_os("PATINA_PLAYLISTS_GATE_TEST").is_some() {
+        crate::headless::configure_mobile_editor(&mut config);
+    }
     let mut app = Headless::start_controlled(config).unwrap();
     let seen = Observed::default();
     let observed = seen.clone();
@@ -2720,6 +2723,10 @@ fn a_split_guide_can_open_a_peer_that_outlives_its_opener() {
 fn mixed_settings_types_follow_registry() {
     let declarations = nsh_core::element::declarations(&iptv_app::mixed::registry(), &[]);
     assert!(!declarations.is_empty());
+    assert_eq!(
+        nsh_core::element::declarations(&iptv_app::mixed::screens_registry(), &[]),
+        declarations,
+    );
     let declarations = format!(
         "import type {{ ComponentHostProps, ImageAsset, JSX }} from \"nsh\";\n\n{declarations}"
     );
@@ -4296,8 +4303,27 @@ fn wizard_entry_add_back_and_cancellation() {
 #[test]
 fn mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet() {
     let mixed_bundle = std::env::var_os("PATINA_MIXED_BUNDLE").is_some();
-    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let gate = std::env::var("PATINA_PLAYLISTS_GATE_TEST").ok();
+    let mixed = gate.is_some() || std::env::var_os("PATINA_LAB_SLOTS").is_some();
     let Some(home) = isolated!() else { return };
+
+    let missing = match gate.as_deref() {
+        Some(missing @ ("renderPlaylists" | "renderPlaylistsModal")) => Some(missing),
+        Some("missing-both") => Some("renderPlaylists, renderPlaylistsModal"),
+        _ => None,
+    };
+    if let Some(missing) = missing {
+        let mut config = EngineConfig::new(Root::of::<iptv_app::App>());
+        crate::headless::configure_mobile_editor(&mut config);
+        assert!(crate::headless::mount_mixed_bundle(&mut config));
+        let mut app = Headless::start_controlled(config).unwrap();
+        step(app.wait_for("id:screens-startup-rejected >> text:/Reinstall Patina/"));
+        step(app.wait_for(&format!("id:screens-startup-rejected >> text:{missing}")));
+        assert!(!app.screen().matches("id:app-ui").unwrap());
+        assert!(!home.data_dir().join("iptv.sqlite").exists());
+        return;
+    }
+
     let mut fixture = start_without_recordings(home);
     let app = &mut fixture.app;
 
@@ -4404,9 +4430,23 @@ fn mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet() {
     //    the header stays mounted so playlists-list does not jump upward, while header
     //    controls are covered and fenced from accessibility/presses.
     step(app.press("id:playlists-list >> id:playlist-row"));
-    step(app.wait_for("id:tsx-playlists-modal >> id:playlist-actions-card"));
     step(app.wait_for("id:tsx-playlists-modal >> id:playlist-actions-list"));
 
+    if let Some(drop @ ("drop-header" | "drop-modal")) = gate.as_deref() {
+        step(app.press(&format!("id:playlists-screen >> id:{drop}")));
+        step(app.wait_for_gone("id:tsx-playlists-modal", Duration::from_secs(5)));
+        let rename = "id:playlists-screen >> id:playlist-actions-list >> role:button[Rename]";
+        step(app.wait_for(rename));
+        assert!(!app.screen().matches("id:tsx-playlists").unwrap());
+        step(app.press(rename));
+        step(app.wait_for("text:Playlist name"));
+        step(app.press("id:playlists-screen >> role:button[Cancel]"));
+        step(app.wait_for_gone("text:Playlist name", Duration::from_secs(5)));
+        step(app.wait_for(rename));
+        return;
+    }
+
+    step(app.wait_for("id:tsx-playlists-modal >> id:playlist-actions-card"));
     let nodes_during_sheet = app.screen().layout_nodes();
     let header_during_sheet = nodes_during_sheet
         .iter()

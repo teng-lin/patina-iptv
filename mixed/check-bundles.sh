@@ -169,6 +169,13 @@ while IFS='|' read -r slot workflow selector; do
             exit 1
         fi
         grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+        if [[ "$slot" == renderPlaylists || "$slot" == renderPlaylistsModal ]]; then
+            device_env=(env -u IPTV_TEST_PLATFORM)
+            if [[ "$entry" == ios/* ]]; then device_env+=(IPTV_TEST_PLATFORM=ipad); fi
+            if [[ "$entry" == android/* ]]; then device_env+=(IPTV_TEST_PLATFORM=android); fi
+            "${device_env[@]}" PATINA_PLAYLISTS_GATE_TEST="$slot" \
+                PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+        fi
     done
 done <<'LIBRARY_SLOTS'
 renderBackup|backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library|id:tsx-backup >> id:restore-review >> id:backup-schedule
@@ -180,6 +187,45 @@ renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_n
 guideSources|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 guideSourcesModal|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 LIBRARY_SLOTS
+
+# A valid Settings bundle has neither Playlists renderer and must be
+# rejected if loaded by the production Screens host.
+PATINA_PLAYLISTS_GATE_TEST=missing-both PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" \
+    "$bin" --exact desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet
+
+# The production registry accepts the initial pair. With the actions sheet
+# open, removing either callback must give control back to the native sheet.
+gate_dir="$dir/playlists-gate"
+mkdir -p "$gate_dir"/{ios,android,test-fixtures}
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$gate_dir/"
+cp mixed/ios/Screens.tsx "$gate_dir/ios/"
+cp mixed/android/Screens.tsx "$gate_dir/android/"
+cp mixed/test-fixtures/PlaylistsGateProbe.tsx "$gate_dir/test-fixtures/"
+for source in Lab.tsx MobileScreens.tsx; do
+    sed -e '1i\
+import { playlistsGateProbe } from "./test-fixtures/PlaylistsGateProbe";
+' -e '/mount(() => {/a\
+    const playlistsProbe = playlistsGateProbe();
+' -e 's/{playlistsHeaderChrome}/{playlistsProbe.header()}/; s/{playlistsModalChrome}/{playlistsProbe.modal()}/' \
+        "mixed/$source" >"$gate_dir/$source"
+done
+for platform in desktop ipad android; do
+    entry=Lab.tsx
+    device_env=(env -u IPTV_TEST_PLATFORM)
+    if [ "$platform" = ipad ]; then
+        entry=ios/Screens.tsx
+        device_env+=(IPTV_TEST_PLATFORM=ipad)
+    elif [ "$platform" = android ]; then
+        entry=android/Screens.tsx
+        device_env+=(IPTV_TEST_PLATFORM=android)
+    fi
+    "$cli" build "$gate_dir/$entry" -o "$gate_dir/$platform-bundle"
+    for drop in drop-header drop-modal; do
+        "${device_env[@]}" PATINA_PLAYLISTS_GATE_TEST="$drop" \
+            PATINA_MIXED_BUNDLE="$gate_dir/$platform-bundle/bundle.js" "$bin" --exact \
+            desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet
+    done
+done
 
 # Keep the retired window's actual typed command in JS after its view is gone.
 # The normal Lab and mobile bundles never import this fixture.
