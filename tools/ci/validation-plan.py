@@ -58,7 +58,8 @@ MIXED_ANDROID_PACKAGING = ("mixed/android/Cargo.lock", "mixed/android/Cargo.toml
                            "mixed/android/tsconfig.json", "mixed/android/bridge/**",
                            "mixed/android/build_android.py", "mixed/android/build_host_apk.py")
 MIXED_IOS_PACKAGING = ("mixed/ios/Screens.tsx", "mixed/ios/runner/**", "mixed/ios/build_ios.py",
-                       "mixed/ios/preflight.py")
+                       "mixed/ios/preflight.py", "mixed/ios/release-runner/**", "tools/ci/ios-release-host.py",
+                       "tools/ci/prepare-ios.sh", "tools/ci/package-ios.sh")
 ADVISORIES = ("Cargo.lock", "tools/ci/package.Cargo.lock", ANDROID_SCREENS_LOCK, "mixed/android/Cargo.lock", "deny.toml")
 NOTICES = ("about.toml", "deny.toml", "LICENSE", PYATV_NOTICE, "tools/ci/notices.hbs", "tools/ci/component-inventory.py",
            "tools/ci/crypto-native-notices.py", "tools/ci/check-notices.py", "tools/ci/notices.sh",

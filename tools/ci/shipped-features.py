@@ -104,6 +104,8 @@ TOOLS = {
 WASM = "wasm32-unknown-unknown"
 # Shipped outside the release workflows, by their own build scripts.
 EXTRA_QUERIES = (
+    ("iptv-app device Screens on aarch64-apple-ios",
+     ["-p", "iptv-app", "--target", "aarch64-apple-ios", "--features", "mixed-screens,nsh-platform-ios/js"]),
     (f"iptv-web on {WASM} (hosts/tizen/build.sh)", ["-p", "iptv-web", "--target", WASM]),
     (f"hosts/tizen-nsh on {WASM} (hosts/tizen-nsh/build.sh)",
      ["--manifest-path", "hosts/tizen-nsh/Cargo.toml", "--target", WASM]),

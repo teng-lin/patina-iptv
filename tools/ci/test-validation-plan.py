@@ -1182,7 +1182,8 @@ class Selection(unittest.TestCase):
                     self.assertTrue(plan["advisories"], path)
 
         # 6. iOS-specific TSX/packaging selects iOS only.
-        for path in ("mixed/ios/Screens.tsx", "mixed/ios/build_ios.py", "mixed/ios/runner/Cargo.toml"):
+        for path in ("mixed/ios/Screens.tsx", "mixed/ios/build_ios.py", "mixed/ios/runner/Cargo.toml",
+                     "mixed/ios/release-runner/src/main.rs"):
             with self.subTest(ios=path):
                 plan = v.select([path])
                 self.assertTrue(plan["ios"], path)

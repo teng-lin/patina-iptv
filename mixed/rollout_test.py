@@ -85,7 +85,7 @@ class StagedRolloutPolicyTests(unittest.TestCase):
         self.assertEqual(set(by_name), {"linux", "macos", "windows", "android", "ios"})
         for name, item in by_name.items():
             self.assertFalse(item["eligible"], f"{name} must not be eligible on current repo")
-            embedded = name in {"linux", "windows", "android"}
+            embedded = name in {"linux", "windows", "android", "ios"}
             self.assertEqual(item["recommendation"], "hold-release" if embedded else "hold-rust-default")
             self.assertEqual(item["release_host"]["settings_renderer"], "tsx-embedded" if embedded else "rust-native")
             self.assertTrue(item["rollback_target_intact"])

@@ -282,26 +282,34 @@
       "entry_paths": [
         "tools/ci/package-ios.sh",
         ".github/workflows/ios.yml",
-        "tools/ci/package-ios.sh",
+        "tools/ci/prepare-ios.sh",
         "tools/check-ios-simulator-entitlements.sh",
         "mixed/ios/build_ios.py",
         "mixed/ios/preflight.py",
-        "mixed/ios/runner/Cargo.toml"
+        "mixed/ios/runner/Cargo.toml",
+        "tools/ci/ios-release-host.py",
+        "mixed/ios/release-runner/src/main.rs"
       ],
       "marker_checks": [
         {
-          "path": "crates/iptv-app/build.rs",
-          "substring": "Ok(\"macos\" | \"ios\")"
+          "path": "tools/ci/prepare-ios.sh",
+          "substring": "PATINA_IOS_RENDERER-mixed-screens"
+        },
+        {
+          "path": "mixed/ios/release-runner/src/main.rs",
+          "substring": "patina-ios-release-host-v1"
         }
       ],
-      "settings_renderer": "rust-native",
-      "compile_status": "rust-native",
-      "artifact_status": "rust-native",
-      "runtime_status": "rust-native",
+      "settings_renderer": "tsx-embedded",
+      "compile_status": "tsx-verified",
+      "artifact_status": "tsx-unverified",
+      "runtime_status": "tsx-unverified",
       "retirement_ready": false,
-      "evidence_paths": [],
+      "evidence_paths": [
+        "tools/ci/test-ios-release-host.py"
+      ],
       "blocking_evidence": [
-        "Shipping iOS/iPadOS host still boots Rust native without patina_embedded_ui (opt-in simulator runner exists in mixed/ios/build_ios.py)",
+        "Unsigned device compilation does not qualify an installed release. Retain native Settings and the Rust rollback.",
         "Requires Rust Settings renderer until signed iOS/iPadOS IPA/TestFlight embedding, VoiceOver/IME, and device QA exist"
       ]
     },

@@ -217,6 +217,10 @@ class ShippedFeatures(unittest.TestCase):
             self.assertTrue(any(name.startswith(package + " ") for name in names), package)
         # The app ships with nsh.json's features, which are none today.
         self.assertEqual(shipped.app_features(), [])
+        self.assertIn(
+            ["-p", "iptv-app", "--target", "aarch64-apple-ios", "--features", "mixed-screens,nsh-platform-ios/js"],
+            [args for _, args in shipped.builds()],
+        )
         # sync-host.sh --release's default ABIs, as Rust targets.
         sync_host = (ROOT / "tools/sync-host.sh").read_text(encoding="utf-8")
         abis = re.search(r'= "--release" \]; then\n(?:.*\n)*?\s*abis=\$\{ABIS:-([^}]+)\}', sync_host)[1]
