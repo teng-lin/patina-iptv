@@ -103,11 +103,11 @@ fn choosing_a_channels_guide_data() {
 fn add_sources(t: &mut T, srv: &Server) {
     open_guide_settings(t);
     t.press("text:Guide sources");
+    t.wait("text:Guide data · synthetic", 2);
     t.open_sheet(
         "text:+ Add a guide source",
         "text:New guide source: link (XMLTV)",
     );
-    t.wait("text:Guide data · synthetic", 2);
     t.enter(&srv.url("/guide.xml"));
     t.wait("text:Its name (optional)", 2);
     t.enter("Main Guide");

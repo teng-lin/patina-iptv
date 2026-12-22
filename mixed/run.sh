@@ -68,6 +68,7 @@ desktop=(
 lab=(
     cov_sources_assign::choosing_a_channels_guide_data
     multiview_menu::changing_picker_group_or_query_reveals_selection_after_touch_scrolling
+    keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
     desktop_workflows::recordings_keyboard_action_cursor_highlights_target_and_isolates_windows
     interface_languages::custom_groups_and_guide_assignment_speak_the_interface_language
     personalization_groups::a_group_edit_finishes_after_its_editor_is_closed_during_write_contention
