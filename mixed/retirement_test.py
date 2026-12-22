@@ -55,6 +55,29 @@ class SettingsRetirementGateTests(unittest.TestCase):
         self.assertFalse(can_delete, "Rust Settings renderer must not be deletable yet")
         self.assertEqual(len(blockers), 15)
 
+    def test_direct_settings_caller_cannot_disappear_with_a_retired_host(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._stage_minimal_repo(Path(tmp))
+            rel = "crates/synthetic-host/src/nested/preview.rs"
+            caller = root / rel
+            caller.parent.mkdir(parents=True)
+            caller.write_text("fn preview() { settings_view::layer (); }", encoding="utf-8")
+            errors = retirement.verify(root, INVENTORY_PATH)
+            self.assertTrue(any(rel in error for error in errors), errors)
+            caller.unlink()
+            self.assertEqual(retirement.verify(root, INVENTORY_PATH), [])
+
+    def test_ready_entry_cannot_still_mount_the_rust_settings_layer(self) -> None:
+        def claim_ready(data: dict) -> None:
+            host = next(e for e in data["entries"] if e["id"] == "preview-examples-and-shots")
+            host.update(settings_renderer="tsx-embedded", retirement_ready=True,
+                        compile_status="tsx-verified", artifact_status="tsx-release-verified",
+                        runtime_status="tsx-device-verified", blocking_evidence=[],
+                        evidence_paths=["tools/ui-shot.py"])
+
+        errors = self._verify_mutated_inventory(claim_ready)
+        self.assertTrue(any("test_support/pages.rs" in error for error in errors), errors)
+
     def test_new_mixed_host_requires_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = self._stage_minimal_repo(Path(tmp))
