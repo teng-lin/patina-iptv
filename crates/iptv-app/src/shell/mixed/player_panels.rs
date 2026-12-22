@@ -640,4 +640,38 @@ mod tests {
         .unwrap();
         app.wait_for("text:checked panel commands").unwrap();
     }
+
+    #[test]
+    fn primary_settings_only_restricts_player_status_renderer_to_surface_zero() {
+        #[component]
+        fn Probe() -> impl IntoElement {
+            let desktop = crate::shell::mixed::MixedRootProps::default();
+            global::<Option<crate::shell::mixed::MixedRootProps>>().set(Some(desktop));
+            assert!(crate::shell::mixed::player_status_renderer(0).is_some());
+            assert!(crate::shell::mixed::player_status_renderer(1).is_some());
+            assert!(crate::shell::mixed::player_status_renderer(2).is_some());
+            assert!(crate::shell::mixed::player_status_renderer(3).is_some());
+
+            let mobile = crate::shell::mixed::MixedRootProps {
+                primary_settings_only: Prop::from(Some(true)),
+                ..Default::default()
+            };
+            global::<Option<crate::shell::mixed::MixedRootProps>>().set(Some(mobile));
+            assert!(crate::shell::mixed::player_status_renderer(0).is_some());
+            assert!(crate::shell::mixed::player_status_renderer(1).is_none());
+            assert!(crate::shell::mixed::player_status_renderer(2).is_none());
+            assert!(crate::shell::mixed::player_status_renderer(3).is_none());
+
+            global::<Option<crate::shell::mixed::MixedRootProps>>().set(None);
+            assert!(crate::shell::mixed::player_status_renderer(0).is_none());
+
+            view().child(text("checked mobile surface zero"))
+        }
+
+        let mut app = crate::test_support::headless::Headless::start_controlled(
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<Probe>()),
+        )
+        .unwrap();
+        app.wait_for("text:checked mobile surface zero").unwrap();
+    }
 }

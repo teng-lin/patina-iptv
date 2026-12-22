@@ -597,3 +597,121 @@ fn mixed_mobile_playback_controls_keep_the_native_player_and_overlays() {
         assert_eq!(iptv_app::player_opens(0), opened);
     });
 }
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_mobile_player_status_mounts_fences_and_falls_back() {
+    let platform = match std::env::var("IPTV_TEST_PLATFORM") {
+        Ok(platform) if platform == "android" => "android",
+        Ok(platform) if platform == "ipad" => "ipad",
+        Err(std::env::VarError::NotPresent) => "android",
+        Ok(other) => panic!("unsupported IPTV_TEST_PLATFORM={other:?}"),
+        Err(err) => panic!("invalid IPTV_TEST_PLATFORM: {err:?}"),
+    };
+    let shape = if platform == "ipad" {
+        Shape {
+            os: Os::Ios,
+            ..TABLET
+        }
+    } else {
+        TABLET
+    };
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("IPTV_TEST_PLATFORM", platform),
+            ("IPTV_TEST_DEVICE_SIGNALS", "1"),
+        ],
+    ) else {
+        return;
+    };
+    with_bar(home, shape, Settings::new(), |app, players| {
+        let player = players.first_player(app);
+        players.wait(app, "native player starts playing", WAIT, |state| {
+            state.paused.get(&player) == Some(&false)
+        });
+        let video_node = crate::device_signals::node(app, "video-player");
+        let node_bounds = |app: &crate::Headless, id: &str| {
+            app.screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|n| !n.hidden && n.test_id.as_deref() == Some(id))
+                .map(|n| n.bounds)
+                .unwrap_or_else(|| panic!("missing visible layout node {id}"))
+        };
+        let video_bounds = node_bounds(app, "video-player");
+        step(app.back());
+        step(app.wait_for_gone("id:play-bar-layer", WAIT));
+
+        let opens_before = iptv_app::player_opens(0);
+        app.engine().control().dispatch_event(
+            player,
+            nsh_core::EventKind::NativeEvent,
+            nsh_core::EventPayload::Native {
+                name: "error".into(),
+                data: serde_json::json!({"code": "ERROR_CODE_HTTPS_DOWNGRADE"}),
+            },
+        );
+        app.settle();
+
+        let retry = if mixed {
+            "id:tsx-player-status >> id:player-retry"
+        } else {
+            "id:player-retry"
+        };
+        step(app.wait_for(retry));
+        if mixed {
+            assert_eq!(
+                node_bounds(app, "tsx-player-status"),
+                video_bounds,
+                "mounted mobile PlayerStatus must stay attached to the native video rectangle"
+            );
+        } else {
+            assert!(
+                !app.screen().matches("id:tsx-player-status").unwrap(),
+                "native fallback must not mount TSX player status"
+            );
+        }
+        assert!(
+            !app.screen().accessibility_state(retry).unwrap().disabled,
+            "uncovered retry control must be enabled"
+        );
+
+        // Opening the player controls sheet covers and disables the status retry control.
+        step(app.press_key("m"));
+        step(app.wait_for("id:player-controls"));
+        if mixed {
+            step(app.wait_until(
+                "controls sheet disables covered retry control",
+                WAIT,
+                |screen| {
+                    screen
+                        .accessibility_state(retry)
+                        .is_ok_and(|state| state.disabled)
+                },
+            ));
+        }
+        assert_eq!(iptv_app::player_opens(0), opens_before);
+
+        // Dismissing the controls sheet uncovers and re-enables retry, which reopens playback.
+        step(app.back());
+        step(app.wait_for_gone("id:player-controls", WAIT));
+        if mixed {
+            step(
+                app.wait_until("uncovered retry control re-enabled", WAIT, |screen| {
+                    screen
+                        .accessibility_state(retry)
+                        .is_ok_and(|state| !state.disabled)
+                }),
+            );
+        }
+        step(app.press(retry));
+        step(app.wait_for_gone(retry, WAIT));
+        step(app.wait_outside("retry reopens playback", WAIT, || {
+            iptv_app::player_opens(0) > opens_before
+        }));
+        assert_eq!(crate::device_signals::node(app, "video-player"), video_node);
+    });
+}

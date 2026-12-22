@@ -200,7 +200,11 @@ mobile_playback_slots=(
 )
 for platform in ipad android; do
     mobile_dir=target/mixed/mobile
-    mobile_editors=("${editors[@]}" play_bar_controls::mixed_mobile_playback_controls_keep_the_native_player_and_overlays)
+    mobile_editors=(
+        "${editors[@]}"
+        play_bar_controls::mixed_mobile_playback_controls_keep_the_native_player_and_overlays
+        play_bar_controls::mixed_mobile_player_status_mounts_fences_and_falls_back
+    )
     if [ "$platform" = android ]; then
         mobile_dir=target/mixed/android
         mobile_editors+=(
