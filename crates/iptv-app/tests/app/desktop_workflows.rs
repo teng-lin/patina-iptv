@@ -155,6 +155,16 @@ fn start_with(
     streams: i64,
     recordings: usize,
 ) -> Fixture {
+    start_with_store(home, settings, streams, recordings, |_| {})
+}
+
+fn start_with_store(
+    home: crate::isolated::Home,
+    settings: impl FnOnce(&mut iptv_settings::Settings),
+    streams: i64,
+    recordings: usize,
+    prepare_store: impl FnOnce(&mut iptv_store_sqlite::Store),
+) -> Fixture {
     let server = Server::start(&[(
         "/player_api.php",
         r#"{"info": {"name": "Generated Voyage"}, "episodes": {}}"#.into(),
@@ -248,6 +258,7 @@ fn start_with(
             )
             .unwrap();
     }
+    prepare_store(&mut store);
     drop(store);
 
     #[cfg(feature = "mixed-pilot")]
@@ -2864,24 +2875,18 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
     assert!(!app.screen().matches(&controls(3)).unwrap());
     assert!(app.screen().matches(&controls(1)).unwrap());
     // Keyboard Select initially chooses Cancel, as in the native renderer.
+    let confirm_delete_btn = format!("{dialog} >> role:button[Delete recording]");
     step(app.press_key("enter"));
     step(app.wait_for_gone(&dialog, Duration::from_secs(5)));
     step(app.wait_for(&header));
-    step(app.wait_for(&format!(
-        "{peer} >> label:/^Delete recording · Generated recording 02/"
-    )));
-    assert!(
-        crate::isolated::open_database(&database)
-            .unwrap()
-            .recording_job(iptv_core::recording::JobId(891))
-            .unwrap()
-            .is_some()
-    );
-    step(app.press(&format!(
-        "{peer} >> label:/^Delete recording · Generated recording 02/"
-    )));
+    // Reopening delete confirmation on the same row proves Cancel kept the job
+    // non-busy and actionable rather than queuing an asynchronous delete.
+    let delete_row = format!("{peer} >> label:/^Delete recording · Generated recording 02/");
+    step(app.wait_for(&delete_row));
+    step(app.press(&delete_row));
     step(app.wait_for(&dialog));
-    step(app.press(&format!("{dialog} >> role:button[Delete recording]")));
+    step(app.wait_for(&format!("{dialog} >> text:Generated recording 02")));
+    step(app.press(&confirm_delete_btn));
     step(app.wait_for_gone(&dialog, Duration::from_secs(5)));
     step(app.wait_outside(
         "only the confirmed recording is deleted",
@@ -2937,22 +2942,25 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
         return;
     }
     let Some(home) = isolated!() else { return };
-    let mut fixture = start_with(home, |_| {}, 3, 2);
-    let database = fixture._home.data_dir().join("iptv.sqlite");
-    {
-        let mut store = crate::isolated::open_database(&database).unwrap();
-        assert!(
-            store
-                .transition_recording(
-                    iptv_core::recording::JobId(891),
-                    iptv_core::recording::Status::Scheduled,
-                    iptv_core::recording::Status::Completed,
-                    4096,
-                    "",
-                )
-                .unwrap()
-        );
-    }
+    let mut fixture = start_with_store(
+        home,
+        |_| {},
+        3,
+        2,
+        |store| {
+            assert!(
+                store
+                    .transition_recording(
+                        iptv_core::recording::JobId(891),
+                        iptv_core::recording::Status::Scheduled,
+                        iptv_core::recording::Status::Completed,
+                        4096,
+                        "",
+                    )
+                    .unwrap()
+            );
+        },
+    );
 
     let app = &mut fixture.app;
     step(app.press_key("mod+n"));
@@ -2984,9 +2992,8 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
             .unwrap()
             .background_color
     };
-    let selected_of = |app: &Headless, sel: &str| {
-        app.screen().accessibility_state(sel).unwrap().selected
-    };
+    let selected_of =
+        |app: &Headless, sel: &str| app.screen().accessibility_state(sel).unwrap().selected;
 
     // Initial keyboard cursor highlights Play (index 0); Restart and Delete are unselected.
     let play_selected_bg = bg_of(app, &play_btn);

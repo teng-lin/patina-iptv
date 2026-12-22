@@ -5,7 +5,7 @@ pub(crate) mod pilot;
 
 use iptv_core::sports::EventKey;
 use iptv_presentation::sports::{GroupKey, RowKey};
-use nsh_core::prelude::Memo;
+use nsh_core::prelude::{Memo, computed};
 
 use crate::stores::sports::{Pane, SportsControl, SportsStore};
 
@@ -22,17 +22,26 @@ pub(crate) enum Action {
 pub(crate) struct Model {
     pub(super) store: SportsStore,
     covered: Memo<bool>,
+    header_available: Memo<bool>,
 }
 
 impl Model {
-    pub(crate) fn mount(store: SportsStore, covered: Memo<bool>) -> Self {
-        Self { store, covered }
+    pub(crate) fn mount(store: SportsStore, covered: Memo<bool>, slot_present: Memo<bool>) -> Self {
+        let header_available =
+            computed(move || slot_present.get() && !crate::kit::layout::sports_agenda());
+        Self {
+            store,
+            covered,
+            header_available,
+        }
     }
 
-    /// Whether the Sports hub is open and not in an internal modal dialog.
+    /// Whether the wide-layout TSX header is available and the hub is open
+    /// outside its internal modal dialog.
     /// Used for slot/fallback selection so external overlays do not switch renderers.
     pub(crate) fn host_eligible(self) -> bool {
-        self.store.is_open()
+        self.header_available.get()
+            && self.store.is_open()
             && !matches!(
                 self.store.pane(),
                 Pane::StartOver(..) | Pane::FixtureConsent(_)

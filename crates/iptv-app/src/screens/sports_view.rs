@@ -79,7 +79,8 @@ pub(crate) fn mixed_layer(
 ) -> impl IntoElement {
     let header_slot = slot.map(|slot| {
         let covered_memo = computed(covered);
-        let model = model::Model::mount(store, covered_memo);
+        let slot_present = computed(move || slot.get().is_some());
+        let model = model::Model::mount(store, covered_memo, slot_present);
         bind(model);
         (slot, model)
     });
@@ -334,7 +335,7 @@ fn header_body(
     #[cfg(feature = "mixed-screens")]
     if let Some((slot, model)) = header_slot {
         return when(
-            move || slot.get().is_some() && model.host_eligible(),
+            move || model.host_eligible(),
             move || slot.place(|s| s.flex_1().min_w(px(0.0))),
         )
         .otherwise(move || header_details(store, kit, touch, size))
