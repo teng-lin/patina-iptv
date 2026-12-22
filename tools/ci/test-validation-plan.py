@@ -1179,7 +1179,7 @@ class Selection(unittest.TestCase):
 
     def test_dependency_changes_keep_native_builds_without_desktop_installers(self):
         for path in ("Cargo.lock", "Cargo.toml", "crates/iptv-guide/Cargo.toml", "rust-toolchain.toml",
-                     ".cargo/config.toml", "vendor/nsh-tv/src/lib.rs"):
+                     ".cargo/config.toml", "vendor/nsh-tv/src/lib.rs", "vendor/meow-dns/src/lib.rs"):
             plan = v.select([path])
             for lane in ("host", "windows", "android", "smoke", "stress"):
                 self.assertTrue(plan[lane], (path, lane))
