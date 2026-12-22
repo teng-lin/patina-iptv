@@ -255,12 +255,15 @@ def evaluate_platform(
     blockers.extend(rollback_ev_blockers)
 
     eligible = len(blockers) == 0
+    hold = "hold-rust-default"
+    if release and release.get("settings_renderer") == "tsx-embedded":
+        hold = "hold-release"
     return {
         "ok": True,
         "platform": platform,
         "group": spec.group,
         "eligible": eligible,
-        "recommendation": "switch-eligible" if eligible else "hold-rust-default",
+        "recommendation": "switch-eligible" if eligible else hold,
         "release_host": _summarize_entry(release),
         "pilot_build": _summarize_entry(pilot),
         "rollback_target_intact": len(rollback_target_blockers) == 0,

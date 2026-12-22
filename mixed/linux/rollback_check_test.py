@@ -301,7 +301,7 @@ class RollbackCheckNegativeControls(unittest.TestCase):
             self.assertTrue(linux["rollback_target_intact"])
             self.assertFalse(linux["rollback_tested"])
             self.assertFalse(linux["eligible"])
-            self.assertEqual(linux["recommendation"], "hold-rust-default")
+            self.assertEqual(linux["recommendation"], "hold-release")
 
 
 if __name__ == "__main__":

@@ -186,17 +186,17 @@ class ReleaseHost(unittest.TestCase):
                 HOST.install_candidate(self.native, self.exe.name, self.evidence)
         self.assertEqual(self.exe.read_bytes(), b"\x7fELF native synthetic")
 
-    def test_workflow_keeps_native_default_and_explicit_candidate_audit(self):
+    def test_workflows_default_to_screens_with_manual_rust_rollback(self):
         workflows = ROOT / ".github/workflows"
-        self.assertIn("PATINA_LINUX_RENDERER: rust", (workflows / "unsigned-candidate.yml").read_text())
+        self.assertIn("PATINA_LINUX_RENDERER: mixed-screens", (workflows / "unsigned-candidate.yml").read_text())
         check = (workflows / "package-check.yml").read_text()
         reusable, manual = check.split("  workflow_dispatch:", 1)
         self.assertNotIn("linux_screens", reusable)
         self.assertIn("linux_screens:", manual)
-        self.assertIn("type: boolean\n        default: false", manual.split("linux_screens:", 1)[1])
+        self.assertIn("type: boolean\n        default: true", manual.split("linux_screens:", 1)[1])
         self.assertIn(
             "PATINA_LINUX_RENDERER: ${{ github.event_name == 'workflow_dispatch' && "
-            "inputs.linux_screens == true && 'mixed-screens' || 'rust' }}",
+            "inputs.linux_screens == false && 'rust' || 'mixed-screens' }}",
             check,
         )
         notice = (ROOT / "tools/ci/notices.sh").read_text()
@@ -318,7 +318,7 @@ class ReleaseHost(unittest.TestCase):
 
     def test_release_packaging_runs_selector_before_notices_and_deploy(self):
         script = (ROOT / "tools/ci/package-linux.sh").read_text()
-        self.assertIn('renderer=${PATINA_LINUX_RENDERER-rust}', script)
+        self.assertIn('renderer=${PATINA_LINUX_RENDERER-mixed-screens}', script)
         self.assertLess(script.index('linux-release-host.py validate'), script.index('"$NSH" package --target linux'))
         self.assertLess(script.index('linux-release-host.py prepare'), script.index('notices.sh'))
         self.assertLess(script.index('linux-release-host.py prepare'), script.index('fpm --force'))
@@ -442,16 +442,21 @@ class ReleaseHost(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "updater stamp is 'deb', expected 'rpm'"):
             HOST.verify(self.native, "mixed-screens", self.evidence, package_format="rpm")
 
-    def test_workflows_only_enable_linux_screens_on_explicit_dispatch(self):
-        workflows = ROOT / ".github/workflows"
-        pkg = (workflows / "package-check.yml").read_text(encoding="utf-8")
-        cand = (workflows / "unsigned-candidate.yml").read_text(encoding="utf-8")
-        self.assertIn(
-            "github.event_name == 'workflow_dispatch' && inputs.linux_screens == true && 'mixed-screens' || 'rust'",
-            pkg,
-        )
-        self.assertIn("PATINA_LINUX_RENDERER: rust", cand)
-        self.assertNotIn("PATINA_LINUX_RENDERER: mixed-screens", cand)
+    def test_package_and_checker_select_the_same_renderer(self):
+        for name in ("package-linux.sh", "check-linux-packages.sh"):
+            script = (ROOT / "tools/ci" / name).read_text()
+            selection = next(line for line in script.splitlines() if line.startswith("renderer="))
+            for value, expected in ((None, "mixed-screens"), ("rust", "rust"), ("", ""), ("bad", "bad")):
+                with self.subTest(script=name, renderer=value):
+                    env = {} if value is None else {"PATINA_LINUX_RENDERER": value}
+                    result = subprocess.run(
+                        ["bash", "-uc", selection + '\nprintf "%s" "$renderer"'],
+                        env=env, text=True, capture_output=True, check=True, timeout=5,
+                    )
+                    self.assertEqual(result.stdout, expected)
+                    if expected not in HOST.MODES:
+                        with self.assertRaises(ValueError):
+                            HOST.validate_mode(result.stdout, env)
 
 
 if __name__ == "__main__":

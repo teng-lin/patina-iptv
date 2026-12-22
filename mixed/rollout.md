@@ -1,7 +1,10 @@
-# Wave 38 Staged Rollout and Rollback Policy
+# Screens package defaults and rollback
 
-> Conditional on Wave 37 (`mixed/retirement.py` and `mixed/retirement-inventory.json`).
-> **Current status**: **No platform is switched.** All shipping defaults remain on the native Rust Settings renderer (`AppSource::Rust` + `crates/iptv-app/src/screens/settings_view/{view.rs,editors.rs}`).
+Linux packages select the embedded Screens renderer by default. The selection
+happens at build time. Plain Linux `cargo run` still starts the native app.
+An embedded default does not certify a release or permit deletion of fallback code.
+The rollout checker reports `hold-release` for an embedded target with missing
+evidence and `hold-rust-default` for a target still configured to use Rust.
 
 ## Single Source of Truth
 
@@ -81,15 +84,15 @@ Before recommending a staged switch on a platform, run and record an isolated ro
 
 > **Launch smoke checks are not rollback evidence**: Two-phase launch smoke scripts (such as `mixed/linux/rollback_check.py`) that only start and terminate both binaries without driving playlist import, forward/native settings edits, persisted readback, and post-edit restart must **never** emit positive rollback evidence (`tested: true` / `reverted_to_rust_renderer: true` / `isolated_package_fallback_verified: true`) or cite source script paths as run evidence. Keep unexecuted checks explicitly unverified until the full steps above are run and recorded.
 
-## Linux release-host qualification candidate (opt-in build)
+## Linux package selection
 
-The Linux release and reusable package checks select `PATINA_LINUX_RENDERER=rust`.
-The manual Package checks workflow also defaults to Rust. Set its
-`linux_screens` input to true to qualify the embedded host on Linux.
-This does not publish or sign a release.
-The actual installer script `tools/ci/package-linux.sh` also defaults to `rust`
-when that variable is unset. NSH still produces the native runner and its package
-metadata. The local qualification selector `mixed-screens` builds the production
+The unsigned candidate workflow, the reusable package checks and the local
+package scripts select `mixed-screens` by default. For a native rollback,
+clear the manual Package checks workflow's `linux_screens` checkbox or set
+`PATINA_LINUX_RENDERER=rust` for both local scripts. Empty and unknown values
+are errors. The manual check does not publish a release.
+
+NSH produces the native runner and package metadata. The builder creates the
 `iptv-app` release executable with `mixed/Lab.tsx` embedded, validates its Cargo
 metadata and exact payload, and substitutes it in the NSH-generated staging tree
 before the real DEB, RPM, Arch and AppImage packaging steps. The packaged binary
@@ -102,7 +105,7 @@ for the ordinary release package, `NSH` to the pinned CLI, and a private absolut
 `CARGO_TARGET_DIR`. Then run:
 
 ```sh
-export PATINA_LINUX_RENDERER=mixed-screens
+unset PATINA_LINUX_RENDERER
 bash tools/ci/package-linux.sh
 # Run in an ephemeral Ubuntu runner/container: installs the generated DEB.
 bash tools/ci/check-linux-packages.sh
@@ -121,8 +124,6 @@ the additional production `mixed-screens` feature graph.
 To produce the native rollback packages, unset `PATINA_COMPILED_UI`,
 `PATINA_LINUX_RELEASE_HOST` and `PATINA_ANDROID_MIXED_UI`, set
 `PATINA_LINUX_RENDERER=rust`, and rerun the same package and check scripts. Native
-staging rejects an embedded profile or external UI bytecode. The build selector
-is not a user setting or a runtime switch. The full isolated forward/reverse
-persistence workflow described above remains mandatory; package extraction and
-smoke checks alone do not establish rollback or release-host eligibility. The
-retirement inventory and rollout policy remain unchanged by this candidate path.
+staging rejects an embedded profile or external UI bytecode. Run the isolated forward and reverse
+persistence checks above before release. Extraction and startup alone cannot
+establish that a native build can read data saved by the TSX build.

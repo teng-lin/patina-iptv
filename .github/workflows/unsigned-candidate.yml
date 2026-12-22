@@ -263,8 +263,7 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop-cargo
           IPTV_CARGO_TIMINGS: '1'
-          # Keep shipping/CI on the native runner until qualification approves a switch.
-          PATINA_LINUX_RENDERER: rust
+          PATINA_LINUX_RENDERER: mixed-screens
           PATINA_VPN: '1'
         run: |
           sudo gem install fpm -v 1.16.0 --no-document
