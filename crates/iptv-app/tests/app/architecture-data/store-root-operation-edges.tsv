@@ -103,6 +103,7 @@ library_ui/device_sync.rs	stores::device_sync::SyncRole
 library_ui/device_sync.rs	stores::device_sync::SyncStage
 library_ui/epg_sources_view.rs	stores::epg_sources::EpgSourcesStore
 library_ui/epg_sources_view.rs	stores::epg_sources::GuideStatusFact
+library_ui/epg_sources_view/model.rs	stores::epg_sources::EpgSourcesStore
 library_ui/guide_assign_view.rs	stores::guide_assign::GuideAssignStore
 library_ui/guide_assign_view.rs	stores::guide_assign::NowFact
 library_ui/guide_assign_view.rs	stores::guide_assign::RowFact

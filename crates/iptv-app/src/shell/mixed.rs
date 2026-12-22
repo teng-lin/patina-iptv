@@ -6,6 +6,8 @@ mod backup;
 #[cfg(feature = "mixed-screens")]
 mod guide_inspect;
 #[cfg(feature = "mixed-screens")]
+mod guide_sources;
+#[cfg(feature = "mixed-screens")]
 mod playlists;
 #[cfg(feature = "mixed-screens")]
 mod recordings;
@@ -45,6 +47,22 @@ pub struct MixedRootProps {
     pub peer_guide_inspect_2: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub peer_guide_inspect_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_sources: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_sources_modal: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_sources: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_sources_modal: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_sources_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_sources_modal_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_sources_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_sources_modal_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub recordings: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -204,6 +222,7 @@ pub fn registry() -> Registry {
         .register::<NativeGuideGrid>()
         .module::<backup::BackupPilot>()
         .module::<guide_inspect::GuideInspectPilot>()
+        .module::<guide_sources::GuideSourcesPilot>()
         .module::<playlists::PlaylistsPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
@@ -295,6 +314,22 @@ pub(crate) fn guide_inspect_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
         })
 }
 #[cfg(feature = "mixed-screens")]
+pub(crate) type GuideSourcesSlots = (Prop<Option<Slot>>, Prop<Option<Slot>>);
+#[cfg(feature = "mixed-screens")]
+pub(crate) use guide_sources::bind as bind_guide_sources;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn guide_sources_slots(surface: usize) -> Option<GuideSourcesSlots> {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .and_then(|props| match surface {
+            0 => Some((props.guide_sources, props.guide_sources_modal)),
+            1 => Some((props.peer_guide_sources, props.peer_guide_sources_modal)),
+            2 => Some((props.peer_guide_sources_2, props.peer_guide_sources_modal_2)),
+            3 => Some((props.peer_guide_sources_3, props.peer_guide_sources_modal_3)),
+            _ => None,
+        })
+}
+#[cfg(feature = "mixed-screens")]
 pub(crate) use recordings::bind as bind_recordings;
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn recordings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
@@ -367,6 +402,7 @@ mod tests {
                 vec![
                     "BackupPilot",
                     "GuideInspectPilot",
+                    "GuideSourcesPilot",
                     "PlaylistsPilot",
                     "RecordingsPilot",
                     "SearchPilot",

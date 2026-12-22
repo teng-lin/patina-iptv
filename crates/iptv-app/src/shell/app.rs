@@ -1415,12 +1415,26 @@ fn ui_layers(
             move || Overlay::Organization.accessibility_covered(ui),
             move || crate::root::organization::inline_layout(ui),
         ))
-        .child(epg_sources_view::layer(
-            epg_sources,
-            crate::root::chrome::kit(ui),
-            touch,
-            move || Overlay::GuideSources.accessibility_covered(ui),
-        ))
+        .child({
+            let covered = move || Overlay::GuideSources.accessibility_covered(ui);
+            let epg_kit = crate::root::chrome::kit(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                epg_sources_view::mixed_layer(
+                    crate::mixed::guide_sources_slots(surface),
+                    move |model| crate::mixed::bind_guide_sources(surface, model, touch),
+                    epg_sources,
+                    epg_kit,
+                    touch,
+                    covered,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                epg_sources_view::layer(epg_sources, epg_kit, touch, covered)
+            }
+        })
         .child({
             let covered = move || Overlay::GuideInspection.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
