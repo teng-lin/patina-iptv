@@ -885,6 +885,11 @@ An authorization regression rules out adoption regardless of the call count.
    missing. **Narrow or discard** a design that adds competing authority,
    loses a check or introduces fragile ordering.
 
+When keeping an experimental path in the repository, note its owner, what
+evidence would show success, and the date or event that triggers review or
+removal. At review, decide whether to adopt it, remove it, or continue with
+a new trigger.
+
 ### Check both dependency graphs
 
 For a change to app ownership or wiring, use the **Dependency comparison**
