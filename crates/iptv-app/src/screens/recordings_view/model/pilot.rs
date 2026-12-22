@@ -40,6 +40,7 @@ pub struct RecordingsFrame {
     pub version: u32,
     pub open: bool,
     pub close: u32,
+    pub close_label: String,
     pub total: u32,
     pub active: u32,
     pub status_summary: String,
@@ -92,6 +93,7 @@ impl Model {
         let mut frame = RecordingsFrame {
             open: true,
             close,
+            close_label: tr("Close").to_owned(),
             total,
             active,
             status_summary,

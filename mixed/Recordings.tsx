@@ -84,7 +84,7 @@ export function Recordings(panel: RecordingsFrame) {
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        {button("recordings-close", "Close", panel.close)}
+        {button("recordings-close", panel.closeLabel, panel.close)}
         <Text testID="recordings-status-summary" style={{ fontSize: 17, color: "#E8EDF0" }}>
           {panel.statusSummary}
         </Text>
@@ -108,4 +108,9 @@ export function Recordings(panel: RecordingsFrame) {
       ) : null}
     </View>
   );
+}
+
+// Rust places this chrome with the frame of the current window and mount.
+export function recordingsChrome(panel: RecordingsFrame) {
+  return <View testID="tsx-recordings">{Recordings(panel)}</View>;
 }

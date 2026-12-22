@@ -1,14 +1,12 @@
 //! NSH transport for the Recordings mixed-pilot control bar.
 //!
-//! One slot per supported surface, one mount lease per opening. Commands are
+//! One mount lease per opening. Commands are
 //! resolved strictly against the `(surface, mount, version)` projection that
 //! emitted them.
 
 use crate::kit::facts::TouchHook;
-use crate::screens::recordings_view::model::{
-    Model,
-    pilot::{Projection, RecordingsFrame as Frame},
-};
+pub(crate) use crate::screens::recordings_view::model::pilot::RecordingsFrame as Frame;
+use crate::screens::recordings_view::model::{Model, pilot::Projection};
 use nsh_core::prelude::*;
 
 #[derive(JsObject)]
@@ -38,8 +36,9 @@ impl Panel for Model {
         }
     }
 }
-pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
+pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<Frame> {
     Sessions::bind(surface, model, Some(touch));
+    Sessions::<Model>::frame(surface as u32)
 }
 fn dispatch(command: RecordingsCommand) {
     let RecordingsCommand {
@@ -61,9 +60,6 @@ fn dispatch(command: RecordingsCommand) {
 pub struct RecordingsPilot;
 #[module]
 impl RecordingsPilot {
-    pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<Frame> {
-        Sessions::<Model>::frame(surface)
-    }
     pub fn send(command: RecordingsCommand, _cx: &mut ModuleCx) {
         dispatch(command);
     }

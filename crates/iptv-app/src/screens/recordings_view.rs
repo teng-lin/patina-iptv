@@ -318,17 +318,17 @@ pub(crate) fn layer(
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
-    bind: impl Fn(model::Model) + Copy + 'static,
+    render: Option<Prop<Option<Renderer<model::pilot::RecordingsFrame>>>>,
+    bind: impl Fn(model::Model) -> Memo<model::pilot::RecordingsFrame> + Copy + 'static,
     covered: impl Fn() -> bool + Copy + 'static,
     store: RecordingsStore,
     kit: Kit,
     touch: TouchHook,
 ) -> impl IntoElement {
-    if let Some(slot) = slot {
+    if let Some(render) = render {
         let size = Scale::new();
         return when(
-            move || slot.get().is_some() && store.is_open(),
+            move || render.get().is_some() && store.is_open(),
             move || {
                 let confirming =
                     computed(move || store.read_screen(|s| s.delete_choice().is_some()));
@@ -341,13 +341,21 @@ pub(crate) fn mixed_layer(
                         when(
                             move || !confirming.get(),
                             move || {
-                                bind(model::Model::mount(store, computed(covered)));
+                                let frame = bind(model::Model::mount(store, computed(covered)));
                                 view()
                                     .flex_1()
                                     .pt_safe_area()
                                     .pb_safe_area()
                                     .bg(rgb(style::WINDOW))
-                                    .child(slot.place(|s| s))
+                                    .child(dynamic(move || {
+                                        let render = render.get()?;
+                                        let frame = frame.get();
+                                        // Keep the native list outside the keyed chrome.
+                                        frame.open.then(|| {
+                                            let key = format!("{}:{}", frame.surface, frame.mount);
+                                            render.render(key, frame)
+                                        })
+                                    }))
                                     .child(rows::now_playing(store, touch, size))
                                     .child(when(
                                         move || store.read_screen(|s| !s.retired.is_empty()),
@@ -397,6 +405,7 @@ fn recording_list(
         move |at| rows::job_row(store, kit, touch, size, at),
     )
     .element_ref(&rows)
+    .test_id("recordings-list")
     .estimated_item_size(move || size.px(ui_kit::ROW_THREE + 24.0))
     .flex_1()
 }

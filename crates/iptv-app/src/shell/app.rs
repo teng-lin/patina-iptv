@@ -1451,7 +1451,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 recordings_view::mixed_layer(
-                    crate::mixed::recordings_slot(surface),
+                    crate::mixed::recordings_renderer(),
                     move |model| crate::mixed::bind_recordings(surface, model, touch),
                     covered,
                     recordings,

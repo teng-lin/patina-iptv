@@ -10,7 +10,7 @@ import { DescriptionBody, MenuBody } from "./Menu";
 import { pickerChrome } from "./PickerChrome";
 import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
 import { guideHeaderChrome } from "./GuideHeader";
-import { Recordings } from "./Recordings";
+import { recordingsChrome } from "./Recordings";
 import { Rail, railFrame } from "./Rail";
 import { RemoteEditor } from "./RemoteEditor";
 import { Confirmation } from "./Confirmation";
@@ -39,7 +39,6 @@ const {
   OrganizationPilot,
   PickerChrome,
   PlaylistsPilot,
-  RecordingsPilot,
   RemoteEditorPilot,
   SearchPilot,
   UpdatesPilot,
@@ -83,10 +82,6 @@ const [
   peerGuideSources,
   peerGuideSources2,
   peerGuideSources3,
-  mainRecordings,
-  peerRecordings,
-  peerRecordings2,
-  peerRecordings3,
   main,
   peer,
   peer2,
@@ -133,10 +128,6 @@ const [
   GuideSourcesPilot.frame(1),
   GuideSourcesPilot.frame(2),
   GuideSourcesPilot.frame(3),
-  RecordingsPilot.frame(0),
-  RecordingsPilot.frame(1),
-  RecordingsPilot.frame(2),
-  RecordingsPilot.frame(3),
   SettingsBridge.frame(0),
   SettingsBridge.frame(1),
   SettingsBridge.frame(2),
@@ -260,10 +251,7 @@ mount(() => {
         peerGuideSourcesModal2={<View testID="tsx-peer-guide-sources-modal-2" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources2())}</View>}
         peerGuideSources3={<View testID="tsx-peer-guide-sources-3">{() => GuideSourcesHeader(peerGuideSources3())}</View>}
         peerGuideSourcesModal3={<View testID="tsx-peer-guide-sources-modal-3" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources3())}</View>}
-        recordings={<View testID="tsx-recordings">{() => Recordings(mainRecordings())}</View>}
-        peerRecordings={<View testID="tsx-peer-recordings">{() => Recordings(peerRecordings())}</View>}
-        peerRecordings2={<View testID="tsx-peer-recordings-2">{() => Recordings(peerRecordings2())}</View>}
-        peerRecordings3={<View testID="tsx-peer-recordings-3">{() => Recordings(peerRecordings3())}</View>}
+        renderRecordings={recordingsChrome}
         updatesNotes={<View testID="tsx-update-notes" style={{width:"100%"}}>{() => Updates(updatesNotes())}</View>}
         remoteEditor={
           <View testID="tsx-remote-editor-host" style={{ flex: 1 }}>

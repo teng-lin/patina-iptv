@@ -466,20 +466,18 @@ fn the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_row
     // and a pointer, and right-click opens the same actions.
     step(app.press("id:navigation-rail >> label:Recordings"));
     step(app.wait_for("id:recording-job >> nth=1"));
-    #[cfg(feature = "mixed-pilot")]
-    if std::env::var_os("PATINA_MIXED_BUNDLE").is_some() {
-        // The desktop entry only replaces Settings. Lab.tsx also places
-        // experimental slots and must demonstrate their actual mount.
-        if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
-            step(app.wait_for("id:tsx-recordings >> id:recordings-status-summary"));
-        } else {
-            assert!(!app.screen().matches("id:tsx-recordings").unwrap());
-        }
+    if cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        step(app.wait_for("id:tsx-recordings >> id:recordings-status-summary"));
+    } else {
+        step(app.wait_for("id:recordings-screen >> text:Recordings"));
+        step(app.wait_for_gone("id:tsx-recordings", Duration::ZERO));
     }
+    let list = "id:recordings-screen >> id:recordings-list";
     let before = names(app, "Generated recording ");
     step(app.wheel("id:recordings-screen", Point::new(px(0.0), px(3000.0))));
     let scrolled = names(app, "Generated recording ");
     assert_ne!(scrolled, before, "the wheel scrolls recordings");
+    let list_node = app.screen().id(list).unwrap();
 
     // Change a job in the scrolled viewport without changing the list order.
     // Only a published reload can show the new status.
@@ -506,6 +504,11 @@ fn the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_row
         names(app, "Generated recording "),
         scrolled,
         "reload preserves scroll"
+    );
+    assert_eq!(
+        app.screen().id(list).unwrap(),
+        list_node,
+        "publishing a new frame keeps the native virtual list mounted"
     );
     let more = "role:button[/^More options for Generated recording/] >> nth=0";
     // After keys, moving the mouse over the list shows the ⋯ again.
@@ -3163,7 +3166,8 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
         step(app.press_key("mod+n"));
         step(app.wait_for(&format!("id:auxiliary-player-{surface} >> id:guide-ui")));
     }
-    let controls = |id| format!("id:auxiliary-player-{id} >> id:recordings-close");
+    let controls =
+        |id| format!("id:auxiliary-player-{id} >> id:tsx-recordings >> id:recordings-close");
     open_window_rail_item(app, "id:app-ui", "Recordings");
     step(app.wait_for("id:app-ui >> id:tsx-recordings >> id:recordings-close"));
     for id in [1, 2, 3] {
@@ -3325,6 +3329,13 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
     };
     let selected_of =
         |app: &Headless, sel: &str| app.screen().accessibility_state(sel).unwrap().selected;
+    let wait_selected = |app: &mut Headless, sel: &str| {
+        step(app.wait_until(sel, Duration::from_secs(5), |screen| {
+            screen
+                .accessibility_state(sel)
+                .is_ok_and(|state| state.selected)
+        }));
+    };
 
     // Initial keyboard cursor highlights Play (index 0); Restart and Delete are unselected.
     let play_selected_bg = bg_of(app, &play_btn);
@@ -3340,8 +3351,8 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
 
     // Move keyboard cursor Down -> Play from beginning is visibly highlighted.
     step(app.press_key("down"));
+    wait_selected(app, &restart_btn);
     assert!(!selected_of(app, &play_btn));
-    assert!(selected_of(app, &restart_btn));
     assert!(!selected_of(app, &delete_btn));
     assert_eq!(bg_of(app, &play_btn), restart_unselected_bg);
     assert_eq!(bg_of(app, &restart_btn), play_selected_bg);
@@ -3349,6 +3360,7 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
     // Move keyboard cursor Down again -> Delete recording is visibly highlighted
     // with a distinct destructive focus fill; main window Recordings stays isolated.
     step(app.press_key("down"));
+    wait_selected(app, &delete_btn);
     assert!(!selected_of(app, &play_btn));
     assert!(!selected_of(app, &restart_btn));
     assert!(selected_of(app, &delete_btn));

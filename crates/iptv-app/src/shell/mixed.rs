@@ -116,13 +116,7 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub peer_guide_sources_modal_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub recordings: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_recordings: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_recordings_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_recordings_3: Prop<Option<Slot>>,
+    pub render_recordings: Prop<Option<Renderer<recordings::Frame>>>,
     #[cfg(feature = "mixed-screens")]
     pub guide_assign_title: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -640,15 +634,9 @@ pub(crate) fn guide_sources_slots(surface: usize) -> Option<GuideSourcesSlots> {
 #[cfg(feature = "mixed-screens")]
 pub(crate) use recordings::bind as bind_recordings;
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn recordings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
-    surface_slot(surface, |p| {
-        [
-            p.recordings,
-            p.peer_recordings,
-            p.peer_recordings_2,
-            p.peer_recordings_3,
-        ]
-    })
+pub(crate) fn recordings_renderer() -> Option<Prop<Option<Renderer<recordings::Frame>>>> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_recordings))
 }
 
 #[cfg(feature = "mixed-screens")]
