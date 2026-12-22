@@ -176,6 +176,7 @@ fn main() {
             b"\nconst bad = { renderBackup: undefined };",
             b"\nconst bad = { renderPlayerStatus: (void 0) };",
             b"\nconst bad = { get renderWizard() { return null; } };",
+            b"\nconst bad = { get renderWizard() { return () => null; } };",
         ):
             with self.subTest(injection=injection):
                 mutated.write_bytes(screens + injection)
