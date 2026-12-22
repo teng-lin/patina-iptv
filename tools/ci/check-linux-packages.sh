@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 : "${VERSION:?}"
 prefix="$PWD/dist/Patina-$VERSION-linux-x86_64"
-renderer=${PATINA_LINUX_RENDERER-rust}
+renderer=${PATINA_LINUX_RENDERER-mixed-screens}
 evidence="$PWD/target/linux/release-host"
 python3 tools/ci/linux-release-host.py validate "$renderer"
 # Inspect the actual artifacts before installing or launching any package.

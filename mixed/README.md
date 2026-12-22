@@ -1,8 +1,9 @@
-# Opt-in TSX builds
+# TSX builds
 
-Patina’s normal desktop packages and shipping Android and iOS apps use the
-Rust root. The Tizen NSH host also uses a Rust root, and the terminal app keeps
-its own Rust interface. The [retirement inventory](retirement-inventory.json)
+Linux release packages use embedded Screens by default. Build and verify
+with `PATINA_LINUX_RENDERER=rust` for a [native rollback](rollout.md#linux-package-selection).
+Plain Cargo builds, the Tizen NSH host and the terminal app keep their Rust interfaces.
+The [retirement inventory](retirement-inventory.json)
 tracks the native Settings consumers and the evidence required to remove them.
 For input ownership, stale commands and adding a second window, see
 [Composing Rust and TSX views](../docs/architecture.md#composing-rust-and-tsx-views).

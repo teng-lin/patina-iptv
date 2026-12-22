@@ -253,6 +253,7 @@ class SettingsRetirementGateTests(unittest.TestCase):
     def test_artifact_verification_alone_never_qualifies_shipping_host(self) -> None:
         def promote_native_artifact_only(data: dict) -> None:
             host = next(e for e in data["entries"] if e["id"] == "linux-default-binary")
+            host.update(settings_renderer="rust-native", compile_status="rust-native", runtime_status="rust-native")
             host["artifact_status"] = "tsx-release-verified"
             host["retirement_ready"] = True
 

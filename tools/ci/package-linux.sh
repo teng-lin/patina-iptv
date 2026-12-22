@@ -4,8 +4,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 source "$root/tools/ci/locked-build-env.sh"
 cd "$root"
-# Shipping stays native unless explicitly selected by a local qualification build.
-renderer=${PATINA_LINUX_RENDERER-rust}
+# Set PATINA_LINUX_RENDERER=rust for an explicit rollback build.
+renderer=${PATINA_LINUX_RENDERER-mixed-screens}
 python3 tools/ci/linux-release-host.py validate "$renderer" --nsh "${NSH:-}"
 out="$root/dist"
 stage="$root/target/linux-root"

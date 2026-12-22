@@ -34,18 +34,18 @@
         },
         {
           "path": ".github/workflows/unsigned-candidate.yml",
-          "substring": "PATINA_LINUX_RENDERER: rust"
+          "substring": "PATINA_LINUX_RENDERER: mixed-screens"
         }
       ],
-      "settings_renderer": "rust-native",
-      "compile_status": "rust-native",
-      "artifact_status": "rust-native",
-      "runtime_status": "rust-native",
+      "settings_renderer": "tsx-embedded",
+      "compile_status": "tsx-unverified",
+      "artifact_status": "tsx-unverified",
+      "runtime_status": "tsx-unverified",
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "Default Linux cargo run, unsigned-candidate.yml (PATINA_LINUX_RENDERER=rust), and release.yml still ship AppSource::Rust without patina_embedded_ui",
-        "Opt-in Linux mixed-screens CI packaging (package-check.yml linux_screens=true, run 50960502307) and offline isolated-namespace .deb downgrade/upgrade checks (beta.6 to beta.5 and beta.7) exist, but release-signed packages, live online updater, physical IME, assistive technology, and live VPN runtime checks remain unverified"
+        "Linux packages select the embedded Screens host. Plain cargo run and the explicit PATINA_LINUX_RENDERER=rust rollback still use the native Settings renderer.",
+        "Recheck the packaged artifacts, runtime and same-profile rollback before qualifying a release. Local pilot runs do not qualify signed release artifacts."
       ]
     },
     {

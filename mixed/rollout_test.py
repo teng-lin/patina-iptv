@@ -85,8 +85,9 @@ class StagedRolloutPolicyTests(unittest.TestCase):
         self.assertEqual(set(by_name), {"linux", "macos", "windows", "android", "ios"})
         for name, item in by_name.items():
             self.assertFalse(item["eligible"], f"{name} must not be eligible on current repo")
-            self.assertEqual(item["recommendation"], "hold-rust-default")
-            self.assertEqual(item["release_host"]["settings_renderer"], "rust-native")
+            embedded = name in {"linux"}
+            self.assertEqual(item["recommendation"], "hold-release" if embedded else "hold-rust-default")
+            self.assertEqual(item["release_host"]["settings_renderer"], "tsx-embedded" if embedded else "rust-native")
             self.assertTrue(item["rollback_target_intact"])
             self.assertFalse(item["rollback_tested"])
         # Pilot builds are tracked separately from release hosts.
@@ -152,6 +153,15 @@ class StagedRolloutPolicyTests(unittest.TestCase):
             root, inv_path, rb_json = self._make_linux_ready_fixture(Path(tmp))
             data = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
             for entry in data["entries"]:
+                if entry["id"] == "linux-default-binary":
+                    entry.update(
+                        settings_renderer="rust-native",
+                        compile_status="rust-native",
+                        artifact_status="rust-native",
+                        runtime_status="rust-native",
+                        retirement_ready=False,
+                        blocking_evidence=["Synthetic native release host"],
+                    )
                 if entry["id"] == "linux-embedded-pilot":
                     entry["artifact_status"] = "tsx-release-verified"
                     entry["runtime_status"] = "tsx-device-verified"
