@@ -6,6 +6,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build_version.rs");
     println!("cargo:rerun-if-changed=desktop_bundle.rs");
+    println!("cargo:rerun-if-changed=screens_renderers.rs");
     println!("cargo:rerun-if-changed=../../nsh.rev");
     println!(
         "cargo:rustc-env=IPTV_TARGET={}",

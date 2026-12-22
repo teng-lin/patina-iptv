@@ -273,7 +273,7 @@ fn start_with_store(
     config.viewport = Size::new(px(1280.0), px(720.0));
     config.environment.os = nsh_core::platform::Os::Linux;
     config.environment.idiom = Idiom::Desktop;
-    if std::env::var_os("PATINA_PLAYLISTS_GATE_TEST").is_some() {
+    if std::env::var_os("PATINA_SCREENS_GATE_TEST").is_some() {
         crate::headless::configure_mobile_editor(&mut config);
     }
     let mut app = Headless::start_controlled(config).unwrap();
@@ -4303,16 +4303,14 @@ fn wizard_entry_add_back_and_cancellation() {
 #[test]
 fn mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet() {
     let mixed_bundle = std::env::var_os("PATINA_MIXED_BUNDLE").is_some();
-    let gate = std::env::var("PATINA_PLAYLISTS_GATE_TEST").ok();
+    let gate = std::env::var("PATINA_SCREENS_GATE_TEST").ok();
     let mixed = gate.is_some() || std::env::var_os("PATINA_LAB_SLOTS").is_some();
     let Some(home) = isolated!() else { return };
 
-    let missing = match gate.as_deref() {
-        Some(missing @ ("renderPlaylists" | "renderPlaylistsModal")) => Some(missing),
-        Some("missing-both") => Some("renderPlaylists, renderPlaylistsModal"),
-        _ => None,
-    };
-    if let Some(missing) = missing {
+    if let Some(missing) = gate
+        .as_deref()
+        .and_then(|mode| mode.strip_prefix("missing:"))
+    {
         let mut config = EngineConfig::new(Root::of::<iptv_app::App>());
         crate::headless::configure_mobile_editor(&mut config);
         assert!(crate::headless::mount_mixed_bundle(&mut config));
@@ -4366,6 +4364,10 @@ fn mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet() {
 
     // Positive: TSX header, status summary, hint, close button, and native scrolling list all mount.
     step(app.wait_for("id:tsx-playlists >> id:playlists-pilot-header"));
+    if gate.as_deref() == Some("present") {
+        return;
+    }
+
     step(app.wait_for("id:tsx-playlists >> id:playlists-status-summary"));
     step(app.wait_for("id:tsx-playlists >> id:playlists-pilot-hint"));
     step(app.wait_for("id:tsx-playlists >> id:playlists-close"));

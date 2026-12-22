@@ -21,7 +21,8 @@ class EmbeddedUiTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         cls.root = Path(tmp.name)
-        shutil.copy2(ROOT / "crates/iptv-app/desktop_bundle.rs", cls.root / "desktop_bundle.rs")
+        for source in ("desktop_bundle.rs", "screens_renderers.rs"):
+            shutil.copy2(ROOT / "crates/iptv-app" / source, cls.root / source)
         harness = cls.root / "guard.rs"
         harness.write_text(
             '''

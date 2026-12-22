@@ -293,18 +293,25 @@ pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
 }
 
 #[cfg(feature = "mixed-screens")]
+#[path = "../../screens_renderers.rs"]
+mod screens_renderers;
+
+#[cfg(feature = "mixed-screens")]
 mod screens {
     use super::*;
 
     #[component]
     pub(super) fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
-        let mut missing = Vec::new();
-        if props.render_playlists.get_untracked().is_none() {
-            missing.push("renderPlaylists");
+        macro_rules! collect_missing {
+            ($( $group:ident { $( $field:ident => ($prop:literal, $marker:literal), )* })*) => {
+                [$($((props.$field.get_untracked().is_none(), $prop),)*)*]
+                    .into_iter()
+                    .filter_map(|(missing, prop)| missing.then_some(prop))
+                    .collect::<Vec<_>>()
+            };
         }
-        if props.render_playlists_modal.get_untracked().is_none() {
-            missing.push("renderPlaylistsModal");
-        }
+
+        let missing = screens_renderers::required_screens_renderers!(collect_missing);
         if missing.is_empty() {
             return mount_root(props).into_element();
         }
@@ -331,9 +338,16 @@ mod screens {
                         text(crate::kit::i18n::tr(
                             "Patina’s interface is incomplete. Reinstall Patina or rebuild its Screens bundle.",
                         ))
-                        .text_color(foreground),
+                        .text_color(foreground)
+                        .max_w(percentage(100.0))
+                        .number_of_lines(0),
                     )
-                    .child(text(missing.clone()).text_color(foreground))
+                    .child(
+                        text(missing.clone())
+                            .text_color(foreground)
+                            .max_w(percentage(100.0))
+                            .number_of_lines(0),
+                    )
             })
             .into_element()
     }
