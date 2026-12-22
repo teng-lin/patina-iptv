@@ -55,7 +55,7 @@ MIXED_LINUX_PACKAGING = ("mixed/linux/package_check.py", "mixed/linux/rollback_c
 MIXED_MACOS_PACKAGING = ("mixed/macos/package.py",)
 MIXED_WINDOWS_PACKAGING = ("mixed/windows/preflight.py",)
 MIXED_ANDROID_PACKAGING = ("mixed/android/Cargo.lock", "mixed/android/Cargo.toml", "mixed/android/screens/**",
-                           "mixed/android/Screens.tsx", "mixed/android/tsconfig.json",
+                           "mixed/android/Screens.tsx",
                            "mixed/android/build_android.py", "mixed/android/build_host_apk.py")
 MIXED_IOS_PACKAGING = ("mixed/ios/Screens.tsx", "mixed/ios/runner/**", "mixed/ios/build_ios.py",
                        "mixed/ios/preflight.py", "mixed/ios/release-runner/**", "tools/ci/ios-release-host.py",

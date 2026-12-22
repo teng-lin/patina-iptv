@@ -250,13 +250,11 @@ def check_cargo_artifacts(jsonl_path: Path, *, screens: bool = True):
                 runner = msg
 
     features = set(iptv_app.get("features", [])) if iptv_app else set()
-    if not iptv_app or "mixed-ui" not in features:
-        raise ValueError("Missing iptv-app lib artifact with mixed-ui feature")
-    for forbidden in ("test-support", "mixed-pilot"):
+    if not iptv_app or "mixed-screens" not in features:
+        raise ValueError("Missing iptv-app lib artifact with mixed-screens feature")
+    for forbidden in ("test-support", "mixed-pilot", "mixed-ui"):
         if forbidden in features:
             raise ValueError(f"Android mixed artifact must not enable {forbidden}")
-    if "mixed-screens" not in features:
-        raise ValueError("Missing iptv-app lib artifact with mixed-screens feature")
     problems = SHIPPED_FEATURES["problems"](packages)
     problems.extend(
         f"package {name}" for name in sorted({"nsh-testing", "nsh-dev"} & packages.keys())

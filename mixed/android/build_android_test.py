@@ -146,7 +146,7 @@ def write_valid_screens_fixture(root: Path):
             "reason": "compiler-artifact",
             "package_id": "path+file:///repo/crates/iptv-app#0.2.5",
             "target": {"name": "iptv_app", "kind": ["lib"]},
-            "features": ["mixed-ui", "mixed-screens"],
+            "features": ["mixed-screens"],
             "filenames": [str(rmeta)],
         },
         {
@@ -597,14 +597,14 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 mod.check_cargo_artifacts(jsonl)
 
             # Forbidden mixed-pilot or test-support
-            for forbidden in ("mixed-pilot", "test-support"):
-                records[0]["features"] = ["mixed-ui", "mixed-screens", forbidden]
+            for forbidden in ("mixed-pilot", "test-support", "mixed-ui"):
+                records[0]["features"] = ["mixed-screens", forbidden]
                 jsonl.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, forbidden):
                     mod.check_cargo_artifacts(jsonl)
 
             # Legacy Settings-only runner cdylib must not satisfy Screens check
-            records[0]["features"] = ["mixed-ui", "mixed-screens"]
+            records[0]["features"] = ["mixed-screens"]
             legacy_records = [dict(r) for r in records]
             legacy_records[2] = {
                 **records[2],
@@ -660,7 +660,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
     def test_negative_bridge_manifest_rejects_feature_leaks(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for forbidden in ("mixed-pilot", "test-support"):
+            for forbidden in ("mixed-pilot", "test-support", "mixed-ui"):
                 with self.subTest(forbidden=forbidden):
                     screens_cargo = root / f"screens_{forbidden}.toml"
                     screens_cargo.write_text(

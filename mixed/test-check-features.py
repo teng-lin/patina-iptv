@@ -17,8 +17,8 @@ def tree_fixture(tier):
     # Independent expectations from the desktop app's feature declarations.
     app = {
         "default": "",
-        "mixed-screens": "mixed-screens,mixed-ui",
-        "mixed-pilot": "mixed-pilot,mixed-screens,mixed-ui,test-support,work-ledger",
+        "mixed-screens": "mixed-screens",
+        "mixed-pilot": "mixed-pilot,mixed-screens,test-support,work-ledger",
     }[tier]
     lines = [
         f"iptv-app v0.2.5 (/synthetic/iptv-app)|{app}",
@@ -67,7 +67,7 @@ class FeatureMatrixTests(unittest.TestCase):
             self.assertTrue(any(expected in error for error in errors), errors)
 
     def test_wrong_tier_and_unexpected_declarations_are_rejected(self):
-        settings_only = tree_fixture("mixed-screens").replace("mixed-screens,mixed-ui", "mixed-ui")
+        settings_only = tree_fixture("mixed-screens").replace("mixed-screens", "mixed-ui")
         self.assertTrue(any("mixed-screens" in error for error in problems("mixed-screens", settings_only)))
         broken = tree_fixture("mixed-screens").replace("nsh-core v0.9.0|svg", "nsh-core v0.9.0|svg,declarations")
         self.assertTrue(any("nsh-core/declarations" in error for error in problems("mixed-screens", broken)))
