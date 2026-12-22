@@ -1515,7 +1515,7 @@ fn ui_layers(
             let covered = move || crate::kit::overlay::Overlay::Settings.accessibility_covered(ui);
             #[cfg(feature = "mixed-ui")]
             {
-                mixed_settings_layer(
+                settings_route::mixed_settings_layer(
                     surface,
                     covered,
                     move || settings.is_open(),
@@ -2358,69 +2358,4 @@ mod window_test {
 }
 
 #[cfg(feature = "mixed-ui")]
-type SettingsRendererProp = Prop<Option<Renderer<settings_view::SettingsSurface>>>;
-
-// The handle and the active renderer are both part of the mount identity.
-// Replacing either retires the previous session. A steady route leaves
-// the current editor and its focus alone.
-#[cfg(feature = "mixed-ui")]
-fn settings_route(
-    surface: usize,
-) -> Memo<
-    Option<(
-        SettingsRendererProp,
-        Renderer<settings_view::SettingsSurface>,
-    )>,
-> {
-    computed(move || {
-        let prop = crate::mixed::tracked_settings_renderer(surface)?;
-        Some((prop, prop.get()?))
-    })
-}
-
-#[cfg(feature = "mixed-ui")]
-fn embedded_settings_alert(
-    covered: impl Fn() -> bool + Copy + 'static,
-    is_open: impl Fn() -> bool + Copy + 'static,
-) -> AnyElement {
-    when(is_open, move || {
-        view()
-            .absolute()
-            .inset_0()
-            .test_id("settings-screen")
-            .child(crate::kit::missing_renderer(covered))
-    })
-    .into_element()
-}
-
-#[cfg(feature = "mixed-ui")]
-fn mixed_settings_layer_with_policy<E: IntoElement>(
-    surface: usize,
-    embedded: bool,
-    covered: impl Fn() -> bool + Copy + 'static,
-    is_open: impl Fn() -> bool + Copy + 'static,
-    mount: impl Fn(Option<SettingsRendererProp>) -> E + Copy + 'static,
-) -> impl IntoElement {
-    let route = settings_route(surface);
-    dynamic(move || {
-        let current = route.get();
-        untracked(|| match current {
-            Some((prop, _)) => mount(Some(prop)).into_element(),
-            None if embedded => embedded_settings_alert(covered, is_open),
-            None => mount(None).into_element(),
-        })
-    })
-}
-
-#[cfg(feature = "mixed-ui")]
-fn mixed_settings_layer<E: IntoElement>(
-    surface: usize,
-    covered: impl Fn() -> bool + Copy + 'static,
-    is_open: impl Fn() -> bool + Copy + 'static,
-    mount: impl Fn(Option<SettingsRendererProp>) -> E + Copy + 'static,
-) -> impl IntoElement {
-    mixed_settings_layer_with_policy(surface, cfg!(patina_embedded_ui), covered, is_open, mount)
-}
-
-#[cfg(all(test, feature = "mixed-ui"))]
-mod mixed_settings_routing_tests;
+mod settings_route;

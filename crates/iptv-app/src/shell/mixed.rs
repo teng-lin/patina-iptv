@@ -331,10 +331,7 @@ mod screens_renderers;
 mod screens {
     use super::*;
 
-    const REQUIRE_DESKTOP_PIP: bool = cfg!(all(
-        patina_embedded_ui,
-        any(target_os = "linux", target_os = "macos", windows)
-    ));
+    const REQUIRE_DESKTOP_PIP: bool = cfg!(patina_embedded_ui) && crate::host::DESKTOP;
 
     pub(super) fn missing_bindings(
         props: &MixedRootProps,
@@ -1057,18 +1054,9 @@ pub(crate) fn vod_browse_renderer() -> Option<Prop<Option<Renderer<vod::VodBrows
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn updates_lab_enabled() -> bool {
-    global::<Option<MixedRootProps>>()
-        .get_untracked()
-        .is_some_and(|props| {
-            [
-                props.updates,
-                props.peer_updates,
-                props.peer_updates_2,
-                props.peer_updates_3,
-            ]
-            .into_iter()
-            .any(|slot| slot.get_untracked().is_some())
-        })
+    (0..crate::playback::player::SURFACES)
+        .filter_map(updates_slot)
+        .any(|updates| updates.slot.get_untracked().is_some())
 }
 
 #[cfg(feature = "mixed-screens")]
