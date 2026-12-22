@@ -82,7 +82,9 @@ pub(super) fn line(store: PlayBarStore, kit: Kit) -> impl IntoElement {
     let seek = move |e: &TouchEvent| {
         if let Some(action) = drag.handle(e, width.get_untracked(), seek_span()) {
             seek_to(action);
-            store.command(PlayBarCommand::Used);
+            if !matches!(action, SeekAction::Cancel(_)) {
+                store.command(PlayBarCommand::Used);
+            }
         }
     };
     let accent = move || kit.with_theme(|t| rgb(t.accent.light));
@@ -212,8 +214,8 @@ struct ActiveDrag {
 impl ActiveDrag {
     fn cancel(self, current: Option<SeekIdentity>) -> Option<SeekAction> {
         current
-            .filter(|identity| self.identity.same_stream(*identity))
-            .map(|_| SeekAction::Cancel(self.identity))
+            .is_none_or(|identity| self.identity.same_stream(identity))
+            .then_some(SeekAction::Cancel(self.identity))
     }
 }
 
@@ -612,8 +614,25 @@ mod tests {
     #[component]
     fn MountedTimelineHarness() -> impl IntoElement {
         let owner = Owner::current();
+        let directory = stored(tempfile::tempdir().unwrap());
+        let runtime = Rc::new(crate::wiring::runtime_owner::new_runtime(
+            directory.with(|dir| dir.path().to_owned()),
+        ));
+        crate::wiring::runtime_owner::bind_test_runtime(Rc::clone(&runtime));
+        let epoch = crate::kit::clock::wall_unix().div_euclid(60) * 60;
+        let start = epoch - 3600;
+        let end = start + 1800;
+        let original = rollover_guide(epoch, start, end, false);
+        let playback = crate::Playback::CatchUp {
+            start: original.minute(start),
+            offset: 0,
+            window: None,
+        };
+        runtime.set_test_schedule(Rc::new(original));
+
         let (player_store, _) = crate::root::player::build_player_store();
         FixtureStores::default().with(player_store).provide();
+        crate::playback::player::begin_main(owner, 0, playback).unwrap();
 
         let main_stream = signal(span(1, 1, 120));
         let main_log: Signal<Vec<(u64, SeekAction)>> = signal(Vec::new());
@@ -662,8 +681,8 @@ mod tests {
             .child(text(move || {
                 format!("peer:{}", format_actions(&peer_log.get()))
             }))
-            .child(text(move || match player_store.seek_target() {
-                Some(t) => format!("draft:{t}"),
+            .child(text(move || match player_store.seek_draft() {
+                Some(draft) => format!("draft:{}", draft.target),
                 None => "draft:none".to_owned(),
             }))
     }
@@ -671,7 +690,7 @@ mod tests {
     #[test]
     fn mounted_timeline_fences_replacement_clears_draft_on_cancel_and_isolates_windows() {
         let mut config = nsh_engine::EngineConfig::new(Root::of::<MountedTimelineHarness>());
-        config.viewport = nsh_core::Size::new(px(640.0), px(420.0));
+        config.viewport = nsh_core::Size::new(px(640.0), px(720.0));
         config.clock = crate::host::manual_test_clock();
         let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
         app.wait_for("id:main-bar >> id:play-bar-seek").unwrap();
@@ -915,12 +934,18 @@ mod tests {
             }
             SeekAction::Cancel(identity) => crate::playback::seek::cancel_drag(owner, identity),
         });
+        let bar_state = Rc::new(FakePlayBarState::default());
         let bar = PlayBarStore::new(
             FakePlayBarPort {
-                state: Rc::new(FakePlayBarState::default()),
+                state: Rc::clone(&bar_state),
             },
             h,
         );
+        bar.command(crate::stores::play_bar::PlayBarCommand::Tapped);
+        let used_timeouts = signal(bar_state.calls.borrow().len());
+        let bar_state_live = Rc::clone(&bar_state);
+        let bar_state_sync = Rc::clone(&bar_state);
+        let sync_timeouts = move || used_timeouts.set(bar_state_sync.calls.borrow().len());
         let kit = Kit::new(
             ThemeFacts::new(signal(crate::theme::Theme::default())),
             InputFacts::new(signal(crate::Input::Pointer)),
@@ -963,6 +988,48 @@ mod tests {
                     .h(px(36.0))
                     .on_press(move || assert!(crate::playback::seek::step(owner, 30))),
             )
+            .child(
+                view()
+                    .label("Cancel seek")
+                    .w(px(250.0))
+                    .h(px(36.0))
+                    .on_press(move || crate::playback::seek::cancel(owner)),
+            )
+            .child(
+                view()
+                    .label("Seek to 500")
+                    .w(px(250.0))
+                    .h(px(36.0))
+                    .on_press(move || crate::playback::seek::to(owner, 500, false)),
+            )
+            .child(
+                view()
+                    .label("Seek past limit")
+                    .w(px(250.0))
+                    .h(px(36.0))
+                    .on_press(move || crate::playback::seek::to(owner, 99_999, false)),
+            )
+            .child(
+                view()
+                    .label("Switch to live")
+                    .w(px(250.0))
+                    .h(px(36.0))
+                    .on_press(move || {
+                        bar_state_live
+                            .now_ms
+                            .set(bar_state_live.now_ms.get() + 1_000);
+                        crate::playback::player::begin_main(owner, 0, crate::Playback::Live)
+                            .unwrap();
+                        revision.set("live");
+                    }),
+            )
+            .child(
+                view()
+                    .label("Read timeouts")
+                    .w(px(250.0))
+                    .h(px(36.0))
+                    .on_press(sync_timeouts),
+            )
             .child(text(move || {
                 format!("refresh after release:{}", roll_on_release.get())
             }))
@@ -970,15 +1037,28 @@ mod tests {
             .child(text(move || {
                 format!("position:{}", stream.position_ms.get())
             }))
-            .child(text(move || match player_store.seek_target() {
-                Some(at) => format!("draft:{at}"),
+            .child(text(move || match player_store.seek_draft() {
+                Some(draft) => format!("draft:{}", draft.target),
                 None => "draft:none".to_owned(),
             }))
+            .child(text(move || {
+                revision.get();
+                match crate::playback::seek::elapsed(owner) {
+                    Some((at, length)) => format!("elapsed:{at}/{length}"),
+                    None => "elapsed:none".to_owned(),
+                }
+            }))
+            .child(text(move || {
+                revision.get();
+                let _ = player_store.seek_draft();
+                format!("pending:{}", crate::playback::seek::pending(owner))
+            }))
+            .child(text(move || format!("timeouts:{}", used_timeouts.get())))
     }
 
     fn begin_rollover_scrub() -> crate::test_support::headless::Headless {
         let mut config = nsh_engine::EngineConfig::new(Root::of::<RolloverTimelineHarness>());
-        config.viewport = nsh_core::Size::new(px(640.0), px(420.0));
+        config.viewport = nsh_core::Size::new(px(640.0), px(720.0));
         config.clock = crate::host::manual_test_clock();
         let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
         app.wait_for("id:play-bar-seek").unwrap();
@@ -1067,5 +1147,145 @@ mod tests {
         app.wait_for("text:position:0").unwrap();
         app.touch(&[TouchPointer::new(1, vec![TouchAction::Cancel])])
             .unwrap();
+    }
+
+    #[test]
+    fn timeline_drag_cancels_draft_when_span_vanishes_mid_drag() {
+        let s1 = catchup_span(1, 1, 1000, 1800);
+        let s2 = Some(span(2, 2, 300));
+
+        // Move, End, and Cancel with None span all emit Cancel(s1.identity).
+        for phase in [TouchPhase::Move, TouchPhase::End, TouchPhase::Cancel] {
+            let drag = TimelineDrag::default();
+            assert!(
+                drag.handle(
+                    &touch_event(TouchPhase::Start, vec![touch_point(1, 100.0, true)]),
+                    600.0,
+                    Some(s1),
+                )
+                .is_some()
+            );
+            assert_eq!(
+                drag.handle(
+                    &touch_event(phase, vec![touch_point(1, 200.0, true)]),
+                    600.0,
+                    None,
+                ),
+                Some(SeekAction::Cancel(s1.identity)),
+                "vanished span during {phase:?} must cancel the active draft"
+            );
+        }
+
+        // Negative control: replacement to a different stream must not cancel the new stream.
+        let drag = TimelineDrag::default();
+        assert!(
+            drag.handle(
+                &touch_event(TouchPhase::Start, vec![touch_point(1, 100.0, true)]),
+                600.0,
+                Some(s1),
+            )
+            .is_some()
+        );
+        assert_eq!(
+            drag.handle(
+                &touch_event(TouchPhase::End, vec![touch_point(1, 200.0, true)]),
+                600.0,
+                s2,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn elapsed_remaps_after_row_move_and_filters_stale_rolled_over_draft() {
+        let mut app = begin_rollover_scrub();
+        let draft_text = app
+            .screen()
+            .texts()
+            .into_iter()
+            .find(|t| t.starts_with("draft:"))
+            .unwrap();
+        let target: i32 = draft_text.strip_prefix("draft:").unwrap().parse().unwrap();
+
+        // Row remap: elapsed() must remap to the moved channel row and keep showing the draft.
+        app.press("label:Remap same listing").unwrap();
+        app.wait_for("text:guide:remapped").unwrap();
+        assert!(
+            app.screen().shows(&format!("elapsed:{target}/1800")),
+            "expected remapped elapsed:{target}/1800, got {:?}",
+            app.screen().texts()
+        );
+        assert!(
+            app.screen().shows("pending:true"),
+            "same listing remap must keep draft pending"
+        );
+
+        // Rollover to a different airing (length 2400s): elapsed() must ignore the stale draft
+        // and show actual playback (17s), and pending() must return false so OK is not swallowed.
+        app.press("label:Refresh listing").unwrap();
+        app.wait_for("text:guide:rolled").unwrap();
+        assert!(
+            app.screen().shows("elapsed:17/2400"),
+            "rolled-over elapsed must show actual playback 17/2400, got {:?}",
+            app.screen().texts()
+        );
+        assert!(
+            app.screen().shows("pending:false"),
+            "rolled-over stale draft must not report pending:true"
+        );
+
+        // Unconditional cancel must still clear the stale rolled-over draft.
+        app.press("label:Cancel seek").unwrap();
+        app.wait_for("text:draft:none").unwrap();
+    }
+
+    #[test]
+    fn seek_to_ignores_none_span_and_clamps_to_limit() {
+        let mut app = begin_rollover_scrub();
+        // Catch-up airing is 1800s long, END_MARGIN = 10s -> limit = 1790s.
+        app.press("label:Seek past limit").unwrap();
+        app.wait_for("text:draft:1790").unwrap();
+
+        // Switch to non-seekable live TV (span == None): seek::to() must be a no-op.
+        app.press("label:Switch to live").unwrap();
+        app.wait_for("text:guide:live").unwrap();
+        app.press("label:Cancel seek").unwrap();
+        app.wait_for("text:draft:none").unwrap();
+        app.press("label:Seek to 500").unwrap();
+        assert!(
+            app.screen().shows("draft:none"),
+            "seek::to() with None span must not arm a draft, got {:?}",
+            app.screen().texts()
+        );
+        assert!(app.screen().shows("pending:false"));
+    }
+
+    #[test]
+    fn stale_cancel_after_replacement_to_live_does_not_extend_play_bar_timer() {
+        let mut app = begin_rollover_scrub();
+        app.press("label:Read timeouts").unwrap();
+        let before = app
+            .screen()
+            .texts()
+            .into_iter()
+            .find(|t| t.starts_with("timeouts:"))
+            .unwrap()
+            .to_owned();
+        assert_ne!(
+            before, "timeouts:0",
+            "Show + Start should schedule timeouts"
+        );
+
+        // Replace with non-seekable live TV, then release the stale touch.
+        app.press("label:Switch to live").unwrap();
+        app.wait_for("text:guide:live").unwrap();
+        app.touch(&[TouchPointer::new(1, vec![TouchAction::Up])])
+            .unwrap();
+        app.press("label:Read timeouts").unwrap();
+        assert!(
+            app.screen().shows(&before),
+            "stale Cancel after replacement to live must not call PlayBarCommand::Used (expected {before}, got {:?})",
+            app.screen().texts()
+        );
     }
 }

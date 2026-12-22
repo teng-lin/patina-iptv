@@ -282,11 +282,11 @@ pub(crate) fn touch_zapped_untracked(owner: Owner) -> bool {
 }
 
 pub(crate) fn seek_target(owner: Owner) -> Option<i32> {
-    store(owner).and_then(|s| s.seek_target())
+    seek_draft(owner).map(|draft| draft.target)
 }
 
-pub(crate) fn seek_target_untracked(owner: Owner) -> Option<i32> {
-    seek_draft_untracked(owner).map(|draft| draft.target)
+pub(crate) fn seek_draft(owner: Owner) -> Option<crate::kit::play_signal::SeekDraft> {
+    store(owner).and_then(|s| s.seek_draft())
 }
 
 pub(crate) fn seek_draft_untracked(owner: Owner) -> Option<crate::kit::play_signal::SeekDraft> {

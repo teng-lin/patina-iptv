@@ -343,9 +343,8 @@ impl PlayerStore {
         self.touch_zapped.get_untracked()
     }
 
-    pub(crate) fn seek_target(&self) -> Option<i32> {
-        self.seek_draft
-            .with(|draft| draft.map(|draft| draft.target))
+    pub(crate) fn seek_draft(&self) -> Option<SeekDraft> {
+        self.seek_draft.get()
     }
 
     pub(crate) fn seek_draft_untracked(&self) -> Option<SeekDraft> {
@@ -444,8 +443,8 @@ mod tests {
             aux.command(PlayerCommand::SetSeekDraft(Some(SeekDraft::new(12, None))));
             assert!(aux.paused_untracked());
             assert!(!main.paused_untracked());
-            assert_eq!(aux.seek_target(), Some(12));
-            assert_eq!(main.seek_target(), None);
+            assert_eq!(aux.seek_draft().map(|d| d.target), Some(12));
+            assert!(main.seek_draft().is_none());
 
             main.command(PlayerCommand::SetPaused(true));
             // The final store writes of start_main_admitted are main-window local.

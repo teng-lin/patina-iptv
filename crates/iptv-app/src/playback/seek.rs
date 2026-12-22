@@ -124,23 +124,23 @@ pub fn elapsed(owner: Owner) -> Option<(i32, i32)> {
             i32::try_from(t.duration_ms.unwrap_or(0) / 1000).unwrap_or(i32::MAX),
         ));
     }
-    let Playback::CatchUp {
-        offset,
-        start,
-        window,
-    } = crate::root::player::playback(owner)
-    else {
+    let playback = crate::root::player::playback(owner);
+    let Playback::CatchUp { offset, .. } = playback else {
         return None;
     };
-    let channel = crate::root::player::playing(owner)?;
-    let (_, length) = bounds(channel, start, window, schedule)?;
-    let at = crate::root::player::seek_target(owner).unwrap_or_else(|| {
-        let played =
-            i32::try_from(crate::root::player::player(owner).main().position_ms.get() / 1000)
-                .unwrap_or(i32::MAX);
-        offset.saturating_add(played)
-    });
-    Some((at.clamp(0, length), length))
+    let _ = crate::root::player::playing(owner)?;
+    let stream = crate::root::player::try_player(owner)?.main();
+    let schedule = schedule();
+    let (row, remapped) = stream.seek_target(&*schedule, playback, offset)?;
+    let current = archive_span(stream, &schedule, row, remapped)?;
+    let at = crate::root::player::seek_draft(owner)
+        .filter(|draft| draft.identity == Some(current.identity))
+        .map(|draft| draft.target)
+        .unwrap_or_else(|| {
+            let played = i32::try_from(stream.position_ms.get() / 1000).unwrap_or(i32::MAX);
+            offset.saturating_add(played)
+        });
+    Some((at.clamp(0, current.length), current.length))
 }
 
 /// Moves the seek target by `delta` seconds; the archive reopens there
@@ -199,14 +199,20 @@ pub fn key(ui: nsh_core::prelude::Owner, step: i32, repeat: bool) -> bool {
     }
 }
 
-/// A seek is being chosen (the archive has not reopened there yet).
+/// A seek is being chosen for the active archive (not yet reopened there).
 pub fn pending(owner: Owner) -> bool {
-    crate::root::player::seek_target_untracked(owner).is_some()
+    let Some(draft) = crate::root::player::seek_draft_untracked(owner) else {
+        return false;
+    };
+    let Some(armed) = draft.identity else {
+        return false;
+    };
+    span(owner).is_some_and(|current| current.identity == armed)
 }
 
 /// Retires the old archive's draft whenever playback changes or stops.
 pub(crate) fn cancel(owner: Owner) {
-    if pending(owner) {
+    if crate::root::player::seek_draft_untracked(owner).is_some() {
         crate::root::player::command(owner, PlayerCommand::SetSeekDraft(None));
     }
 }
@@ -275,11 +281,13 @@ pub fn to(ui: nsh_core::prelude::Owner, target: i32, commit_now: bool) {
         crate::playback::on_demand::seek_to(ui, target.max(0) as u64 * 1000, commit_now);
         return;
     }
-    let identity = span(ui).map(|s| s.identity);
+    let Some(current) = span(ui) else {
+        return;
+    };
     crate::playback::interruption::viewer_acted(ui);
     arm(
         ui,
-        SeekDraft::new(target.max(0), identity),
+        SeekDraft::new(target.clamp(0, current.limit), Some(current.identity)),
         if commit_now {
             Duration::ZERO
         } else {
@@ -390,8 +398,8 @@ mod tests {
                         secondary_owner.dispose();
                     }),
             )
-            .child(text(move || match main.seek_target() {
-                Some(target) => format!("Main seek {target}"),
+            .child(text(move || match main.seek_draft() {
+                Some(draft) => format!("Main seek {}", draft.target),
                 None => "Main seek clear".to_owned(),
             }))
     }

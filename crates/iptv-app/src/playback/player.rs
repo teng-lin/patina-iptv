@@ -3046,7 +3046,7 @@ mod admitted_start_tests {
             let native_player = player::try_player(owner).unwrap();
             observations.borrow_mut().push(StartState {
                 phase,
-                seek: player::seek_target_untracked(owner),
+                seek: player::seek_draft_untracked(owner).map(|draft| draft.target),
                 playing: player::playing_untracked(owner),
                 paused: player::paused_untracked(owner),
                 playback: player::playback_untracked(owner),
