@@ -22,8 +22,8 @@ that executable and pass it through `--nsh`.
 Use `python` on Windows if that is how Python 3 is installed. On Linux and
 macOS, `./mixed/build-desktop.sh` wraps the desktop Python builder.
 
-- **Desktop** uses [`App.tsx`](App.tsx) with `mixed-ui` for Settings on all
-  four surfaces. [`Lab.tsx`](Lab.tsx) uses `mixed-screens` for additional
+- **Desktop** uses [`App.tsx`](App.tsx) with `mixed-ui` for Settings on primary
+  and peer surfaces. [`Lab.tsx`](Lab.tsx) uses `mixed-screens` for additional
   panels, with peer coverage defined by each slot. The builder type-checks
   and embeds the JS in the executable. Outputs are under
   `target/mixed-desktop` or `target/mixed-desktop-screens`. Use `--release`
@@ -53,38 +53,59 @@ checks the owning surface, mount, revision and current target before
 dispatching them.
 
 Both mobile Screens wrappers use [`MobileScreens.tsx`](MobileScreens.tsx)
-on surface 0. The shared entry covers Settings, Search and Recordings chrome,
-Sports and Agenda controls, navigation and Guide chrome, library and editor
-actions, and playback controls. Android additionally supplies the primary
-Updates panel and the Android TV Back exit hint. The host still decides when
-exit, updates, display changes and other platform features are available.
-Those two slots are Android-only on mobile. Mobile uses the native Guide
-and Channel List directly and has no desktop peers.
+on surface 0. They supply Settings, Search, navigation and Guide chrome,
+library and editor actions, Recordings actions and delete confirmation,
+and the Sports hub and Agenda. Shared playback chrome includes Player
+Status, Player Info header and details, VOD browse navigation and empty
+states, and VOD details.
+Desktop adds separate PiP window controls and wide Sports preview and rail
+renderers. Mobile uses the native Guide and Channel List directly and has no
+desktop peers.
 
-Rust keeps the player surface, Play Bar volume, the Guide grid and timeline
+The [Android wrapper](android/Screens.tsx) adds the primary Updates panel and
+the Android TV exit hint where the host allows them. When double Back is
+enabled on Android TV, the first Back on the rail shows the exit hint and
+requests an announcement of the localized “Press Back again to exit”
+prompt. The second Back within the allowed interval goes to the host. The [iOS wrapper](ios/Screens.tsx) uses the shared
+entry without those Android slots. Host capabilities govern features such
+as display changes and updates. The opt-in iOS build is an arm64 simulator
+runner.
+
+Rust keeps the player surface, Play Bar volume, Guide grid and timeline
 ticks, virtualized content lists, sensitive PIN and credential entry, QR
 and pairing flows, and nearby device selection. AirPlay and choosers with
-more than 64 rows use the native chooser. TSX can render chrome around
-these native controls.
+more than 64 rows use the native chooser. Rust also owns recording deletion
+and the VOD catalog behind the TSX controls.
 
-## Startup gate and native fallback
+## Screens startup and package checks
 
-Embedded desktop Screens, the iOS Screens runner and the Android Screens
-bridge select the strict `MixedRoot`. At mount it checks the
-[nine shared typed bindings](../crates/iptv-app/screens_renderers.rs):
-Backup, Guide Inspect, Missing Favorites, Guide Repair, both Playlists
-renderers, Wizard, Player Status and Startup Recovery. A missing binding
-produces an alert and a log naming the prop before normal app and library
-initialization. This checks initial binding presence. Verifying rendered
-content, later prop changes and platform features still requires runtime tests.
+The embedded desktop Screens app, iOS Screens runner and Android Screens
+bridge select the strict [`MixedRoot`](../crates/iptv-app/src/shell/mixed.rs).
+At mount it checks `renderSettings` and the
+[shared Screens renderers](../crates/iptv-app/screens_renderers.rs) before
+normal app and library initialization. If a binding is missing, the main
+window presents a localized rebuild or reinstall message with accessibility
+role `Alert`. The message lists the missing props, and the startup log names
+them too. This checks the initial bindings. Mounted workflows exercise the
+resulting controls and their behavior when props change.
 
-Settings-only and the permissive headless Lab use the regular registry.
-Supported native fallbacks still apply after startup. For example, losing
+Desktop Screens [staging](../crates/iptv-app/desktop_bundle.rs) and
+[package verification](desktop_artifact.py) check the shared renderer
+bindings and marker literals, plus the desktop-only PiP controls and wide
+Sports preview and rail. The [mobile artifact checks](mobile_library.py)
+use the shared package requirements and enforce the mobile wrapper limits.
+Desktop-only renderers are outside the live startup gate. Settings-only uses
+the regular registry and its own Settings entry. A permissive headless Lab
+run can exercise deliberate omissions with that regular registry.
+
+Existing native fallbacks still apply where a view supports them. Losing
 either Playlists renderer after mount returns the whole overlay to Rust.
-A window without an Updates slot uses the native panel when updates are
-available. Keep the native Settings renderer for the Rust products. Embedded desktop and
-Android builds compile out the general native Settings view and editors,
-while native device dialogs remain available.
+VOD browse and detail, Recordings confirmation, Player Info, desktop PiP
+and wide Sports chrome have native alternatives. Updates uses the native
+panel when the host offers updates and the window has no Updates slot.
+Embedded desktop and Android builds compile out the general native
+Settings view and editors. These builds keep the native device dialogs
+and depend on the live Settings callback for the general UI.
 
 ## Developer checks
 
@@ -103,7 +124,8 @@ On Linux, set `PATINA_MPV_LIB` if the pinned mpv runtime lives outside
 `target/mpv-runtime-linux/lib`. After an intentional bridge API change,
 `PATINA_WRITE_TYPES=1 ./mixed/run.sh 1` regenerates `native.d.ts`.
 
-`check-bundles.sh` exercises omissions, startup rejection and stale commands.
+`check-bundles.sh` exercises startup rejection on the desktop and both
+mobile wrappers, optional desktop slots, native fallback and stale commands.
 Use `./mixed/tablet-check.sh` for synthetic tablet rotation, draft and
 keyboard behavior and `./mixed/remote-check.sh` for TV focus and Back.
 `python3 mixed/check-features.py` checks the locked desktop feature graphs.

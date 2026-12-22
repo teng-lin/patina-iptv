@@ -22,17 +22,29 @@ native Settings renderer.
 
 | Check | Evidence |
 | --- | --- |
-| `mixed/qualify.py` | Portable script fixtures, source contracts and policy. Host release and device gates are reported separately as `unrun` or `unsupported-on-host`. |
-| [Headless workflows](README.md#developer-checks) | Mounted Rust and TSX controls, simulated tablet and TV input, stale action rejection, and missing-renderer controls. |
-| [Host build paths](README.md#build-paths) | Artifact and runner checks for the selected entry. Use `python3 mixed/ios/preflight.py --screens` for the locked iOS feature graph and `python3 mixed/ios/preflight_test.py` for graph tests with a populated Cargo cache. The [opt-in iOS simulator runner](ios/README.md) has its own artifact checks. |
-| Host and device checks | Startup and installation on the intended host, physical touch and remote input, IME, assistive technology, and live services such as VPN. |
+| `mixed/qualify.py` | Portable fixtures, source contracts and rollout policy. Host gates report `unrun` or `unsupported-on-host`. |
+| [Headless workflows](README.md#developer-checks) | Mounted Rust and TSX controls and synthetic input. The bundle checks exercise the shared startup rejection, the Settings-only bundle with its regular registry, and desktop-only fallback cases. |
+| [Host build paths](README.md#build-paths) | Runner and payload evidence for the selected entry. Desktop packaging also guards PiP and wide Sports chrome. Mobile packaging uses the shared renderer checks and wrapper-specific exclusions. |
+| Physical and release checks | Install and launch the actual package, then verify screen-reader announcements, keyboard and IME, touch or remote input, rotation, persistence, and applicable live services such as VPN. Use signing and upgrade or rollback evidence for release qualification. |
 
-The runner’s iOS `unsupported-on-host` row describes device qualification
-in this command. The separate simulator and `--bundle-only` build paths
-cover their stated checks. Use the host-specific [Linux package and rollback
-checks](linux/README.md), [macOS packager](macos/package.py), and
-[Windows preflight](windows/preflight.py) for package evidence. See the
-[rollout guide](rollout.md) for the evidence needed to change a release default.
+The startup screen exposes an accessibility `Alert`. The headless
+startup probe checks the rebuild message, missing names and early stop.
+Android TV’s exit hint requests an announcement through the native
+accessibility API. Verify spoken output, physical focus behavior and
+assistive technology interaction on the intended host.
+
+The runner’s iOS `unsupported-on-host` row is a limit of that qualifier.
+The [iOS simulator builder](ios/README.md) and `--bundle-only` verify
+simulator and bundle artifacts. Use `python3 mixed/ios/preflight.py --screens`
+and `python3 mixed/ios/preflight_test.py` for locked dependency graph checks.
+The Android bundle and generated ARM64 runner checks give build evidence.
+Physical Android tablet and TV runs, and signed iOS/iPadOS device runs,
+are separate gates.
+
+Use the [Linux package and rollback checks](linux/README.md),
+[macOS packager](macos/package.py) and [Windows preflight](windows/preflight.py)
+for package evidence. The [rollout guide](rollout.md) describes the evidence
+needed to change a release default.
 
 ## Windows Screens installer check
 
