@@ -811,7 +811,12 @@ fn mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal() {
     t.gone("id:guide-inspection-screen", 5);
     t.wait("id:tsx-guide-sources >> id:guide-sources-close", 5);
 
-    // Close Guide Sources via TSX Close.
-    t.press("id:app-ui >> id:tsx-guide-sources >> id:guide-sources-close");
+    // Close from keyboard paint with a pending desktop mouse move at release.
+    t.key("down");
+    t.wait("text:/OK actions   Back close   The first source/", 5);
+    crate::headless::press_with_queued_mouse_move(
+        &mut t.app,
+        "id:app-ui >> id:tsx-guide-sources >> id:guide-sources-close",
+    );
     t.gone("id:app-ui >> id:guide-sources-screen", 5);
 }
