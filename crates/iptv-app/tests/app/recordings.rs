@@ -32,6 +32,13 @@ pub(crate) enum GuideFixture {
     GapAfterMinutes(i64),
 }
 
+type FixtureSession = (
+    Headless,
+    std::path::PathBuf,
+    iptv_library::SourceId,
+    Option<(i64, i64)>,
+);
+
 pub(crate) fn fixture(
     home: &crate::isolated::Home,
     idiom: Idiom,
@@ -43,7 +50,7 @@ pub(crate) fn fixture(
     iptv_library::SourceId,
     Option<(i64, i64)>,
 ) {
-    fixture_in(home, idiom, media_url, guide_fixture, "en")
+    fixture_at(home, idiom, media_url, guide_fixture, "en", |_, _| {}, None)
 }
 
 /// Keep real disk admission at most 240 MB on small temporary volumes. Wait
@@ -73,35 +80,69 @@ pub(super) fn assert_capture_end(path: &std::path::Path, end: i64) {
     }
 }
 
-fn fixture_in(
-    home: &crate::isolated::Home,
-    idiom: Idiom,
-    media_url: &str,
-    guide_fixture: Option<GuideFixture>,
-    locale: &str,
-) -> (
-    Headless,
-    std::path::PathBuf,
-    iptv_library::SourceId,
-    Option<(i64, i64)>,
-) {
-    fixture_with_seed(home, idiom, media_url, guide_fixture, locale, |_, _| {})
-}
-
 fn fixture_with_seed(
     home: &crate::isolated::Home,
     idiom: Idiom,
     media_url: &str,
     guide_fixture: Option<GuideFixture>,
-    locale: &str,
     seed: impl FnOnce(&mut iptv_store_sqlite::Store, iptv_library::SourceId),
-) -> (
-    Headless,
-    std::path::PathBuf,
-    iptv_library::SourceId,
-    Option<(i64, i64)>,
+) -> FixtureSession {
+    fixture_at(home, idiom, media_url, guide_fixture, "en", seed, None)
+}
+
+fn first_channel_id(store: &iptv_store_sqlite::Store, source: iptv_library::SourceId) -> String {
+    store.load_channels(source, &Default::default()).unwrap()[0]
+        .channel
+        .id
+        .as_str()
+        .to_owned()
+}
+
+#[track_caller]
+fn install_single_channel_catalog(
+    store: &mut iptv_store_sqlite::Store,
+    source: iptv_library::SourceId,
+    media_url: &str,
+    expected_channel: Option<&str>,
 ) {
-    fixture_at(home, idiom, media_url, guide_fixture, locale, seed, None)
+    let parsed = iptv_providers::m3u::parse_m3u(&format!(
+        "#EXTM3U\n#EXTINF:-1 tvg-id=\"generated\" group-title=\"Generated group\",A\n{media_url}\n"
+    ));
+    if let Some(expected) = expected_channel {
+        assert_eq!(parsed.channels.items[0].id.as_str(), expected);
+    }
+    store
+        .replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
+        .unwrap();
+}
+
+fn block_live_channel(
+    store: &mut iptv_store_sqlite::Store,
+    source: iptv_library::SourceId,
+    channel: &str,
+) {
+    store
+        .set_parental_blocked(&iptv_core::parental::Target::live(source.0, channel), true)
+        .unwrap();
+}
+
+#[track_caller]
+fn replace_source_with_new_incarnation(
+    store: &mut iptv_store_sqlite::Store,
+    source: iptv_library::SourceId,
+    media_url: &str,
+    expected_channel: &str,
+) {
+    let original = store.source(source).unwrap().unwrap().source;
+    let incarnation = store.source_incarnation(source).unwrap();
+    store.delete_source(source).unwrap();
+    assert_eq!(store.add_source(&original).unwrap(), source);
+    assert_ne!(store.source_incarnation(source).unwrap(), incarnation);
+    install_single_channel_catalog(store, source, media_url, Some(expected_channel));
+}
+
+fn is_lab_slots() -> bool {
+    cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some()
 }
 
 fn fixture_at(
@@ -112,12 +153,7 @@ fn fixture_at(
     locale: &str,
     seed: impl FnOnce(&mut iptv_store_sqlite::Store, iptv_library::SourceId),
     start: Option<i64>,
-) -> (
-    Headless,
-    std::path::PathBuf,
-    iptv_library::SourceId,
-    Option<(i64, i64)>,
-) {
+) -> FixtureSession {
     let mut settings = Settings::new();
     settings
         .set("general.language", Value::text(locale))
@@ -145,12 +181,7 @@ fn fixture_at(
             }),
         })
         .unwrap();
-    let parsed = iptv_providers::m3u::parse_m3u(&format!(
-        "#EXTM3U\n#EXTINF:-1 tvg-id=\"generated\" group-title=\"Generated group\",A\n{media_url}\n"
-    ));
-    store
-        .replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
-        .unwrap();
+    install_single_channel_catalog(&mut store, source, media_url, None);
     store
         .set_source_policy(
             source,
@@ -162,12 +193,7 @@ fn fixture_at(
         .unwrap();
     let mut expected = None;
     if let Some(guide_fixture) = guide_fixture {
-        let now = start.unwrap_or_else(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs() as i64
-        });
+        let now = start.unwrap_or_else(crate::support::now);
         let (future, end) = match guide_fixture {
             GuideFixture::Listing(_) => {
                 let start = now / 60 * 60 + 1200;
@@ -254,44 +280,61 @@ fn install_guide(
         .unwrap();
 }
 
+fn seed_recording_job(
+    store: &mut iptv_store_sqlite::Store,
+    source: iptv_library::SourceId,
+    id: i64,
+    channel: &str,
+    title: &str,
+    start: i64,
+    end: i64,
+    now: i64,
+) -> iptv_core::recording::JobId {
+    use iptv_core::recording::{JobId, Request};
+    store
+        .schedule_recording(
+            JobId(id),
+            &Request {
+                source: source.0,
+                channel: channel.into(),
+                channel_name: "Generated channel".into(),
+                title: title.into(),
+                start,
+                end,
+            },
+            now,
+        )
+        .unwrap()
+}
+
 /// Two jobs for later, stored the way the runtime stores them, as an
 /// earlier version scheduled them before scheduling was retired (#273).
 fn seed_scheduled(store: &mut iptv_store_sqlite::Store, source: iptv_library::SourceId) {
-    use iptv_core::recording::{JobId, Request};
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
-    let channel = store.load_channels(source, &Default::default()).unwrap()[0]
-        .channel
-        .id
-        .as_str()
-        .to_owned();
-    let request = |title: &str, start: i64| Request {
-        source: source.0,
-        channel: channel.clone(),
-        channel_name: "Generated channel".into(),
-        title: title.into(),
-        start,
-        end: start + 1800,
-    };
-    store
-        .schedule_recording(
-            JobId(1),
-            &request("Generated scheduled recording", now + 3600),
-            now,
-        )
-        .unwrap();
-    store
-        .schedule_recording(
-            JobId(2),
-            &request("Generated later recording", now + 7200),
-            now,
-        )
-        .unwrap();
+    let now = crate::support::now();
+    let channel = first_channel_id(store, source);
+    seed_recording_job(
+        store,
+        source,
+        1,
+        &channel,
+        "Generated scheduled recording",
+        now + 3600,
+        now + 5400,
+        now,
+    );
+    seed_recording_job(
+        store,
+        source,
+        2,
+        &channel,
+        "Generated later recording",
+        now + 7200,
+        now + 9000,
+        now,
+    );
 }
 
-fn jobs(path: &std::path::Path) -> Vec<iptv_core::recording::Job> {
+pub(super) fn jobs(path: &std::path::Path) -> Vec<iptv_core::recording::Job> {
     crate::isolated::open_database(path)
         .unwrap()
         .recording_jobs()
@@ -299,7 +342,7 @@ fn jobs(path: &std::path::Path) -> Vec<iptv_core::recording::Job> {
 }
 
 #[track_caller]
-fn wait_for_jobs(
+pub(super) fn wait_for_jobs(
     app: &mut Headless,
     path: &std::path::Path,
     what: &str,
@@ -337,7 +380,6 @@ fn exercise(home: crate::isolated::Home, idiom: Idiom) {
         idiom,
         "https://example.test/generated.ts",
         None,
-        "en",
         seed_scheduled,
     );
     crate::personalization::open_program_menu(&mut app);
@@ -419,7 +461,7 @@ fn exercise(home: crate::isolated::Home, idiom: Idiom) {
         ));
         step(app.press(DELETE_JOB));
     }
-    let lab = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let lab = is_lab_slots();
     let native_dialog = "id:recording-delete-confirmation";
     let mixed_dialog = "id:tsx-recordings >> id:recording-delete-confirmation";
     let dialog = if lab { mixed_dialog } else { native_dialog };
@@ -569,7 +611,7 @@ fn upcoming_guide_menu_and_search_open_the_same_airing_details() {
     );
     let airing = "role:cell[Generated upcoming airing]";
     let details = "id:description-layer >> text:Generated upcoming airing";
-    let lab = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let lab = is_lab_slots();
     let pilot = "id:description-layer >> id:tsx-description-card";
     let wait_for_details = |app: &mut Headless| {
         step(app.wait_for(details));
@@ -640,12 +682,14 @@ fn a_future_guide_gap_offers_no_scheduling() {
 }
 
 fn stored_title_in_japanese_guide(home: crate::isolated::Home, title: &'static str) {
-    let (mut app, _, _, _) = fixture_in(
+    let (mut app, _, _, _) = fixture_at(
         &home,
         Idiom::Pad,
         "https://example.test/generated.ts",
         Some(GuideFixture::Listing(title)),
         "ja",
+        |_, _| {},
+        None,
     );
     step(app.wait_for(&format!("role:cell[{title}]")));
     step(app.wait_for("role:cell[情報なし]"));
@@ -705,10 +749,7 @@ fn details_record_on_a_current_program_records_now_without_a_form() {
     let (url, server) = local_capture();
     let (mut app, path, end) = capture_fixture(&home, Idiom::Pad, &url);
     step(app.wait_for("text:Generated live program"));
-    let started = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
+    let started = crate::support::now();
     crate::personalization::open_program_menu(&mut app);
     step(app.press("id:menu-panel >> text:Details"));
     let record = "id:description-layer >> text:Record";
@@ -941,20 +982,28 @@ impl Drop for RecordNowObservation {
     }
 }
 
-#[test]
-fn play_bar_details_offer_record_for_the_playing_airing() {
-    let Some(home) = isolated!() else { return };
-    let (url, server) = local_capture();
-    let (mut app, path, _) = capture_fixture(&home, Idiom::Pad, &url);
+#[track_caller]
+fn open_channel_a_play_bar(app: &mut Headless, wait_play_icon: bool) {
     step(app.press("text:A"));
     step(app.press("text:A"));
+    if wait_play_icon {
+        step(app.wait_for_within("text:▶", Duration::from_secs(15)));
+    }
     step(app.wait_outside(
-        "playback opened for the seeded channel",
+        "initial playback opened for the seeded channel",
         Duration::from_secs(10),
         || iptv_app::player_opens(0) > 0,
     ));
     step(app.wait_for("label:Video"));
     step(app.press("label:Video"));
+}
+
+#[test]
+fn play_bar_details_offer_record_for_the_playing_airing() {
+    let Some(home) = isolated!() else { return };
+    let (url, server) = local_capture();
+    let (mut app, path, _) = capture_fixture(&home, Idiom::Pad, &url);
+    open_channel_a_play_bar(&mut app, false);
     step(app.wait_for("id:play-bar-details"));
     step(app.press("id:play-bar-details"));
     step(app.wait_for("id:description-layer >> text:Generated live program"));
@@ -972,16 +1021,7 @@ fn play_bar_records_immediately_without_a_form_or_reopening_the_player() {
     // idle timer paused so its toggle stays available during those waits.
     let (mut app, path, end) = capture_fixture(&home, Idiom::Pad, &url);
     let observation = RecordNowObservation::new(&path);
-    step(app.press("text:A"));
-    step(app.press("text:A"));
-    step(app.wait_for_within("text:▶", Duration::from_secs(15)));
-    step(app.wait_outside(
-        "initial playback opened before Record",
-        Duration::from_secs(10),
-        || iptv_app::player_opens(0) > 0,
-    ));
-    step(app.wait_for("label:Video"));
-    step(app.press("label:Video"));
+    open_channel_a_play_bar(&mut app, true);
     step(app.wait_for("label:Record"));
     let surface = app
         .screen()
@@ -1125,38 +1165,30 @@ fn a_recordings_screen_opened_during_record_now_stays_open_after_save() {
 #[test]
 fn one_recording_list_keeps_scheduled_and_finished_jobs_visible() {
     let Some(home) = isolated!() else { return };
-    use iptv_core::recording::{JobId, Request, Status};
+    use iptv_core::recording::Status;
     let (mut app, _, _, _) = fixture_with_seed(
         &home,
         Idiom::Tv,
         "https://example.test/generated.ts",
         None,
-        "en",
         |store, source| {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs() as i64;
-            let channel = store.load_channels(source, &Default::default()).unwrap()[0]
-                .channel
-                .id
-                .as_str()
-                .to_owned();
+            let now = crate::support::now();
+            let channel = first_channel_id(store, source);
             for (n, status) in [Status::Scheduled, Status::Completed, Status::Failed]
                 .into_iter()
                 .enumerate()
             {
-                let request = Request {
-                    source: source.0,
-                    channel: channel.clone(),
-                    channel_name: "Generated channel".into(),
-                    title: format!("Generated library job {}", n + 1),
-                    start: now + 3600 * (n as i64 + 1),
-                    end: now + 3600 * (n as i64 + 2),
-                };
-                let id = store
-                    .schedule_recording(JobId(n as i64 + 1), &request, now)
-                    .unwrap();
+                let slot = n as i64 + 1;
+                let id = seed_recording_job(
+                    store,
+                    source,
+                    slot,
+                    &channel,
+                    &format!("Generated library job {slot}"),
+                    now + 3600 * slot,
+                    now + 3600 * (slot + 1),
+                    now,
+                );
                 if status != Status::Scheduled {
                     assert!(
                         store
@@ -1275,7 +1307,7 @@ fn record_key_and_channel_menu_start_and_stop_a_program_on_now() {
 /// cancellation from its program's channel menu.
 #[test]
 fn channel_menu_cancels_a_job_scheduled_before_scheduling_was_retired() {
-    use iptv_core::recording::{JobId, Request, Status};
+    use iptv_core::recording::Status;
     let Some(home) = isolated!() else { return };
     let (mut app, path, source, expected) = fixture(
         &home,
@@ -1287,29 +1319,17 @@ fn channel_menu_cancels_a_job_scheduled_before_scheduling_was_retired() {
     let future = "role:cell[Generated future program]";
     step(app.wait_for(future));
     let mut store = crate::isolated::open_database(&path).unwrap();
-    let channel = store.load_channels(source, &Default::default()).unwrap()[0]
-        .channel
-        .id
-        .as_str()
-        .to_owned();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
-    store
-        .schedule_recording(
-            JobId(1),
-            &Request {
-                source: source.0,
-                channel,
-                channel_name: "Generated channel".into(),
-                title: "Generated future program".into(),
-                start,
-                end,
-            },
-            now,
-        )
-        .unwrap();
+    let channel = first_channel_id(&store, source);
+    seed_recording_job(
+        &mut store,
+        source,
+        1,
+        &channel,
+        "Generated future program",
+        start,
+        end,
+        crate::support::now(),
+    );
     drop(store);
     let cancel = "id:menu-panel >> label:/^Cancel recording · Generated future program/";
     wait_for_menu_jobs(&mut app, &home, &[Status::Scheduled]);
@@ -1349,7 +1369,7 @@ fn record_key_keeps_the_airing_when_focus_and_catalog_order_change() {
     let initial = catalog("ABC");
     let b = initial.channels.items[1].id.as_str().to_owned();
     let (mut app, path, source, _) =
-        fixture_with_seed(&home, Idiom::Pad, &url, None, "en", |store, source| {
+        fixture_with_seed(&home, Idiom::Pad, &url, None, |store, source| {
             store
                 .replace_catalog(source, &initial.groups, &initial.channels.items, &[], &[])
                 .unwrap();
@@ -1363,15 +1383,8 @@ fn record_key_keeps_the_airing_when_focus_and_catalog_order_change() {
     }));
     let opens = iptv_app::player_opens(0);
     step(app.press_key("down"));
-    let held = iptv_app::hold_record_delivery();
-    step(app.press_remote(nsh_tv::RemoteKey::Record));
-    let (captured, release) = app
-        .wait_outside_value(
-            "Record captured before delivery",
-            Duration::from_secs(5),
-            || held.try_recv().ok(),
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
+    let (captured, release) =
+        hold_next_record_delivery(&mut app, "Record captured before delivery");
     assert_eq!(captured, b);
     step(app.press_key("down"));
     step(app.wait_for("id:guide-header-details >> text:C"));
@@ -1387,7 +1400,7 @@ fn record_key_keeps_the_airing_when_focus_and_catalog_order_change() {
     .unwrap();
     drop(db);
     assert!(jobs(&path).is_empty());
-    release.send(()).unwrap();
+    release();
     step(app.wait_outside(
         "B writes media after moving to third slot",
         Duration::from_secs(15),
@@ -1413,6 +1426,16 @@ fn record_key_keeps_the_airing_when_focus_and_catalog_order_change() {
     assert!(iptv_app::player_has_source(0));
 }
 
+#[track_caller]
+fn hold_next_record_delivery(app: &mut Headless, what: &str) -> (String, impl FnOnce()) {
+    let held = iptv_app::hold_record_delivery();
+    step(app.press_remote(nsh_tv::RemoteKey::Record));
+    let (channel, release) = app
+        .wait_outside_value(what, Duration::from_secs(5), || held.try_recv().ok())
+        .unwrap_or_else(|error| panic!("{error}"));
+    (channel, move || release.send(()).unwrap())
+}
+
 fn replaced_source(home: &crate::isolated::Home, pending_pin: bool) {
     let (url, _server) = local_capture();
     let (mut app, path, source, _) = fixture_with_seed(
@@ -1420,55 +1443,29 @@ fn replaced_source(home: &crate::isolated::Home, pending_pin: bool) {
         Idiom::Pad,
         &url,
         Some(GuideFixture::Listing("Generated future program")),
-        "en",
         |store, source| {
             if pending_pin {
                 crate::resume_favorites::set_pin(store);
-                let channel = store.load_channels(source, &Default::default()).unwrap()[0]
-                    .channel
-                    .id
-                    .clone();
-                store
-                    .set_parental_blocked(
-                        &iptv_core::parental::Target::live(source.0, channel.as_str()),
-                        true,
-                    )
-                    .unwrap();
+                let channel = first_channel_id(store, source);
+                block_live_channel(store, source, &channel);
             }
         },
     );
     step(app.wait_for("role:cell[Generated live program]"));
-    let held = iptv_app::hold_record_delivery();
-    step(app.press_remote(nsh_tv::RemoteKey::Record));
-    let (channel, release) = app
-        .wait_outside_value("captured original source", Duration::from_secs(5), || {
-            held.try_recv().ok()
-        })
-        .unwrap_or_else(|error| panic!("{error}"));
+    let (channel, release) = hold_next_record_delivery(&mut app, "captured original source");
     let mut release = Some(release);
     if pending_pin {
-        release.take().unwrap().send(()).unwrap();
+        release.take().unwrap()();
         step(app.wait_for_within(
             "id:parental-layer >> text:Enter parental PIN",
             Duration::from_secs(20),
         ));
     }
     let mut store = crate::isolated::open_database(&path).unwrap();
-    let original = store.source(source).unwrap().unwrap().source;
-    let incarnation = store.source_incarnation(source).unwrap();
-    store.delete_source(source).unwrap();
-    assert_eq!(store.add_source(&original).unwrap(), source);
-    assert_ne!(store.source_incarnation(source).unwrap(), incarnation);
-    let parsed = iptv_providers::m3u::parse_m3u(&format!(
-        "#EXTM3U\n#EXTINF:-1 tvg-id=\"generated\" group-title=\"Generated group\",A\n{url}\n"
-    ));
-    assert_eq!(parsed.channels.items[0].id.as_str(), channel);
-    store
-        .replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
-        .unwrap();
+    replace_source_with_new_incarnation(&mut store, source, &url, &channel);
     drop(store);
     if let Some(release) = release {
-        release.send(()).unwrap();
+        release();
     } else {
         crate::resume_favorites::unlock(&mut app);
     }
@@ -1508,27 +1505,17 @@ fn record_entry_refuses_replaced_source(home: &crate::isolated::Home, entry: Rec
         Idiom::Pad,
         &url,
         Some(GuideFixture::GapAfterMinutes(4)),
-        "en",
         |store, source| {
             crate::resume_favorites::set_pin(store);
             if !matches!(entry, RecordEntry::PlayBar) {
-                let channel = store.load_channels(source, &Default::default()).unwrap()[0]
-                    .channel
-                    .id
-                    .clone();
-                store
-                    .set_parental_blocked(
-                        &iptv_core::parental::Target::live(source.0, channel.as_str()),
-                        true,
-                    )
-                    .unwrap();
+                let channel = first_channel_id(store, source);
+                block_live_channel(store, source, &channel);
             }
         },
     );
     let channel = {
         let store = crate::isolated::open_database(&path).unwrap();
-        let rows = store.load_channels(source, &Default::default()).unwrap();
-        rows[0].channel.id.clone()
+        first_channel_id(&store, source)
     };
     let live_cell = "role:cell[Generated live program]";
     step(app.wait_for(live_cell));
@@ -1554,12 +1541,7 @@ fn record_entry_refuses_replaced_source(home: &crate::isolated::Home, entry: Rec
             // Revalidate against the catalog on Record without first
             // invalidating the visible native playback fixture.
             let mut store = crate::isolated::open_database(&path).unwrap();
-            store
-                .set_parental_blocked(
-                    &iptv_core::parental::Target::live(source.0, channel.as_str()),
-                    true,
-                )
-                .unwrap();
+            block_live_channel(&mut store, source, &channel);
             drop(store);
             step(app.press("id:play-bar-record"));
         }
@@ -1569,13 +1551,8 @@ fn record_entry_refuses_replaced_source(home: &crate::isolated::Home, entry: Rec
         Duration::from_secs(20),
     ));
     let mut store = crate::isolated::open_database(&path).unwrap();
-    let original = store.source(source).unwrap().unwrap().source;
-    let incarnation = store.source_incarnation(source).unwrap();
     // Keep the airing unchanged so only the playlist identity is replaced.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
+    let now = crate::support::now();
     let window = EpgWindow::from(now, 2);
     let guide = store.load_epg(source, &window).unwrap();
     let stored = store.epg_guide(source).unwrap().unwrap();
@@ -1589,16 +1566,7 @@ fn record_entry_refuses_replaced_source(home: &crate::isolated::Home, entry: Rec
         .unwrap();
     stage.program(&binding.epg_id, &program).unwrap();
     stage.finish_feed().unwrap();
-    store.delete_source(source).unwrap();
-    assert_eq!(store.add_source(&original).unwrap(), source);
-    assert_ne!(store.source_incarnation(source).unwrap(), incarnation);
-    let parsed = iptv_providers::m3u::parse_m3u(&format!(
-        "#EXTM3U\n#EXTINF:-1 tvg-id=\"generated\" group-title=\"Generated group\",A\n{url}\n"
-    ));
-    assert_eq!(parsed.channels.items[0].id, channel);
-    store
-        .replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
-        .unwrap();
+    replace_source_with_new_incarnation(&mut store, source, &url, &channel);
     let import = EpgImport {
         bindings: vec![(key.clone(), binding.clone())],
         ..EpgImport::default()
