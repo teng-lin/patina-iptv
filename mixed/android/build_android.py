@@ -187,7 +187,7 @@ def check_bundle_stage(stage: Path, screens: bool = True):
     for forbidden in DESKTOP_BUNDLE_MARKERS:
         if forbidden in bundle:
             raise ValueError(f"Compiled Android bundle unexpectedly includes {forbidden!r}")
-    problems = slot_bundle_problems(bundle, screens=True, android=True)
+    problems = slot_bundle_problems(bundle, android=True)
     if problems:
         raise ValueError("Unexpected Android mobile slots: " + ", ".join(problems))
 

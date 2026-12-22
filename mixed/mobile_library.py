@@ -320,7 +320,7 @@ def primary_settings_only_bundle_problems(source):
     return []
 
 
-def slot_bundle_problems(source, *, screens, android=False):
+def slot_bundle_problems(source, *, android=False):
     """Read exact ID literals so the modal cannot satisfy the header check."""
     present = {pilot for pilot in MOBILE_PILOTS if pilot in source}
     present.update(
@@ -332,28 +332,24 @@ def slot_bundle_problems(source, *, screens, android=False):
         if any(f"{quote}{name}{quote}" in source for quote in ('"', "'", "`"))
     )
     problems = [
-        (f"missing {name}" if screens else f"unexpected {name}")
+        f"missing {name}"
         for name in (*MOBILE_MARKERS, *MISSING_FAVORITES_CONTROL_IDS)
-        if (name in present) != screens
+        if name not in present
     ]
     problems.extend(
         f"stale renderer prop {prop}"
         for prop in STALE_RENDERER_PROPS
         if re.search(rf"(?<![-\w]){re.escape(prop)}(?![-\w])", source)
     )
-    if screens:
-        problems.extend(required_screens_renderer_problems(source))
+    problems.extend(required_screens_renderer_problems(source))
     problems.extend(primary_settings_only_bundle_problems(source))
     exit_present = any(f"{quote}{ANDROID_EXIT_MARKER}{quote}" in source for quote in ('"', "'", "`"))
-    exit_expected = screens and android
-    if exit_present != exit_expected:
-        problems.append(f"{'missing' if exit_expected else 'unexpected'} {ANDROID_EXIT_MARKER}")
-    if exit_expected and ANDROID_EXIT_PROP not in source:
+    if exit_present != android:
+        problems.append(f"{'missing' if android else 'unexpected'} {ANDROID_EXIT_MARKER}")
+    if android and ANDROID_EXIT_PROP not in source:
         problems.append(f"missing {ANDROID_EXIT_PROP}")
-    if not screens and ANDROID_EXIT_PROP in source:
-        problems.append(f"unexpected {ANDROID_EXIT_PROP}")
     for marker in ANDROID_UPDATES_MARKERS:
         present = re.search(rf"(?<![-\w]){re.escape(marker)}(?![-\w])", source) is not None
-        if present != (screens and android):
-            problems.append(f"{'missing' if screens and android else 'unexpected'} {marker}")
+        if present != android:
+            problems.append(f"{'missing' if android else 'unexpected'} {marker}")
     return problems

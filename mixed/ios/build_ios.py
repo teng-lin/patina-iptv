@@ -99,7 +99,7 @@ def check_bundle(bundle, *, screens=True):
     )
     problems = [f"missing {marker}" for marker in required if marker not in js]
     problems += [f"unexpected {marker}" for marker in DESKTOP_BUNDLE_MARKERS if marker in js]
-    problems += slot_bundle_problems(js, screens=True)
+    problems += slot_bundle_problems(js)
     if problems:
         raise ValueError("Unexpected iOS TSX bundle. " + ", ".join(problems))
     if not (bundle / "bundle.nshc").stat().st_size:
