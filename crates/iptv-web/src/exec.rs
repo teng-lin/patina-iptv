@@ -72,13 +72,13 @@ fn schedule() {
 
 /// Runs `task` from the next [`poll`] on (one is asked of the host when
 /// none is running).
-pub(crate) fn spawn(task: impl Future<Output = ()> + 'static) {
+pub fn spawn(task: impl Future<Output = ()> + 'static) {
     SPAWNED.with(|s| s.borrow_mut().push(Box::pin(task)));
     woken();
 }
 
 /// Polls every task until none makes progress without a new delivery.
-pub(crate) fn poll() {
+pub fn poll() {
     if POLLING.with(|p| p.replace(true)) {
         // A task's host call answered synchronously: the outer poll runs
         // another round for what this delivery woke.
@@ -287,7 +287,7 @@ pub(crate) fn deliver_stored(id: u32, value: Option<Vec<u8>>) {
 }
 
 /// Reads `key` from the host's storage.
-pub(crate) async fn storage_get(key: &str) -> Option<Vec<u8>> {
+pub async fn storage_get(key: &str) -> Option<Vec<u8>> {
     let pending = Pending::new(next_id(), false);
     let id = pending.id;
     host().store_get(id, key);
@@ -303,7 +303,7 @@ pub(crate) async fn storage_get(key: &str) -> Option<Vec<u8>> {
 }
 
 /// Writes `value` under `key`; writes keep their order. Empty deletes.
-pub(crate) fn storage_put(key: &str, value: &[u8]) {
+pub fn storage_put(key: &str, value: &[u8]) {
     host().store_put(key, value);
 }
 
@@ -454,7 +454,7 @@ impl Fetch for HostFetch {
     }
 
     async fn sleep(&self, duration: Duration) {
-        sleep_while(duration, || true).await;
+        sleep(duration).await;
     }
 
     async fn fetch(&self, request: HttpRequest) -> Result<HttpResponse, FetchError> {
@@ -500,10 +500,8 @@ impl Fetch for HostFetch {
     }
 }
 
-/// Waits `duration`, or less: it ends as soon as `keep()` is false (checked
-/// whenever the executor polls), so a superseded task stops at the next
-/// delivery instead of holding its state until the timer fires.
-pub(crate) async fn sleep_while(duration: Duration, keep: impl Fn() -> bool) {
+/// Ends after `duration` on the host timer.
+pub async fn sleep(duration: Duration) {
     let pending = Pending::new(next_id(), false);
     let id = pending.id;
     // setTimeout holds a signed 32-bit count of milliseconds.
@@ -513,7 +511,7 @@ pub(crate) async fn sleep_while(duration: Duration, keep: impl Fn() -> bool) {
     );
     std::future::poll_fn(|cx| {
         register(id, cx);
-        if !keep() || with_slot(id, |s| s.woke).unwrap_or(true) {
+        if with_slot(id, |s| s.woke).unwrap_or(true) {
             Poll::Ready(())
         } else {
             Poll::Pending

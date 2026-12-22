@@ -1,5 +1,7 @@
 //! Adapter, cooperative executor and C ABI delivery tests through a fake host.
 
+mod fetch;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -624,45 +626,5 @@ fn dropped_storage_get_and_sleep_ignore_late_and_stale_deliveries() {
     crate::on_missing(live_get_id);
     crate::on_wake(live_timer_id);
     assert_eq!(*live_value.borrow(), Some(Some(b"fresh".to_vec())));
-    assert_eq!(crate::exec::pending_tasks(), 0);
-}
-
-#[test]
-fn sleep_while_stops_early_when_predicate_turns_false_and_ignores_late_wake() {
-    use std::cell::Cell;
-    use std::time::Duration;
-
-    let fake = Rc::new(Fake::default());
-    install(fake.clone());
-    crate::adapters::poll();
-    fake.timers.borrow_mut().clear();
-
-    let keep = Rc::new(Cell::new(true));
-    let done = Rc::new(Cell::new(false));
-    let keep_flag = Rc::clone(&keep);
-    let done_flag = Rc::clone(&done);
-    crate::adapters::spawn(async move {
-        crate::exec::sleep_while(Duration::from_secs(10), move || keep_flag.get()).await;
-        done_flag.set(true);
-    });
-    crate::adapters::poll();
-
-    let timer_id = fake
-        .timers
-        .borrow()
-        .iter()
-        .copied()
-        .find(|(_, ms)| *ms == 10_000.0)
-        .expect("sleep_while timer")
-        .0;
-    assert!(!done.get());
-
-    keep.set(false);
-    crate::adapters::poll();
-    assert!(done.get(), "sleep_while ends once keep() turns false");
-    assert_eq!(crate::exec::pending_tasks(), 0);
-
-    // Late timer firing after early stop is ignored.
-    crate::on_wake(timer_id);
     assert_eq!(crate::exec::pending_tasks(), 0);
 }
