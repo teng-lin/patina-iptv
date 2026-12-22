@@ -78,10 +78,10 @@ pub fn can_open_window(owner: Owner) -> bool {
 }
 
 thread_local! {
-    /// The player window the viewer is in (its surface and presentation),
-    /// while one has the focus: what the macOS File menu's New window,
-    /// one menu for the whole app, opens from.
-    static FOCUSED: std::cell::Cell<Option<(usize, Owner)>> =
+    /// The player window the viewer is in (its surface, session id, and
+    /// presentation), while one has the focus: what the macOS File menu's
+    /// New window, one menu for the whole app, opens from.
+    static FOCUSED: std::cell::Cell<Option<(usize, SessionId, Owner)>> =
         const { std::cell::Cell::new(None) };
     /// The open player windows, and the window the next one opens from.
     static WINDOWS: std::cell::RefCell<Windows> = Default::default();
@@ -89,10 +89,28 @@ thread_local! {
 
 #[derive(Default)]
 struct Windows {
-    /// By surface (the main window is `navigation::with_window`'s).
-    open: std::collections::HashMap<usize, WindowRef>,
+    /// By surface (the main window is `navigation::with_window`'s), paired with
+    /// the session identity so late cleanup cannot remove a replacement.
+    open: std::collections::HashMap<usize, (SessionId, WindowRef)>,
     /// The window the next player window opens from, as it was then.
     opened_from: Option<WindowState>,
+}
+
+fn register_open_window(surface: usize, id: SessionId, window: WindowRef) {
+    WINDOWS.with(|w| w.borrow_mut().open.insert(surface, (id, window)));
+    cleanup(move || {
+        WINDOWS.with(|w| {
+            let mut w = w.borrow_mut();
+            if w.open.get(&surface).is_some_and(|(cur, _)| *cur == id) {
+                w.open.remove(&surface);
+            }
+        });
+        FOCUSED.with(|f| {
+            if f.get().is_some_and(|(s, cur, _)| s == surface && cur == id) {
+                f.set(None);
+            }
+        });
+    });
 }
 
 /// Keeps the state of the window on `surface`, which a player window about
@@ -102,7 +120,12 @@ fn opening_from(surface: usize) {
         if surface == 0 {
             crate::wiring::navigation::with_window(WindowRef::state).flatten()
         } else {
-            WINDOWS.with(|w| w.borrow().open.get(&surface).and_then(WindowRef::state))
+            WINDOWS.with(|w| {
+                w.borrow()
+                    .open
+                    .get(&surface)
+                    .and_then(|(_, window)| window.state())
+            })
         }
     });
     WINDOWS.with(|w| w.borrow_mut().opened_from = state);
@@ -111,7 +134,7 @@ fn opening_from(surface: usize) {
 /// New window from the window the viewer is in: the focused player
 /// window, else the main window (`owner`).
 pub fn open_window_from_focused(owner: Owner) {
-    let owner = FOCUSED.get().map_or(owner, |(_, owner)| owner);
+    let owner = FOCUSED.get().map_or(owner, |(_, _, owner)| owner);
     open_window(owner);
 }
 
@@ -301,21 +324,32 @@ pub fn windows(
     install_stores: InstallWindow,
 ) -> impl IntoElement {
     view().children((1..crate::playback::player::SURFACES).map(move |surface| {
-        when(
-            move || mounted(ui, surface),
-            move || player_window(ui, surface, back_action, install_stores),
-        )
+        window_slot(ui, surface, move |id| {
+            player_window(ui, surface, id, back_action, install_stores).into_element()
+        })
     }))
+}
+
+fn window_slot(
+    ui: nsh_core::prelude::Owner,
+    surface: usize,
+    render: impl Fn(SessionId) -> AnyElement + 'static,
+) -> AnyElement {
+    let session_id = computed(move || {
+        crate::host::PLAYER_POPUPS
+            .then(|| crate::root::player_windows::on_surface(ui, surface).map(|s| s.id))
+            .flatten()
+    });
+    dynamic(move || session_id.get().map(&render)).into_element()
 }
 
 fn player_window(
     ui: nsh_core::prelude::Owner,
     surface: usize,
+    id: SessionId,
     back_action: fn(nsh_core::prelude::Owner) -> bool,
     install_stores: InstallWindow,
 ) -> impl IntoElement {
-    let session = crate::root::player_windows::on_surface_untracked(ui, surface).unwrap();
-    let id = session.id;
     let from = WINDOWS.with(|w| w.borrow().opened_from);
     let area = from
         .and_then(|from| from.display)
@@ -610,7 +644,7 @@ fn player_content(
     });
     let window = nsh_core::element::desktop::current_window();
     crate::wiring::navigation::keep_window_reachable(window.clone());
-    WINDOWS.with(|w| w.borrow_mut().open.insert(surface, window.clone()));
+    register_open_window(surface, id, window.clone());
     follow_lists(local);
     crate::wiring::data::pages::bind_window(local, surface);
     crate::guide::lists::bind_categories(local);
@@ -648,8 +682,8 @@ fn player_content(
         }
         FOCUSED.with(|f| {
             if focused {
-                f.set(Some((surface, local)));
-            } else if f.get().is_some_and(|(s, ..)| s == surface) {
+                f.set(Some((surface, id, local)));
+            } else if f.get().is_some_and(|(s, cur, _)| s == surface && cur == id) {
                 f.set(None);
             }
         });
@@ -661,14 +695,6 @@ fn player_content(
         } else if crate::kit::toast::active() == surface {
             crate::kit::toast::set_active(0);
         }
-    });
-    cleanup(move || {
-        WINDOWS.with(|w| w.borrow_mut().open.remove(&surface));
-        FOCUSED.with(|f| {
-            if f.get().is_some_and(|(s, ..)| s == surface) {
-                f.set(None);
-            }
-        })
     });
     // Leaving full screen for its guide closes the panels, as in the main
     // window.
@@ -979,5 +1005,209 @@ mod tests {
             opening_size(Some(from), Some(area)),
             size(px(1000.0), px(668.0))
         );
+    }
+
+    #[test]
+    fn same_batch_surface_replacement_remounts_slot_with_fresh_session_id() {
+        use crate::stores::player_windows::WindowCommand;
+        use std::cell::Cell;
+        use std::rc::Rc;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        if !crate::host::PLAYER_POPUPS {
+            return;
+        }
+
+        #[component]
+        fn SlotReuseHarness() -> impl IntoElement {
+            let ui = Owner::current();
+            let store = PlayerWindowsStore::new();
+            crate::stores::window::FixtureStores::default()
+                .with(store)
+                .provide();
+            let mounts = signal(0usize);
+            let disposals = signal(0usize);
+            let captured = Rc::new(Cell::new(None::<super::SessionId>));
+            let captured_close = Rc::clone(&captured);
+
+            view()
+                .child(text(move || {
+                    format!(
+                        "mounts {} disposals {} open {}",
+                        mounts.get(),
+                        disposals.get(),
+                        store.session_count()
+                    )
+                }))
+                .child(super::window_slot(ui, 1, move |id| {
+                    mounts.update(|n| *n += 1);
+                    captured.set(Some(id));
+                    cleanup(move || disposals.update(|n| *n += 1));
+                    text(format!("slot {}", id.0)).into_element()
+                }))
+                .child(
+                    view()
+                        .label("Refuse")
+                        .w(px(120.0))
+                        .h(px(32.0))
+                        .on_press(move || {
+                            store.admit_auxiliary("refused".into(), |_| false);
+                        }),
+                )
+                .child(
+                    view()
+                        .label("Open")
+                        .w(px(120.0))
+                        .h(px(32.0))
+                        .on_press(move || {
+                            store.command(WindowCommand::OpenIdle("ch-1".into()));
+                        }),
+                )
+                .child(
+                    view()
+                        .label("Replace")
+                        .w(px(120.0))
+                        .h(px(32.0))
+                        .on_press(move || {
+                            let first = store.on_surface_untracked(1).expect("first").id;
+                            batch(|| {
+                                store.end_window(
+                                    first,
+                                    crate::stores::player_windows::WindowEnd::Close,
+                                    iptv_presentation::heard::Player::Main,
+                                    &|_| false,
+                                );
+                                store.command(WindowCommand::OpenIdle("ch-2".into()));
+                            });
+                        }),
+                )
+                .child(
+                    view()
+                        .label("Mutate")
+                        .w(px(120.0))
+                        .h(px(32.0))
+                        .on_press(move || {
+                            let id = store.on_surface_untracked(1).expect("current").id;
+                            store.command(WindowCommand::SetCompact(id, true));
+                            store.command(WindowCommand::SetPaused(id, true));
+                        }),
+                )
+                .child(
+                    view()
+                        .label("Close")
+                        .w(px(120.0))
+                        .h(px(32.0))
+                        .on_press(move || {
+                            let id = captured_close.get().expect("mounted session");
+                            store.end_window(
+                                id,
+                                crate::stores::player_windows::WindowEnd::Close,
+                                iptv_presentation::heard::Player::Main,
+                                &|_| false,
+                            );
+                        }),
+                )
+        }
+
+        let mut app = crate::test_support::headless::Headless::start_controlled(
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<SlotReuseHarness>()),
+        )
+        .unwrap();
+        let saw_transient = Arc::new(AtomicBool::new(false));
+        let observed = Arc::clone(&saw_transient);
+        app.observe(move |_, batch| {
+            if batch.items.iter().any(|item| {
+                matches!(
+                    item,
+                    nsh_core::MountItem::Text { text, .. }
+                        if text.text == "slot 1" || text.text == "mounts 1 disposals 1 open 1"
+                )
+            }) {
+                observed.store(true, Ordering::Relaxed);
+            }
+        });
+
+        app.wait_for("text:mounts 0 disposals 0 open 0").unwrap();
+        // Refused admission rolls back inside the same batch with no transient mount.
+        app.press("label:Refuse").unwrap();
+        assert!(
+            app.screen()
+                .matches("text:mounts 0 disposals 0 open 0")
+                .unwrap()
+        );
+        assert!(!saw_transient.load(Ordering::Relaxed));
+
+        // Open session 2 (session 1 was rolled back above).
+        app.press("label:Open").unwrap();
+        app.wait_for("text:mounts 1 disposals 0 open 1").unwrap();
+        assert!(app.screen().matches("text:slot 2").unwrap());
+
+        // Same-batch close + reopen replaces session 2 with session 3 without
+        // publishing a transient empty slot.
+        saw_transient.store(false, Ordering::Relaxed);
+        app.press("label:Replace").unwrap();
+        app.wait_for("text:mounts 2 disposals 1 open 1").unwrap();
+        assert!(app.screen().matches("text:slot 3").unwrap());
+        assert!(!saw_transient.load(Ordering::Relaxed));
+
+        // Same-session mutations must neither remount nor dispose.
+        app.press("label:Mutate").unwrap();
+        assert!(
+            app.screen()
+                .matches("text:mounts 2 disposals 1 open 1")
+                .unwrap()
+        );
+        assert!(app.screen().matches("text:slot 3").unwrap());
+
+        // Closing via the mounted slot's captured SessionId closes session 3.
+        app.press("label:Close").unwrap();
+        app.wait_for("text:mounts 2 disposals 2 open 0").unwrap();
+    }
+
+    #[test]
+    fn late_cleanup_on_reused_surface_preserves_replacement_window_and_focus() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let id1 = super::SessionId(1);
+        let id2 = super::SessionId(2);
+        let id3 = super::SessionId(3);
+
+        // Separate owners: late cleanup of owner_a preserves owner_b.
+        let (owner_a, ()) = nsh_core::element::create_root(|| {
+            let local_a = Owner::current();
+            super::register_open_window(1, id1, nsh_core::element::desktop::main_window());
+            super::FOCUSED.with(|f| f.set(Some((1, id1, local_a))));
+        });
+        let (owner_b, ()) = nsh_core::element::create_root(|| {
+            let local_b = Owner::current();
+            super::register_open_window(1, id2, nsh_core::element::desktop::main_window());
+            super::FOCUSED.with(|f| f.set(Some((1, id2, local_b))));
+        });
+        owner_a.dispose();
+        assert_eq!(
+            super::WINDOWS.with(|w| w.borrow().open.get(&1).map(|(id, _)| *id)),
+            Some(id2)
+        );
+        assert_eq!(super::FOCUSED.with(|f| f.get()), Some((1, id2, owner_b)));
+
+        // Same owner: replacing id2 with id3 under the same logical Owner
+        // preserves id3 when id2's cleanup runs.
+        let (owner_c, ()) = nsh_core::element::create_root(|| {
+            super::register_open_window(1, id3, nsh_core::element::desktop::main_window());
+            super::FOCUSED.with(|f| f.set(Some((1, id3, owner_b))));
+        });
+        owner_b.dispose();
+        assert_eq!(
+            super::WINDOWS.with(|w| w.borrow().open.get(&1).map(|(id, _)| *id)),
+            Some(id3)
+        );
+        assert_eq!(super::FOCUSED.with(|f| f.get()), Some((1, id3, owner_b)));
+
+        owner_c.dispose();
+        assert!(!super::WINDOWS.with(|w| w.borrow().open.contains_key(&1)));
+        assert_eq!(super::FOCUSED.with(|f| f.get()), None);
     }
 }
