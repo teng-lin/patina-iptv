@@ -3314,7 +3314,40 @@ fn wizard_entry_add_back_and_cancellation() {
     if mixed {
         step(app.wait_for("id:tsx-wizard >> id:wizard-source-picker"));
     }
+    // On a short window, keyboard navigation down to Back must keep the
+    // focused button visibly revealed inside the setup scroll viewport.
+    let back_visible = |screen: &nsh_testing::Screen| {
+        let Ok(scroll_id) = screen.id("id:wizard-layer >> id:setup-scroll") else {
+            return false;
+        };
+        let nodes = screen.layout_nodes();
+        let Some(back) = nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("wizard-source-back"))
+        else {
+            return false;
+        };
+        let Some(scroll) = nodes.iter().find(|node| node.id == scroll_id) else {
+            return false;
+        };
+        back.bounds.origin.y.0 >= scroll.bounds.origin.y.0
+            && back.bounds.origin.y.0 + back.bounds.size.height.0
+                <= scroll.bounds.origin.y.0 + scroll.bounds.size.height.0
+    };
+    step(app.set_viewport(Size::new(px(400.), px(280.))));
+    for _ in 0..8 {
+        step(app.press_key("down"));
+        if back_visible(app.screen()) {
+            break;
+        }
+    }
+    step(app.wait_until(
+        "focused wizard-source-back button visibly revealed on small window",
+        Duration::from_secs(3),
+        back_visible,
+    ));
     step(app.press("id:wizard-source-back"));
+    step(app.set_viewport(Size::new(px(1280.), px(720.))));
     step(app.wait_for_gone("id:wizard-source-picker", Duration::from_secs(3)));
     step(app.wait_for("id:wizard-source-type"));
     step(app.back());

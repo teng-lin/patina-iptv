@@ -103,7 +103,7 @@ pub(crate) fn mixed_layer(
                         && matches!(shown, Some(WizardScreen::Empty | WizardScreen::ChooseType));
                     untracked(move || {
                         if use_tsx {
-                            bind(model::Model::mount(store).with_kit(kit));
+                            bind(model::Model::mount(store).with_kit(kit).with_cover(covered));
                             slot.place(|s| s.absolute().inset_0()).into_element()
                         } else {
                             match shown {

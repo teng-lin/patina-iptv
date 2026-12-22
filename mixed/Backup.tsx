@@ -11,6 +11,11 @@ export function Backup(panel: BackupFrame) {
   return (
     <LibraryPanel
       testID="restore-review"
+      scrollKey={`backup:${panel.surface}`}
+      scrollMount={panel.mount}
+      scrollSeq={panel.scrollSeq}
+      scrollDir={panel.scrollDir}
+      revealFocus={panel.reveal}
       kicker={panel.kicker}
       title={panel.title}
       subtitle={panel.subtitle}

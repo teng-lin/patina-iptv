@@ -22,11 +22,21 @@ pub(crate) enum Action {
 pub(crate) struct Model {
     store: WizardStore,
     kit: Option<Kit>,
+    covered: Option<Memo<bool>>,
 }
 
 impl Model {
     pub(crate) fn mount(store: WizardStore) -> Self {
-        Self { store, kit: None }
+        Self {
+            store,
+            kit: None,
+            covered: None,
+        }
+    }
+
+    pub(crate) fn with_cover(mut self, covered: impl Fn() -> bool + 'static) -> Self {
+        self.covered = Some(computed(covered));
+        self
     }
 
     pub(crate) fn with_kit(mut self, kit: Kit) -> Self {
@@ -49,7 +59,7 @@ impl Model {
     }
 
     pub(crate) fn apply(self, action: Action) -> bool {
-        if !self.visible() {
+        if !self.visible() || self.covered.is_some_and(|cover| cover.get()) {
             return false;
         }
         match action {
@@ -183,6 +193,17 @@ impl Model {
                 frame.alt_bg = format!("#{:06X}", theme.background.alt);
                 frame.accent_light = format!("#{:06X}", theme.accent.light);
             });
+        }
+
+        // Keep the wizard visible behind a covering modal while retiring its commands.
+        if self.covered.is_some_and(|cover| cover.get()) {
+            actions.clear();
+            for row in &mut frame.rows {
+                row.disabled = true;
+            }
+            for button in &mut frame.actions {
+                button.disabled = true;
+            }
         }
 
         WizardProjection { frame, actions }

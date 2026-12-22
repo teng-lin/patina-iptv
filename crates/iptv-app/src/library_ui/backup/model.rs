@@ -48,6 +48,9 @@ impl Model {
     }
 
     pub(crate) fn apply(self, action: Action) -> bool {
+        if self.covered.is_some_and(|cover| cover.get()) {
+            return false;
+        }
         match action {
             Action::Choose(id, choice) => self.store.choose(id, choice),
         }
@@ -87,6 +90,9 @@ impl Model {
         let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
         let mut frame = BackupFrame {
             open: true,
+            reveal: keys_shown && view.reveal,
+            scroll_seq: u32::try_from(view.scroll_seq).unwrap_or(u32::MAX),
+            scroll_dir: i32::from(view.scroll_dir),
             kicker: tr("Library setup").to_owned(),
             title: tr("Restore a backup").to_owned(),
             subtitle: tr("Review the selected backup before scheduling the restore.").to_owned(),
@@ -186,6 +192,9 @@ pub struct BackupFrame {
     pub mount: u32,
     pub version: u32,
     pub open: bool,
+    pub reveal: bool,
+    pub scroll_seq: u32,
+    pub scroll_dir: i32,
     pub kicker: String,
     pub title: String,
     pub subtitle: String,

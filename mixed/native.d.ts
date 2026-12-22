@@ -5,6 +5,53 @@ export interface Accessor<T> {
   (): T;
 }
 
+export interface BackupAction {
+  id: string;
+  title: string;
+  primary: boolean;
+  focused: boolean;
+  disabled: boolean;
+  action: number;
+}
+
+export interface BackupCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface BackupFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  reveal: boolean;
+  scrollSeq: number;
+  scrollDir: number;
+  kicker: string;
+  title: string;
+  subtitle: string;
+  warning: string;
+  panelBg: string;
+  altBg: string;
+  accentLight: string;
+  textFactor: number;
+  rows: (BackupRow)[];
+  actions: (BackupAction)[];
+}
+
+export interface BackupRow {
+  id: string;
+  title: string;
+  subtitle: string;
+  value: string;
+  note: string;
+  focused: boolean;
+  disabled: boolean;
+  action: number;
+}
+
 export interface Command {
   surface: number;
   mount: number;
@@ -235,6 +282,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerSettings?: JSX.Element;
   peerSettings2?: JSX.Element;
   peerSettings3?: JSX.Element;
+  backup?: JSX.Element;
   searchTitle?: JSX.Element;
   searchControls?: JSX.Element;
   searchHint?: JSX.Element;
@@ -270,6 +318,13 @@ export interface NativeGuideGridProps extends ComponentHostProps {
 }
 
 export declare const NativeGuideGrid: ((props: NativeGuideGridProps) => JSX.Element);
+
+export interface BackupPilotModule {
+  frame(surface: number): Promise<Accessor<BackupFrame>>;
+  send(command: BackupCommand): void;
+}
+
+export declare const BackupPilot: BackupPilotModule;
 
 export interface RecordingsPilotModule {
   frame(surface: number): Promise<Accessor<RecordingsFrame>>;

@@ -11,6 +11,8 @@ export function Wizard(panel: WizardFrame) {
   return (
     <LibraryPanel
       testID={panel.screenId}
+      scrollKey={`wizard:${panel.surface}:${panel.screenId}`}
+      scrollMount={panel.mount}
       kicker={panel.kicker}
       title={panel.title}
       subtitle={panel.subtitle}

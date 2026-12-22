@@ -77,13 +77,55 @@ impl WizardPilot {
 
 #[cfg(test)]
 mod tests {
-    use nsh_core::element::Runtime;
+    use nsh_core::element::{Runtime, signal};
 
     use super::{Model, Sessions, WizardCommand, WizardFrame, bind, dispatch};
     use crate::library_ui::wizard_view::model::test_support::WizardHarness;
 
     fn current_frame(surface: u32) -> WizardFrame {
         Sessions::<Model>::frame(surface).get_untracked()
+    }
+
+    #[test]
+    fn covered_wizard_drops_old_commands_and_only_dispatches_after_uncover() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let harness = WizardHarness::open_first_run();
+        let (touch, touches) = WizardHarness::touch_hook();
+        let covered = harness.owner.run(|| {
+            let hidden = signal(false);
+            bind(0, harness.model.with_cover(move || hidden.get()), touch);
+            hidden
+        });
+        let tap_add = |frame: &WizardFrame| {
+            let action = frame
+                .rows
+                .iter()
+                .find(|row| row.id == "wizard-welcome-add")
+                .map_or(0, |row| row.action);
+            dispatch(WizardCommand {
+                surface: frame.surface,
+                mount: frame.mount,
+                version: frame.version,
+                action,
+            })
+        };
+        let before = current_frame(0);
+        covered.set(true);
+        assert!(!tap_add(&before));
+        let under = current_frame(0);
+        assert!(under.rows.iter().all(|row| row.disabled));
+        assert!(under.actions.iter().all(|button| button.disabled));
+        assert!(!tap_add(&under));
+        covered.set(false);
+        assert!(!tap_add(&before));
+        assert_eq!(touches.get(), 0);
+        let fresh = current_frame(0);
+        assert!(fresh.rows.iter().all(|row| !row.disabled));
+        assert!(tap_add(&fresh));
+        assert!(harness.is_form());
+        assert_eq!(touches.get(), 1);
+        harness.dispose();
     }
 
     #[test]

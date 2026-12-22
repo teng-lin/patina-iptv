@@ -9,9 +9,27 @@
  * - Reusing this layout for another subview requires only a feature-local
  *   model projecting into `LibraryPanelRow[]` + `LibraryPanelAction[]`.
  */
-import { Scroll, Text, View } from "nsh";
+import { Scroll, Text, View, type ScrollRef } from "nsh";
 
+import { revealAfterLayout } from "./SettingsPageView";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
+
+type PanelScrollState = {
+  mount: number;
+  y: number;
+  scrollSeq: number;
+};
+
+const panelScrollStates = new Map<string, PanelScrollState>();
+
+function panelScrollStateFor(key: string, mount: number): PanelScrollState {
+  let state = panelScrollStates.get(key);
+  if (!state || state.mount !== mount) {
+    state = { mount, y: 0, scrollSeq: 0 };
+    panelScrollStates.set(key, state);
+  }
+  return state;
+}
 
 export interface LibraryPanelRow {
   readonly id: string;
@@ -35,6 +53,11 @@ export interface LibraryPanelAction {
 
 export interface LibraryPanelProps {
   readonly testID: string;
+  readonly scrollKey?: string;
+  readonly scrollMount?: number;
+  readonly scrollSeq?: number;
+  readonly scrollDir?: number;
+  readonly revealFocus?: boolean;
   readonly kicker: string;
   readonly title: string;
   readonly subtitle: string;
@@ -54,6 +77,15 @@ export function LibraryPanel(props: LibraryPanelProps) {
   const bg = props.panelBg || "#111820";
   const cardBg = props.altBg || "#1B2631";
   const accent = props.accentLight || PATINA_THEME.brightText;
+  const revealFocus = props.revealFocus ?? true;
+  const scrollState = panelScrollStateFor(
+    props.scrollKey ?? props.testID,
+    props.scrollMount ?? 0,
+  );
+  if (props.scrollSeq && props.scrollSeq !== scrollState.scrollSeq) {
+    scrollState.scrollSeq = props.scrollSeq;
+    scrollState.y = Math.max(0, scrollState.y + (props.scrollDir ?? 0) * 96 * scale);
+  }
 
   return (
     <View
@@ -72,7 +104,19 @@ export function LibraryPanel(props: LibraryPanelProps) {
         </Text>
       ) : null}
 
-      <Scroll testID="setup-scroll" style={{ flex: 1 }} contentStyle={{ gap: 20 }}>
+      <Scroll
+        testID="setup-scroll"
+        ref={(node: ScrollRef | null) => {
+          if (node && (scrollState.y > 0 || scrollState.scrollSeq > 0)) {
+            node.scrollTo({ y: scrollState.y, animated: false });
+          }
+        }}
+        onScroll={(e) => {
+          scrollState.y = e.offset.y;
+        }}
+        style={{ flex: 1 }}
+        contentStyle={{ gap: 20 }}
+      >
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 28 }}>
           <View style={{ flex: 1, minWidth: 240, maxWidth: 340, gap: 8 }}>
             <Text style={{ fontSize: 24 * scale, fontWeight: "600", color: PATINA_THEME.brightText }}>
@@ -88,6 +132,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
           <View style={{ flex: 2, minWidth: 280, gap: 14 }}>
             {props.rows.map((row) => {
               const interactive = row.action > 0 && !row.disabled;
+              const reveal = revealAfterLayout(revealFocus && row.focused ? "nearest" : undefined);
               const fg = row.focused
                 ? PATINA_THEME.focusedText
                 : row.disabled
@@ -98,6 +143,8 @@ export function LibraryPanel(props: LibraryPanelProps) {
                 : PATINA_THEME.secondaryText;
               return (
                 <View
+                  ref={reveal.ref}
+                  onLayout={reveal.onLayout}
                   testID={row.id}
                   accessible={interactive || undefined}
                   role={interactive ? "button" : undefined}
@@ -147,6 +194,9 @@ export function LibraryPanel(props: LibraryPanelProps) {
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
                 {props.actions.map((act) => {
                   const highlighted = act.focused;
+                  const reveal = revealAfterLayout(
+                    revealFocus && act.focused ? "nearest" : undefined,
+                  );
                   const bgCol = highlighted
                     ? PATINA_THEME.focusedCell
                     : act.primary
@@ -159,6 +209,8 @@ export function LibraryPanel(props: LibraryPanelProps) {
                       : PATINA_THEME.listText;
                   return (
                     <View
+                      ref={reveal.ref}
+                      onLayout={reveal.onLayout}
                       testID={act.id}
                       accessible
                       role="button"

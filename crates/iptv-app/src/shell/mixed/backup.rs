@@ -150,7 +150,7 @@ mod tests {
     fn covered_restore_drops_old_commands_and_only_schedules_once_after_uncover() {
         let rt = Runtime::default();
         let _entered = rt.enter();
-        let harness = BackupHarness::open_review(None);
+        let harness = BackupHarness::open_review(Some("library.patinabackup"));
         let (touch, touches) = BackupHarness::touch_hook();
         let covered = harness.owner.run(|| {
             let hidden = signal(false);

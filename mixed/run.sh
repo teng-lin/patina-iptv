@@ -72,6 +72,8 @@ lab=(
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility
     sports_watch::mixed_sports_renders_header_status_and_routes_hub_controls
     search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
+    backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library
+    desktop_workflows::wizard_entry_add_back_and_cancellation
 )
 check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
