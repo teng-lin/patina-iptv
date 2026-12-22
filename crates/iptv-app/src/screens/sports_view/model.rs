@@ -13,6 +13,7 @@ use crate::stores::sports::{Pane, SportsControl, SportsStore};
 pub(crate) enum Action {
     Back,
     SelectGroup(GroupKey),
+    OpenGroupOptions(GroupKey),
     ActivateEvent { row: Option<RowKey>, key: EventKey },
     OpenEventDetails { row: Option<RowKey>, key: EventKey },
     Control(SportsControl),
@@ -22,25 +23,26 @@ pub(crate) enum Action {
 pub(crate) struct Model {
     pub(super) store: SportsStore,
     covered: Memo<bool>,
-    header_available: Memo<bool>,
+    slot_present: Memo<bool>,
+    agenda: Memo<bool>,
 }
 
 impl Model {
     pub(crate) fn mount(store: SportsStore, covered: Memo<bool>, slot_present: Memo<bool>) -> Self {
-        let header_available =
-            computed(move || slot_present.get() && !crate::kit::layout::sports_agenda());
         Self {
             store,
             covered,
-            header_available,
+            slot_present,
+            // The bridge reads frames outside the window's reactive owner.
+            agenda: computed(crate::kit::layout::sports_agenda),
         }
     }
 
-    /// Whether the wide-layout TSX header is available and the hub is open
+    /// Whether TSX Sports chrome is available and the hub is open
     /// outside its internal modal dialog.
     /// Used for slot/fallback selection so external overlays do not switch renderers.
     pub(crate) fn host_eligible(self) -> bool {
-        self.header_available.get()
+        self.slot_present.get()
             && self.store.is_open()
             && !matches!(
                 self.store.pane(),
@@ -48,7 +50,7 @@ impl Model {
             )
     }
 
-    /// Whether the TSX header is uncovered and eligible to project/accept commands.
+    /// Whether the TSX chrome is uncovered and eligible to project or accept commands.
     pub(crate) fn visible(self) -> bool {
         !self.covered.get() && self.host_eligible()
     }
@@ -74,6 +76,10 @@ impl Model {
                     return false;
                 }
                 self.store.select_group(group);
+                true
+            }
+            Action::OpenGroupOptions(group) => {
+                self.store.open_group_options(group);
                 true
             }
             Action::ActivateEvent { row, key } => {

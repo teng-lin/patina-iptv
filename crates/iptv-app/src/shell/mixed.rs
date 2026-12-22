@@ -222,6 +222,8 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub vod_detail: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
+    pub render_vod_browse: Prop<Option<Renderer<vod::VodBrowseText>>>,
+    #[cfg(feature = "mixed-screens")]
     pub guide_repair: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub playlists: Prop<Option<Slot>>,
@@ -860,6 +862,12 @@ pub(crate) fn vod_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     global::<Option<MixedRootProps>>()
         .get_untracked()
         .and_then(|props| (surface == 0).then_some(props.vod_detail))
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn vod_browse_renderer() -> Option<Prop<Option<Renderer<vod::VodBrowseText>>>> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_vod_browse))
 }
 
 #[cfg(feature = "mixed-screens")]

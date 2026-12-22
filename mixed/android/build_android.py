@@ -13,6 +13,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
+    MOBILE_CONTENT_MARKERS,
     ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP,
     EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
     LIBRARY_RENDERER_PROPS, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
@@ -151,6 +152,8 @@ def check_app_entry(
             "./Search",
             "./Recordings",
             "./Sports",
+            "./VodBrowse",
+            "renderVodBrowse={vodBrowseText}",
             "SettingsBridge.frame(0)",
             "recordingsChrome",
             "sportsFrame(0)",
@@ -212,6 +215,7 @@ def check_app_entry(
             "searchClear=",
             *MOBILE_MARKERS,
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
+            *MOBILE_CONTENT_MARKERS,
             *(f"{slot}=" for slot in MOBILE_SLOTS),
         )
         required_tokens = (
@@ -273,6 +277,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "renderSearchHistory",
             "renderSearchResults",
             *EDITOR_RENDERER_PROPS,
+            *MOBILE_CONTENT_MARKERS,
         )
         forbidden_tokens = (
             "nsh/desktop",
@@ -303,6 +308,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "renderSearchTitle",
             *EDITOR_RENDERER_PROPS,
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
+            *MOBILE_CONTENT_MARKERS,
         )
     for required in required_tokens:
         if required not in bundle:

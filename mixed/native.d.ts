@@ -1022,6 +1022,7 @@ export interface SportsFrame {
   mount: number;
   version: number;
   visible: boolean;
+  agenda: boolean;
   title: string;
   league: string;
   focusedTitle: string;
@@ -1111,6 +1112,14 @@ export interface VodActionItem {
   selected: boolean;
   highlighted: boolean;
   action: number;
+}
+
+export interface VodBrowseText {
+  text: string;
+  heading: boolean;
+  fontFamily: string;
+  fontSize: number;
+  color: string;
 }
 
 export interface VodCommand {
@@ -1254,6 +1263,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerUpdates2?: JSX.Element;
   peerUpdates3?: JSX.Element;
   vodDetail?: JSX.Element;
+  renderVodBrowse?: (value: VodBrowseText) => JSX.Element;
   guideRepair?: JSX.Element;
   playlists?: JSX.Element;
   playlistsModal?: JSX.Element;

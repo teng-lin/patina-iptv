@@ -2251,7 +2251,7 @@ fn close_while_recorder_starts_yields_to_system_shutdown() {
 
 /// Opens the guide's navigation rail in `root` (`id:app-ui` or
 /// `id:auxiliary-player-1`) and presses `label` (`Settings`, `Movies`, ...).
-fn open_window_rail_item(app: &mut Headless, root: &str, label: &str) {
+pub(super) fn open_window_rail_item(app: &mut Headless, root: &str, label: &str) {
     let back = format!("{root} >> id:guide-corner-back >> label:Groups");
     if app.screen().matches(&back).unwrap() {
         step(app.press(&back));

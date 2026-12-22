@@ -2346,6 +2346,7 @@ struct Provider {
     failing_movies: bool,
     movies: bool,
     holding: bool,
+    held_movie_request: bool,
     renamed_live: bool,
     requests: usize,
 }
@@ -2394,6 +2395,7 @@ fn provider_server(provider: Arc<ProviderControl>) -> String {
                 let mut guard = provider.state.lock().unwrap();
                 guard.requests += 1;
                 if action == "get_vod_streams" {
+                    guard.held_movie_request = guard.holding;
                     guard = provider
                         .released
                         .wait_while(guard, |state| state.holding)
@@ -2589,6 +2591,24 @@ fn refreshing_the_catalog_keeps_focus_on_the_vod_rail_item() {
     step(app.wait_for_within("text:/^Generated Aurora · Film/", IMPORT));
 }
 
+fn mounts_lab_slots() -> bool {
+    cfg!(feature = "mixed-pilot")
+        && std::env::var_os("PATINA_MIXED_BUNDLE").is_some()
+        && std::env::var_os("PATINA_LAB_SLOTS").is_some()
+}
+
+fn expects_mixed_browse() -> bool {
+    mounts_lab_slots() && std::env::var_os("PATINA_VOD_BROWSE_NATIVE").is_none()
+}
+
+fn browse_text(part: &str) -> String {
+    if expects_mixed_browse() {
+        format!("id:tsx-vod-browse-{part}")
+    } else {
+        format!("id:vod-browse-{part}-native")
+    }
+}
+
 const EMPTY_MOVIES: &str = "text:No movies found. Refresh the playlist to look for new ones.";
 
 /// A failed import says so and Retry runs it again; an import that found no
@@ -2598,6 +2618,9 @@ const EMPTY_MOVIES: &str = "text:No movies found. Refresh the playlist to look f
 /// Search, not the empty pane, and Right reaches the action once it shows.
 /// A search that finds nothing then offers no action.
 fn failed_then_empty(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
+    use nsh_core::platform::Idiom;
+    use nsh_core::prelude::Size;
+
     let provider = provider(true, false);
     let base = provider_server(provider.clone());
     let (path, source) = provider_playlist(&home, &base, true);
@@ -2606,15 +2629,52 @@ fn failed_then_empty(home: crate::isolated::Home, idiom: nsh_core::platform::Idi
         .record_import_failure(source, iptv_library::ImportErrorKind::Network)
         .unwrap();
     drop(store);
-    let tv = idiom == nsh_core::platform::Idiom::Tv;
-    let mut app = Headless::start_controlled(engine(idiom)).unwrap();
+    let tv = idiom == Idiom::Tv;
+    let tablet = idiom == Idiom::Pad;
+    let mut config = crate::headless::settings_config(engine(idiom));
+    let landscape = Size::new(px(if tablet { 1024.0 } else { 1280.0 }), px(800.0));
+    if tablet {
+        crate::headless::configure_mobile_editor(&mut config);
+        config.viewport = landscape;
+    }
+    let mut app = Headless::start_controlled(config).unwrap();
+    let empty = browse_text("empty");
     step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
+    if tablet && std::env::var_os("IPTV_TEST_DEVICE_SIGNALS").is_some() {
+        crate::device_signals::report(&mut app, "tablet", false, false);
+    }
     open_movies(&mut app);
-    step(app.wait_for("text:Last refresh failed: no answer from the server"));
+    let assert_empty_copy = |app: &Headless, expected: &str| {
+        let screen = app.screen();
+        let copy = format!("id:vod-empty >> {expected}");
+        assert_eq!(screen.count(&copy).unwrap(), 1);
+        let found = screen.id(&copy).unwrap();
+        assert_eq!(screen.id(&empty).unwrap(), found);
+    };
+    let failed = "text:Last refresh failed: no answer from the server";
+    step(app.wait_for(failed));
+    step(app.wait_for(&empty));
+    assert_empty_copy(&app, failed);
+    if !tv {
+        let heading = browse_text("heading");
+        let retry = "id:vod-empty >> role:button[Retry]";
+        step(app.wait_for(&heading));
+        step(app.wait_for(retry));
+        step(app.set_viewport(Size::new(px(450.0), px(800.0))));
+        step(app.wait_for_gone(&heading, Duration::from_secs(5)));
+        assert_empty_copy(&app, failed);
+        assert!(!app.screen().accessibility_state(retry).unwrap().disabled);
+
+        step(app.set_viewport(landscape));
+        step(app.wait_for(&heading));
+        assert_empty_copy(&app, failed);
+        step(app.wait_for(retry));
+    }
     // The provider answers now, still without movies: Retry imports again.
     provider.lock().unwrap().failing = false;
     empty_action(&mut app, tv, "Retry");
     step(app.wait_for_import(EMPTY_MOVIES));
+    assert_empty_copy(&app, EMPTY_MOVIES);
     assert_eq!(
         app.screen()
             .count("text:Last refresh failed: no answer from the server")
@@ -2623,6 +2683,9 @@ fn failed_then_empty(home: crate::isolated::Home, idiom: nsh_core::platform::Idi
     );
     // The provider adds a movie and is slow to list it: Refresh says it
     // is importing, with nothing to press, then shows the movie.
+    let held = iptv_import::work_ledger::hold_server(
+        iptv_import::work_ledger::server_target(&format!("{base}/player_api.php")).unwrap(),
+    );
     {
         let mut answer = provider.lock().unwrap();
         answer.movies = true;
@@ -2631,7 +2694,9 @@ fn failed_then_empty(home: crate::isolated::Home, idiom: nsh_core::platform::Idi
     // Retry's import hid the action: the remote went to the categories,
     // and Right reaches the action now shown.
     empty_action(&mut app, tv, "Refresh now");
-    step(app.wait_for("text:Importing movies and shows…"));
+    let importing = "text:Importing movies and shows…";
+    step(app.wait_for(importing));
+    assert_empty_copy(&app, importing);
     assert_eq!(app.screen().count("id:vod-empty-action").unwrap(), 0);
     if tv {
         // Nothing to focus where the titles would be: Right from the
@@ -2644,10 +2709,26 @@ fn failed_then_empty(home: crate::isolated::Home, idiom: nsh_core::platform::Idi
         step(app.wait_for_gone("id:vod-search", Duration::from_secs(2)));
         step(app.press_key("left"));
     }
+    step(app.wait_outside(
+        "provider is holding the movie list",
+        crate::headless::IMPORT,
+        || provider.lock().unwrap().held_movie_request,
+    ));
+    drop(held);
     provider.release_hold();
     step(app.wait_for_import("text:Generated Aurora"));
-    assert_eq!(app.screen().count("id:vod-empty").unwrap(), 0);
-    if !tv {
+    step(app.wait_for_gone("id:vod-empty", Duration::from_secs(2)));
+    if tablet {
+        step(app.press("id:vod-title >> text:/Generated Aurora/"));
+        if mounts_lab_slots() && std::env::var_os("PATINA_VOD_DETAIL_NATIVE").is_none() {
+            step(app.wait_for("id:tsx-vod-detail >> id:vod-action-play"));
+            step(app.wait_for_gone("id:vod-detail-actions-native", Duration::from_secs(5)));
+        } else {
+            step(app.wait_for("id:vod-detail-actions-native >> text:Play"));
+            step(app.wait_for_gone("id:vod-pilot-actions", Duration::from_secs(5)));
+        }
+        step(app.wait_for_gone(&browse_text("heading"), Duration::from_secs(5)));
+    } else if !tv {
         // Right from the categories enters the titles; Up from the first
         // title reaches Search; OK opens its field.
         step(app.press_key("right"));
@@ -2655,7 +2736,9 @@ fn failed_then_empty(home: crate::isolated::Home, idiom: nsh_core::platform::Idi
         step(app.press_key("enter"));
         step(app.wait_for("id:vod-search"));
         step(app.type_text("id:vod-search", "generated nothing"));
-        step(app.wait_for("text:No titles found."));
+        let no_titles = "text:No titles found.";
+        step(app.wait_for(no_titles));
+        assert_empty_copy(&app, no_titles);
         assert_eq!(app.screen().count("id:vod-empty-action").unwrap(), 0);
     }
 }
@@ -2670,6 +2753,12 @@ fn tv_remote_retries_a_failed_import_and_refreshes_an_empty_one() {
 fn desktop_retries_a_failed_import_and_refreshes_an_empty_one() {
     let Some(home) = isolated!() else { return };
     failed_then_empty(home, nsh_core::platform::Idiom::Desktop);
+}
+
+#[test]
+fn tablet_vod_browse_survives_resize_and_opens_details() {
+    let Some(home) = isolated!() else { return };
+    failed_then_empty(home, nsh_core::platform::Idiom::Pad);
 }
 
 /// A provider whose movie list fails while its live channels import: the
@@ -2880,10 +2969,9 @@ fn an_import_switched_off_opens_that_playlists_import_switch() {
     step(app.wait_for_import("text:Generated Aurora"));
 }
 
-/// Real production headless workflow for the VOD detail header/info slice:
-/// verifies native default fallback when no lab slot is mounted, and verifies
-/// live TSX mounted rendering + updates with no second renderer when
-/// `PATINA_LAB_SLOTS=1` and `PATINA_MIXED_BUNDLE` point to the lab bundle.
+/// Covers the browse renderer on all four desktop surfaces and the existing
+/// main-window detail slot. Run with a Lab bundle and without one to exercise
+/// both renderer placement and native fallback.
 #[test]
 fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot() {
     let Some(home) = isolated!() else { return };
@@ -2927,9 +3015,36 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         "id:guide-row >> text:Generated live",
         Duration::from_secs(20),
     ));
-    open_movies(&mut app);
-    step(app.wait_for("id:vod-title >> text:/Generated Aurora/"));
-    step(app.press("id:vod-title >> text:/Generated Aurora/"));
+    // Open peers from their native guides, then keep their browse headers
+    // mounted while the main window moves through two details screens.
+    for id in 1..iptv_core::multiview::MAX_SURFACES {
+        step(app.press_key("mod+n"));
+        step(app.wait_for(&format!("id:auxiliary-player-{id} >> id:guide-ui")));
+    }
+    let heading = browse_text("heading");
+    let mut peer_headings = Vec::new();
+    for id in 1..iptv_core::multiview::MAX_SURFACES {
+        let window = format!("id:auxiliary-player-{id}");
+        crate::desktop_workflows::open_window_rail_item(&mut app, &window, "Movies");
+        let selector = format!("{window} >> {heading}");
+        step(app.wait_for(&selector));
+        let node = app.screen().id(&selector).unwrap();
+        let category = format!("{window} >> id:vod-browse-heading >> text:All movies");
+        assert_eq!(app.screen().count(&category).unwrap(), 1);
+        assert_eq!(app.screen().id(&category), Ok(node));
+        peer_headings.push((node, selector));
+    }
+    let main = "id:app-ui";
+    crate::desktop_workflows::open_window_rail_item(&mut app, main, "Movies");
+    let main_heading = format!("{main} >> {heading}");
+    let native_detail = format!("{main} >> id:vod-detail-info-native");
+    let native_actions = format!("{main} >> id:vod-detail-actions-native");
+    step(app.wait_for(&main_heading));
+    let aurora = format!("{main} >> id:vod-title >> text:/Generated Aurora/");
+    let beacon = format!("{main} >> id:vod-title >> text:/Generated Beacon/");
+    step(app.wait_for(&aurora));
+    step(app.press(&aurora));
+    step(app.wait_for_gone(&main_heading, Duration::from_secs(5)));
 
     if mounted_tsx {
         step(app.wait_for("id:tsx-vod-detail >> id:vod-pilot-detail-header"));
@@ -2940,12 +3055,12 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         step(app.wait_for("id:vod-pilot-actions >> id:vod-action-restart"));
         step(app.wait_for("id:vod-pilot-actions >> id:vod-action-block"));
         assert_eq!(
-            app.screen().count("id:vod-detail-info-native").unwrap(),
+            app.screen().count(&native_detail).unwrap(),
             0,
             "native detail info must not render alongside mounted TSX lab slot"
         );
         assert_eq!(
-            app.screen().count("id:vod-detail-actions-native").unwrap(),
+            app.screen().count(&native_actions).unwrap(),
             0,
             "native detail actions must not render alongside mounted TSX lab slot"
         );
@@ -2962,24 +3077,37 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
 
         step(app.back());
         step(app.wait_for_gone("id:vod-pilot-detail-header", Duration::from_secs(5)));
-        step(app.wait_for("id:vod-title >> text:/Generated Beacon/"));
-        step(app.press("id:vod-title >> text:/Generated Beacon/"));
+        step(app.wait_for(&main_heading));
+        step(app.wait_for(&beacon));
+        let grid = format!("{main} >> id:vod-poster-grid");
+        let browse_node = app.screen().id(&main_heading).unwrap();
+        let grid_node = app.screen().id(&grid).unwrap();
+        step(app.press_key("right"));
+        step(app.wait_for(&format!(
+            "{main} >> id:vod-focused-metadata >> text:Generated Beacon"
+        )));
+        assert_eq!(app.screen().id(&main_heading).unwrap(), browse_node);
+        assert_eq!(app.screen().id(&grid).unwrap(), grid_node);
+        step(app.press(&format!("{main} >> id:vod-browse-heading")));
+        step(app.wait_for(&format!("{main} >> id:vod-category")));
+        step(app.press(&beacon));
+        step(app.wait_for_gone(&main_heading, Duration::from_secs(5)));
         step(app.wait_for("id:tsx-vod-detail >> id:vod-pilot-detail-header"));
         step(app.wait_for("id:vod-pilot-detail-header >> text:Generated Beacon"));
         step(app.wait_for("id:vod-pilot-detail-header >> text:/7\\.6/"));
         assert_eq!(
-            app.screen().count("id:vod-detail-info-native").unwrap(),
+            app.screen().count(&native_detail).unwrap(),
             0,
             "native detail info must remain hidden after switching VOD titles"
         );
         assert_eq!(
-            app.screen().count("id:vod-detail-actions-native").unwrap(),
+            app.screen().count(&native_actions).unwrap(),
             0,
             "native detail actions must remain hidden after switching VOD titles"
         );
     } else {
-        step(app.wait_for("id:vod-detail-info-native >> text:Generated Aurora"));
-        step(app.wait_for("id:vod-detail-actions-native >> text:Play"));
+        step(app.wait_for(&format!("{native_detail} >> text:Generated Aurora")));
+        step(app.wait_for(&format!("{native_actions} >> text:Play")));
         assert_eq!(
             app.screen().count("id:vod-pilot-detail-header").unwrap(),
             0,
@@ -2991,13 +3119,19 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
             "TSX pilot actions must not render in default native mode"
         );
         step(app.back());
-        step(app.wait_for("id:vod-title >> text:/Generated Beacon/"));
-        step(app.press("id:vod-title >> text:/Generated Beacon/"));
-        step(app.wait_for("id:vod-detail-info-native >> text:Generated Beacon"));
+        step(app.wait_for(&main_heading));
+        step(app.wait_for(&beacon));
+        step(app.press(&beacon));
+        step(app.wait_for_gone(&main_heading, Duration::from_secs(5)));
+        step(app.wait_for(&format!("{native_detail} >> text:Generated Beacon")));
         assert_eq!(
             app.screen().count("id:vod-pilot-detail-header").unwrap(),
             0,
             "TSX pilot header must stay absent after switching titles in native mode"
         );
+    }
+
+    for (node, selector) in peer_headings {
+        assert_eq!(app.screen().id(&selector).unwrap(), node);
     }
 }

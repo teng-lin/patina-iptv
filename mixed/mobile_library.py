@@ -160,6 +160,10 @@ MOBILE_SLOT_BRIDGE_DEPS = (
     "/shell/mixed/vod.rs",
 )
 
+MOBILE_CONTENT_MARKERS = (
+    "renderVodBrowse", "tsx-vod-browse-heading", "tsx-vod-browse-empty", "sports-agenda-chrome",
+)
+
 
 # The exit toast is a renderer on Android Screens only. The shared iOS root
 # can carry an undefined prop, but must not contain the Android visual marker.

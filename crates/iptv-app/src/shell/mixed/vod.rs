@@ -6,6 +6,7 @@
 //! and re-checked against the current store target before dispatch.
 
 use crate::kit::facts::TouchHook;
+pub(crate) use crate::screens::vod_view::VodBrowseText;
 use crate::screens::vod_view::model::{Model, Projection, VodFrame};
 use nsh_core::prelude::*;
 

@@ -46,11 +46,11 @@ Omit both PATINA_VPN assignments for the standard pilot. The pilot uses a separa
 
 The opt-in mobile multi-screen entry uses `mixed/MobileScreens.tsx` from
 the Android and iOS wrappers on primary surface 0. Alongside Search, Settings,
-Recordings, and Sports, it renders the navigation rail, menus and program
+Recordings, and Sports including Agenda controls, it renders the navigation rail, menus and program
 description, Guide details, ruler label and empty state, missing-favorites
 banner, Favorites and Organization controls, ordinary chooser rows,
 non-sensitive Device Sync status, and playback controls (Play Bar, Player Info
-actions, Multiview menu, Game Check, notices, picture-mode prompts, VOD detail
+actions, Multiview menu, Game Check, notices, picture-mode prompts, VOD browse and detail
 controls, and Cast/Parental chrome around native PIN entry). The native player,
 Guide grid and timeline ticks, media controls requiring native views, capability
 checks, and editor lists still own their interactions.

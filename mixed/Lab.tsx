@@ -31,6 +31,7 @@ import { Toast, pictureMode } from "./Notifications";
 import { searchChromeRenderers } from "./Search";
 import type { DescriptionCommand, GuideHeaderCommand, MenuCommand, SearchCommand } from "./native";
 import { VodDetailInfo, vodFrame } from "./Vod";
+import { vodBrowseText } from "./VodBrowse";
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { MixedRoot, SettingsBridge, settingsRenderer } from "./Settings";
@@ -313,8 +314,9 @@ mount(() => {
         renderSearchHint={search.hint}
         renderSearchHistory={search.history}
         renderSearchResults={search.results}
+        renderVodBrowse={vodBrowseText}
         vodDetail={<View testID="tsx-vod-detail">{() => VodDetailInfo(vodMain())}</View>}
-        sports={<View testID="tsx-sports" style={{flex:1}}>{() => Sports(sportsMain())}</View>}
+        sports={<View testID="tsx-sports" style={{ width: "100%" }}>{() => Sports(sportsMain())}</View>}
         renderGuideInspect={guideInspectChrome}
         renderMissingFavoritesBanner={missingFavoritesChrome}
         guideSources={<View testID="tsx-guide-sources">{() => GuideSourcesHeader(mainGuideSources())}</View>}

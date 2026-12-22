@@ -1,4 +1,4 @@
-import { nativeModule, Text, View } from "nsh";
+import { nativeModule, Scroll, Text, View } from "nsh";
 
 import type { SportsFrame, SportsItem } from "./native";
 
@@ -19,33 +19,70 @@ export function Sports(panel: SportsFrame) {
       action,
     });
 
-  const controlButton = (c: SportsItem) => (
-    <View
-      testID={c.id}
-      accessible
-      role={c.isSwitch ? "switch" : "button"}
-      accessibilityState={
-        c.isSwitch ? { checked: c.checked } : { selected: c.active }
-      }
-      accessibilityLabel={c.title}
-      onPress={() => send(c.action)}
-      style={{
-        backgroundColor: c.active || c.checked ? "#C8DDEB" : "#1B2631",
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: 6,
-      }}
-    >
-      <Text
+  const controlButton = (c: SportsItem, group: boolean) => {
+    const options = group ? () => send(c.detailsAction) : undefined;
+    return (
+      <View
+        testID={c.id}
+        accessible
+        focusable
+        role={group ? "tab" : c.isSwitch ? "switch" : "button"}
+        accessibilityState={
+          c.isSwitch ? { checked: c.checked } : { selected: c.active }
+        }
+        accessibilityLabel={c.title}
+        onPress={() => send(c.action)}
+        onLongPress={options}
+        onContextMenu={options}
         style={{
-          fontSize: 15,
-          color: c.active || c.checked ? "#171C20" : "#E8EDF0",
+          backgroundColor: c.active || c.checked ? "#C8DDEB" : "#1B2631",
+          paddingHorizontal: 12,
+          paddingVertical: 8,
+          borderRadius: 6,
+          minHeight: panel.agenda ? 48 : undefined,
+          flexShrink: 0,
+          maxWidth: panel.agenda && !group ? "100%" : undefined,
+          justifyContent: "center",
         }}
       >
-        {c.title}
-      </Text>
+        <Text
+          style={{
+            fontSize: 15,
+            color: c.active || c.checked ? "#171C20" : "#E8EDF0",
+            numberOfLines: panel.agenda ? 1 : undefined,
+          }}
+        >
+          {c.title}
+        </Text>
+      </View>
+    );
+  };
+  const controls = panel.controls.length > 0 ? (
+    <View
+      testID="sports-controls"
+      style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}
+    >
+      {panel.controls.map((control) => controlButton(control, false))}
     </View>
-  );
+  ) : null;
+
+  if (panel.agenda) {
+    return (
+      <View testID="sports-agenda-chrome">
+        <Scroll horizontal scrollbar={false} style={{ height: 54, flexShrink: 0 }}>
+          <View
+            testID="sports-agenda-groups"
+            style={{ flexDirection: "row", gap: 6, paddingHorizontal: 12 }}
+          >
+            {panel.groups.map((group) => controlButton(group, true))}
+          </View>
+        </Scroll>
+        <View testID="sports-agenda-actions" style={{ paddingHorizontal: 12 }}>
+          {controls}
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View
@@ -81,14 +118,7 @@ export function Sports(panel: SportsFrame) {
           {panel.fixtureStatus}
         </Text>
       ) : null}
-      {panel.controls.length > 0 ? (
-        <View
-          testID="sports-controls"
-          style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}
-        >
-          {panel.controls.map(controlButton)}
-        </View>
-      ) : null}
+      {controls}
     </View>
   );
 }

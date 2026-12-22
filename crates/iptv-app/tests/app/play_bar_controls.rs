@@ -519,6 +519,7 @@ fn mixed_mobile_playback_controls_keep_the_native_player_and_overlays() {
         players.wait(app, "native player starts playing", WAIT, |state| {
             state.paused.get(&player) == Some(&false)
         });
+        let video_node = crate::device_signals::node(app, "video-player");
         let opened = iptv_app::player_opens(0);
         let before = app.screen().accessibility_state(&pause).unwrap().pressed;
         assert_eq!(
@@ -592,6 +593,7 @@ fn mixed_mobile_playback_controls_keep_the_native_player_and_overlays() {
             );
         }
         crate::tv_shared_controls::persistent(app, players, player);
+        assert_eq!(crate::device_signals::node(app, "video-player"), video_node);
         assert_eq!(iptv_app::player_opens(0), opened);
     });
 }

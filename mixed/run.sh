@@ -53,6 +53,7 @@ settings=(
     personalization_appearance::the_about_page_shows_the_privacy_address_before_opening_and_after_browser_failure
     personalization_appearance::the_about_update_action_keeps_manual_downloads_viewer_initiated
     personalization_overlay::disabling_the_playing_playlist_keeps_the_overlay_and_player_surface
+    sports_watch::sports_agenda_chrome_keeps_native_rows_and_routes_private_scores
 )
 desktop=(
     desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
@@ -75,6 +76,10 @@ desktop=(
     desktop_workflows::mixed_draft_survives_peer_change_and_commits_to_disk
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
+)
+content=(
+    vod_library::tablet_vod_browse_survives_resize_and_opens_details
+    sports_watch::sports_agenda_chrome_keeps_native_rows_and_routes_private_scores
 )
 library=(
     backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library
@@ -119,6 +124,7 @@ lab=(
     personalization_overlay::a_host_that_asks_before_leaving_confirms_back_on_the_welcome_screen
     desktop_workflows::mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces
     desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
+    vod_library::desktop_retries_a_failed_import_and_refreshes_an_empty_one
     sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely
     rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks
     play_bar_controls::mixed_play_bar_routes_transport_more_and_overlay_close
@@ -157,6 +163,7 @@ lab=(
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility
     sports_watch::mixed_sports_renders_header_status_and_routes_hub_controls
     sports_playback::a_hub_opened_over_a_search_covers_it_and_the_search_returns_when_it_closes
+    sports_watch::sports_agenda_chrome_keeps_native_rows_and_routes_private_scores
     search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
     "${library[@]}"
     "$inspect"
@@ -171,7 +178,7 @@ mobile_parity=(
     device_sync::a_pasted_text_that_is_no_code_says_so_and_closing_returns_to_the_welcome_page
 )
 fallback=app_updates::mounted_updates_uses_native_fallback_when_peer_slot_is_absent
-check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "${mobile_parity[@]}" "$navigation" "$fallback"
+check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "${mobile_parity[@]}" "$navigation" "${content[@]}" "$fallback"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
@@ -204,7 +211,9 @@ for platform in ipad android; do
     check_workflows "$bin" "${mobile_editors[@]}" "${mobile_playback_slots[@]}"
     PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_shared[@]}" "${mobile_playback_slots[@]}"
     IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
-        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "${mobile_parity[@]}" "$navigation" "$playlist_navigation" "$inspect"
+        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "${mobile_parity[@]}" "$navigation" "$playlist_navigation" "$inspect" "${content[@]}"
+    IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+        env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${content[@]}"
 done
 cargo test --locked -p iptv-app --features mixed-pilot --lib shell::mixed::
 probe_dir=$(mktemp -d "$PWD/target/mixed/player-panels-probe.XXXXXX")

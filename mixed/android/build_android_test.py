@@ -180,6 +180,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'import { mount, nativeModule, View } from "nsh";\n'
             'import { recordingsChrome } from "./Recordings";\n'
             'import { Sports, sportsFrame } from "./Sports";\n'
+            'import { vodBrowseText } from "./VodBrowse";\n'
             'import { searchChromeRenderers } from "./Search";\n'
             'import { editorFor } from "./TextEditor";\n'
             'import { SettingsBridge, Settings, Pages } from "./Settings";\n'
@@ -209,6 +210,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             '      renderSearchHint={search.hint}\n'
             '      renderSearchHistory={search.history}\n'
             '      renderSearchResults={search.results}\n'
+            '      renderVodBrowse={vodBrowseText}\n'
             '      sports={<View testID="tsx-sports" style={{ flex: 1 }}>{() => Sports(sportsMain())}</View>}\n'
             '      renderRecordings={recordingsChrome}\n'
             '      renderSettings={({ surface }) => surface === 0 ? <View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View> : null}\n'
@@ -225,7 +227,11 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'renderMissingFavoritesBanner; '
             'renderGuideAssignTitle; renderGuideAssignActions; renderChannelPickerTitle; renderChannelPickerActions; '
             f'{mod.ANDROID_EXIT_PROP}; "{mod.ANDROID_EXIT_MARKER}"; '
-            + "; ".join((*MOBILE_PILOTS, *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()))),
+            + "; ".join((
+                *MOBILE_PILOTS,
+                *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()),
+                *(json.dumps(marker) for marker in mod.MOBILE_CONTENT_MARKERS),
+            )),
             encoding="utf-8",
         )
         dep.write_text(
@@ -420,10 +426,10 @@ class AndroidMixedChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SportsPilot"):
                 mod.check_bundle_stage(stage, screens=True)
 
-            for marker in mod.MOBILE_SLOTS.values():
+            for marker in (*mod.MOBILE_SLOTS.values(), *mod.MOBILE_CONTENT_MARKERS):
                 with self.subTest(marker=marker):
                     bundle.write_text(original.replace(json.dumps(marker), ""), encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, f"missing {marker}"):
+                    with self.assertRaisesRegex(ValueError, f"missing '?{marker}"):
                         mod.check_bundle_stage(stage, screens=True)
 
             bundle.write_text(original.replace("renderGuideInspect", ""), encoding="utf-8")
