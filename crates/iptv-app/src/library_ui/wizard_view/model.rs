@@ -70,6 +70,16 @@ impl Model {
         }
     }
 
+    pub(crate) fn paint_focus(self, frame: &mut WizardFrame) {
+        let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
+        for row in &mut frame.rows {
+            row.focused &= keys_shown;
+        }
+        for action in &mut frame.actions {
+            action.focused &= keys_shown;
+        }
+    }
+
     pub(crate) fn project(self) -> WizardProjection {
         if !self.visible() {
             return WizardProjection::default();
@@ -77,9 +87,8 @@ impl Model {
         let Some(screen) = self.store.screen() else {
             return WizardProjection::default();
         };
-        let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
         let focus = self.store.focus();
-        let is_focused = |target: Target| keys_shown && focus == Some(target);
+        let is_focused = |target: Target| focus == Some(target);
 
         let mut actions = Vec::new();
         let mut register = |target: Target| {

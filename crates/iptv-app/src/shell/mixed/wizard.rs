@@ -22,6 +22,10 @@ impl Panel for Model {
     type Projection = WizardProjection;
     type Frame = WizardFrame;
 
+    fn paint(self, frame: &mut Self::Frame) {
+        self.paint_focus(frame);
+    }
+
     fn visible(self) -> bool {
         Model::visible(self)
     }
@@ -252,5 +256,106 @@ mod tests {
         assert_eq!(touches_second.get(), 1);
 
         replacement.dispose();
+    }
+
+    #[test]
+    fn keyboard_to_pointer_input_switch_retains_panel_paint_without_retiring_press() {
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let harness = WizardHarness::open_first_run();
+        let (touch, touches) = WizardHarness::touch_hook();
+        let (input, covered) = harness.owner.run(|| {
+            let input = signal(crate::Input::Keys);
+            let covered = signal(false);
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(input),
+            );
+            bind(
+                0,
+                harness
+                    .model
+                    .with_kit(kit)
+                    .with_cover(move || covered.get()),
+                touch,
+            );
+            (input, covered)
+        });
+
+        let keys_frame = current_frame(0);
+        assert!(keys_frame.open);
+        assert!(keys_frame.rows.iter().any(|r| r.focused));
+        let add_action = keys_frame
+            .rows
+            .iter()
+            .find(|r| r.id == "wizard-welcome-add")
+            .expect("wizard-welcome-add")
+            .action;
+
+        // Switching keyboard -> pointer input repaints focus via Panel::paint
+        // without bumping frame.version or retiring a valid press.
+        input.set(crate::Input::Pointer);
+        let pointer_frame = current_frame(0);
+        assert!(pointer_frame.rows.iter().all(|r| !r.focused));
+        assert!(pointer_frame.actions.iter().all(|a| !a.focused));
+        assert_eq!(
+            pointer_frame.version, keys_frame.version,
+            "keyboard-to-pointer focus paint change must not bump WizardFrame.version"
+        );
+
+        // Cover still retires commands even when input mode changed.
+        covered.set(true);
+        assert!(
+            !dispatch(WizardCommand {
+                surface: keys_frame.surface,
+                mount: keys_frame.mount,
+                version: keys_frame.version,
+                action: add_action,
+            }),
+            "covered Wizard must still reject pre-cover stamp"
+        );
+        covered.set(false);
+        assert!(
+            !dispatch(WizardCommand {
+                surface: keys_frame.surface,
+                mount: keys_frame.mount,
+                version: keys_frame.version,
+                action: add_action,
+            }),
+            "pre-cover stamp must stay retired after uncover"
+        );
+        assert_eq!(touches.get(), 0);
+
+        // Fresh post-uncover keyboard -> pointer transition keeps stamp valid and dispatches.
+        input.set(crate::Input::Keys);
+        let fresh_keys = current_frame(0);
+        assert!(fresh_keys.rows.iter().any(|r| r.focused));
+        let fresh_add = fresh_keys
+            .rows
+            .iter()
+            .find(|r| r.id == "wizard-welcome-add")
+            .expect("wizard-welcome-add")
+            .action;
+        input.set(crate::Input::Pointer);
+        let fresh_pointer = current_frame(0);
+        assert!(fresh_pointer.rows.iter().all(|r| !r.focused));
+        assert_eq!(fresh_pointer.version, fresh_keys.version);
+
+        assert!(
+            dispatch(WizardCommand {
+                surface: fresh_keys.surface,
+                mount: fresh_keys.mount,
+                version: fresh_keys.version,
+                action: fresh_add,
+            }),
+            "valid press across keyboard-to-pointer switch must not be dropped"
+        );
+        assert!(harness.is_form());
+        assert_eq!(touches.get(), 1);
+
+        harness.dispose();
     }
 }
