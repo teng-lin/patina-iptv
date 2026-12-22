@@ -115,7 +115,7 @@ pub(crate) fn mixed_layer(
                                             .inset_0(),
                                     )
                                 }
-                                SettingsRoute::Unavailable => {
+                                SettingsRoute::Unavailable | SettingsRoute::Native => {
                                     log::error!(
                                         "Settings renderer unavailable on surface {surface}: missing renderSettings"
                                     );
@@ -123,22 +123,6 @@ pub(crate) fn mixed_layer(
                                         covered,
                                         crate::kit::missing_renderer(covered),
                                     )
-                                }
-                                SettingsRoute::Native => {
-                                    #[cfg(any(test, not(patina_embedded_ui)))]
-                                    {
-                                        super::layer(store, kit, touch, covered).into_element()
-                                    }
-                                    #[cfg(all(patina_embedded_ui, not(test)))]
-                                    {
-                                        log::error!(
-                                            "Settings renderer unavailable on surface {surface}: missing renderSettings"
-                                        );
-                                        settings_screen_shell(
-                                            covered,
-                                            crate::kit::missing_renderer(covered),
-                                        )
-                                    }
                                 }
                             })
                         })
@@ -178,24 +162,11 @@ pub(crate) fn mixed_layer(
                                 )
                                 .into_element()
                         }
-                        SettingsRoute::Unavailable => {
+                        SettingsRoute::Unavailable | SettingsRoute::Native => {
                             log::error!(
                                 "Settings renderer unavailable on surface {surface}: missing renderSettings (standalone VPN overlay)"
                             );
                             settings_layer_alert(covered)
-                        }
-                        SettingsRoute::Native => {
-                            #[cfg(any(test, not(patina_embedded_ui)))]
-                            {
-                                super::layer(store, kit, touch, covered).into_element()
-                            }
-                            #[cfg(all(patina_embedded_ui, not(test)))]
-                            {
-                                log::error!(
-                                    "Settings renderer unavailable on surface {surface}: missing renderSettings (standalone VPN overlay)"
-                                );
-                                settings_layer_alert(covered)
-                            }
                         }
                     })
                 })

@@ -64,15 +64,32 @@ fn mixed_settings_layer_with_policy(
     touch: crate::kit::facts::TouchHook,
 ) -> impl IntoElement {
     let route = settings_route(surface, embedded);
-    settings_view::mixed_layer(
-        surface,
-        move || route.get(),
-        move |model| crate::mixed::bind(surface, model, touch),
-        covered,
-        store,
-        kit,
-        touch,
-    )
+    let mixed = move || {
+        settings_view::mixed_layer(
+            surface,
+            move || route.get(),
+            move |model| crate::mixed::bind(surface, model, touch),
+            covered,
+            store,
+            kit,
+            touch,
+        )
+    };
+
+    // The native layer also owns alerts that can outlive the screen.
+    // Keep it mounted across close, while strict hosts omit it entirely.
+    #[cfg(any(test, not(patina_embedded_ui)))]
+    {
+        let native = computed(move || route.get() == SettingsRoute::Native);
+        when(
+            move || native.get(),
+            move || settings_view::layer(store, kit, touch, covered),
+        )
+        .otherwise(mixed)
+        .into_element()
+    }
+    #[cfg(all(patina_embedded_ui, not(test)))]
+    mixed()
 }
 
 pub(super) fn mixed_settings_layer(
