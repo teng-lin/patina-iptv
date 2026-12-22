@@ -326,6 +326,8 @@ MOBILE_CHROME
 
 # Dropping a typed renderer must select the complete native implementation.
 # Use the same bundle for the failed TSX selector and the native journey.
+tablet_vod=vod_library::tablet_vod_browse_survives_resize_and_opens_details
+check_workflows "$bin" "$tablet_vod"
 while IFS='|' read -r slot workflow selector; do
     check_workflows "$bin" "$workflow"
     sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
@@ -343,6 +345,11 @@ while IFS='|' read -r slot workflow selector; do
         grep -Fq "\`$selector\` showing never happened" "$omitted.log"
         env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
             PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+        if [ "$slot" = renderVodBrowse ]; then
+            IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+                PATINA_LAB_SLOTS=1 PATINA_VOD_BROWSE_NATIVE=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+                "$bin" --exact "$tablet_vod"
+        fi
     done
 done <<'RENDERERS'
 renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
@@ -496,6 +503,9 @@ while IFS='|' read -r slot workflow selector; do
         if [ "$slot" = renderVodDetail ]; then
             PATINA_LAB_SLOTS=1 PATINA_VOD_DETAIL_NATIVE=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
                 "$bin" --exact "$workflow"
+            IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+                PATINA_LAB_SLOTS=1 PATINA_VOD_DETAIL_NATIVE=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+                "$bin" --exact "$tablet_vod"
         fi
     done
 done <<'PLAYBACK_SLOTS'
@@ -533,6 +543,18 @@ if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$playback_dir/primary-vod-only/bundle
     exit 1
 fi
 grep -Fq '`id:auxiliary-player-1 >> id:tsx-vod-detail >> id:vod-pilot-detail-header >> text:Generated Aurora` showing never happened' "$playback_dir/primary-vod-only.log"
+
+# Omitting Browse must keep the independently mounted Detail renderer usable.
+sed '/^[[:space:]]*renderVodBrowse={/d' mixed/Lab.tsx >"$playback_dir/Lab.tsx"
+"$cli" build "$playback_dir/Lab.tsx" -o "$playback_dir/no-vod-browse-Lab"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$playback_dir/no-vod-browse-Lab/bundle.js" \
+    "$bin" --exact "$vod_workflow" >"$playback_dir/no-vod-browse-Lab.log" 2>&1; then
+    echo "Missing VOD browse renderer escaped mounted Lab workflow" >&2
+    exit 1
+fi
+grep -Fq '`id:auxiliary-player-1 >> id:tsx-vod-browse-heading` showing never happened' "$playback_dir/no-vod-browse-Lab.log"
+PATINA_LAB_SLOTS=1 PATINA_VOD_BROWSE_NATIVE=1 PATINA_MIXED_BUNDLE="$playback_dir/no-vod-browse-Lab/bundle.js" \
+    "$bin" --exact "$vod_workflow"
 
 # Capture a genuine VOD command and replay after cover, close, and reuse.
 mkdir -p "$playback_dir/test-fixtures"
