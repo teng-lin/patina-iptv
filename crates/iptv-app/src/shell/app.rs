@@ -1176,7 +1176,7 @@ fn ui_layers(
         crate::root::play_bar::visible_height(ui).map_or(40.0, |height| height + pad)
     };
     let primary_surface = stores.player.surface() == 0;
-    #[cfg(feature = "mixed-pilot")]
+    #[cfg(feature = "mixed-screens")]
     let sports_surface = stores.player.surface();
     let shown = move || pip::ui_shown(ui) && !pip::in_window(ui);
     let gesture = touch_zap::Gesture::new();
@@ -1218,7 +1218,7 @@ fn ui_layers(
                             fixture: None,
                         };
                         let covered = move || Overlay::Sports.accessibility_covered(ui);
-                        #[cfg(feature = "mixed-pilot")]
+                        #[cfg(feature = "mixed-screens")]
                         {
                             crate::screens::sports_view::mixed_layer(
                                 crate::mixed::sports_slot(sports_surface),
@@ -1232,7 +1232,7 @@ fn ui_layers(
                                 covered,
                             )
                         }
-                        #[cfg(not(feature = "mixed-pilot"))]
+                        #[cfg(not(feature = "mixed-screens"))]
                         {
                             crate::screens::sports_view::layer(store, kit, touch, preview, covered)
                         }
@@ -1268,13 +1268,13 @@ fn ui_layers(
         .child(crate::playback::game_check::layer(ui, kit, touch))
         .child(multiview_view::layer(multiview, kit, touch))
         .child({
-            #[cfg(feature = "mixed-pilot")]
+            #[cfg(feature = "mixed-screens")]
             {
                 crate::mixed::channels(primary_surface, move || {
                     channels_view::layer(channels_list, kit, touch).into_element()
                 })
             }
-            #[cfg(not(feature = "mixed-pilot"))]
+            #[cfg(not(feature = "mixed-screens"))]
             {
                 channels_view::layer(channels_list, kit, touch)
             }
@@ -1284,18 +1284,19 @@ fn ui_layers(
         }))
         .child({
             let covered = move || Overlay::Search.accessibility_covered(ui);
-            #[cfg(feature = "mixed-pilot")]
+            #[cfg(feature = "mixed-screens")]
             {
+                let surface = stores.player.surface();
                 search_view::mixed_layer(
-                    crate::mixed::search_clear_slot(primary_surface),
-                    crate::mixed::bind_search_clear,
+                    crate::mixed::search_slots(surface),
+                    move |model| crate::mixed::bind_search(surface, model),
                     search,
                     kit,
                     touch,
                     covered,
                 )
             }
-            #[cfg(not(feature = "mixed-pilot"))]
+            #[cfg(not(feature = "mixed-screens"))]
             {
                 search_view::layer(search, kit, touch, covered)
             }
@@ -1357,7 +1358,7 @@ fn ui_layers(
         }))
         .child({
             let covered = move || Overlay::Recordings.accessibility_covered(ui);
-            #[cfg(feature = "mixed-pilot")]
+            #[cfg(feature = "mixed-screens")]
             {
                 let surface = stores.player.surface();
                 recordings_view::mixed_layer(
@@ -1369,7 +1370,7 @@ fn ui_layers(
                     touch,
                 )
             }
-            #[cfg(not(feature = "mixed-pilot"))]
+            #[cfg(not(feature = "mixed-screens"))]
             {
                 recordings_view::layer(recordings, kit, touch, covered)
             }
@@ -1475,7 +1476,7 @@ fn ui_layers(
 /// screen. Every window's guide is this, over its own player.
 pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
     let stores = WindowSet::of(ui).expect("window stores provided before guide_layer");
-    #[cfg(feature = "mixed-pilot")]
+    #[cfg(feature = "mixed-screens")]
     let primary_surface =
         matches!(&stores, WindowSet::Regular(stores) if stores.player.surface() == 0);
     let (guide_store, shared, chrome) = match stores {
@@ -1561,11 +1562,11 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                 )
                 .child({
                     let render = move || grid::guide(guide_store, kit, touch, rows).into_element();
-                    #[cfg(feature = "mixed-pilot")]
+                    #[cfg(feature = "mixed-screens")]
                     {
                         crate::mixed::guide(primary_surface, render)
                     }
-                    #[cfg(not(feature = "mixed-pilot"))]
+                    #[cfg(not(feature = "mixed-screens"))]
                     {
                         render()
                     }

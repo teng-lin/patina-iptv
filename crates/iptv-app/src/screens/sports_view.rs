@@ -1,7 +1,7 @@
 //! The Sports destination uses the normal window's video rectangle and guide style.
 
 mod agenda;
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) mod model;
 mod timeline;
 
@@ -41,6 +41,7 @@ pub(crate) struct Preview<L, P, N> {
     pub fixture: Option<ImageSrc>,
 }
 
+#[cfg(any(not(feature = "mixed-screens"), feature = "test-support"))]
 pub(crate) fn layer(
     store: SportsStore,
     kit: Kit,
@@ -51,6 +52,53 @@ pub(crate) fn layer(
         impl Fn() -> String + Copy + 'static,
     >,
     covered: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    layer_with_header(
+        store,
+        kit,
+        touch,
+        preview,
+        covered,
+        #[cfg(feature = "mixed-screens")]
+        None,
+    )
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(model::Model) + Copy + 'static,
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    preview: Preview<
+        impl Fn() -> GuideHeader + Copy + 'static,
+        impl Fn() -> bool + Copy + 'static,
+        impl Fn() -> String + Copy + 'static,
+    >,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    let header_slot = slot.map(|slot| {
+        let covered_memo = computed(covered);
+        let slot_present = computed(move || slot.get().is_some());
+        let model = model::Model::mount(store, covered_memo, slot_present);
+        bind(model);
+        (slot, model)
+    });
+    layer_with_header(store, kit, touch, preview, covered, header_slot)
+}
+
+fn layer_with_header(
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    preview: Preview<
+        impl Fn() -> GuideHeader + Copy + 'static,
+        impl Fn() -> bool + Copy + 'static,
+        impl Fn() -> String + Copy + 'static,
+    >,
+    covered: impl Fn() -> bool + Copy + 'static,
+    #[cfg(feature = "mixed-screens")] header_slot: Option<(Prop<Option<Slot>>, model::Model)>,
 ) -> impl IntoElement {
     let size = Scale::new();
     let Preview {
@@ -104,48 +152,23 @@ pub(crate) fn layer(
                     when(crate::kit::layout::sports_agenda, move || {
                         agenda::content(store, kit, touch, size, preview.clone(), covered)
                     })
-                    .otherwise(move || wide_content(store, kit, touch, size, landscape.clone()))
+                    .otherwise(move || {
+                        wide_content(
+                            store,
+                            kit,
+                            touch,
+                            size,
+                            landscape.clone(),
+                            #[cfg(feature = "mixed-screens")]
+                            header_slot,
+                        )
+                    })
                 }),
         )
         .child(when(
             move || modal.get(),
             move || dialog(store, kit, touch, size),
         ))
-}
-
-#[cfg(feature = "mixed-pilot")]
-pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
-    bind: impl Fn(model::Model) + Copy + 'static,
-    store: SportsStore,
-    kit: Kit,
-    touch: TouchHook,
-    preview: Preview<
-        impl Fn() -> GuideHeader + Copy + 'static,
-        impl Fn() -> bool + Copy + 'static,
-        impl Fn() -> String + Copy + 'static,
-    >,
-    covered: impl Fn() -> bool + Copy + 'static,
-) -> impl IntoElement {
-    if let Some(slot) = slot {
-        return when(
-            move || slot.get().is_some() && model::Model::mount(store).visible(),
-            move || {
-                bind(model::Model::mount(store));
-                view()
-                    .test_id("sports-screen")
-                    .absolute()
-                    .inset_0()
-                    .pt_safe_area()
-                    .pb_safe_area()
-                    .accessibility_elements_hidden(covered)
-                    .child(slot.place(|s| s.absolute().inset_0()))
-            },
-        )
-        .otherwise(move || layer(store, kit, touch, preview.clone(), covered))
-        .into_element();
-    }
-    layer(store, kit, touch, preview, covered).into_element()
 }
 
 fn wide_content(
@@ -158,12 +181,21 @@ fn wide_content(
         impl Fn() -> bool + Copy + 'static,
         impl Fn() -> String + Copy + 'static,
     >,
+    #[cfg(feature = "mixed-screens")] header_slot: Option<(Prop<Option<Slot>>, model::Model)>,
 ) -> View {
     let layout = preview.layout;
     view()
         .flex_1()
         .min_h(px(0.0))
-        .child(header(store, kit, touch, size, preview))
+        .child(header(
+            store,
+            kit,
+            touch,
+            size,
+            preview,
+            #[cfg(feature = "mixed-screens")]
+            header_slot,
+        ))
         .child(
             view()
                 .flex_1()
@@ -275,6 +307,7 @@ fn header(
         impl Fn() -> bool + Copy + 'static,
         impl Fn() -> String + Copy + 'static,
     >,
+    #[cfg(feature = "mixed-screens")] header_slot: Option<(Prop<Option<Slot>>, model::Model)>,
 ) -> View {
     let layout = preview.layout;
     view()
@@ -283,7 +316,33 @@ fn header(
         .flex_row()
         .gap(move || size.px(COLUMN_GAP))
         .child(preview_card(store, kit, touch, size, preview))
-        .child(header_details(store, kit, touch, size))
+        .child(header_body(
+            store,
+            kit,
+            touch,
+            size,
+            #[cfg(feature = "mixed-screens")]
+            header_slot,
+        ))
+}
+
+fn header_body(
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    #[cfg(feature = "mixed-screens")] header_slot: Option<(Prop<Option<Slot>>, model::Model)>,
+) -> AnyElement {
+    #[cfg(feature = "mixed-screens")]
+    if let Some((slot, model)) = header_slot {
+        return when(
+            move || model.host_eligible(),
+            move || slot.place(|s| s.flex_1().min_w(px(0.0))),
+        )
+        .otherwise(move || header_details(store, kit, touch, size))
+        .into_element();
+    }
+    header_details(store, kit, touch, size).into_element()
 }
 
 fn preview_card(
@@ -422,6 +481,78 @@ fn hub_event_time(event: &Event, scores: Scores, now: i64) -> String {
     format!("{status}\n{original}")
 }
 
+fn header_league_text(header: &crate::stores::sports::HubHeader) -> String {
+    header.event.as_ref().map_or_else(
+        || tr("Sports").to_owned(),
+        |event| league_name(&event.league).to_owned(),
+    )
+}
+
+fn header_focused_title_text(
+    store: SportsStore,
+    header: &crate::stores::sports::HubHeader,
+) -> String {
+    if let Some(event) = header.event.as_ref() {
+        display_title(store, event)
+    } else if let Some(club) = header.club.as_ref() {
+        club.name.clone()
+    } else {
+        group_label(&store.focus().group)
+    }
+}
+
+fn header_event_time_text(store: SportsStore, header: &crate::stores::sports::HubHeader) -> String {
+    header.event.as_ref().map_or_else(
+        || header.absence_line.clone().unwrap_or_default(),
+        |event| header_time(event, store.scores(Some(&event.key)), store.now()),
+    )
+}
+
+fn header_watch_state_text(header: &crate::stores::sports::HubHeader) -> String {
+    header.event.as_ref().map_or_else(
+        || header.absence_next.clone().unwrap_or_default(),
+        |event| {
+            if event.status == EventStatus::Postponed {
+                return String::new();
+            }
+            if let Some(replay) = &header.replay_retention {
+                return match &header.channel {
+                    Some((channel, status)) => format!("{channel} · {replay} · {status}"),
+                    None => replay.clone(),
+                };
+            }
+            if header.channel_notice == Some(ChannelNotice::ListingEnded) {
+                return channel_notice_text(ChannelNotice::ListingEnded).to_owned();
+            }
+            if header.candidate_count > 0 {
+                return crate::kit::sports_words::candidate_status(header.candidate_count);
+            }
+            header.channel.as_ref().map_or_else(
+                || tr("Not on your channels").to_owned(),
+                |(channel, status)| format!("{channel} · {status}"),
+            )
+        },
+    )
+}
+
+fn header_ok_hint_text(header: &crate::stores::sports::HubHeader) -> String {
+    header.hint.map_or_else(String::new, |hint| {
+        let league = header.event.as_ref().map(|event| &event.league);
+        hub_hint_word(hint, league).to_owned()
+    })
+}
+
+fn fixture_stale_notice(store: SportsStore) -> String {
+    if !store.hub_header().load.empty_favorites
+        && store.fixtures().enabled
+        && store.snapshot().fixture_status == FixtureCoverage::Stale
+    {
+        tr("Fixture coverage is incomplete or out of date").to_owned()
+    } else {
+        String::new()
+    }
+}
+
 fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
     let header = computed(move || store.hub_header());
     view()
@@ -429,107 +560,41 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
         .min_w(px(0.0))
         .gap(move || size.px(6.0))
         .child(
-            text(move || {
-                header.with(|header| {
-                    header.event.as_ref().map_or_else(
-                        || tr("Sports").to_owned(),
-                        |event| league_name(&event.league).to_owned(),
-                    )
-                })
-            })
-            .font_family(SANS)
-            .text_size(move || size.text_px(HEADER_TIMES))
-            .text_color(move || rgb(kit.with_theme(|theme| theme.accent.light))),
+            text(move || header.with(header_league_text))
+                .font_family(SANS)
+                .text_size(move || size.text_px(HEADER_TIMES))
+                .text_color(move || rgb(kit.with_theme(|theme| theme.accent.light))),
         )
         .child(
             title(size, move || {
-                header.with(|header| {
-                    if let Some(event) = header.event.as_ref() {
-                        display_title(store, event)
-                    } else if let Some(club) = header.club.as_ref() {
-                        club.name.clone()
-                    } else {
-                        group_label(&store.focus().group)
-                    }
-                })
+                header.with(|h| header_focused_title_text(store, h))
             })
             .test_id("sports-focused-event"),
         )
         .child(
             secondary(size, move || {
-                header.with(|header| {
-                    header.event.as_ref().map_or_else(
-                        || header.absence_line.clone().unwrap_or_default(),
-                        |event| header_time(event, store.scores(Some(&event.key)), store.now()),
-                    )
-                })
+                header.with(|h| header_event_time_text(store, h))
             })
             .test_id("sports-event-time"),
         )
         .child(
-            secondary(size, move || {
-                header.with(|header| {
-                    header.event.as_ref().map_or_else(
-                        || header.absence_next.clone().unwrap_or_default(),
-                        |event| {
-                            if event.status == EventStatus::Postponed {
-                                return String::new();
-                            }
-                            if let Some(replay) = &header.replay_retention {
-                                return match &header.channel {
-                                    Some((channel, status)) => {
-                                        format!("{channel} · {replay} · {status}")
-                                    }
-                                    None => replay.clone(),
-                                };
-                            }
-                            if header.channel_notice == Some(ChannelNotice::ListingEnded) {
-                                return channel_notice_text(ChannelNotice::ListingEnded).to_owned();
-                            }
-                            if header.candidate_count > 0 {
-                                return crate::kit::sports_words::candidate_status(
-                                    header.candidate_count,
-                                );
-                            }
-                            header.channel.as_ref().map_or_else(
-                                || tr("Not on your channels").to_owned(),
-                                |(channel, status)| format!("{channel} · {status}"),
-                            )
-                        },
-                    )
-                })
-            })
-            .test_id("sports-watch-state"),
+            secondary(size, move || header.with(header_watch_state_text))
+                .test_id("sports-watch-state"),
         )
         .child(when(
             || !ui_kit::touch_surface(),
             move || {
-                text(move || {
-                    header.with(|header| {
-                        header.hint.map_or_else(String::new, |hint| {
-                            let league = header.event.as_ref().map(|event| &event.league);
-                            hub_hint_word(hint, league).to_owned()
-                        })
-                    })
-                })
-                .font_family(SANS)
-                .text_size(move || size.text_px(HEADER_TIMES))
-                .text_color(rgb(BRIGHT_TEXT))
-                .number_of_lines(1)
-                .test_id("sports-ok-hint")
+                text(move || header.with(header_ok_hint_text))
+                    .font_family(SANS)
+                    .text_size(move || size.text_px(HEADER_TIMES))
+                    .text_color(rgb(BRIGHT_TEXT))
+                    .number_of_lines(1)
+                    .test_id("sports-ok-hint")
             },
         ))
         .child(when(
-            move || {
-                !store.hub_header().load.empty_favorites
-                    && store.fixtures().enabled
-                    && store.snapshot().fixture_status == FixtureCoverage::Stale
-            },
-            move || {
-                secondary(size, || {
-                    tr("Fixture coverage is incomplete or out of date").to_owned()
-                })
-            },
+            move || !fixture_stale_notice(store).is_empty(),
+            move || secondary(size, move || fixture_stale_notice(store)),
         ))
         .child(actions(store, touch, size))
 }
@@ -672,64 +737,66 @@ fn groups(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
         })))
 }
 
+fn empty_state_text(store: SportsStore) -> String {
+    let load = store.hub_header().load;
+    if load.empty_favorites {
+        return tr("No favorites yet").to_owned();
+    }
+    let group = store.focus().group;
+    let noun = fixture_noun(match &group {
+        GroupKey::League(league) => Some(league),
+        _ => None,
+    });
+    let snapshot = store.snapshot();
+    let text = if matches!(store.pane(), Pane::FixtureConsent(_)) {
+        tr("Sports schedules and scores are off")
+    } else if load.fixtures_failed {
+        fixtures_failed(noun)
+    } else if store.exploring()
+        && store.fixtures().enabled
+        && snapshot.fixture_status == FixtureCoverage::Complete
+    {
+        empty_fixture_window(noun)
+    } else if store.exploring()
+        && store.fixtures().enabled
+        && matches!(
+            snapshot.fixture_status,
+            FixtureCoverage::Stale | FixtureCoverage::Partial
+        )
+    {
+        tr("Fixture coverage is incomplete or out of date")
+    } else if store.exploring() && store.fixtures().enabled {
+        if load.reading_guide {
+            loading_fixtures(noun)
+        } else {
+            fixtures_failed(noun)
+        }
+    } else if load.reading_guide {
+        tr("Reading sports airings…")
+    } else if load.guide_failed {
+        tr("Sports guide coverage is unavailable")
+    } else if snapshot.guide == GuideCoverage::Stale {
+        tr("Sports guide data may be out of date")
+    } else if group == GroupKey::Following {
+        tr("Add teams or leagues to Favorites from their options")
+    } else if matches!(group, GroupKey::League(league)
+        if leagues::Schedule::for_league(&league.0).followed_matchday)
+        && snapshot.fixture_status == FixtureCoverage::Complete
+    {
+        empty_fixture_window(noun)
+    } else {
+        tr("No sports airings listed on your channels")
+    };
+    text.to_owned()
+}
+
 fn empty(store: SportsStore, size: Scale) -> View {
     view()
         .test_id("sports-empty")
         .p(move || size.px(24.0))
         .gap(move || size.px(12.0))
         .items_start()
-        .child(title(size, move || {
-            let load = store.hub_header().load;
-            if load.empty_favorites {
-                return tr("No favorites yet").to_owned();
-            }
-            let group = store.focus().group;
-            let noun = fixture_noun(match &group {
-                GroupKey::League(league) => Some(league),
-                _ => None,
-            });
-            let snapshot = store.snapshot();
-            let text = if matches!(store.pane(), Pane::FixtureConsent(_)) {
-                tr("Sports schedules and scores are off")
-            } else if load.fixtures_failed {
-                fixtures_failed(noun)
-            } else if store.exploring()
-                && store.fixtures().enabled
-                && snapshot.fixture_status == FixtureCoverage::Complete
-            {
-                empty_fixture_window(noun)
-            } else if store.exploring()
-                && store.fixtures().enabled
-                && matches!(
-                    snapshot.fixture_status,
-                    FixtureCoverage::Stale | FixtureCoverage::Partial
-                )
-            {
-                tr("Fixture coverage is incomplete or out of date")
-            } else if store.exploring() && store.fixtures().enabled {
-                if load.reading_guide {
-                    loading_fixtures(noun)
-                } else {
-                    fixtures_failed(noun)
-                }
-            } else if load.reading_guide {
-                tr("Reading sports airings…")
-            } else if load.guide_failed {
-                tr("Sports guide coverage is unavailable")
-            } else if snapshot.guide == GuideCoverage::Stale {
-                tr("Sports guide data may be out of date")
-            } else if group == GroupKey::Following {
-                tr("Add teams or leagues to Favorites from their options")
-            } else if matches!(group, GroupKey::League(league)
-                if leagues::Schedule::for_league(&league.0).followed_matchday)
-                && snapshot.fixture_status == FixtureCoverage::Complete
-            {
-                empty_fixture_window(noun)
-            } else {
-                tr("No sports airings listed on your channels")
-            };
-            text.to_owned()
-        }))
+        .child(title(size, move || empty_state_text(store)))
 }
 
 fn fixtures_failed(noun: GameNoun) -> &'static str {

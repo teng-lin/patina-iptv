@@ -242,7 +242,10 @@ class Selection:
     inactive_target_tests: tuple[str, ...] = ()
 
 
-def classify_path(rel_path: str) -> tuple[Suite | None, bool, str | None]:
+def classify_path(
+    rel_path: str,
+    app_features: tuple[str, ...] = ("test-support",),
+) -> tuple[Suite | None, bool, str | None]:
     """Return (suite, is_test_file, unsupported_reason) for a repo-relative path."""
     if not rel_path.endswith(".rs"):
         return None, False, f"non-Rust file: {rel_path}"
@@ -255,9 +258,9 @@ def classify_path(rel_path: str) -> tuple[Suite | None, bool, str | None]:
     area = parts[2]
     if crate == "iptv-app":
         if area == "tests" and len(parts) >= 4 and parts[3] == "app":
-            return Suite("iptv-app", "--test", "app", ("test-support",)), True, None
+            return Suite("iptv-app", "--test", "app", app_features), True, None
         if area == "src":
-            return Suite("iptv-app", "--lib", None, ("test-support",)), False, None
+            return Suite("iptv-app", "--lib", None, app_features), False, None
         return None, False, f"unsupported iptv-app scope: {rel_path}"
 
     if crate == "iptv-runtime":
@@ -655,6 +658,7 @@ def select_changed_tests(
     max_tests: int,
     part: str | None = None,
     target_env_override: TargetEnv | None = None,
+    app_features: tuple[str, ...] = ("test-support",),
 ) -> Selection:
     if not base or base.startswith("-"):
         raise ValueError(f"invalid --base ref: {base!r}")
@@ -695,7 +699,7 @@ def select_changed_tests(
         if status.startswith("D"):
             unsupported.append(f"deleted file: {rel_path}")
             continue
-        suite, _, reason = classify_path(rel_path)
+        suite, _, reason = classify_path(rel_path, app_features)
         if suite is None:
             unsupported.append(reason or f"unsupported: {rel_path}")
             continue
@@ -978,6 +982,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS, help="Timeout per build/run in seconds")
     parser.add_argument("--max-tests", type=int, default=DEFAULT_MAX_TESTS, help="Maximum selected tests across suites")
     parser.add_argument("--repo", type=Path, default=ROOT, help="Repository root (default: this checkout)")
+    parser.add_argument(
+        "--app-features",
+        default="test-support",
+        help="Comma-separated Cargo features for iptv-app suites (default: test-support)",
+    )
     parser.add_argument("--cargo", default="cargo", help="Cargo executable name or path")
     return parser
 
@@ -1001,7 +1010,16 @@ def main(argv: list[str] | None = None) -> int:
                 "live::tests::partial_progress_resets_the_write_idle_deadline",
             ]}, [], [], 0)
         else:
-            selection = select_changed_tests(args.repo, args.base, args.max_tests, args.part)
+            app_features = tuple(
+                feat.strip() for feat in args.app_features.split(",") if feat.strip()
+            )
+            selection = select_changed_tests(
+                args.repo,
+                args.base,
+                args.max_tests,
+                args.part,
+                app_features=app_features,
+            )
     except (ValueError, RuntimeError) as exc:
         print(f"FAIL CLOSED: {exc}", file=sys.stderr)
         return 1

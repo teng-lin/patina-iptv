@@ -157,4 +157,5 @@ screens::settings_view	shell/mixed/settings.rs	1
 screens::sports_view	shell/app.rs	1
 screens::sports_view	shell/mixed/sports.rs	1
 screens::updates_view	shell/app.rs	1
+screens::updates_view	shell/mixed.rs	1
 screens::vod_view	shell/app.rs	1

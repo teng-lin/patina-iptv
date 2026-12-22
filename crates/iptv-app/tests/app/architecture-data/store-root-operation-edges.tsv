@@ -1293,6 +1293,7 @@ screens/settings_view/view.rs	stores::settings_screen::VpnAction
 screens/sports_view.rs	stores::sports::ChannelNotice
 screens/sports_view.rs	stores::sports::FixtureCoverage
 screens/sports_view.rs	stores::sports::GuideCoverage
+screens/sports_view.rs	stores::sports::HubHeader
 screens/sports_view.rs	stores::sports::HubHint
 screens/sports_view.rs	stores::sports::Pane
 screens/sports_view.rs	stores::sports::PlaybackIntent
@@ -1307,6 +1308,8 @@ screens/sports_view/agenda.rs	stores::sports::SportsStore
 screens/sports_view/model.rs	stores::sports::Pane
 screens/sports_view/model.rs	stores::sports::SportsControl
 screens/sports_view/model.rs	stores::sports::SportsStore
+screens/sports_view/model/pilot.rs	stores::sports::Pane
+screens/sports_view/model/pilot.rs	stores::sports::SportsControl
 screens/sports_view/timeline.rs	stores::sports::ChoiceOrder
 screens/sports_view/timeline.rs	stores::sports::Pane
 screens/sports_view/timeline.rs	stores::sports::SportsControl

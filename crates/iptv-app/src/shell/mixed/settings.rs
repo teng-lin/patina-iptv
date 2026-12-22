@@ -114,9 +114,12 @@ mod tests {
     use super::*;
     use crate::stores::fakes::settings as fake_settings;
     use crate::stores::ports::{BoxFuture, KeyboardPort, NoticePort, StoreNotice, TaskPort};
-    use crate::stores::settings_screen::{RowId, SettingsStore};
+    use crate::stores::settings_screen::{
+        EditorAction, RowId, SettingsStore, SharedWindowPort, SharedWindowState,
+    };
     use iptv_presentation::settings::screen::Offer;
-    use iptv_settings::Settings;
+    use iptv_settings::{Settings, Value};
+    use std::rc::Rc;
     use std::sync::Arc;
 
     #[derive(Clone, Default)]
@@ -130,6 +133,187 @@ mod tests {
     }
     impl KeyboardPort for Quiet {
         fn dismiss_keyboard(&self) {}
+    }
+
+    fn command(frame: &Frame, action: u32, input: &str) -> Command {
+        Command {
+            surface: frame.surface,
+            mount: frame.mount,
+            version: frame.version,
+            action,
+            input: input.to_owned(),
+        }
+    }
+
+    struct ConflictWindows {
+        shared: Rc<SharedWindowState>,
+        key: &'static str,
+        owners: [Owner; 2],
+        mixed: SettingsStore,
+        native: SettingsStore,
+        frame: Memo<Frame>,
+    }
+
+    impl ConflictWindows {
+        fn new(page: &str, key: &'static str) -> Self {
+            let shared = Rc::new(SharedWindowState::default());
+            let make_window = |surface| {
+                nsh_core::element::create_root(|| {
+                    let store = SettingsStore::new(
+                        SharedWindowPort(Rc::clone(&shared)),
+                        NoTasks,
+                        Quiet,
+                        Quiet,
+                        fake_settings::hooks(),
+                    );
+                    store.open();
+                    let page = store.shown_pages().iter().position(|&p| p == page).unwrap();
+                    store.tap_page(page);
+                    bind(surface, Model::mount(store), TouchHook::new(|| {}));
+                    store
+                })
+            };
+            let (owner_a, mixed) = make_window(0);
+            let (owner_b, native) = make_window(1);
+            let frame = Sessions::<Model>::frame(0);
+            let pages = frame.get_untracked();
+            let row = pages
+                .rows
+                .iter()
+                .find(|r| r.id == format!("row-{key}"))
+                .unwrap();
+            command(&pages, row.action, "").dispatch(InputSource::Press);
+            native.tap_row(RowId::Key(key));
+            Self {
+                shared,
+                key,
+                owners: [owner_a, owner_b],
+                mixed,
+                native,
+                frame,
+            }
+        }
+
+        fn assert_committed(&self, value: &Value, revision: u64) {
+            assert_eq!(&self.shared.settings.borrow().get(self.key).unwrap(), value);
+            assert_eq!(
+                self.shared
+                    .key_revisions
+                    .borrow()
+                    .get(self.key)
+                    .copied()
+                    .unwrap_or(0),
+                revision
+            );
+        }
+
+        fn check_duplicate_and_retry(
+            &self,
+            stale: &Frame,
+            action: impl Fn(&Frame) -> u32,
+            input: &str,
+            peer: Value,
+            local: Value,
+        ) {
+            self.mixed.on_external_changed();
+            self.assert_committed(&peer, 1);
+            assert_eq!(
+                self.frame.get_untracked().version,
+                stale.version,
+                "the first save still needs to report the conflict"
+            );
+            nsh_core::element::batch(|| {
+                command(stale, action(stale), input).dispatch(InputSource::Press);
+                self.assert_committed(&peer, 1);
+                assert_eq!(self.shared.raw_notices.borrow().len(), 1);
+                // No frame read or newer callback between the two deliveries.
+                command(stale, action(stale), input).dispatch(InputSource::Press);
+            });
+            self.assert_committed(&peer, 1);
+            assert_eq!(self.shared.raw_notices.borrow().len(), 1);
+            let retry = self.frame.get_untracked();
+            assert_eq!(retry.form, stale.form);
+            assert!(retry.version > stale.version);
+            assert_eq!(retry.mount, stale.mount);
+            command(&retry, action(&retry), input).dispatch(InputSource::Press);
+            self.assert_committed(&local, 2);
+            assert_eq!(self.frame.get_untracked().form, "pages");
+        }
+    }
+
+    impl Drop for ConflictWindows {
+        fn drop(&mut self) {
+            for owner in self.owners {
+                owner.dispose();
+            }
+        }
+    }
+
+    #[test]
+    fn duplicate_number_commit_cannot_overwrite_peer_after_conflict() {
+        let rt = nsh_core::element::Runtime::default();
+        let _guard = rt.enter();
+        let windows = ConflictWindows::new("general", "history.recent_count");
+        windows.assert_committed(&Value::Int(10), 0);
+        let initial = windows.frame.get_untracked();
+        assert_eq!(initial.form, "number");
+        command(&initial, initial.plus, "").dispatch(InputSource::Press);
+        let stale = windows.frame.get_untracked();
+        assert_ne!(stale.amount, initial.amount);
+        assert_eq!(stale.amount, windows.mixed.number_editor().unwrap().shown);
+        windows.native.editor_action(EditorAction::Step(10));
+        windows.native.editor_action(EditorAction::Commit);
+        assert!(windows.native.number_editor().is_none());
+        windows.check_duplicate_and_retry(&stale, |f| f.commit, "", Value::Int(20), Value::Int(11));
+    }
+
+    #[test]
+    fn duplicate_choice_pick_cannot_overwrite_peer_after_conflict() {
+        let rt = nsh_core::element::Runtime::default();
+        let _guard = rt.enter();
+        let windows = ConflictWindows::new("appearance", "appearance.selection_style");
+        windows.assert_committed(&Value::choice("accent_fill"), 0);
+        let stale = windows.frame.get_untracked();
+        assert_eq!(stale.form, "choice");
+        assert!(stale.options[0].active);
+        windows.native.editor_action(EditorAction::Pick(1));
+        windows.check_duplicate_and_retry(
+            &stale,
+            |f| f.options[0].action,
+            "",
+            Value::choice("neutral_fill"),
+            Value::choice("accent_fill"),
+        );
+    }
+
+    #[test]
+    fn duplicate_unchanged_text_commit_cannot_overwrite_peer_after_conflict() {
+        let rt = nsh_core::element::Runtime::default();
+        let _guard = rt.enter();
+        let windows = ConflictWindows::new("appearance", "channels.strip_prefixes");
+        windows.assert_committed(&Value::text(""), 0);
+        let stale = windows.frame.get_untracked();
+        assert_eq!(stale.form, "text");
+        assert!(stale.initial.is_empty());
+        // An unrelated peer update must not invalidate an unchanged text editor.
+        windows.native.editor_action(EditorAction::Cancel);
+        windows
+            .native
+            .tap_row(RowId::Key("channels.show_hidden_group_channels"));
+        windows.mixed.on_external_changed();
+        assert_eq!(windows.frame.get_untracked().version, stale.version);
+        windows.native.tap_row(RowId::Key(windows.key));
+        windows
+            .native
+            .editor_action(EditorAction::SetText("Peer".into()));
+        windows.native.editor_action(EditorAction::Commit);
+        windows.check_duplicate_and_retry(
+            &stale,
+            |f| f.commit,
+            "",
+            Value::text("Peer"),
+            Value::text(""),
+        );
     }
 
     #[test]

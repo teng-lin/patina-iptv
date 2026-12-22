@@ -738,6 +738,47 @@ class RepeatChangedTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("ambiguous", err.lower())
 
+    def test_app_features_selects_mixed_pilot_tests_when_requested(self):
+        base = _commit_files(
+            self.repo,
+            {
+                "crates/iptv-app/Cargo.toml": (
+                    "[package]\nname = \"iptv-app\"\n\n"
+                    "[features]\n"
+                    "test-support = []\n"
+                    "mixed-screens = []\n"
+                    "mixed-pilot = [\"mixed-screens\", \"test-support\"]\n"
+                ),
+                "crates/iptv-app/tests/app/main.rs": "mod desk;\n",
+                "crates/iptv-app/tests/app/desk.rs": (
+                    "#[test]\nfn normal_case() {}\n"
+                    "#[cfg(feature = \"mixed-pilot\")]\n#[test]\nfn pilot_case() {}\n"
+                ),
+            },
+            "base",
+        )
+        _commit_files(
+            self.repo,
+            {
+                "crates/iptv-app/tests/app/desk.rs": (
+                    "#[test]\nfn normal_case() {}\n"
+                    "#[cfg(feature = \"mixed-pilot\")]\n#[test]\nfn pilot_case() { assert!(true); }\n"
+                ),
+            },
+            "edit pilot test",
+        )
+        code, out, err = self._run_cli("--base", base, "--runs", "2", "--dry-run")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Inactive-target tests skipped:", out)
+        self.assertIn("desk::pilot_case", out)
+
+        code, out, err = self._run_cli(
+            "--base", base, "--runs", "2", "--dry-run", "--app-features", "mixed-pilot"
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("--features mixed-pilot", out)
+        self.assertIn("* desk::pilot_case", out)
+
 
 if __name__ == "__main__":
     unittest.main()

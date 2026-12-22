@@ -155,6 +155,16 @@ fn start_with(
     streams: i64,
     recordings: usize,
 ) -> Fixture {
+    start_with_store(home, settings, streams, recordings, |_| {})
+}
+
+fn start_with_store(
+    home: crate::isolated::Home,
+    settings: impl FnOnce(&mut iptv_settings::Settings),
+    streams: i64,
+    recordings: usize,
+    prepare_store: impl FnOnce(&mut iptv_store_sqlite::Store),
+) -> Fixture {
     let server = Server::start(&[(
         "/player_api.php",
         r#"{"info": {"name": "Generated Voyage"}, "episodes": {}}"#.into(),
@@ -248,6 +258,7 @@ fn start_with(
             )
             .unwrap();
     }
+    prepare_store(&mut store);
     drop(store);
 
     #[cfg(feature = "mixed-pilot")]
@@ -2803,6 +2814,355 @@ fn mixed_settings_pages_route_other_and_cancel_vpn_import() {
     step(app.press("id:tsx-settings >> id:row-vpn.setup_phone"));
     step(app.press("id:vpn-phone-setup >> role:button[Cancel]"));
     step(app.wait_for("id:tsx-settings >> id:row-vpn.enter_link"));
+}
+
+/// A replacement window gets a fresh Recordings control bar in the freed
+/// surface. Closing that bar must leave the other window's controls mounted.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_with(home, |_| {}, 3, 2);
+    let database = fixture._home.data_dir().join("iptv.sqlite");
+    let app = &mut fixture.app;
+    for surface in 1..iptv_core::multiview::MAX_SURFACES {
+        step(app.press_key("mod+n"));
+        step(app.wait_for(&format!("id:auxiliary-player-{surface} >> id:guide-ui")));
+    }
+    let controls = |id| format!("id:auxiliary-player-{id} >> id:recordings-close");
+    open_window_rail_item(app, "id:app-ui", "Recordings");
+    step(app.wait_for("id:app-ui >> id:tsx-recordings >> id:recordings-close"));
+    for id in [1, 2, 3] {
+        open_window_rail_item(app, &format!("id:auxiliary-player-{id}"), "Recordings");
+        step(app.wait_for(&controls(id)));
+    }
+    // Open the TSX action menu for a specific synthetic job, cancel its schedule,
+    // then request deletion through the same mounted controls.
+    let peer = "id:auxiliary-player-3 >> id:recordings-screen";
+    let more = format!("{peer} >> role:button[/^More options for Generated recording 02/]");
+    let header = format!("{peer} >> id:recordings-pilot-header");
+    let dialog = format!("{peer} >> id:recording-delete-confirmation");
+    step(app.press(&more));
+    step(app.press(&format!("{header} >> role:button[Cancel recording]")));
+    step(app.wait_for(&format!(
+        "{peer} >> label:/^Delete recording · Generated recording 02/"
+    )));
+    step(app.press(&more));
+    step(app.press(&format!("{header} >> role:button[Delete recording]")));
+    step(app.wait_until(
+        "delete confirmation is mounted",
+        Duration::from_secs(5),
+        |screen| {
+            screen.matches(&dialog).unwrap()
+                || screen
+                    .matches(&format!("{peer} >> id:recordings-pilot-confirm"))
+                    .unwrap()
+        },
+    ));
+    assert!(
+        app.screen().matches(&dialog).unwrap(),
+        "confirmation must use the native modal"
+    );
+    assert!(
+        app.screen()
+            .accessibility(Some(&format!("{peer} >> id:recording-job >> nth=0")))
+            .unwrap()
+            .is_none()
+    );
+    assert!(!app.screen().matches(&controls(3)).unwrap());
+    assert!(app.screen().matches(&controls(1)).unwrap());
+    // Keyboard Select initially chooses Cancel, as in the native renderer.
+    let confirm_delete_btn = format!("{dialog} >> role:button[Delete recording]");
+    step(app.press_key("enter"));
+    step(app.wait_for_gone(&dialog, Duration::from_secs(5)));
+    step(app.wait_for(&header));
+    // Reopening delete confirmation on the same row proves Cancel kept the job
+    // non-busy and actionable rather than queuing an asynchronous delete.
+    let delete_row = format!("{peer} >> label:/^Delete recording · Generated recording 02/");
+    step(app.wait_for(&delete_row));
+    step(app.press(&delete_row));
+    step(app.wait_for(&dialog));
+    step(app.wait_for(&format!("{dialog} >> text:Generated recording 02")));
+    step(app.press(&confirm_delete_btn));
+    step(app.wait_for_gone(&dialog, Duration::from_secs(5)));
+    step(app.wait_outside(
+        "only the confirmed recording is deleted",
+        Duration::from_secs(10),
+        || {
+            let store = crate::isolated::open_database(&database).unwrap();
+            store
+                .recording_job(iptv_core::recording::JobId(891))
+                .unwrap()
+                .is_none()
+                && store
+                    .recording_job(iptv_core::recording::JobId(890))
+                    .unwrap()
+                    .is_some()
+        },
+    ));
+    step(app.wait_for_gone(
+        &format!("{peer} >> label:/^Delete recording · Generated recording 02/"),
+        Duration::from_secs(5),
+    ));
+    step(app.press_window_close("player-window-2"));
+    step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(5)));
+    step(app.press("id:app-ui >> id:recordings-close"));
+    step(app.wait_for_gone("id:app-ui >> id:recordings-screen", Duration::from_secs(5)));
+    step(app.press("id:app-ui >> text:All channels"));
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-4 >> id:guide-ui"));
+    open_window_rail_item(app, "id:auxiliary-player-4", "Recordings");
+    step(app.wait_for(&controls(4)));
+    step(app.press(&controls(4)));
+    step(app.wait_for("id:auxiliary-player-4 >> id:guide-ui"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-4 >> id:recordings-screen",
+        Duration::from_secs(5),
+    ));
+    assert!(app.screen().matches(&controls(3)).unwrap());
+    step(app.press(&controls(3)));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-3 >> id:recordings-screen",
+        Duration::from_secs(5),
+    ));
+    step(app.press(&controls(1)));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:recordings-screen",
+        Duration::from_secs(5),
+    ));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_with_store(
+        home,
+        |_| {},
+        3,
+        2,
+        |store| {
+            assert!(
+                store
+                    .transition_recording(
+                        iptv_core::recording::JobId(891),
+                        iptv_core::recording::Status::Scheduled,
+                        iptv_core::recording::Status::Completed,
+                        4096,
+                        "",
+                    )
+                    .unwrap()
+            );
+        },
+    );
+
+    let app = &mut fixture.app;
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+
+    open_window_rail_item(app, "id:app-ui", "Recordings");
+    step(app.wait_for("id:app-ui >> id:tsx-recordings >> id:recordings-close"));
+    open_window_rail_item(app, "id:auxiliary-player-1", "Recordings");
+    let peer = "id:auxiliary-player-1 >> id:recordings-screen";
+    let header = format!("{peer} >> id:recordings-pilot-header");
+    let dialog = format!("{peer} >> id:recording-delete-confirmation");
+    step(app.wait_for(&format!("{peer} >> id:recordings-close")));
+
+    // Open the action strip for the completed recording in the peer window.
+    let more = format!("{peer} >> role:button[/^More options for Generated recording 02/]");
+    step(app.press(&more));
+
+    let play_btn = format!("{header} >> role:button[Play recording]");
+    let restart_btn = format!("{header} >> role:button[Play from beginning]");
+    let delete_btn = format!("{header} >> role:button[Delete recording]");
+    step(app.wait_for(&play_btn));
+    step(app.wait_for(&restart_btn));
+    step(app.wait_for(&delete_btn));
+
+    let bg_of = |app: &Headless, sel: &str| {
+        app.screen()
+            .view_style(sel)
+            .unwrap()
+            .unwrap()
+            .background_color
+    };
+    let selected_of =
+        |app: &Headless, sel: &str| app.screen().accessibility_state(sel).unwrap().selected;
+
+    // Initial keyboard cursor highlights Play (index 0); Restart and Delete are unselected.
+    let play_selected_bg = bg_of(app, &play_btn);
+    let restart_unselected_bg = bg_of(app, &restart_btn);
+    let delete_unselected_bg = bg_of(app, &delete_btn);
+    assert!(selected_of(app, &play_btn));
+    assert!(!selected_of(app, &restart_btn));
+    assert!(!selected_of(app, &delete_btn));
+    assert_ne!(
+        play_selected_bg, restart_unselected_bg,
+        "selected keyboard action must have a visibly distinct highlight fill"
+    );
+
+    // Move keyboard cursor Down -> Play from beginning is visibly highlighted.
+    step(app.press_key("down"));
+    assert!(!selected_of(app, &play_btn));
+    assert!(selected_of(app, &restart_btn));
+    assert!(!selected_of(app, &delete_btn));
+    assert_eq!(bg_of(app, &play_btn), restart_unselected_bg);
+    assert_eq!(bg_of(app, &restart_btn), play_selected_bg);
+
+    // Move keyboard cursor Down again -> Delete recording is visibly highlighted
+    // with a distinct destructive focus fill; main window Recordings stays isolated.
+    step(app.press_key("down"));
+    assert!(!selected_of(app, &play_btn));
+    assert!(!selected_of(app, &restart_btn));
+    assert!(selected_of(app, &delete_btn));
+    assert_ne!(
+        bg_of(app, &delete_btn),
+        delete_unselected_bg,
+        "selected destructive action must visibly change fill"
+    );
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-recordings >> id:recordings-close")
+            .unwrap(),
+        "main window Recordings panel remains isolated"
+    );
+
+    // Pressing Enter invokes the visibly highlighted Delete recording action and
+    // opens the native confirmation dialog only in the peer window.
+    step(app.press_key("enter"));
+    step(app.wait_for(&dialog));
+    assert!(!app.screen().matches(&header).unwrap());
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-recordings >> id:recordings-close")
+            .unwrap()
+    );
+
+    // Native modal defaults to Cancel on Enter; dismissing restores TSX actions.
+    // Re-opening actions via keyboard ("m") resets cursor to Play recording, and
+    // pointer click on unselected Delete recording still opens confirmation.
+    step(app.press_key("enter"));
+    step(app.wait_for_gone(&dialog, Duration::from_secs(5)));
+    step(app.wait_for(&header));
+    step(app.press_key("m"));
+    step(app.wait_for(&delete_btn));
+    assert!(selected_of(app, &play_btn));
+    assert!(!selected_of(app, &delete_btn));
+    step(app.press(&delete_btn));
+    step(app.wait_for(&dialog));
+    step(app.press_key("enter"));
+    step(app.wait_for_gone(&dialog, Duration::from_secs(5)));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn search_chrome_is_independent_across_desktop_windows_and_surface_reuse() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let lab = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let main = "id:app-ui";
+    let peer2 = "id:auxiliary-player-2";
+    let peer3 = "id:auxiliary-player-3";
+    let reused = "id:auxiliary-player-4";
+
+    for surface in 1..iptv_core::multiview::MAX_SURFACES {
+        step(app.press_key("mod+n"));
+        step(app.wait_for(&format!("id:auxiliary-player-{surface} >> id:guide-ui")));
+    }
+
+    let scope = |window: &str, item: &str| format!("{window} >> id:search-screen >> {item}");
+    let status = |window: &str, query: &str| {
+        let status = if lab { "id:tsx-search-status >> " } else { "" };
+        scope(window, &format!("{status}text:Nothing found for “{query}”"))
+    };
+    let open = |app: &mut Headless, window| {
+        open_window_rail_item(app, window, "Search");
+        let heading = if lab { "id:tsx-search-history >> " } else { "" };
+        step(app.wait_for(&scope(
+            window,
+            &format!("{heading}text:/^(No recent searches yet|Recent searches)$/"),
+        )));
+        if lab {
+            step(app.wait_for(&scope(window, "id:tsx-search-title >> text:Search")));
+            step(app.wait_for(&scope(window, "id:tsx-search-hint")));
+        }
+    };
+    let search = |app: &mut Headless, window, query| {
+        step(app.type_text(&scope(window, "id:search-field"), query));
+        step(app.run_for(Duration::from_millis(200)));
+        step(app.wait_for(&status(window, query)));
+    };
+    let windows = [
+        ("id:auxiliary-player-1", "absent first"),
+        (peer2, "absent second"),
+        (peer3, "absent third"),
+        (main, "absent main"),
+    ];
+    for (window, query) in windows {
+        open(app, window);
+        search(app, window, query);
+    }
+
+    // Use an actionable switch even when the synthetic query has no hits.
+    let filter = "role:switch[Finished programs without replay]";
+    let peer3_filter = scope(peer3, filter);
+    step(app.press(&peer3_filter));
+    step(app.wait_until(
+        "peer 3 enables its filter",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .accessibility_state(&peer3_filter)
+                .is_ok_and(|state| state.checked == Some(nsh_core::Checked::True))
+        },
+    ));
+    let peer2_filter = scope(peer2, filter);
+    assert_eq!(
+        app.screen()
+            .accessibility_state(&peer2_filter)
+            .unwrap()
+            .checked,
+        Some(nsh_core::Checked::False)
+    );
+    step(app.run_for(Duration::from_millis(200)));
+    for (window, query) in windows {
+        step(app.wait_for(&status(window, query)));
+    }
+
+    // Closing the host while Search is open must dispose only its own binding.
+    step(app.press_window_close("player-window-2"));
+    step(app.wait_for_gone(peer2, Duration::from_secs(5)));
+    step(app.wait_for(&status(peer3, "absent third")));
+
+    // Open from the main Guide, then exercise surface 2 under its new window ID.
+    let close = if lab {
+        "id:tsx-search-close"
+    } else {
+        "role:button[/^Close$/]"
+    };
+    step(app.press(&scope(main, close)));
+    step(app.wait_for_gone(
+        &format!("{main} >> id:search-screen"),
+        Duration::from_secs(5),
+    ));
+    step(app.press(&format!("{main} >> text:All channels")));
+    step(app.press_key("mod+n"));
+    step(app.wait_for(&format!("{reused} >> id:guide-ui")));
+    open(app, reused);
+    search(app, reused, "absent replacement");
+    step(app.press(&scope(reused, close)));
+    step(app.wait_for_gone(
+        &format!("{reused} >> id:search-screen"),
+        Duration::from_secs(5),
+    ));
+    step(app.wait_for(&status(peer3, "absent third")));
 }
 
 #[cfg(feature = "mixed-pilot")]

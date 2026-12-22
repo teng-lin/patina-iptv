@@ -1,12 +1,12 @@
 //! Versioned display data for the Recordings mixed-pilot control bar.
 //!
-//! Action indices are scoped to a single projection; `JobId` and `DeleteChoice`
-//! stay private on the Rust side.
+//! Action indices are scoped to one projection; `JobId` stays private on the Rust side.
+//! Delete confirmation uses the native dialog.
 
 use iptv_core::recording::Status;
 use nsh_core::prelude::*;
 
-use super::super::{action_label, status, translated_reason};
+use super::super::{action_label, action_selected, status, translated_reason};
 use super::{Action, Model};
 use crate::kit::i18n::tr;
 
@@ -29,6 +29,7 @@ pub struct RecordingsActionItem {
     pub title: String,
     pub disabled: bool,
     pub destructive: bool,
+    pub selected: bool,
     pub action: u32,
 }
 
@@ -47,11 +48,6 @@ pub struct RecordingsFrame {
     pub focused_status: String,
     pub focused_busy: bool,
     pub actions: Vec<RecordingsActionItem>,
-    pub confirming_delete: bool,
-    pub confirm_title: String,
-    pub confirm_message: String,
-    pub confirm_delete: u32,
-    pub confirm_cancel: u32,
 }
 
 impl Model {
@@ -67,21 +63,21 @@ impl Model {
         };
 
         let close = register(Action::Close);
-        let (total, active, error, focused, delete_choice, actions_open) = store.read_screen(|s| {
-            let total = s.visible().count() as u32;
-            let active = s
-                .visible()
-                .filter(|job| job.status == Status::Recording)
-                .count() as u32;
-            let error = s
-                .error
-                .as_ref()
-                .map(|message| translated_reason(message).to_owned())
-                .unwrap_or_default();
-            let focused = s.focused().map(|job| (job.clone(), s.row_busy(job.id)));
-            let delete_choice = s.delete_choice();
-            (total, active, error, focused, delete_choice, s.actions)
-        });
+        let (total, active, error, focused, actions_open, selected_action) =
+            store.read_screen(|s| {
+                let total = s.visible().count() as u32;
+                let active = s
+                    .visible()
+                    .filter(|job| job.status == Status::Recording)
+                    .count() as u32;
+                let error = s
+                    .error
+                    .as_ref()
+                    .map(|message| translated_reason(message).to_owned())
+                    .unwrap_or_default();
+                let focused = s.focused().map(|job| (job.clone(), s.row_busy(job.id)));
+                (total, active, error, focused, s.actions, s.action)
+            });
 
         let status_summary = if active > 0 {
             format!(
@@ -103,23 +99,12 @@ impl Model {
             ..RecordingsFrame::default()
         };
 
-        if let Some(choice) = delete_choice {
-            frame.confirming_delete = true;
-            frame.confirm_title = tr("Delete this recording permanently?").to_owned();
-            frame.confirm_message = focused
-                .as_ref()
-                .map(|(job, _)| job.request.title.clone())
-                .unwrap_or_default();
-            frame.confirm_delete = register(Action::ConfirmDelete(choice));
-            frame.confirm_cancel = register(Action::CancelDelete(choice));
-        }
-
         if let Some((job, busy)) = focused {
             frame.focused_title = job.request.title.clone();
             frame.focused_status = status(store, &job).to_owned();
             frame.focused_busy = busy;
-            if actions_open && !frame.confirming_delete {
-                for recording_action in store.actions_for(&job) {
+            if actions_open {
+                for (index, recording_action) in store.actions_for(&job).into_iter().enumerate() {
                     let action_id = register(Action::Row(job.id, recording_action));
                     let destructive = matches!(
                         recording_action,
@@ -132,6 +117,7 @@ impl Model {
                         title: action_label(recording_action).to_owned(),
                         disabled: busy,
                         destructive,
+                        selected: action_selected(selected_action, index),
                         action: action_id,
                     });
                 }
