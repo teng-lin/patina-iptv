@@ -18,6 +18,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import package_check  # noqa: E402
+from mixed.macos import package as macos_package
+from mixed.windows import preflight as windows_preflight
 
 
 class PackageCheckNegativeControls(unittest.TestCase):
@@ -122,11 +124,82 @@ class ReleasePackageCheck(unittest.TestCase):
     def write_manifest(self):
         (self.root / "artifact.json").write_text(json.dumps(self.manifest))
 
-    def snapshot(self):
+    def snapshot(self, **kwargs):
         self.write_manifest()
         return package_check.snapshot_release_binary(
-            self.binary, self.bundle, self.root / "snapshot"
+            self.binary, self.bundle, self.root / "snapshot", **kwargs,
         )
+
+    def select_screens(self):
+        self.bundle.write_bytes(b"/* Lab screen bundle */")
+        self.binary.write_bytes(b"\x7fELF" + self.bundle.read_bytes())
+        self.manifest.update(
+            entry="mixed/Lab.tsx",
+            features=["mixed-ui", "mixed-screens"],
+            binary_sha256=hashlib.sha256(self.binary.read_bytes()).hexdigest(),
+            bundle_sha256=hashlib.sha256(self.bundle.read_bytes()).hexdigest(),
+        )
+
+    def test_settings_release_rejects_screens_and_wrong_entry(self):
+        self.select_screens()
+        with self.assertRaisesRegex(ValueError, "Settings-only"):
+            self.snapshot()
+        self.manifest["features"] = ["mixed-ui"]
+        with self.assertRaisesRegex(ValueError, "entry"):
+            self.snapshot()
+
+    def test_existing_settings_manifest_accepts_explicit_settings_entry(self):
+        self.manifest["entry"] = "mixed/App.tsx"
+        self.assertEqual(self.snapshot().read_bytes(), self.binary.read_bytes())
+
+    def test_screens_require_explicit_entry_and_production_features(self):
+        self.select_screens()
+        self.assertEqual(self.snapshot(screens=True).read_bytes(), self.binary.read_bytes())
+        for key, value in (
+            ("entry", "mixed/App.tsx"),
+            ("entry", None),
+            ("features", ["mixed-ui"]),
+            ("features", ["mixed-screens"]),
+            ("features", ["mixed-ui", "mixed-screens", "test-support"]),
+            ("features", ["mixed-ui", "mixed-screens", "mixed-pilot"]),
+            ("profile", "debug"),
+            ("debug_assertions", True),
+            ("opt_level", "0"),
+            ("binary", "wrong"),
+        ):
+            with self.subTest(key=key, value=value):
+                original = self.manifest[key]
+                self.manifest[key] = value
+                with self.assertRaises(ValueError):
+                    self.snapshot(screens=True)
+                self.manifest[key] = original
+        self.manifest.pop("entry")
+        with self.assertRaisesRegex(ValueError, "entry"):
+            self.snapshot(screens=True)
+
+    def test_screens_reject_stale_binary_and_bundle(self):
+        self.select_screens()
+        self.binary.write_bytes(self.binary.read_bytes() + b"replacement")
+        with self.assertRaisesRegex(ValueError, "binary SHA-256"):
+            self.snapshot(screens=True)
+        self.binary.write_bytes(b"\x7fELF" + self.bundle.read_bytes())
+        self.bundle.write_bytes(b"/* settings bundle */")
+        with self.assertRaisesRegex(ValueError, "bundle SHA-256"):
+            self.snapshot(screens=True)
+
+    def test_other_desktop_release_consumers_reject_screen_artifacts(self):
+        self.select_screens()
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError, "Settings-only"):
+            macos_package.verify_release_inputs(self.binary, self.binary, self.bundle)
+        self.manifest["binary"] = "patina.exe"
+        self.write_manifest()
+        errors = []
+        windows_preflight._check_release_artifact(
+            self.root / "artifact.json", self.binary.read_bytes(), self.bundle.read_bytes(), errors,
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("Settings-only", errors[0])
 
     def test_release_snapshot_matches_verified_input(self):
         snapshot = self.snapshot()
@@ -165,6 +238,13 @@ class ReleasePackageCheck(unittest.TestCase):
             )
 
     def test_release_cli_packages_verified_artifact_twice(self):
+        self.exercise_release_cli(screens=False)
+
+    def test_screens_cli_packages_verified_lab_artifact_twice(self):
+        self.select_screens()
+        self.exercise_release_cli(screens=True)
+
+    def exercise_release_cli(self, *, screens):
         self.write_manifest()
         pin = self.root / "pin.json"
         pin.write_text(json.dumps({"library_sha256": hashlib.sha256(b"synthetic runtime").hexdigest()}))
@@ -183,8 +263,24 @@ class ReleasePackageCheck(unittest.TestCase):
             "--mpv-lib", str(mpv), "--work-dir", str(work), "--skip-launch",
         ]
 
-        def fake_bundle(_cli, stage):
-            return Path(shutil.copy2(self.bundle, stage / "bundle.js"))
+        expected_entry = "mixed/Lab.tsx" if screens else "mixed/App.tsx"
+        if screens:
+            argv.append("--screens")
+        nsh_cli = self.root / "synthetic-nsh"
+        argv.extend(["--nsh-cli", str(nsh_cli)])
+        archive_name = (
+            "Patina-mixed-screens-release-linux-x86_64.tar.gz"
+            if screens else "Patina-mixed-release-linux-x86_64.tar.gz"
+        )
+
+        def fake_nsh(cmd, **kwargs):
+            self.assertEqual(cmd[0], str(nsh_cli))
+            self.assertEqual(cmd[2], expected_entry)
+            self.assertTrue(kwargs["check"])
+            if cmd[1] == "build":
+                shutil.copy2(self.bundle, Path(cmd[-1]) / "bundle.js")
+            else:
+                self.assertEqual(cmd[1], "check")
 
         def fake_readelf_or_ldd(cmd, **kwargs):
             if cmd[0] == "readelf":
@@ -199,7 +295,7 @@ class ReleasePackageCheck(unittest.TestCase):
 
         with (
             mock.patch("sys.argv", argv),
-            mock.patch.object(package_check, "build_tsx_bundle", side_effect=fake_bundle),
+            mock.patch.object(subprocess, "run", side_effect=fake_nsh) as nsh,
             mock.patch.object(shutil, "which", return_value=None),
             mock.patch.object(subprocess, "check_output", side_effect=fake_readelf_or_ldd),
             contextlib.redirect_stdout(io.StringIO()) as output,
@@ -207,7 +303,12 @@ class ReleasePackageCheck(unittest.TestCase):
             self.assertEqual(package_check.main(), 0)
             self.assertEqual(package_check.main(), 0)
             self.assertEqual(output.getvalue().count("VERIFIED_PROFILE=release"), 2)
-            archives = sorted(work.glob("release-*/Patina-mixed-release-linux-x86_64.tar.gz"))
+            self.assertEqual(output.getvalue().count(f"VERIFIED_ENTRY={expected_entry}"), 2)
+            self.assertEqual(
+                [call.args[0][1:3] for call in nsh.call_args_list],
+                [["check", expected_entry], ["build", expected_entry]] * 2,
+            )
+            archives = sorted(work.glob(f"release-*/{archive_name}"))
             self.assertEqual(len(archives), 2)
             for archive in archives:
                 with tarfile.open(archive) as tar:
@@ -220,12 +321,20 @@ class ReleasePackageCheck(unittest.TestCase):
                 package_check.main()
             self.assertEqual(sorted(work.glob("release-*/*.tar.gz")), archives)
 
+            # Matching manifest digests alone cannot replace the embedded bundle check.
+            self.binary.write_bytes(b"\x7fELF/* different entry */")
+            self.manifest["binary_sha256"] = hashlib.sha256(self.binary.read_bytes()).hexdigest()
+            self.write_manifest()
+            with self.assertRaisesRegex(ValueError, "does not embed"):
+                package_check.main()
+            self.assertEqual(sorted(work.glob("release-*/*.tar.gz")), archives)
+
     def test_default_cli_preserves_binary_environment_and_archive_name(self):
         argv = ["package_check.py", "--work-dir", str(self.root / "debug"), "--skip-launch"]
         with (
             mock.patch("sys.argv", argv),
             mock.patch.dict("os.environ", {"PATINA_LINUX_MIXED_BINARY": str(self.binary)}),
-            mock.patch.object(package_check, "build_tsx_bundle", return_value=self.bundle),
+            mock.patch.object(package_check, "build_tsx_bundle", return_value=self.bundle) as build,
             mock.patch.object(package_check, "verify_embedded_binary", return_value=[]) as verify,
             mock.patch.object(package_check, "stage_package") as stage,
         ):
@@ -233,9 +342,26 @@ class ReleasePackageCheck(unittest.TestCase):
             stage.side_effect = ValueError("stage checkpoint")
             with self.assertRaisesRegex(ValueError, "stage checkpoint"):
                 package_check.main()
+        self.assertEqual(build.call_args.args[2], "mixed/App.tsx")
         verify.assert_called_once_with(self.binary, self.bundle)
         self.assertEqual(stage.call_args.args[0], self.binary)
         self.assertEqual(stage.call_args.args[3].name, "Patina-mixed-linux-x86_64.tar.gz")
+
+    def test_screens_require_explicit_release_profile_and_binary(self):
+        for args, message in (
+            (["--screens", "--binary", str(self.binary)], "requires --profile release"),
+            (["--screens", "--profile", "release"], "requires explicit --binary"),
+        ):
+            with (
+                self.subTest(args=args),
+                mock.patch("sys.argv", ["package_check.py", *args]),
+                mock.patch.dict("os.environ", {"PATINA_LINUX_MIXED_BINARY": str(self.binary)}),
+                contextlib.redirect_stderr(io.StringIO()) as stderr,
+            ):
+                with self.assertRaises(SystemExit) as error:
+                    package_check.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn(message, stderr.getvalue())
 
     def test_release_requires_explicit_binary_even_with_environment_default(self):
         with mock.patch.dict("os.environ", {"PATINA_LINUX_MIXED_BINARY": str(self.binary)}):

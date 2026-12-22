@@ -1,6 +1,7 @@
 import { nativeModule, Text, View } from "nsh";
 
 import type { RecordingsActionItem, RecordingsFrame } from "./native";
+import { PATINA_THEME } from "./settingsTheme";
 
 const { RecordingsPilot } = nativeModule<typeof import("./native")>("patina/desktop");
 
@@ -19,36 +20,56 @@ export function Recordings(panel: RecordingsFrame) {
     id: string,
     title: string,
     action: number,
-    opts?: { disabled?: boolean; destructive?: boolean },
-  ) => (
-    <View
-      testID={id}
-      accessible
-      role="button"
-      accessibilityLabel={title}
-      disabled={opts?.disabled}
-      onPress={() => send(action)}
-      style={{
-        backgroundColor: opts?.destructive ? "#5A2424" : "#1B2631",
-        padding: 8,
-        borderRadius: 6,
-      }}
-    >
-      <Text
+    opts?: { disabled?: boolean; destructive?: boolean; selected?: boolean },
+  ) => {
+    const selected = Boolean(opts?.selected);
+    const backgroundColor = selected
+      ? opts?.destructive
+        ? PATINA_THEME.error
+        : PATINA_THEME.focusedCell
+      : opts?.destructive
+        ? "#5A2424"
+        : "#1B2631";
+    const color = opts?.disabled
+      ? "#8094A8"
+      : selected
+        ? opts?.destructive
+          ? PATINA_THEME.errorFocused
+          : PATINA_THEME.focusedText
+        : "#E8EDF0";
+
+    return (
+      <View
+        testID={id}
+        accessible
+        role="button"
+        accessibilityLabel={title}
+        accessibilityState={opts?.selected === undefined ? undefined : { selected }}
+        disabled={opts?.disabled}
+        onPress={() => send(action)}
         style={{
-          fontSize: 15,
-          color: opts?.disabled ? "#8094A8" : "#E8EDF0",
+          backgroundColor,
+          padding: 8,
+          borderRadius: 6,
         }}
       >
-        {title}
-      </Text>
-    </View>
-  );
+        <Text
+          style={{
+            fontSize: 15,
+            color,
+          }}
+        >
+          {title}
+        </Text>
+      </View>
+    );
+  };
 
   const actionButton = (item: RecordingsActionItem) =>
     button(item.id, item.title, item.action, {
       disabled: item.disabled,
       destructive: item.destructive,
+      selected: item.selected,
     });
 
   return (
@@ -75,21 +96,7 @@ export function Recordings(panel: RecordingsFrame) {
         </Text>
       ) : null}
 
-      {panel.confirmingDelete ? (
-        <View
-          testID="recordings-pilot-confirm"
-          style={{ gap: 8, padding: 12, backgroundColor: "#1B2631", borderRadius: 8 }}
-        >
-          <Text style={{ fontSize: 16, color: "#E8EDF0" }}>{panel.confirmTitle}</Text>
-          <Text style={{ fontSize: 15, color: "#B5C4D2" }}>{panel.confirmMessage}</Text>
-          <View style={{ flexDirection: "row", gap: 10 }}>
-            {button("recordings-confirm-cancel", "Cancel", panel.confirmCancel)}
-            {button("recordings-confirm-delete", "Delete recording", panel.confirmDelete, {
-              destructive: true,
-            })}
-          </View>
-        </View>
-      ) : panel.focusedTitle ? (
+      {panel.focusedTitle ? (
         <View testID="recordings-pilot-focused" style={{ gap: 8 }}>
           <Text style={{ fontSize: 16, color: "#E8EDF0" }}>
             {panel.focusedTitle} · {panel.focusedStatus}

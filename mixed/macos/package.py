@@ -1,4 +1,4 @@
-"""Stage and inspect a local, ad hoc signed Settings pilot. Never launch it."""
+"""Stage and inspect a local, ad hoc signed mixed desktop pilot. Never launch it."""
 
 import argparse
 import json
@@ -20,6 +20,7 @@ from mixed.desktop_artifact import sha256_file, verify_release_inputs
 
 APP_SOURCE = ROOT / "crates/iptv-app"
 TITLE = "Patina Settings Pilot"
+SCREENS_TITLE = "Patina Screens Pilot"
 ICON = "AppIcon.icns"
 EXE = "patina"
 LIBRARY = "libmpv.2.dylib"
@@ -28,11 +29,11 @@ RUNTIME_PIN = RUNTIME_TOOL.with_name("runtime-macos.json")
 NOTICES = {"LICENSE": ROOT / "LICENSE", "OFL.txt": APP_SOURCE / "fonts/OFL.txt"}
 
 
-def run(*args):
+def run(*args, stdout_only=False):
     result = subprocess.run(args, capture_output=True, text=True, timeout=120)
     if result.returncode:
         raise ValueError(f"{args[0]} failed: {result.stderr.strip() or result.stdout.strip()}")
-    return result.stdout + result.stderr
+    return result.stdout if stdout_only else result.stdout + result.stderr
 
 
 def expect_bundle(binary, source):
@@ -93,7 +94,7 @@ def verify(app, bundle, runtime, expected, floor):
     info = plistlib.loads((contents / "Info.plist").read_bytes())
     if (any(info.get(key) != value for key, value in expected.items())
             or "CFBundleURLTypes" in info or "SUFeedURL" in info):
-        raise ValueError("Unexpected Settings pilot identity or registration")
+        raise ValueError("Unexpected desktop pilot identity or registration")
     resources = contents / "Resources"
     with (resources / ICON).open("rb") as icon:
         if icon.read(4) != b"icns":
@@ -123,7 +124,7 @@ def verify(app, bundle, runtime, expected, floor):
                for path in (exe, frameworks / LIBRARY)):
         raise ValueError("Pilot executable or media library resolves outside the app")
     if {path.name for path in frameworks.iterdir()} != {LIBRARY}:
-        raise ValueError("Unexpected Settings pilot frameworks")
+        raise ValueError("Unexpected desktop pilot frameworks")
     run(sys.executable, "-IB", RUNTIME_TOOL, "check-bundle",
         "--platform", "macos", "--runtime", runtime, "--libraries", frameworks)
     for file, rpath in ((exe, "@executable_path/../Frameworks"),
@@ -137,7 +138,9 @@ def verify(app, bundle, runtime, expected, floor):
     run("codesign", "--verify", "--deep", "--strict", app)
     signature = run("codesign", "--display", "--verbose=4", app).splitlines()
     if "Signature=adhoc" not in signature or f"Identifier={info['CFBundleIdentifier']}" not in signature:
-        raise ValueError("Expected an ad hoc signature for the Settings pilot")
+        raise ValueError("Expected an ad hoc signature for the desktop pilot")
+    if run("codesign", "--display", "--entitlements", "-", app, stdout_only=True).strip():
+        raise ValueError("Unexpected entitlements for the desktop pilot")
 
 
 def main():
@@ -150,10 +153,19 @@ def main():
         help="Default: debug. Release staging requires explicit --binary and --bundle "
              "and a matching artifact.json beside the binary.",
     )
-    parser.add_argument("--output", type=Path, default=ROOT / "target/mixed-macos" / f"{TITLE}.app")
+    parser.add_argument(
+        "--screens", action="store_true",
+        help="Verify the opt-in mixed/Lab.tsx release artifact built with mixed-screens.",
+    )
+    parser.add_argument(
+        "--output", type=Path,
+        help="Output .app path (defaults to the selected pilot name under target/mixed-macos).",
+    )
     parser.add_argument("--verify-only", action="store_true", help="inspect the existing output")
     args = parser.parse_args()
     release = args.profile == "release"
+    if args.screens and not release:
+        parser.error("--screens requires --profile release")
     if release:
         if args.verify_only:
             parser.error("--profile release cannot be used with --verify-only")
@@ -161,6 +173,8 @@ def main():
             parser.error("--profile release requires explicit --binary and --bundle")
     binary = args.binary or ROOT / "target/mixed-desktop/patina"
     bundle = args.bundle or ROOT / "target/mixed-desktop/bundle.js"
+    title, suffix = (SCREENS_TITLE, ".screens-pilot") if args.screens else (TITLE, ".settings-pilot")
+    args.output = args.output or ROOT / "target/mixed-macos" / f"{title}.app"
     if platform.system() != "Darwin":
         parser.error("requires macOS")
     if args.output.suffix != ".app" or args.output.is_symlink():
@@ -176,9 +190,9 @@ def main():
     floor = version(pin["macos_minimum"])
     config = json.loads((APP_SOURCE / "nsh.json").read_text(encoding="utf-8"))
     info = {
-        "CFBundleName": TITLE,
-        "CFBundleDisplayName": TITLE,
-        "CFBundleIdentifier": config["id"] + ".settings-pilot",
+        "CFBundleName": title,
+        "CFBundleDisplayName": title,
+        "CFBundleIdentifier": config["id"] + suffix,
         "CFBundleExecutable": EXE,
         "CFBundlePackageType": "APPL",
         "CFBundleIconFile": ICON,
@@ -206,7 +220,7 @@ def main():
                 # before the bundler rewrites and signs the staged executable.
                 staged_bundle = scratch / "bundle.js"
                 shutil.copyfile(bundle, staged_bundle)
-                verify_release_inputs(binary, exe, staged_bundle)
+                verify_release_inputs(binary, exe, staged_bundle, screens=args.screens)
                 verify_input(exe, staged_bundle, runtime, library)
                 bundle = staged_bundle
             (contents / "Info.plist").write_bytes(plistlib.dumps(dict(info, LSMinimumSystemVersion=pin["macos_minimum"])))

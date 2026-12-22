@@ -203,6 +203,8 @@ pub(crate) struct ChoiceEditorView {
     pub(crate) focus: usize,
     pub(crate) selected: usize,
     pub(crate) options: Vec<(String, Option<u32>)>,
+    #[cfg(feature = "mixed-ui")]
+    pub(crate) conflict_revision: u64,
 }
 
 /// Projected number/duration stepper editor state.
@@ -211,6 +213,8 @@ pub(crate) struct NumberEditorView {
     pub(crate) subject: &'static str,
     pub(crate) shown: String,
     pub(crate) range: String,
+    #[cfg(feature = "mixed-ui")]
+    pub(crate) conflict_revision: u64,
 }
 
 /// Projected text editor state.
@@ -219,6 +223,8 @@ pub(crate) struct TextEditorView {
     pub(crate) subject: &'static str,
     pub(crate) text: String,
     pub(crate) invalid: bool,
+    #[cfg(feature = "mixed-ui")]
+    pub(crate) conflict_revision: u64,
 }
 
 /// Projected confirmation dialog state.
@@ -431,6 +437,8 @@ struct DraftBaseline {
     base_value: Value,
     base_revision: Option<u64>,
     conflicted: bool,
+    // Retire commands issued before a rejected save re-anchors this draft.
+    conflict_revision: u64,
 }
 
 /// Feature store owning the settings screen state and commands.
@@ -699,6 +707,7 @@ impl SettingsStore {
                         base_value,
                         base_revision,
                         conflicted: false,
+                        conflict_revision: 0,
                     }));
                 }
             }
@@ -763,9 +772,18 @@ impl SettingsStore {
             base_value: current_val,
             base_revision: current_rev,
             conflicted: true,
+            conflict_revision: baseline.conflict_revision.wrapping_add(1),
         }));
         self.report_conflict();
         false
+    }
+
+    /// Identity of the current draft's conflict re-anchor, independent of
+    /// background redraws and ordinary edits to the draft.
+    #[cfg(feature = "mixed-ui")]
+    fn editor_conflict_revision(&self) -> u64 {
+        self.draft
+            .with(|draft| draft.as_ref().map_or(0, |draft| draft.conflict_revision))
     }
 
     /// Key of the currently open setting draft if a peer window modified the
@@ -1515,6 +1533,8 @@ impl SettingsStore {
                 focus: *focus,
                 selected: *selected,
                 options,
+                #[cfg(feature = "mixed-ui")]
+                conflict_revision: self.editor_conflict_revision(),
             })
         })
     }
@@ -1544,6 +1564,8 @@ impl SettingsStore {
                 subject: words::label(e.key()),
                 shown,
                 range,
+                #[cfg(feature = "mixed-ui")]
+                conflict_revision: self.editor_conflict_revision(),
             })
         })
     }
@@ -1554,6 +1576,8 @@ impl SettingsStore {
                 subject: tr("Search"),
                 text,
                 invalid: false,
+                #[cfg(feature = "mixed-ui")]
+                conflict_revision: 0,
             });
         }
         self.screen.with(|s| {
@@ -1565,6 +1589,8 @@ impl SettingsStore {
                 subject: words::label(e.key()),
                 text: text.clone(),
                 invalid: *invalid,
+                #[cfg(feature = "mixed-ui")]
+                conflict_revision: self.editor_conflict_revision(),
             })
         })
     }
@@ -2049,6 +2075,9 @@ impl SettingsStore {
         }
     }
 }
+
+#[cfg(all(test, feature = "mixed-ui"))]
+pub(crate) use tests::{SharedWindowPort, SharedWindowState};
 
 #[cfg(test)]
 mod tests {
@@ -3752,10 +3781,10 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct SharedWindowState {
-        settings: RefCell<Settings>,
-        key_revisions: RefCell<std::collections::HashMap<String, u64>>,
-        raw_notices: RefCell<Vec<String>>,
+    pub(crate) struct SharedWindowState {
+        pub(crate) settings: RefCell<Settings>,
+        pub(crate) key_revisions: RefCell<std::collections::HashMap<String, u64>>,
+        pub(crate) raw_notices: RefCell<Vec<String>>,
     }
 
     impl SharedWindowState {
@@ -3767,7 +3796,7 @@ mod tests {
         }
     }
 
-    struct SharedWindowPort(Rc<SharedWindowState>);
+    pub(crate) struct SharedWindowPort(pub(crate) Rc<SharedWindowState>);
 
     impl SettingsPort for SharedWindowPort {
         fn vpn_state(&self) -> VpnState {

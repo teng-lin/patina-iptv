@@ -63,6 +63,7 @@ impl Edit {
 pub(crate) struct Projection {
     pub(crate) frame: Frame,
     actions: Vec<Action>,
+    editor_conflict_revision: u64,
 }
 
 impl Projection {
@@ -254,7 +255,11 @@ impl Model {
                     ..Item::new(id, label, focus as usize == idx)
                 });
             }
-            return Projection { frame: f, actions };
+            return Projection {
+                frame: f,
+                actions,
+                ..Projection::default()
+            };
         }
         if let Some(vpn) = vpn_editor {
             let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
@@ -278,7 +283,11 @@ impl Model {
                     f.range = placeholder.into();
                     f.message = note;
                     f.initial = if is_import_link { String::new() } else { text };
-                    return Projection { frame: f, actions };
+                    return Projection {
+                        frame: f,
+                        actions,
+                        ..Projection::default()
+                    };
                 }
                 VpnEditorView::ServerPicker {
                     title,
@@ -337,14 +346,20 @@ impl Model {
                             ..Item::new("vpn-save-on", tr("Save and turn on"), false)
                         });
                     }
-                    return Projection { frame: f, actions };
+                    return Projection {
+                        frame: f,
+                        actions,
+                        ..Projection::default()
+                    };
                 }
                 VpnEditorView::PhoneSetup { .. } | VpnEditorView::ScanQr { .. } => {
                     return Projection::default();
                 }
             }
         }
+        let mut editor_conflict_revision = 0;
         if let Some(e) = store.text_editor() {
+            editor_conflict_revision = e.conflict_revision;
             f.form = "text".into();
             f.commit = register(Action::Editor(Edit::CommitText));
             f.subject = e.subject.into();
@@ -359,6 +374,7 @@ impl Model {
             f.message = e.question.into();
             f.save = e.subject.into();
         } else if let Some(e) = store.number_editor() {
+            editor_conflict_revision = e.conflict_revision;
             f.form = "number".into();
             f.message = store
                 .hint(self.kit.is_none_or(|kit| kit.keys_shown()))
@@ -371,6 +387,7 @@ impl Model {
             f.amount = e.shown;
             f.range = e.range;
         } else if let Some(e) = store.choice_editor() {
+            editor_conflict_revision = e.conflict_revision;
             f.form = "choice".into();
             f.message = store
                 .hint(self.kit.is_none_or(|kit| kit.keys_shown()))
@@ -470,7 +487,11 @@ impl Model {
         if f.close == 0 {
             f.dismiss = register(Action::Editor(Edit::Cancel));
         }
-        Projection { frame: f, actions }
+        Projection {
+            frame: f,
+            actions,
+            editor_conflict_revision,
+        }
     }
 }
 

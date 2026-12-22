@@ -15,6 +15,7 @@ bin=$(app_binary target/mixed/build.jsonl)
 check_workflows "$bin" desktop_workflows::mixed_settings_types_follow_registry
 "$bin" --exact desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/App.tsx
+"$cli" check mixed/Lab.tsx
 "$cli" build mixed/Lab.tsx -o target/mixed/lab
 settings=(
     desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
@@ -61,9 +62,16 @@ desktop=(
     desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
 )
 lab=(
+    desktop_workflows::recordings_keyboard_action_cursor_highlights_target_and_isolates_windows
+    desktop_workflows::search_chrome_is_independent_across_desktop_windows_and_surface_reuse
+    search_history::search_tabs_switch_between_native_channel_and_program_rows
+    search_history::keyboard_search_keeps_the_editor_and_reaches_named_results_at_narrow_width
+    app_updates::a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enabled_actions
+    desktop_workflows::recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility
+    sports_watch::mixed_sports_renders_header_status_and_routes_hub_controls
     search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
 )
 check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}"

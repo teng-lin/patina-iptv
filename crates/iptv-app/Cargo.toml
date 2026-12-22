@@ -17,7 +17,10 @@ test = false
 [features]
 # Desktop embedding uses the JS runtime without fixture ports or input injection.
 mixed-ui = ["nsh-platform-linux/js", "nsh-platform-macos/js", "nsh-platform-windows/js"]
-mixed-pilot = ["mixed-ui", "nsh-core/declarations", "nsh-engine/js", "test-support"]
+# Opt-in additional TSX surfaces (Search, Recordings, Sports and native slot
+# wrappers) without test-support, fixture ports or input injection.
+mixed-screens = ["mixed-ui"]
+mixed-pilot = ["mixed-screens", "nsh-core/declarations", "nsh-engine/js", "test-support"]
 # Linux development builds include the separately built engine.
 vpn = []
 # Enables the local Sports preview on landscape desktops and Android TV.

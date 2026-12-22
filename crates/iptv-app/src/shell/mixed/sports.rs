@@ -69,10 +69,13 @@ impl SportsPilot {
 mod tests {
     use super::*;
     use crate::screens::sports_view::model::Action;
-    use crate::stores::sports::{Hooks, Snapshot, SportsStore};
+    use crate::stores::sports::{Hooks, Snapshot, SportsControl, SportsStore};
     use crate::stores::surfaces::SurfacesStore;
     use iptv_core::sports::{Event, EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey};
+    use iptv_presentation::sports::GroupKey;
     use nsh_core::element::{Runtime, create_root};
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     const NOW: i64 = 1_800_000_000;
 
@@ -117,14 +120,29 @@ mod tests {
         (store, surfaces)
     }
 
+    fn score_toggle_action(frame: &SportsFrame) -> Option<u32> {
+        frame
+            .controls
+            .iter()
+            .find(|c| c.id == "sports-scores-toggle")
+            .map(|c| c.action)
+    }
+
     #[test]
     fn reactive_updates_score_privacy_stale_navigation_and_replacement_isolation() {
         let rt = Runtime::default();
         let _entered = rt.enter();
 
         let (host, ()) = create_root(|| {
+            crate::kit::viewport::provide(Size::new(px(1280.0), px(800.0)));
             let frame = Sessions::<Model>::frame(0);
-            let touch = TouchHook::new(|| {});
+            let touches = Rc::new(Cell::new(0u32));
+            let touch = {
+                let touches = Rc::clone(&touches);
+                TouchHook::new(move || touches.set(touches.get() + 1))
+            };
+            let covered_sig = signal(false);
+            let covered = computed(move || covered_sig.get());
 
             // Mount #1 with a live game whose scores are hidden by default.
             let (first_owner, (first_store, first_surfaces)) = create_root(|| {
@@ -139,17 +157,23 @@ mod tests {
                     ..Snapshot::default()
                 };
                 store.publish(Some(snap));
-                bind(0, Model::mount(store), touch);
+                bind(0, Model::mount(store, covered, computed(|| true)), touch);
 
                 (store, surfaces)
             });
 
-            // 1. Score privacy: Scores::Hidden masks scores completely in the projection.
+            // 1. Score privacy: Scores::Hidden masks scores completely in the projection
+            //    (both event rows and focused header time).
             let f1 = frame.get();
             assert!(f1.visible);
             assert!(!f1.scores_visible);
-            assert_eq!(f1.events.len(), 1);
+            // Today rows include one entry per participating team row, preserving row identity.
+            assert_eq!(f1.events.len(), 2);
             assert_eq!(f1.events[0].title, "Northport vs Lake City");
+            assert_eq!(f1.focused_title, "Northport – Lake City");
+            assert!(!f1.event_time.contains("88"));
+            assert!(!f1.watch_state.is_empty());
+            assert!(f1.empty_message.is_empty());
             assert_eq!(
                 f1.events[0].score, "",
                 "scores must stay masked when Scores::Hidden"
@@ -159,20 +183,166 @@ mod tests {
                 "subtitle must not leak masked score"
             );
 
-            // Toggle scores via typed transport command -> reactive update exposes scores.
+            // Toggle scores via native-gated SportsControl::Scores -> reactive update exposes scores.
+            let toggle_action =
+                score_toggle_action(&f1).expect("Scores control available on Today");
             assert!(dispatch(SportsCommand {
                 surface: f1.surface,
                 mount: f1.mount,
                 version: f1.version,
-                action: f1.toggle_scores,
+                action: toggle_action,
             }));
             let f2 = frame.get();
             assert!(f2.version > f1.version);
             assert!(f2.scores_visible);
             assert_eq!(f2.events[0].score, "88–84");
+            assert!(f2.event_time.contains("88–84"));
+
+            // Postponed event must omit score even when Scores::Visible (matches native timeline).
+            let mut postponed = event("game-ppd", "Northport", "Lake City", Some([40, 38]));
+            postponed.status = EventStatus::Postponed;
+            first_store.publish(Some(Snapshot {
+                events: vec![postponed],
+                ..Snapshot::default()
+            }));
+            let f_ppd = frame.get();
+            assert!(f_ppd.scores_visible);
+            assert_eq!(
+                f_ppd.events[0].score, "",
+                "postponed event must omit score even when Scores::Visible"
+            );
+
+            // Empty Following group hides SportsControl::Scores and rejects Action::Control(Scores).
+            first_store.select_group(GroupKey::Following);
+            let f_following = frame.get();
+            assert!(
+                score_toggle_action(&f_following).is_none(),
+                "empty favorites must not expose Scores toggle"
+            );
+            assert!(
+                !Model::mount(first_store, covered, computed(|| true))
+                    .apply(Action::Control(SportsControl::Scores)),
+                "Scores toggle must be rejected when not in store.controls()"
+            );
+            first_store.select_group(GroupKey::Today);
+
+            // Covered overlay hides TSX frame and rejects stale commands BEFORE touch.notify().
+            first_store.publish(Some(Snapshot {
+                events: vec![event(
+                    "game-alpha",
+                    "Northport",
+                    "Lake City",
+                    Some([88, 84]),
+                )],
+                ..Snapshot::default()
+            }));
+            let f_before_cover = frame.get();
+            let toggle_before_cover = score_toggle_action(&f_before_cover).unwrap();
+            let touches_before = touches.get();
+            covered_sig.set(true);
+            assert!(!frame.get().visible, "covered Sports must hide TSX frame");
+            assert!(
+                !dispatch(SportsCommand {
+                    surface: f_before_cover.surface,
+                    mount: f_before_cover.mount,
+                    version: f_before_cover.version,
+                    action: toggle_before_cover,
+                }),
+                "command while covered must be rejected"
+            );
+            assert_eq!(
+                touches.get(),
+                touches_before,
+                "rejected covered command must not invoke touch.notify()"
+            );
+            assert!(
+                !Model::mount(first_store, covered, computed(|| true))
+                    .apply(Action::Control(SportsControl::Scores)),
+                "direct Model::apply must also reject while covered"
+            );
+            covered_sig.set(false);
+            let f_after_uncover = frame.get();
+            assert!(f_after_uncover.visible);
+            assert!(f_after_uncover.version > f_before_cover.version);
+            assert!(
+                !dispatch(SportsCommand {
+                    surface: f_before_cover.surface,
+                    mount: f_before_cover.mount,
+                    version: f_before_cover.version,
+                    action: toggle_before_cover,
+                }),
+                "pre-cover stamp must stay rejected after uncover"
+            );
+
+            // Stale control rejection: direct Model::apply rejects controls not in store.controls().
+            assert!(
+                !Model::mount(first_store, covered, computed(|| true)).apply(Action::Control(
+                    SportsControl::Next(EventKey("removed-game".into()))
+                )),
+                "stale control for removed event must be rejected by Rust policy"
+            );
+
+            // Empty snapshot exposes empty_message and clears event list.
+            first_store.publish(Some(Snapshot {
+                fixture_status: crate::stores::sports::FixtureCoverage::Stale,
+                ..Snapshot::default()
+            }));
+            let f_empty = frame.get();
+            assert!(f_empty.events.is_empty());
+            assert!(!f_empty.empty_message.is_empty());
+
+            // Restore game-alpha and test real native activation (NOT Next) + details action,
+            // preserving row identity when an event appears on multiple team rows.
+            first_store.publish(Some(Snapshot {
+                events: vec![event(
+                    "game-alpha",
+                    "Northport",
+                    "Lake City",
+                    Some([88, 84]),
+                )],
+                ..Snapshot::default()
+            }));
+            let f_live = frame.get();
+            assert_eq!(f_live.events.len(), 2);
+            let initial_row = first_store.focus().row.clone();
+            // Activating the second row's entry focuses that distinct row and opens the native
+            // game details panel via activate_event -> activate_focused -> show_details (NOT Next).
+            assert!(dispatch(SportsCommand {
+                surface: f_live.surface,
+                mount: f_live.mount,
+                version: f_live.version,
+                action: f_live.events[1].action,
+            }));
+            assert_ne!(
+                first_store.focus().row,
+                initial_row,
+                "activating the second row entry must preserve that row's identity"
+            );
+            assert!(
+                first_surfaces.panel_untracked().is_some(),
+                "ActivateEvent must execute native watch/details journey, not Next"
+            );
+            first_surfaces.close_panel();
+            assert!(first_surfaces.panel_untracked().is_none());
+
+            // Explicit OpenEventDetails also opens the native details panel.
+            let f_details = frame.get();
+            assert!(f_details.events[0].details_action > 0);
+            assert!(dispatch(SportsCommand {
+                surface: f_details.surface,
+                mount: f_details.mount,
+                version: f_details.version,
+                action: f_details.events[0].details_action,
+            }));
+            assert!(
+                first_surfaces.panel_untracked().is_some(),
+                "OpenEventDetails must open native game details panel"
+            );
+            first_surfaces.close_panel();
 
             // 2. Stale navigation after an event changes:
             // Capture action for game-alpha, then replace snapshot with game-beta.
+            let f2 = frame.get();
             let stale_cmd = SportsCommand {
                 surface: f2.surface,
                 mount: f2.mount,
@@ -196,8 +366,12 @@ mod tests {
             assert!(first_surfaces.panel_untracked().is_none());
             // Direct stale Model::apply for the removed event is also rejected by Rust policy.
             assert!(
-                !Model::mount(first_store)
-                    .apply(Action::ActivateEvent(EventKey("game-alpha".into()))),
+                !Model::mount(first_store, covered, computed(|| true)).apply(
+                    Action::ActivateEvent {
+                        row: None,
+                        key: EventKey("game-alpha".into()),
+                    }
+                ),
                 "removed event must be rejected even on direct Model::apply"
             );
             assert!(first_surfaces.panel_untracked().is_none());
@@ -208,7 +382,7 @@ mod tests {
                 surface: f3.surface,
                 mount: f3.mount,
                 version: f3.version,
-                action: f3.toggle_scores,
+                action: score_toggle_action(&f3).unwrap(),
             };
             let old_mount_activate = SportsCommand {
                 surface: f3.surface,
@@ -224,7 +398,7 @@ mod tests {
                     ..Snapshot::default()
                 };
                 store.publish(Some(snap));
-                bind(0, Model::mount(store), touch);
+                bind(0, Model::mount(store, covered, computed(|| true)), touch);
                 (store, surfaces)
             });
 
@@ -248,5 +422,187 @@ mod tests {
             second_owner.dispose();
         });
         host.dispose();
+    }
+
+    #[test]
+    fn search_overlay_cover_rejects_stale_toggle_before_touch_and_accepts_fresh_after_uncover() {
+        use crate::stores::surfaces::Surface;
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let (host, ()) = create_root(|| {
+            crate::kit::viewport::provide(Size::new(px(1280.0), px(800.0)));
+            let frame = Sessions::<Model>::frame(0);
+            let touches = Rc::new(Cell::new(0u32));
+            let touch = {
+                let touches = Rc::clone(&touches);
+                TouchHook::new(move || touches.set(touches.get() + 1))
+            };
+
+            let (owner, (store, surfaces)) = create_root(|| {
+                let (store, surfaces) = test_store();
+                store.publish(Some(Snapshot {
+                    events: vec![event(
+                        "game-alpha",
+                        "Northport",
+                        "Lake City",
+                        Some([88, 84]),
+                    )],
+                    ..Snapshot::default()
+                }));
+                let covered = computed(move || surfaces.contains(&Surface::Search));
+                bind(0, Model::mount(store, covered, computed(|| true)), touch);
+                (store, surfaces)
+            });
+
+            let f_open = frame.get();
+            assert!(f_open.visible);
+            assert!(!f_open.scores_visible);
+            let stale_toggle = SportsCommand {
+                surface: f_open.surface,
+                mount: f_open.mount,
+                version: f_open.version,
+                action: score_toggle_action(&f_open).expect("Scores control available"),
+            };
+
+            // Open Search over the retained Sports hub via the real SportsControl::Search action.
+            let search_action = f_open
+                .controls
+                .iter()
+                .find(|c| c.id == "sports-control-search")
+                .expect("Search control available")
+                .action;
+            assert!(dispatch(SportsCommand {
+                surface: f_open.surface,
+                mount: f_open.mount,
+                version: f_open.version,
+                action: search_action,
+            }));
+            assert!(surfaces.contains(&Surface::Search));
+            assert!(
+                store.is_open(),
+                "Sports hub stays open under Search overlay"
+            );
+            assert!(!frame.get().visible, "covered Sports frame must hide");
+
+            // Pre-cover score toggle is rejected while Search covers Sports without touching.
+            let touches_while_covered = touches.get();
+            assert!(
+                !dispatch(SportsCommand {
+                    surface: stale_toggle.surface,
+                    mount: stale_toggle.mount,
+                    version: stale_toggle.version,
+                    action: stale_toggle.action,
+                }),
+                "covered Sports must reject pre-cover score toggle"
+            );
+            assert_eq!(
+                touches.get(),
+                touches_while_covered,
+                "rejected covered command must not invoke touch.notify()"
+            );
+            assert!(
+                !store
+                    .scores(None)
+                    .eq(&iptv_presentation::sports::Scores::Visible)
+            );
+
+            // Close Search: pre-cover stamp stays rejected, fresh toggle succeeds.
+            surfaces.close(&Surface::Search);
+            let f_uncovered = frame.get();
+            assert!(f_uncovered.visible);
+            assert!(f_uncovered.version > f_open.version);
+            assert!(
+                !dispatch(stale_toggle),
+                "pre-cover stamp must stay rejected after uncover"
+            );
+            assert_eq!(touches.get(), touches_while_covered);
+
+            let fresh_toggle = score_toggle_action(&f_uncovered).expect("Scores control restored");
+            assert!(dispatch(SportsCommand {
+                surface: f_uncovered.surface,
+                mount: f_uncovered.mount,
+                version: f_uncovered.version,
+                action: fresh_toggle,
+            }));
+            assert_eq!(touches.get(), touches_while_covered + 1);
+            assert!(frame.get().scores_visible);
+
+            owner.dispose();
+        });
+        host.dispose();
+    }
+    #[test]
+    fn sports_header_commands_retire_when_agenda_or_missing_slot_replaces_header() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let (owner, ()) = create_root(|| {
+            let viewport = crate::kit::viewport::provide(Size::new(px(1280.0), px(800.0)));
+            let (store, _) = test_store();
+            store.publish(Some(Snapshot {
+                events: vec![event(
+                    "game-alpha",
+                    "Northport",
+                    "Lake City",
+                    Some([88, 84]),
+                )],
+                ..Snapshot::default()
+            }));
+            let slot_present = signal(true);
+            let touches = Rc::new(Cell::new(0u32));
+            let touch = {
+                let touches = Rc::clone(&touches);
+                TouchHook::new(move || touches.set(touches.get() + 1))
+            };
+            let model = Model::mount(
+                store,
+                computed(|| false),
+                computed(move || slot_present.get()),
+            );
+            bind(0, model, touch);
+            let frame = Sessions::<Model>::frame(0);
+            let toggle = |frame: &SportsFrame| SportsCommand {
+                surface: frame.surface,
+                mount: frame.mount,
+                version: frame.version,
+                action: score_toggle_action(frame).expect("Scores control available"),
+            };
+
+            let wide = frame.get_untracked();
+            assert!(wide.visible);
+            assert!(!wide.scores_visible);
+
+            // The native agenda replaces the TSX header in a tall window.
+            // Dispatch must reject the old callback even without an intermediate frame read.
+            nsh_core::element::batch(|| {
+                viewport.set(Size::new(px(800.0), px(1280.0)));
+                assert!(crate::kit::layout::sports_agenda());
+                assert!(!dispatch(toggle(&wide)));
+                assert_eq!(touches.get(), 0);
+                assert!(!frame.get_untracked().visible);
+                viewport.set(Size::new(px(1280.0), px(800.0)));
+            });
+            let restored = frame.get_untracked();
+            assert!(restored.visible);
+            assert!(restored.version > wide.version);
+            assert!(!dispatch(toggle(&wide)));
+            assert_eq!(touches.get(), 0);
+
+            // A missing JS slot also switches to the native header.
+            slot_present.set(false);
+            assert!(!dispatch(toggle(&restored)));
+            assert!(!frame.get_untracked().visible);
+            assert_eq!(touches.get(), 0);
+            slot_present.set(true);
+            let fresh = frame.get_untracked();
+            assert!(fresh.visible);
+            assert!(fresh.version > restored.version);
+            assert!(!dispatch(toggle(&restored)));
+            assert!(dispatch(toggle(&fresh)));
+            assert_eq!(touches.get(), 1);
+            assert!(frame.get_untracked().scores_visible);
+        });
+        owner.dispose();
     }
 }

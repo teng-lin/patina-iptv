@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import plistlib
 import tempfile
 import unittest
 from unittest import mock
@@ -62,6 +63,7 @@ class PackageInputs(unittest.TestCase):
         self.macho = mock.Mock(return_value=("13.0", []))
         self.bundle_macos = mock.Mock()
         self.verify = mock.Mock()
+        self.verify_package = package.verify
         self.patch(package, macho=self.macho, run=self.bundle_macos,
                    make_icon=mock.Mock(), verify=self.verify)
 
@@ -78,13 +80,13 @@ class PackageInputs(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 package.main()
 
-    def release(self):
+    def release(self, *options):
         self.invoke("--profile", "release", "--binary", str(self.binary),
-                    "--bundle", str(self.bundle))
+                    "--bundle", str(self.bundle), *options)
 
-    def assert_release_rejected(self, message):
+    def assert_release_rejected(self, message, *options):
         with self.assertRaisesRegex(ValueError, message):
-            self.release()
+            self.release(*options)
         self.macho.assert_not_called()
         self.bundle_macos.assert_not_called()
         self.verify.assert_not_called()
@@ -137,6 +139,109 @@ class PackageInputs(unittest.TestCase):
     def test_release_rejects_debug_profile_even_when_both_hashes_match(self):
         self.write_manifest(profile="debug")
         self.assert_release_rejected("release artifact")
+
+    def write_screens_manifest(self, **changes):
+        fields = {"entry": "mixed/Lab.tsx", "features": ["mixed-ui", "mixed-screens"]}
+        self.write_manifest(**(fields | changes))
+
+    def test_release_tiers_use_distinct_identities_and_default_outputs(self):
+        self.write_screens_manifest()
+        self.assert_release_rejected("Settings-only")
+        self.write_manifest()
+        self.release()
+        screens_bundle = b"synthetic Screens script"
+        screens_binary = b"synthetic executable: " + screens_bundle
+        self.bundle.write_bytes(screens_bundle)
+        self.binary.write_bytes(screens_binary)
+        self.write_screens_manifest(
+            bundle_sha256=hashlib.sha256(screens_bundle).hexdigest(),
+            binary_sha256=hashlib.sha256(screens_binary).hexdigest(),
+        )
+        self.release("--screens")
+        self.assertEqual((self.output / "Contents/MacOS/patina").read_bytes(), self.binary_bytes)
+        screens = self.output.with_name("Patina Screens Pilot.app")
+        self.assertEqual((screens / "Contents/MacOS/patina").read_bytes(), screens_binary)
+        self.assertEqual(self.verify.call_count, 2)
+        for app, suffix, title, check in (
+            (self.output, "settings-pilot", "Patina Settings Pilot", self.verify.call_args_list[0]),
+            (screens, "screens-pilot", "Patina Screens Pilot", self.verify.call_args_list[1]),
+        ):
+            with self.subTest(app=app):
+                info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+                self.assertEqual(info["CFBundleIdentifier"], f"test.synthetic.settings.{suffix}")
+                self.assertEqual(info["CFBundleName"], title)
+                self.assertEqual(info["CFBundleDisplayName"], title)
+                self.assertEqual(check.args[3]["CFBundleIdentifier"], info["CFBundleIdentifier"])
+
+    def test_verify_requires_matching_bundle_and_signature_identity_without_entitlements(self):
+        identifier = "test.synthetic.settings.screens-pilot"
+        other_identifier = "test.synthetic.settings.settings-pilot"
+        contents = self.output / "Contents"
+        resources = contents / "Resources"
+        notices = resources / "notices/mpv-runtime"
+        exe = contents / "MacOS" / package.EXE
+        library = contents / "Frameworks" / package.LIBRARY
+        for directory in (notices, exe.parent, library.parent):
+            directory.mkdir(parents=True)
+        exe.write_bytes(self.binary_bytes)
+        exe.chmod(0o755)
+        library.write_bytes(b"synthetic library")
+        (resources / package.ICON).write_bytes(b"icns")
+        for name in ("NOTICE.txt", "SOURCE.txt", "components.json", "sources.lock.json",
+                     "licenses", "build-config"):
+            (self.runtime / name).write_bytes(b"synthetic notice")
+            (notices / name).write_bytes(b"synthetic notice")
+        self.macho.side_effect = lambda path: (
+            "13.0", ["@loader_path" if path == library else "@executable_path/../Frameworks"],
+        )
+
+        def command(*args, stdout_only=False):
+            if args[:3] == ("codesign", "--display", "--verbose=4"):
+                return f"Signature=adhoc\nIdentifier={signed_id}\n"
+            if args[:3] == ("codesign", "--display", "--entitlements"):
+                self.assertTrue(stdout_only)
+                return entitlements
+            return ""
+
+        self.bundle_macos.side_effect = command
+        expected = {"CFBundleIdentifier": identifier}
+        for plist_id, signed_id, entitlements, error in (
+            (identifier, identifier, "", None),
+            (other_identifier, identifier, "", "identity"),
+            (identifier, other_identifier, "", "ad hoc signature"),
+            (identifier, identifier, plistlib.dumps({
+                "application-identifier": other_identifier,
+            }).decode(), "entitlements"),
+        ):
+            with self.subTest(plist_id=plist_id, signed_id=signed_id, entitlements=entitlements):
+                (contents / "Info.plist").write_bytes(plistlib.dumps({
+                    "CFBundleIdentifier": plist_id, "LSMinimumSystemVersion": "13.0",
+                }))
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        self.verify_package(self.output, self.bundle, self.runtime, expected, (13, 0))
+                else:
+                    self.verify_package(self.output, self.bundle, self.runtime, expected, (13, 0))
+
+    def test_screens_release_rejects_wrong_tier_or_profile_with_matching_hashes(self):
+        for changes, message in (
+            ({"profile": "debug"}, "optimized release"),
+            ({"features": ["mixed-ui"]}, "mixed-screens"),
+            ({"entry": "mixed/App.tsx"}, "release artifact entry"),
+            ({"entry": None}, "release artifact entry"),
+        ):
+            with self.subTest(changes=changes):
+                self.write_screens_manifest(**changes)
+                self.assert_release_rejected(message, "--screens")
+
+    def test_screens_requires_release_profile(self):
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as error:
+                self.invoke("--screens")
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("--screens requires --profile release", stderr.getvalue())
+        self.bundle_macos.assert_not_called()
+        self.assertFalse(self.output.exists())
 
     def test_release_rejects_wrong_settings_metadata(self):
         for changes in (

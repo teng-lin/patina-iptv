@@ -19,7 +19,7 @@ use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::stores::search::{LIMIT, ProgramSearch, SearchStore};
 
-#[cfg(feature = "mixed-pilot")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) mod model;
 
 /// The airing and replay marker of a program result.
@@ -66,54 +66,112 @@ fn compact_header(size: Scale) -> bool {
     ) == Class::Compact
 }
 
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct SearchSlots {
+    pub(crate) title: Prop<Option<Slot>>,
+    pub(crate) controls: Prop<Option<Slot>>,
+    pub(crate) hint: Prop<Option<Slot>>,
+    pub(crate) history: Prop<Option<Slot>>,
+    pub(crate) results: Prop<Option<Slot>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Chrome {
+    #[cfg(feature = "mixed-screens")]
+    slots: Option<SearchSlots>,
+}
+
+#[derive(Clone, Copy)]
+enum Part {
+    Title,
+    Controls,
+    Hint,
+    History,
+    Results,
+}
+
+impl Chrome {
+    fn place<E: IntoElement>(self, _part: Part, native: impl Fn() -> E + 'static) -> AnyElement {
+        #[cfg(feature = "mixed-screens")]
+        if let Some(slots) = self.slots {
+            let slot = match _part {
+                Part::Title => slots.title,
+                Part::Controls => slots.controls,
+                Part::Hint => slots.hint,
+                Part::History => slots.history,
+                Part::Results => slots.results,
+            };
+            return when(
+                move || slot.get().is_some(),
+                move || slot.place(|host| host.min_w(px(0.0))),
+            )
+            .otherwise(native)
+            .into_element();
+        }
+        native().into_element()
+    }
+}
+
 pub(crate) fn layer(
     store: SearchStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    layer_with_clear(store, kit, touch, covered, move |size| {
-        native_clear(store, kit, touch, size).into_element()
-    })
-}
-
-#[cfg(feature = "mixed-pilot")]
-pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
-    bind: impl Fn(model::ClearModel) + Copy + 'static,
-    store: SearchStore,
-    kit: Kit,
-    touch: TouchHook,
-    covered: impl Fn() -> bool + Copy + 'static,
-) -> impl IntoElement {
-    let Some(slot) = slot else {
-        return layer(store, kit, touch, covered).into_element();
-    };
-    layer_with_clear(store, kit, touch, covered, move |size| {
-        when(
-            move || slot.get().is_some(),
-            move || {
-                bind(model::ClearModel::new(store, touch, computed(covered)));
-                slot.place(|slot| slot)
-            },
-        )
-        .otherwise(move || native_clear(store, kit, touch, size))
-        .into_element()
-    })
-    .into_element()
-}
-
-fn layer_with_clear(
-    store: SearchStore,
-    kit: Kit,
-    touch: TouchHook,
-    covered: impl Fn() -> bool + Copy + 'static,
-    clear: impl Fn(Scale) -> AnyElement + Copy + 'static,
-) -> impl IntoElement {
     when(
         move || store.is_open(),
-        move || screen(store, kit, touch, covered, clear),
+        move || screen(store, kit, touch, covered, Scale::new(), Chrome::default()),
     )
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    slots: Option<SearchSlots>,
+    bind: impl Fn(model::HeaderModel) + Copy + 'static,
+    store: SearchStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    let Some(slots) = slots else {
+        return layer(store, kit, touch, covered).into_element();
+    };
+    when(
+        move || store.is_open(),
+        move || {
+            let size = Scale::new();
+            bind(model::HeaderModel::new(
+                store,
+                touch,
+                computed(covered),
+                model::Affordances {
+                    controls: computed(move || slots.controls.get().is_some()),
+                    results: computed(move || slots.results.get().is_some()),
+                    back: computed(move || kit.back_controls()),
+                },
+                computed(move || model::HeaderLayout {
+                    scale: size.get(),
+                    button_text_size: size.text_px(ui_kit::BUTTON).0,
+                    caption_text_size: size.text_px(CAPTION).0,
+                    title_text_size: size.text_px(crate::kit::fonts::TITLE).0,
+                    section_text_size: size.text_px(crate::kit::fonts::SECTION).0,
+                    compact: compact_header(size),
+                    keys_shown: kit.keys_shown(),
+                    accent: kit.with_theme(|t| t.accent.light),
+                }),
+            ));
+            screen(
+                store,
+                kit,
+                touch,
+                covered,
+                size,
+                Chrome { slots: Some(slots) },
+            )
+        },
+    )
+    .into_element()
 }
 
 fn screen(
@@ -121,9 +179,9 @@ fn screen(
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
-    clear: impl Fn(Scale) -> AnyElement,
+    size: Scale,
+    chrome: Chrome,
 ) -> impl IntoElement {
-    let size = Scale::new();
     let idle = computed(move || {
         store
             .read_screen(|s| s.state.phase() == Phase::Idle)
@@ -137,17 +195,22 @@ fn screen(
         .style_when(move || compact_header(size), move |s| s.px(size.px(16.0)))
         .test_id("search-screen")
         .accessibility_elements_hidden(covered)
-        .child(header(store, kit, touch, size, clear))
-        .child(ui_kit::caption(size, move || hint(store, kit)))
+        .child(header(store, kit, touch, size, chrome))
+        .child(chrome.place(Part::Hint, move || {
+            ui_kit::caption(size, move || hint(store, kit.keys_shown()))
+        }))
         .child(
             view().flex_1().min_h(px(0.0)).child(
-                when(move || idle.get(), move || history(store, kit, touch, size))
-                    .otherwise(move || results(store, kit, touch, size)),
+                when(
+                    move || idle.get(),
+                    move || history(store, kit, touch, size, chrome),
+                )
+                .otherwise(move || results(store, kit, touch, size, chrome)),
             ),
         )
 }
 
-fn hint(store: SearchStore, kit: Kit) -> &'static str {
+fn hint(store: SearchStore, keys_shown: bool) -> &'static str {
     let Some((phase, editing, tab)) = store.read_screen(|s| {
         (
             s.state.phase(),
@@ -158,7 +221,7 @@ fn hint(store: SearchStore, kit: Kit) -> &'static str {
         return "";
     };
     if matches!(phase, Phase::NoResults | Phase::Typing) {
-        return match (editing, kit.keys_shown()) {
+        return match (editing, keys_shown) {
             (true, _) => tr("Edit the query or choose Clear"),
             (false, true) if store.is_desktop() => tr("Enter edit query   Esc close"),
             (false, true) => tr("OK edit query   Back close"),
@@ -181,7 +244,7 @@ fn hint(store: SearchStore, kit: Kit) -> &'static str {
     }
     let idle = phase == Phase::Idle;
     let add = store.picking();
-    match (kit.keys_shown(), idle) {
+    match (keys_shown, idle) {
         (true, true) => tr("OK type   ▼ recent searches   Back close"),
         (true, false) if add => {
             tr("▲▼ move   ◀▶ channels / programs   OK add   Back keyboard, then close")
@@ -195,15 +258,36 @@ fn hint(store: SearchStore, kit: Kit) -> &'static str {
     }
 }
 
-fn native_clear(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
-    ui_kit::button_kit(
-        kit,
-        touch,
-        size,
-        move || tr("Clear"),
-        || false,
-        move || store.apply(SearchAction::Clear),
-    )
+fn native_controls(
+    store: SearchStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .gap(move || size.px(8.0))
+        .child(ui_kit::button_kit(
+            kit,
+            touch,
+            size,
+            move || tr("Clear"),
+            || false,
+            move || store.apply(SearchAction::Clear),
+        ))
+        .child(when(
+            move || kit.back_controls(),
+            move || {
+                ui_kit::button_kit(
+                    kit,
+                    touch,
+                    size,
+                    move || tr("Close"),
+                    || false,
+                    move || store.close(),
+                )
+            },
+        ))
 }
 
 fn header(
@@ -211,7 +295,7 @@ fn header(
     kit: Kit,
     touch: TouchHook,
     size: Scale,
-    clear: impl Fn(Scale) -> AnyElement,
+    chrome: Chrome,
 ) -> impl IntoElement {
     let field = element_ref();
     let want_keyboard = computed(move || {
@@ -248,18 +332,11 @@ fn header(
         })
         .items_center()
         .gap(move || size.px(12.0))
-        .child(
-            ui_kit::title(size, move || {
-                if store.picking() {
-                    tr("Search and add")
-                } else {
-                    tr("Search")
-                }
-            })
-            .row_start(1)
-            .col_start(1)
-            .min_w(px(0.0)),
-        )
+        .child(view().row_start(1).col_start(1).min_w(px(0.0)).child(
+            chrome.place(Part::Title, move || {
+                ui_kit::title(size, move || title(store))
+            }),
+        ))
         .child(
             ui_kit::field(size, input())
                 .element_ref(&field)
@@ -315,26 +392,40 @@ fn header(
             view()
                 .row_start(1)
                 .col_start(move || if compact() { 2_i16 } else { 3 })
-                .flex_row()
-                .gap(move || size.px(8.0))
-                .child(clear(size))
-                .child(when(
-                    move || kit.back_controls(),
-                    move || {
-                        ui_kit::button_kit(
-                            kit,
-                            touch,
-                            size,
-                            move || tr("Close"),
-                            || false,
-                            move || store.close(),
-                        )
-                    },
-                )),
+                .child(chrome.place(Part::Controls, move || {
+                    native_controls(store, kit, touch, size)
+                })),
         )
 }
 
-fn history(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+fn title(store: SearchStore) -> &'static str {
+    if store.picking() {
+        tr("Search and add")
+    } else {
+        tr("Search")
+    }
+}
+
+fn history_heading(store: SearchStore) -> &'static str {
+    if !store.show_history() {
+        ""
+    } else if store
+        .read_screen(|s| s.state.history().is_empty())
+        .unwrap_or(true)
+    {
+        tr("No recent searches yet")
+    } else {
+        tr("Recent searches")
+    }
+}
+
+fn history(
+    store: SearchStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    chrome: Chrome,
+) -> impl IntoElement {
     let count = move || store.read_screen(|s| s.state.history().len()).unwrap_or(0);
     let entry = move |i: usize| {
         store
@@ -367,20 +458,61 @@ fn history(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl 
     view()
         .flex_1()
         .gap(move || size.px(8.0))
-        .child(ui_kit::heading(size, move || {
-            if !store.show_history() {
-                ""
-            } else if count() == 0 {
-                tr("No recent searches yet")
-            } else {
-                tr("Recent searches")
-            }
+        .child(chrome.place(Part::History, move || {
+            ui_kit::heading(size, move || history_heading(store))
         }))
         .child(
             nsh_core::element::list(count, row)
                 .estimated_item_size(list_rows::pitch(size, ROW))
                 .flex_1(),
         )
+}
+
+fn tab_shown(store: SearchStore, tab: Tab) -> bool {
+    match tab {
+        Tab::Channels | Tab::Programs => !store.sports_only(),
+        Tab::Sports => store.sports_offered(),
+    }
+}
+
+fn filter_shown(store: SearchStore) -> bool {
+    store
+        .read_screen(|s| s.state.filter_shown())
+        .unwrap_or(false)
+}
+
+fn filter_label() -> &'static str {
+    tr("Finished programs without replay")
+}
+
+#[derive(Default, PartialEq)]
+struct ChoiceState {
+    label: String,
+    selected: bool,
+    focused: bool,
+}
+
+fn tab_state(store: SearchStore, tab: Tab) -> ChoiceState {
+    store
+        .read_screen(|s| {
+            let selected = s.state.tab() == tab;
+            ChoiceState {
+                label: tab_label(tab, s.state.count(tab), s.programs),
+                selected,
+                focused: selected && *s.state.focus() == Focus::Tabs,
+            }
+        })
+        .unwrap_or_default()
+}
+
+fn filter_state(store: SearchStore) -> ChoiceState {
+    store
+        .read_screen(|s| ChoiceState {
+            label: filter_label().to_owned(),
+            selected: s.state.past_without_replay(),
+            focused: *s.state.focus() == Focus::Filter,
+        })
+        .unwrap_or_default()
 }
 
 fn tab_button(
@@ -390,46 +522,36 @@ fn tab_button(
     tab: Tab,
     size: Scale,
 ) -> impl IntoElement {
-    let selected = move || store.read_screen(|s| s.state.tab() == tab).unwrap_or(false);
-    let focused = move || {
-        selected()
-            && store
-                .read_screen(|s| *s.state.focus() == Focus::Tabs)
-                .unwrap_or(false)
-    };
-    let label = move || {
-        store
-            .read_screen(|s| tab_label(tab, s.state.count(tab), s.programs))
-            .unwrap_or_default()
-    };
-    ui_kit::tab_kit(kit, touch, size, label, selected, focused, move || {
-        store.apply(SearchAction::ShowTab(tab));
-    })
-}
-
-fn filter_button(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
-    let on = move || {
-        store
-            .read_screen(|s| s.state.past_without_replay())
-            .unwrap_or(false)
-    };
-    let focused = move || {
-        store
-            .read_screen(|s| *s.state.focus() == Focus::Filter)
-            .unwrap_or(false)
-    };
+    let state = computed(move || tab_state(store, tab));
     ui_kit::tab_kit(
         kit,
         touch,
         size,
-        move || tr("Finished programs without replay").to_owned(),
-        on,
-        focused,
+        move || state.with(|s| s.label.clone()),
+        move || state.with(|s| s.selected),
+        move || state.with(|s| s.focused),
+        move || store.apply(SearchAction::ShowTab(tab)),
+    )
+}
+
+fn filter_button(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+    let state = computed(move || filter_state(store));
+    ui_kit::tab_kit(
+        kit,
+        touch,
+        size,
+        move || state.with(|s| s.label.clone()),
+        move || state.with(|s| s.selected),
+        move || state.with(|s| s.focused),
         move || store.apply(SearchAction::Pick(Focus::Filter)),
     )
     .role(AccessibilityRole::Switch)
     .accessibility_state(move || AccessibilityState {
-        checked: Some(if on() { Checked::True } else { Checked::False }),
+        checked: Some(if state.with(|s| s.selected) {
+            Checked::True
+        } else {
+            Checked::False
+        }),
         ..Default::default()
     })
     .test_id("search-filter-past")
@@ -448,7 +570,59 @@ fn status(store: SearchStore) -> String {
         .unwrap_or_default()
 }
 
-fn results(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+fn native_results_chrome(
+    store: SearchStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+) -> impl IntoElement {
+    view()
+        .gap(move || size.px(8.0))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .style_when(move || compact_header(size), |s| s.flex_col().items_start())
+                .gap(move || size.px(8.0))
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(move || size.px(8.0))
+                        .children([Tab::Channels, Tab::Programs, Tab::Sports].map(|tab| {
+                            when(
+                                move || tab_shown(store, tab),
+                                move || tab_button(store, kit, touch, tab, size),
+                            )
+                        })),
+                )
+                .child(when(
+                    move || !status(store).is_empty(),
+                    move || {
+                        ui_kit::caption(size, move || status(store))
+                            .style_when(move || !compact_header(size), |s| s.flex_1())
+                            .number_of_lines(move || if compact_header(size) { 2_u32 } else { 1 })
+                    },
+                )),
+        )
+        .child(when(
+            move || filter_shown(store),
+            move || {
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .child(filter_button(store, kit, touch, size))
+            },
+        ))
+}
+
+fn results(
+    store: SearchStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    chrome: Chrome,
+) -> impl IntoElement {
     let list = element_ref();
     let list_height = signal(0.0_f32);
     let count = move || {
@@ -474,52 +648,9 @@ fn results(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl 
         .flex_1()
         .min_h(px(0.0))
         .gap(move || size.px(8.0))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .style_when(move || compact_header(size), |s| s.flex_col().items_start())
-                .gap(move || size.px(8.0))
-                .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(move || size.px(8.0))
-                        .child(when(
-                            move || !store.sports_only(),
-                            move || tab_button(store, kit, touch, Tab::Channels, size),
-                        ))
-                        .child(when(
-                            move || !store.sports_only(),
-                            move || tab_button(store, kit, touch, Tab::Programs, size),
-                        ))
-                        .child(when(
-                            move || store.sports_offered(),
-                            move || tab_button(store, kit, touch, Tab::Sports, size),
-                        )),
-                )
-                .child(when(
-                    move || !status(store).is_empty(),
-                    move || {
-                        ui_kit::caption(size, move || status(store))
-                            .style_when(move || !compact_header(size), |s| s.flex_1())
-                            .number_of_lines(move || if compact_header(size) { 2_u32 } else { 1 })
-                    },
-                )),
-        )
-        .child(when(
-            move || {
-                store
-                    .read_screen(|s| s.state.filter_shown())
-                    .unwrap_or(false)
-            },
-            move || {
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .child(filter_button(store, kit, touch, size))
-            },
-        ))
+        .child(chrome.place(Part::Results, move || {
+            native_results_chrome(store, kit, touch, size)
+        }))
         .child(
             nsh_core::element::list(count, move |at| {
                 result_row(store, kit, touch, at, focused_index, size)

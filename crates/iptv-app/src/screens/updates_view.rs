@@ -16,6 +16,16 @@ use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::stores::updates::{PendingPrompt, UpdatesStore};
 
+/// Optional lab renderer installed by the composition root. Its lease is
+/// created only when the notes slot is placed in the primary window.
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct UpdatesNotesSlot {
+    pub(crate) slot: Prop<Option<Slot>>,
+    pub(crate) is_primary: fn() -> bool,
+    pub(crate) bind: fn(Memo<(String, f32)>),
+}
+
 pub(crate) fn layer(
     store: UpdatesStore,
     kit: Kit,
@@ -241,11 +251,7 @@ fn panel(
                 .flex_1()
                 .min_h(px(0.0))
                 .test_id("app-update-notes")
-                .child(
-                    ui_kit::body(size, move || fact.with(|f| f.notes.clone()))
-                        .w_full()
-                        .text_left(),
-                ),
+                .child(release_notes(size, move || fact.with(|f| f.notes.clone()))),
         )
         .child(
             view()
@@ -386,6 +392,27 @@ fn panel(
                 PointerEvents::Auto
             }
         })
+}
+
+fn release_notes(size: Scale, notes: impl Fn() -> String + Copy + 'static) -> AnyElement {
+    let native = move || ui_kit::body(size, notes).w_full().text_left();
+    #[cfg(feature = "mixed-screens")]
+    if let Some(pilot) = use_context::<UpdatesNotesSlot>()
+        && (pilot.is_primary)()
+    {
+        let slot = pilot.slot;
+        return when(
+            move || slot.get().is_some(),
+            move || {
+                let projection = computed(move || (notes(), size.text_px(LIST_SECONDARY).0));
+                (pilot.bind)(projection);
+                slot.place(|slot| slot.w_full())
+            },
+        )
+        .otherwise(native)
+        .into_element();
+    }
+    native().into_element()
 }
 
 fn notice(store: UpdatesStore, kit: Kit, touch: TouchHook) -> View {
