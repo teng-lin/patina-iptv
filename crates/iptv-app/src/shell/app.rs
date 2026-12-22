@@ -628,6 +628,15 @@ fn regular_window_stores(
         LiveNoticePort,
         crate::root::updates::hooks(ui),
     );
+    #[cfg(feature = "mixed-screens")]
+    let updates = if crate::mixed::updates_lab_enabled()
+        && let Some(main) =
+            parent.and_then(|parent| parent.run(WindowSet::lookup).regular(|main| main.updates))
+    {
+        updates.share_discovery_from(main)
+    } else {
+        updates
+    };
     #[derive(Clone, PartialEq)]
     enum FirstLibrary {
         Device(String),
@@ -1564,6 +1573,8 @@ fn ui_layers(
             kit,
             touch,
             move || Overlay::AppUpdate.accessibility_covered(ui),
+            #[cfg(feature = "mixed-screens")]
+            crate::mixed::updates_slot(stores.player.surface()),
         ))
         .child(cast_pairing::layer(cast, kit, touch, move || {
             Overlay::CastPairing.accessibility_hidden(ui)

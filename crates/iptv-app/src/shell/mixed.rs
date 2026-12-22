@@ -140,7 +140,13 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub peer_search_results_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub updates_notes: Prop<Option<Slot>>,
+    pub updates: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_updates: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_updates_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_updates_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub guide_repair: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -187,12 +193,6 @@ pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
             )
         },
     ));
-    #[cfg(feature = "mixed-screens")]
-    provide_context(crate::screens::updates_view::UpdatesNotesSlot {
-        slot: props.updates_notes,
-        is_primary: || nsh_core::element::desktop::current_window().id() == "main",
-        bind: updates::bind,
-    });
     global::<Option<MixedRootProps>>().set(Some(props));
     cleanup(|| global::<Option<MixedRootProps>>().set(None));
     crate::shell::app::app_content()
@@ -345,6 +345,7 @@ pub fn registry() -> Registry {
         .register::<NativeChannelList>()
         .register::<NativeGuideGrid>()
         .register::<NativeParentalBody>()
+        .register::<updates::NativeUpdatesScroll>()
         .module::<backup::BackupPilot>()
         .module::<cast_pairing::CastPairingPilot>()
         .module::<guide_inspect::GuideInspectPilot>()
@@ -535,6 +536,39 @@ pub(crate) fn wizard_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     primary_slot(surface, |p| p.wizard)
 }
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn updates_lab_enabled() -> bool {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .is_some_and(|props| {
+            [
+                props.updates,
+                props.peer_updates,
+                props.peer_updates_2,
+                props.peer_updates_3,
+            ]
+            .into_iter()
+            .any(|slot| slot.get_untracked().is_some())
+        })
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn updates_slot(surface: usize) -> Option<crate::screens::updates_view::UpdatesSlot> {
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    let slot = match surface {
+        0 => props.updates,
+        1 => props.peer_updates,
+        2 => props.peer_updates_2,
+        3 => props.peer_updates_3,
+        _ => return None,
+    };
+    Some(crate::screens::updates_view::UpdatesSlot {
+        surface,
+        slot,
+        bind: updates::bind,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -575,6 +609,7 @@ mod tests {
                     "NativeGuideGrid",
                     "NativeParentalBody",
                     "NativePlayBarVolume",
+                    "NativeUpdatesScroll",
                 ]
             );
             assert_eq!(

@@ -246,6 +246,7 @@ fn a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enab
     );
     let lab = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
     if lab {
+        step(app.wait_for("id:tsx-update-panel >> role:button[Check for updates]"));
         step(app.wait_for(
             "id:app-update-notes >> id:tsx-update-notes >> text:/Generated release notes/",
         ));
@@ -329,6 +330,179 @@ fn a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enab
     step(app.wait_for_gone("id:app-update-panel", Duration::from_secs(5)));
     step(app.press("id:settings-content >> text:Check for updates"));
     step(app.wait_for(notes));
+    assert!(app.screen().opened_urls().is_empty());
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mounted_updates_route_four_windows_and_accept_discovery_after_initiator_closes() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let api = Api::start();
+    let endpoint = std::env::var("IPTV_TEST_UPDATE_API").unwrap();
+    let target = iptv_import::work_ledger::server_target(&endpoint).unwrap();
+    let server = target.split_once('/').unwrap().0.to_owned();
+    let held = iptv_import::work_ledger::hold_server(server.clone());
+    let mut fixture = super::desktop_workflows::start_controlled(home, 3, |settings| {
+        settings
+            .set("general.app_update_frequency", Value::choice("never"))
+            .unwrap();
+    });
+    let app = &mut fixture.app;
+    for id in 1..4 {
+        step(app.press_key("mod+n"));
+        step(app.wait_for(&format!("id:auxiliary-player-{id} >> id:guide-ui")));
+    }
+    let open = |app: &mut super::Headless, root: &str, marker: &str| {
+        let back = format!("{root} >> id:guide-corner-back >> label:Groups");
+        if app.screen().matches(&back).unwrap() {
+            step(app.press(&back));
+        }
+        step(app.press(&format!("{root} >> id:navigation-rail >> label:Settings")));
+        step(app.press(&format!(
+            "{root} >> id:settings-content >> text:About >> nth=0"
+        )));
+        step(app.press(&format!(
+            "{root} >> id:settings-content >> text:Check for updates"
+        )));
+        step(app.wait_for(&format!("{root} >> id:{marker} >> id:app-update-panel")));
+    };
+    // The first peer admits a held check. The other three panels join the
+    // same operation. Closing its window must not discard the result or let
+    // its input route into a successor's slot.
+    open(app, "id:auxiliary-player-1", "tsx-update-panel-1");
+    step(app.wait_outside(
+        "peer admitted update discovery",
+        Duration::from_secs(10),
+        || api.requests() > 0,
+    ));
+    for id in 2..4 {
+        open(
+            app,
+            &format!("id:auxiliary-player-{id}"),
+            &format!("tsx-update-panel-{id}"),
+        );
+    }
+    open(app, "id:app-ui", "tsx-update-panel");
+    step(app.press_window_close("player-window-1"));
+    step(app.wait_for_gone("id:auxiliary-player-1", Duration::from_secs(5)));
+    drop(held);
+    api.serve(200, release("9.8.7", true));
+    for marker in [
+        "tsx-update-panel",
+        "tsx-update-panel-2",
+        "tsx-update-panel-3",
+    ] {
+        step(app.wait_for(&format!("id:{marker} >> text:/Latest version: 9.8.7/")));
+        step(app.wait_for(&format!(
+            "id:{marker} >> id:tsx-update-notes >> text:/Generated release notes/"
+        )));
+    }
+    // Closing the main panel leaves the peers open. A replacement window
+    // obtains the freed surface 1, despite having a new window identity.
+    step(app.press("id:tsx-update-panel >> role:button[Later]"));
+    step(app.wait_for_gone(
+        "id:tsx-update-panel >> id:app-update-panel",
+        Duration::from_secs(5),
+    ));
+    step(app.press("id:app-ui >> id:settings-screen >> role:button[Close]"));
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-4 >> id:guide-ui"));
+    open(app, "id:auxiliary-player-4", "tsx-update-panel-1");
+    step(app.wait_for(
+        "id:auxiliary-player-4 >> id:tsx-update-panel-1 >> text:/Latest version: 9.8.7/",
+    ));
+    for id in 2..4 {
+        assert!(
+            app.screen()
+                .matches(&format!("id:tsx-update-panel-{id} >> id:app-update-panel"))
+                .unwrap()
+        );
+    }
+    // Route a second check to peer 3 while the other panels remain mounted.
+    let previous = api.requests();
+    let held = iptv_import::work_ledger::hold_server(server);
+    api.hold();
+    step(app.press("id:tsx-update-panel-3 >> role:button[Check for updates]"));
+    step(
+        app.wait_outside("replacement check is held", Duration::from_secs(10), || {
+            api.requests() > previous
+        }),
+    );
+    step(app.wait_for("id:tsx-update-panel-2 >> text:Checking…"));
+    step(app.press("id:tsx-update-panel-2 >> role:button[Later]"));
+    step(app.wait_for_gone(
+        "id:tsx-update-panel-2 >> id:app-update-panel",
+        Duration::from_secs(5),
+    ));
+    drop(held);
+    api.serve(
+        200,
+        release("9.8.8", true).replace("Generated release notes", "Generated replacement notes"),
+    );
+    for id in [1, 3] {
+        step(app.wait_for(&format!(
+            "id:tsx-update-panel-{id} >> text:/Latest version: 9.8.8/"
+        )));
+        step(app.wait_for(&format!(
+            "id:tsx-update-panel-{id} >> id:tsx-update-notes >> text:/Generated replacement notes/"
+        )));
+    }
+    assert!(
+        !app.screen()
+            .matches("id:tsx-update-panel-2 >> id:app-update-panel")
+            .unwrap()
+    );
+    assert!(app.screen().opened_urls().is_empty());
+}
+
+// Run with the lab bundle with peerUpdates omitted. The other lab slots
+// still opt in to shared discovery; this window uses the native card.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mounted_updates_uses_native_fallback_when_peer_slot_is_absent() {
+    if std::env::var_os("PATINA_UPDATES_MISSING_PEER").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let api = Api::start();
+    api.serve(200, release("9.8.7", true));
+    let mut fixture = super::desktop_workflows::start_controlled(home, 3, |settings| {
+        settings
+            .set("general.app_update_frequency", Value::choice("never"))
+            .unwrap();
+    });
+    let app = &mut fixture.app;
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+    let root = "id:auxiliary-player-1";
+    let back = format!("{root} >> id:guide-corner-back >> label:Groups");
+    if app.screen().matches(&back).unwrap() {
+        step(app.press(&back));
+    }
+    step(app.press(&format!("{root} >> id:navigation-rail >> label:Settings")));
+    step(app.press(&format!(
+        "{root} >> id:settings-content >> text:About >> nth=0"
+    )));
+    step(app.press(&format!(
+        "{root} >> id:settings-content >> text:Check for updates"
+    )));
+    step(app.wait_for(&format!(
+        "{root} >> id:app-update-panel >> text:/Latest version: 9.8.7/"
+    )));
+    step(app.wait_for(&format!(
+        "{root} >> id:app-update-notes >> text:/Generated release notes/"
+    )));
+    assert!(!app.screen().matches("id:tsx-update-panel-1").unwrap());
+    step(app.press(&format!(
+        "{root} >> id:app-update-panel >> role:button[Later]"
+    )));
+    step(app.wait_for_gone(
+        &format!("{root} >> id:app-update-panel"),
+        Duration::from_secs(5),
+    ));
     assert!(app.screen().opened_urls().is_empty());
 }
 

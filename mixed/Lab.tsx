@@ -12,7 +12,7 @@ import { MultiviewMenu } from "./Multiview";
 import { PlayBar } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
 import { Sports, sportsFrame } from "./Sports";
-import { Updates } from "./Updates";
+import { updatesFor } from "./Updates";
 import { Wizard } from "./Wizard";
 import { searchChrome } from "./Search";
 import type { SearchCommand } from "./native";
@@ -52,7 +52,10 @@ const [
   searchPeer,
   searchPeer2,
   searchPeer3,
-  updatesNotes,
+  updates,
+  peerUpdates,
+  peerUpdates2,
+  peerUpdates3,
   sportsMain,
   mainGuideInspect,
   peerGuideInspect,
@@ -90,7 +93,10 @@ const [
   SearchPilot.frame(1),
   SearchPilot.frame(2),
   SearchPilot.frame(3),
-  UpdatesPilot.frame(),
+  UpdatesPilot.frame(0),
+  UpdatesPilot.frame(1),
+  UpdatesPilot.frame(2),
+  UpdatesPilot.frame(3),
   sportsFrame(0),
   GuideInspectPilot.frame(0),
   GuideInspectPilot.frame(1),
@@ -201,7 +207,10 @@ mount(() => {
         peerPlayerPanel={<View>{() => PlayerPanels(peerPlayerPanel())}</View>}
         peerPlayerPanel2={<View>{() => PlayerPanels(peerPlayerPanel2())}</View>}
         peerPlayerPanel3={<View>{() => PlayerPanels(peerPlayerPanel3())}</View>}
-        updatesNotes={<View testID="tsx-update-notes" style={{width:"100%"}}>{() => Updates(updatesNotes())}</View>}
+        updates={<View testID="tsx-update-panel" style={{flex:1,width:"100%"}}>{updatesFor(updates)}</View>}
+        peerUpdates={<View testID="tsx-update-panel-1" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates)}</View>}
+        peerUpdates2={<View testID="tsx-update-panel-2" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates2)}</View>}
+        peerUpdates3={<View testID="tsx-update-panel-3" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates3)}</View>}
         guide={<NativeGuideGrid />}
         channels={<NativeChannelList />}
         settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View>}

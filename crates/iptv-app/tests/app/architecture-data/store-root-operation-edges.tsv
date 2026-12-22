@@ -1352,6 +1352,8 @@ screens/sports_view/timeline.rs	stores::sports::SportsControl
 screens/sports_view/timeline.rs	stores::sports::SportsStore
 screens/updates_view.rs	stores::updates::PendingPrompt
 screens/updates_view.rs	stores::updates::UpdatesStore
+screens/updates_view/model.rs	stores::updates::PanelFact
+screens/updates_view/model.rs	stores::updates::UpdatesStore
 screens/vod_view.rs	stores::vod::VodMessage
 screens/vod_view.rs	stores::vod::VodStatusFact
 screens/vod_view.rs	stores::vod::VodStore
