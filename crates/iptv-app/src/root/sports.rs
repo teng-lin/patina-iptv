@@ -1362,6 +1362,11 @@ pub(crate) fn install(
                 // Store the snapshot under the key captured at dispatch so a
                 // parental lock/unlock or fixture update that lands while the
                 // read is in flight cannot mark a stale snapshot current.
+                #[cfg(feature = "test-support")]
+                let current_read = cache_this
+                    && dispatched_key.as_ref().is_some_and(|key| {
+                        key.parental_revision == runtime.parental_access_revision()
+                    });
                 let key_if_cached = cache_this.then_some(dispatched_key).flatten();
                 ui.run(|| {
                     batch(|| {
@@ -1414,7 +1419,12 @@ pub(crate) fn install(
                         }
                     });
                     #[cfg(feature = "test-support")]
-                    crate::test_support::playback::record_sports_hub_landed(request_refresh);
+                    {
+                        if current_read {
+                            crate::test_support::playback::record_sports_hub_current_read();
+                        }
+                        crate::test_support::playback::record_sports_hub_landed(request_refresh);
+                    }
                 });
                 slow
             };

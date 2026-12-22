@@ -60,9 +60,7 @@ STALE_LIBRARY_SLOT_PROPS = (
 _NULLISH_VALUE = re.compile(
     r"^(?:undefined|null|void\b|false|!1|0|\"\"|''|``|\(\s*\)\s*=>\s*(?:null|undefined|void\b))(?![\w$])"
 )
-_NULLISH_RETURN = re.compile(
-    r"^\s*(?:return\s+(?:undefined|null|void\b|false|!1|0|\"\"|''|``)(?![\w$])|;?\s*$)"
-)
+
 
 
 def _has_quoted_literal(text, literal):
@@ -80,6 +78,14 @@ def _is_nullish_expr(expr):
     return _NULLISH_VALUE.match(cleaned) is not None
 
 
+def _is_nullish_return_body(body):
+    cleaned = body.strip()
+    if cleaned in ("", ";"):
+        return True
+    returned = re.match(r"return(?![\w$])", cleaned)
+    return returned is not None and _is_nullish_expr(cleaned[returned.end():])
+
+
 def _renderer_binding(text, prop) -> bool | None:
     """Verify compiled JSX property binding (`prop: fn`, `get prop(){...}`, or `{prop}`),
     returning None for an absent property and False for a nullish binding."""
@@ -94,7 +100,7 @@ def _renderer_binding(text, prop) -> bool | None:
 
     # 2. Solid/NSH JSX getter bindings: `get prop() { return ... }`
     for match in re.finditer(rf"\bget\s+{key}\s*\(\s*\)\s*\{{([^}}]*)\}}", text):
-        if _NULLISH_RETURN.match(match.group(1)):
+        if _is_nullish_return_body(match.group(1)):
             return False
         found_valid = True
 

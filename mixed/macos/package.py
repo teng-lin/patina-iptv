@@ -4,22 +4,26 @@ import argparse
 import json
 import mmap
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import plistlib
+import posixpath
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.desktop_artifact import (
-    REQUIRED_LIBRARY_RENDERERS,
-    REQUIRED_SCREENS_RENDERERS,
-    STALE_LIBRARY_SLOT_PROPS,
+    SCREENS_ENTRY,
+    SETTINGS_ENTRY,
+    REQUIRED_SCREENS_RENDERERS as REQUIRED_SCREENS_RENDERERS,
+    STALE_LIBRARY_SLOT_PROPS as STALE_LIBRARY_SLOT_PROPS,
     sha256_file,
     verify_bundle_file,
     verify_release_inputs,
@@ -34,12 +38,25 @@ LIBRARY = "libmpv.2.dylib"
 RUNTIME_TOOL = ROOT / "tools/mpv-runtime-unix/runtime.py"
 RUNTIME_PIN = RUNTIME_TOOL.with_name("runtime-macos.json")
 NOTICES = {"LICENSE": ROOT / "LICENSE", "OFL.txt": APP_SOURCE / "fonts/OFL.txt"}
+FORBIDDEN_PLIST_KEYS = ("CFBundleURLTypes", "SUFeedURL", "SUPublicEDKey")
+RESERVED_PLIST_KEYS = (
+    "CFBundleName",
+    "CFBundleDisplayName",
+    "CFBundleIdentifier",
+    "CFBundleExecutable",
+    "CFBundlePackageType",
+    "CFBundleIconFile",
+    "CFBundleShortVersionString",
+    "CFBundleVersion",
+    "LSMinimumSystemVersion",
+)
 
 
 def run(*args, stdout_only=False):
     result = subprocess.run(args, capture_output=True, text=True, timeout=120)
     if result.returncode:
-        raise ValueError(f"{args[0]} failed: {result.stderr.strip() or result.stdout.strip()}")
+        detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
+        raise ValueError(f"{args[0]} failed: {detail}")
     return result.stdout if stdout_only else result.stdout + result.stderr
 
 
@@ -103,11 +120,16 @@ def verify_input(binary, bundle, runtime, library):
     macho(library)
 
 
-def verify(app, bundle, runtime, expected, floor):
+def verify(app, bundle, runtime, expected, floor, *, shipping_id=None, shipping_app_name=None):
+    if shipping_app_name and app.name.casefold() == shipping_app_name.casefold():
+        raise ValueError(f"Pilot app name must not collide with shipping {shipping_app_name}")
     contents = app / "Contents"
     info = plistlib.loads((contents / "Info.plist").read_bytes())
-    if (any(info.get(key) != value for key, value in expected.items())
-            or "CFBundleURLTypes" in info or "SUFeedURL" in info):
+    if (
+        any(info.get(key) != value for key, value in expected.items())
+        or any(key in info for key in FORBIDDEN_PLIST_KEYS)
+        or (shipping_id and info.get("CFBundleIdentifier") == shipping_id)
+    ):
         raise ValueError("Unexpected desktop pilot identity or registration")
     resources = contents / "Resources"
     with (resources / ICON).open("rb") as icon:
@@ -157,6 +179,132 @@ def verify(app, bundle, runtime, expected, floor):
         raise ValueError("Unexpected entitlements for the desktop pilot")
 
 
+def app_info_plist(config):
+    macos = config.get("macos", {})
+    if macos is None:
+        return {}
+    if not isinstance(macos, dict):
+        raise ValueError("Invalid macos section in nsh.json")
+    extra = macos.get("infoPlist", {})
+    if extra is None:
+        return {}
+    if not isinstance(extra, dict):
+        raise ValueError("Invalid macos.infoPlist in nsh.json")
+    conflict = sorted(set(extra) & (set(FORBIDDEN_PLIST_KEYS) | set(RESERVED_PLIST_KEYS)))
+    if conflict:
+        raise ValueError(f"Unexpected macos.infoPlist keys: {conflict}")
+    try:
+        plistlib.dumps(extra)
+    except (TypeError, ValueError) as error:
+        raise ValueError("Invalid macos.infoPlist in nsh.json") from error
+    return extra
+
+
+def verify_archive_members(archive_path, app_name):
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            infos = archive.infolist()
+            if not infos:
+                raise ValueError("Archive is empty")
+            prefix = f"{app_name}/"
+            for info in infos:
+                name = info.filename
+                parts = PurePosixPath(name).parts
+                if (
+                    name.startswith("/")
+                    or "\\" in name
+                    or ".." in parts
+                    or not (name == app_name or name.startswith(prefix))
+                ):
+                    raise ValueError(f"Unexpected archive entry outside {app_name}: {name}")
+                if parts and parts[-1].startswith("._"):
+                    raise ValueError(f"Unexpected AppleDouble entry in {app_name}: {name}")
+                mode = stat.S_IFMT(info.external_attr >> 16)
+                if mode == stat.S_IFLNK:
+                    target = archive.read(info).decode("utf-8", errors="surrogateescape")
+                    if not target or target.startswith("/") or "\\" in target:
+                        raise ValueError(f"Unexpected symlink target outside {app_name}: {name} -> {target}")
+                    parent = posixpath.dirname(name.rstrip("/"))
+                    resolved = posixpath.normpath(posixpath.join(parent, target))
+                    if not (resolved == app_name or resolved.startswith(prefix)):
+                        raise ValueError(f"Archive symlink escapes {app_name}: {name} -> {target}")
+    except zipfile.BadZipFile as error:
+        raise ValueError(f"Invalid archive: {error}") from error
+
+
+def archive_and_verify_install(
+    staged_app,
+    output_path,
+    archive_path,
+    bundle,
+    runtime,
+    expected,
+    floor,
+    *,
+    shipping_id,
+    shipping_app_name,
+):
+    staged_digest = sha256_file(staged_app / "Contents/MacOS" / EXE)
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=archive_path.parent) as temporary:
+        scratch = Path(temporary)
+        staged_archive = scratch / archive_path.name
+        run("ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent", staged_app, staged_archive)
+        verify_archive_members(staged_archive, staged_app.name)
+
+        # Extract into a fresh isolated install root alongside a synthetic
+        # shipping app marker to prove side-by-side install and rollback
+        # removal never touch shipping Patina.app.
+        install_root = scratch / "install"
+        install_root.mkdir()
+        shipping_app = install_root / shipping_app_name
+        shipping_marker = shipping_app / "Contents/Info.plist"
+        shipping_marker.parent.mkdir(parents=True)
+        sentinel = b"synthetic-shipping-patina-sentinel"
+        shipping_marker.write_bytes(sentinel)
+
+        run("ditto", "-x", "-k", staged_archive, install_root)
+        extracted = install_root / staged_app.name
+        if not extracted.is_dir() or extracted.is_symlink():
+            raise ValueError(f"Extracted archive missing {staged_app.name}")
+        exe = extracted / "Contents/MacOS" / EXE
+        if exe.is_symlink() or not exe.is_file() or sha256_file(exe) != staged_digest:
+            raise ValueError("Extracted executable differs from staged release")
+        verify(
+            extracted,
+            bundle,
+            runtime,
+            expected,
+            floor,
+            shipping_id=shipping_id,
+            shipping_app_name=shipping_app_name,
+        )
+        if shipping_marker.is_symlink() or not shipping_marker.is_file() or shipping_marker.read_bytes() != sentinel:
+            raise ValueError("Pilot install modified sibling shipping app")
+        shutil.rmtree(extracted)
+        if extracted.exists():
+            raise ValueError("Pilot rollback removal left app bundle behind")
+        if {entry.name for entry in install_root.iterdir()} != {shipping_app_name}:
+            raise ValueError("Pilot rollback removal left unexpected entries in install root")
+        if (
+            shipping_marker.is_symlink()
+            or not shipping_marker.is_file()
+            or shipping_marker.read_bytes() != sentinel
+            or {p.relative_to(shipping_app) for p in shipping_app.rglob("*") if p.is_file()}
+            != {Path("Contents/Info.plist")}
+        ):
+            raise ValueError("Pilot rollback removal affected sibling shipping app")
+
+        digest = sha256_file(staged_archive)
+        staged_app.rename(output_path)
+        try:
+            staged_archive.rename(archive_path)
+        except OSError:
+            shutil.rmtree(output_path, ignore_errors=True)
+            raise
+        return digest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime", type=Path, required=True, help="unpacked pinned macOS runtime")
@@ -175,11 +323,19 @@ def main():
         "--output", type=Path,
         help="Output .app path (defaults to the selected pilot name under target/mixed-macos).",
     )
+    parser.add_argument(
+        "--archive", type=Path,
+        help="Opt-in release qualification .zip archive path: archives the staged .app, "
+             "extracts into a fresh isolated install root, and re-verifies install and "
+             "rollback isolation without launching the app.",
+    )
     parser.add_argument("--verify-only", action="store_true", help="inspect the existing output")
     args = parser.parse_args()
     release = args.profile == "release"
     if args.screens and not release:
         parser.error("--screens requires --profile release")
+    if args.archive is not None and not release:
+        parser.error("--archive requires --profile release")
     if release:
         if args.verify_only:
             parser.error("--profile release cannot be used with --verify-only")
@@ -193,6 +349,13 @@ def main():
         parser.error("requires macOS")
     if args.output.suffix != ".app" or args.output.is_symlink():
         parser.error("output must be a non-symlink .app path")
+    if args.archive is not None and (args.archive.suffix != ".zip" or args.archive.is_symlink()):
+        parser.error("archive must be a non-symlink .zip path")
+    if args.archive is not None:
+        output_resolved = args.output.resolve()
+        archive_resolved = args.archive.resolve()
+        if archive_resolved.is_relative_to(output_resolved) or output_resolved.is_relative_to(archive_resolved):
+            parser.error("archive and output paths must not overlap")
 
     pin = json.loads(RUNTIME_PIN.read_text(encoding="utf-8"))
     runtime = args.runtime.resolve()
@@ -203,19 +366,27 @@ def main():
         raise ValueError("Runtime library does not match the repository pin")
     floor = version(pin["macos_minimum"])
     config = json.loads((APP_SOURCE / "nsh.json").read_text(encoding="utf-8"))
+    shipping_id = config["id"]
+    shipping_app_name = f"{config.get('name', 'Patina')}.app"
+    if args.output.name.casefold() == shipping_app_name.casefold():
+        parser.error(f"output must not collide with shipping {shipping_app_name}")
     info = {
+        **app_info_plist(config),
         "CFBundleName": title,
         "CFBundleDisplayName": title,
-        "CFBundleIdentifier": config["id"] + suffix,
+        "CFBundleIdentifier": shipping_id + suffix,
         "CFBundleExecutable": EXE,
         "CFBundlePackageType": "APPL",
         "CFBundleIconFile": ICON,
         "CFBundleShortVersionString": config["version"],
         "CFBundleVersion": config.get("build", "1"),
     }
+    archive_digest = None
     if not args.verify_only:
         if args.output.exists():
             parser.error("output already exists; choose a fresh --output")
+        if args.archive is not None and args.archive.exists():
+            parser.error("archive already exists; choose a fresh --archive")
         if not release:
             verify_input(binary, bundle, runtime, library)
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -244,15 +415,53 @@ def main():
                 shutil.copyfile(resource, resources / name)
             run(sys.executable, "-IB", ROOT / "tools/bundle-macos.py",
                 "--runtime", runtime, staged)
-            verify(staged, bundle, runtime, info, floor)
-            staged.rename(args.output)
+            verify(
+                staged,
+                bundle,
+                runtime,
+                info,
+                floor,
+                shipping_id=shipping_id,
+                shipping_app_name=shipping_app_name,
+            )
+            if args.archive is not None:
+                archive_digest = archive_and_verify_install(
+                    staged,
+                    args.output,
+                    args.archive,
+                    bundle,
+                    runtime,
+                    info,
+                    floor,
+                    shipping_id=shipping_id,
+                    shipping_app_name=shipping_app_name,
+                )
+            else:
+                staged.rename(args.output)
     else:
-        verify(args.output, bundle, runtime, info, floor)
+        verify(
+            args.output,
+            bundle,
+            runtime,
+            info,
+            floor,
+            shipping_id=shipping_id,
+            shipping_app_name=shipping_app_name,
+        )
+    if release:
+        print("VERIFIED_PROFILE=release")
+        print(f"VERIFIED_ENTRY={SCREENS_ENTRY if args.screens else SETTINGS_ENTRY}")
+        print(f"VERIFIED_BUNDLE_ID={info['CFBundleIdentifier']}")
+        if archive_digest is not None:
+            print(f"ARCHIVE_PATH={args.archive}")
+            print(f"ARCHIVE_SHA256={archive_digest}")
+            print("INSTALL_EXTRACT_VERIFIED=true")
+            print("ROLLBACK_ISOLATION_VERIFIED=true")
     print(f"Verified {args.output}")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError, subprocess.TimeoutExpired, zipfile.BadZipFile) as error:
         raise SystemExit(str(error)) from error

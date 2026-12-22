@@ -610,5 +610,26 @@ class DesktopPublication(unittest.TestCase):
 
 
 
+    def test_darwin_build_env_propagates_pinned_mpv_lib(self):
+        root = Path("/tmp/patina-test")
+        bundle = root / "bundle.js"
+        env = build_desktop.cargo_build_env(
+            "Darwin", {"PATINA_MPV_LIB": "/pinned/runtime/lib"}, bundle, root
+        )
+        self.assertEqual(env["IPTV_RS_MPV_LIB_DIR"], "/pinned/runtime/lib")
+        self.assertEqual(env["PATINA_COMPILED_UI"], str(bundle))
+        explicit = build_desktop.cargo_build_env(
+            "Darwin",
+            {"PATINA_MPV_LIB": "/pinned/runtime/lib", "IPTV_RS_MPV_LIB_DIR": "/explicit/lib"},
+            bundle,
+            root,
+        )
+        self.assertEqual(explicit["IPTV_RS_MPV_LIB_DIR"], "/explicit/lib")
+        linux = build_desktop.cargo_build_env(
+            "Linux", {"PATINA_MPV_LIB": "/pinned/runtime/lib"}, bundle, root
+        )
+        self.assertNotIn("IPTV_RS_MPV_LIB_DIR", linux)
+
+
 if __name__ == "__main__":
     unittest.main()

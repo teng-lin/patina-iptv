@@ -4,11 +4,16 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import platform
 import plistlib
+import stat
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
+import zipfile
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -52,9 +57,17 @@ class PackageInputs(unittest.TestCase):
         app_source = self.root / "source"
         app_source.mkdir()
         (app_source / "nsh.json").write_text(json.dumps({
+            "name": "Patina",
             "id": "test.synthetic.settings",
             "version": "1.0",
             "icon": {"macos": "fixture.png"},
+            "macos": {
+                "infoPlist": {
+                    "NSLocalNetworkUsageDescription": "Synthetic local network usage.",
+                    "NSBonjourServices": ["_googlecast._tcp", "_patina-sync._udp"],
+                    "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+                }
+            },
         }))
 
         self.output = self.root / "target/mixed-macos" / f"{package.TITLE}.app"
@@ -64,6 +77,7 @@ class PackageInputs(unittest.TestCase):
         self.bundle_macos = mock.Mock()
         self.verify = mock.Mock()
         self.verify_package = package.verify
+        self.run_command = package.run
         self.patch(package, macho=self.macho, run=self.bundle_macos,
                    make_icon=mock.Mock(), verify=self.verify)
 
@@ -120,7 +134,7 @@ class PackageInputs(unittest.TestCase):
             self.assertEqual(exe.read_bytes(), self.binary_bytes)
             exe.write_bytes(exe.read_bytes() + b": synthetic signing changes")
 
-        def verify_staged(staged, bundle, *_):
+        def verify_staged(staged, bundle, *_, **__):
             self.assertNotEqual(bundle, self.bundle)
             self.assertEqual(bundle.read_bytes(), self.bundle_bytes)
             package.expect_bundle(staged / "Contents/MacOS/patina", bundle)
@@ -153,6 +167,16 @@ class PackageInputs(unittest.TestCase):
             markers.append(f'"{marker}"'.encode("utf-8"))
         parts.append(b", ".join(bindings) + b"}); [" + b", ".join(markers) + b"];")
         return b" ".join(parts)
+
+    def write_valid_screens_inputs(self):
+        bundle = self.valid_screens_bundle()
+        binary = b"synthetic executable: " + bundle
+        self.bundle.write_bytes(bundle)
+        self.binary.write_bytes(binary)
+        self.write_screens_manifest(
+            bundle_sha256=hashlib.sha256(bundle).hexdigest(),
+            binary_sha256=hashlib.sha256(binary).hexdigest(),
+        )
 
     def test_release_tiers_use_distinct_identities_and_default_outputs(self):
         self.write_screens_manifest()
@@ -306,6 +330,278 @@ class PackageInputs(unittest.TestCase):
         self.assertIn("cannot be used with --verify-only", stderr.getvalue())
         self.verify.assert_called_once()
 
+    def test_real_app_metadata_is_propagated_and_rollback_constraints_enforced(self):
+        real_config = json.loads(
+            (Path(__file__).resolve().parents[2] / "crates/iptv-app/nsh.json").read_text(encoding="utf-8")
+        )
+        (self.root / "source/nsh.json").write_text(json.dumps(real_config), encoding="utf-8")
+        self.write_valid_screens_inputs()
+        self.release("--screens")
+
+        screens = self.output.with_name("Patina Screens Pilot.app")
+        info = plistlib.loads((screens / "Contents/Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleIdentifier"], f"{real_config['id']}.screens-pilot")
+        self.assertNotEqual(info["CFBundleIdentifier"], real_config["id"])
+        self.assertEqual(info["CFBundleShortVersionString"], real_config["version"])
+        self.assertEqual(
+            info["NSLocalNetworkUsageDescription"],
+            real_config["macos"]["infoPlist"]["NSLocalNetworkUsageDescription"],
+        )
+        self.assertEqual(
+            info["NSBonjourServices"],
+            real_config["macos"]["infoPlist"]["NSBonjourServices"],
+        )
+        self.assertEqual(
+            info["NSAppTransportSecurity"],
+            real_config["macos"]["infoPlist"]["NSAppTransportSecurity"],
+        )
+        for forbidden in package.FORBIDDEN_PLIST_KEYS:
+            self.assertNotIn(forbidden, info)
+
+    def test_verify_rejects_shipping_collision_and_sparkle_public_key(self):
+        contents = self.output / "Contents"
+        contents.mkdir(parents=True)
+        (contents / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "test.synthetic.settings",
+            "LSMinimumSystemVersion": "13.0",
+        }))
+        with self.assertRaisesRegex(ValueError, "identity"):
+            self.verify_package(
+                self.output,
+                self.bundle,
+                self.runtime,
+                {"CFBundleIdentifier": "test.synthetic.settings"},
+                (13, 0),
+                shipping_id="test.synthetic.settings",
+            )
+        (contents / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "test.synthetic.settings.screens-pilot",
+            "SUPublicEDKey": "synthetic-key",
+            "LSMinimumSystemVersion": "13.0",
+        }))
+        with self.assertRaisesRegex(ValueError, "identity"):
+            self.verify_package(
+                self.output,
+                self.bundle,
+                self.runtime,
+                {"CFBundleIdentifier": "test.synthetic.settings.screens-pilot"},
+                (13, 0),
+            )
+        shipping_named = self.output.with_name("Patina.app")
+        shipping_named.mkdir()
+        with self.assertRaisesRegex(ValueError, "collide"):
+            self.verify_package(
+                shipping_named,
+                self.bundle,
+                self.runtime,
+                {"CFBundleIdentifier": "test.synthetic.settings.screens-pilot"},
+                (13, 0),
+                shipping_app_name="Patina.app",
+            )
+
+    def test_archive_requires_release_and_verifies_isolated_extract_and_rollback(self):
+        archive = self.root / "target/mixed-macos/Patina-mixed-screens-release-macos-arm64.zip"
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as error:
+                self.invoke("--archive", str(archive))
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("--archive requires --profile release", stderr.getvalue())
+
+        self.write_valid_screens_inputs()
+        corrupt_archive = False
+
+        def fake_run(*args, **_):
+            if args[:6] == ("ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent"):
+                src_app, dst_zip = Path(args[6]), Path(args[7])
+                with zipfile.ZipFile(dst_zip, "w") as zf:
+                    for file in sorted(src_app.rglob("*")):
+                        if file.is_file():
+                            relative = file.relative_to(src_app)
+                            name = f"{src_app.name}/{relative}"
+                            if corrupt_archive and relative == Path("Contents/MacOS") / package.EXE:
+                                zf.writestr(name, file.read_bytes() + b" altered executable")
+                            else:
+                                zf.write(file, arcname=name)
+            elif args[:3] == ("ditto", "-x", "-k"):
+                src_zip, dst_dir = Path(args[3]), Path(args[4])
+                with zipfile.ZipFile(src_zip, "r") as zf:
+                    zf.extractall(dst_dir)
+            return ""
+
+        self.bundle_macos.side_effect = fake_run
+        stdout = io.StringIO()
+        with mock.patch(
+            "sys.argv",
+            [
+                "package.py",
+                "--runtime", str(self.runtime),
+                "--profile", "release",
+                "--screens",
+                "--binary", str(self.binary),
+                "--bundle", str(self.bundle),
+                "--archive", str(archive),
+            ],
+        ):
+            with contextlib.redirect_stdout(stdout):
+                package.main()
+
+        output_text = stdout.getvalue()
+        self.assertTrue(archive.is_file())
+        self.assertEqual(self.verify.call_count, 2)
+        self.assertIn("VERIFIED_PROFILE=release", output_text)
+        self.assertIn("VERIFIED_ENTRY=mixed/Lab.tsx", output_text)
+        self.assertIn("VERIFIED_BUNDLE_ID=test.synthetic.settings.screens-pilot", output_text)
+        self.assertIn(f"ARCHIVE_PATH={archive}", output_text)
+        self.assertIn("INSTALL_EXTRACT_VERIFIED=true", output_text)
+        self.assertIn("ROLLBACK_ISOLATION_VERIFIED=true", output_text)
+
+        # A different executable can still contain the same embedded script.
+        # The extracted bytes must match the already signed staged executable.
+        corrupt_archive = True
+        tampered = archive.with_name("tampered.zip")
+        tampered_out = archive.with_name("Tampered.app")
+        staged_app = archive.parent / f"{package.SCREENS_TITLE}.app"
+        with self.assertRaisesRegex(ValueError, "executable differs from staged"):
+            package.archive_and_verify_install(
+                staged_app, tampered_out, tampered, self.bundle, self.runtime, {}, (13, 0),
+                shipping_id="test.synthetic.settings", shipping_app_name="Patina.app",
+            )
+        self.assertFalse(tampered.exists())
+        self.assertFalse(tampered_out.exists())
+
+    def test_archive_inside_output_is_rejected_before_staging(self):
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit):
+                self.release("--output", str(self.output), "--archive", str(self.output / "release.zip"))
+        self.assertIn("must not overlap", stderr.getvalue())
+        self.bundle_macos.assert_not_called()
+        self.assertFalse(self.output.exists())
+
+    def test_output_inside_archive_is_rejected_before_staging(self):
+        archive = self.root / "target/mixed-macos/release.zip"
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as error:
+                self.release("--output", str(archive / "Patina Screens Pilot.app"), "--archive", str(archive))
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("must not overlap", stderr.getvalue())
+        self.bundle_macos.assert_not_called()
+        self.assertFalse(archive.exists())
+
+    def test_case_insensitive_shipping_app_name_collision_rejected(self):
+        colliding = self.root / "target/mixed-macos/patina.app"
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as error:
+                self.release("--output", str(colliding))
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("Patina.app", stderr.getvalue())
+        self.bundle_macos.assert_not_called()
+
+    def test_failed_archive_publish_cleans_up_output(self):
+        self.write_valid_screens_inputs()
+        archive = self.root / "target/mixed-macos/release.zip"
+
+        def fake_run(*args, **_):
+            if args[:6] == ("ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent"):
+                src_app, dst_zip = Path(args[6]), Path(args[7])
+                with zipfile.ZipFile(dst_zip, "w") as zf:
+                    for file in sorted(src_app.rglob("*")):
+                        if file.is_file():
+                            zf.write(file, arcname=f"{src_app.name}/{file.relative_to(src_app)}")
+            elif args[:3] == ("ditto", "-x", "-k"):
+                src_zip, dst_dir = Path(args[3]), Path(args[4])
+                with zipfile.ZipFile(src_zip, "r") as zf:
+                    zf.extractall(dst_dir)
+            return ""
+
+        self.bundle_macos.side_effect = fake_run
+        real_rename = Path.rename
+
+        def fail_archive_rename(path_self, target):
+            if target == archive:
+                raise OSError("simulated archive rename failure")
+            return real_rename(path_self, target)
+
+        with mock.patch.object(Path, "rename", fail_archive_rename):
+            with self.assertRaisesRegex(OSError, "simulated archive rename failure"):
+                self.release("--screens", "--output", str(self.output), "--archive", str(archive))
+        self.assertFalse(self.output.exists())
+        self.assertFalse(archive.exists())
+
+    def test_verify_archive_members_allows_in_app_symlinks_and_rejects_bad_entries(self):
+        good_zip = self.root / "good-in-app-symlink.zip"
+        with zipfile.ZipFile(good_zip, "w") as zf:
+            zf.writestr("Patina Screens Pilot.app/Contents/Frameworks/libmpv.2.dylib", "dylib")
+            link = zipfile.ZipInfo("Patina Screens Pilot.app/Contents/Frameworks/libmpv.dylib")
+            link.external_attr = (stat.S_IFLNK | 0o777) << 16
+            zf.writestr(link, "libmpv.2.dylib")
+        package.verify_archive_members(good_zip, "Patina Screens Pilot.app")
+
+        for bad_name in (
+            "../escape.txt",
+            "/abs/path.txt",
+            "Patina.app/Contents/Info.plist",
+            "__MACOSX/Patina Screens Pilot.app/._Info.plist",
+        ):
+            with self.subTest(bad_name=bad_name):
+                bad_zip = self.root / f"bad-{abs(hash(bad_name))}.zip"
+                with zipfile.ZipFile(bad_zip, "w") as zf:
+                    zf.writestr(bad_name, "bad")
+                with self.assertRaisesRegex(ValueError, "Unexpected archive entry"):
+                    package.verify_archive_members(bad_zip, "Patina Screens Pilot.app")
+
+        appledouble_zip = self.root / "bad-appledouble.zip"
+        with zipfile.ZipFile(appledouble_zip, "w") as zf:
+            zf.writestr("Patina Screens Pilot.app/Contents/._Info.plist", "ad")
+        with self.assertRaisesRegex(ValueError, "AppleDouble"):
+            package.verify_archive_members(appledouble_zip, "Patina Screens Pilot.app")
+
+        symlink_zip = self.root / "bad-symlink.zip"
+        with zipfile.ZipFile(symlink_zip, "w") as zf:
+            info = zipfile.ZipInfo("Patina Screens Pilot.app/Contents/escape")
+            info.external_attr = (stat.S_IFLNK | 0o777) << 16
+            zf.writestr(info, "../../../Patina.app/Contents/Info.plist")
+        with self.assertRaisesRegex(ValueError, "Archive symlink escapes"):
+            package.verify_archive_members(symlink_zip, "Patina Screens Pilot.app")
+
+        corrupt_zip = self.root / "corrupt.zip"
+        corrupt_zip.write_bytes(b"not a zip")
+        with self.assertRaisesRegex(ValueError, "Invalid archive"):
+            package.verify_archive_members(corrupt_zip, "Patina Screens Pilot.app")
+
+    def test_app_info_plist_rejects_non_serializable_values_and_silent_run_includes_exit_code(self):
+        with self.assertRaisesRegex(ValueError, "Invalid macos.infoPlist"):
+            package.app_info_plist({"macos": {"infoPlist": {"NullKey": None}}})
+
+        fake_proc = subprocess.CompletedProcess(["ditto"], 1, stdout="", stderr="")
+        with mock.patch.object(subprocess, "run", return_value=fake_proc):
+            with self.assertRaisesRegex(ValueError, "exit 1"):
+                self.run_command("ditto")
+
+    @unittest.skipUnless(platform.system() == "Darwin", "requires macOS ditto and xattr")
+    def test_real_macos_ditto_strips_xattrs_and_preserves_in_app_symlinks(self):
+        app = self.root / "Patina Screens Pilot.app"
+        (app / "Contents/Frameworks").mkdir(parents=True)
+        info = app / "Contents/Info.plist"
+        info.write_text("plist", encoding="utf-8")
+        lib = app / "Contents/Frameworks/libmpv.2.dylib"
+        lib.write_text("dylib", encoding="utf-8")
+        os.symlink("libmpv.2.dylib", app / "Contents/Frameworks/libmpv.dylib")
+        subprocess.run(
+            ["xattr", "-w", "com.apple.FinderInfo", "00000000000000000000000000000000", str(info)],
+            check=True,
+        )
+        subprocess.run(["xattr", "-w", "com.example.meta", "hello", str(lib)], check=True)
+
+        archive = self.root / "real-ditto.zip"
+        self.run_command("ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent", app, archive)
+        package.verify_archive_members(archive, app.name)
+
+        extract_root = self.root / "extracted"
+        extract_root.mkdir()
+        self.run_command("ditto", "-x", "-k", archive, extract_root)
+        extracted_link = extract_root / app.name / "Contents/Frameworks/libmpv.dylib"
+        self.assertTrue(extracted_link.is_symlink())
+        self.assertEqual(os.readlink(extracted_link), "libmpv.2.dylib")
     def test_screens_release_rejects_omitted_nullish_profile_drift_or_stale_slots(self):
         base = self.valid_screens_bundle()
         for prop, marker in package.REQUIRED_SCREENS_RENDERERS:

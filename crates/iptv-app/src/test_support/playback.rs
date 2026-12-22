@@ -11,6 +11,7 @@ static SPORTS_REJECTIONS: AtomicU64 = AtomicU64::new(0);
 static SPORTS_HUB_RELOADED: AtomicU64 = AtomicU64::new(0);
 static SPORTS_HUB_LANDED: AtomicU64 = AtomicU64::new(0);
 static SPORTS_HUB_PUBLISHES: AtomicU64 = AtomicU64::new(0);
+static SPORTS_HUB_CURRENT_READS: AtomicU64 = AtomicU64::new(0);
 
 /// Number of live tune requests dispatched to the main surface.
 pub fn main_tune_requests() -> u64 {
@@ -48,6 +49,17 @@ pub fn sports_hub_landed() -> u64 {
 /// read that passed its cutoff counts when its answer is taken.
 pub fn sports_hub_publishes() -> u64 {
     SPORTS_HUB_PUBLISHES.load(Ordering::Acquire)
+}
+
+/// Cacheable Sports reads published under the parental revision at dispatch,
+/// when that revision is still current. A stale answer or an interim answer
+/// awaiting a retry does not count.
+pub fn sports_hub_current_reads() -> u64 {
+    SPORTS_HUB_CURRENT_READS.load(Ordering::Acquire)
+}
+
+pub(crate) fn record_sports_hub_current_read() {
+    SPORTS_HUB_CURRENT_READS.fetch_add(1, Ordering::Release);
 }
 
 pub(crate) fn record_sports_hub_reload(request: u64) {

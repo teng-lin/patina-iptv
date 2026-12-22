@@ -87,6 +87,61 @@ impl PlaySignal {
     }
 }
 
+/// Identity of the active seekable timeline. The archive program uses UTC
+/// start and length so a different row or guide epoch can still name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SeekIdentity {
+    pub session: u64,
+    pub token: u64,
+    pub program: Option<(i64, i32)>,
+}
+
+impl SeekIdentity {
+    pub(crate) fn same_stream(self, other: Self) -> bool {
+        self.session == other.session && self.token == other.token
+    }
+}
+
+/// A window's pending destination and the timeline that supplied it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SeekDraft {
+    pub(crate) serial: u64,
+    pub(crate) identity: Option<SeekIdentity>,
+    pub(crate) target: i32,
+}
+
+/// Seekable span of the active stream, stamped with its [`SeekIdentity`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SeekSpan {
+    pub identity: SeekIdentity,
+    pub length: i32,
+    pub limit: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SeekPhase {
+    Start(i32),
+    Move(i32),
+    End(i32),
+    Cancel,
+}
+
+/// What an accepted gesture can continue. On-demand transport seeks
+/// natively, while an archive gesture must still own its last draft.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SeekContinuation {
+    Archive(u64),
+    OnDemand,
+}
+
+/// Typed timeline gesture action from the play bar's progress bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SeekAction {
+    pub(crate) identity: SeekIdentity,
+    pub(crate) phase: SeekPhase,
+    pub(crate) continuation: Option<SeekContinuation>,
+}
+
 /// The live playback target that a preview ReturnToPlayer action opens.
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

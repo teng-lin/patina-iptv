@@ -7,7 +7,6 @@ import mmap
 import os
 from pathlib import Path
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -16,10 +15,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 NSH = ROOT.parent / "nsh-patina"
 try:
-    from mixed.desktop_artifact import SCREENS_REQUIRED_RENDERERS, verify_bundle_payload
+    from mixed.desktop_artifact import SCREENS_REQUIRED_RENDERERS as SCREENS_REQUIRED_RENDERERS, verify_bundle_payload
     from mixed.mobile_library import MOBILE_SLOT_BRIDGE_DEPS
 except ImportError:
-    from desktop_artifact import SCREENS_REQUIRED_RENDERERS, verify_bundle_payload
+    from desktop_artifact import SCREENS_REQUIRED_RENDERERS as SCREENS_REQUIRED_RENDERERS, verify_bundle_payload
     from mobile_library import MOBILE_SLOT_BRIDGE_DEPS
 
 PROFILES = ("debug", "release")
@@ -242,6 +241,14 @@ def publish(stage, output, profile="debug", screens=False, entry=None):
     return manifest
 
 
+def cargo_build_env(host, base_env, bundle_path, directory):
+    env = dict(base_env, PATINA_COMPILED_UI=str(bundle_path))
+    env.setdefault("CARGO_TARGET_DIR", str(directory / "cargo"))
+    if host == "Darwin" and env.get("PATINA_MPV_LIB") and not env.get("IPTV_RS_MPV_LIB_DIR"):
+        env["IPTV_RS_MPV_LIB_DIR"] = env["PATINA_MPV_LIB"]
+    return env
+
+
 def main(argv=None):
     os.chdir(ROOT)
     host = platform.system()
@@ -264,8 +271,7 @@ def main(argv=None):
         stage = Path(tmp)
         subprocess.run([cli, "check", plan["entry"]], check=True)
         subprocess.run([cli, "build", plan["entry"], "-o", stage], check=True)
-        env = dict(os.environ, PATINA_COMPILED_UI=str(stage / "bundle.js"))
-        env.setdefault("CARGO_TARGET_DIR", str(directory / "cargo"))
+        env = cargo_build_env(host, os.environ, stage / "bundle.js", directory)
         with (stage / "build.jsonl").open("wb") as log:
             subprocess.run(plan["cargo_cmd"], stdout=log, env=env, check=True)
         publish(stage, output, profile=profile, screens=screens, entry=plan["entry"])

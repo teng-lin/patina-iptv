@@ -526,6 +526,49 @@ async fn reserve_replaces_the_surfaces_lease_and_the_earlier_hold_goes_stale() {
     assert!(rig.owner.drain_services());
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn only_committed_live_viewing_keeps_a_recordings_per_use_grant() {
+    let rig = rig("every_time").await;
+    let request = rig.request(0, &rig.a, ViewingKind::Live);
+    rig.owner.parental_grant(rig.grant(&rig.a).await).unwrap();
+    let pending = held(rig.owner.reserve_viewing_for(&request, None));
+    rig.owner.parental_release_recording_grant(&rig.a);
+    assert!(
+        !rig.owner.parental_allowed(&rig.a),
+        "a staged lease does not use a grant"
+    );
+
+    let grant = rig.grant(&rig.a).await;
+    rig.owner
+        .commit_viewing(pending, &request, Some(grant), None)
+        .unwrap();
+    rig.owner.parental_release_recording_grant(&rig.a);
+    assert!(rig.owner.parental_allowed(&rig.a));
+
+    assert!(rig.owner.reserve_live_viewing(0, rig.id, &rig.a.id));
+    rig.owner.parental_release_recording_grant(&rig.a);
+    assert!(
+        rig.owner.parental_allowed(&rig.a),
+        "a retry continues the committed view"
+    );
+
+    let pending = held(rig.owner.reserve_viewing_for(&request, None));
+    rig.owner.parental_release_recording_grant(&rig.a);
+    assert!(
+        !rig.owner.parental_allowed(&rig.a),
+        "even a new admission for the same channel must commit"
+    );
+
+    let grant = rig.grant(&rig.a).await;
+    rig.owner
+        .commit_viewing(pending, &request, Some(grant), None)
+        .unwrap();
+    assert!(rig.owner.release_viewing_reservation(pending));
+    rig.owner.parental_release_recording_grant(&rig.a);
+    assert!(!rig.owner.parental_allowed(&rig.a));
+    assert!(rig.owner.drain_services());
+}
+
 /// A refused commit changes nothing: the grant is not activated, the leaving
 /// channel is not retired, and the surface's current reservation stays.
 #[tokio::test(flavor = "current_thread")]

@@ -754,6 +754,11 @@ pub(super) fn start_library(owner: &std::rc::Rc<crate::Runtime>, recovering: boo
                 }
                 crate::picked_files::release_stale(&owner);
             }
+            #[cfg(all(test, feature = "test-support"))]
+            services
+                .wait_for_boundary_hold("startup_library", "present")
+                .await;
+            // Pre-start host scenarios can register before a runtime exists.
             #[cfg(feature = "test-support")]
             crate::boundary_delay::wait_for_hold("startup_library", "present").await;
             if !is_current() {

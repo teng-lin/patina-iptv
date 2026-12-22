@@ -188,7 +188,7 @@ fn queued_manual_intent_survives_restore_and_closed_panel_with_never_frequency()
 fn directory_sync_failure_cannot_allow_an_older_save_to_replace_newer_state() {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("schedule.json");
-    let writes = Mutex::new(0);
+    let writes = Mutex::new(WrittenRevision::default());
     let newest = serde_json::json!({"version": 1, "pending_version": "3.0.0"});
     let old = serde_json::json!({"version": 1, "pending_version": "2.0.0"});
     let error = persist_document(&file, &newest, 2, &writes, |_| {
@@ -196,7 +196,11 @@ fn directory_sync_failure_cannot_allow_an_older_save_to_replace_newer_state() {
     })
     .unwrap_err();
     assert_eq!(error.to_string(), "synthetic directory sync failure");
-    assert_eq!(*writes.lock().unwrap(), 2);
+    {
+        let written = writes.lock().unwrap();
+        assert_eq!(written.visible, 2);
+        assert!(!written.durable);
+    }
     persist_document(&file, &old, 1, &writes, |_| {
         panic!("stale save must not sync")
     })
@@ -213,6 +217,35 @@ fn directory_sync_failure_cannot_allow_an_older_save_to_replace_newer_state() {
     })
     .unwrap();
     assert!(synced);
+    assert!(writes.lock().unwrap().durable);
+    persist_document(&file, &newest, 2, &writes, |_| {
+        panic!("a successfully retried revision must not sync again")
+    })
+    .unwrap();
+}
+
+#[test]
+fn successfully_synced_revision_does_not_repeat_the_save() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("schedule.json");
+    let writes = Mutex::new(WrittenRevision::default());
+    let acknowledged = serde_json::json!({"version": 1, "notified_version": "9.8.7"});
+    persist_document(&file, &acknowledged, 3, &writes, |_| Ok(())).unwrap();
+    // Discovery completion and notice acknowledgement can queue the same revision.
+    persist_document(&file, &acknowledged, 3, &writes, |_| {
+        panic!("an already durable revision must not sync again")
+    })
+    .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&file).unwrap()).unwrap(),
+        acknowledged
+    );
+    let pending = serde_json::json!({"version": 1, "pending_version": "9.8.8"});
+    persist_document(&file, &pending, 4, &writes, |_| Ok(())).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&file).unwrap()).unwrap(),
+        pending
+    );
 }
 
 #[test]

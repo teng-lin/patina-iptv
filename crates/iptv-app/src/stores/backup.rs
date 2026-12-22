@@ -494,6 +494,7 @@ impl BackupStore {
                     PendingRestoreAction::Replace if !can_replace => return,
                     PendingRestoreAction::Replace => {}
                     PendingRestoreAction::Keep => {
+                        drop(session);
                         port.offer_restart().await;
                         return;
                     }

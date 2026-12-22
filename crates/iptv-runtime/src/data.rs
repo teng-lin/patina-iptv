@@ -483,11 +483,15 @@ mod playlist_lifecycle_tests {
         }
     }
 
+    fn test_ports(directory: &std::path::Path) -> crate::Ports {
+        crate::Ports::new(directory.into(), |_| {
+            Ok(crate::model::DatabaseKey::from_bytes([0x73; 32]))
+        })
+    }
+
     fn run_with(configure: impl FnOnce(&mut crate::Ports), test: impl AsyncFnOnce(Rc<Runtime>)) {
         let directory = tempfile::tempdir().unwrap();
-        let mut ports = crate::Ports::new(directory.path().into(), |_| {
-            Ok(crate::model::DatabaseKey::from_bytes([0x73; 32]))
-        });
+        let mut ports = test_ports(directory.path());
         configure(&mut ports);
         let workers = TrackedWorkers::new();
         ports.execution = std::sync::Arc::new(TrackedExecution {
@@ -1349,7 +1353,28 @@ mod playlist_lifecycle_tests {
             first_combined.first_pending.await.unwrap();
 
             // A newer startup retry begins while the first combined startup is still parked.
-            let present_hold = crate::boundary_delay::hold_next("startup_library", "present");
+            let present_hold = owner.services().hold_boundary("startup_library", "present");
+            let competing_directory = tempfile::tempdir().unwrap();
+            let competing = Rc::new(Runtime::new(test_ports(competing_directory.path())));
+            competing.start_services();
+            let competing_probes = observe_tasks(&competing);
+            let (recovered, mut reached) = tokio::sync::watch::channel(false);
+            competing.bind(move |event| {
+                if matches!(event, crate::RuntimeEvent::StoreStartupRecovered) {
+                    let _ = recovered.send(true);
+                }
+            });
+            retry_startup(&competing);
+            let competing_retry = competing_probes.borrow_mut().pop_front().unwrap();
+            reached.wait_for(|&recovered| recovered).await.unwrap();
+            // Recovery emits immediately before the hold on this local executor.
+            assert!(
+                !present_hold.is_entered(),
+                "an unrelated startup retry took the intended owner's presentation hold"
+            );
+            competing_retry.done.await.unwrap();
+            assert!(competing.drain_services());
+
             retry_startup(&owner);
             assert_ne!(
                 owner.imports.startup_generation.get(),
@@ -1795,27 +1820,30 @@ mod playlist_lifecycle_tests {
     #[test]
     fn switch_back_to_loaded_alpha_revokes_in_flight_beta_switch_publication() {
         run(async |owner| {
-            let parsed = iptv_providers::m3u::parse_m3u(
-                "#EXTM3U\n#EXTINF:-1 tvg-id=\"beta-1\" group-title=\"News\",Synthetic Beta One\nhttps://example.test/beta.ts\n",
-            );
-            let (alpha, beta) = owner
-                .services()
-                .call(move |store| {
-                    let alpha = store.add_source(&synthetic("Synthetic alpha"))?;
-                    let beta = store.add_source(&synthetic("Synthetic beta"))?;
-                    store.replace_catalog(
-                        beta,
-                        &parsed.groups,
-                        &parsed.channels.items,
-                        &[],
-                        &[],
-                    )?;
-                    store.set_active_source(alpha)?;
-                    store.set_all_playlists(false)?;
-                    Ok((alpha, beta))
-                })
-                .await
-                .unwrap();
+            let seed = async |owner: &Runtime| {
+                let parsed = iptv_providers::m3u::parse_m3u(
+                    "#EXTM3U\n#EXTINF:-1 tvg-id=\"beta-1\" group-title=\"News\",Synthetic Beta One\nhttps://example.test/beta.ts\n",
+                );
+                owner
+                    .services()
+                    .call(move |store| {
+                        let alpha = store.add_source(&synthetic("Synthetic alpha"))?;
+                        let beta = store.add_source(&synthetic("Synthetic beta"))?;
+                        store.replace_catalog(
+                            beta,
+                            &parsed.groups,
+                            &parsed.channels.items,
+                            &[],
+                            &[],
+                        )?;
+                        store.set_active_source(alpha)?;
+                        store.set_all_playlists(false)?;
+                        Ok((alpha, beta))
+                    })
+                    .await
+                    .unwrap()
+            };
+            let (alpha, beta) = seed(&owner).await;
             crate::library::install(&owner, crate::library::snapshot(&owner).await.unwrap());
             owner.catalog.set_shown_source(Some(alpha));
             remember_single(
@@ -1835,10 +1863,54 @@ mod playlist_lifecycle_tests {
             assert!(crate::library::running(&owner, alpha));
 
             // Hold Beta's stored opening after Beta claims the publication generation.
-            let beta_hold =
-                crate::boundary_delay::hold_next("stored_opening_source", &beta.0.to_string());
-            let probes = observe_tasks(&owner);
+            let beta_hold = owner
+                .services()
+                .hold_boundary("stored_opening_source", &beta.0.to_string());
+            let competing_directory = tempfile::tempdir().unwrap();
+            let competing = Runtime::new(test_ports(competing_directory.path()));
+            competing.start_services();
+            let (_, competing_beta) = seed(&competing).await;
+            assert_eq!(
+                competing_beta, beta,
+                "the two databases must reuse the source ID"
+            );
+            let job = Job {
+                source: synthetic("Synthetic beta"),
+                stored: Some(competing_beta),
+                purpose: Purpose::Switch,
+                epg_url: None,
+                edit: false,
+            };
+            let (tx, mut rx) = unbounded_channel();
+            let cancel = iptv_import::CancelToken::new();
+            let services = competing.services();
+            let mut opening = std::pin::pin!(crate::opening::send_stored(
+                &services,
+                &job,
+                competing_beta,
+                crate::time::now_unix(),
+                &tx,
+                &cancel,
+                &cancel,
+            ));
+            std::future::poll_fn(|cx| {
+                let result = opening.as_mut().poll(cx);
+                assert!(
+                    !beta_hold.is_entered(),
+                    "an unrelated stored opening took the intended owner's source hold"
+                );
+                result
+            })
+            .await;
+            assert!(
+                std::iter::from_fn(|| rx.try_recv().ok()).any(|message| matches!(
+                    message,
+                    crate::imports::Msg::Guide(_) | crate::imports::Msg::Playlist(Ok(_))
+                ))
+            );
+            assert!(competing.drain_services());
 
+            let probes = observe_tasks(&owner);
             switch_to(&owner, beta);
             while !beta_hold.is_entered() {
                 tokio::time::sleep(Duration::from_millis(2)).await;
