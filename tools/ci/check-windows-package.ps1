@@ -10,6 +10,8 @@ if ($ScreensArtifact) {
     if ($env:VERSION -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-beta\.[1-9]\d*)?$') {
         throw 'Screens smoke requires the validated workspace VERSION.'
     }
+    $cargoVersion = & python -c "import sys,tomllib; print(tomllib.load(open(sys.argv[1],'rb'))['workspace']['package']['version'])" (Join-Path $root 'Cargo.toml')
+    if ($LASTEXITCODE -ne 0 -or $env:VERSION -cne $cargoVersion) { throw 'Screens smoke VERSION differs from Cargo.toml.' }
     $expectedInstaller = [IO.Path]::GetFullPath((Join-Path $root "target/windows-screens-qualification/installer/Patina-$env:VERSION-windows-x86_64-setup.exe"))
     $expectedArtifact = [IO.Path]::GetFullPath((Join-Path $root 'target/mixed-desktop-screens-release/artifact.json'))
     if ([IO.Path]::GetFullPath($InstallerPath) -ne $expectedInstaller -or

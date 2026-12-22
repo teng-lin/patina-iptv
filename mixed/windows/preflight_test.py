@@ -301,8 +301,15 @@ class WindowsPreflightTests(unittest.TestCase):
                 return preflight.inspect_stage(stage, pin, REAL_ICO, screens=True,
                     bundle_path=bundle, dep_info_path=dep, **kwargs)
 
-            self.assertEqual(inspect(release_artifact_path=manifest), [])
+            # Use the real source tree used by the Windows workflow, not a
+            # synthetic directory invented by the inspector's source list.
+            self.assertEqual(inspect(release_artifact_path=manifest,
+                                     tsx_source_dir=REPO_ROOT / "mixed"), [])
             self.assertTrue(inspect())
+            full_deps = dep.read_text()
+            dep.write_text(full_deps.replace("C:/src/crates/iptv-app/src/shell/mixed/updates.rs", ""))
+            self.assertTrue(any("updates.rs" in e for e in inspect(release_artifact_path=manifest)))
+            dep.write_text(full_deps)
             release["features"] = ["mixed-ui"]
             manifest.write_text(json.dumps(release))
             self.assertTrue(any("mixed-screens" in e for e in inspect(release_artifact_path=manifest)))

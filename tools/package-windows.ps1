@@ -29,6 +29,9 @@ try {
         foreach ($path in @($exe, $bundle, $artifact, $ScreensDepInfo)) {
             if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing screens evidence: $path" }
         }
+        # The explicit artifact path skips build-windows.ps1, so refresh the
+        # same checksum-pinned runtime that the native build would fetch.
+        & "$PSScriptRoot/fetch-mpv-windows.ps1"
     } else {
         if (!$SkipBuild) {
             & "$PSScriptRoot/build-windows.ps1" -Release
