@@ -280,12 +280,6 @@ class ReleasePackageCheck(unittest.TestCase):
             )
 
     def test_release_cli_packages_verified_artifact_twice(self):
-        self.exercise_release_cli(include_screens_flag=False)
-
-    def test_screens_cli_packages_verified_lab_artifact_twice(self):
-        self.exercise_release_cli(include_screens_flag=True)
-
-    def exercise_release_cli(self, *, include_screens_flag):
         self.write_manifest()
         pin = self.root / "pin.json"
         pin.write_text(json.dumps({"library_sha256": hashlib.sha256(b"synthetic runtime").hexdigest()}))
@@ -305,8 +299,6 @@ class ReleasePackageCheck(unittest.TestCase):
         ]
 
         expected_entry = "mixed/Lab.tsx"
-        if include_screens_flag:
-            argv.append("--screens")
         nsh_cli = self.root / "synthetic-nsh"
         argv.extend(["--nsh-cli", str(nsh_cli)])
         archive_name = "Patina-mixed-screens-release-linux-x86_64.tar.gz"
@@ -368,36 +360,42 @@ class ReleasePackageCheck(unittest.TestCase):
             self.assertEqual(sorted(work.glob("release-*/*.tar.gz")), archives)
 
     def test_default_cli_uses_screens_and_preserves_binary_environment(self):
-        for extra in ([], ["--screens"]):
-            with self.subTest(extra=extra):
-                argv = ["package_check.py", *extra, "--work-dir", str(self.root / "debug"), "--skip-launch"]
-                with (
-                    mock.patch("sys.argv", argv),
-                    mock.patch.dict("os.environ", {"PATINA_LINUX_MIXED_BINARY": str(self.binary)}, clear=True),
-                    mock.patch.object(package_check, "build_tsx_bundle", return_value=self.bundle) as build,
-                    mock.patch.object(package_check, "verify_embedded_binary", return_value=[]) as verify,
-                    mock.patch.object(package_check, "stage_package") as stage,
-                ):
-                    stage.side_effect = ValueError("stage checkpoint")
-                    with self.assertRaisesRegex(ValueError, "stage checkpoint"):
-                        package_check.main()
-                self.assertEqual(build.call_args.args, (package_check.ROOT.parent / "nsh-patina/target/release/nsh", self.root / "debug/tsx"))
-                verify.assert_called_once_with(self.binary, self.bundle)
-                self.assertEqual(stage.call_args.args[0], self.binary)
-                self.assertEqual(stage.call_args.args[3].name, "Patina-mixed-screens-linux-x86_64.tar.gz")
+        argv = ["package_check.py", "--work-dir", str(self.root / "debug"), "--skip-launch"]
+        with (
+            mock.patch("sys.argv", argv),
+            mock.patch.dict("os.environ", {"PATINA_LINUX_MIXED_BINARY": str(self.binary)}, clear=True),
+            mock.patch.object(package_check, "build_tsx_bundle", return_value=self.bundle) as build,
+            mock.patch.object(package_check, "verify_embedded_binary", return_value=[]) as verify,
+            mock.patch.object(package_check, "stage_package") as stage,
+        ):
+            stage.side_effect = ValueError("stage checkpoint")
+            with self.assertRaisesRegex(ValueError, "stage checkpoint"):
+                package_check.main()
+        self.assertEqual(build.call_args.args, (package_check.ROOT.parent / "nsh-patina/target/release/nsh", self.root / "debug/tsx"))
+        verify.assert_called_once_with(self.binary, self.bundle)
+        self.assertEqual(stage.call_args.args[0], self.binary)
+        self.assertEqual(stage.call_args.args[3].name, "Patina-mixed-screens-linux-x86_64.tar.gz")
 
     def test_release_requires_explicit_binary_even_with_environment_default(self):
-        for args in (["--profile", "release"], ["--screens", "--profile", "release"]):
-            with (
-                self.subTest(args=args),
-                mock.patch.dict("os.environ", {"PATINA_LINUX_MIXED_BINARY": str(self.binary)}),
-                mock.patch("sys.argv", ["package_check.py", *args]),
-                contextlib.redirect_stderr(io.StringIO()) as stderr,
-            ):
-                with self.assertRaises(SystemExit) as error:
-                    package_check.main()
-                self.assertEqual(error.exception.code, 2)
-                self.assertIn("requires explicit --binary", stderr.getvalue())
+        with (
+            mock.patch.dict("os.environ", {"PATINA_LINUX_MIXED_BINARY": str(self.binary)}),
+            mock.patch("sys.argv", ["package_check.py", "--profile", "release"]),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            with self.assertRaises(SystemExit) as error:
+                package_check.main()
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("requires explicit --binary", stderr.getvalue())
+
+    def test_cli_rejects_removed_screens_flag(self):
+        with (
+            mock.patch("sys.argv", ["package_check.py", "--screens", "--skip-launch"]),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            with self.assertRaises(SystemExit) as error:
+                package_check.main()
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("unrecognized arguments: --screens", stderr.getvalue())
 
 
 

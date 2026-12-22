@@ -360,11 +360,6 @@ def main() -> int:
         help="Path to the opt-in embedded TSX Linux binary (read-only).",
     )
     parser.add_argument(
-        "--screens",
-        action="store_true",
-        help="Accepted for CLI compatibility; release mixed/Lab.tsx screens binary is always verified.",
-    )
-    parser.add_argument(
         "--native-binary",
         type=Path,
         default=Path(os.environ.get("PATINA_LINUX_NATIVE_BINARY", ROOT / "target/debug/iptv-app")),

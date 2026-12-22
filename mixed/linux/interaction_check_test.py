@@ -280,6 +280,14 @@ class InteractionCheckTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             interaction_check.parse_args([])
         with self.assertRaises(SystemExit):
+            interaction_check.parse_args(["--screens", "--binary", "a", "--archive", "b"])
+        with self.assertRaises(SystemExit):
+            interaction_check.parse_args(["--rollback"])
+        with self.assertRaises(SystemExit):
+            interaction_check.parse_args(["--binary", "a", "--rollback"])
+        with self.assertRaises(SystemExit):
+            interaction_check.parse_args(["--archive", "b", "--rollback"])
+        with self.assertRaises(SystemExit):
             interaction_check.parse_args(["--binary", "a", "--archive", "b", "--mixed-deb", "c"])
         with self.assertRaises(SystemExit):
             interaction_check.parse_args([
@@ -292,6 +300,9 @@ class InteractionCheckTests(unittest.TestCase):
         ])
         self.assertTrue(args.deb_rollback)
         self.assertFalse(args.rollback)
+        staged_only = interaction_check.parse_args(["--binary", "a", "--archive", "b"])
+        self.assertFalse(staged_only.rollback)
+        self.assertFalse(staged_only.deb_rollback)
         staged = interaction_check.parse_args(["--binary", "a", "--archive", "b", "--rollback"])
         self.assertTrue(staged.rollback)
         self.assertFalse(staged.deb_rollback)
