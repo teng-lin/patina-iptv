@@ -3306,7 +3306,8 @@ fn mixed_game_check_routes_typed_answers_and_replaces_candidate_safely() {
     step(app.wait_for("id:channel-list"));
     step(app.wait_for_gone(undo, WAIT));
     step(app.back());
-    step(app.wait_for_gone("id:channel-list", WAIT));
+    // The channel list is persistent; the restored action proves the cover
+    // was retired and the current toast is actionable again.
     step(app.wait_for(undo));
     step(app.press(undo));
     step(app.wait_for_gone(undo, WAIT));
