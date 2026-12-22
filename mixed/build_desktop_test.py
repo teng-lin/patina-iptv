@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -68,18 +69,17 @@ class DesktopArtifact(unittest.TestCase):
 
     def test_reject_experimental_lab_dependencies(self):
         inputs = self.dep.read_text()
-        for lab_only in (
-            "/shell/mixed/search.rs",
-            "/shell/mixed/sports.rs",
-            "/shell/mixed/recordings.rs",
-            "/screens/search_view/model.rs",
-            "/screens/recordings_view/model.rs",
-            "/screens/recordings_view/model/pilot.rs",
-            "/screens/sports_view/model.rs",
-            "/screens/sports_view/model/pilot.rs",
-        ):
-            self.dep.write_text(inputs + f" C:{lab_only.replace('/', chr(92))}")
-            self.reject("experimental lab dependency")
+        for lab_only in build_desktop.SETTINGS_ONLY_EXCLUDED_DEPS:
+            with self.subTest(lab_only=lab_only):
+                self.dep.write_text(inputs + f" C:{lab_only.replace('/', chr(92))}")
+                self.reject("experimental lab dependency")
+
+    def test_screens_bridge_inventory_matches_the_branch_modules(self):
+        source = (build_desktop.ROOT / "crates/iptv-app/src/shell/mixed.rs").read_text()
+        declared = re.findall(r'#\[cfg\(feature = "mixed-screens"\)\]\s*mod (\w+);', source)
+        expected = {f"/shell/mixed/{name}.rs" for name in declared}
+        actual = {path for path in build_desktop.SCREENS_BRIDGE_DEPS if path.startswith("/shell/mixed/")}
+        self.assertEqual(actual, expected)
 
     def test_profile_selection_preserves_debug_default_and_allows_release_opt_in(self):
         self.assertEqual(resolve_profile([], {}), "debug")
@@ -199,16 +199,8 @@ class DesktopArtifact(unittest.TestCase):
 
 
     def _screens_deps(self):
-        extra = (
-            "/shell/mixed/search.rs",
-            "/shell/mixed/recordings.rs",
-            "/shell/mixed/sports.rs",
-            "/screens/search_view/model.rs",
-            "/screens/recordings_view/model.rs",
-            "/screens/sports_view/model.rs",
-        )
         return self.dep.read_text() + " " + " ".join(
-            f"C:{path.replace('/', chr(92))}" for path in extra
+            f"C:{path.replace('/', chr(92))}" for path in build_desktop.SCREENS_BRIDGE_DEPS
         )
 
     def test_options_resolution_defaults_settings_only_and_supports_screens_opt_in(self):
@@ -292,19 +284,13 @@ class DesktopArtifact(unittest.TestCase):
         self.artifact["features"] = ["mixed-ui", "mixed-screens"]
         (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
         full_deps = self._screens_deps()
-        for required in (
-            "/shell/mixed/search.rs",
-            "/shell/mixed/recordings.rs",
-            "/shell/mixed/sports.rs",
-            "/screens/search_view/model.rs",
-            "/screens/recordings_view/model.rs",
-            "/screens/sports_view/model.rs",
-        ):
-            win_path = f"C:{required.replace('/', chr(92))}"
-            self.dep.write_text(full_deps.replace(win_path, ""))
-            with self.assertRaisesRegex(ValueError, "screens bridge dependency"):
-                publish(self.stage, self.output, screens=True, entry="mixed/Lab.tsx")
-            self.assertEqual(self.output.read_bytes(), b"known good")
+        for required in build_desktop.SCREENS_BRIDGE_DEPS:
+            with self.subTest(required=required):
+                win_path = f"C:{required.replace('/', chr(92))}"
+                self.dep.write_text(full_deps.replace(win_path, ""))
+                with self.assertRaisesRegex(ValueError, "screens bridge dependency"):
+                    publish(self.stage, self.output, screens=True, entry="mixed/Lab.tsx")
+                self.assertEqual(self.output.read_bytes(), b"known good")
 
     def test_publish_rejects_test_only_and_mismatched_features(self):
         self.dep.write_text(self._screens_deps())

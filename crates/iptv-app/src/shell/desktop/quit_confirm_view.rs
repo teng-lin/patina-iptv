@@ -1,65 +1,58 @@
-//! View for the desktop quit-during-recording confirmation dialog (`quit_confirm.rs`).
+//! Card for the desktop quit-during-recording confirmation dialog.
 
 use nsh_core::prelude::*;
 
-use super::quit_confirm::Choice;
+use super::quit_confirm::Choice as QuitChoice;
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::i18n::tr;
-use crate::kit::ui_kit;
+use crate::kit::{i18n::tr, scale::Scale, ui_kit};
+use crate::shell::confirmation::{Choice, Confirmation, Kind, Prompt};
 use crate::stores::chrome::ChromeStore;
 
 pub(crate) fn layer(chrome: ChromeStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
     when(
         move || chrome.quit_confirm().is_some(),
-        move || sheet(chrome, kit, touch),
+        move || {
+            let size = Scale::new();
+            let confirmation = Confirmation {
+                kind: Kind::Quit,
+                read: prompt,
+                choose: |chrome, choice| (chrome.hooks().quit_confirm_choose)(choice),
+            };
+            view()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_center()
+                .bg(crate::tint(0, 190))
+                .test_id("quit-confirm")
+                .child(
+                    ui_kit::dialog_card_kit(kit, size, 560.0)
+                        .role(AccessibilityRole::Alert)
+                        .child(confirmation.body(chrome, kit, touch, size)),
+                )
+        },
     )
 }
 
-fn sheet(chrome: ChromeStore, kit: Kit, touch: TouchHook) -> View {
-    let size = crate::kit::scale::Scale::new();
-    let focused = move |choice| move || chrome.quit_confirm() == Some(choice);
-    view()
-        .absolute()
-        .inset_0()
-        .items_center()
-        .justify_center()
-        .bg(crate::tint(0, 190))
-        .test_id("quit-confirm")
-        .child(
-            ui_kit::dialog_card_kit(kit, size, 560.0)
-                .role(AccessibilityRole::Alert)
-                .child(ui_kit::title(size, move || tr("Patina is recording")))
-                .child(ui_kit::body(size, move || {
-                    tr("Quitting stops the recording. What was recorded until then is kept.")
-                }))
-                .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(move || size.px(12.0))
-                        .pt(move || size.px(8.0))
-                        .child(
-                            ui_kit::button_kit(
-                                kit,
-                                touch,
-                                size,
-                                move || tr("Stop recording and quit"),
-                                focused(Choice::StopAndQuit),
-                                move || (chrome.hooks().quit_confirm_choose)(Choice::StopAndQuit),
-                            )
-                            .test_id("quit-confirm-stop"),
-                        )
-                        .child(
-                            ui_kit::button_kit(
-                                kit,
-                                touch,
-                                size,
-                                move || tr("Keep recording"),
-                                focused(Choice::Keep),
-                                move || (chrome.hooks().quit_confirm_choose)(Choice::Keep),
-                            )
-                            .test_id("quit-confirm-keep"),
-                        ),
-                ),
-        )
+fn prompt(chrome: ChromeStore) -> Prompt<QuitChoice> {
+    Prompt {
+        title: tr("Patina is recording"),
+        body: tr("Quitting stops the recording. What was recorded until then is kept."),
+        choices: [
+            Choice {
+                action: QuitChoice::StopAndQuit,
+                id: "quit-confirm-stop",
+                label: tr("Stop recording and quit"),
+                primary: false,
+            },
+            Choice {
+                action: QuitChoice::Keep,
+                id: "quit-confirm-keep",
+                label: tr("Keep recording"),
+                primary: false,
+            },
+        ],
+        focused: chrome.quit_confirm(),
+        disabled: false,
+    }
 }

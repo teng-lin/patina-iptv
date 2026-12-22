@@ -98,7 +98,7 @@ pub fn start_with_playlist(home: Home, settings: Settings, playlist: &str) -> Fi
     ))
 }
 
-fn focus_guide(mut fixture: Fixture) -> Fixture {
+pub(super) fn focus_guide(mut fixture: Fixture) -> Fixture {
     let app = &mut fixture.app;
     step(app.open_guide_groups());
     step(app.press_key("right"));
@@ -297,4 +297,18 @@ pub fn observe_native_workers(app: &mut Headless) {
         at,
         "worker observation keeps UI time fixed"
     );
+}
+
+/// Check the mounted button's paint, including its label contrast.
+pub fn wait_for_editor_focus(app: &mut Headless, button: &str, label: &str) {
+    let text = format!("{button} >> text:{label}");
+    let background = (iptv_app::theme::FOCUSED_CELL << 8) | 0xff;
+    let foreground = nsh_core::Color((iptv_app::theme::FOCUSED_TEXT << 8) | 0xff);
+    step(app.wait_until(&text, Duration::from_secs(5), |screen| {
+        screen.view_style(button).is_ok_and(|style| {
+            style.is_some_and(|style| style.background_color == Some(background))
+        }) && screen
+            .span_style(&text)
+            .is_ok_and(|style| style.color == foreground)
+    }));
 }

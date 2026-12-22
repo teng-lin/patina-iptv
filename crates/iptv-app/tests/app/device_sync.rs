@@ -338,7 +338,7 @@ fn first_run(form: &str, size: (f32, f32)) -> Headless {
         viewport: Size::new(px(size.0), px(size.1)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
-    let mut app = Headless::start_controlled(config).unwrap();
+    let mut app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
     step(app.wait_for("id:wizard-welcome"));
     if form != "desktop" {
         report(&mut app, form, false, false);
@@ -496,14 +496,26 @@ fn a_new_tv_picks_the_nearby_device_with_one_press_of_the_remote() {
 fn a_pasted_text_that_is_no_code_says_so_and_closing_returns_to_the_welcome_page() {
     let Some(_home) = isolated!() else { return };
     let mut app = first_run("desktop", (1280.0, 720.0));
+    let lab = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let pilot = "id:device-sync-pilot";
+    // The finder contains native input and clipboard controls in every tier.
+    step(app.wait_for("id:device-sync-screen >> id:sync-paste-code"));
+    assert!(!app.screen().matches(pilot).unwrap());
     app.set_clipboard(None);
     step(app.press("id:sync-paste-code"));
     step(app.wait_for("id:sync-notice"));
     app.set_clipboard(Some("not a code".to_owned()));
     step(app.press("id:sync-paste-code"));
     step(app.wait_for("id:sync-failure"));
-    step(app.press("id:sync-again"));
+    if lab {
+        step(app.wait_for("id:device-sync-pilot >> id:sync-failure"));
+        step(app.press("id:device-sync-pilot >> id:sync-again"));
+    } else {
+        assert!(!app.screen().matches(pilot).unwrap());
+        step(app.press("id:sync-again"));
+    }
     step(app.wait_for("id:sync-waiting"));
+    step(app.wait_for_gone(pilot, WAIT));
     step(app.press("text:Close"));
     step(app.wait_for_gone("id:device-sync-screen", WAIT));
     assert!(app.screen().matches("id:wizard-welcome").unwrap());

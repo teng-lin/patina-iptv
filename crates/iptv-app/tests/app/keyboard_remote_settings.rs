@@ -31,7 +31,12 @@ const SEEK_KEYS: &str = "text:Seek in replays with";
 
 fn fixture(here: &str, settings: Settings) -> Option<personalization::Fixture> {
     let home = crate::isolated::run_with_env(here, &[("IPTV_TEST_DEVICE_SIGNALS", "1")])?;
-    let mut fixture = personalization::start(home, settings);
+    let mut fixture = personalization::focus_guide(personalization::launch(
+        home,
+        settings,
+        crate::headless::configure_mobile_editor,
+        |_| {},
+    ));
     step(fixture.app.set_viewport(Size::new(px(1280.0), px(720.0))));
     fixture.app.settle();
     Some(fixture)
@@ -87,13 +92,25 @@ fn keys_page(app: &mut Headless, page: &str, edit: &str) {
     step(app.wait_for(&format!("role:button[/^{edit}/] >> text:None")));
 }
 
+fn mixed_remote_editor() -> bool {
+    cfg!(feature = "mixed-screens")
+        && std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && std::env::var_os("PATINA_MIXED_BUNDLE").is_some()
+}
+
 /// The keys the bindings editor, opened by a tap, offers: a tap on its
 /// key row moves to the next one.
 fn editor_keys(app: &mut Headless, edit: &str, title: &str) -> Vec<String> {
     step(app.press(&format!("text:{edit}")));
     step(app.wait_for_within(&format!("text:{title}"), WAIT));
+    if mixed_remote_editor() {
+        step(app.wait_for("id:tsx-remote-editor"));
+    }
     let key = || "id:remote-Key";
     step(app.wait_for(key()));
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        assert!(!shows(app, "id:tsx-remote-editor"));
+    }
     // Once round: a remote's every key, its digits and a keyboard's own.
     let mut seen: Vec<String> = Vec::new();
     for _ in 0..50 {
@@ -204,6 +221,7 @@ fn a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once() {
     let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), Settings::new()) else {
         return;
     };
+    let settings_dir = fixture.home.data_dir();
     let app = &mut fixture.app;
     device_signals::report(app, "tablet", false, false);
     open_settings(app);
@@ -227,10 +245,17 @@ fn a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once() {
     for remote_only in ["Key: Red", "Key: Green", "Key: Record", "Key: Stop"] {
         assert!(!keys.contains(&remote_only.to_owned()), "{keys:?}");
     }
-    // Detached while its editor is open over its rows: the editor closes
-    // with the page, and the page in its place is chosen.
+    // Save and clear a binding through the existing shortcuts editor.
     step(app.press("text:Edit keyboard shortcuts"));
     step(app.wait_for_within("id:remote-editor-screen", WAIT));
+    step(app.press("id:remote-Action"));
+    step(app.press("id:remote-Save"));
+    step(app.wait_for("text:/^Currently: .* · custom binding$/"));
+    crate::library_management::saved_bindings(app, &settings_dir, |bindings| bindings.len() == 1);
+    step(app.press("id:remote-Clear"));
+    step(app.wait_for("text:/^Currently: .* · default binding$/"));
+    crate::library_management::saved_bindings(app, &settings_dir, |bindings| bindings.is_empty());
+    // Detaching the keyboard closes the active editor and its settings page.
     device_signals::report(app, "tablet", false, false);
     step(app.wait_for_gone("id:remote-editor-screen", WAIT));
     page_gone(app, KEYBOARD);
@@ -254,6 +279,62 @@ fn a_d_pad_shows_remote_settings_with_every_key() {
         assert!(keys.contains(&key.to_owned()), "{keys:?}");
     }
     assert!(shows(app, ADVANCED));
+
+    let close = "id:remote-editor-screen >> text:Close";
+    let key = "id:remote-Key";
+    let reset = "id:remote-Reset";
+    let question = "id:remote-editor-screen >> text:Restore all defaults?";
+    let cancel = "id:remote-editor-screen >> role:button[Cancel]";
+    let confirm = "id:remote-editor-screen >> role:button[Confirm]";
+    step(app.press("text:Edit remote bindings"));
+    step(app.wait_for(reset));
+    for control in [close, key, reset] {
+        assert!(app.screen().accessibility(Some(control)).unwrap().is_some());
+    }
+    step(app.press(reset));
+    step(app.wait_for(question));
+    for control in [close, key, reset] {
+        assert!(shows(app, control), "{control} stays mounted");
+        assert!(
+            app.screen().accessibility(Some(control)).unwrap().is_none(),
+            "{control} must be hidden from accessibility while confirmation is open"
+        );
+    }
+    for control in [cancel, confirm] {
+        assert!(app.screen().accessibility(Some(control)).unwrap().is_some());
+    }
+    let focus_paint = if mixed_remote_editor() {
+        0xFFFFFF44
+    } else {
+        (iptv_app::theme::FOCUSED_CELL << 8) | 0xff
+    };
+    let check_focus = |app: &mut Headless, focused: &str, resting: &str| {
+        step(app.wait_until(focused, WAIT, |screen| {
+            let fill = |control| {
+                screen
+                    .view_style(control)
+                    .ok()
+                    .flatten()
+                    .and_then(|style| style.background_color)
+            };
+            fill(focused) == Some(focus_paint) && fill(resting) != Some(focus_paint)
+        }));
+    };
+    if mixed_remote_editor() {
+        check_focus(app, cancel, confirm);
+    }
+    // Keyboard input reveals focus paint in the native renderer after the tap.
+    step(app.press_key("down"));
+    check_focus(app, confirm, cancel);
+    step(app.press_key("up"));
+    check_focus(app, cancel, confirm);
+    step(app.press(cancel));
+    step(app.wait_for_gone(question, WAIT));
+    for control in [close, key, reset] {
+        assert!(app.screen().accessibility(Some(control)).unwrap().is_some());
+    }
+    step(app.press(close));
+    step(app.wait_for_gone("id:remote-editor-screen", WAIT));
 }
 
 #[test]

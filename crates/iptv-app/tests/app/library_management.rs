@@ -83,7 +83,7 @@ fn read_bindings(dir: &std::path::Path) -> Vec<iptv_settings::KeyBinding> {
     )
 }
 
-fn saved_bindings(
+pub(super) fn saved_bindings(
     app: &mut Headless,
     dir: &std::path::Path,
     expected: impl Fn(&[iptv_settings::KeyBinding]) -> bool,

@@ -20,6 +20,10 @@ pub(super) enum InputSource {
 pub(super) trait Panel: Copy + 'static {
     type Projection: Clone + PartialEq + 'static;
     type Frame: Default + Clone + PartialEq + 'static;
+    // A pointer can hide keyboard highlights between down and release.
+    // Read paint-only signals after assigning the command stamp. All action
+    // targets, visibility and enablement must still be tracked in project().
+    fn paint(self, _frame: &mut Self::Frame) {}
     fn visible(self) -> bool;
     fn project(self) -> Self::Projection;
     fn frame(projection: &Self::Projection, stamp: Stamp) -> Self::Frame;
@@ -65,7 +69,17 @@ impl<M: Panel> Window<M> {
         });
         let frame = computed(move || {
             snapshot.with(|p| match p {
-                Some((stamp, projection)) => M::frame(projection, *stamp),
+                Some((stamp, projection)) => {
+                    let Some(binding) = active
+                        .get_untracked()
+                        .filter(|b| b.mount == stamp.mount && b.owner.is_live())
+                    else {
+                        return M::Frame::default();
+                    };
+                    let mut frame = M::frame(projection, *stamp);
+                    binding.model.paint(&mut frame);
+                    frame
+                }
                 None => M::Frame::default(),
             })
         });

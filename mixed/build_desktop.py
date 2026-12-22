@@ -14,25 +14,35 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 NSH = ROOT.parent / "nsh-patina"
+try:
+    from mixed.mobile_library import MOBILE_SLOT_BRIDGE_DEPS
+except ImportError:
+    from mobile_library import MOBILE_SLOT_BRIDGE_DEPS
+
 PROFILES = ("debug", "release")
 SETTINGS_ENTRY = "mixed/App.tsx"
 SCREENS_ENTRY = "mixed/Lab.tsx"
+DESKTOP_ONLY_BRIDGE_DEPS = ("/shell/mixed/updates.rs",)
 SCREENS_BRIDGE_DEPS = (
     "/shell/mixed/search.rs",
     "/shell/mixed/recordings.rs",
     "/shell/mixed/sports.rs",
+    "/shell/mixed/favorites.rs",
+    "/shell/mixed/chooser.rs",
+    "/shell/mixed/guide_header.rs",
+    "/shell/mixed/device_sync.rs",
+    "/shell/mixed/confirmation.rs",
+    "/shell/mixed/organization.rs",
+    "/library_ui/organization_view/mixed.rs",
     "/screens/search_view/model.rs",
     "/screens/recordings_view/model.rs",
     "/screens/sports_view/model.rs",
+    *MOBILE_SLOT_BRIDGE_DEPS,
+    *DESKTOP_ONLY_BRIDGE_DEPS,
 )
 SETTINGS_ONLY_EXCLUDED_DEPS = (
-    "/shell/mixed/search.rs",
-    "/shell/mixed/sports.rs",
-    "/shell/mixed/recordings.rs",
-    "/screens/search_view/model.rs",
-    "/screens/recordings_view/model.rs",
+    *SCREENS_BRIDGE_DEPS,
     "/screens/recordings_view/model/pilot.rs",
-    "/screens/sports_view/model.rs",
     "/screens/sports_view/model/pilot.rs",
 )
 

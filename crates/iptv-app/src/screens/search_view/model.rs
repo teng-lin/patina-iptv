@@ -192,3 +192,33 @@ impl HeaderModel {
         }
     }
 }
+
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SearchChoice {
+    pub action: u32,
+    pub label: String,
+    pub selected: bool,
+    pub focused: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct SearchHeaderFrame {
+    pub surface: u32,
+    pub mount: u32,
+    pub revision: u32,
+    pub title: String,
+    pub hint: String,
+    pub history: String,
+    pub clear: Option<SearchChoice>,
+    pub close: Option<SearchChoice>,
+    pub tabs: Vec<SearchChoice>,
+    pub filter: Option<SearchChoice>,
+    pub status: String,
+    pub scale: f32,
+    pub button_text_size: f32,
+    pub caption_text_size: f32,
+    pub title_text_size: f32,
+    pub section_text_size: f32,
+    pub compact: bool,
+    pub accent: String,
+}

@@ -2,6 +2,9 @@
 //! The portable picker owns selection, filtering and remote focus; the
 //! guide's list and the persistent player surfaces stay in place.
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod mixed;
+
 use std::rc::Rc;
 
 use iptv_core::guide::Schedule;
@@ -24,7 +27,7 @@ use crate::wiring::schedule_clock::clock;
 
 fn catalog(store: MultiviewStore) -> Rc<dyn Schedule> {
     store
-        .picker_catalog()
+        .read_picker(|picker| picker.catalog.clone())
         .unwrap_or_else(|| (store.hooks().default_schedule)())
 }
 
@@ -34,7 +37,7 @@ fn visible_entries(store: MultiviewStore) -> VisibleEntries {
 }
 
 fn state<T>(store: MultiviewStore, f: impl FnOnce(&ChannelPicker) -> T) -> Option<T> {
-    store.picker_state().as_ref().map(f)
+    store.read_picker(|picker| f(&picker.state))
 }
 
 fn focused(store: MultiviewStore, pane: Pane) -> bool {
@@ -49,7 +52,14 @@ pub fn layer(
 ) -> impl IntoElement {
     when(
         move || store.picker_is_open(),
-        move || screen(store, kit, touch, covered),
+        move || {
+            screen(store, kit, touch, covered, move |size| {
+                (
+                    title(store, size).into_element(),
+                    buttons(store, kit, touch, size),
+                )
+            })
+        },
     )
 }
 
@@ -58,9 +68,11 @@ fn screen(
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
+    chrome: impl FnOnce(Scale) -> (AnyElement, Vec<AnyElement>) + 'static,
 ) -> impl IntoElement {
     let hooks = store.hooks();
     let size = Scale::new();
+    let (title, buttons) = chrome(size);
     let rows = element_ref();
     let groups = element_ref();
     let row = computed(move || state(store, ChannelPicker::row).flatten());
@@ -103,7 +115,7 @@ fn screen(
     ui_kit::screen_kit(kit, size)
         .accessibility_elements_hidden(covered)
         .test_id("multiview-picker")
-        .child(header(store, kit, touch, size))
+        .child(header(store, kit, size, title, buttons))
         .child(ui_kit::caption(size, move || {
             if keys_shown_caption() {
                 tr("▲▼ move   ◀▶ groups / channels   OK choose   Back clear search or close")
@@ -188,7 +200,13 @@ fn screen(
         )
 }
 
-fn header(store: MultiviewStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+fn header(
+    store: MultiviewStore,
+    kit: Kit,
+    size: Scale,
+    title: AnyElement,
+    buttons: Vec<AnyElement>,
+) -> impl IntoElement {
     let hooks = store.hooks();
     let field = element_ref();
     let editing =
@@ -199,18 +217,11 @@ fn header(store: MultiviewStore, kit: Kit, touch: TouchHook, size: Scale) -> imp
         move || store.picker_command(PickerCommand::KeyboardHidden),
     );
     let type_query_change = hooks.picker_type_query.clone();
-    let type_query_clear = hooks.picker_type_query.clone();
     view()
         .flex_row()
         .items_center()
         .gap(move || size.px(12.0))
-        .child(ui_kit::title(size, move || {
-            if store.pick_is_replace() {
-                tr("Change channel")
-            } else {
-                tr("Add screen")
-            }
-        }))
+        .child(title)
         .child(
             ui_kit::field(size, input())
                 .element_ref(&field)
@@ -229,22 +240,43 @@ fn header(store: MultiviewStore, kit: Kit, touch: TouchHook, size: Scale) -> imp
                 .on_focus(move || store.picker_command(PickerCommand::Edit))
                 .on_blur(move || store.picker_command(PickerCommand::KeyboardHidden)),
         )
-        .child(ui_kit::button_kit(
+        .children(buttons)
+}
+
+fn title_text(store: MultiviewStore) -> &'static str {
+    if store.pick_is_replace() {
+        tr("Change channel")
+    } else {
+        tr("Add screen")
+    }
+}
+
+fn title(store: MultiviewStore, size: Scale) -> impl IntoElement {
+    ui_kit::title(size, move || title_text(store))
+}
+
+fn buttons(store: MultiviewStore, kit: Kit, touch: TouchHook, size: Scale) -> Vec<AnyElement> {
+    let type_query_clear = store.hooks().picker_type_query;
+    vec![
+        ui_kit::button_kit(
             kit,
             touch,
             size,
             tr("Clear"),
             move || focused(store, Pane::Clear),
             move || type_query_clear(""),
-        ))
-        .child(ui_kit::button_kit(
+        )
+        .into_element(),
+        ui_kit::button_kit(
             kit,
             touch,
             size,
             tr("Close"),
             move || focused(store, Pane::Close),
             move || store.picker_command(PickerCommand::Close),
-        ))
+        )
+        .into_element(),
+    ]
 }
 
 fn group_row(

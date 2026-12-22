@@ -10,10 +10,17 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 
 from preflight import NSH, ROOT, SHIPPED_FEATURES, app_feature_problems, fixture_problems, pinned_revision
+
+sys.path.insert(0, str(ROOT))
+from mixed.mobile_library import (
+    DESKTOP_BUNDLE_MARKERS, EDITOR_TSX, LIBRARY_TSX, NAVIGATION_TSX,
+    SCREENS_BUNDLE_MARKERS, slot_bundle_problems,
+)
 
 
 TARGET = "aarch64-apple-ios-sim"
@@ -25,13 +32,9 @@ SHARED_TSX = (
     "Settings.tsx", "SettingsPageView.tsx", "TextEditor.tsx", "Vpn.tsx",
     "settingsTheme.ts", "native.d.ts",
 )
-SCREENS_TSX = ("MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx")
-SCREENS_MARKERS = (
-    "SearchPilot", "RecordingsPilot", "SportsPilot", "tsx-search-title",
-    "tsx-search-results", "tsx-sports", "tsx-recordings",
+SCREENS_TSX = (
+    "MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx", *LIBRARY_TSX, *EDITOR_TSX, *NAVIGATION_TSX,
 )
-DESKTOP_MARKERS = ("nsh/desktop", "peerSettings", "peerRecordings", "peerSearch", "NativeGuideGrid",
-                   "NativeChannelList", "UpdatesPilot", "tsx-root")
 CARGO_PROFILE = {"opt_level": "0", "debug_assertions": True, "test": False}
 
 
@@ -76,13 +79,14 @@ def bundle_ui(cli, staging, config, *, screens=False):
 def check_bundle(bundle, *, screens=False):
     js = (bundle / "bundle.js").read_text()
     required = ("patina/desktop", "SettingsBridge", "tsx-settings")
-    forbidden = DESKTOP_MARKERS
+    forbidden = DESKTOP_BUNDLE_MARKERS
     if screens:
-        required += SCREENS_MARKERS
+        required += SCREENS_BUNDLE_MARKERS
     else:
-        forbidden += SCREENS_MARKERS
+        forbidden += SCREENS_BUNDLE_MARKERS
     problems = [f"missing {marker}" for marker in required if marker not in js]
     problems += [f"unexpected {marker}" for marker in forbidden if marker in js]
+    problems += slot_bundle_problems(js, screens=screens)
     if problems:
         raise ValueError("Unexpected iOS TSX bundle. " + ", ".join(problems))
     if not (bundle / "bundle.nshc").stat().st_size:

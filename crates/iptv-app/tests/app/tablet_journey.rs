@@ -299,6 +299,87 @@ fn playlist(guide: &str) -> String {
     )
 }
 
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn tablet_welcome_rail_and_menu_route_through_the_primary_surface() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(_home) = isolated!() else { return };
+    let mut config = tablet(LANDSCAPE);
+    crate::headless::configure_mobile_editor(&mut config);
+    assert!(crate::headless::mount_mixed_bundle(&mut config));
+    let mut app = Headless::start_controlled(config).unwrap();
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+
+    app.on_pick(move |_| {
+        vec![PickedFile::new(
+            "synthetic.m3u",
+            "audio/x-mpegurl",
+            ImageData::new(crate::personalization::M3U.as_bytes().to_vec()),
+        )]
+    });
+    step(app.press("id:tsx-wizard >> id:wizard-welcome >> id:wizard-welcome-add"));
+    step(app.wait_for_gone("id:wizard-welcome", WAIT));
+    step(app.press("id:wizard-form >> id:wizard-source-type"));
+    step(app.press("id:tsx-wizard >> text:Playlist file"));
+    step(app.press("text:Choose a file…"));
+    step(app.wait_for("text:synthetic.m3u"));
+    step(app.press("text:Add playlist"));
+    step(app.wait_for_import("text:Playlist added"));
+    step(app.press("text:Watch"));
+    let row = "id:guide-ui >> id:guide-row >> text:Local A";
+    step(app.wait_for(row));
+    let surface = player(&app);
+
+    step(app.open_guide_groups());
+    let rail = if mixed {
+        "id:navigation-rail >> id:tsx-navigation-rail"
+    } else {
+        "id:navigation-rail"
+    };
+    let search = format!("{rail} >> role:tab[Search]");
+    step(app.wait_for(&search));
+    if !mixed {
+        assert!(!app.screen().matches("id:tsx-navigation-rail").unwrap());
+    }
+    step(app.press(&search));
+    step(app.wait_for("id:search-screen >> id:tsx-search-title"));
+    step(app.type_text("id:search-field", "Local A"));
+    step(app.run_for(Duration::from_millis(200)));
+    step(app.wait_for_within("id:search-screen >> role:button[/Local A/]", IMPORT));
+    step(app.press("id:search-screen >> id:tsx-search-close"));
+    step(app.wait_for_gone("id:search-screen", WAIT));
+    step(app.wait_for(row));
+
+    step(app.long_press(row));
+    let menu = if mixed {
+        "id:menu-panel >> id:tsx-menu"
+    } else {
+        "id:menu-panel"
+    };
+    let favorite = format!("{menu} >> text:Add to favorites");
+    step(app.wait_for(&favorite));
+    if !mixed {
+        assert!(!app.screen().matches("id:tsx-menu").unwrap());
+    }
+    step(app.press(&favorite));
+    step(app.wait_for_gone(&favorite, WAIT));
+    step(app.long_press(row));
+    let remove_favorite = format!("{menu} >> text:Remove from favorites");
+    step(app.wait_for(&remove_favorite));
+    step(app.back());
+    step(app.wait_for_gone(&remove_favorite, WAIT));
+
+    step(app.open_guide_groups());
+    step(app.press(&format!("{rail} >> role:tab[Settings]")));
+    step(app.press("id:tsx-settings >> role:tab[Playlists]"));
+    step(app.wait_for("id:settings-content >> text:Add a playlist"));
+    step(app.close_settings());
+    step(app.wait_for(row));
+    assert_eq!(player(&app), surface);
+}
+
 #[test]
 fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
     let Some(home) = isolated!() else { return };

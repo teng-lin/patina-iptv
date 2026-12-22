@@ -18,6 +18,8 @@ pub(crate) mod mode;
 pub(crate) mod navigation_rail;
 pub(crate) mod organization_words;
 pub(crate) mod overlay;
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod picker_chrome;
 pub(crate) mod play_signal;
 pub(crate) mod playback_schedule;
 pub(crate) mod playback_words;

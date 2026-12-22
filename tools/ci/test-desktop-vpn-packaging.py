@@ -176,6 +176,28 @@ class Scripts(unittest.TestCase):
             self.assertIn(needle, script)
         self.assertLess(script.index("PatinaEngineProbe]::Probe"), script.index("$app = Start-Process"))
 
+    def test_screens_smoke_constrains_candidate_paths_before_launch(self):
+        script = (ROOT / "tools/ci/check-windows-package.ps1").read_text()
+        launch = script.index("$setup = Start-Process")
+        for needle in (
+            "target/windows-screens-qualification/installer/Patina-$env:VERSION-windows-x86_64-setup.exe",
+            "target/mixed-desktop-screens-release/artifact.json",
+            "[IO.Path]::GetFullPath($InstallerPath) -ne $expectedInstaller",
+            "[IO.Path]::GetFullPath($ScreensArtifact) -ne $expectedArtifact",
+            "$manifest.debug_assertions -ne $false",
+            "$env:VERSION -cne $cargoVersion",
+            "$candidate -isnot [IO.FileInfo]",
+        ):
+            self.assertIn(needle, script[:launch])
+        self.assertLess(script.index("Installed executable differs from the verified screens artifact"),
+                        script.index("$app = Start-Process"))
+
+    def test_screens_packaging_refreshes_pinned_runtime_before_staging(self):
+        script = (ROOT / "tools/package-windows.ps1").read_text()
+        screens = script.split("    if ($screens) {", 1)[1].split("    } else {", 1)[0]
+        self.assertIn('fetch-mpv-windows.ps1', screens)
+        self.assertLess(script.index('fetch-mpv-windows.ps1'), script.index("Copy-Item -LiteralPath (Join-Path $root 'target/mpv/libmpv-2.dll')"))
+
     def test_notices_are_required_for_every_platform_engine(self):
         check = ROOT / "tools/ci/check-notices.py"
         base = ("THIRD-PARTY.html", "components.json", "NSH-RUNNERS.html", "runner-components.json", "NOTICE-pyatv.md")

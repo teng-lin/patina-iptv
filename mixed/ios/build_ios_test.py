@@ -10,6 +10,9 @@ import unittest
 from unittest import mock
 
 import build_ios
+from mixed.mobile_library import (
+    DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS,
+)
 
 
 class ArtifactIdentity(unittest.TestCase):
@@ -123,7 +126,10 @@ class ArtifactIdentity(unittest.TestCase):
         settings = 'nativeModule("patina/desktop").SettingsBridge; "tsx-settings";'
         screens = (
             settings + " SearchPilot; RecordingsPilot; SportsPilot; "
-            '"tsx-search-title"; "tsx-search-results"; "tsx-sports"; "tsx-recordings";'
+            '"tsx-search-title"; "tsx-search-results"; "tsx-search-status"; "tsx-sports"; "tsx-recordings"; '
+            "renderSearchTitle; renderSearchControls; renderSearchHint; "
+            "renderSearchHistory; renderSearchResults; renderGuideInspect; "
+            + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
         )
         with tempfile.TemporaryDirectory() as scratch:
             bundle = Path(scratch)
@@ -137,11 +143,31 @@ class ArtifactIdentity(unittest.TestCase):
             build_ios.check_bundle(bundle, screens=True)
             with self.assertRaisesRegex(ValueError, "unexpected SearchPilot"):
                 build_ios.check_bundle(bundle)
-            for token in ("nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot"):
+            for token in (
+                "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
+                "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
+                *DESKTOP_NAVIGATION_MARKERS,
+            ):
                 with self.subTest(token=token):
                     js.write_text(f'{screens} "{token}";')
                     with self.assertRaisesRegex(ValueError, token):
                         build_ios.check_bundle(bundle, screens=True)
+            for marker in MOBILE_MARKERS:
+                with self.subTest(marker=marker):
+                    literal = f"`{marker}`" if marker in MOBILE_SLOTS.values() else marker
+                    js.write_text(screens.replace(literal, ""))
+                    with self.assertRaisesRegex(ValueError, f"missing {marker}"):
+                        build_ios.check_bundle(bundle, screens=True)
+            for stale in ("get guideInspect(){}", "get searchTitle(){}", "guideInspect:ae"):
+                with self.subTest(stale=stale):
+                    js.write_text(f"{screens} {stale}")
+                    with self.assertRaisesRegex(ValueError, "stale renderer prop"):
+                        build_ios.check_bundle(bundle, screens=True)
+            for marker in (*EDITOR_SLOTS.values(), *NAVIGATION_SLOTS.values()):
+                with self.subTest(marker=marker):
+                    js.write_text(f'{settings} "{marker}";')
+                    with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):
+                        build_ios.check_bundle(bundle)
 
     def test_requires_the_selected_runner_manifest(self):
         with tempfile.TemporaryDirectory() as scratch:
