@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 import build_ios
+from mixed.desktop_artifact import REQUIRED_SCREENS_RENDERERS
 from mixed.mobile_library import (
     ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, ANDROID_UPDATES_MARKERS, DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS,
     MOBILE_RENDERER_MARKERS, MOBILE_CONTENT_MARKERS, MOBILE_MARKERS, MOBILE_PILOTS,
@@ -143,8 +144,8 @@ class ArtifactIdentity(unittest.TestCase):
                 *MOBILE_PILOTS, *MOBILE_RENDERER_MARKERS,
                 *RECOVERY_BRIDGE_MARKERS,
                 *(f"`{id_}`" for id_ in (*MOBILE_SLOTS.values(), *RECOVERY_IDS)),
-                *MOBILE_CONTENT_MARKERS,
-            ))
+                *(f"`{marker}`" for marker in MOBILE_CONTENT_MARKERS),
+            )) + ";({" + ",".join(f"{prop}:renderer" for prop, _ in REQUIRED_SCREENS_RENDERERS) + "});"
         )
         with tempfile.TemporaryDirectory() as scratch:
             bundle = Path(scratch)
@@ -181,6 +182,11 @@ class ArtifactIdentity(unittest.TestCase):
                     literal = f"`{marker}`" if marker in (*MOBILE_SLOTS.values(), *RECOVERY_IDS) else marker
                     js.write_text(screens.replace(literal, ""))
                     with self.assertRaisesRegex(ValueError, f"missing {marker}"):
+                        build_ios.check_bundle(bundle, screens=True)
+            for prop, _ in REQUIRED_SCREENS_RENDERERS:
+                with self.subTest(binding=prop):
+                    js.write_text(screens.replace(f"{prop}:renderer", f"{prop}:undefined"))
+                    with self.assertRaisesRegex(ValueError, f"renderer binding: {prop}"):
                         build_ios.check_bundle(bundle, screens=True)
             for control in ("missing-favorites-review", "missing-favorites-dismiss"):
                 with self.subTest(control=control):

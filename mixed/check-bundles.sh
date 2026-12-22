@@ -190,6 +190,9 @@ cp mixed/ios/Screens.tsx "$gate_dir/ios/"
 cp mixed/android/Screens.tsx "$gate_dir/android/"
 cp mixed/test-fixtures/PlaylistsGateProbe.tsx "$gate_dir/test-fixtures/"
 gate_workflow=desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet
+strict_vod_desktop=vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
+strict_vod_tablet=vod_library::tablet_vod_browse_survives_resize_and_opens_details
+check_workflows "$bin" "$gate_workflow" "$strict_vod_desktop" "$strict_vod_tablet"
 required=$(python3 -c 'from mixed.desktop_artifact import SCREENS_REQUIRED_RENDERERS; print("\n".join(SCREENS_REQUIRED_RENDERERS))')
 all_missing=$(paste -sd "|" - <<<"$required")
 all_missing=${all_missing//|/, }
@@ -214,6 +217,12 @@ for platform in desktop ipad android; do
     "$cli" build "$gate_dir/$entry" -o "$gate_dir/$platform-bundle"
     "${device_env[@]}" PATINA_SCREENS_GATE_TEST=present \
         PATINA_MIXED_BUNDLE="$gate_dir/$platform-bundle/bundle.js" "$bin" --exact "$gate_workflow"
+    vod_workflow="$strict_vod_desktop"
+    if [ "$platform" != desktop ]; then
+        vod_workflow="$strict_vod_tablet"
+    fi
+    "${device_env[@]}" IPTV_TEST_DEVICE_SIGNALS=1 PATINA_SCREENS_GATE_TEST=present PATINA_LAB_SLOTS=1 \
+        PATINA_MIXED_BUNDLE="$gate_dir/$platform-bundle/bundle.js" "$bin" --exact "$vod_workflow"
     while IFS= read -r slot; do
         sed "/^[[:space:]]*$slot={/d" "mixed/$source" >"$gate_dir/$source"
         omitted="$gate_dir/$platform-no-$slot"

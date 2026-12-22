@@ -361,8 +361,10 @@ class WindowsPreflightTests(unittest.TestCase):
             bundle.write_bytes(compiled + b' "tsx-root-mixed-ui-v1";')
             self.assertTrue(any("profile" in e for e in inspect(release_artifact_path=manifest)))
             # Missing required typed renderer or reintroduced stale slot prop must fail closed.
-            bundle.write_bytes(compiled.replace(b"renderStartupRecovery", b"renderOther"))
-            self.assertTrue(any("renderStartupRecovery" in e for e in inspect(release_artifact_path=manifest)))
+            for prop, _ in REQUIRED_SCREENS_RENDERERS:
+                with self.subTest(omitted_renderer=prop):
+                    bundle.write_bytes(compiled.replace(prop.encode(), b"renderOther"))
+                    self.assertTrue(any(prop in e for e in inspect(release_artifact_path=manifest)))
             bundle.write_bytes(compiled + b" const x = { guideInspect: 1 };")
             self.assertTrue(any("stale Library slot prop" in e for e in inspect(release_artifact_path=manifest)))
             bundle.write_bytes(compiled)

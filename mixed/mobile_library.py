@@ -1,6 +1,8 @@
 """Slot and bridge expectations shared by the opt-in mixed-screens checks."""
 import re
 
+from mixed.desktop_artifact import required_screens_renderer_problems
+
 SPORTS_STALE_MARKERS = ("sportsFrame", "SportsPilot.frame", "peerSports", "tsx-peer-sports")
 
 LIBRARY_TSX = (
@@ -331,6 +333,8 @@ def slot_bundle_problems(source, *, screens, android=False):
         for prop in STALE_RENDERER_PROPS
         if re.search(rf"(?<![-\w]){re.escape(prop)}(?![-\w])", source)
     )
+    if screens:
+        problems.extend(required_screens_renderer_problems(source))
     problems.extend(primary_settings_only_bundle_problems(source))
     exit_present = any(f"{quote}{ANDROID_EXIT_MARKER}{quote}" in source for quote in ('"', "'", "`"))
     exit_expected = screens and android

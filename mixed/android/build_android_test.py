@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 import build_android as mod
+from mixed.desktop_artifact import REQUIRED_SCREENS_RENDERERS
 from mixed.mobile_library import (
     DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_RENDERER_MARKERS, MOBILE_PILOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS,
     RECOVERY_BRIDGE_MARKERS, RECOVERY_IDS, RECOVERY_MARKERS, RECOVERY_SOURCE_TOKENS, SPORTS_STALE_MARKERS,
@@ -295,7 +296,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 *(json.dumps(id_) for id_ in (*mod.MOBILE_SLOTS.values(), *RECOVERY_IDS)),
                 *(json.dumps(marker) for marker in mod.ANDROID_UPDATES_MARKERS),
                 *(json.dumps(marker) for marker in mod.MOBILE_CONTENT_MARKERS),
-            )),
+            )) + ";({" + ",".join(f"{prop}:renderer" for prop, _ in REQUIRED_SCREENS_RENDERERS) + "});",
             encoding="utf-8",
         )
         dep.write_text(
@@ -578,7 +579,8 @@ class AndroidMixedChecksTest(unittest.TestCase):
 
             for marker in (*mod.MOBILE_SLOTS.values(), *mod.MOBILE_CONTENT_MARKERS):
                 with self.subTest(marker=marker):
-                    bundle.write_text(original.replace(json.dumps(marker), ""), encoding="utf-8")
+                    literal = marker if marker in dict(REQUIRED_SCREENS_RENDERERS) else json.dumps(marker)
+                    bundle.write_text(original.replace(literal, ""), encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, f"missing '?{marker}"):
                         mod.check_bundle_stage(stage, screens=True)
             for control in ("missing-favorites-review", "missing-favorites-dismiss"):
@@ -588,6 +590,12 @@ class AndroidMixedChecksTest(unittest.TestCase):
                         encoding="utf-8",
                     )
                     with self.assertRaisesRegex(ValueError, f"missing {control}"):
+                        mod.check_bundle_stage(stage, screens=True)
+
+            for prop, _ in REQUIRED_SCREENS_RENDERERS:
+                with self.subTest(binding=prop):
+                    bundle.write_text(original.replace(f"{prop}:renderer", f"{prop}:undefined"), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, f"renderer binding: {prop}"):
                         mod.check_bundle_stage(stage, screens=True)
 
             for marker in MOBILE_RENDERER_MARKERS:
