@@ -38,9 +38,10 @@ const [
 ]);
 // The closed JS window keeps NSH from synthesizing another main window.
 // Patina owns the actual main window, secondary windows and native surfaces.
+// The closed window ID identifies the desktop bundle when Cargo stages it.
 mount(() => (
   <>
-    <Window id="tsx-root" open={false}>{null}</Window>
+    <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
     <MixedRoot
       searchControls={<View>{() => SearchControls(searchHeader(),
         (mount, revision) => SearchPilot.clear(mount, revision),

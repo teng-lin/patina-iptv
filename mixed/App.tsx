@@ -12,9 +12,10 @@ const [main, peer, peer2, peer3] = await Promise.all([
 
 // The closed JS window keeps NSH from synthesizing another main window.
 // Patina owns the actual main window, secondary windows and native surfaces.
+// The closed window ID identifies the desktop bundle when Cargo stages it.
 mount(() => (
   <>
-    <Window id="tsx-root" open={false}>{null}</Window>
+    <Window id="tsx-root-mixed-ui-v1" open={false}>{null}</Window>
     <MixedRoot
       settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View>}
       peerSettings={<View testID="tsx-peer" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer, SettingsBridge, Settings, Pages)}</View>}

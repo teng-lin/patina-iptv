@@ -1,9 +1,11 @@
 //! Shell version, Windows resource stamping and iOS simulator entitlements.
 mod build_version;
+mod desktop_bundle;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build_version.rs");
+    println!("cargo:rerun-if-changed=desktop_bundle.rs");
     println!("cargo:rerun-if-changed=../../nsh.rev");
     println!(
         "cargo:rustc-env=IPTV_TARGET={}",
@@ -34,7 +36,9 @@ fn main() {
             );
             println!("cargo:rerun-if-changed={}", bundle.display());
             let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-            std::fs::copy(bundle, out.join("patina-ui.js")).expect("stage compiled desktop UI");
+            let screens = std::env::var_os("CARGO_FEATURE_MIXED_SCREENS").is_some();
+            desktop_bundle::stage(&bundle, &out.join("patina-ui.js"), screens)
+                .expect("stage compiled desktop UI");
         }
         println!("cargo:rustc-cfg=patina_embedded_ui");
     }
