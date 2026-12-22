@@ -383,6 +383,7 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("environment:", verify)
         self.assertNotIn("setup-windows", verify)
         self.assertIn("name: packages-windows", verify)
+        self.assertIn("run: ./tools/ci/check-windows-package.ps1 -SignedInstaller", verify)
 
     def test_event_tier_expression_never_serializes_false_as_a_tier(self):
         expressions = module('test-release-workflow')
