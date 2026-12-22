@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """PR selection and aggregate failures use the same explicit validation plan."""
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 import io
 from pathlib import Path
@@ -184,25 +184,6 @@ def temp_dir(case):
     directory = tempfile.TemporaryDirectory()
     case.addCleanup(directory.cleanup)
     return Path(directory.name)
-
-
-def run_gate_cli(plan, needs, extra_env=None, patches=()):
-    with tempfile.TemporaryDirectory() as temp:
-        summary, output = Path(temp) / "summary", Path(temp) / "output"
-        output.touch()
-        env = {"PLAN": v.json.dumps(plan), "NEEDS": v.json.dumps(needs),
-               "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(output), **(extra_env or {})}
-        stderr, stdout = io.StringIO(), io.StringIO()
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
-                v.sys, "argv", ["validation-plan.py", "gate"]), redirect_stderr(stderr), redirect_stdout(stdout):
-            if patches:
-                with ExitStack() as stack:
-                    for ctx in patches:
-                        stack.enter_context(ctx)
-                    rc = v.main()
-            else:
-                rc = v.main()
-        return rc, output.read_text(), summary.read_text(), stderr.getvalue()
 
 
 def waived_jobs():
@@ -1517,9 +1498,14 @@ class Aggregate(unittest.TestCase):
         needs = self.successful_needs(draft)
         for result in ("success", "failure"):
             needs["helpers"]["result"] = result
-            rc, output, _, _ = run_gate_cli(draft, needs)
-            self.assertTrue(rc)
-            self.assertEqual(output, "draft_only=true\n" if result == "success" else "")
+            with tempfile.TemporaryDirectory() as temp:
+                output = Path(temp) / "output"
+                output.touch()
+                env = {"PLAN": v.json.dumps(draft), "NEEDS": v.json.dumps(needs), "GITHUB_OUTPUT": str(output)}
+                with mock.patch.dict(os.environ, env, clear=True), mock.patch("sys.argv", ["plan", "gate"]):
+                    with redirect_stderr(io.StringIO()):
+                        self.assertTrue(v.main())
+                self.assertEqual(output.read_text(), "draft_only=true\n" if result == "success" else "")
 
     def test_drafts_keep_reusable_mac_and_explicit_ios_checks(self):
         core = v.select(["crates/iptv-core/src/guide.rs"], draft=True)
@@ -1579,9 +1565,17 @@ class Aggregate(unittest.TestCase):
         release = v.select([], "release")
         needs = self.successful_needs(release)
         needs["coverage"]["result"] = "failure"
-        rc, _, summary, _ = run_gate_cli(release, needs)
-        self.assertFalse(rc)
-        self.assertIn("advisory coverage: failure (non-blocking)", summary)
+        with tempfile.TemporaryDirectory() as temp:
+            summary = Path(temp) / "summary.md"
+            env = {
+                "PLAN": v.json.dumps(release),
+                "NEEDS": v.json.dumps(needs),
+                "GITHUB_STEP_SUMMARY": str(summary),
+            }
+            with mock.patch.dict(os.environ, env, clear=True), mock.patch("sys.argv", ["plan", "gate"]):
+                with redirect_stderr(io.StringIO()):
+                    self.assertFalse(v.main())
+            self.assertIn("advisory coverage: failure (non-blocking)", summary.read_text())
         with self.assertRaises(ValueError):
             v.select([], draft="true")
         for plan in ({**self.plan, "draft": "yes"}, {**self.plan, "deferred": ["host"]},
@@ -2403,14 +2397,20 @@ class WaiveUnacquiredMacOSHost(unittest.TestCase):
         needs = Aggregate.successful_needs(plan)
         needs["host"]["result"] = "failure"
         del needs[plan["macos_host"]]["outputs"]["macos-host-verified"]
-        # The job lookup is covered above; here the gate command is driven from its environment.
-        rc, output, summary, stderr = run_gate_cli(
-            plan, needs, extra_env=self.ENV,
-            patches=(mock.patch.object(v, "lookup_unacquired_macos_jobs", return_value=[self.MAC]),))
-        self.assertEqual(rc, 0)
-        self.assertIn("macOS runner not acquired for host / host-tests (macos-15)", summary)
-        self.assertIn("macos_waived=true", output)
-        self.assertIn("not acquired", stderr)
+        with tempfile.TemporaryDirectory() as temp:
+            summary, output = Path(temp) / "summary", Path(temp) / "output"
+            output.touch()
+            env = {"PLAN": v.json.dumps(plan), "NEEDS": v.json.dumps(needs), "GITHUB_STEP_SUMMARY": str(summary),
+                   "GITHUB_OUTPUT": str(output), **self.ENV}
+            # The job lookup is covered above; here the gate command is driven from its environment.
+            with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+                    v, "lookup_unacquired_macos_jobs", return_value=[self.MAC]), mock.patch.object(
+                    v.sys, "argv", ["validation-plan.py", "gate"]), redirect_stderr(io.StringIO()) as stderr, \
+                    redirect_stdout(io.StringIO()):
+                self.assertEqual(v.main(), 0)
+            self.assertIn("macOS runner not acquired for host / host-tests (macos-15)", summary.read_text())
+            self.assertIn("macos_waived=true", output.read_text())
+            self.assertIn("not acquired", stderr.getvalue())
 
 
 if __name__ == "__main__":
