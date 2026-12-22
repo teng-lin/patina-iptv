@@ -512,7 +512,7 @@ check_workflows "$bin" "$exit_workflow" "$workflow"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$playback_dir/no-toast-android/bundle.js" \
     "$bin" --exact "$exit_workflow"
 cp mixed/MobileScreens.tsx "$playback_dir/MobileScreens.tsx"
-sed 's/mountMobileScreens(ExitConfirmation)/mountMobileScreens()/' mixed/android/Screens.tsx >"$playback_dir/android/Screens.tsx"
+sed '/renderExitConfirmation: ExitConfirmation,/d' mixed/android/Screens.tsx >"$playback_dir/android/Screens.tsx"
 omitted="$playback_dir/no-exit-android"
 "$cli" build "$playback_dir/android/Screens.tsx" -o "$omitted"
 if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
@@ -523,6 +523,27 @@ fi
 grep -Fq "\`id:exit-confirmation >> id:tsx-exit-confirmation\` showing never happened" "$omitted.log"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$exit_workflow"
 IPTV_TEST_PLATFORM=android PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+
+# Omitting only Android Updates must expose the native card and fail the TSX gate.
+update_workflows=(
+    app_updates::delayed_android_distribution_does_not_cache_the_wrong_package_channel
+    app_updates::android_store_report_releases_startup_check_without_offering_a_direct_apk
+)
+check_workflows "$bin" "${update_workflows[@]}"
+sed '/^  renderUpdates: () => ($/,/^  ),$/d' mixed/android/Screens.tsx >"$playback_dir/android/Screens.tsx"
+omitted="$playback_dir/no-updates-android"
+"$cli" build "$playback_dir/android/Screens.tsx" -o "$omitted"
+for update in "${update_workflows[@]}"; do
+    if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+        "$bin" --exact "$update" >"$omitted-${update##*::}.log" 2>&1; then
+        echo "Missing Updates slot escaped mounted Android verification" >&2
+        exit 1
+    fi
+    grep -Fq "\`id:app-ui >> id:tsx-update-panel >> id:app-update-panel\` showing never happened" \
+        "$omitted-${update##*::}.log"
+done
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+    "$bin" --test-threads=1 --exact "${update_workflows[@]}"
 
 # Omitting Cast Pairing or Parental chrome from Lab.tsx must fail the mounted TSX
 # assertions and fall back cleanly to the native sensitive PIN/pairing flows.

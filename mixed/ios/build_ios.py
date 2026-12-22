@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
     DESKTOP_BUNDLE_MARKERS, EDITOR_TSX, LIBRARY_TSX, NAVIGATION_TSX,
     SCREENS_BUNDLE_MARKERS, RECOVERY_TSX, slot_bundle_problems, MOBILE_SOURCE_FORBIDDEN,
-    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, MOBILE_MARKERS, primary_settings_only_source_problems,
+    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, ANDROID_UPDATES_MARKERS, MOBILE_MARKERS, primary_settings_only_source_problems,
     PLAYBACK_TSX,
 )
 
@@ -67,7 +67,7 @@ def check_entry_source(source_path, *, screens=False, wrapper_path=None):
         combined += "\n" + wrapper
         if "../MobileScreens" not in wrapper or "mountMobileScreens()" not in wrapper:
             raise ValueError(f"{label} must delegate to ../MobileScreens")
-    forbidden = (*MOBILE_SOURCE_FORBIDDEN, ANDROID_EXIT_MARKER)
+    forbidden = (*MOBILE_SOURCE_FORBIDDEN, ANDROID_EXIT_MARKER, *ANDROID_UPDATES_MARKERS)
     if not screens:
         forbidden += (*SCREENS_BUNDLE_MARKERS, *MOBILE_MARKERS, ANDROID_EXIT_PROP)
     for marker in forbidden:
