@@ -431,6 +431,8 @@ struct DraftBaseline {
     base_value: Value,
     base_revision: Option<u64>,
     conflicted: bool,
+    // Retire commands issued before a rejected save re-anchors this draft.
+    conflict_revision: u64,
 }
 
 /// Feature store owning the settings screen state and commands.
@@ -699,6 +701,7 @@ impl SettingsStore {
                         base_value,
                         base_revision,
                         conflicted: false,
+                        conflict_revision: 0,
                     }));
                 }
             }
@@ -763,9 +766,18 @@ impl SettingsStore {
             base_value: current_val,
             base_revision: current_rev,
             conflicted: true,
+            conflict_revision: baseline.conflict_revision.wrapping_add(1),
         }));
         self.report_conflict();
         false
+    }
+
+    /// Identity of the current draft's conflict re-anchor, independent of
+    /// background redraws and ordinary edits to the draft.
+    #[cfg(feature = "mixed-ui")]
+    pub(crate) fn editor_conflict_revision(&self) -> u64 {
+        self.draft
+            .with(|draft| draft.as_ref().map_or(0, |draft| draft.conflict_revision))
     }
 
     /// Key of the currently open setting draft if a peer window modified the
@@ -2049,6 +2061,9 @@ impl SettingsStore {
         }
     }
 }
+
+#[cfg(all(test, feature = "mixed-ui"))]
+pub(crate) use tests::{SharedWindowPort, SharedWindowState};
 
 #[cfg(test)]
 mod tests {
@@ -3752,10 +3767,10 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct SharedWindowState {
-        settings: RefCell<Settings>,
-        key_revisions: RefCell<std::collections::HashMap<String, u64>>,
-        raw_notices: RefCell<Vec<String>>,
+    pub(crate) struct SharedWindowState {
+        pub(crate) settings: RefCell<Settings>,
+        pub(crate) key_revisions: RefCell<std::collections::HashMap<String, u64>>,
+        pub(crate) raw_notices: RefCell<Vec<String>>,
     }
 
     impl SharedWindowState {
@@ -3767,7 +3782,7 @@ mod tests {
         }
     }
 
-    struct SharedWindowPort(Rc<SharedWindowState>);
+    pub(crate) struct SharedWindowPort(pub(crate) Rc<SharedWindowState>);
 
     impl SettingsPort for SharedWindowPort {
         fn vpn_state(&self) -> VpnState {

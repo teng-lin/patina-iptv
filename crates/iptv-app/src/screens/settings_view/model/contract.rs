@@ -63,6 +63,7 @@ impl Edit {
 pub(crate) struct Projection {
     pub(crate) frame: Frame,
     actions: Vec<Action>,
+    editor_conflict_revision: u64,
 }
 
 impl Projection {
@@ -254,7 +255,11 @@ impl Model {
                     ..Item::new(id, label, focus as usize == idx)
                 });
             }
-            return Projection { frame: f, actions };
+            return Projection {
+                frame: f,
+                actions,
+                ..Projection::default()
+            };
         }
         if let Some(vpn) = vpn_editor {
             let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
@@ -278,7 +283,11 @@ impl Model {
                     f.range = placeholder.into();
                     f.message = note;
                     f.initial = if is_import_link { String::new() } else { text };
-                    return Projection { frame: f, actions };
+                    return Projection {
+                        frame: f,
+                        actions,
+                        ..Projection::default()
+                    };
                 }
                 VpnEditorView::ServerPicker {
                     title,
@@ -337,7 +346,11 @@ impl Model {
                             ..Item::new("vpn-save-on", tr("Save and turn on"), false)
                         });
                     }
-                    return Projection { frame: f, actions };
+                    return Projection {
+                        frame: f,
+                        actions,
+                        ..Projection::default()
+                    };
                 }
                 VpnEditorView::PhoneSetup { .. } | VpnEditorView::ScanQr { .. } => {
                     return Projection::default();
@@ -467,10 +480,17 @@ impl Model {
                 f.rows.push(item);
             }
         }
-        if f.close == 0 {
+        let editor_conflict_revision = if f.close == 0 {
             f.dismiss = register(Action::Editor(Edit::Cancel));
+            store.editor_conflict_revision()
+        } else {
+            0
+        };
+        Projection {
+            frame: f,
+            actions,
+            editor_conflict_revision,
         }
-        Projection { frame: f, actions }
     }
 }
 
