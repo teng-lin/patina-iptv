@@ -1662,10 +1662,40 @@ impl Drop for Releases {
     }
 }
 
-#[test]
-fn a_signed_manifest_supplies_the_release_summary_and_a_forged_one_is_an_error() {
-    let Some(home) = isolated!() else { return };
-    let releases = Releases::start();
+fn never_update_settings() -> Settings {
+    let mut settings = Settings::new();
+    settings
+        .set("general.app_update_frequency", Value::choice("never"))
+        .unwrap();
+    settings
+}
+
+fn resume_playback_settings() -> Settings {
+    let mut settings = Settings::new();
+    for (key, value) in [
+        ("general.resume_last_channel", true),
+        ("guide.autoplay", false),
+    ] {
+        settings.set(key, Value::Bool(value)).unwrap();
+    }
+    settings
+}
+
+fn read_schedule(fixture_path: &std::path::Path) -> Option<serde_json::Value> {
+    let schedule = iptv_runtime::backup::sibling(fixture_path.parent().unwrap(), "app-update")
+        .join("schedule.json");
+    std::fs::read(&schedule)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+}
+
+fn android_direct_apk() -> serde_json::Value {
+    serde_json::json!({"directApk":true,"versionCode":42,"androidApi":36})
+}
+
+/// The signed 9.8.7 manifest and its signature, served where a release
+/// build looks for them.
+fn serve_signed_9_8_7(releases: &Releases) {
     releases.serve(
         "/releases/latest/download/update.json",
         200,
@@ -1676,11 +1706,14 @@ fn a_signed_manifest_supplies_the_release_summary_and_a_forged_one_is_an_error()
         200,
         manifest_fixture("9.8.7.json.minisig"),
     );
-    let mut settings = Settings::new();
-    settings
-        .set("general.app_update_frequency", Value::choice("never"))
-        .unwrap();
-    let mut fixture = personalization::launch(home, settings, |_| {}, |_| {});
+}
+
+#[test]
+fn a_signed_manifest_supplies_the_release_summary_and_a_forged_one_is_an_error() {
+    let Some(home) = isolated!() else { return };
+    let releases = Releases::start();
+    serve_signed_9_8_7(&releases);
+    let mut fixture = personalization::launch(home, never_update_settings(), |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
     // Devices without a browser read the signed plain-text summary here.
@@ -1726,31 +1759,21 @@ fn resume_local_c(path: &std::path::Path, source: iptv_store_sqlite::SourceId) {
 #[test]
 fn unreachable_android_tv_launch_feed_stays_quiet_over_resumed_playback() {
     fn here() {}
-    let Some(home) = super::isolated::run_with_env(
-        std::any::type_name_of_val(&here),
-        &[
-            ("IPTV_TEST_DEVICE_SIGNALS", "1"),
-            ("IPTV_TEST_PLATFORM", "android"),
-        ],
-    ) else {
+    let Some(home) = super::isolated::run_with_env(std::any::type_name_of_val(&here), ANDROID_ENV)
+    else {
         return;
     };
     let api = Api::start();
-    let mut settings = Settings::new();
-    for (key, value) in [
-        ("general.resume_last_channel", true),
-        ("guide.autoplay", false),
-    ] {
-        settings.set(key, Value::Bool(value)).unwrap();
-    }
-    let mut fixture =
-        personalization::launch_prepared(home, settings, resume_local_c, |_| {}, |_| {});
+    let mut fixture = personalization::launch_prepared(
+        home,
+        resume_playback_settings(),
+        resume_local_c,
+        |_| {},
+        |_| {},
+    );
     let app = &mut fixture.app;
     super::device_signals::report(app, "tv", false, true);
-    android_distribution(
-        app,
-        serde_json::json!({"directApk":true,"versionCode":42,"androidApi":36}),
-    );
+    android_distribution(app, android_direct_apk());
     step(app.wait_outside(
         "automatic check runs alongside resumed playback",
         Duration::from_secs(20),
@@ -1760,15 +1783,11 @@ fn unreachable_android_tv_launch_feed_stays_quiet_over_resumed_playback() {
     let opens = iptv_app::player_opens(0);
 
     api.disconnect();
-    let schedule = iptv_runtime::backup::sibling(fixture.path.parent().unwrap(), "app-update")
-        .join("schedule.json");
     step(app.wait_outside(
         "the unreachable feed records a failed check",
         Duration::from_secs(10),
         || {
-            std::fs::read(&schedule)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            read_schedule(&fixture.path)
                 .is_some_and(|state| state["failures"] == 1 && state["last_success"].is_null())
         },
     ));
@@ -1802,16 +1821,14 @@ fn notice_over_resumed_playback(home: crate::isolated::Home, click: bool) {
     {
         let api = Api::start();
         api.serve(200, release("9.8.7", true));
-        let mut settings = Settings::new();
-        for (key, value) in [
-            ("general.resume_last_channel", true),
-            ("guide.autoplay", false),
-        ] {
-            settings.set(key, Value::Bool(value)).unwrap();
-        }
         let before = iptv_app::player_opens(0);
-        let mut fixture =
-            personalization::launch_prepared(home, settings, resume_local_c, |_| {}, |_| {});
+        let mut fixture = personalization::launch_prepared(
+            home,
+            resume_playback_settings(),
+            resume_local_c,
+            |_| {},
+            |_| {},
+        );
         let app = &mut fixture.app;
         step(app.wait_outside(
             "the last channel resumes full screen",
@@ -1911,26 +1928,15 @@ fn back_to_guide(app: &mut super::Headless) {
 fn a_signed_release_s_launch_notice_shows_over_full_screen_and_its_summary_in_the_panel() {
     let Some(home) = isolated!() else { return };
     let releases = Releases::start();
-    releases.serve(
-        "/releases/latest/download/update.json",
-        200,
-        manifest_fixture("9.8.7.json"),
-    );
-    releases.serve(
-        "/releases/download/v9.8.7/update.json.minisig",
-        200,
-        manifest_fixture("9.8.7.json.minisig"),
-    );
-    let mut settings = Settings::new();
-    for (key, value) in [
-        ("general.resume_last_channel", true),
-        ("guide.autoplay", false),
-    ] {
-        settings.set(key, Value::Bool(value)).unwrap();
-    }
+    serve_signed_9_8_7(&releases);
     let before = iptv_app::player_opens(0);
-    let mut fixture =
-        personalization::launch_prepared(home, settings, resume_local_c, |_| {}, |_| {});
+    let mut fixture = personalization::launch_prepared(
+        home,
+        resume_playback_settings(),
+        resume_local_c,
+        |_| {},
+        |_| {},
+    );
     let app = &mut fixture.app;
     step(app.wait_outside(
         "the last channel resumes full screen",
@@ -1968,22 +1974,6 @@ fn a_signed_release_s_launch_notice_shows_over_full_screen_and_its_summary_in_th
     );
 }
 
-/// The signed 9.8.7 manifest and its signature, served where a release
-/// build looks for them.
-#[cfg(target_os = "linux")]
-fn serve_signed_9_8_7(releases: &Releases) {
-    releases.serve(
-        "/releases/latest/download/update.json",
-        200,
-        manifest_fixture("9.8.7.json"),
-    );
-    releases.serve(
-        "/releases/download/v9.8.7/update.json.minisig",
-        200,
-        manifest_fixture("9.8.7.json.minisig"),
-    );
-}
-
 /// #511 phase 3: a deb install is shown the signed summary, the package the
 /// manifest names with its SHA-256, and the command that installs it, which
 /// it can copy. Patina downloads and installs nothing itself.
@@ -1999,11 +1989,7 @@ fn copying_a_verified_linux_install_command_leaves_the_download_action_open() {
     unsafe { std::env::set_var("IPTV_TEST_PACKAGE_FORMAT", "deb") };
     let releases = Releases::start();
     serve_signed_9_8_7(&releases);
-    let mut settings = Settings::new();
-    settings
-        .set("general.app_update_frequency", Value::choice("never"))
-        .unwrap();
-    let mut fixture = personalization::launch(home, settings, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, never_update_settings(), |_| {}, |_| {});
     let app = &mut fixture.app;
     use nsh_core::prelude::{Size, px};
     let safe = nsh_core::EdgeInsets {
@@ -2278,11 +2264,7 @@ fn serve_appimage(releases: &Releases) -> Vec<u8> {
 
 #[cfg(target_os = "linux")]
 fn open_appimage_update(home: crate::isolated::Home) -> personalization::Fixture {
-    let mut settings = Settings::new();
-    settings
-        .set("general.app_update_frequency", Value::choice("never"))
-        .unwrap();
-    let mut fixture = personalization::launch(home, settings, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, never_update_settings(), |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
     step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
@@ -2432,11 +2414,7 @@ fn update_channel_defaults_to_stable_and_beta_channel_offers_prereleases() {
     api.serve(200, body);
 
     // Default channel is Stable: beta pre-release is ignored.
-    let mut settings = Settings::new();
-    settings
-        .set("general.app_update_frequency", Value::choice("never"))
-        .unwrap();
-    let mut fixture = personalization::launch(home, settings, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, never_update_settings(), |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
     step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
