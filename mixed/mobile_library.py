@@ -78,7 +78,7 @@ PLAYBACK_FRAME_CALLS = (
     "NotificationsPilot.toast(0)", "NotificationsPilot.warning()", "NotificationsPilot.trial()",
     "gameCheckFrame()", "CastPairingPilot.frame()", "ParentalPilot.frame()", "vodFrame(0)",
 )
-PLAYBACK_PEER_MARKERS = ("peerPlayBar", "peerPlayerPanel", "peerToast", "peerUpdates", "UpdatesPilot")
+PLAYBACK_PEER_MARKERS = ("peerPlayBar", "peerPlayerPanel", "peerToast", "peerUpdates")
 NAVIGATION_TSX = (
     "Menu.tsx", "Rail.tsx", "GuideHeader.tsx", "Favorites.tsx",
     "Organization.tsx", "EditorButton.tsx", "Chooser.tsx", "DeviceSync.tsx",
@@ -146,6 +146,9 @@ MISSING_FAVORITES_CONTROL_IDS = ("missing-favorites-review", "missing-favorites-
 # under --release and are enforced on TSX source instead.
 STALE_RENDERER_PROPS = (
     "guideInspect",
+    "missingFavoritesBanner",
+    "vodBrowse",
+    "exitConfirmation",
     "guideAssignTitle",
     "guideAssignActions",
     "channelPickerTitle",
@@ -214,6 +217,50 @@ ANDROID_EXIT_PROP = "renderExitConfirmation"
 ANDROID_EXIT_MARKER = "tsx-exit-confirmation"
 
 
+# Source-only restrictions shared by the mobile wrappers. Keep the literal
+# import and prop markers used by the existing packaging checks.
+MOBILE_SOURCE_FORBIDDEN = (
+    *DESKTOP_BUNDLE_MARKERS, "<Window", "guide=", "channels=",
+    *(f"{prop}=" for prop in (*STALE_RENDERER_PROPS, "settings", "recordings", "backup", "wizard")),
+    "SearchPilot.frame(", "RecordingsPilot.frame(", "PickerChrome.guideFrame(",
+    "PickerChrome.channelFrame(",
+    *(f"{pilot}.frame(" for pilot in LIBRARY_PILOTS if pilot not in LIBRARY_FRAME_PILOTS),
+    *(f"frame({surface})" for surface in (1, 2, 3)),
+    *(call.replace("(0", f"({surface}", 1) for call in NAVIGATION_FRAME_CALLS for surface in (1, 2, 3)),
+    "ChooserPilot.frame(0, true)",
+    *(f"NotificationsPilot.toast({surface})" for surface in (1, 2, 3)),
+    *(f"vodFrame({surface})" for surface in (1, 2, 3)),
+    "searchStatus=", "SearchStatus",
+)
+
+
+def primary_settings_only_source_problems(source):
+    # Check the explicit JSX boolean convention after masking comments and
+    # quoted literals.
+    code = re.sub(
+        r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`",
+        " ", source,
+    )
+    props = re.findall(r"(?<![-\w])primarySettingsOnly\s*=\s*\{([^}]*)\}", code)
+    if not props:
+        return ["missing 'primarySettingsOnly={true}'"]
+    for prop in props:
+        if prop.strip() != "true":
+            return [f"must not include 'primarySettingsOnly={{{prop.strip()}}}'"]
+    return []
+
+
+def primary_settings_only_bundle_problems(source):
+    # Catch explicit falsy property values in artifacts. The mounted peer
+    # workflow tests the capability itself, independent of compiler spelling.
+    if re.search(
+        r"(?<![-\w])(?:primarySettingsOnly|\"primarySettingsOnly\"|'primarySettingsOnly')"
+        r"\s*:\s*(?:false|!\s*1|0)(?![\w.])", source,
+    ):
+        return ["bundle sets primarySettingsOnly to false"]
+    return []
+
+
 def slot_bundle_problems(source, *, screens, android=False):
     """Read exact ID literals so the modal cannot satisfy the header check."""
     present = {pilot for pilot in MOBILE_PILOTS if pilot in source}
@@ -235,6 +282,7 @@ def slot_bundle_problems(source, *, screens, android=False):
         for prop in STALE_RENDERER_PROPS
         if re.search(rf"(?<![-\w]){re.escape(prop)}(?![-\w])", source)
     )
+    problems.extend(primary_settings_only_bundle_problems(source))
     exit_present = any(f"{quote}{ANDROID_EXIT_MARKER}{quote}" in source for quote in ('"', "'", "`"))
     exit_expected = screens and android
     if exit_present != exit_expected:

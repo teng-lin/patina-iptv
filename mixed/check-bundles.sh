@@ -199,19 +199,34 @@ PATINA_LAB_SLOTS=1 PATINA_PEER_LIBRARY_REPLAY=1 PATINA_MIXED_BUNDLE="$peer_libra
     desktop_workflows::peer_backup_renderer_is_window_local_and_rejects_a_retired_mount --test-threads=1
 
 # The mobile entry is also valid with its optional library slots omitted.
-# Run the same journeys with the native control assertions enabled.
+# The four-window inspection journey also proves that Settings is native in
+# peer windows, despite the mobile renderer being mounted in the main window.
+peer_inspection=foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse
+check_workflows "$bin" "$peer_inspection" "${library_fallbacks[@]}"
 sed -E '/^[[:space:]]*(guideSources|guideSourcesModal)=\{$/,/^[[:space:]]*\}$/d; /render(Backup|GuideInspect|GuideRepair|Playlists|PlaylistsModal|Wizard)=/d' \
     mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
-"$cli" build "$library_dir/ios/Screens.tsx" -o "$library_dir/native-library"
-env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library/bundle.js" \
-    "$bin" --exact "${library_fallbacks[@]}" \
-    foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse --test-threads=1
+for platform in ios android; do
+    fallback="$library_dir/native-library-$platform"
+    "$cli" build "$library_dir/$platform/Screens.tsx" -o "$fallback"
+    env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$fallback/bundle.js" \
+        "$bin" --exact "${library_fallbacks[@]}" "$peer_inspection" --test-threads=1
+done
 
-sed -E '/^[[:space:]]*(guideSources|guideSourcesModal)=\{$/,/^[[:space:]]*\}$/d; /render(Backup|GuideInspect|GuideRepair|Playlists|PlaylistsModal|Wizard)=/d' \
-    mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
-"$cli" build "$library_dir/android/Screens.tsx" -o "$library_dir/native-library-android"
-env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library-android/bundle.js" \
-    "$bin" --exact "${library_fallbacks[@]}" --test-threads=1
+# Disprove the primary-surface capability with a mounted renderer that would
+# claim peer Settings. Observe whether the native peer tab mounts.
+cp "$library_dir/MobileScreens.tsx" "$library_dir/MobileScreens.native.tsx"
+sed 's/primarySettingsOnly={true}/primarySettingsOnly={false}/' "$library_dir/MobileScreens.native.tsx" >"$library_dir/MobileScreens.tsx"
+grep -Fq 'primarySettingsOnly={false}' "$library_dir/MobileScreens.tsx"
+for platform in ios android; do
+    bad="$library_dir/peer-settings-$platform"
+    "$cli" build "$library_dir/$platform/Screens.tsx" -o "$bad"
+    if env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$bad/bundle.js" \
+        "$bin" --exact "$peer_inspection" >"$bad.log" 2>&1; then
+        echo "Missing primary Settings capability escaped $platform mounted peer verification" >&2
+        exit 1
+    fi
+    grep -Fq '`id:auxiliary-player-1 >> id:settings-content >> role:tab[Playlists]` showing never happened' "$bad.log"
+done
 
 # Both mobile wrappers use the same ordinary editor slots. A missing action
 # slot must send the picker back to its complete native title and actions.
