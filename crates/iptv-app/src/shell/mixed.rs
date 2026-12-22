@@ -289,6 +289,74 @@ pub struct MixedRootProps {
 
 #[component]
 pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
+    mount_root(props)
+}
+
+#[cfg(feature = "mixed-screens")]
+#[path = "../../screens_renderers.rs"]
+mod screens_renderers;
+
+#[cfg(feature = "mixed-screens")]
+mod screens {
+    use super::*;
+
+    #[component]
+    pub(super) fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
+        macro_rules! collect_missing {
+            ($( $group:ident { $( $field:ident => ($prop:literal, $marker:literal), )* })*) => {
+                [
+                    (props.render_settings.get_untracked().is_none(), "renderSettings"),
+                    $($((props.$field.get_untracked().is_none(), $prop),)*)*
+                ]
+                    .into_iter()
+                    .filter_map(|(missing, prop)| missing.then_some(prop))
+                    .collect::<Vec<_>>()
+            };
+        }
+
+        let missing = screens_renderers::required_screens_renderers!(collect_missing);
+        if missing.is_empty() {
+            return mount_root(props).into_element();
+        }
+
+        let missing = missing.join(", ");
+        crate::install_diagnostics();
+        log::error!(
+            "Screens startup rejected: missing {missing}. Rebuild the matching Screens bundle."
+        );
+        nsh_core::element::desktop::window()
+            .id("main")
+            .content(move || {
+                let foreground = rgb(crate::theme::LIST_TEXT);
+                view()
+                    .test_id("screens-startup-rejected")
+                    .role(AccessibilityRole::Alert)
+                    .bg(rgb(crate::theme::Theme::default().background.window))
+                    .flex_1()
+                    .justify_center()
+                    .items_center()
+                    .gap(px(12.0))
+                    .px(px(24.0))
+                    .child(
+                        text(crate::kit::i18n::tr(
+                            "Patina’s interface is incomplete. Reinstall Patina or rebuild its Screens bundle.",
+                        ))
+                        .text_color(foreground)
+                        .max_w(percentage(100.0))
+                        .number_of_lines(0),
+                    )
+                    .child(
+                        text(missing.clone())
+                            .text_color(foreground)
+                            .max_w(percentage(100.0))
+                            .number_of_lines(0),
+                    )
+            })
+            .into_element()
+    }
+}
+
+fn mount_root(props: MixedRootProps) -> impl IntoElement {
     #[cfg(feature = "mixed-screens")]
     provide_context(crate::screens::cast_pairing::CastPairingSlot(
         |model, touch, render_input, fallback| {
@@ -476,8 +544,19 @@ pub(crate) fn parental_chrome(
 }
 
 pub fn registry() -> Registry {
+    registry_with_root::<MixedRoot>()
+}
+
+/// The registry selected by the production Screens host. The JS export is
+/// still MixedRoot, including for bundles built before this check existed.
+#[cfg(feature = "mixed-screens")]
+pub fn screens_registry() -> Registry {
+    registry_with_root::<screens::MixedRoot>()
+}
+
+fn registry_with_root<C: Component>() -> Registry {
     let mut r = Registry::ui_set("patina/desktop");
-    r.register::<MixedRoot>().module::<SettingsBridge>();
+    r.register::<C>().module::<SettingsBridge>();
     #[cfg(feature = "mixed-screens")]
     r.register::<NativeCastPinInput>()
         .register::<NativeChannelList>()

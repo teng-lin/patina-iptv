@@ -843,7 +843,12 @@ pub(crate) fn mount_mixed_bundle(config: &mut nsh_engine::EngineConfig) -> bool 
         return false;
     };
     config.app = nsh_engine::Bundle::source(std::fs::read_to_string(path).unwrap()).into();
-    config.ui_sets.push(iptv_app::mixed::registry());
+    let registry = if std::env::var_os("PATINA_SCREENS_GATE_TEST").is_some() {
+        iptv_app::mixed::screens_registry()
+    } else {
+        iptv_app::mixed::registry()
+    };
+    config.ui_sets.push(registry);
     true
 }
 

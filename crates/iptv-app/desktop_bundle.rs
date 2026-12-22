@@ -4,29 +4,20 @@ use std::{fs, io, path::Path};
 const SETTINGS: &str = "tsx-root-mixed-ui-v1";
 const SCREENS: &str = "tsx-root-mixed-screens-v1";
 
-/// Typed Library renderer props and their mounted test IDs required in every
-/// desktop `mixed-screens` bundle before UI activation. Optional slots (such
-/// as `guide`, `channels`, and `guideSources`) are intentionally omitted here
-/// so they retain native Rust fallbacks when absent.
-const REQUIRED_LIBRARY_RENDERERS: &[(&str, &str)] = &[
-    ("renderBackup", "tsx-backup"),
-    ("renderGuideInspect", "tsx-guide-inspect"),
-    (
-        "renderMissingFavoritesBanner",
-        "tsx-missing-favorites-banner",
-    ),
-    ("renderGuideRepair", "tsx-guide-repair"),
-    ("renderPlaylists", "tsx-playlists"),
-    ("renderPlaylistsModal", "tsx-playlists-modal"),
-    ("renderWizard", "tsx-wizard"),
-];
+#[path = "screens_renderers.rs"]
+mod screens_renderers;
 
-/// Additional desktop `mixed-screens` renderer props that must be mounted in
-/// packaged desktop screens bundles and excluded from Settings-only bundles.
-const REQUIRED_SCREENS_ONLY_RENDERERS: &[(&str, &str)] = &[
-    ("renderPlayerStatus", "tsx-player-status"),
-    ("renderStartupRecovery", "tsx-startup-recovery"),
-];
+macro_rules! bundle_requirements {
+    (
+        library { $( $lib:ident => ($lib_prop:literal, $lib_id:literal), )* }
+        screens { $( $screen:ident => ($screen_prop:literal, $screen_id:literal), )* }
+    ) => {
+        const REQUIRED_LIBRARY_RENDERERS: &[(&str, &str)] = &[$(($lib_prop, $lib_id)),*];
+        const REQUIRED_SCREENS_ONLY_RENDERERS: &[(&str, &str)] = &[$(($screen_prop, $screen_id)),*];
+    };
+}
+
+screens_renderers::required_screens_renderers!(bundle_requirements);
 
 /// Retired pre-renderer Library slot props that must never reappear in a
 /// staged desktop `mixed-screens` bundle.

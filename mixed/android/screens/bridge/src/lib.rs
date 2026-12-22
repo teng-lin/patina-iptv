@@ -8,5 +8,5 @@ use nsh_core::prelude::*;
 #[native_module("patina/desktop")]
 fn native_module(registry: &mut Registry) {
     iptv_app::install_diagnostics();
-    *registry = iptv_app::mixed::registry();
+    *registry = iptv_app::mixed::screens_registry();
 }

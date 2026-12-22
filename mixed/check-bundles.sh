@@ -181,6 +181,78 @@ guideSources|foundation_inspection::mixed_guide_sources_renders_tsx_header_actio
 guideSourcesModal|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 LIBRARY_SLOTS
 
+# The live Screens contract requires Settings in addition to the nine
+# Screens-only bindings tracked by the desktop artifact contract.
+gate_dir="$dir/screens-gate"
+mkdir -p "$gate_dir"/{ios,android,test-fixtures}
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$gate_dir/"
+cp mixed/ios/Screens.tsx "$gate_dir/ios/"
+cp mixed/android/Screens.tsx "$gate_dir/android/"
+cp mixed/test-fixtures/PlaylistsGateProbe.tsx "$gate_dir/test-fixtures/"
+gate_workflow=desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet
+required=$(python3 -c 'from mixed.desktop_artifact import SCREENS_REQUIRED_RENDERERS; print("\n".join(SCREENS_REQUIRED_RENDERERS))')
+all_missing=$(paste -sd "|" - <<<"$required")
+all_missing=${all_missing//|/, }
+
+# A Settings-only payload still has renderSettings. It works in its own
+# host but must report all nine missing Screens bindings in the Screens host.
+settings_workflow=desktop_workflows::mixed_settings_reopen_after_cancel_and_save
+check_workflows "$bin" "$gate_workflow" "$settings_workflow"
+env -u PATINA_SCREENS_GATE_TEST -u IPTV_TEST_PLATFORM PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" \
+    "$bin" --exact "$settings_workflow"
+PATINA_SCREENS_GATE_TEST="missing:$all_missing" PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" \
+    "$bin" --exact "$gate_workflow"
+
+for platform in desktop ipad android; do
+    entry=Lab.tsx
+    source=Lab.tsx
+    device_env=(env -u IPTV_TEST_PLATFORM)
+    if [ "$platform" = ipad ]; then
+        entry=ios/Screens.tsx
+        source=MobileScreens.tsx
+        device_env+=(IPTV_TEST_PLATFORM=ipad)
+    elif [ "$platform" = android ]; then
+        entry=android/Screens.tsx
+        source=MobileScreens.tsx
+        device_env+=(IPTV_TEST_PLATFORM=android)
+    fi
+    "$cli" build "$gate_dir/$entry" -o "$gate_dir/$platform-bundle"
+    "${device_env[@]}" PATINA_SCREENS_GATE_TEST=present \
+        PATINA_MIXED_BUNDLE="$gate_dir/$platform-bundle/bundle.js" "$bin" --exact "$gate_workflow"
+    while IFS= read -r slot; do
+        if [ "$slot" = renderSettings ] && [ "$source" = MobileScreens.tsx ]; then
+            sed '/^        renderSettings={/,/^        }$/d' "mixed/$source" >"$gate_dir/$source"
+        else
+            sed "/^[[:space:]]*$slot={/d" "mixed/$source" >"$gate_dir/$source"
+        fi
+        omitted="$gate_dir/$platform-no-$slot"
+        "$cli" build "$gate_dir/$entry" -o "$omitted"
+        "${device_env[@]}" PATINA_SCREENS_GATE_TEST="missing:$slot" \
+            PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$gate_workflow"
+    done <<<"renderSettings"$'\n'"$required"
+
+    # Keep the open actions sheet usable when either live callback is removed.
+    sed -e '1i\
+import { playlistsGateProbe } from "./test-fixtures/PlaylistsGateProbe";
+' -e '/mount(() => {/a\
+    const playlistsProbe = playlistsGateProbe();
+' -e 's/{playlistsHeaderChrome}/{playlistsProbe.header()}/; s/{playlistsModalChrome}/{playlistsProbe.modal()}/' \
+        "mixed/$source" >"$gate_dir/$source"
+    "$cli" build "$gate_dir/$entry" -o "$gate_dir/$platform-drop"
+    for drop in drop-header drop-modal; do
+        "${device_env[@]}" PATINA_SCREENS_GATE_TEST="$drop" \
+            PATINA_MIXED_BUNDLE="$gate_dir/$platform-drop/bundle.js" "$bin" --exact "$gate_workflow"
+    done
+    cp "mixed/$source" "$gate_dir/"
+done
+
+# Updates is optional; a peer without its slot still opens the native card.
+sed '/^[[:space:]]*peerUpdates={/d' mixed/Lab.tsx >"$gate_dir/Lab.tsx"
+"$cli" build "$gate_dir/Lab.tsx" -o "$gate_dir/no-peer-updates"
+env -u IPTV_TEST_PLATFORM PATINA_SCREENS_GATE_TEST=present PATINA_UPDATES_MISSING_PEER=1 \
+    PATINA_MIXED_BUNDLE="$gate_dir/no-peer-updates/bundle.js" "$bin" --exact \
+    app_updates::mounted_updates_uses_native_fallback_when_peer_slot_is_absent
+
 # Keep the retired window's actual typed command in JS after its view is gone.
 # The normal Lab and mobile bundles never import this fixture.
 peer_library_dir="$dir/peer-library"

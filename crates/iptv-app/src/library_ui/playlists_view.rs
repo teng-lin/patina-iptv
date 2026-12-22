@@ -225,6 +225,8 @@ pub(crate) fn mixed_layer(
                 })
             },
         )
+        // NSH resolves the JS callbacks through the live host props. Keep
+        // the whole native overlay available if either prop is withdrawn.
         .otherwise(move || layer(store, kit, touch, covered))
         .into_element();
     }
