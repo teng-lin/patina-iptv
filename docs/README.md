@@ -11,6 +11,7 @@ link to it instead of repeating it.
 | Desktop window ownership, Settings synchronization and lifecycle contracts | [Window symmetry](window-symmetry.md) |
 | Architectural outcomes, tradeoffs and measurements | [Phase 12 assessment](plans/2026-12-15-phase-12-campaign-assessment.md) |
 | TSX migration findings, coupling measurements and tradeoffs | [74-wave assessment](plans/2026-12-22-tsx-campaign-assessment.md) |
+| Deciding which dependencies to change and how to measure their cost | [Structural coupling assessment](plans/2026-12-22-structural-coupling-cost.md) |
 | Packaged UI, native fallback and release qualification | [Build paths](../mixed/README.md) · [Rollout](../mixed/rollout.md) · [Qualification](../mixed/qualify.md) |
 | Workflow decisions, experiments and historical queue | [Detailed plan](plans/2026-12-14-workflow-coupling-detailed-plan.md) |
 | Subsystem owners, checks and the NSH pin | [Development](development.md), [contribution policy](../CONTRIBUTING.md) |
