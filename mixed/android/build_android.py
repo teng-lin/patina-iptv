@@ -16,6 +16,7 @@ from mixed.mobile_library import (
     EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
     LIBRARY_RENDERER_PROP, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
     DESKTOP_NAVIGATION_MARKERS, MOBILE_MARKERS, MOBILE_SLOTS, NAVIGATION_FRAME_CALLS,
+    SCREENS_BUNDLE_MARKERS, DESKTOP_BUNDLE_MARKERS,
     slot_bundle_problems,
 )
 
@@ -223,47 +224,12 @@ def check_bundle_stage(stage: Path, screens: bool = False):
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Missing or empty Android TSX build artifact: {name}")
     bundle = (stage / "bundle.js").read_text(encoding="utf-8")
+    required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "tsx-settings")
+    forbidden_tokens = DESKTOP_BUNDLE_MARKERS
     if screens:
-        required_tokens = (
-            "patina/desktop",
-            "SettingsBridge",
-            "RecordingsPilot",
-            "SearchPilot",
-            "SportsPilot",
-            "MixedRoot",
-            "tsx-settings",
-            "tsx-sports",
-            "tsx-recordings",
-            "tsx-search-title",
-            "tsx-search-results",
-            "tsx-search-status",
-            "renderSearchTitle",
-            "renderSearchControls",
-            "renderSearchHint",
-            "renderSearchHistory",
-            "renderSearchResults",
-            "renderGuideInspect",
-        )
-        forbidden_tokens = (
-            "nsh/desktop",
-            "peerSettings",
-            "peerRecordings",
-            "peerSearch",
-            "NativeGuideGrid",
-            "NativeChannelList",
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
-        )
+        required_tokens += SCREENS_BUNDLE_MARKERS
     else:
-        required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "tsx-settings")
-        forbidden_tokens = (
-            "nsh/desktop",
-            "peerSettings",
-            "peerSearch",
-            "SearchPilot",
-            "renderSearchTitle",
-            "renderGuideInspect",
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
-        )
+        forbidden_tokens += SCREENS_BUNDLE_MARKERS
     for required in required_tokens:
         if required not in bundle:
             raise ValueError(f"Compiled Android bundle missing {required!r}")
