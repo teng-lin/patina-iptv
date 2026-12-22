@@ -62,6 +62,12 @@ def bump(root, requested, dry_run=False):
         # a separate native library built from the workspace lock.
         ("tools/ci/package.Cargo.lock", names, names - {"iptv-tui", "iptv-test-headless", "iptv-tunnel"}),
     ]
+    if (root / "tools/ci/android-screens.Cargo.lock").is_file():
+        locks.append((
+            "tools/ci/android-screens.Cargo.lock",
+            names,
+            names - {"iptv-tui", "iptv-test-headless", "iptv-tunnel"},
+        ))
     # Each standalone workspace names a subset of Patina crates. Keep its
     # own package version independent while updating those local crates.
     for relative in ("fuzz/Cargo.lock", "experiments/meow-rs/Cargo.lock"):
@@ -108,6 +114,13 @@ def bump(root, requested, dry_run=False):
     config["version"] = version
     changes[manifest] = updated
     changes[config_path] = json.dumps(config, indent=2) + "\n"
+    android_screens_config_path = root / "mixed/android/screens/nsh.json"
+    if android_screens_config_path.is_file():
+        screens_config = json.loads(android_screens_config_path.read_text())
+        if screens_config.get("version") != current:
+            raise ValueError("mixed/android/screens/nsh.json version is out of sync")
+        screens_config["version"] = version
+        changes[android_screens_config_path] = json.dumps(screens_config, indent=2) + "\n"
     if not dry_run:
         for path, content in changes.items():
             path.write_text(content)

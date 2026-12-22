@@ -13,24 +13,24 @@ def resolve_reference(packages, dependency):
             and (len(fields) < 3 or p.get("source") == fields[2].strip("()"))]
 
 
-def validate_references(packages):
+def validate_references(packages, lock_name="tools/ci/package.Cargo.lock"):
     for package in packages:
         dependencies = package.get("dependencies", [])
         if dependencies != sorted(dependencies):
-            raise SystemExit(f"Regenerate runner lock; unsorted dependencies in {package['name']}")
+            raise SystemExit(f"Regenerate {lock_name}; unsorted dependencies in {package['name']}")
         for dependency in dependencies:
             if len(resolve_reference(packages, dependency)) != 1:
-                raise SystemExit(f"Regenerate runner lock; ambiguous or missing dependency {dependency!r} in {package['name']}")
+                raise SystemExit(f"Regenerate {lock_name}; ambiguous or missing dependency {dependency!r} in {package['name']}")
 
-def validate_source_identities(packaged, source):
+def validate_source_identities(packaged, source, lock_name="tools/ci/package.Cargo.lock"):
     """Every required source package must exist, including newly introduced names."""
     identities = {(p["name"], p["version"], p.get("source"), p.get("checksum")) for p in packaged}
     missing = [f'{p["name"]} {p["version"]}' for p in source
                if (p["name"], p["version"], p.get("source"), p.get("checksum")) not in identities]
     if missing:
-        raise SystemExit("Regenerate tools/ci/package.Cargo.lock; missing or mismatched source dependencies: " + ", ".join(missing))
+        raise SystemExit(f"Regenerate {lock_name}; missing or mismatched source dependencies: " + ", ".join(missing))
 
-def validate_member_dependencies(packaged, members):
+def validate_member_dependencies(packaged, members, lock_name="tools/ci/package.Cargo.lock"):
     """Each packaged workspace member's dependency list must be what the
     runner resolves for it. A runner builds the members as path
     dependencies, whose dev-dependencies it does not resolve, so a
@@ -56,7 +56,23 @@ def validate_member_dependencies(packaged, members):
             changes += [f"-{name} {version}" for name, version, _ in sorted(locked - expected, key=str)]
             stale.append(f'{package["name"]} ({", ".join(changes)})')
     if stale:
-        raise SystemExit("Regenerate tools/ci/package.Cargo.lock; stale dependency lists: " + "; ".join(stale))
+        raise SystemExit(f"Regenerate {lock_name}; stale dependency lists: " + "; ".join(stale))
+
+
+RUNNER_LOCKS = (
+    "tools/ci/package.Cargo.lock",
+    "tools/ci/android-screens.Cargo.lock",
+)
+ANDROID_SCREENS_BRIDGE = "patina-android-mixed-screens"
+
+
+def validate_android_screens_runner_packages(packaged, lock_name="tools/ci/android-screens.Cargo.lock"):
+    local_names = {p["name"] for p in packaged if "source" not in p}
+    if ANDROID_SCREENS_BRIDGE not in local_names:
+        raise SystemExit(f"Regenerate {lock_name}; missing {ANDROID_SCREENS_BRIDGE}")
+    if not any(name.startswith("nsh-app-patina-android-mixed-screens-") and name.endswith("-android")
+               for name in local_names):
+        raise SystemExit(f"Regenerate {lock_name}; missing generated Android Screens runner package")
 
 
 # Workspace binaries built in CI that are not packaged into NSH runners, and
@@ -73,8 +89,12 @@ UNPACKAGED_FEATURE_EDGES = {("time", "num_threads"), ("once_cell", "critical-sec
 
 def main():
     root = Path(__file__).resolve().parents[2]
-    packaged = tomllib.loads((root / "tools/ci/package.Cargo.lock").read_text())["package"]
-    validate_references(packaged)
+    loaded_locks = [
+        (lock_name, tomllib.loads((root / lock_name).read_text())["package"])
+        for lock_name in RUNNER_LOCKS
+    ]
+    for lock_name, packaged in loaded_locks:
+        validate_references(packaged, lock_name=lock_name)
     command = ["cargo", "metadata", "--locked", "--format-version", "1"]
     manifests = json.loads(subprocess.check_output([*command, "--no-deps"], cwd=root))
     # The workspace builds the standalone bridge by default. The NSH runner
@@ -108,7 +128,6 @@ def main():
     }
     source = [p for p in tomllib.loads((root / "Cargo.lock").read_text())["package"]
               if (p["name"], p["version"], p.get("source")) in needed]
-    validate_source_identities(packaged, source)
     members = {}
     for member in metadata["workspace_members"]:
         package = packages_by_id[member]
@@ -118,7 +137,11 @@ def main():
             for d in nodes[member]["deps"]
             if any(kind["kind"] != "dev" for kind in d["dep_kinds"])
         }
-    validate_member_dependencies(packaged, members)
+    for lock_name, packaged in loaded_locks:
+        validate_source_identities(packaged, source, lock_name=lock_name)
+        validate_member_dependencies(packaged, members, lock_name=lock_name)
+        if lock_name == "tools/ci/android-screens.Cargo.lock":
+            validate_android_screens_runner_packages(packaged, lock_name=lock_name)
     print("shared source and runner lock identities and member dependencies agree")
 
 if __name__ == "__main__":

@@ -57,12 +57,24 @@ require(validationAppId == null || validationAppId == disposableAppId) {
     "IPTV_VALIDATION_APP_ID must be com.hantekllc.iptvrs.validation"
 }
 
+// Standard Android renderer: full Screens TSX by default, explicit rust rollback.
+val rawAndroidRenderer = System.getenv("PATINA_ANDROID_RENDERER")
+val androidRenderer: String = (rawAndroidRenderer ?: "mixed-screens").also {
+    require(it == "mixed-screens" || it == "rust") {
+        "PATINA_ANDROID_RENDERER must be mixed-screens or rust, got '$it'"
+    }
+}
+
 // Opt-in local debug TSX host integration (mixed/android/build_host_apk.py).
 // Uses an isolated package ID and staging dir; never allowed on release builds.
 val mixedTsxPilot = System.getenv("IPTV_MIXED_TSX_PILOT") == "1"
 require(!(mixedTsxPilot && validationAppId != null)) {
     "IPTV_MIXED_TSX_PILOT=1 cannot be combined with IPTV_VALIDATION_APP_ID"
 }
+require(!(mixedTsxPilot && rawAndroidRenderer == "rust")) {
+    "IPTV_MIXED_TSX_PILOT=1 cannot be combined with PATINA_ANDROID_RENDERER=rust"
+}
+val tsxAssetBundle = mixedTsxPilot || androidRenderer == "mixed-screens"
 val nshStageDir: File = if (mixedTsxPilot) {
     System.getenv("IPTV_MIXED_NSH_DIR")
         ?.takeIf { it.isNotBlank() }
@@ -95,6 +107,7 @@ android {
         versionCode = appVersionCode
         versionName = appVersion
         buildConfigField("boolean", "MIXED_TSX_PILOT", "false")
+        buildConfigField("boolean", "TSX_ASSET_BUNDLE", tsxAssetBundle.toString())
         ndk { abiFilters += mixedAbis ?: listOf("x86_64", "arm64-v8a", "armeabi-v7a") }
     }
 
@@ -114,6 +127,7 @@ android {
             if (mixedTsxPilot) {
                 applicationIdSuffix = ".mixed"
                 buildConfigField("boolean", "MIXED_TSX_PILOT", "true")
+                buildConfigField("boolean", "TSX_ASSET_BUNDLE", "true")
             } else if (validationAppId != null) {
                 applicationIdSuffix = ".validation"
             }
@@ -182,6 +196,110 @@ androidComponents {
             variant.androidTest.enable = false
         }
     }
+}
+
+fun assertStagedNsh(
+    stageDir: File,
+    expectedRenderer: String,
+    expectedAppId: String,
+    requireRendererStamp: Boolean,
+) {
+    val rendererFile = File(stageDir, "renderer")
+    if (rendererFile.isFile) {
+        val actualRenderer = rendererFile.readText().trim()
+        if (actualRenderer != expectedRenderer) {
+            throw GradleException(
+                "Staged Android renderer '$actualRenderer' in $rendererFile does not match " +
+                    "requested renderer '$expectedRenderer'. Re-run tools/sync-host.sh.",
+            )
+        }
+    } else if (requireRendererStamp) {
+        throw GradleException(
+            "Missing staged Android renderer stamp $rendererFile. " +
+                "Re-run tools/sync-host.sh or tools/ci/merge-android-native.py.",
+        )
+    }
+    val appJsonFile = File(stageDir, "assets/nsh/app.json")
+    if (!appJsonFile.isFile || appJsonFile.length() == 0L) {
+        throw GradleException(
+            "Missing staged NSH metadata $appJsonFile. Run tools/sync-host.sh first.",
+        )
+    }
+    val parsed = JsonSlurper().parse(appJsonFile) as? Map<*, *>
+        ?: throw GradleException("Invalid JSON object in $appJsonFile")
+    val actualAppId = parsed["id"] as? String
+    if (actualAppId != expectedAppId) {
+        throw GradleException(
+            "Staged $appJsonFile id='$actualAppId' does not match expected '$expectedAppId'.",
+        )
+    }
+    val bundleFile = File(stageDir, "assets/nsh/bundle.nshc")
+    if (expectedRenderer == "mixed-screens") {
+        if (!bundleFile.isFile || bundleFile.length() == 0L) {
+            throw GradleException(
+                "Staged mixed-screens host is missing non-empty $bundleFile. " +
+                    "Re-run tools/sync-host.sh with PATINA_ANDROID_RENDERER=mixed-screens.",
+            )
+        }
+    } else if (bundleFile.exists()) {
+        throw GradleException(
+            "Staged rust host unexpectedly includes $bundleFile. " +
+                "Re-run tools/sync-host.sh with PATINA_ANDROID_RENDERER=rust.",
+        )
+    }
+    val jniLibs = File(stageDir, "jniLibs")
+    val hasLibNsh = jniLibs.walkTopDown().any { it.isFile && it.name == "libnsh.so" && it.length() > 0L }
+    if (!hasLibNsh) {
+        throw GradleException(
+            "Missing staged native library libnsh.so under $jniLibs. Run tools/sync-host.sh first.",
+        )
+    }
+}
+
+val verifyStagedNshAssets by tasks.registering {
+    val stageDir = nshStageDir
+    val expectedRenderer = if (tsxAssetBundle) "mixed-screens" else "rust"
+    val expectedAppId = if (mixedTsxPilot) "com.hantekllc.iptvrs.mixed" else "com.hantekllc.iptvrs"
+    val requireStamp = !mixedTsxPilot
+    doLast {
+        assertStagedNsh(stageDir, expectedRenderer, expectedAppId, requireStamp)
+    }
+}
+
+val verifyStagedNshIfPresent by tasks.registering {
+    val stageDir = nshStageDir
+    val expectedRenderer = if (tsxAssetBundle) "mixed-screens" else "rust"
+    val expectedAppId = if (mixedTsxPilot) "com.hantekllc.iptvrs.mixed" else "com.hantekllc.iptvrs"
+    val requireStamp = !mixedTsxPilot
+    onlyIf { stageDir.exists() }
+    doLast {
+        assertStagedNsh(stageDir, expectedRenderer, expectedAppId, requireStamp)
+    }
+}
+
+// Fail closed on mismatched staged assets whenever packaging or merging staged inputs.
+tasks.matching {
+    it.name in setOf(
+        "mergeDebugAssets",
+        "mergeReleaseAssets",
+        "mergeDirectReleaseAssets",
+        "mergeProfileAssets",
+    )
+}.configureEach {
+    dependsOn(verifyStagedNshIfPresent)
+}
+tasks.matching {
+    it.name in setOf(
+        "packageDebug",
+        "packageRelease",
+        "packageDirectRelease",
+        "packageProfile",
+        "bundleDebug",
+        "bundleRelease",
+        "bundleDirectRelease",
+    )
+}.configureEach {
+    dependsOn(verifyStagedNshAssets)
 }
 
 val checkReleaseSigning by tasks.registering {

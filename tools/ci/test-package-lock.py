@@ -73,5 +73,16 @@ class MemberDependencies(unittest.TestCase):
              ("synthetic-unpackaged", "1.0.0"): {self.CODEC}})
 
 
+class AndroidScreensRunnerLock(unittest.TestCase):
+    def test_requires_android_screens_bridge_and_generated_runner_packages(self):
+        bridge = {"name": "patina-android-mixed-screens", "version": "0.1.0"}
+        runner = {"name": "nsh-app-patina-android-mixed-screens-23e70098-android", "version": "0.0.0"}
+        checks.validate_android_screens_runner_packages([bridge, runner])
+        with self.assertRaisesRegex(SystemExit, "patina-android-mixed-screens"):
+            checks.validate_android_screens_runner_packages([runner])
+        with self.assertRaisesRegex(SystemExit, "Android Screens runner package"):
+            checks.validate_android_screens_runner_packages([bridge])
+
+
 if __name__ == "__main__":
     unittest.main()

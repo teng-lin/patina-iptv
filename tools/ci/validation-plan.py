@@ -44,11 +44,27 @@ LANE_WORKFLOWS = {
     ".github/workflows/package-check.yml": "packages",
 }
 PYATV_NOTICE = "crates/iptv-cast/NOTICE-pyatv.md"
-ADVISORIES = ("Cargo.lock", "tools/ci/package.Cargo.lock", "deny.toml")
+ANDROID_SCREENS_LOCK = "tools/ci/android-screens.Cargo.lock"
+MIXED_DESKTOP_ONLY = ("mixed/App.tsx", "mixed/Lab.tsx")
+MIXED_MOBILE_ONLY = ("mixed/MobileScreens.tsx", "mixed/mobile_library.py")
+MIXED_DESKTOP_PACKAGING = ("mixed/build_desktop.py", "mixed/build-desktop.sh", "mixed/desktop_artifact.py",
+                           "mixed/env.sh", "mixed/check-features.py")
+MIXED_LINUX_PACKAGING = ("mixed/linux/package_check.py", "mixed/linux/rollback_check.py",
+                         "mixed/linux/interaction_check.py", "mixed/linux/interaction_driver.py")
+MIXED_MACOS_PACKAGING = ("mixed/macos/package.py",)
+MIXED_WINDOWS_PACKAGING = ("mixed/windows/preflight.py",)
+MIXED_ANDROID_PACKAGING = ("mixed/android/Cargo.lock", "mixed/android/Cargo.toml", "mixed/android/screens/**",
+                           "mixed/android/Screens.tsx", "mixed/android/App.tsx", "mixed/android/nsh.json",
+                           "mixed/android/tsconfig.json", "mixed/android/bridge/**",
+                           "mixed/android/build_android.py", "mixed/android/build_host_apk.py")
+MIXED_IOS_PACKAGING = ("mixed/ios/Screens.tsx", "mixed/ios/runner/**", "mixed/ios/build_ios.py",
+                       "mixed/ios/preflight.py")
+ADVISORIES = ("Cargo.lock", "tools/ci/package.Cargo.lock", ANDROID_SCREENS_LOCK, "mixed/android/Cargo.lock", "deny.toml")
 NOTICES = ("about.toml", "deny.toml", "LICENSE", PYATV_NOTICE, "tools/ci/notices.hbs", "tools/ci/component-inventory.py",
            "tools/ci/crypto-native-notices.py", "tools/ci/check-notices.py", "tools/ci/notices.sh",
            "tools/ci/check-package-lock.py", "tools/ci/audit-runners.sh")
-ANDROID_PACKAGE = (*NOTICES, *BUILD, "tools/ci/package.Cargo.lock", "tools/ci/nsh-release.json", "tools/ci/nsh-release.py", "hosts/android/**", "crates/iptv-app/build.rs", "crates/iptv-app/nsh.json",
+ANDROID_PACKAGE = (*NOTICES, *BUILD, "tools/ci/package.Cargo.lock", ANDROID_SCREENS_LOCK, *MIXED_ANDROID_PACKAGING,
+                   "tools/ci/nsh-release.json", "tools/ci/nsh-release.py", "hosts/android/**", "crates/iptv-app/build.rs", "crates/iptv-app/nsh.json",
                    "crates/iptv-app/icon.png", "crates/iptv-app/fonts/**", "about.toml", "LICENSE",
                    "tools/sync-host.sh", "tools/ci/android-ndk-env.sh", "tools/ci/check-android*",
                    "tools/ci/sign-android.sh", "tools/ci/prepare-android.sh", "tools/ci/package-android.sh",
@@ -56,22 +72,25 @@ ANDROID_PACKAGE = (*NOTICES, *BUILD, "tools/ci/package.Cargo.lock", "tools/ci/ns
                    "tools/mpv-runtime/**", "tools/mpv-runtime-unix/**", "crates/iptv-player-mpv/fixtures/**")
 LINUX_PACKAGE = ("tools/ci/*linux*.sh", "tools/ci/*linux*.py", "tools/ci/Dockerfile.*-smoke", "hosts/linux/**",
                  "tools/ci/enable-deb-src.sh", "tools/ci/apt-mirrors.sh", "tools/ci/smoke-images.py",
-                 "crates/iptv-app/icon-linux.png")
-MACOS_PACKAGE = ("tools/package-macos.sh", "tools/bundle-macos.py", "tools/ci/*macos*.sh", "tools/ci/*macos*.py", "hosts/macos/**")
+                 "crates/iptv-app/icon-linux.png", *MIXED_LINUX_PACKAGING)
+MACOS_PACKAGE = ("tools/package-macos.sh", "tools/bundle-macos.py", "tools/ci/*macos*.sh", "tools/ci/*macos*.py",
+                 "hosts/macos/**", *MIXED_MACOS_PACKAGING)
 # General Rust build inputs already select native compilation on PRs.
 # Run desktop installers for inputs specific to their packaging or shipped resources.
-PACKAGES = (*NOTICES, *LINUX_PACKAGE, *MACOS_PACKAGE, "nsh.rev", "crates/iptv-app/build.rs", "crates/iptv-app/nsh.json",
+PACKAGES = (*NOTICES, *LINUX_PACKAGE, *MACOS_PACKAGE, *MIXED_DESKTOP_PACKAGING, "nsh.rev", "crates/iptv-app/build.rs", "crates/iptv-app/nsh.json",
             "crates/iptv-app/icon.png", "crates/iptv-app/fonts/**",
             "tools/ci/native-sources.py", "tools/ci/smoke-desktop.py", "tools/ci/nsh-tool-key.py",
             "tools/ci/nsh-release.json", "tools/ci/nsh-release.py",
             "tools/ci/native_candidates.py", "tools/ci/setup-linux-packaging.sh",
             "tools/ci/unpack-signing-input.py", "tools/ci/version.py", "tools/mpv-runtime/**", "tools/mpv-runtime-unix/**")
 WINDOWS_RESOURCES = ("crates/iptv-app/windows.rc", "crates/iptv-app/icon.ico")
-WINDOWS_PACKAGE = (*NOTICES, *WINDOWS_RESOURCES, "crates/iptv-app/build.rs", "hosts/windows/**", "tools/package-windows.ps1", "tools/build-windows.ps1",
+WINDOWS_PACKAGE = (*NOTICES, *WINDOWS_RESOURCES, *MIXED_DESKTOP_PACKAGING, *MIXED_WINDOWS_PACKAGING,
+                   "crates/iptv-app/build.rs", "hosts/windows/**", "tools/package-windows.ps1", "tools/build-windows.ps1",
                     "tools/fetch-mpv-windows.ps1", "tools/ci/*windows*.ps1", "tools/ci/*windows*.py",
                     "tools/ci/windows-notices.py", "tools/ci/windows-installer.iss", "tools/ci/setup-inno.ps1",
                     "tools/ci/version.py", "tools/mpv-runtime/**", "crates/iptv-app/icon.png", "crates/iptv-app/fonts/**")
-SMOKE = (*BUILD, "tools/ci/package.Cargo.lock", "tools/ci/nsh-release.json", "tools/ci/nsh-release.py", "hosts/android/**", "crates/iptv-app/**", "crates/iptv-runtime/**",
+SMOKE = (*BUILD, "tools/ci/package.Cargo.lock", ANDROID_SCREENS_LOCK, *MIXED_ANDROID_PACKAGING,
+         "tools/ci/nsh-release.json", "tools/ci/nsh-release.py", "hosts/android/**", "crates/iptv-app/**", "crates/iptv-runtime/**",
          "crates/iptv-presentation/**",
          "crates/iptv-player-mpv/**", "crates/iptv-cast/**", "crates/iptv-net/**", "crates/iptv-nav/**", "tools/sync-host.sh",
          "tools/ci/android/**", "tools/ci/android-smoke.sh", "tools/ci/disposable-avd.py", "tools/ci/*hls-fixtures.py",
@@ -85,7 +104,7 @@ OTHER_HOSTS = ("hosts/android/**", "hosts/ios/**", "hosts/linux/**", "hosts/wind
                "hosts/tizen/**", "hosts/tizen-nsh/**", "tools/bootstrap.ps1")
 HELPER_INPUTS = ("docs/development.md", "README.md")
 MIXED_INPUTS = ("mixed/**",)
-IOS = (*BUILD, "crates/**/*.rs", "crates/iptv-app/nsh.json", "tools/fetch-mpvkit.sh", "tools/ci/check-ios.sh",
+IOS = (*BUILD, *MIXED_IOS_PACKAGING, "crates/**/*.rs", "crates/iptv-app/nsh.json", "tools/fetch-mpvkit.sh", "tools/ci/check-ios.sh",
        "tools/check-ios-simulator-entitlements.sh", "tools/apple-airplay-probe/**",
        "crates/iptv-app/src/host/native/apple_airplay.m",
        "tools/mpv-runtime-ios/**", "hosts/ios/**")
@@ -112,9 +131,10 @@ SCOPED_CI = {
     "tools/ci/check-plan.py": ("host", "windows"),
 }
 # Every file a workspace version bump rewrites (docs/release.md).
-VERSION_FILES = ("Cargo.toml", "Cargo.lock", "crates/iptv-app/nsh.json", "fuzz/Cargo.lock",
-                 "experiments/meow-rs/Cargo.lock",
-                 "hosts/tizen-nsh/Cargo.toml", "hosts/tizen-nsh/Cargo.lock", "tools/ci/package.Cargo.lock")
+VERSION_FILES = ("Cargo.toml", "Cargo.lock", "crates/iptv-app/nsh.json", "mixed/android/screens/nsh.json",
+                 "fuzz/Cargo.lock", "experiments/meow-rs/Cargo.lock",
+                 "hosts/tizen-nsh/Cargo.toml", "hosts/tizen-nsh/Cargo.lock",
+                 "tools/ci/package.Cargo.lock", ANDROID_SCREENS_LOCK)
 COVERAGE_FLOORS = "tools/ci/coverage-floors.toml"
 # Rust compiled only into tests: integration test directories and #[cfg(test)]
 # module files (test-validation-plan.py checks each one's declaration).
@@ -127,6 +147,24 @@ def matches(paths, patterns):
 
 def test_only(path):
     return TEST_ONLY.fullmatch(path) is not None
+
+
+def mixed_top_tsx(path):
+    """Top-level TSX/TS source or tsconfig directly under mixed/ (not nested platform dirs)."""
+    return (path.startswith("mixed/") and "/" not in path[6:]
+            and (path.endswith((".tsx", ".ts")) or path == "mixed/tsconfig.json"))
+
+
+def mixed_shared_tsx(path):
+    return mixed_top_tsx(path) and path not in MIXED_DESKTOP_ONLY and path not in MIXED_MOBILE_ONLY
+
+
+def mixed_desktop_tsx(path):
+    return mixed_shared_tsx(path) or path in MIXED_DESKTOP_ONLY
+
+
+def mixed_mobile_tsx(path):
+    return mixed_shared_tsx(path) or path in MIXED_MOBILE_ONLY
 
 
 def documentation(path):
@@ -323,18 +361,20 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
                     "tools/sync-host.sh", "tools/package-*", "tools/bundle-*.py", "tools/mock-server.py", "tools/make-*fixtures*")
     host = (full or ci or "host" in requested or matches(inputs, HOST_INPUTS)
             or any(not documentation(path) and not matches([path], helper_paths) for path in inputs))
-    common_package = full or ci or "packages" in requested or any(
+    desktop_mixed_tsx = any(mixed_desktop_tsx(path) for path in inputs)
+    mobile_mixed_tsx = any(mixed_mobile_tsx(path) for path in production)
+    common_package = full or ci or "packages" in requested or desktop_mixed_tsx or any(
         matches([path], PACKAGES) and not matches([path], (*LINUX_PACKAGE, *MACOS_PACKAGE)) for path in inputs)
     platforms = [entry for entry, selected in (
         ({"platform": "linux", "os": "ubuntu-24.04"}, common_package or matches(inputs, LINUX_PACKAGE)),
         ({"platform": "macos", "os": "macos-15"}, common_package or matches(inputs, MACOS_PACKAGE)),
     ) if selected]
-    android_package_inputs = full or ci or matches(inputs, ANDROID_PACKAGE)
+    android_package_inputs = full or ci or mobile_mixed_tsx or matches(inputs, ANDROID_PACKAGE)
     result = {
         "tier": tier,
         "candidate_build": candidate_build,
         "advisories": full or master is not None or matches(inputs, ADVISORIES),
-        "ios": full or ci or "ios" in requested or matches(production, IOS),
+        "ios": full or ci or "ios" in requested or mobile_mixed_tsx or matches(production, IOS),
         "credentials": full or ci or "credentials" in requested or matches(inputs, CREDENTIALS),
         "host": host,
         "helpers_full": full or matches(paths, (*HOST_INPUTS, *HELPER_INPUTS, *METADATA)) or any(not documentation(path) for path in paths),
@@ -346,11 +386,11 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
         "android_package": False,
         "packages": bool(platforms),
         "package_matrix": {"include": platforms},
-        "windows-package": full or ci or "windows-package" in requested or matches(inputs, WINDOWS_PACKAGE),
+        "windows-package": full or ci or "windows-package" in requested or desktop_mixed_tsx or matches(inputs, WINDOWS_PACKAGE),
         # Nightly and release validation measure coverage with instrumented tests.
         "coverage": full,
         "fuzz": fuzz_targets(production, full or ci or "fuzz" in requested, root),
-        "smoke": full or ci or "smoke" in requested or matches(production, SMOKE),
+        "smoke": full or ci or "smoke" in requested or mobile_mixed_tsx or matches(production, SMOKE),
         "stress": full or ci or "stress" in requested or matches(inputs, STRESS),
     }
     macos_host = host and (full or "host" in requested or any(

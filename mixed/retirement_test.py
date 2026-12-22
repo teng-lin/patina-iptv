@@ -90,7 +90,7 @@ class SettingsRetirementGateTests(unittest.TestCase):
 
     def test_native_host_cannot_claim_tsx_evidence(self) -> None:
         def relabel(data):
-            host = next(e for e in data["entries"] if e["id"] == "android-host")
+            host = next(e for e in data["entries"] if e["id"] == "tizen-nsh-wasm-host")
             host["runtime_status"] = "tsx-device-verified"
 
         errors = self._verify_mutated_inventory(relabel)
@@ -152,12 +152,12 @@ class SettingsRetirementGateTests(unittest.TestCase):
         )
 
     def test_negative_control_ready_claim_on_still_native_host_fails_closed(self) -> None:
-        def mark_android_ready(data: dict) -> None:
+        def mark_tizen_ready(data: dict) -> None:
             for e in data["entries"]:
-                if e["id"] == "android-host":
+                if e["id"] == "tizen-nsh-wasm-host":
                     e["retirement_ready"] = True
 
-        errors = self._verify_mutated_inventory(mark_android_ready)
+        errors = self._verify_mutated_inventory(mark_tizen_ready)
         self.assertTrue(
             any("still-native host cannot claim retirement_ready=true" in e for e in errors),
             errors,

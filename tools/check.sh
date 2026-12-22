@@ -73,6 +73,7 @@ python3 tools/ci/test-adb-timeout.py
 python3 tools/ci/test-smoke-waits.py
 python3 tools/ci/test-android-lifecycle.py
 python3 tools/ci/test-android-artifacts.py
+python3 tools/ci/test-sync-host.py
 python3 tools/ci/test-publish-release.py
 python3 tools/ci/test-rehearsal.py
 python3 tools/ci/test-release-workflow.py

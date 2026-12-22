@@ -25,6 +25,16 @@ iptv-runtime feature "native"
 iptv-runtime v0.2.5 (/w/crates/iptv-runtime)|default,native
 tokio v1.48.0|rt,sync
 """
+CLEAN_ANDROID_SCREENS = """\
+patina-android-mixed-screens v0.1.0 (/w/mixed/android/screens/bridge)|
+iptv-app feature "mixed-screens"
+iptv-app v0.2.5 (/w/crates/iptv-app)|mixed-screens,mixed-ui
+iptv-import feature "default"
+iptv-import v0.2.5 (/w/crates/iptv-import)|
+iptv-net v0.2.5 (/w/crates/iptv-net)|vpn
+iptv-runtime feature "native"
+iptv-runtime v0.2.5 (/w/crates/iptv-runtime)|default,native
+"""
 TEST_BUILD = """\
 iptv-app v0.2.5 (/w/crates/iptv-app)|test-support,work-ledger
 iptv-import feature "work-ledger"
@@ -52,6 +62,14 @@ def is_control(argv):
     return "iptv-app/test-support" in argv
 
 
+def is_android_screens(argv):
+    return any("mixed/android/screens" in part or part.endswith("/android/Cargo.toml") for part in argv)
+
+
+def clean_for(argv):
+    return CLEAN_ANDROID_SCREENS if is_android_screens(argv) else CLEAN
+
+
 class ShippedFeatures(unittest.TestCase):
     def test_reads_both_package_and_feature_nodes(self):
         packages = shipped.enabled(TEST_BUILD)
@@ -76,7 +94,7 @@ class ShippedFeatures(unittest.TestCase):
         self.assertEqual(shipped.problems({"some-crate": {"test-support"}}), ["some-crate/test-support"])
 
     def test_every_shipped_build_is_queried_and_passes_when_clean(self):
-        runner = Runner(lambda argv: TEST_BUILD if is_control(argv) else CLEAN)
+        runner = Runner(lambda argv: TEST_BUILD if is_control(argv) else clean_for(argv))
         out = io.StringIO()
         self.assertEqual(shipped.check(runner=runner, out=out), 0, out.getvalue())
         queried = [call for call in runner.calls if not is_control(call)]
@@ -88,7 +106,7 @@ class ShippedFeatures(unittest.TestCase):
 
     def test_a_shipped_build_with_the_ledger_fails(self):
         def answer(argv):
-            return TEST_BUILD if is_control(argv) or "aarch64-linux-android" in argv else CLEAN
+            return TEST_BUILD if is_control(argv) or "aarch64-linux-android" in argv else clean_for(argv)
         out = io.StringIO()
         self.assertEqual(shipped.check(runner=Runner(answer), out=out), 1)
         self.assertIn("error: iptv-app on aarch64-linux-android turns on test-only features: "
@@ -97,11 +115,85 @@ class ShippedFeatures(unittest.TestCase):
     def test_a_shipped_build_with_only_the_pin_test_cost_fails(self):
         pin_cost = CLEAN.replace("|default,native", "|default,native,test-pin-cost")
         def answer(argv):
-            return TEST_BUILD if is_control(argv) else pin_cost if "aarch64-apple-ios" in argv else CLEAN
+            return TEST_BUILD if is_control(argv) else pin_cost if "aarch64-apple-ios" in argv else clean_for(argv)
         out = io.StringIO()
         self.assertEqual(shipped.check(runner=Runner(answer), out=out), 1)
         self.assertIn("error: iptv-app on aarch64-apple-ios turns on test-only features: "
                       "iptv-runtime/test-pin-cost\n", out.getvalue())
+
+    def test_android_screens_bridge_is_queried_for_both_android_targets_alongside_rust_rollback(self):
+        manifest, features = shipped.android_screens_bridge()
+        self.assertEqual(manifest, "mixed/android/screens/bridge/Cargo.toml")
+        self.assertEqual(features, [])
+        all_builds = dict(shipped.builds())
+        for target in shipped.ANDROID_TARGETS:
+            # Explicit `PATINA_ANDROID_RENDERER=rust` rollback remains audited.
+            self.assertIn(f"iptv-app on {target}", all_builds)
+            # Production default `PATINA_ANDROID_RENDERER=mixed-screens` bridge is audited.
+            screens_args = all_builds[f"patina-android-mixed-screens on {target}"]
+            self.assertEqual(screens_args, ["--manifest-path", manifest, "--target", target])
+
+    def test_android_screens_bridge_with_forbidden_feature_or_harness_fails(self):
+        screens_test_build = TEST_BUILD.replace(
+            "|test-support,work-ledger", "|mixed-screens,mixed-ui,test-support,work-ledger")
+        def answer(argv):
+            if is_control(argv):
+                return TEST_BUILD
+            if is_android_screens(argv) and "armv7-linux-androideabi" in argv:
+                return screens_test_build
+            return clean_for(argv)
+        out = io.StringIO()
+        self.assertEqual(shipped.check(runner=Runner(answer), out=out), 1)
+        self.assertIn("error: patina-android-mixed-screens on armv7-linux-androideabi turns on "
+                      "test-only features:", out.getvalue())
+        self.assertIn("iptv-runtime/test-pin-cost", out.getvalue())
+        self.assertIn("package iptv-test-headless", out.getvalue())
+
+    def test_android_screens_bridge_missing_mixed_screens_feature_fails(self):
+        def answer(argv):
+            if is_control(argv):
+                return TEST_BUILD
+            return CLEAN
+        out = io.StringIO()
+        self.assertEqual(shipped.check(runner=Runner(answer), out=out), 1)
+        self.assertIn("error: patina-android-mixed-screens on aarch64-linux-android is missing "
+                      "expected production features: iptv-app/mixed-screens", out.getvalue())
+
+    def test_android_screens_control_going_blind_fails_before_reading_shipped_builds(self):
+        def answer(argv):
+            if is_control(argv) and is_android_screens(argv):
+                return CLEAN_ANDROID_SCREENS
+            return TEST_BUILD if is_control(argv) else clean_for(argv)
+        runner = Runner(answer)
+        out = io.StringIO()
+        self.assertEqual(shipped.check(runner=runner, out=out), 1)
+        self.assertIn("patina-android-mixed-screens with test-support", out.getvalue())
+        self.assertIn("proves nothing", out.getvalue())
+        self.assertEqual(len(runner.calls), 2)
+
+    def test_android_screens_runner_argument_audits_generated_runner_and_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner_dir = Path(directory) / "rust-describe"
+            manifest = runner_dir / "android" / "Cargo.toml"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text("[package]\nname = 'dummy'\nversion = '0.0.0'\n", encoding="utf-8")
+
+            runner = Runner(lambda argv: TEST_BUILD if is_control(argv) else clean_for(argv))
+            out = io.StringIO()
+            self.assertEqual(
+                shipped.check(runner=runner, out=out, android_screens_runner=runner_dir),
+                0,
+                out.getvalue(),
+            )
+            runner_calls = [call for call in runner.calls if str(manifest) in call]
+            self.assertEqual(len(runner_calls), len(shipped.ANDROID_TARGETS))
+            for call in runner_calls:
+                self.assertIn("--no-default-features", call)
+                self.assertIn("js,svg", call)
+
+            # Missing runner manifest fails closed.
+            with self.assertRaises(SystemExit):
+                shipped.android_screens_runner_builds(Path(directory) / "missing")
 
     def test_a_control_without_the_pin_test_cost_is_blind(self):
         no_pin_cost = TEST_BUILD.replace('iptv-runtime feature "test-pin-cost"\n', "").replace(
@@ -121,7 +213,7 @@ class ShippedFeatures(unittest.TestCase):
 
     def test_the_build_list_matches_the_release_recipes(self):
         names = [name for name, _ in shipped.builds()]
-        for package in ("iptv-app", "iptv-tunnel", "iptv-web", "hosts/tizen-nsh"):
+        for package in ("iptv-app", "patina-android-mixed-screens", "iptv-tunnel", "iptv-web", "hosts/tizen-nsh"):
             self.assertTrue(any(name.startswith(package + " ") for name in names), package)
         # The app ships with nsh.json's features, which are none today.
         self.assertEqual(shipped.app_features(), [])
@@ -167,10 +259,22 @@ class ReleaseRecipe(unittest.TestCase):
 
     def test_known_builds_pass(self):
         for line in ("cargo build --locked --release -p iptv-tunnel",
+                     "cargo build --locked --release -p patina-android-mixed-screens --target aarch64-linux-android",
                      "run: cargo build --release --locked --manifest-path ../nsh-patina/Cargo.toml -p nsh-cli",
                      '(cd "$app" && "$nsh" package --target android --abi "$abis")',
+                     '(cd "$root/mixed/android/screens" && "$nsh" package --target android --abi "$abis")',
                      'cargo install "$TOOL_NAME" --version "$TOOL_VERSION" --locked "${args[@]}"'):
             self.assertEqual(drift_of(line), [], line)
+
+    def test_android_screens_recipe_commands_preserve_bans(self):
+        self.assertTrue(any("test-only feature" in p for p in drift_of(
+            "cargo build --release -p patina-android-mixed-screens --features work-ledger")))
+        self.assertNotEqual(drift_of(
+            "cargo build --release -p patina-android-mixed-screens --all-features"), [])
+        self.assertIn("does not list", " ".join(drift_of(
+            "cargo build --release -p patina-android-mixed-screens --target x86_64-unknown-linux-gnu")))
+        self.assertIn("cannot read", " ".join(drift_of(
+            'cargo build --release -p patina-android-mixed-screens "$EXTRA"')))
 
     def test_a_test_feature_in_a_release_build_fails(self):
         # The review's mutation d3.

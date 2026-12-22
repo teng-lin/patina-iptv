@@ -64,6 +64,9 @@ OTHER_ARTIFACTS = {
 }
 
 ANDROID_TARGETS = ("aarch64-linux-android", "armv7-linux-androideabi")
+ANDROID_SCREENS_NSH_JSON = "mixed/android/screens/nsh.json"
+ANDROID_SCREENS_PACKAGE = "patina-android-mixed-screens"
+ANDROID_SCREENS_RUNNER_FEATURES = ("js", "svg")
 # The packages release builds ship, with the targets each is built for when
 # a command names none (a variable target) or reaches it through
 # `nsh package`. Literal `--target` values found in the recipe must be here.
@@ -76,6 +79,7 @@ SHIPPED = {
         "aarch64-apple-ios",
         *ANDROID_TARGETS,
     ),
+    ANDROID_SCREENS_PACKAGE: ANDROID_TARGETS,
     "iptv-tunnel": (
         "x86_64-unknown-linux-gnu",
         "aarch64-apple-darwin",
@@ -383,25 +387,81 @@ def drift(commands):
 
 
 def app_features(root=ROOT):
-    """The features `nsh package` builds the app with (nsh.json)."""
+    """The features `nsh package` builds the Rust app with (crates/iptv-app/nsh.json)."""
     return json.loads((root / "crates/iptv-app/nsh.json").read_text(encoding="utf-8"))["features"]
 
 
-def builds(root=ROOT):
+def android_screens_bridge(root=ROOT):
+    """(manifest path relative to `root`, features) for Android mixed-screens from its nsh.json."""
+    nsh_path = root / ANDROID_SCREENS_NSH_JSON
+    data = json.loads(nsh_path.read_text(encoding="utf-8"))
+    rust_dir = data.get("rust")
+    if not isinstance(rust_dir, str) or not rust_dir:
+        raise SystemExit(f"{ANDROID_SCREENS_NSH_JSON} is missing a non-empty 'rust' bridge path")
+    manifest = (nsh_path.parent / rust_dir / "Cargo.toml").resolve().relative_to(root.resolve())
+    features = data.get("features", [])
+    if not isinstance(features, list) or not all(isinstance(f, str) for f in features):
+        raise SystemExit(f"{ANDROID_SCREENS_NSH_JSON} has invalid 'features'")
+    return manifest.as_posix(), features
+
+
+def android_screens_runner_builds(runner_dir):
+    """(name, cargo tree arguments) for a generated Android screens NSH runner workspace."""
+    runner = Path(runner_dir)
+    manifest = runner / "android" / "Cargo.toml"
+    if not manifest.is_file():
+        raise SystemExit(f"Android screens runner manifest not found: {manifest}")
+    features = ",".join(ANDROID_SCREENS_RUNNER_FEATURES)
+    return [
+        (
+            f"{ANDROID_SCREENS_PACKAGE} runner ({manifest}) on {target}",
+            ["--manifest-path", str(manifest), "--no-default-features", "--features", features,
+             "--target", target],
+        )
+        for target in ANDROID_TARGETS
+    ]
+
+
+def builds(root=ROOT, android_screens_runner=None):
     """(name, cargo tree arguments) for every shipped build."""
     features = app_features(root)
-    feature_args = {"iptv-app": ["--features", ",".join(features)] if features else []}
-    found = [(f"{package} on {target}",
-              ["-p", package, "--target", target, *feature_args.get(package, [])])
-             for package, targets in SHIPPED.items() for target in targets]
+    screens_manifest, screens_features = android_screens_bridge(root)
+    feature_args = {
+        "iptv-app": ["--features", ",".join(features)] if features else [],
+        ANDROID_SCREENS_PACKAGE: ["--features", ",".join(screens_features)] if screens_features else [],
+    }
+    found = []
+    for package, targets in SHIPPED.items():
+        for target in targets:
+            if package == ANDROID_SCREENS_PACKAGE:
+                args = ["--manifest-path", screens_manifest, "--target", target, *feature_args[package]]
+            else:
+                args = ["-p", package, "--target", target, *feature_args.get(package, [])]
+            found.append((f"{package} on {target}", args))
+    if android_screens_runner is not None:
+        found.extend(android_screens_runner_builds(android_screens_runner))
     return [*found, *EXTRA_QUERIES]
 
 
-# A test build: the positive control.
+def controls(root=ROOT):
+    """Positive controls: test builds that must expose each forbidden feature."""
+    screens_manifest, _ = android_screens_bridge(root)
+    return (
+        ("iptv-app with test-support",
+         ["-p", "iptv-app", "--target", SHIPPED["iptv-app"][0], "--features", "iptv-app/test-support"]),
+        (f"{ANDROID_SCREENS_PACKAGE} with test-support",
+         ["--manifest-path", screens_manifest, "--target", ANDROID_TARGETS[0],
+          "--features", "iptv-app/test-support"]),
+    )
+
+
+# Back-compat alias for callers/tests inspecting the primary control.
 CONTROL = ("iptv-app with test-support", ["-p", "iptv-app", "--target", SHIPPED["iptv-app"][0],
                                           "--features", "iptv-app/test-support"])
-# What the control must show, so the query can see each forbidden feature.
+# What each control must show, so the query can see each forbidden feature.
 CONTROL_REQUIRES = (("iptv-import", "work-ledger"), ("iptv-runtime", "test-pin-cost"))
+# Features that Android mixed-screens shipped graphs must actually enable.
+ANDROID_SCREENS_REQUIRES = (("iptv-app", "mixed-screens"),)
 
 FEATURE_NODE = re.compile(r'^(\S+) feature "([^"]+)"')
 
@@ -441,7 +501,7 @@ def tree(arguments, root=ROOT, runner=subprocess.run):
     return result.stdout
 
 
-def check(root=ROOT, runner=subprocess.run, out=sys.stdout):
+def check(root=ROOT, runner=subprocess.run, out=sys.stdout, android_screens_runner=None):
     commands = build_commands(root)
     uncovered = drift(commands)
     uncovered += [f"the release uses ./{action}, which has no action.yml or action.yaml to read"
@@ -453,17 +513,26 @@ def check(root=ROOT, runner=subprocess.run, out=sys.stdout):
               "SHIPPED, a build tool to TOOLS with its reason, or drop the test-only flag.", file=out)
         return 1
     print(f"ok: {len(commands)} build commands in the release recipe are covered", file=out)
-    name, arguments = CONTROL
-    control = enabled(tree(arguments, root, runner))
-    for package, feature in CONTROL_REQUIRES:
-        if feature not in control.get(package, set()):
-            print(f"error: the query found no {package}/{feature} in a test build ({name}); "
-                  "it cannot see that feature, so it proves nothing", file=out)
-            return 1
-        print(f"ok: the query sees {package}/{feature} in a test build ({name})", file=out)
+    for name, arguments in controls(root):
+        control = enabled(tree(arguments, root, runner))
+        for package, feature in CONTROL_REQUIRES:
+            if feature not in control.get(package, set()):
+                print(f"error: the query found no {package}/{feature} in a test build ({name}); "
+                      "it cannot see that feature, so it proves nothing", file=out)
+                return 1
+            print(f"ok: the query sees {package}/{feature} in a test build ({name})", file=out)
     failed = 0
-    for name, arguments in builds(root):
-        found = problems(enabled(tree(arguments, root, runner)))
+    for name, arguments in builds(root, android_screens_runner=android_screens_runner):
+        packages = enabled(tree(arguments, root, runner))
+        found = problems(packages)
+        if name.startswith(ANDROID_SCREENS_PACKAGE):
+            missing = [f"{pkg}/{feat}" for pkg, feat in ANDROID_SCREENS_REQUIRES
+                       if feat not in packages.get(pkg, set())]
+            if missing:
+                failed = 1
+                print(f"error: {name} is missing expected production features: {', '.join(missing)}",
+                      file=out)
+                continue
         if found:
             failed = 1
             print(f"error: {name} turns on test-only features: {', '.join(found)}", file=out)
@@ -476,5 +545,18 @@ def check(root=ROOT, runner=subprocess.run, out=sys.stdout):
     return failed
 
 
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    android_screens_runner = None
+    while args:
+        flag = args.pop(0)
+        if flag == "--android-screens-runner" and args:
+            android_screens_runner = args.pop(0)
+        else:
+            print(f"usage: {sys.argv[0]} [--android-screens-runner <dir>]", file=sys.stderr)
+            return 2
+    return check(android_screens_runner=android_screens_runner)
+
+
 if __name__ == "__main__":
-    sys.exit(check())
+    sys.exit(main())
