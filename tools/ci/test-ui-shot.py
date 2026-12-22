@@ -538,7 +538,7 @@ class CommandLine(unittest.TestCase):
         handlers = {wanted: signal.getsignal(wanted) for wanted in (signal.SIGTERM, signal.SIGHUP)}
         patches = {
             "player_runtime": mock.Mock(return_value=Path("/runtime/lib")),
-            "prepare_ui_bundle": mock.Mock(return_value=Path("/bundles/tsx/bundle.js")),
+            "prepare_ui_bundle": mock.Mock(return_value=Path("/bundles/mixed-screens/bundle.js")),
             "build": mock.Mock(return_value=Path("/bin/preview")),
             "state_names": mock.Mock(return_value=["a", "b"]),
             "render": mock.Mock(return_value=0),
@@ -665,18 +665,25 @@ class AppScript(unittest.TestCase):
 
 
 class TsxPreviewRenderer(unittest.TestCase):
+    @staticmethod
+    def _screens_bundle_js():
+        from mixed.desktop_artifact import REQUIRED_SCREENS_RENDERERS
+
+        screens_props = ", ".join(f'{prop}: () => "{marker}"' for prop, marker in REQUIRED_SCREENS_RENDERERS)
+        return f'const id = "tsx-root-mixed-screens-v1"; const root = {{{screens_props}}};'
+
     def main(self, argv, **stand_ins):
         return CommandLine().main(argv, **stand_ins)
 
-    def test_app_defaults_to_tsx_renderer_and_passes_mixed_ui_features_and_bundle(self):
-        bundle = Path("/bundles/tsx/bundle.js")
+    def test_app_defaults_to_mixed_screens_renderer_and_passes_features_and_bundle(self):
+        bundle = Path("/bundles/mixed-screens/bundle.js")
         code, used = self.main(["app", "demo"], prepare_ui_bundle=mock.Mock(return_value=bundle))
         self.assertEqual(code, 0)
-        used["prepare_ui_bundle"].assert_called_once_with("tsx", None, False)
-        used["build"].assert_called_once_with(False, Path("/runtime/lib"), shot.APP_EXAMPLE, features="test-support,mixed-ui")
+        used["prepare_ui_bundle"].assert_called_once_with("mixed-screens", None, False)
+        used["build"].assert_called_once_with(False, Path("/runtime/lib"), shot.APP_EXAMPLE, features="test-support,mixed-screens")
         self.assertEqual(used["run_app"].call_args.kwargs["ui_bundle"], bundle)
 
-    def test_app_supports_mixed_screens_and_rust_renderers(self):
+    def test_app_supports_mixed_screens_and_rust_renderers_and_rejects_retired_tsx(self):
         screens_bundle = Path("/bundles/mixed-screens/bundle.js")
         code, used = self.main(
             ["app", "demo", "--renderer", "mixed-screens", "--ui-bundle", str(screens_bundle)],
@@ -695,6 +702,11 @@ class TsxPreviewRenderer(unittest.TestCase):
         used["prepare_ui_bundle"].assert_called_once_with("rust", None, False)
         used["build"].assert_called_once_with(False, Path("/runtime/lib"), shot.APP_EXAMPLE, features="test-support")
         self.assertIsNone(used["run_app"].call_args.kwargs["ui_bundle"])
+
+        with self.assertRaises(SystemExit):
+            self.main(["app", "demo", "--renderer", "tsx"])
+        with self.assertRaisesRegex(SystemExit, "unsupported renderer"):
+            shot.prepare_ui_bundle("tsx", None, False)
 
     def test_app_rejects_ui_bundle_with_rust_renderer_before_build(self):
         build = mock.Mock()
@@ -727,52 +739,44 @@ class TsxPreviewRenderer(unittest.TestCase):
         self.assertEqual(seen_envs[0][shot.UI_BUNDLE_ENV], "/good/bundle.js")
         self.assertNotIn(shot.UI_BUNDLE_ENV, seen_envs[1])
 
-    def test_validate_ui_bundle_accepts_matching_profile_and_rejects_invalid(self):
-        from mixed.desktop_artifact import REQUIRED_SCREENS_RENDERERS
+    def test_validate_ui_bundle_accepts_screens_and_rejects_settings_only_or_invalid(self):
         from tools import preview_bundle
 
-        screens_props = ", ".join(f'{prop}: () => "{marker}"' for prop, marker in REQUIRED_SCREENS_RENDERERS)
-        screens_js = f'const id = "tsx-root-mixed-screens-v1"; const root = {{{screens_props}}};'
+        screens_js = self._screens_bundle_js()
         incomplete_screens_js = 'const id = "tsx-root-mixed-screens-v1";'
-        leaky_tsx_js = 'const id = "tsx-root-mixed-ui-v1", x = "tsx-backup";'
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            tsx = root / "tsx.js"
-            tsx.write_text('const id = "tsx-root-mixed-ui-v1";', encoding="utf-8")
+            settings_only = root / "settings.js"
+            settings_only.write_text('const id = "tsx-root-mixed-ui-v1";', encoding="utf-8")
             screens = root / "screens.js"
             screens.write_text(screens_js, encoding="utf-8")
             incomplete = root / "incomplete.js"
             incomplete.write_text(incomplete_screens_js, encoding="utf-8")
-            leaky = root / "leaky.js"
-            leaky.write_text(leaky_tsx_js, encoding="utf-8")
             both = root / "both.js"
             both.write_text(f'{screens_js} const a = "tsx-root-mixed-ui-v1";', encoding="utf-8")
             empty = root / "empty.js"
             empty.write_text("   \n", encoding="utf-8")
             wrong_ext = root / "bundle.txt"
-            wrong_ext.write_text('const id = "tsx-root-mixed-ui-v1";', encoding="utf-8")
+            wrong_ext.write_text(screens_js, encoding="utf-8")
 
-            preview_bundle.validate_ui_bundle(tsx, "tsx")
             preview_bundle.validate_ui_bundle(screens, "mixed-screens")
 
-            for bad_path, renderer in (
-                (tsx, "mixed-screens"),
-                (screens, "tsx"),
-                (incomplete, "mixed-screens"),
-                (leaky, "tsx"),
-                (both, "tsx"),
-                (both, "mixed-screens"),
-                (empty, "tsx"),
-                (wrong_ext, "tsx"),
-                (root / "missing.js", "tsx"),
+            for bad_path in (
+                settings_only,
+                incomplete,
+                both,
+                empty,
+                wrong_ext,
+                root / "missing.js",
             ):
-                with self.assertRaises(SystemExit, msg=(bad_path, renderer)):
-                    preview_bundle.validate_ui_bundle(bad_path, renderer)
+                with self.assertRaises(SystemExit, msg=bad_path):
+                    preview_bundle.validate_ui_bundle(bad_path, "mixed-screens")
 
     def test_prepare_ui_bundle_compiles_with_nsh_or_fails_closed(self):
         from tools import preview_bundle
 
+        screens_js = self._screens_bundle_js()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             commands = []
@@ -781,7 +785,7 @@ class TsxPreviewRenderer(unittest.TestCase):
                 commands.append(command)
                 if command[1] == "build":
                     out_dir = Path(command[command.index("-o") + 1])
-                    (out_dir / "bundle.js").write_text('const id = "tsx-root-mixed-ui-v1";', encoding="utf-8")
+                    (out_dir / "bundle.js").write_text(screens_js, encoding="utf-8")
                 return 0, ""
 
             with (
@@ -789,11 +793,11 @@ class TsxPreviewRenderer(unittest.TestCase):
                 mock.patch.object(preview_bundle, "nsh_cli", return_value="/fake/nsh"),
                 mock.patch.object(shot, "run_group", side_effect=fake_run_group),
             ):
-                built = shot.prepare_ui_bundle("tsx", None, False)
-                self.assertEqual(built, root / "target/ui-shots/.bundles/tsx/bundle.js")
+                built = shot.prepare_ui_bundle("mixed-screens", None, False)
+                self.assertEqual(built, root / "target/ui-shots/.bundles/mixed-screens/bundle.js")
                 self.assertTrue(built.is_file())
                 self.assertEqual([cmd[1] for cmd in commands], ["check", "build"])
-                self.assertEqual(shot.prepare_ui_bundle("tsx", None, True), built)
+                self.assertEqual(shot.prepare_ui_bundle("mixed-screens", None, True), built)
 
             with (
                 mock.patch.object(shot, "ROOT", root),
@@ -804,7 +808,7 @@ class TsxPreviewRenderer(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "no mixed-screens UI bundle"):
                     shot.prepare_ui_bundle("mixed-screens", None, True)
 
-    def test_preview_guide_windows_supports_tsx_and_rejects_mismatched_bundle(self):
+    def test_preview_guide_windows_supports_mixed_screens_and_rejects_mismatched_bundle(self):
         preview_spec = importlib.util.spec_from_file_location(
             "preview_guide_windows",
             Path(__file__).resolve().parents[1] / "preview-guide-windows.py",
@@ -812,20 +816,21 @@ class TsxPreviewRenderer(unittest.TestCase):
         preview = importlib.util.module_from_spec(preview_spec)
         preview_spec.loader.exec_module(preview)
 
-        self.assertEqual(preview.RENDERER_CONFIG["tsx"]["features"], "test-support,mixed-ui")
         self.assertEqual(preview.RENDERER_CONFIG["mixed-screens"]["features"], "test-support,mixed-screens")
         self.assertEqual(preview.RENDERER_CONFIG["rust"]["features"], "test-support")
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            tsx = root / "tsx.js"
-            tsx.write_text('const id = "tsx-root-mixed-ui-v1";', encoding="utf-8")
-            self.assertEqual(preview.prepare_ui_bundle("tsx", str(tsx), True, "macos", root), tsx.resolve())
+            screens = root / "screens.js"
+            screens.write_text(self._screens_bundle_js(), encoding="utf-8")
+            settings_only = root / "settings.js"
+            settings_only.write_text('const id = "tsx-root-mixed-ui-v1";', encoding="utf-8")
+            self.assertEqual(preview.prepare_ui_bundle("mixed-screens", str(screens), True, "macos", root), screens.resolve())
             self.assertIsNone(preview.prepare_ui_bundle("rust", None, True, "macos", root))
             with self.assertRaises(SystemExit):
-                preview.prepare_ui_bundle("rust", str(tsx), True, "macos", root)
+                preview.prepare_ui_bundle("rust", str(screens), True, "macos", root)
             with self.assertRaises(SystemExit):
-                preview.prepare_ui_bundle("mixed-screens", str(tsx), True, "macos", root)
+                preview.prepare_ui_bundle("mixed-screens", str(settings_only), True, "macos", root)
 
     def test_nsh_cli_validates_pinned_rev_and_resolves_relative_spaced_paths(self):
         from tools import preview_bundle
@@ -887,7 +892,7 @@ class TsxPreviewRenderer(unittest.TestCase):
             target.mkdir()
             with mock.patch.object(preview_bundle, "nsh_cli") as cli:
                 with self.assertRaisesRegex(SystemExit, "expected a file"):
-                    preview_bundle.prepare_ui_bundle("tsx", None, False, target=target, tool_name="preview")
+                    preview_bundle.prepare_ui_bundle("mixed-screens", None, False, target=target, tool_name="preview")
                 cli.assert_not_called()
             self.assertTrue(target.is_dir())
 
@@ -899,9 +904,9 @@ class TsxPreviewRenderer(unittest.TestCase):
             repo = tmp / "repo with spaces"
             repo.mkdir()
             (repo / "nsh.rev").write_text("24aaed6cad66d4456cbaae5145694dd9c1aafae0\n", encoding="utf-8")
-            target = repo / "target with spaces/ui-bundles/tsx/bundle.js"
+            target = repo / "target with spaces/ui-bundles/mixed-screens/bundle.js"
             target.parent.mkdir(parents=True)
-            target.write_text('const id = "tsx-root-mixed-ui-v1";\n', encoding="utf-8")
+            target.write_text(self._screens_bundle_js() + "\n", encoding="utf-8")
 
             failing = tmp / "failing nsh"
             failing.write_text(
@@ -915,17 +920,18 @@ class TsxPreviewRenderer(unittest.TestCase):
             with mock.patch.dict(os.environ, {"NSH_CLI": str(failing)}):
                 with self.assertRaisesRegex(SystemExit, "failed to compile"):
                     preview_bundle.prepare_ui_bundle(
-                        "tsx", None, False, target=target, tool_name="preview-guide-windows", root=repo
+                        "mixed-screens", None, False, target=target, tool_name="preview-guide-windows", root=repo
                     )
             self.assertFalse(target.exists())
-            with self.assertRaisesRegex(SystemExit, "no tsx UI bundle is built yet"):
+            with self.assertRaisesRegex(SystemExit, "no mixed-screens UI bundle is built yet"):
                 preview_bundle.prepare_ui_bundle(
-                    "tsx", None, True, target=target, tool_name="preview-guide-windows", root=repo
+                    "mixed-screens", None, True, target=target, tool_name="preview-guide-windows", root=repo
                 )
 
     def test_prepare_ui_bundle_with_relative_spaced_nsh_cli_compiles_into_spaced_target(self):
         from tools import preview_bundle
 
+        screens_js = self._screens_bundle_js()
         with tempfile.TemporaryDirectory(prefix="patina compile ") as directory:
             tmp = Path(directory)
             repo = tmp / "repo with spaces"
@@ -934,6 +940,8 @@ class TsxPreviewRenderer(unittest.TestCase):
 
             caller = tmp / "caller dir"
             caller.mkdir()
+            payload_file = caller / "screens-fixture.js"
+            payload_file.write_text(screens_js + "\n", encoding="utf-8")
             cli = caller / "my nsh"
             cli.write_text(
                 "#!/bin/sh\n"
@@ -945,7 +953,7 @@ class TsxPreviewRenderer(unittest.TestCase):
                 '    if [ "$1" = "-o" ]; then out="$2"; shift 2; continue; fi\n'
                 "    shift\n"
                 "  done\n"
-                '  printf \'const id = "tsx-root-mixed-ui-v1";\\n\' > "$out/bundle.js"\n'
+                f'  cp {shlex.quote(str(payload_file))} "$out/bundle.js"\n'
                 "  exit 0\n"
                 "fi\n"
                 "exit 1\n",
@@ -953,13 +961,13 @@ class TsxPreviewRenderer(unittest.TestCase):
             )
             cli.chmod(0o755)
 
-            target = repo / "target with spaces/tsx/bundle.js"
+            target = repo / "target with spaces/mixed-screens/bundle.js"
             cwd = os.getcwd()
             try:
                 os.chdir(caller)
                 with mock.patch.dict(os.environ, {"NSH_CLI": "./my nsh"}):
                     built = preview_bundle.prepare_ui_bundle(
-                        "tsx", None, False, target=target, tool_name="preview-guide-windows", root=repo
+                        "mixed-screens", None, False, target=target, tool_name="preview-guide-windows", root=repo
                     )
             finally:
                 os.chdir(cwd)
