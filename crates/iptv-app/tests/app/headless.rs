@@ -86,6 +86,21 @@ pub trait AppHeadlessExt {
     /// Open groups through the retained navigation, corner Back or keyboard route.
     fn open_guide_groups(&mut self) -> Result<(), String>;
 
+    /// Wait for the active Settings renderer (`id:tsx-settings` in mixed TSX
+    /// mode, or native `settings_view::layer` without `id:tsx-settings` in
+    /// native mode) to mount and expose its controls.
+    fn wait_for_settings_renderer(&mut self) -> Result<(), String>;
+
+    /// Verify Settings mounted using the expected renderer (`expect_tsx = true`
+    /// requires `id:tsx-settings` controls; `false` requires native Rust
+    /// without `id:tsx-settings`).
+    fn wait_for_settings_renderer_mode(&mut self, expect_tsx: bool) -> Result<(), String>;
+
+    /// Open a Settings page by its stable `page_key` (TSX `id:page-<key>` with
+    /// `id:active-page-<key>` confirmation when mixed; `role:tab[<label>]` when
+    /// native).
+    fn open_settings_page(&mut self, page_key: &str, label: &str) -> Result<(), String>;
+
     /// Settings → Playlists (the rail's Settings, then its Playlists page).
     fn open_settings_playlists(&mut self) -> Result<(), String>;
 
@@ -293,27 +308,68 @@ impl AppHeadlessExt for Headless {
         }
     }
 
+    fn wait_for_settings_renderer(&mut self) -> Result<(), String> {
+        self.wait_for_settings_renderer_mode(mixed_settings_active())
+    }
+
+    fn wait_for_settings_renderer_mode(&mut self, expect_tsx: bool) -> Result<(), String> {
+        self.wait_for("id:settings-screen >> id:settings-content")?;
+        let has_tsx = self.screen().matches("id:tsx-settings")?;
+        if expect_tsx {
+            if !has_tsx {
+                return Err(
+                    "expected production mixed TSX Settings renderer (`id:tsx-settings`), \
+                     but Settings mounted native fallback"
+                        .to_owned(),
+                );
+            }
+            self.wait_for("id:settings-screen >> id:tsx-settings >> id:settings-content")?;
+            self.wait_for("id:tsx-settings >> id:close")?;
+        } else if has_tsx {
+            return Err(
+                "expected native Settings renderer, but `id:tsx-settings` is mounted".to_owned(),
+            );
+        }
+        Ok(())
+    }
+
+    fn open_settings_page(&mut self, page_key: &str, label: &str) -> Result<(), String> {
+        self.wait_for_settings_renderer()?;
+        let tab = settings_page_selector(page_key, label);
+        self.press(&tab)?;
+        if mixed_settings_active() {
+            self.wait_for(&format!("id:tsx-settings >> id:active-page-{page_key}"))?;
+        }
+        Ok(())
+    }
+
     fn open_settings_playlists(&mut self) -> Result<(), String> {
         self.ready_for_input()?;
-        let page = "id:settings-content >> role:tab[Playlists]";
-        if !self.screen().matches(page)? {
+        let page = settings_page_selector("playlists", "Playlists");
+        if !self.screen().matches(&page)? {
             let item = "id:navigation-rail >> label:Settings";
             if !self.screen().matches(item)? {
                 self.open_guide_groups()?;
                 self.wait_for(item)?;
             }
             self.press(item)?;
-            self.wait_for(page)?;
+            self.wait_for_settings_renderer()?;
+            self.wait_for(&page)?;
         }
-        self.press(page)?;
+        self.open_settings_page("playlists", "Playlists")?;
         // Its rows: the playlists first (many push the commands below).
+        let add = if mixed_settings_active() {
+            "id:tsx-settings >> id:settings-content >> text:Add a playlist"
+        } else {
+            "id:settings-content >> text:Add a playlist"
+        };
+        let checkbox = if mixed_settings_active() {
+            "id:tsx-settings >> id:settings-content >> role:checkbox"
+        } else {
+            "id:settings-content >> role:checkbox"
+        };
         self.wait_until("the Playlists page", Duration::from_secs(5), |screen| {
-            screen
-                .matches("id:settings-content >> text:Add a playlist")
-                .unwrap_or(false)
-                || screen
-                    .matches("id:settings-content >> role:checkbox")
-                    .unwrap_or(false)
+            screen.matches(add).unwrap_or(false) || screen.matches(checkbox).unwrap_or(false)
         })
     }
 
@@ -384,7 +440,11 @@ impl AppHeadlessExt for Headless {
 
     fn close_settings(&mut self) -> Result<(), String> {
         self.wait_for_gone("id:playlists-task", Duration::from_secs(10))?;
-        let close = "id:settings-content >> text:Close";
+        let close = if mixed_settings_active() {
+            "id:tsx-settings >> id:close"
+        } else {
+            "id:settings-content >> text:Close"
+        };
         if self.screen().matches(close)? {
             self.press(close)?;
         } else {
@@ -394,6 +454,9 @@ impl AppHeadlessExt for Headless {
                 }
                 self.back()?;
             }
+        }
+        if mixed_settings_active() {
+            self.wait_for_gone("id:tsx-settings", Duration::from_secs(5))?;
         }
         self.wait_for_gone("id:settings-screen", Duration::from_secs(5))
     }
@@ -823,6 +886,44 @@ impl ScreenState {
             views,
             texts,
         }
+    }
+}
+
+/// Whether this headless run boots Settings through the production mixed TSX
+/// route (`MixedRoot` + `SettingsBridge` + `renderSettings`).
+pub(crate) fn mixed_settings_active() -> bool {
+    cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_MIXED_BUNDLE").is_some()
+}
+
+pub(crate) fn settings_page_selector(page_key: &str, label: &str) -> String {
+    if mixed_settings_active() {
+        format!("id:tsx-settings >> id:page-{page_key}")
+    } else {
+        format!("id:settings-content >> role:tab[{label}]")
+    }
+}
+
+pub(crate) fn settings_row_selector(key: &str, label: &str) -> String {
+    if mixed_settings_active() {
+        format!("id:tsx-settings >> id:row-{key}")
+    } else {
+        format!("id:settings-content >> text:{label}")
+    }
+}
+
+pub(crate) fn settings_editor_selector() -> &'static str {
+    if mixed_settings_active() {
+        "id:tsx-settings >> id:settings-editor"
+    } else {
+        "id:settings-editor"
+    }
+}
+
+pub(crate) fn settings_editor_button_selector(tsx_id: &str, label: &str) -> String {
+    if mixed_settings_active() {
+        format!("id:tsx-settings >> id:settings-editor >> id:{tsx_id}")
+    } else {
+        format!("id:settings-editor >> role:button[{label}]")
     }
 }
 
