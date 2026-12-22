@@ -6,6 +6,7 @@ import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { Playlists } from "./Playlists";
 import { Recordings } from "./Recordings";
+import { PlayBar } from "./PlayBar";
 import { Sports, sportsFrame } from "./Sports";
 import { Updates } from "./Updates";
 import { Wizard } from "./Wizard";
@@ -16,7 +17,7 @@ import { Window } from "nsh/desktop";
 import { editorFor } from "./TextEditor";
 import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
 
-const { BackupPilot, GuideInspectPilot, GuideRepairPilot, GuideSourcesPilot, PlaylistsPilot, RecordingsPilot, SearchPilot, UpdatesPilot, WizardPilot, NativeGuideGrid, NativeChannelList } =
+const { BackupPilot, GuideInspectPilot, GuideRepairPilot, GuideSourcesPilot, PlayBarPilot, PlaylistsPilot, RecordingsPilot, SearchPilot, UpdatesPilot, WizardPilot, NativeGuideGrid, NativeChannelList } =
   nativeModule<typeof import("./native")>("patina/desktop");
 const [
   backupMain,
@@ -37,6 +38,10 @@ const [
   peerGuideSources,
   peerGuideSources2,
   peerGuideSources3,
+  playBarMain,
+  playBarPeer,
+  playBarPeer2,
+  playBarPeer3,
   mainRecordings,
   peerRecordings,
   peerRecordings2,
@@ -64,6 +69,10 @@ const [
   GuideSourcesPilot.frame(1),
   GuideSourcesPilot.frame(2),
   GuideSourcesPilot.frame(3),
+  PlayBarPilot.frame(0),
+  PlayBarPilot.frame(1),
+  PlayBarPilot.frame(2),
+  PlayBarPilot.frame(3),
   RecordingsPilot.frame(0),
   RecordingsPilot.frame(1),
   RecordingsPilot.frame(2),
@@ -120,6 +129,10 @@ mount(() => {
         peerGuideSourcesModal2={<View testID="tsx-peer-guide-sources-modal-2" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources2())}</View>}
         peerGuideSources3={<View testID="tsx-peer-guide-sources-3">{() => GuideSourcesHeader(peerGuideSources3())}</View>}
         peerGuideSourcesModal3={<View testID="tsx-peer-guide-sources-modal-3" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources3())}</View>}
+        playBar={<View style={{width:"100%"}}>{() => PlayBar(playBarMain())}</View>}
+        peerPlayBar={<View style={{width:"100%"}}>{() => PlayBar(playBarPeer())}</View>}
+        peerPlayBar2={<View style={{width:"100%"}}>{() => PlayBar(playBarPeer2())}</View>}
+        peerPlayBar3={<View style={{width:"100%"}}>{() => PlayBar(playBarPeer3())}</View>}
         recordings={<View testID="tsx-recordings">{() => Recordings(mainRecordings())}</View>}
         peerRecordings={<View testID="tsx-peer-recordings">{() => Recordings(peerRecordings())}</View>}
         peerRecordings2={<View testID="tsx-peer-recordings-2">{() => Recordings(peerRecordings2())}</View>}

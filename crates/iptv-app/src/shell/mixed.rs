@@ -10,6 +10,8 @@ mod guide_repair;
 #[cfg(feature = "mixed-screens")]
 mod guide_sources;
 #[cfg(feature = "mixed-screens")]
+mod play_bar;
+#[cfg(feature = "mixed-screens")]
 mod playlists;
 #[cfg(feature = "mixed-screens")]
 mod recordings;
@@ -73,6 +75,14 @@ pub struct MixedRootProps {
     pub peer_recordings_2: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub peer_recordings_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub play_bar: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_play_bar: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_play_bar_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_play_bar_3: Prop<Option<Slot>>,
     pub settings: Prop<Option<Slot>>,
     pub peer_settings: Prop<Option<Slot>>,
     pub peer_settings_2: Prop<Option<Slot>>,
@@ -233,8 +243,25 @@ pub fn registry() -> Registry {
         .module::<sports::SportsPilot>()
         .module::<recordings::RecordingsPilot>()
         .module::<updates::UpdatesPilot>()
-        .module::<wizard::WizardPilot>();
+        .module::<wizard::WizardPilot>()
+        .module::<play_bar::PlayBarPilot>()
+        .register::<play_bar::NativePlayBarVolume>();
     r
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) use play_bar::bind as bind_play_bar;
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn play_bar_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    match surface {
+        0 => Some(props.play_bar),
+        1 => Some(props.peer_play_bar),
+        2 => Some(props.peer_play_bar_2),
+        3 => Some(props.peer_play_bar_3),
+        _ => None,
+    }
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -409,7 +436,12 @@ mod tests {
             };
             assert_eq!(
                 components,
-                vec!["MixedRoot", "NativeChannelList", "NativeGuideGrid"]
+                vec![
+                    "MixedRoot",
+                    "NativeChannelList",
+                    "NativeGuideGrid",
+                    "NativePlayBarVolume",
+                ]
             );
             assert_eq!(
                 modules,
@@ -418,6 +450,7 @@ mod tests {
                     "GuideInspectPilot",
                     "GuideRepairPilot",
                     "GuideSourcesPilot",
+                    "PlayBarPilot",
                     "PlaylistsPilot",
                     "RecordingsPilot",
                     "SearchPilot",

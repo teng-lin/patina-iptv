@@ -170,13 +170,17 @@ fn body(icon: Icon) -> &'static str {
     }
 }
 
-pub fn src(icon: Icon) -> ImageSrc {
-    ImageSrc::svg_markup(&format!(
+pub(crate) fn markup(icon: Icon) -> String {
+    format!(
         "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24' \
          fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' \
          stroke-linejoin='round'>{}</svg>",
         body(icon)
-    ))
+    )
+}
+
+pub fn src(icon: Icon) -> ImageSrc {
+    ImageSrc::svg_markup(&markup(icon))
 }
 
 /// A 24-unit line drawing for navigation rail items in the text color.

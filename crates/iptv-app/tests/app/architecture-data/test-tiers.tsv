@@ -853,6 +853,7 @@ scenario	tests/app/play_bar_controls.rs	a_desktop_bar_at_320_wide
 scenario	tests/app/play_bar_controls.rs	a_desktop_bar_at_480_wide
 scenario	tests/app/play_bar_controls.rs	a_desktop_bar_at_700_wide
 scenario	tests/app/play_bar_controls.rs	a_desktop_bar_with_search_on_and_record_multiview_and_display_off
+scenario	tests/app/play_bar_controls.rs	mixed_play_bar_routes_transport_more_and_overlay_close
 scenario	tests/app/play_bar_customization.rs	tv_customizes_the_bar_and_opens_search_from_more
 scenario	tests/app/pointer.rs	clicks_reach_the_guide_under_the_hidden_layers
 scenario	tests/app/pointer.rs	desktop_back_controls

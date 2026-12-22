@@ -1990,8 +1990,13 @@ fn a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay() {
     {
         step(app.press("id:auxiliary-player-1 >> label:Video"));
     }
-    step(app.wait_for("id:auxiliary-player-1 >> id:play-bar-next-channel"));
-    step(app.press("id:auxiliary-player-1 >> id:play-bar-next-channel"));
+    let next = if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        "id:auxiliary-player-1 >> id:tsx-play-bar >> id:play-bar-next-channel"
+    } else {
+        "id:auxiliary-player-1 >> id:play-bar-next-channel"
+    };
+    step(app.wait_for(next));
+    step(app.press(next));
     step(app.run_for(Duration::from_secs(5))); // Configured switch delay.
     step(app.wait_for_gone(
         "id:auxiliary-player-1 >> id:play-bar-next-channel",

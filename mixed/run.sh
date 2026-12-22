@@ -67,6 +67,9 @@ desktop=(
 )
 lab=(
     desktop_workflows::recordings_keyboard_action_cursor_highlights_target_and_isolates_windows
+    play_bar_controls::mixed_play_bar_routes_transport_more_and_overlay_close
+    play_bar_customization::tv_customizes_the_bar_and_opens_search_from_more
+    desktop_workflows::a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay
     desktop_workflows::search_chrome_is_independent_across_desktop_windows_and_surface_reuse
     search_history::search_tabs_switch_between_native_channel_and_program_rows
     search_history::keyboard_search_keeps_the_editor_and_reaches_named_results_at_narrow_width

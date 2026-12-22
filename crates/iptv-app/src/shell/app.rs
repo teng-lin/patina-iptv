@@ -1321,7 +1321,23 @@ fn ui_layers(
         ))
         // Over the popups it opens (choosers, program details), so its
         // buttons stay usable and toggle them.
-        .child(play_bar::layer(play_bar, kit, touch, move || go_back(ui)))
+        .child({
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                play_bar::mixed_layer(
+                    crate::mixed::play_bar_slot(surface),
+                    move |model, volume| crate::mixed::bind_play_bar(surface, model, volume),
+                    shown,
+                    play_bar,
+                    kit,
+                    touch,
+                    move || go_back(ui),
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            play_bar::layer(play_bar, kit, touch, move || go_back(ui))
+        })
         .child(fav_editor::layer(favorites_editor, kit, touch, move || {
             Overlay::FavoritesEditor.accessibility_hidden(ui)
         }))
