@@ -517,7 +517,6 @@ impl VideoCoord {
         };
         let stream = player.stream(surface);
         let accepts = match &event {
-            PlayerEvent::PictureLost { .. } => false,
             PlayerEvent::Reauthorize { token, .. }
             | PlayerEvent::Timeline { token, .. }
             | PlayerEvent::FirstRender { token } => stream.accepts_native(Some(*token)),
@@ -601,7 +600,6 @@ impl VideoCoord {
                 }
                 return;
             }
-            PlayerEvent::PictureLost { .. } => return,
             PlayerEvent::State(state) => {
                 if surface == 0
                     && state == iptv_core::playback::PlayerState::Ready

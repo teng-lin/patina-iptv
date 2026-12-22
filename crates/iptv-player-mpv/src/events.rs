@@ -16,7 +16,6 @@ wire_enum! {
         State = "state",
         Size = "size",
         FirstRender = "firstRender",
-        PictureLost = "pictureLost",
         Error = "error",
         Reauthorize = "reauthorize",
         Position = "position",
@@ -119,15 +118,10 @@ pub enum PlayerEvent {
     Reauthorize { token: u64, allowed: bool },
     /// `size` {width, height}: the video's, in pixels.
     Size { width: u64, height: u64 },
-    /// Current-source frame submitted to a native renderer. A host can report a
-    /// new first frame for the same source after [`Self::PictureLost`]. This is not
+    /// Current-source frame submitted to a native renderer. This is not
     /// a display presentation/scanout timestamp. Unsupported hosts omit it;
     /// ready/size events must never stand in for this evidence.
     FirstRender { token: u64 },
-    /// The renderer released the current source's picture, for example when
-    /// a host closes its video surface on hide and will reopen it with the same
-    /// token.
-    PictureLost { token: u64 },
     /// `error` {code, http?}: Media3's code name (`?` when the host gave
     /// none) and the HTTP status behind it.
     Error { code: String, http: Option<u16> },
@@ -214,7 +208,6 @@ impl PlayerEvent {
             Self::Reauthorize { .. } => PlayerEventKind::Reauthorize,
             Self::Size { .. } => PlayerEventKind::Size,
             Self::FirstRender { .. } => PlayerEventKind::FirstRender,
-            Self::PictureLost { .. } => PlayerEventKind::PictureLost,
             Self::Error { .. } => PlayerEventKind::Error,
             Self::Position { .. } => PlayerEventKind::Position,
             Self::Timeline { .. } => PlayerEventKind::Timeline,
@@ -233,7 +226,7 @@ impl PlayerEvent {
             Self::State(state) => json!({ "state": state.name() }),
             Self::Reauthorize { token, allowed } => json!({ "token": token, "allowed": allowed }),
             Self::Size { width, height } => json!({ "width": width, "height": height }),
-            Self::FirstRender { token } | Self::PictureLost { token } => json!({ "token": token }),
+            Self::FirstRender { token } => json!({ "token": token }),
             Self::Error { code, http } => {
                 let mut data = json!({ "code": code });
                 if let Some(status) = http {
@@ -314,9 +307,6 @@ impl PlayerEvent {
                 }
             }
             PlayerEventKind::FirstRender => Self::FirstRender {
-                token: positive_token()?,
-            },
-            PlayerEventKind::PictureLost => Self::PictureLost {
                 token: positive_token()?,
             },
             PlayerEventKind::Reauthorize => Self::Reauthorize {
@@ -629,7 +619,6 @@ mod tests {
 
     /// Each fixture event reads as its typed value and is written back as
     /// the same JSON; the fixture leaves no shared Android event out.
-    /// `pictureLost`, which Android does not send, is tested separately.
     #[test]
     fn shared_android_fixture_is_the_exact_rust_event_format() {
         let fixture = fixture();
@@ -647,9 +636,6 @@ mod tests {
             assert_eq!(want.wire(), (name, entry["data"].clone()), "{entry}");
         }
         for kind in PlayerEventKind::ALL {
-            if *kind == PlayerEventKind::PictureLost {
-                continue;
-            }
             assert!(
                 expected.iter().any(|e| e.kind() == *kind),
                 "no `{}` event in the fixture",
@@ -904,25 +890,22 @@ mod render_evidence_tests {
     use super::*;
     #[test]
     fn render_evidence_requires_a_positive_source_token() {
-        for (name, event) in [
-            ("firstRender", PlayerEvent::FirstRender { token: 9 }),
-            ("pictureLost", PlayerEvent::PictureLost { token: 9 }),
+        let name = "firstRender";
+        let event = PlayerEvent::FirstRender { token: 9 };
+        let data = json!({ "token": 9 });
+        assert_eq!(event.wire(), (name, data.clone()));
+        assert_eq!(PlayerEvent::decode(name, &data), Ok(event));
+        for data in [
+            json!({}),
+            json!({ "token": 0 }),
+            json!({ "token": -1 }),
+            json!({ "token": 1.5 }),
+            json!({ "token": "9" }),
         ] {
-            let data = json!({ "token": 9 });
-            assert_eq!(event.wire(), (name, data.clone()));
-            assert_eq!(PlayerEvent::decode(name, &data), Ok(event));
-            for data in [
-                json!({}),
-                json!({ "token": 0 }),
-                json!({ "token": -1 }),
-                json!({ "token": 1.5 }),
-                json!({ "token": "9" }),
-            ] {
-                assert_eq!(
-                    PlayerEvent::decode(name, &data),
-                    Err(PlayerEventError::NoRenderToken)
-                );
-            }
+            assert_eq!(
+                PlayerEvent::decode(name, &data),
+                Err(PlayerEventError::NoRenderToken)
+            );
         }
     }
 
