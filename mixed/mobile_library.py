@@ -70,6 +70,10 @@ LIBRARY_FRAME_PILOTS = tuple(pilot for pilot in LIBRARY_PILOTS if pilot != "Guid
 MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *PLAYBACK_PILOTS)
 MOBILE_MARKERS = (*LIBRARY_MARKERS, *EDITOR_PILOTS, *EDITOR_SLOTS.values(), *PLAYBACK_PILOTS, *PLAYBACK_SLOTS.values())
 
+MOBILE_CONTENT_MARKERS = (
+    "renderVodBrowse", "tsx-vod-browse-heading", "tsx-vod-browse-empty", "sports-agenda-chrome",
+)
+
 
 def slot_bundle_problems(source, *, screens):
     """Read exact ID literals so the modal cannot satisfy the header check."""

@@ -15,7 +15,8 @@ sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
     EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
     LIBRARY_RENDERER_PROP, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
-    MOBILE_MARKERS, MOBILE_SLOTS, PLAYBACK_FRAME_CALLS, PLAYBACK_PEER_MARKERS, slot_bundle_problems,
+    MOBILE_CONTENT_MARKERS, MOBILE_MARKERS, MOBILE_SLOTS,
+    PLAYBACK_FRAME_CALLS, PLAYBACK_PEER_MARKERS, slot_bundle_problems,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -158,6 +159,8 @@ def check_app_entry(
             "./Search",
             "./Recordings",
             "./Sports",
+            "./VodBrowse",
+            "renderVodBrowse={vodBrowseText}",
             "SettingsBridge.frame(0)",
             "RecordingsPilot.frame(0)",
             "sportsFrame(0)",
@@ -203,7 +206,7 @@ def check_app_entry(
             "searchChromeRenderers",
             "searchStatus=",
             "searchClear=",
-            *MOBILE_MARKERS,
+            *MOBILE_MARKERS, *MOBILE_CONTENT_MARKERS,
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS,
             *(f"{slot}=" for slot in MOBILE_SLOTS),
         )
@@ -261,6 +264,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "renderSearchHint",
             "renderSearchHistory",
             "renderSearchResults",
+            *MOBILE_CONTENT_MARKERS,
         )
         forbidden_tokens = (
             "nsh/desktop",
@@ -279,6 +283,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "peerSearch",
             "SearchPilot",
             "renderSearchTitle",
+            *MOBILE_CONTENT_MARKERS,
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS,
         )
     for required in required_tokens:

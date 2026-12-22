@@ -467,6 +467,7 @@ fn mixed_mobile_playback_controls_keep_the_native_player_and_overlays() {
         let prefix = if mixed { "id:tsx-play-bar >> " } else { "" };
         let pause = format!("{prefix}id:play-bar-play-pause");
         step(app.wait_for(&pause));
+        let player = crate::device_signals::node(app, "video-player");
         let opened = iptv_app::player_opens(0);
         let before = app.screen().accessibility_state(&pause).unwrap().pressed;
         step(app.press(&pause));
@@ -504,6 +505,7 @@ fn mixed_mobile_playback_controls_keep_the_native_player_and_overlays() {
         };
         step(app.press_key("9"));
         step(app.wait_for(&format!("{notice} >> text:9")));
+        assert_eq!(crate::device_signals::node(app, "video-player"), player);
         assert_eq!(iptv_app::player_opens(0), opened);
     });
 }

@@ -2591,11 +2591,14 @@ fn refreshing_the_catalog_keeps_focus_on_the_vod_rail_item() {
     step(app.wait_for_within("text:/^Generated Aurora · Film/", IMPORT));
 }
 
-fn expects_mixed_browse() -> bool {
+fn mounts_lab_slots() -> bool {
     cfg!(feature = "mixed-pilot")
         && std::env::var_os("PATINA_MIXED_BUNDLE").is_some()
         && std::env::var_os("PATINA_LAB_SLOTS").is_some()
-        && std::env::var_os("PATINA_VOD_BROWSE_NATIVE").is_none()
+}
+
+fn expects_mixed_browse() -> bool {
+    mounts_lab_slots() && std::env::var_os("PATINA_VOD_BROWSE_NATIVE").is_none()
 }
 
 fn browse_text(part: &str) -> String {
@@ -2717,7 +2720,14 @@ fn failed_then_empty(home: crate::isolated::Home, idiom: nsh_core::platform::Idi
     step(app.wait_for_gone("id:vod-empty", Duration::from_secs(2)));
     if tablet {
         step(app.press("id:vod-title >> text:/Generated Aurora/"));
-        step(app.wait_for("id:vod-detail-actions-native >> text:Play"));
+        if mounts_lab_slots() && std::env::var_os("PATINA_VOD_DETAIL_NATIVE").is_none() {
+            step(app.wait_for("id:tsx-vod-detail >> id:vod-action-play"));
+            step(app.wait_for_gone("id:vod-detail-actions-native", Duration::from_secs(5)));
+        } else {
+            step(app.wait_for("id:vod-detail-actions-native >> text:Play"));
+            step(app.wait_for_gone("id:vod-pilot-actions", Duration::from_secs(5)));
+        }
+        step(app.wait_for_gone(&browse_text("heading"), Duration::from_secs(5)));
     } else if !tv {
         // Right from the categories enters the titles; Up from the first
         // title reaches Search; OK opens its field.
@@ -2746,7 +2756,7 @@ fn desktop_retries_a_failed_import_and_refreshes_an_empty_one() {
 }
 
 #[test]
-fn tablet_vod_browse_survives_resize_and_opens_native_detail() {
+fn tablet_vod_browse_survives_resize_and_opens_details() {
     let Some(home) = isolated!() else { return };
     failed_then_empty(home, nsh_core::platform::Idiom::Pad);
 }

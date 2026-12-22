@@ -44,7 +44,7 @@ PATINA_VPN=1 python3 mixed/android/build_host_apk.py --apk target/mixed-input/Pa
 
 Omit both PATINA_VPN assignments for the standard pilot. The pilot uses a separate application ID. Verify touch, keyboard and persistence on the tablet and focus and Back on TV for each candidate.
 
-For the opt-in mobile multi-screen TSX entry, `mixed/MobileScreens.tsx` provides the shared primary-surface root reused by the Android and iOS Screens entries. Existing playback routes can place the Play Bar, Player Info actions, Multiview menu, Game Check, notices, picture-mode prompts and VOD detail controls in TSX. Cast and Parental chrome surrounds native PIN entry. Player surfaces, media controls requiring native views, and capability checks remain Rust-owned. Android selects the isolated `mixed-screens` bridge (without `mixed-pilot` or `test-support`) through `mixed/android/screens/nsh.json`:
+For the opt-in mobile multi-screen TSX entry, `mixed/MobileScreens.tsx` provides the shared primary-surface root for Android and iOS. It includes Movies and Shows browse copy, portrait Sports Agenda, and the existing Play Bar, Player Info, Multiview, Game Check, notices, picture-mode prompts and VOD detail controls. Cast and Parental chrome surrounds native PIN entry. Rust owns player surfaces, media views and capability checks. Android selects the isolated `mixed-screens` bridge (without `mixed-pilot` or `test-support`) through `mixed/android/screens/nsh.json`:
 
 ```sh
 python3 mixed/android/build_android.py --screens

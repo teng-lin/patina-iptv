@@ -74,6 +74,10 @@ desktop=(
     desktop_workflows::the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_rows
     desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
 )
+content=(
+    vod_library::tablet_vod_browse_survives_resize_and_opens_details
+    sports_watch::sports_agenda_chrome_keeps_native_rows_and_routes_private_scores
+)
 library=(
     backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library
     desktop_workflows::wizard_entry_add_back_and_cancellation
@@ -138,7 +142,7 @@ lab=(
     foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse
 )
 fallback=app_updates::mounted_updates_uses_native_fallback_when_peer_slot_is_absent
-check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "$fallback"
+check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${content[@]}" "$fallback"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
@@ -153,7 +157,9 @@ for platform in ipad android; do
     check_workflows "$bin" "${mobile_editors[@]}"
     PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${library[@]}"
     IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
-        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}"
+        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "${content[@]}"
+    IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+        env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${content[@]}"
 done
 probe_dir=$(mktemp -d "$PWD/target/mixed/player-panels-probe.XXXXXX")
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$probe_dir/"

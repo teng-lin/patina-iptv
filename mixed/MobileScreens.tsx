@@ -20,6 +20,7 @@ import { Playlists } from "./Playlists";
 import { Recordings } from "./Recordings";
 import { RemoteEditor } from "./RemoteEditor";
 import { Sports, sportsFrame } from "./Sports";
+import { vodBrowseText } from "./VodBrowse";
 import { Wizard } from "./Wizard";
 import { searchChromeRenderers } from "./Search";
 import type { RemoteEditorCommand, SearchCommand } from "./native";
@@ -115,8 +116,9 @@ export async function mountMobileScreens() {
         renderSearchHint={search.hint}
         renderSearchHistory={search.history}
         renderSearchResults={search.results}
+        renderVodBrowse={vodBrowseText}
         sports={
-          <View testID="tsx-sports" style={{ flex: 1 }}>
+          <View testID="tsx-sports" style={{ width: "100%" }}>
             {() => Sports(sportsMain())}
           </View>
         }
