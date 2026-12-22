@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the iOS TSX feature tiers against the locked iptv-app dependency graph."""
+"""Check the iOS MobileScreens features against the locked iptv-app graph."""
 
 import argparse
 from pathlib import Path
@@ -11,6 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 NSH = (ROOT.parent / "nsh-patina").resolve()
 TARGETS = ("aarch64-apple-ios-sim", "aarch64-apple-ios")
+SCREENS_FEATURES = "mixed-screens,nsh-platform-ios/js"
 SHIPPED_FEATURES = runpy.run_path(ROOT / "tools/ci/shipped-features.py")
 
 
@@ -68,14 +69,17 @@ def resolved_features(target, selection):
     return SHIPPED_FEATURES["enabled"](graph)
 
 
-def app_feature_problems(features, *, screens=False):
+def require_screens(screens):
+    # The device release tool still passes the former mode keyword.
+    if screens is not True:
+        raise ValueError("iOS TSX tooling requires MobileScreens")
+
+
+def app_feature_problems(features, *, screens=True):
+    require_screens(screens)
     problems = []
-    if "mixed-ui" not in features:
-        problems.append("missing iptv-app/mixed-ui")
-    if screens and "mixed-screens" not in features:
+    if "mixed-screens" not in features:
         problems.append("missing iptv-app/mixed-screens")
-    if not screens and "mixed-screens" in features:
-        problems.append("unexpected iptv-app/mixed-screens")
     if "mixed-pilot" in features:
         problems.append("unexpected iptv-app/mixed-pilot")
     return problems
@@ -91,7 +95,6 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__,
         epilog=(
-            "Try --features mixed-ui,nsh-platform-ios/js. "
             "A pass checks dependencies only. It does not compile, package or launch iOS."
         ),
     )
@@ -99,11 +102,11 @@ def main():
     parser.add_argument(
         "--features", help="Override the Cargo feature selection for this check."
     )
-    parser.add_argument("--screens", action="store_true", help="Check the MobileScreens feature tier.")
+    parser.add_argument("--screens", action="store_true", help="Compatibility flag. Preflight always checks MobileScreens.")
     args = parser.parse_args()
     selection = args.features
     if selection is None:
-        selection = "mixed-screens,nsh-platform-ios/js" if args.screens else ""
+        selection = SCREENS_FEATURES
     try:
         revision = pinned_revision()
         features = resolved_features(args.target, selection)
@@ -114,7 +117,7 @@ def main():
         print(f"Could not check the iOS graph. {error}", file=sys.stderr)
         return 2
 
-    problems = app_feature_problems(features["iptv-app"], screens=args.screens)
+    problems = app_feature_problems(features["iptv-app"])
     required = (("nsh-platform-ios", "js"), ("nsh-engine", "js-core"))
     problems.extend(
         f"missing {name}/{feature}" for name, feature in required if feature not in features[name]
@@ -129,9 +132,7 @@ def main():
         return 1
 
     print(f"{args.target}: feature preflight passed at NSH {revision}")
-    print("Resolved iptv-app/mixed-ui, nsh-platform-ios/js and nsh-engine/js-core.")
-    if args.screens:
-        print("Resolved iptv-app/mixed-screens for MobileScreens.")
+    print("Resolved iptv-app/mixed-screens for MobileScreens, nsh-platform-ios/js and nsh-engine/js-core.")
     print("Startup, packaging and runtime behavior still need verification.")
     return 0
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and verify the arm64 iOS simulator Settings and MobileScreens pilots."""
+"""Build and verify the arm64 iOS simulator MobileScreens pilot."""
 
 import argparse
 import hashlib
@@ -14,27 +14,27 @@ import sys
 import tempfile
 import tomllib
 
-from preflight import NSH, ROOT, SHIPPED_FEATURES, app_feature_problems, fixture_problems, pinned_revision
+from preflight import (
+    NSH, ROOT, SHIPPED_FEATURES, app_feature_problems, fixture_problems, pinned_revision, require_screens,
+)
 
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
     DESKTOP_BUNDLE_MARKERS, EDITOR_TSX, LIBRARY_TSX, NAVIGATION_TSX,
     SCREENS_BUNDLE_MARKERS, RECOVERY_TSX, slot_bundle_problems, MOBILE_SOURCE_FORBIDDEN,
-    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, ANDROID_UPDATES_MARKERS, MOBILE_MARKERS, primary_settings_only_source_problems,
+    ANDROID_EXIT_MARKER, ANDROID_UPDATES_MARKERS, primary_settings_only_source_problems,
     PLAYBACK_TSX,
 )
 
 
 TARGET = "aarch64-apple-ios-sim"
-RUNNER = "patina-ios-settings"
+RUNNER = "patina-ios-screens"
 MINIMUM_OS = "15.0"
 BUILD = ROOT / "target/mixed-ios"
 SHIPPING = ROOT / "crates/iptv-app/nsh.json"
-SHARED_TSX = (
+MOBILE_SCREENS_TSX = (
     "Settings.tsx", "SettingsPageView.tsx", "TextEditor.tsx", "Vpn.tsx",
     "editorIdentity.ts", "settingsTheme.ts", "native.d.ts",
-)
-SCREENS_TSX = (
     "MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx", "VodBrowse.tsx",
     *LIBRARY_TSX, *EDITOR_TSX, *PLAYBACK_TSX, *NAVIGATION_TSX, *RECOVERY_TSX,
 )
@@ -58,67 +58,57 @@ def check_cli(cli, revision):
         raise ValueError(f"Expected an NSH CLI built from {revision}, got {version}")
 
 
-def check_entry_source(source_path, *, screens=False, wrapper_path=None):
-    label = "iOS screens entry" if screens else "iOS Settings-only entry"
+def check_entry_source(source_path, *, wrapper_path):
+    label = "iOS screens entry"
     source = Path(source_path).read_text(encoding="utf-8")
-    combined = source
-    if wrapper_path is not None:
-        wrapper = Path(wrapper_path).read_text(encoding="utf-8")
-        combined += "\n" + wrapper
-        if "../MobileScreens" not in wrapper or "mountMobileScreens()" not in wrapper:
-            raise ValueError(f"{label} must delegate to ../MobileScreens")
-    forbidden = (*MOBILE_SOURCE_FORBIDDEN, ANDROID_EXIT_MARKER, *ANDROID_UPDATES_MARKERS)
-    if not screens:
-        forbidden += (*SCREENS_BUNDLE_MARKERS, *MOBILE_MARKERS, ANDROID_EXIT_PROP)
-    for marker in forbidden:
+    wrapper = Path(wrapper_path).read_text(encoding="utf-8")
+    if "../MobileScreens" not in wrapper or "mountMobileScreens()" not in wrapper:
+        raise ValueError(f"{label} must delegate to ../MobileScreens")
+    combined = source + "\n" + wrapper
+    for marker in (*MOBILE_SOURCE_FORBIDDEN, ANDROID_EXIT_MARKER, *ANDROID_UPDATES_MARKERS):
         if marker in combined:
             raise ValueError(f"{label} must not include {marker!r}")
     for problem in primary_settings_only_source_problems(combined):
         raise ValueError(f"{label} {problem}")
 
 
-def bundle_ui(cli, staging, config, *, screens=False):
+def bundle_ui(cli, staging, config, *, screens=True):
+    require_screens(screens)
     source = staging / "source/ios"
     source.mkdir(parents=True)
-    shared = SHARED_TSX + SCREENS_TSX if screens else SHARED_TSX
-    for name in shared:
+    for name in MOBILE_SCREENS_TSX:
         shutil.copyfile(ROOT / "mixed" / name, source.parent / name)
-    if screens:
-        entry = "Screens.tsx"
-        shutil.copyfile(Path(__file__).with_name(entry), source / entry)
-        check_entry_source(source.parent / "MobileScreens.tsx", screens=True, wrapper_path=source / entry)
-    else:
-        entry = "App.tsx"
-        shutil.copyfile(ROOT / "mixed/android" / entry, source / entry)
-        check_entry_source(source / entry, screens=False)
+    entry = "Screens.tsx"
+    shutil.copyfile(Path(__file__).with_name(entry), source / entry)
+    check_entry_source(source.parent / "MobileScreens.tsx", wrapper_path=source / entry)
     manifest = {key: config[key] for key in ("id", "appearance", "statusBar", "schemes")}
     manifest["entry"] = entry
     (source / "nsh.json").write_text(json.dumps(manifest))
     bundle = staging / "bundle"
     run([cli, "build", source / entry, "--release", "-o", bundle])
-    check_bundle(bundle, screens=screens)
+    check_bundle(bundle)
     return bundle
 
 
-def check_bundle(bundle, *, screens=False):
+def check_bundle(bundle, *, screens=True):
+    require_screens(screens)
     js = (bundle / "bundle.js").read_text()
-    required = ("patina/desktop", "SettingsBridge", "primarySettingsOnly", "renderSettings", "tsx-settings")
-    forbidden = DESKTOP_BUNDLE_MARKERS
-    if screens:
-        required += SCREENS_BUNDLE_MARKERS
-    else:
-        forbidden += SCREENS_BUNDLE_MARKERS
+    required = (
+        "patina/desktop", "SettingsBridge", "primarySettingsOnly", "renderSettings", "tsx-settings",
+        *SCREENS_BUNDLE_MARKERS,
+    )
     problems = [f"missing {marker}" for marker in required if marker not in js]
-    problems += [f"unexpected {marker}" for marker in forbidden if marker in js]
-    problems += slot_bundle_problems(js, screens=screens)
+    problems += [f"unexpected {marker}" for marker in DESKTOP_BUNDLE_MARKERS if marker in js]
+    problems += slot_bundle_problems(js, screens=True)
     if problems:
         raise ValueError("Unexpected iOS TSX bundle. " + ", ".join(problems))
     if not (bundle / "bundle.nshc").stat().st_size:
         raise ValueError("Missing iOS TSX bytecode")
 
 
-def check_fixture_isolation(packages, *, screens=False):
-    problems = app_feature_problems(packages.get("iptv-app", set()), screens=screens)
+def check_fixture_isolation(packages, *, screens=True):
+    require_screens(screens)
+    problems = app_feature_problems(packages.get("iptv-app", set()))
     if problems:
         raise ValueError(", ".join(problems))
     problems = fixture_problems(packages)
@@ -126,9 +116,9 @@ def check_fixture_isolation(packages, *, screens=False):
         raise ValueError(f"Unexpected fixture dependencies: {', '.join(problems)}")
 
 
-def checked_runner(records, manifest, *, screens=False):
+def checked_runner(records, manifest):
     expected = {
-        ROOT / "crates/iptv-app/Cargo.toml": "mixed-ui",
+        ROOT / "crates/iptv-app/Cargo.toml": "mixed-screens",
         NSH / "crates/nsh-ios-app/Cargo.toml": "js",
         NSH / "crates/nsh-platform-ios/Cargo.toml": "js",
         NSH / "crates/nsh-engine/Cargo.toml": "js-core",
@@ -149,19 +139,19 @@ def checked_runner(records, manifest, *, screens=False):
                 raise ValueError(f"Unexpected features for {path.parent.name}: {features}")
             resolved.add(path)
         if path == manifest and target["name"] == RUNNER and "bin" in target["kind"]:
-            if ("screens" in features) != screens:
-                raise ValueError(f"Wrong runner tier: {features}")
+            if features:
+                raise ValueError(f"Unexpected simulator runner features: {features}")
             profile = record["profile"]
             if any(profile.get(key) != value for key, value in CARGO_PROFILE.items()):
                 raise ValueError(f"Expected the simulator dev profile, got {profile}")
             binary = Path(record["executable"]) if record["executable"] else None
     if resolved != expected.keys() or binary is None:
         raise ValueError("Cargo did not report the expected mixed simulator runner and libraries")
-    check_fixture_isolation(packages, screens=screens)
+    check_fixture_isolation(packages)
     return binary
 
 
-def build_runner(mpvkit, *, screens=False):
+def build_runner(mpvkit):
     manifest = BUILD / "runner/Cargo.toml"
     shutil.copytree(Path(__file__).with_name("runner"), manifest.parent, dirs_exist_ok=True)
     shutil.copy2(ROOT / "Cargo.lock", manifest.parent)
@@ -177,18 +167,16 @@ def build_runner(mpvkit, *, screens=False):
     )
     env.pop("PATINA_AIRPLAY_PROBE", None)
     args = ["--offline", "--manifest-path", manifest, "--target", TARGET]
-    if screens:
-        args.extend(["--features", "screens"])
     # Resolve the private lock and inspect normal target edges before compiling.
     graph = run([cargo, "tree", *args, "-e", "normal,features", "--prefix", "none",
                  "-f", "{p}|{f}", "--color", "never"], env=env, stdout=subprocess.PIPE)
-    check_fixture_isolation(SHIPPED_FEATURES["enabled"](graph.stdout), screens=screens)
+    check_fixture_isolation(SHIPPED_FEATURES["enabled"](graph.stdout))
     log = BUILD / "cargo.jsonl"
     with log.open("w") as file:
         run([cargo, "build", *args, "--locked", "--target-dir", BUILD / "cargo",
              "--message-format=json-render-diagnostics"], env=env, stdout=file, timeout=1800)
     with log.open() as file:
-        return checked_runner(map(json.loads, file), manifest.resolve(), screens=screens)
+        return checked_runner(map(json.loads, file), manifest.resolve())
 
 
 def app_plist(config, name):
@@ -228,8 +216,8 @@ def check_payload(app, bundle, app_id):
         raise ValueError("Packaged bytecode differs from the compiled TSX bundle")
 
 
-def assemble(staging, binary, bundle, config, *, screens=False):
-    name = f"Patina {'Screens' if screens else 'Settings'} Pilot"
+def assemble(staging, binary, bundle, config):
+    name = "Patina Screens Pilot"
     app = staging / (name + ".app")
     app.mkdir()
     executable = app / RUNNER
@@ -255,7 +243,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nsh", type=Path, required=True, help="Pinned NSH CLI executable")
     parser.add_argument("--mpvkit", type=Path, default=ROOT / "target/mpvkit")
-    parser.add_argument("--screens", action="store_true", help="Build the opt-in MobileScreens pilot.")
+    parser.add_argument("--screens", action="store_true", help="Compatibility flag. The simulator always uses MobileScreens.")
     parser.add_argument("--bundle-only", action="store_true", help="Verify TSX without building native code.")
     args = parser.parse_args()
     try:
@@ -265,9 +253,8 @@ def main():
         config = json.loads(SHIPPING.read_text())
         if args.bundle_only:
             with tempfile.TemporaryDirectory(prefix="bundle-", dir=BUILD) as scratch:
-                bundle_ui(cli, Path(scratch), config, screens=args.screens)
-            print("Verified the iOS MobileScreens bundle." if args.screens else
-                  "Verified the iOS Settings bundle.")
+                bundle_ui(cli, Path(scratch), config)
+            print("Verified the iOS MobileScreens bundle.")
             return
         output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"])
         mpvkit = args.mpvkit.resolve()
@@ -286,9 +273,9 @@ def main():
                 raise ValueError("An iOS pilot build is already running in this worktree") from error
             with tempfile.TemporaryDirectory(prefix="build-", dir=BUILD) as scratch:
                 staging = Path(scratch)
-                bundle = bundle_ui(cli, staging, config, screens=args.screens)
-                binary = build_runner(mpvkit, screens=args.screens)
-                app = assemble(staging, binary, bundle, config, screens=args.screens)
+                bundle = bundle_ui(cli, staging, config)
+                binary = build_runner(mpvkit)
+                app = assemble(staging, binary, bundle, config)
                 product = Path(tempfile.mkdtemp(prefix="verified-", dir=BUILD))
                 app.rename(product / app.name)
                 print(product / app.name)
