@@ -254,6 +254,10 @@ fn a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enab
         step(app.wait_for("id:app-update-notes >> text:/Generated release notes/"));
         assert!(!app.screen().matches("id:tsx-update-notes").unwrap());
     }
+    let check = "id:app-update-panel >> text:Check for updates";
+    let skip = "id:app-update-panel >> text:Skip this version";
+    let later = "id:app-update-panel >> text:Later";
+    let check_before_disable = app.screen().press_target(check).unwrap().unwrap();
     let requests = api.requests();
     api.hold();
     refresh(app);
@@ -264,6 +268,8 @@ fn a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enab
     );
     step(app.wait_for("id:app-update-panel >> text:Checking…"));
     step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
+    let skip_during_check = app.screen().press_target(skip).unwrap().unwrap();
+    let later_during_check = app.screen().press_target(later).unwrap().unwrap();
     for label in [
         "Download package",
         "Release notes and downloads",
@@ -278,18 +284,56 @@ fn a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enab
     assert!(app.screen().opened_urls().is_empty());
     step(app.press_key("right"));
     let focused = nsh_core::Color((iptv_app::theme::FOCUSED_TEXT << 8) | 0xff);
-    let later = "id:app-update-panel >> text:Later";
     assert_eq!(app.screen().span_style(later).unwrap().color, focused);
     // Left visits Skip and Right returns to Later; disabled Check/Download
     // controls never take remote focus while the cached version is stale.
     step(app.press_key("left"));
+    assert_eq!(app.screen().span_style(skip).unwrap().color, focused);
+    step(app.press_key("right"));
+    assert_eq!(app.screen().span_style(later).unwrap().color, focused);
     assert_eq!(
-        app.screen()
-            .span_style("id:app-update-panel >> text:Skip this version")
-            .unwrap()
-            .color,
-        focused
+        app.screen().press_target(skip).unwrap().unwrap(),
+        skip_during_check,
+        "focus changes must not recreate an active Skip control"
     );
+    assert_eq!(
+        app.screen().press_target(later).unwrap().unwrap(),
+        later_during_check,
+        "focus changes must not recreate an active Later control"
+    );
+    // Completing a refresh with the same release keeps unchanged actions
+    // mounted so a concurrent press cannot target a destroyed node, while a
+    // disabled-then-reenabled action retires its prior mounted control.
+    api.serve(200, release("9.8.7", true));
+    step(
+        app.wait_for("id:app-update-panel >> text:/Update available|A newer version is available/"),
+    );
+    assert_eq!(
+        app.screen().press_target(skip).unwrap().unwrap(),
+        skip_during_check,
+        "same-release check completion must keep the Skip control mounted"
+    );
+    assert_eq!(
+        app.screen().press_target(later).unwrap().unwrap(),
+        later_during_check,
+        "same-release check completion must keep the Later control mounted"
+    );
+    if lab {
+        assert_ne!(
+            app.screen().press_target(check).unwrap().unwrap(),
+            check_before_disable,
+            "disabled and reenabled Check control must retire its prior view"
+        );
+    }
+    let requests = api.requests();
+    api.hold();
+    refresh(app);
+    step(app.wait_outside(
+        "replacement HTTP check is held",
+        Duration::from_secs(10),
+        || api.requests() > requests,
+    ));
+    step(app.wait_for("id:app-update-panel >> text:Checking…"));
     step(app.press_key("right"));
     assert_eq!(app.screen().span_style(later).unwrap().color, focused);
     let replacement =
@@ -311,6 +355,18 @@ fn a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enab
     step(
         app.wait_for("id:app-update-panel >> text:/Update available|A newer version is available/"),
     );
+    assert_eq!(
+        app.screen().press_target(later).unwrap().unwrap(),
+        later_during_check,
+        "replacing the release must keep the opening-scoped Later control mounted"
+    );
+    if lab {
+        assert_ne!(
+            app.screen().press_target(skip).unwrap().unwrap(),
+            skip_during_check,
+            "replacing the release must retire the prior Skip control"
+        );
+    }
     assert_eq!(app.screen().span_style(later).unwrap().color, focused);
     assert!(
         app.screen().opened_urls().is_empty(),
