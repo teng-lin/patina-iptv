@@ -65,8 +65,15 @@ fn main() {
     let embedded_ios = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios")
         && std::env::var("CARGO_CFG_TARGET_ABI").as_deref() != Ok("sim")
         && std::env::var("PROFILE").as_deref() == Ok("release")
-        && std::env::var_os("CARGO_FEATURE_MIXED_SCREENS").is_some()
         && std::env::var_os("PATINA_IOS_COMPILED_UI").is_some();
+    // Cargo reports dependency features only to the crate that owns them.
+    if embedded_ios {
+        assert!(
+            std::env::var_os("CARGO_FEATURE_MIXED_SCREENS").is_some()
+                && std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none(),
+            "iOS release host requires the production mixed-screens feature without test-support"
+        );
+    }
     if std::env::var_os("CARGO_FEATURE_MIXED_SCREENS").is_some()
         && std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none()
         && (embedded_desktop || embedded_android || embedded_ios)

@@ -19,10 +19,6 @@ fn main() {
         env::var("PROFILE").as_deref() == Ok("release"),
         "patina-ios-release requires the release Cargo profile"
     );
-    assert!(
-        env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none(),
-        "patina-ios-release must never enable test-support"
-    );
 
     let input = PathBuf::from(
         env::var_os("PATINA_IOS_COMPILED_UI")

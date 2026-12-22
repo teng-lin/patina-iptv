@@ -19,7 +19,7 @@ python3 mixed/linux/package_check.py --binary target/mixed-desktop-screens/patin
 Build the desktop Screens release artifact with the desktop builder:
 
 ```sh
-python3 mixed/build_desktop.py --profile release --screens
+python3 mixed/build_desktop.py --profile release
 ```
 
 Verify that release artifact explicitly:
