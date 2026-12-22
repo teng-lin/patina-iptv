@@ -68,6 +68,8 @@ fn app() -> Headless {
         Os::Linux
     };
     config.environment.idiom = Idiom::Desktop;
+    #[cfg(feature = "mixed-pilot")]
+    crate::headless::mount_mixed_bundle(&mut config);
     Headless::start_controlled(config).unwrap()
 }
 
@@ -156,6 +158,15 @@ fn library_from_0_1_8(path: &Path) {
     store
         .schedule_recording(JobId(4711), &request, now())
         .unwrap();
+    for index in 0..8 {
+        let mut additional = request.clone();
+        additional.title = format!("Generated later program {index}");
+        additional.start += 3600 * (index + 1);
+        additional.end += 3600 * (index + 1);
+        store
+            .schedule_recording(JobId(4800 + index), &additional, now())
+            .unwrap();
+    }
     drop(store);
     let conn = rusqlite::Connection::open(path).unwrap();
     conn.execute(
@@ -239,6 +250,51 @@ fn the_first_launch_after_upgrading_runs_nothing_scheduled_and_tells_the_viewer_
     step(app.wait_for("text:/Generated weekly program · Generated channel · .* · Every week/"));
     step(app.wait_for("text:/Generated pending program · Generated channel · .* · Once/"));
     step(app.wait_for("text:/^Canceled ·/"));
+    step(app.wait_for("id:retired-schedules >> text:/\\+2$/"));
+    assert!(
+        !app.screen()
+            .matches("id:retired-schedules >> text:/Generated later program 6/")
+            .unwrap()
+    );
+    assert!(
+        !app.screen()
+            .matches("id:retired-schedules >> role:button")
+            .unwrap()
+    );
+    if cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        step(app.wait_for("id:tsx-recordings >> id:retired-schedules"));
+        assert_eq!(app.screen().count("id:retired-schedules").unwrap(), 1);
+        let list_id = |app: &Headless| {
+            let lists: Vec<_> = app
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .filter(|node| node.test_id.as_deref() == Some("recordings-list"))
+                .collect();
+            assert_eq!(lists.len(), 1);
+            lists[0].id
+        };
+        let list = list_id(&app);
+        step(app.press("label:/^Delete recording · Generated later program 7/"));
+        let dialog = "id:tsx-recordings >> id:recording-delete-confirmation";
+        step(app.wait_for(dialog));
+        assert!(
+            app.screen()
+                .layout_nodes()
+                .iter()
+                .all(|node| node.test_id.as_deref() != Some("retired-schedules"))
+        );
+        assert_eq!(list_id(&app), list);
+        assert!(
+            app.screen()
+                .accessibility(Some("id:recording-job >> nth=0"))
+                .unwrap()
+                .is_none()
+        );
+        step(app.press(&format!("{dialog} >> role:button[Cancel]")));
+        step(app.wait_for("id:tsx-recordings >> id:retired-schedules"));
+        assert_eq!(list_id(&app), list);
+    }
     // The recorder runs, yet the due job never starts.
     let store = crate::isolated::open_database(&database).unwrap();
     let job = store.recording_job(JobId(4711)).unwrap().unwrap();

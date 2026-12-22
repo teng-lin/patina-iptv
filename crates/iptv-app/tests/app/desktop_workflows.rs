@@ -3637,6 +3637,132 @@ fn mixed_settings_pages_route_other_and_cancel_vpn_import() {
     step(app.wait_for("id:tsx-settings >> id:row-vpn.enter_link"));
 }
 
+/// The TSX banner belongs to the live recording in this window. The
+/// native list survives confirmation and returning to the existing player.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_recording_return_banner_preserves_native_list_and_player() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    use iptv_core::recording::{JobId, Status};
+    let media = iptv_runtime::recordings::media_directory(&home.data_dir());
+    let mut fixture = start_with_store(
+        home,
+        |_| {},
+        3,
+        2,
+        Os::Linux,
+        |store| {
+            let id = JobId(890);
+            assert!(
+                store
+                    .transition_recording(id, Status::Scheduled, Status::Completed, 18800, "")
+                    .unwrap()
+            );
+            std::fs::create_dir_all(&media).unwrap();
+            std::fs::write(media.join("890.ts"), vec![0x47; 18800]).unwrap();
+            assert!(
+                store
+                    .transition_recording(JobId(891), Status::Scheduled, Status::Canceled, 0, "")
+                    .unwrap()
+            );
+        },
+    );
+    let app = &mut fixture.app;
+    let main = "id:app-ui";
+    let library = "id:app-ui >> id:recordings-screen";
+    let banner = format!("{library} >> id:tsx-recordings >> id:recording-return-to-player");
+    let dialog = format!("{library} >> id:tsx-recordings >> id:recording-delete-confirmation");
+    let deadline = Duration::from_secs(10);
+    open_window_rail_item(app, main, "Recordings");
+    step(app.wait_for(&format!("{library} >> id:recording-job")));
+    assert!(
+        !app.screen()
+            .matches("id:recording-return-to-player")
+            .unwrap()
+    );
+    step(app.press(&format!(
+        "{library} >> label:/^[^·]+ · Generated recording 01 ·/"
+    )));
+    step(app.wait_for_gone(library, deadline));
+    let playing = fixture
+        .seen
+        .wait(app, "recording source published", deadline, |state| {
+            state.has_published_source(0) && state.prop(0, "source")["live"] == false
+        });
+    let source = playing.prop(0, "source");
+    let opens = iptv_app::player_opens(0);
+    step(app.press(&format!("{main} >> label:Video")));
+    step(app.press(&format!("{main} >> id:play-bar-back")));
+    step(app.wait_for(&format!("{banner} >> text:Generated recording 01")));
+    assert_eq!(
+        app.screen().count("id:recording-return-to-player").unwrap(),
+        1
+    );
+    assert!(
+        app.screen()
+            .matches(&format!("{library} >> role:button[Return to playback]"))
+            .unwrap()
+    );
+    let list_id = |app: &Headless| {
+        let lists: Vec<_> = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .filter(|node| node.test_id.as_deref() == Some("recordings-list"))
+            .collect();
+        assert_eq!(lists.len(), 1);
+        lists[0].id
+    };
+    let list = list_id(app);
+    let replay = std::env::var_os("PATINA_RECORDINGS_REPLAY").is_some();
+    if replay {
+        step(app.press(&format!("{library} >> id:recordings-save-return")));
+        step(app.wait_for(&format!("{library} >> id:recordings-return-saved")));
+    }
+    step(app.press(&format!(
+        "{library} >> label:/^Delete recording · Generated recording 02/"
+    )));
+    step(app.wait_for(&format!("{dialog} >> role:button[Cancel]")));
+    assert!(
+        app.screen()
+            .layout_nodes()
+            .iter()
+            .all(|node| node.test_id.as_deref() != Some("recording-return-to-player"))
+    );
+    assert!(
+        app.screen()
+            .accessibility(Some(&format!("{library} >> id:recording-job >> nth=0")))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(list_id(app), list);
+    if replay {
+        step(app.press(&format!("{library} >> id:recordings-replay-return")));
+        step(app.wait_for(&format!("{library} >> id:recordings-return-replayed")));
+        assert!(app.screen().matches(&dialog).unwrap());
+        assert_eq!(list_id(app), list);
+    }
+    step(app.press(&format!("{dialog} >> role:button[Cancel]")));
+    step(app.wait_for(&format!("{banner} >> text:Generated recording 01")));
+    assert_eq!(list_id(app), list);
+    fixture
+        .seen
+        .never("return banner changed the recorded source", |state| {
+            state.prop(0, "source") != source
+        });
+    step(app.press(&banner));
+    step(app.wait_for_gone(library, deadline));
+    assert_eq!(iptv_app::player_opens(0), opens);
+    fixture
+        .seen
+        .never("return banner changed the recorded source", |state| {
+            state.prop(0, "source") != source
+        });
+}
+
 /// The higher quit confirmation must remove the Recordings scrim as well as the card.
 #[cfg(feature = "mixed-pilot")]
 #[test]

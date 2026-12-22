@@ -15,6 +15,7 @@ pub(crate) mod pilot;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     Close,
+    ReturnToPlayer(JobId),
     Row(JobId, RecordingAction),
     CancelDelete(DeleteChoice),
     ConfirmDelete(DeleteChoice),
@@ -38,6 +39,16 @@ impl Model {
     pub(crate) fn apply(self, action: Action) {
         match action {
             Action::Close => self.store.close(),
+            Action::ReturnToPlayer(id) => {
+                if self
+                    .store
+                    .playing_recorded()
+                    .is_some_and(|(playing, _)| playing == id)
+                    && self.store.read_screen(|s| s.delete_choice().is_none())
+                {
+                    self.store.return_to_player();
+                }
+            }
             Action::Row(id, action) => self.store.perform(id, action),
             Action::CancelDelete(choice) => self.store.cancel_delete(choice),
             Action::ConfirmDelete(choice) => self.store.confirm_delete(choice),

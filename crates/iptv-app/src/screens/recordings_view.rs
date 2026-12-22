@@ -225,20 +225,22 @@ fn retired_schedules(store: RecordingsStore, size: Scale) -> View {
             size,
             tr("These schedules were canceled. Recordings already made are kept."),
         ))
-        .child(ui_kit::caption(size, move || {
-            store.read_screen(|s| {
-                let mut lines = s
-                    .retired
-                    .iter()
-                    .take(RETIRED_LINES)
-                    .map(|r| retired_line(store, r))
-                    .collect::<Vec<_>>();
-                if s.retired.len() > RETIRED_LINES {
-                    lines.push(format!("+{}", s.retired.len() - RETIRED_LINES));
-                }
-                lines.join("\n")
-            })
-        }))
+        .child(ui_kit::caption(size, move || retired_lines(store)))
+}
+
+fn retired_lines(store: RecordingsStore) -> String {
+    store.read_screen(|s| {
+        let mut lines = s
+            .retired
+            .iter()
+            .take(RETIRED_LINES)
+            .map(|r| retired_line(store, r))
+            .collect::<Vec<_>>();
+        if s.retired.len() > RETIRED_LINES {
+            lines.push(format!("+{}", s.retired.len() - RETIRED_LINES));
+        }
+        lines.join("\n")
+    })
 }
 
 const RETIRED_LINES: usize = 8;
@@ -372,11 +374,6 @@ pub(crate) fn mixed_layer(
                                             PointerEvents::Auto
                                         }
                                     })
-                                    .child(rows::now_playing(store, touch, size))
-                                    .child(when(
-                                        move || store.read_screen(|s| !s.retired.is_empty()),
-                                        move || retired_schedules(store, size),
-                                    ))
                                     .child(recording_list(store, kit, touch, size))
                                     .child(
                                         ui_kit::caption(size, requirements(store))

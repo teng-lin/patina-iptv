@@ -25,7 +25,7 @@ impl Panel for Model {
         Model::visible(self)
     }
     fn paint(self, frame: &mut Self::Frame) {
-        self.paint_focus(frame);
+        self.paint_frame(frame);
     }
     fn project(self) -> Self::Projection {
         Model::project(self)

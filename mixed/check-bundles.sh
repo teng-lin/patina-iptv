@@ -314,7 +314,7 @@ PATINA_LAB_SLOTS=1 PATINA_PEER_LIBRARY_REPLAY=1 PATINA_MIXED_BUNDLE="$peer_libra
     "$bin" --exact desktop_workflows::peer_wizard_renderer_is_window_local_and_rejects_a_retired_mount \
     desktop_workflows::peer_backup_renderer_is_window_local_and_rejects_a_retired_mount --test-threads=1
 
-# Replay a captured confirmation after Cancel or a window closes and its surface is reused.
+# Replay a captured confirmation after Cancel or surface reuse, and Return during confirmation.
 recordings_probe="$dir/recordings-confirm-probe"
 mkdir -p "$recordings_probe/test-fixtures"
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$recordings_probe/"
@@ -326,6 +326,7 @@ sed -e 's|import { recordingsChrome } from "./Recordings";|import { recordingsCo
 "$cli" build "$recordings_probe/Lab.tsx" -o "$recordings_probe/bundle"
 recordings_peers=(
     desktop_workflows::recordings_controls_follow_the_reused_surface_and_close_only_their_own_window_panel
+    desktop_workflows::mixed_recording_return_banner_preserves_native_list_and_player
     desktop_workflows::recordings_replacement_window_rejects_the_retired_confirmation
 )
 check_workflows "$bin" "${recordings_peers[@]}"

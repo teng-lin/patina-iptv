@@ -1,4 +1,4 @@
-import { nativeModule, Text, View } from "nsh";
+import { Image, nativeModule, Text, View } from "nsh";
 
 import type { RecordingsActionItem, RecordingsFrame } from "./native";
 import { PATINA_THEME } from "./settingsTheme";
@@ -108,6 +108,9 @@ export function Recordings(panel: RecordingsFrame) {
     );
   }
 
+  const nowPlaying = panel.nowPlaying;
+  const retiredNotice = panel.retiredNotice;
+
   return (
     <View
       testID="recordings-pilot-header"
@@ -140,6 +143,30 @@ export function Recordings(panel: RecordingsFrame) {
           <View style={{ flexDirection: "row", gap: 8 }}>
             {panel.actions.map(actionButton)}
           </View>
+        </View>
+      ) : null}
+
+      {nowPlaying ? (
+        <View testID="recording-return-to-player" accessible role="button"
+          accessibilityLabel={nowPlaying.returnLabel}
+          onPress={() => send(nowPlaying.action)}
+          style={{ backgroundColor: "#2B343E", minHeight: 56, padding: 12,
+            flexDirection: "row", alignItems: "center", gap: 16 }}>
+          <Text style={{ fontSize: 15, color: "#E8EDF0" }}>{nowPlaying.returnLabel}</Text>
+          <Image accessible={false}
+            src={`data:image/svg+xml,${encodeURIComponent(nowPlaying.iconMarkup)}`}
+            style={{ width: 24, height: 24 }} />
+          <Text style={{ fontSize: 15, color: "#E8EDF0", flex: 1, numberOfLines: 1 }}>
+            {nowPlaying.title}
+          </Text>
+        </View>
+      ) : null}
+
+      {retiredNotice ? (
+        <View testID="retired-schedules" style={{ padding: 8, gap: 6 }}>
+          <Text style={{ fontSize: 16, color: "#E8EDF0" }}>{retiredNotice.title}</Text>
+          <Text style={{ fontSize: 14, color: "#94A3B8" }}>{retiredNotice.description}</Text>
+          <Text style={{ fontSize: 14, color: "#94A3B8" }}>{retiredNotice.lines}</Text>
         </View>
       ) : null}
     </View>
