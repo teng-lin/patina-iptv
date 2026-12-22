@@ -903,7 +903,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerRail?: JSX.Element;
   peerRail2?: JSX.Element;
   peerRail3?: JSX.Element;
-  sports?: JSX.Element;
+  renderSports?: (value: SportsFrame) => JSX.Element;
   renderGuideInspect?: (value: GuideInspectFrame) => JSX.Element;
   guideSources?: JSX.Element;
   guideSourcesModal?: JSX.Element;
@@ -1115,7 +1115,6 @@ export interface SettingsBridgeModule {
 export declare const SettingsBridge: SettingsBridgeModule;
 
 export interface SportsPilotModule {
-  frame(surface: number): Promise<Accessor<SportsFrame>>;
   send(command: SportsCommand): void;
 }
 

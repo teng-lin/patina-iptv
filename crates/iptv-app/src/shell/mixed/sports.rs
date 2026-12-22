@@ -1,11 +1,9 @@
 //! NSH transport only for the Sports Hub mixed-pilot slice.
-//! One slot per supported surface, one mount lease per opening.
+//! Each open Sports hub binds its renderer frame through a surface-specific mount lease.
 
 use crate::kit::facts::TouchHook;
-use crate::screens::sports_view::model::{
-    Model,
-    pilot::{SportsFrame, SportsProjection},
-};
+pub(crate) use crate::screens::sports_view::model::pilot::SportsFrame;
+use crate::screens::sports_view::model::{Model, pilot::SportsProjection};
 use nsh_core::prelude::*;
 
 #[derive(JsObject)]
@@ -35,8 +33,9 @@ impl Panel for Model {
         }
     }
 }
-pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
+pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<SportsFrame> {
     Sessions::bind(surface, model, Some(touch));
+    Sessions::<Model>::frame(surface as u32)
 }
 fn dispatch(command: SportsCommand) -> bool {
     let SportsCommand {
@@ -58,9 +57,6 @@ fn dispatch(command: SportsCommand) -> bool {
 pub struct SportsPilot;
 #[module]
 impl SportsPilot {
-    pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<SportsFrame> {
-        Sessions::<Model>::frame(surface)
-    }
     pub fn send(command: SportsCommand, _cx: &mut ModuleCx) {
         dispatch(command);
     }
@@ -604,5 +600,111 @@ mod tests {
             assert!(frame.get_untracked().scores_visible);
         });
         owner.dispose();
+    }
+
+    #[test]
+    fn peer_windows_isolate_sports_frames_preserve_privacy_and_survive_peer_reuse() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let (root, ()) = create_root(|| {
+            let _viewport = crate::kit::viewport::provide(Size::new(px(1280.0), px(800.0)));
+            let live = event("g-live", "Home", "Away", Some([102, 98]));
+            let seed = |store: SportsStore| {
+                store.publish(Some(Snapshot {
+                    events: vec![live.clone()],
+                    ..Default::default()
+                }));
+            };
+
+            let (main_store, _s0) = test_store();
+            let (peer_store, _s1) = test_store();
+            let (peer_reused_store, _s1b) = test_store();
+            seed(main_store);
+            seed(peer_store);
+            seed(peer_reused_store);
+
+            let (main_owner, main_frame) = create_root(|| {
+                let model = Model::mount(main_store, computed(|| false), computed(|| true));
+                bind(0, model, TouchHook::new(|| {}))
+            });
+            let (peer_owner, peer_frame) = create_root(|| {
+                let model = Model::mount(peer_store, computed(|| false), computed(|| true));
+                bind(1, model, TouchHook::new(|| {}))
+            });
+
+            let snap0 = main_frame.get_untracked();
+            let snap1 = peer_frame.get_untracked();
+            assert!(snap0.visible && snap1.visible);
+            assert_eq!(snap0.surface, 0);
+            assert_eq!(snap1.surface, 1);
+            assert_ne!(snap0.mount, snap1.mount);
+
+            // Privacy: scores default hidden on both main and peer frames.
+            assert!(!snap0.scores_visible && !snap1.scores_visible);
+            for text in [&snap0.focused_title, &snap1.focused_title] {
+                assert!(!text.contains("102") && !text.contains("98"));
+            }
+
+            let scores_action = |f: &SportsFrame| score_toggle_action(f).expect("scores control");
+
+            // Negative control: cross-surface stamp mismatch is rejected and leaves both untouched.
+            assert!(!dispatch(SportsCommand {
+                surface: 1,
+                mount: snap0.mount,
+                version: snap0.version,
+                action: scores_action(&snap0),
+            }));
+            assert!(!main_frame.get_untracked().scores_visible);
+            assert!(!peer_frame.get_untracked().scores_visible);
+
+            // Acting on peer surface 1 updates peer only; main surface 0 stays untouched.
+            assert!(dispatch(SportsCommand {
+                surface: snap1.surface,
+                mount: snap1.mount,
+                version: snap1.version,
+                action: scores_action(&snap1),
+            }));
+            assert!(peer_frame.get_untracked().scores_visible);
+            assert!(
+                !main_frame.get_untracked().scores_visible,
+                "untouched main window must keep scores hidden"
+            );
+
+            // Peer reuse with overlapping late cleanup on surface 1:
+            // mount replacement before disposing retired peer_owner.
+            let (reused_owner, reused_frame) = create_root(|| {
+                let model = Model::mount(peer_reused_store, computed(|| false), computed(|| true));
+                bind(1, model, TouchHook::new(|| {}))
+            });
+            let snap1_new = reused_frame.get_untracked();
+            assert_eq!(snap1_new.surface, 1);
+            assert_ne!(snap1_new.mount, snap1.mount);
+            assert!(!snap1_new.scores_visible);
+
+            // Disposing retired peer_owner must not clear the reused peer binding
+            // or allow retired stamps to act on the replacement.
+            peer_owner.dispose();
+            assert!(!dispatch(SportsCommand {
+                surface: snap1.surface,
+                mount: snap1.mount,
+                version: snap1.version,
+                action: scores_action(&snap1),
+            }));
+            assert!(!reused_frame.get_untracked().scores_visible);
+
+            // Replacement peer stamp works and still leaves main surface 0 untouched.
+            assert!(dispatch(SportsCommand {
+                surface: snap1_new.surface,
+                mount: snap1_new.mount,
+                version: snap1_new.version,
+                action: scores_action(&snap1_new),
+            }));
+            assert!(reused_frame.get_untracked().scores_visible);
+            assert!(!main_frame.get_untracked().scores_visible);
+
+            reused_owner.dispose();
+            main_owner.dispose();
+        });
+        root.dispose();
     }
 }

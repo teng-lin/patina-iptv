@@ -13,7 +13,7 @@ import { pickerChromeRenderers } from "./PickerChrome";
 import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
 import { recordingsChrome } from "./Recordings";
 import { RemoteEditor } from "./RemoteEditor";
-import { Sports, sportsFrame } from "./Sports";
+import { sportsChrome } from "./Sports";
 import { Wizard } from "./Wizard";
 import { searchChromeRenderers } from "./Search";
 import type { RemoteEditorCommand, SearchCommand } from "./native";
@@ -28,7 +28,7 @@ const {
 export async function mountMobileScreens() {
   const [
     backup, guideRepair, guideSources, playlists, wizard,
-    sportsMain, mainSettings,
+    mainSettings,
     customGroups, remoteEditor,
     rail,
   ] = await Promise.all([
@@ -37,7 +37,6 @@ export async function mountMobileScreens() {
     GuideSourcesPilot.frame(0),
     PlaylistsPilot.frame(0),
     WizardPilot.frame(0),
-    sportsFrame(0),
     SettingsBridge.frame(0),
     customGroupsFrame(),
     RemoteEditorPilot.frame(),
@@ -101,11 +100,7 @@ export async function mountMobileScreens() {
         renderSearchHint={search.hint}
         renderSearchHistory={search.history}
         renderSearchResults={search.results}
-        sports={
-          <View testID="tsx-sports" style={{ flex: 1 }}>
-            {() => Sports(sportsMain())}
-          </View>
-        }
+        renderSports={sportsChrome}
         renderRecordings={recordingsChrome}
         renderSettings={({ surface }) =>
           surface === 0 ? (

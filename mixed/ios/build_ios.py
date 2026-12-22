@@ -19,7 +19,8 @@ from preflight import NSH, ROOT, SHIPPED_FEATURES, app_feature_problems, fixture
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
     DESKTOP_NAVIGATION_MARKERS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS, EDITOR_TSX,
-    LIBRARY_PEER_MARKERS, LIBRARY_TSX, NAVIGATION_RENDERER_PROPS, NAVIGATION_TSX, slot_bundle_problems,
+    LIBRARY_PEER_MARKERS, LIBRARY_TSX, NAVIGATION_RENDERER_PROPS, NAVIGATION_TSX,
+    SPORTS_STALE_MARKERS, slot_bundle_problems,
 )
 
 
@@ -40,6 +41,7 @@ SCREENS_MARKERS = (
     "tsx-search-results", "tsx-sports", "tsx-recordings",
     "renderRecordings",
     "renderGuideInspect",
+    "renderSports",
     "renderSearchTitle", "renderSearchControls", "renderSearchHint",
     "renderSearchHistory", "renderSearchResults",
     *EDITOR_RENDERER_PROPS,
@@ -92,7 +94,7 @@ def bundle_ui(cli, staging, config, *, screens=False):
 def check_bundle(bundle, *, screens=False):
     js = (bundle / "bundle.js").read_text()
     required = ("patina/desktop", "SettingsBridge", "renderSettings", "tsx-settings")
-    forbidden = DESKTOP_MARKERS
+    forbidden = DESKTOP_MARKERS + SPORTS_STALE_MARKERS
     if screens:
         required += SCREENS_MARKERS
     else:

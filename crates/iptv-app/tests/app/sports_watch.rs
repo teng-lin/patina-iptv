@@ -3105,7 +3105,7 @@ fn mixed_sports_renders_events_and_routes_score_visibility() {
         false,
         two_live_games(crate::support::now(), true),
         |_, _| {},
-        |_| {},
+        crate::headless::configure_mobile_editor,
     );
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
@@ -3228,4 +3228,97 @@ fn mixed_sports_renders_header_status_and_routes_hub_controls() {
     step(app.wait_for("id:tsx-sports >> id:sports-header"));
     step(app.press(toggle));
     step(app.wait_for("id:tsx-sports >> text:Hide scores"));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_sports_keeps_peer_navigation_local_and_survives_surface_reuse() {
+    use nsh_core::platform::{Idiom, Os};
+
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        two_live_games(crate::support::now(), true),
+        |_, _| {},
+        |config| {
+            config.environment.os = Os::Linux;
+            config.environment.idiom = Idiom::Desktop;
+        },
+    );
+    let app = &mut fixture.app;
+    let projected = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    const MAIN: &str = "id:app-ui";
+    const PEER: &str = "id:auxiliary-player-1";
+    const REPLACEMENT: &str = "id:auxiliary-player-2";
+
+    let open = |app: &mut Headless, window| {
+        let item = format!("{window} >> id:navigation-rail >> label:Sports hub");
+        let groups = format!("{window} >> id:guide-corner-back >> label:Groups");
+        if !app.screen().matches(&item).unwrap() && app.screen().matches(&groups).unwrap() {
+            step(app.press(&groups));
+        }
+        step(app.press(&item));
+    };
+    let control = |window, label| {
+        let section = if projected { " >> id:tsx-sports" } else { "" };
+        format!("{window} >> id:sports-screen{section} >> text:{label}")
+    };
+    let sports_ready = |app: &mut Headless, window| {
+        step(app.wait_for(&format!("{window} >> id:sports-game >> text:/Northport/")));
+    };
+
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+    open(app, PEER);
+    sports_ready(app, PEER);
+    let peer_show = control(PEER, "Show scores");
+    step(app.wait_for(&peer_show));
+    if !projected {
+        assert!(
+            !app.screen()
+                .matches("id:auxiliary-player-1 >> id:tsx-sports")
+                .unwrap()
+        );
+    }
+    open(app, MAIN);
+    sports_ready(app, MAIN);
+    let main_show = control(MAIN, "Show scores");
+    step(app.wait_for(&main_show));
+
+    // Score visibility is shared. Opening Search is local to its Sports window.
+    step(app.press(&peer_show));
+    step(app.wait_for(&control(PEER, "Hide scores")));
+    step(app.wait_for(&control(MAIN, "Hide scores")));
+    step(app.press(&control(PEER, "Search")));
+    let peer_search = "id:auxiliary-player-1 >> id:search-screen";
+    step(app.wait_for(peer_search));
+    if projected {
+        step(app.wait_for_gone(&control(PEER, "Hide scores"), WAIT));
+    }
+    step(app.wait_for(&control(MAIN, "Hide scores")));
+    assert!(
+        !app.screen()
+            .matches("id:app-ui >> id:search-screen")
+            .unwrap()
+    );
+    step(app.press("id:auxiliary-player-1 >> id:search-screen >> id:tsx-search-close"));
+    step(app.wait_for_gone(peer_search, WAIT));
+    step(app.wait_for(&control(PEER, "Hide scores")));
+
+    step(app.press_window_close("player-window-1"));
+    step(app.wait_for_gone(PEER, WAIT));
+    step(app.wait_for(&control(MAIN, "Hide scores")));
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-2 >> id:guide-ui"));
+    open(app, REPLACEMENT);
+    sports_ready(app, REPLACEMENT);
+    step(app.press(&control(REPLACEMENT, "Hide scores")));
+    step(app.wait_for(&control(REPLACEMENT, "Show scores")));
+    step(app.wait_for(&main_show));
 }

@@ -1222,7 +1222,7 @@ fn ui_layers(
                         #[cfg(feature = "mixed-screens")]
                         {
                             crate::screens::sports_view::mixed_layer(
-                                crate::mixed::sports_slot(sports_surface),
+                                crate::mixed::sports_renderer(),
                                 move |model| {
                                     crate::mixed::bind_sports(sports_surface, model, touch)
                                 },

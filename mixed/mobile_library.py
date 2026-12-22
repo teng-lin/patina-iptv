@@ -1,6 +1,8 @@
 """Slot and bridge expectations shared by the opt-in mixed-screens checks."""
 import re
 
+SPORTS_STALE_MARKERS = ("sportsFrame", "SportsPilot.frame", "peerSports", "tsx-peer-sports")
+
 LIBRARY_TSX = (
     "Backup.tsx", "GuideInspect.tsx", "GuideRepair.tsx", "GuideSources.tsx",
     "LibraryPanel.tsx", "Playlists.tsx", "Wizard.tsx",

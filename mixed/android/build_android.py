@@ -16,7 +16,7 @@ from mixed.mobile_library import (
     DESKTOP_NAVIGATION_MARKERS, EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS,
     LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS, LIBRARY_RENDERER_PROP, LIBRARY_VIEW_SLOTS,
     MOBILE_MARKERS, MOBILE_SLOT_BRIDGE_DEPS, MOBILE_SLOTS, MOBILE_VIEW_SLOTS,
-    NAVIGATION_FRAME_CALLS, NAVIGATION_RENDERER_PROPS, slot_bundle_problems,
+    NAVIGATION_FRAME_CALLS, NAVIGATION_RENDERER_PROPS, SPORTS_STALE_MARKERS, slot_bundle_problems,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -133,6 +133,7 @@ def check_app_entry(
             "settings=",
             "recordings=",
             "RecordingsPilot.frame(",
+            "sports=", *SPORTS_STALE_MARKERS,
             "PickerChrome.guideFrame(", "PickerChrome.channelFrame(",
             "guideAssignTitle=", "guideAssignActions=",
             "channelPickerTitle=", "channelPickerActions=",
@@ -148,16 +149,16 @@ def check_app_entry(
             "./Sports",
             "SettingsBridge.frame(0)",
             "recordingsChrome",
-            "sportsFrame(0)",
+            "sportsChrome",
             "SearchPilot.send",
             "searchChromeRenderers",
             "menuChromeRenderers",
             "pickerChromeRenderers",
             "MixedRoot",
             "tsx-settings",
-            "tsx-sports",
             "renderSettings=",
             "renderRecordings=",
+            "renderSports={sportsChrome}",
             "renderSearchTitle=",
             "renderSearchControls=",
             "renderSearchHint=",
@@ -183,6 +184,9 @@ def check_app_entry(
             "channels=",
             "sports=",
             "settings=",
+            "renderSports=",
+            "sportsChrome", "SportsPilot", "tsx-sports",
+            *SPORTS_STALE_MARKERS,
             "recordings=",
             "renderRecordings=",
             "recordingsChrome",
@@ -269,6 +273,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "renderSettings",
             "renderRecordings",
             "renderGuideInspect",
+            "renderSports",
             "renderSearchTitle",
             "renderSearchControls",
             "renderSearchHint",
@@ -286,6 +291,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "NativeChannelList",
             "renderDescription",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
+            *SPORTS_STALE_MARKERS,
         )
     else:
         required_tokens = (
@@ -308,7 +314,9 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             *EDITOR_RENDERER_PROPS,
             *NAVIGATION_RENDERER_PROPS,
             "renderDescription",
+            "renderSports", "SportsPilot", "tsx-sports",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
+            *SPORTS_STALE_MARKERS,
         )
     for required in required_tokens:
         if required not in bundle:

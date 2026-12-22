@@ -15,7 +15,7 @@ import { Rail, railFrame } from "./Rail";
 import { RemoteEditor } from "./RemoteEditor";
 import { Confirmation } from "./Confirmation";
 import { chooserSlot } from "./Chooser";
-import { Sports, sportsFrame } from "./Sports";
+import { sportsChrome } from "./Sports";
 import { Updates } from "./Updates";
 import { Wizard } from "./Wizard";
 import { organizationChrome } from "./Organization";
@@ -63,7 +63,6 @@ const [
   updatesNotes,
   quitDialog,
   recoveryDialog,
-  sportsMain,
   mainGuideSources,
   peerGuideSources,
   peerGuideSources2,
@@ -97,7 +96,6 @@ const [
   UpdatesPilot.frame(),
   DialogPilot.quitFrame(),
   DialogPilot.recoveryFrame(),
-  sportsFrame(0),
   GuideSourcesPilot.frame(0),
   GuideSourcesPilot.frame(1),
   GuideSourcesPilot.frame(2),
@@ -181,7 +179,7 @@ mount(() => {
         renderSearchHint={search.hint}
         renderSearchHistory={search.history}
         renderSearchResults={search.results}
-        sports={<View testID="tsx-sports" style={{flex:1}}>{() => Sports(sportsMain())}</View>}
+        renderSports={sportsChrome}
         renderGuideInspect={guideInspectChrome}
         guideSources={<View testID="tsx-guide-sources">{() => GuideSourcesHeader(mainGuideSources())}</View>}
         guideSourcesModal={<View testID="tsx-guide-sources-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(mainGuideSources())}</View>}

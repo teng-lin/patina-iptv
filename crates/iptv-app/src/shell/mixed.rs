@@ -78,7 +78,7 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub peer_rail_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub sports: Prop<Option<Slot>>,
+    pub render_sports: Prop<Option<Renderer<sports::SportsFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_guide_inspect: Prop<Option<Renderer<guide_inspect::Frame>>>,
     #[cfg(feature = "mixed-screens")]
@@ -500,8 +500,9 @@ pub(crate) fn settings_renderer() -> Option<Prop<Option<Renderer<SettingsSurface
 #[cfg(feature = "mixed-screens")]
 pub(crate) use sports::bind as bind_sports;
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn sports_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
-    primary_slot(surface, |p| p.sports)
+pub(crate) fn sports_renderer() -> Option<Prop<Option<Renderer<sports::SportsFrame>>>> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_sports))
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use device_sync::bind as bind_device_sync;
