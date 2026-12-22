@@ -94,11 +94,26 @@ python3 mixed/linux/rollback_check.py \
   --native-binary target/debug/iptv-app
 ```
 
+For the opt-in release screens binary (`mixed/Lab.tsx` with sibling
+`artifact.json`), pass `--screens`:
+
+```sh
+NSH_CLI="$HOME/src/nsh-patina/target/release/nsh" \
+PATINA_MPV_LIB="$HOME/src/patina-iptv/target/mpv-runtime-linux/lib" \
+python3 mixed/linux/rollback_check.py --screens \
+  --mixed-binary target/mixed-desktop-screens-release/patina \
+  --native-binary <native-patina-binary>
+```
+
 Packages both binaries into separate relocatable tarballs, extracts both into
 fresh roots, and launches TSX first then native Rust second against one shared
 disposable synthetic profile (admissible seeded `settings.json`, private `Xvfb`,
-private `dbus-run-session`, disposable `gnome-keyring-daemon`). It checks only
-startup/store-open logs and post-launch artifact presence.
+private `dbus-run-session`, disposable `gnome-keyring-daemon`). With `--screens`,
+the checker compiles `mixed/Lab.tsx`, verifies the release `artifact.json`
+metadata and binary/bundle SHA-256 digests against a private snapshot, and
+verifies that `--native-binary` embeds neither TSX variant (`tsx-root-mixed-ui-v1`
+nor `tsx-root-mixed-screens-v1`). Both modes check only startup/store-open logs
+and post-launch artifact presence.
 
 **Not verified by this smoke check**: playlist import, forward or native
 renderer settings edits, persisted settings readback, post-edit native restart,
