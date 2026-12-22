@@ -141,7 +141,15 @@ class Parts(unittest.TestCase):
         for name in ("app-tests", "core-tests"):
             argv = parts[name]
             with self.subTest(step=name):
-                self.assertEqual(argv[:len(prefix)], prefix)
+                expected_prefix = (
+                    [
+                        checks.MIXED_APP_FEATURES if token == checks.COVERAGE_FEATURES else token
+                        for token in prefix
+                    ]
+                    if name == "app-tests"
+                    else prefix
+                )
+                self.assertEqual(argv[:len(expected_prefix)], expected_prefix)
                 # Only the scenario harnesses add Linux's thread count.
                 self.assertEqual(argv[argv.index("--"):],
                                  [*options, *(["--test-threads", "6"] if name == "app-tests" else [])])
@@ -156,6 +164,26 @@ class Parts(unittest.TestCase):
         self.assertEqual(selected_tests(parts["core-tests"], "--bin"), checks.tested_binaries())
         self.assertEqual(selected_tests(parts["app-tests"], "--bin"), [])
         self.assertNotIn("--bins", parts["core-tests"])
+
+    def test_linux_app_part_unifies_mixed_pilot_across_app_harness_steps(self):
+        for tier in ("pr", "full"):
+            app_steps = {check["name"]: check["argv"] for check in checks.plan(tier=tier, host="linux", part="app")}
+            core_steps = {check["name"]: check["argv"] for check in checks.plan(tier=tier, host="linux", part="core")}
+            for name in ("app-tests", "busy-guide-navigation", "busy-store-reader",
+                         "native-gtk-lifecycle", "native-gtk-back-input"):
+                argv = app_steps[name]
+                self.assertEqual(argv[argv.index("--features") + 1], checks.MIXED_APP_FEATURES, (tier, name))
+            self.assertEqual(
+                core_steps["core-tests"][core_steps["core-tests"].index("--features") + 1],
+                checks.COVERAGE_FEATURES,
+            )
+        for host in ("macos", "windows"):
+            app_steps = {check["name"]: check["argv"] for check in checks.plan(tier="full", host=host, part="app")}
+            self.assertEqual(
+                app_steps["app-tests"][app_steps["app-tests"].index("--features") + 1],
+                checks.COVERAGE_FEATURES,
+                host,
+            )
 
     def test_integration_tests_follow_cargo_discovery(self):
         with tempfile.TemporaryDirectory() as directory:

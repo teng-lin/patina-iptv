@@ -88,6 +88,7 @@ python3 tools/ci/test-native-candidates.py
 python3 tools/mpv-runtime-ios/test_build.py
 python3 tools/ci/test-check-parity.py
 python3 tools/ci/test-check-plan.py
+python3 tools/ci/test-mixed-settings-smoke.py
 python3 tools/ci/test-coupling-report.py
 python3 tools/ci/test-coupling-study.py
 python3 tools/ci/test-interface-catalog.py

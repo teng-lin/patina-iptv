@@ -880,6 +880,14 @@ class Workflows(unittest.TestCase):
             text = (ROOT / f".github/workflows/{name}.yml").read_text()
             self.assertIn("IPTV_DENY_ADVISORIES: ${{ inputs.advisories }}", text, name)
 
+    def test_linux_app_lane_reuses_mixed_harness_for_tsx_settings_smoke(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn("uses: ./.github/actions/nsh-cli\n        if: matrix.part == 'app'", ci)
+        self.assertIn("python3 tools/ci/mixed-settings-smoke.py", ci)
+        self.assertIn('--harness-manifest "$RUNNER_TEMP/patina-harnesses.json"', ci)
+        self.assertIn('--bundle-dir "$RUNNER_TEMP/mixed-smoke"', ci)
+        self.assertIn('if [ "$PART" = app ]; then extra=(--app-features mixed-pilot); fi', ci)
+
     def test_gate_has_checks_read_and_token_to_diagnose_unacquired_macos_runners(self):
         validation = (ROOT / ".github/workflows/validation.yml").read_text()
         permissions = validation.split("\npermissions:\n", 1)[1].split("\nconcurrency:\n", 1)[0]

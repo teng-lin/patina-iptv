@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Run the Linux TSX Settings headless smoke and isolated native controls.
+
+Reuses the compiled `app` test binary from `IPTV_CI_HARNESSES` (built once by
+`check-plan.py` with `iptv-app/mixed-pilot`) and a single compiled `mixed/App.tsx`
+bundle, proving exact test execution counts and fail-closed native fallback
+controls with zero duplicate Cargo builds.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_NSH = ROOT.parent / "nsh-patina/target/release/nsh"
+
+POSITIVE_TSX_SETTINGS_TESTS = (
+    "desktop_workflows::mixed_settings_types_follow_registry",
+    "cov_settings_screen::menus_favorites_and_settings",
+    "device_settings::frame_rate_matching_is_an_android_tv_advanced_row_that_says_when_the_tv_forbids_it",
+    "keyboard_remote_settings::handheld_replay_jumps_are_editable_in_advanced_without_connected_keys",
+    "keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings",
+    "keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once",
+    "keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key",
+)
+NATIVE_REJECT_CONTROL = (
+    "cov_settings_screen::settings_renderer_assertion_rejects_native_fallback_when_tsx_expected"
+)
+FALLBACK_CONTROL_TEST = (
+    "device_settings::frame_rate_matching_is_an_android_tv_advanced_row_that_says_when_the_tv_forbids_it"
+)
+FALLBACK_ERROR_MARKER = "expected production mixed TSX Settings renderer"
+RENDER_SETTINGS_PROP = "renderSettings={settingsRenderer(frames)}"
+
+PASSED_LINE = re.compile(r"^test (\S+) \.\.\. ok$")
+SUMMARY_LINE = re.compile(
+    r"^test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored; \d+ measured; \d+ filtered out"
+)
+
+
+def verify_exact_libtest_run(output: str, expected_tests: tuple[str, ...] | list[str]) -> list[str]:
+    """Prove libtest executed and passed every expected test with exact counts."""
+    errors: list[str] = []
+    expected = list(expected_tests)
+    passed_names: list[str] = []
+    summary_counts: tuple[int, int, int] | None = None
+    for raw in output.splitlines():
+        line = raw.strip()
+        if match := PASSED_LINE.match(line):
+            passed_names.append(match.group(1))
+        elif match := SUMMARY_LINE.match(line):
+            summary_counts = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+    missing = [name for name in expected if name not in passed_names]
+    extra = [name for name in passed_names if name not in expected]
+    if missing:
+        errors.append(f"missing expected passing test(s): {missing}")
+    if extra:
+        errors.append(f"unexpected passing test(s): {extra}")
+    if len(passed_names) != len(set(passed_names)):
+        errors.append(f"duplicate passing test entries: {passed_names}")
+    if summary_counts is None:
+        errors.append("missing libtest 'test result: ok.' summary line")
+    else:
+        passed, failed, ignored = summary_counts
+        if passed != len(expected) or failed != 0 or ignored != 0:
+            errors.append(
+                f"expected {len(expected)} passed, 0 failed, 0 ignored; "
+                f"got {passed} passed, {failed} failed, {ignored} ignored"
+            )
+    return errors
+
+
+def _resolve_app_bin(app_bin: Path | None, manifest: Path | None) -> Path:
+    if app_bin is not None:
+        resolved = app_bin
+    elif manifest is not None:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        if "app" not in data or not data["app"]:
+            raise ValueError(f"harness manifest {manifest} does not contain an 'app' executable")
+        resolved = Path(data["app"])
+    else:
+        raise ValueError("either --app-bin or --harness-manifest is required")
+    if not resolved.is_file():
+        raise FileNotFoundError(f"app test executable not found: {resolved}")
+    return resolved
+
+
+def _clean_env(base_env: dict[str, str], **overrides: str) -> dict[str, str]:
+    env = dict(base_env)
+    for key in ("PATINA_MIXED_BUNDLE", "PATINA_NATIVE_SETTINGS", "PATINA_LAB_SLOTS"):
+        env.pop(key, None)
+    env.update(overrides)
+    return env
+
+
+def _run_captured(argv: list[str], *, cwd: Path, env: dict[str, str], runner=subprocess.run):
+    result = runner(
+        argv,
+        cwd=cwd,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if result.stdout:
+        print(result.stdout, end="", flush=True)
+    if result.stderr:
+        print(result.stderr, end="", file=sys.stderr, flush=True)
+    return result
+
+
+def _prepare_bundle(
+    nsh: Path,
+    bundle_dir: Path,
+    reuse_bundle: Path | None,
+    *,
+    root: Path,
+    env: dict[str, str],
+    runner=subprocess.run,
+) -> Path:
+    if reuse_bundle is not None:
+        if not reuse_bundle.is_file() or reuse_bundle.stat().st_size == 0:
+            raise FileNotFoundError(f"reused bundle missing or empty: {reuse_bundle}")
+        return reuse_bundle
+    if not nsh.is_file():
+        raise FileNotFoundError(f"nsh CLI not found: {nsh}")
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    for argv in (
+        [str(nsh), "check", "mixed/App.tsx"],
+        [str(nsh), "build", "mixed/App.tsx", "-o", str(bundle_dir)],
+    ):
+        res = _run_captured(argv, cwd=root, env=env, runner=runner)
+        if res.returncode != 0:
+            raise RuntimeError(f"command failed ({res.returncode}): {' '.join(argv)}")
+    bundle = bundle_dir / "bundle.js"
+    if not bundle.is_file() or bundle.stat().st_size == 0:
+        raise FileNotFoundError(f"built bundle missing or empty: {bundle}")
+    return bundle
+
+
+def _build_stripped_fallback_bundle(
+    nsh: Path,
+    bundle_dir: Path,
+    *,
+    root: Path,
+    env: dict[str, str],
+    runner=subprocess.run,
+) -> Path:
+    if not nsh.is_file():
+        raise FileNotFoundError(f"nsh CLI not found: {nsh}")
+    app_tsx = (root / "mixed/App.tsx").read_text(encoding="utf-8")
+    if RENDER_SETTINGS_PROP not in app_tsx:
+        raise ValueError(f"expected {RENDER_SETTINGS_PROP!r} in mixed/App.tsx")
+    fallback_dir = bundle_dir / "fallback-src"
+    fallback_dir.mkdir(parents=True, exist_ok=True)
+    # Build inside a temp copy next to mixed/ sources so relative imports resolve.
+    for path in (root / "mixed").iterdir():
+        if path.is_file() and path.suffix in (".ts", ".tsx", ".json"):
+            target = fallback_dir / path.name
+            if path.name == "App.tsx":
+                target.write_text(app_tsx.replace(RENDER_SETTINGS_PROP, ""), encoding="utf-8")
+            else:
+                target.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    out_dir = bundle_dir / "fallback-out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    argv = [str(nsh), "build", str(fallback_dir / "App.tsx"), "-o", str(out_dir)]
+    res = _run_captured(argv, cwd=root, env=env, runner=runner)
+    if res.returncode != 0:
+        raise RuntimeError(f"failed to build stripped fallback bundle ({res.returncode})")
+    bundle = out_dir / "bundle.js"
+    if not bundle.is_file() or bundle.stat().st_size == 0:
+        raise FileNotFoundError(f"stripped fallback bundle missing or empty: {bundle}")
+    return bundle
+
+
+def run_smoke(
+    *,
+    app_bin: Path,
+    bundle_dir: Path,
+    nsh: Path = DEFAULT_NSH,
+    reuse_bundle: Path | None = None,
+    test_threads: int = 1,
+    root: Path = ROOT,
+    base_env: dict[str, str] | None = None,
+    runner=subprocess.run,
+) -> int:
+    env = dict(os.environ if base_env is None else base_env)
+    bundle = _prepare_bundle(nsh, bundle_dir, reuse_bundle, root=root, env=env, runner=runner)
+
+    # 1. Normal TSX Settings positive smoke (exact count + names).
+    print("==> TSX Settings positive smoke", flush=True)
+    tsx_argv = [
+        str(app_bin),
+        f"--test-threads={test_threads}",
+        "--exact",
+        *POSITIVE_TSX_SETTINGS_TESTS,
+    ]
+    tsx_res = _run_captured(
+        tsx_argv,
+        cwd=root,
+        env=_clean_env(env, PATINA_MIXED_BUNDLE=str(bundle)),
+        runner=runner,
+    )
+    if tsx_res.returncode != 0:
+        print(f"TSX Settings positive smoke failed (exit {tsx_res.returncode})", file=sys.stderr)
+        return tsx_res.returncode or 1
+    if errors := verify_exact_libtest_run(tsx_res.stdout, POSITIVE_TSX_SETTINGS_TESTS):
+        for err in errors:
+            print(f"TSX Settings execution proof failed: {err}", file=sys.stderr)
+        return 1
+
+    # 2. Isolated native control: TSX renderer assertion rejects native fallback.
+    print("==> Isolated native control (reject native fallback)", flush=True)
+    native_argv = [str(app_bin), "--test-threads=1", "--exact", NATIVE_REJECT_CONTROL]
+    native_res = _run_captured(native_argv, cwd=root, env=_clean_env(env), runner=runner)
+    if native_res.returncode != 0:
+        print(f"Native reject control failed (exit {native_res.returncode})", file=sys.stderr)
+        return native_res.returncode or 1
+    if errors := verify_exact_libtest_run(native_res.stdout, (NATIVE_REJECT_CONTROL,)):
+        for err in errors:
+            print(f"Native reject control execution proof failed: {err}", file=sys.stderr)
+        return 1
+
+    # 3. Stripped bundle negative control + explicit PATINA_NATIVE_SETTINGS=1 control.
+    print("==> Stripped bundle negative control & explicit native fallback", flush=True)
+    fallback_bundle = _build_stripped_fallback_bundle(
+        nsh, bundle_dir, root=root, env=env, runner=runner
+    )
+    control_argv = [str(app_bin), "--test-threads=1", "--exact", FALLBACK_CONTROL_TEST]
+    neg_res = _run_captured(
+        control_argv,
+        cwd=root,
+        env=_clean_env(env, PATINA_MIXED_BUNDLE=str(fallback_bundle)),
+        runner=runner,
+    )
+    combined_neg = f"{neg_res.stdout}\n{neg_res.stderr}"
+    if neg_res.returncode == 0:
+        print(
+            "NEGATIVE CONTROL FAILED: stripped bundle without renderSettings unexpectedly passed",
+            file=sys.stderr,
+        )
+        return 1
+    if FALLBACK_ERROR_MARKER not in combined_neg:
+        print(
+            f"NEGATIVE CONTROL FAILED: expected diagnostic {FALLBACK_ERROR_MARKER!r} not found",
+            file=sys.stderr,
+        )
+        return 1
+
+    optin_res = _run_captured(
+        control_argv,
+        cwd=root,
+        env=_clean_env(
+            env,
+            PATINA_MIXED_BUNDLE=str(fallback_bundle),
+            PATINA_NATIVE_SETTINGS="1",
+        ),
+        runner=runner,
+    )
+    if optin_res.returncode != 0:
+        print(
+            f"Explicit native fallback control failed (exit {optin_res.returncode})",
+            file=sys.stderr,
+        )
+        return optin_res.returncode or 1
+    if errors := verify_exact_libtest_run(optin_res.stdout, (FALLBACK_CONTROL_TEST,)):
+        for err in errors:
+            print(f"Explicit native fallback execution proof failed: {err}", file=sys.stderr)
+        return 1
+
+    print(
+        f"TSX Settings smoke OK: {len(POSITIVE_TSX_SETTINGS_TESTS)} TSX positive + "
+        "1 native reject control + 1 stripped-bundle negative control + "
+        "1 explicit native fallback control.",
+        flush=True,
+    )
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--harness-manifest", type=Path, help="IPTV_CI_HARNESSES JSON manifest")
+    parser.add_argument("--app-bin", type=Path, help="Direct path to compiled app test binary")
+    parser.add_argument(
+        "--bundle-dir",
+        type=Path,
+        required=True,
+        help="Directory for compiled TSX Settings bundle and fallback control artifacts",
+    )
+    parser.add_argument(
+        "--bundle",
+        type=Path,
+        default=None,
+        help="Reuse an already compiled mixed/App.tsx bundle.js instead of building it",
+    )
+    parser.add_argument("--nsh", type=Path, default=DEFAULT_NSH, help="Pinned nsh CLI executable")
+    parser.add_argument("--test-threads", type=int, default=1)
+    args = parser.parse_args(argv)
+    if args.test_threads < 1:
+        parser.error("--test-threads must be positive")
+    try:
+        app_bin = _resolve_app_bin(args.app_bin, args.harness_manifest)
+        return run_smoke(
+            app_bin=app_bin,
+            bundle_dir=args.bundle_dir,
+            nsh=args.nsh,
+            reuse_bundle=args.bundle,
+            test_threads=args.test_threads,
+        )
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"mixed-settings-smoke error: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
