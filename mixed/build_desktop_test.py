@@ -256,26 +256,24 @@ class DesktopArtifact(unittest.TestCase):
     def _screens_deps(self):
         return self.dep.read_text()
 
-    def test_options_resolution_always_selects_screens_and_keeps_flag_compatibility(self):
-        self.assertEqual(resolve_options([], {}), ("debug", True))
-        self.assertEqual(resolve_options(["--screens"], {}), ("debug", True))
-        self.assertEqual(resolve_options(["--release"], {}), ("release", True))
-        self.assertEqual(resolve_options(["--screens", "--release"], {}), ("release", True))
+    def test_options_resolution_returns_profile_and_keeps_screens_flag_compatibility(self):
+        self.assertEqual(resolve_options([], {}), "debug")
+        self.assertEqual(resolve_options(["--screens"], {}), "debug")
+        self.assertEqual(resolve_options(["--release"], {}), "release")
+        self.assertEqual(resolve_options(["--screens", "--release"], {}), "release")
         self.assertEqual(
             resolve_options(["--profile", "release", "--screens"], {}),
-            ("release", True),
+            "release",
         )
         self.assertEqual(
             resolve_options(["--screens"], {"PATINA_MIXED_PROFILE": "release"}),
-            ("release", True),
+            "release",
         )
 
-    def test_build_plan_always_uses_screens_and_rejects_explicit_false(self):
+    def test_build_plan_always_uses_screens_and_rejects_obsolete_screens_arg(self):
         screens_debug = build_plan("Linux", "x86_64", "debug", root=self.root)
         screens_release = build_plan("Linux", "x86_64", "release", root=self.root)
-        compat_debug = build_plan("Linux", "x86_64", "debug", root=self.root, screens=True)
 
-        self.assertEqual(screens_debug, compat_debug)
         self.assertEqual(screens_debug["entry"], "mixed/Lab.tsx")
         self.assertEqual(screens_release["entry"], "mixed/Lab.tsx")
 
@@ -289,27 +287,27 @@ class DesktopArtifact(unittest.TestCase):
         self.assertNotIn("--release", screens_debug["cargo_cmd"])
         self.assertIn("--release", screens_release["cargo_cmd"])
         for plan in (screens_debug, screens_release):
-            self.assertTrue(plan["screens"])
+            self.assertNotIn("screens", plan)
             self.assertIn("mixed-screens", plan["cargo_cmd"])
             self.assertNotIn("mixed-ui", plan["cargo_cmd"])
             self.assertNotIn("mixed-pilot", plan["cargo_cmd"])
             self.assertNotIn("test-support", plan["cargo_cmd"])
 
-        with self.assertRaisesRegex(ValueError, "retired"):
-            build_plan("Linux", "x86_64", "debug", root=self.root, screens=False)
+        for obsolete in (False, True):
+            with self.subTest(screens=obsolete), self.assertRaises(TypeError):
+                build_plan("Linux", "x86_64", "debug", root=self.root, screens=obsolete)
 
-    def test_publish_records_screens_entry_and_rejects_explicit_false(self):
+    def test_publish_records_screens_entry_and_rejects_obsolete_screens_arg(self):
         (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
-        screens_manifest = publish(
-            self.stage, self.output, profile="debug", screens=True, entry="mixed/Lab.tsx"
-        )
+        screens_manifest = publish(self.stage, self.output, profile="debug", entry="mixed/Lab.tsx")
         self.assertEqual(self.output.read_bytes(), self.binary.read_bytes())
         self.assertEqual(screens_manifest["entry"], "mixed/Lab.tsx")
         self.assertIn("mixed-screens", screens_manifest["features"])
 
         self.output.write_bytes(b"known good")
-        with self.assertRaisesRegex(ValueError, "retired"):
-            publish(self.stage, self.output, profile="debug", screens=False)
+        for obsolete in (False, True):
+            with self.subTest(screens=obsolete), self.assertRaises(TypeError):
+                publish(self.stage, self.output, profile="debug", screens=obsolete)
         self.assertEqual(self.output.read_bytes(), b"known good")
 
     def test_screens_release_publish_accepts_verified_artifact(self):
@@ -330,9 +328,7 @@ class DesktopArtifact(unittest.TestCase):
             "test": False,
         }
         (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
-        manifest = publish(
-            self.stage, self.output, profile="release", screens=True, entry="mixed/Lab.tsx"
-        )
+        manifest = publish(self.stage, self.output, profile="release", entry="mixed/Lab.tsx")
         self.assertEqual(self.output.read_bytes(), release_bin.read_bytes())
         self.assertEqual(manifest["profile"], "release")
         self.assertEqual(manifest["entry"], "mixed/Lab.tsx")
@@ -345,7 +341,7 @@ class DesktopArtifact(unittest.TestCase):
             full_deps + r" C:\src\crates\iptv-app\src\playback\pip_window\native.rs"
         )
         with self.assertRaisesRegex(ValueError, "native PiP chrome dependency"):
-            publish(self.stage, self.output, screens=True, entry="mixed/Lab.tsx")
+            publish(self.stage, self.output, entry="mixed/Lab.tsx")
         self.assertEqual(self.output.read_bytes(), b"known good")
 
     def test_screens_publish_rejects_missing_bridge_dependencies(self):
@@ -357,7 +353,7 @@ class DesktopArtifact(unittest.TestCase):
                 win_path = f"C:{required.replace('/', chr(92))}"
                 self.dep.write_text(full_deps.replace(win_path, ""))
                 with self.assertRaisesRegex(ValueError, "screens bridge dependency"):
-                    publish(self.stage, self.output, screens=True, entry="mixed/Lab.tsx")
+                    publish(self.stage, self.output, entry="mixed/Lab.tsx")
                 self.assertEqual(self.output.read_bytes(), b"known good")
 
     def test_screens_publish_rejects_missing_required_renderers(self):
@@ -405,7 +401,7 @@ class DesktopArtifact(unittest.TestCase):
                     (self.stage / "bundle.js").write_bytes(script)
                     self.binary.write_bytes(b"header:" + script + b":footer")
                     with self.assertRaisesRegex(ValueError, missing.decode()):
-                        publish(self.stage, self.output, screens=True)
+                        publish(self.stage, self.output)
                     self.assertEqual(self.output.read_bytes(), b"known good")
                     self.assertEqual(previous_bundle.read_bytes(), b"known good bundle")
                     self.assertEqual(previous_manifest.read_bytes(), b"known good manifest")
@@ -423,7 +419,7 @@ class DesktopArtifact(unittest.TestCase):
                 (self.stage / "bundle.js").write_bytes(drifted)
                 self.binary.write_bytes(b"header:" + drifted + b":footer")
                 with self.assertRaisesRegex(ValueError, "profile"):
-                    publish(self.stage, self.output, screens=True, entry="mixed/Lab.tsx")
+                    publish(self.stage, self.output, entry="mixed/Lab.tsx")
                 self.assertEqual(self.output.read_bytes(), b"known good")
 
     def test_desktop_artifact_defaults_to_screens_and_rejects_settings_only_and_false(self):
@@ -510,7 +506,7 @@ class DesktopArtifact(unittest.TestCase):
         self.artifact["features"] = ["mixed-ui"]
         (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
         with self.assertRaisesRegex(ValueError, "artifact or features"):
-            publish(self.stage, self.output, screens=True, entry="mixed/Lab.tsx")
+            publish(self.stage, self.output, entry="mixed/Lab.tsx")
         self.assertEqual(self.output.read_bytes(), b"known good")
 
         # mixed-ui, test-support, or mixed-pilot forbidden
@@ -518,7 +514,7 @@ class DesktopArtifact(unittest.TestCase):
             self.artifact["features"] = ["mixed-screens", forbidden]
             (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
             with self.assertRaisesRegex(ValueError, "artifact or features"):
-                publish(self.stage, self.output, screens=True, entry="mixed/Lab.tsx")
+                publish(self.stage, self.output, entry="mixed/Lab.tsx")
             self.assertEqual(self.output.read_bytes(), b"known good")
 
     def test_publish_rejects_wrong_entry_point(self):
@@ -526,7 +522,7 @@ class DesktopArtifact(unittest.TestCase):
         self.artifact["features"] = ["mixed-screens"]
         (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
         with self.assertRaisesRegex(ValueError, "entry point"):
-            publish(self.stage, self.output, screens=True, entry="mixed/App.tsx")
+            publish(self.stage, self.output, entry="mixed/App.tsx")
         self.assertEqual(self.output.read_bytes(), b"known good")
 
     def test_screens_publish_still_rejects_native_settings_renderers(self):
@@ -536,7 +532,7 @@ class DesktopArtifact(unittest.TestCase):
         for file in ("view", "editors"):
             self.dep.write_text(base_deps + f" /screens/settings_view/{file}.rs")
             with self.assertRaisesRegex(ValueError, "renderer dependency"):
-                publish(self.stage, self.output, screens=True, entry="mixed/Lab.tsx")
+                publish(self.stage, self.output, entry="mixed/Lab.tsx")
             self.assertEqual(self.output.read_bytes(), b"known good")
 
     def test_debug_requires_complete_cargo_profile(self):

@@ -75,22 +75,14 @@ def resolve_options(argv=None, env=None):
         profile = source_env.get("PATINA_MIXED_PROFILE", "debug")
     if profile not in PROFILES:
         raise ValueError(f"Unsupported profile: {profile!r} (expected one of {PROFILES})")
-    return profile, True
+    return profile
 
 
 def resolve_profile(argv=None, env=None):
-    return resolve_options(argv, env)[0]
+    return resolve_options(argv, env)
 
 
-def _require_screens(screens):
-    if screens is not True:
-        raise ValueError(
-            "Settings-only desktop builds are retired; only mixed-screens is supported"
-        )
-
-
-def build_plan(host, machine, profile="debug", root=ROOT, screens=True):
-    _require_screens(screens)
+def build_plan(host, machine, profile="debug", root=ROOT):
     if profile not in PROFILES:
         raise ValueError(f"Unsupported profile: {profile!r} (expected one of {PROFILES})")
     ext = ".exe" if host == "Windows" else ""
@@ -119,7 +111,6 @@ def build_plan(host, machine, profile="debug", root=ROOT, screens=True):
     cargo_cmd.extend([*flags, "--message-format=json-render-diagnostics"])
     return {
         "profile": profile,
-        "screens": True,
         "entry": entry,
         "ext": ext,
         "directory": directory,
@@ -174,8 +165,7 @@ def publication_owner(directory):
         lock.rmdir()
 
 
-def publish(stage, output, profile="debug", screens=True, entry=None):
-    _require_screens(screens)
+def publish(stage, output, profile="debug", entry=None):
     expected_entry = SCREENS_ENTRY
     resolved_entry = expected_entry if entry is None else entry
     if resolved_entry != expected_entry:
@@ -216,7 +206,7 @@ def publish(stage, output, profile="debug", screens=True, entry=None):
             if image.find(bundle) == -1:
                 raise ValueError("Desktop executable lacks the requested bundle")
             binary_sha256 = hashlib.sha256(image).hexdigest()
-    verify_bundle_payload(bundle.decode("utf-8"), screens=True, subject="desktop")
+    verify_bundle_payload(bundle.decode("utf-8"), subject="desktop")
     manifest = {
         "profile": profile,
         "entry": resolved_entry,
@@ -253,14 +243,14 @@ def main(argv=None):
     if host not in ("Linux", "Darwin", "Windows"):
         raise SystemExit("Expected a desktop host")
     try:
-        profile, screens = resolve_options(sys.argv[1:] if argv is None else argv)
+        profile = resolve_options(sys.argv[1:] if argv is None else argv)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     if git("rev-parse", "HEAD") != Path("nsh.rev").read_text().strip() or git(
         "status", "--porcelain", "--untracked-files=no"
     ):
         raise SystemExit("Use a clean sibling nsh-patina at the revision in nsh.rev")
-    plan = build_plan(host, platform.machine(), profile=profile, root=ROOT, screens=screens)
+    plan = build_plan(host, platform.machine(), profile=profile, root=ROOT)
     cli = os.getenv("NSH_CLI") or str(NSH / "target/release" / ("nsh" + plan["ext"]))
     directory = plan["directory"]
     directory.mkdir(parents=True, exist_ok=True)
@@ -272,7 +262,7 @@ def main(argv=None):
         env = cargo_build_env(host, os.environ, stage / "bundle.js", directory)
         with (stage / "build.jsonl").open("wb") as log:
             subprocess.run(plan["cargo_cmd"], stdout=log, env=env, check=True)
-        publish(stage, output, profile=profile, screens=screens, entry=plan["entry"])
+        publish(stage, output, profile=profile, entry=plan["entry"])
     print(f"Built {output} ({profile}, screens)")
 
 
