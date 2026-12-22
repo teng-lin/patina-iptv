@@ -1,9 +1,9 @@
 //! Native Rust badge and hover-control views for desktop compact PiP.
 //!
 //! Retained for active native-only callers (plain Cargo, Rust rollback,
-//! Settings-only `mixed-ui`, TUI, Tizen, and headless/pilot fallback runs) and
-//! retired from embedded `mixed-screens` builds where `mixed/PipControls.tsx`
-//! renders the badge and controls.
+//! and headless/pilot fallback runs) and retired from embedded
+//! `mixed-screens` builds where `mixed/PipControls.tsx` renders the badge
+//! and controls.
 
 use nsh_core::prelude::*;
 

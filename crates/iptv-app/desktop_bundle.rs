@@ -1,7 +1,7 @@
 //! Staging the desktop TSX payload for Cargo.
 use std::{fs, io, path::Path};
 
-const SETTINGS: &str = "tsx-root-mixed-ui-v1";
+const RETIRED_SETTINGS: &str = "tsx-root-mixed-ui-v1";
 const SCREENS: &str = "tsx-root-mixed-screens-v1";
 
 #[path = "screens_renderers.rs"]
@@ -46,28 +46,8 @@ fn has_quoted_literal(payload: &str, id: &str) -> bool {
         .any(|quote| payload.contains(&format!("{quote}{id}{quote}")))
 }
 
-fn is_ident_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
-}
-
 fn is_js_ident_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$'
-}
-
-fn has_identifier(payload: &str, name: &str) -> bool {
-    let bytes = payload.as_bytes();
-    let mut offset = 0;
-    while let Some(found) = payload[offset..].find(name) {
-        let start = offset + found;
-        let end = start + name.len();
-        let before_ok = start == 0 || !is_ident_byte(bytes[start - 1]);
-        let after_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
-        if before_ok && after_ok {
-            return true;
-        }
-        offset = start + 1;
-    }
-    false
 }
 
 fn starts_with_token(text: &str, token: &str) -> bool {
@@ -220,78 +200,45 @@ fn renderer_binding(payload: &str, name: &str) -> Binding {
     binding
 }
 
-/// Return the exact bytes checked against the compiled registry. Callers
+/// Return the exact bytes checked against the compiled Screens registry. Callers
 /// must use this payload because another build may replace the file.
-pub fn read_verified(input: &Path, screens: bool) -> io::Result<String> {
+pub fn read_verified(input: &Path) -> io::Result<String> {
     let payload = fs::read_to_string(input)?;
-    let (expected, unexpected) = if screens {
-        (SCREENS, SETTINGS)
-    } else {
-        (SETTINGS, SCREENS)
-    };
-    if !has_quoted_literal(&payload, expected) || has_quoted_literal(&payload, unexpected) {
+    if !has_quoted_literal(&payload, SCREENS) || has_quoted_literal(&payload, RETIRED_SETTINGS) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "desktop UI bundle {} must contain profile {expected:?} and exclude {unexpected:?}; rebuild the matching TSX entry",
+                "desktop UI bundle {} must contain profile {SCREENS:?} and exclude {RETIRED_SETTINGS:?}; rebuild the matching TSX entry",
                 input.display(),
             ),
         ));
     }
-    if screens {
-        for &(prop, marker) in REQUIRED_LIBRARY_RENDERERS
-            .iter()
-            .chain(REQUIRED_SCREENS_ONLY_RENDERERS.iter())
-            .chain(REQUIRED_DESKTOP_ONLY_RENDERERS.iter())
+    for &(prop, marker) in REQUIRED_LIBRARY_RENDERERS
+        .iter()
+        .chain(REQUIRED_SCREENS_ONLY_RENDERERS.iter())
+        .chain(REQUIRED_DESKTOP_ONLY_RENDERERS.iter())
+    {
+        if renderer_binding(&payload, prop) != Binding::Present
+            || !has_quoted_literal(&payload, marker)
         {
-            if renderer_binding(&payload, prop) != Binding::Present
-                || !has_quoted_literal(&payload, marker)
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "desktop screens bundle {} is missing required typed renderer {prop:?} ({marker:?})",
-                        input.display(),
-                    ),
-                ));
-            }
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "desktop screens bundle {} is missing required typed renderer {prop:?} ({marker:?})",
+                    input.display(),
+                ),
+            ));
         }
-        for &stale in STALE_LIBRARY_SLOT_PROPS {
-            if renderer_binding(&payload, stale) != Binding::Missing {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "desktop screens bundle {} contains stale Library slot prop {stale:?}",
-                        input.display(),
-                    ),
-                ));
-            }
-        }
-    } else {
-        for &(prop, marker) in REQUIRED_LIBRARY_RENDERERS {
-            if has_identifier(&payload, prop) || has_quoted_literal(&payload, marker) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "desktop Settings-only bundle {} must not contain Library renderer {prop:?} ({marker:?})",
-                        input.display(),
-                    ),
-                ));
-            }
-        }
-        for &(prop, marker) in REQUIRED_SCREENS_ONLY_RENDERERS
-            .iter()
-            .chain(REQUIRED_DESKTOP_ONLY_RENDERERS.iter())
-        {
-            if has_identifier(&payload, prop) || has_quoted_literal(&payload, marker) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "desktop Settings-only bundle {} must not contain screens renderer {prop:?} ({marker:?})",
-                        input.display(),
-                    ),
-                ));
-            }
+    }
+    for &stale in STALE_LIBRARY_SLOT_PROPS {
+        if renderer_binding(&payload, stale) != Binding::Missing {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "desktop screens bundle {} contains stale Library slot prop {stale:?}",
+                    input.display(),
+                ),
+            ));
         }
     }
     Ok(payload)

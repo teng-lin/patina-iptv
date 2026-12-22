@@ -1513,11 +1513,11 @@ fn ui_layers(
         })
         .child({
             let covered = move || crate::kit::overlay::Overlay::Settings.accessibility_covered(ui);
-            #[cfg(feature = "mixed-ui")]
+            #[cfg(feature = "mixed-screens")]
             {
                 settings_route::mixed_settings_layer(surface, covered, settings, kit, touch)
             }
-            #[cfg(not(feature = "mixed-ui"))]
+            #[cfg(not(feature = "mixed-screens"))]
             {
                 settings_view::layer(settings, kit, touch, covered)
             }
@@ -2272,7 +2272,7 @@ pub(crate) fn pointer_moved(ui: nsh_core::prelude::Owner, e: &MouseEvent) {
 
 /// Consume only actions owned by unavailable Settings controls.
 pub(crate) fn intercept_unavailable_settings(ui: Owner, action: iptv_nav::Action) -> bool {
-    #[cfg(feature = "mixed-ui")]
+    #[cfg(feature = "mixed-screens")]
     {
         ui.run(crate::stores::window::WindowSet::lookup)
             .regular(|main| {
@@ -2285,14 +2285,14 @@ pub(crate) fn intercept_unavailable_settings(ui: Owner, action: iptv_nav::Action
             })
             .unwrap_or(false)
     }
-    #[cfg(not(feature = "mixed-ui"))]
+    #[cfg(not(feature = "mixed-screens"))]
     {
         let _ = (ui, action);
         false
     }
 }
 
-#[cfg(feature = "mixed-ui")]
+#[cfg(feature = "mixed-screens")]
 mod settings_route;
 
 #[cfg(test)]

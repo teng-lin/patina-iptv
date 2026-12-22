@@ -125,7 +125,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action, fullscreen: bo
             if crate::shell::app::intercept_unavailable_settings(ui, action) {
                 return true;
             }
-            #[cfg(feature = "mixed-ui")]
+            #[cfg(feature = "mixed-screens")]
             if action == Action::Select
                 && ui
                     .run(crate::stores::window::WindowSet::lookup)

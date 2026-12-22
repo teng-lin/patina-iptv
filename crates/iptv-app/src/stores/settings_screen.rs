@@ -203,7 +203,7 @@ pub(crate) struct ChoiceEditorView {
     pub(crate) focus: usize,
     pub(crate) selected: usize,
     pub(crate) options: Vec<(String, Option<u32>)>,
-    #[cfg(feature = "mixed-ui")]
+    #[cfg(feature = "mixed-screens")]
     pub(crate) conflict_revision: u64,
 }
 
@@ -213,7 +213,7 @@ pub(crate) struct NumberEditorView {
     pub(crate) subject: &'static str,
     pub(crate) shown: String,
     pub(crate) range: String,
-    #[cfg(feature = "mixed-ui")]
+    #[cfg(feature = "mixed-screens")]
     pub(crate) conflict_revision: u64,
 }
 
@@ -223,7 +223,7 @@ pub(crate) struct TextEditorView {
     pub(crate) subject: &'static str,
     pub(crate) text: String,
     pub(crate) invalid: bool,
-    #[cfg(feature = "mixed-ui")]
+    #[cfg(feature = "mixed-screens")]
     pub(crate) conflict_revision: u64,
 }
 
@@ -780,7 +780,7 @@ impl SettingsStore {
 
     /// Identity of the current draft's conflict re-anchor, independent of
     /// background redraws and ordinary edits to the draft.
-    #[cfg(feature = "mixed-ui")]
+    #[cfg(feature = "mixed-screens")]
     fn editor_conflict_revision(&self) -> u64 {
         self.draft
             .with(|draft| draft.as_ref().map_or(0, |draft| draft.conflict_revision))
@@ -1533,7 +1533,7 @@ impl SettingsStore {
                 focus: *focus,
                 selected: *selected,
                 options,
-                #[cfg(feature = "mixed-ui")]
+                #[cfg(feature = "mixed-screens")]
                 conflict_revision: self.editor_conflict_revision(),
             })
         })
@@ -1564,7 +1564,7 @@ impl SettingsStore {
                 subject: words::label(e.key()),
                 shown,
                 range,
-                #[cfg(feature = "mixed-ui")]
+                #[cfg(feature = "mixed-screens")]
                 conflict_revision: self.editor_conflict_revision(),
             })
         })
@@ -1576,7 +1576,7 @@ impl SettingsStore {
                 subject: tr("Search"),
                 text,
                 invalid: false,
-                #[cfg(feature = "mixed-ui")]
+                #[cfg(feature = "mixed-screens")]
                 conflict_revision: 0,
             });
         }
@@ -1589,7 +1589,7 @@ impl SettingsStore {
                 subject: words::label(e.key()),
                 text: text.clone(),
                 invalid: *invalid,
-                #[cfg(feature = "mixed-ui")]
+                #[cfg(feature = "mixed-screens")]
                 conflict_revision: self.editor_conflict_revision(),
             })
         })
@@ -2076,7 +2076,7 @@ impl SettingsStore {
     }
 }
 
-#[cfg(all(test, feature = "mixed-ui"))]
+#[cfg(all(test, feature = "mixed-screens"))]
 pub(crate) use tests::{SharedWindowPort, SharedWindowState};
 
 #[cfg(test)]

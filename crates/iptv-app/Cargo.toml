@@ -15,11 +15,9 @@ path = "src/main.rs"
 test = false
 
 [features]
-# Desktop embedding uses the JS runtime without fixture ports or input injection.
-mixed-ui = ["nsh-platform-linux/js", "nsh-platform-macos/js", "nsh-platform-windows/js"]
-# Opt-in additional TSX surfaces (Search, Recordings, Sports and native slot
-# wrappers) without test-support, fixture ports or input injection.
-mixed-screens = ["mixed-ui"]
+# Desktop embedding uses the JS runtime for the full Screens TSX surface
+# without test-support, fixture ports or input injection.
+mixed-screens = ["nsh-platform-linux/js", "nsh-platform-macos/js", "nsh-platform-windows/js"]
 mixed-pilot = ["mixed-screens", "nsh-core/declarations", "nsh-engine/js", "test-support"]
 # Linux development builds include the separately built engine.
 vpn = []

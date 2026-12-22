@@ -3,13 +3,13 @@
 mod device;
 #[cfg(any(test, not(patina_embedded_ui)))]
 mod editors;
-#[cfg(feature = "mixed-ui")]
+#[cfg(feature = "mixed-screens")]
 mod mixed;
 pub(crate) mod model;
 #[cfg(any(test, not(patina_embedded_ui)))]
 mod view;
 
-#[cfg(feature = "mixed-ui")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) use mixed::{SettingsRoute, SettingsSurface, is_native_device_dialog, mixed_layer};
 #[cfg(any(test, not(patina_embedded_ui)))]
 pub(crate) use view::layer;

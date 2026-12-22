@@ -5,15 +5,15 @@ use crate::stores::settings_screen::{
 };
 use nsh_core::prelude::*;
 
-#[cfg(feature = "mixed-ui")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) mod contract;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Model {
     store: SettingsStore,
-    #[cfg(feature = "mixed-ui")]
+    #[cfg(feature = "mixed-screens")]
     kit: Option<crate::kit::facts::Kit>,
-    #[cfg(feature = "mixed-ui")]
+    #[cfg(feature = "mixed-screens")]
     covered: Option<Memo<bool>>,
     pub(super) rows: Memo<Vec<SettingsRowView>>,
     pub(super) pages: Memo<(Vec<SettingsPageView>, Option<usize>, bool)>,
@@ -25,7 +25,7 @@ pub(super) enum Action {
     Row(SettingsRowView, Option<PlaylistControl>),
     Hold(SettingsRowView),
     Close,
-    #[cfg(feature = "mixed-ui")]
+    #[cfg(feature = "mixed-screens")]
     Editor(contract::Edit),
 }
 
@@ -38,9 +38,9 @@ impl Model {
         });
         Self {
             store,
-            #[cfg(feature = "mixed-ui")]
+            #[cfg(feature = "mixed-screens")]
             kit: None,
-            #[cfg(feature = "mixed-ui")]
+            #[cfg(feature = "mixed-screens")]
             covered: None,
             rows: computed(move || store.rows_view()),
             pages: computed(move || store.pages_view()),
@@ -56,7 +56,7 @@ impl Model {
             Action::Row(row, control) => self.store.press_row(&row, control),
             Action::Hold(row) => self.store.hold_row(&row),
             Action::Close => self.store.close(),
-            #[cfg(feature = "mixed-ui")]
+            #[cfg(feature = "mixed-screens")]
             Action::Editor(edit) => edit.apply(self.store),
         }
     }

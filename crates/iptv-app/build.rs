@@ -43,7 +43,6 @@ fn main() {
                 && std::env::var("PROFILE").as_deref() == Ok("release")
                 && embedded_desktop
                 && std::env::var_os("CARGO_FEATURE_MIXED_SCREENS").is_some()
-                && std::env::var_os("CARGO_FEATURE_MIXED_UI").is_some()
                 && std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none(),
             "Linux release host requires the embedded production mixed-screens release build"
         );
@@ -55,7 +54,6 @@ fn main() {
                 && std::env::var("PROFILE").as_deref() == Ok("release")
                 && embedded_desktop
                 && std::env::var_os("CARGO_FEATURE_MIXED_SCREENS").is_some()
-                && std::env::var_os("CARGO_FEATURE_MIXED_UI").is_some()
                 && std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none(),
             "macOS release host requires the embedded production mixed-screens release build"
         );
@@ -69,7 +67,7 @@ fn main() {
         && std::env::var("PROFILE").as_deref() == Ok("release")
         && std::env::var_os("CARGO_FEATURE_MIXED_SCREENS").is_some()
         && std::env::var_os("PATINA_IOS_COMPILED_UI").is_some();
-    if std::env::var_os("CARGO_FEATURE_MIXED_UI").is_some()
+    if std::env::var_os("CARGO_FEATURE_MIXED_SCREENS").is_some()
         && std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none()
         && (embedded_desktop || embedded_android || embedded_ios)
     {
@@ -82,8 +80,7 @@ fn main() {
             );
             println!("cargo:rerun-if-changed={}", bundle.display());
             let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-            let screens = std::env::var_os("CARGO_FEATURE_MIXED_SCREENS").is_some();
-            desktop_bundle::read_verified(&bundle, screens)
+            desktop_bundle::read_verified(&bundle)
                 .and_then(|payload| std::fs::write(out.join("patina-ui.js"), payload))
                 .expect("stage compiled desktop UI");
         }
