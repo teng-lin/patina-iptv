@@ -66,6 +66,10 @@ pub struct GuideHeaderFrame {
 }
 
 impl Model {
+    pub(crate) fn paint_focus(self, frame: &mut GuideHeaderFrame) {
+        frame.empty_action_focused &= self.keys_shown.get();
+    }
+
     pub(crate) fn project(self) -> Projection {
         if !self.visible() {
             return Projection::default();
@@ -73,7 +77,6 @@ impl Model {
         let store = self.store;
         let hooks = store.hooks();
         let covered = self.covered.get();
-        let keys_shown = self.keys_shown.get();
 
         let mut actions = Vec::new();
         let mut register = |action: Action| {
@@ -197,7 +200,9 @@ impl Model {
         };
 
         // Empty state presentation and remote-focused action button.
-        let empty = store.list_len() == 0 && facts.game_guide.is_none();
+        // The empty overlay opts its button back into pointer events. Retire
+        // that button and its command while the grid owns reordering.
+        let empty = !guide_order_open && store.list_len() == 0 && facts.game_guide.is_none();
         let (
             empty_message,
             empty_action_id,
@@ -216,7 +221,7 @@ impl Model {
                     RECENT => tr("Channels you watch will appear here.").to_owned(),
                     _ => tr("This group has no channels.").to_owned(),
                 };
-            let focused_guide = keys_shown && store.focus_pane() == Pane::Guide;
+            let focused_guide = store.focus_pane() == Pane::Guide;
             if remove_missing && !covered {
                 (
                     message,

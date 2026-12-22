@@ -32,6 +32,9 @@ use super::session::{Panel, Sessions, Stamp};
 impl Panel for Model {
     type Projection = Projection;
     type Frame = Frame;
+    fn paint(self, frame: &mut Self::Frame) {
+        self.paint_focus(frame);
+    }
     fn visible(self) -> bool {
         Model::visible(self)
     }
@@ -178,12 +181,15 @@ mod tests {
                     schedule_for_hook,
                     nsh_core::element::SignalEquals::Never,
                 );
-                let mut hooks = GuideHooks::default();
-                hooks.catalog = Rc::new(move || catalog.get() as Rc<dyn Schedule>);
-                hooks.open_menu = Rc::new(move || menu_for_hook.set(menu_for_hook.get() + 1));
-                hooks.empty_group_settings_available = Rc::new(move || empty_mode.get());
-                hooks.open_empty_group_settings =
-                    Rc::new(move || empty_for_hook.set(empty_for_hook.get() + 1));
+                let hooks = GuideHooks {
+                    catalog: Rc::new(move || catalog.get() as Rc<dyn Schedule>),
+                    open_menu: Rc::new(move || menu_for_hook.set(menu_for_hook.get() + 1)),
+                    empty_group_settings_available: Rc::new(move || empty_mode.get()),
+                    open_empty_group_settings: Rc::new(move || {
+                        empty_for_hook.set(empty_for_hook.get() + 1)
+                    }),
+                    ..GuideHooks::default()
+                };
                 let list = Rc::new(ChannelList::new(0, vec![0]));
                 let store = GuideStore::new(list, hooks);
 

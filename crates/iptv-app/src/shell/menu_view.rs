@@ -184,10 +184,17 @@ impl<const PLAYLIST: bool> MenuPanelModel<PLAYLIST> {
             && (self.store.is_playlist_popup_open() == PLAYLIST)
     }
 
+    pub(crate) fn paint_focus(self, frame: &mut MenuFrame) {
+        if !self.kit.keys_shown() {
+            for row in &mut frame.rows {
+                row.focused = false;
+            }
+        }
+    }
+
     pub(crate) fn project(self) -> MenuProjection {
         let panel = self.store.panel_view();
         let identity = panel.ordinary_identity;
-        let keys_shown = self.kit.keys_shown();
         let mut actions = Vec::with_capacity(panel.rows.len());
         let mut rows = Vec::with_capacity(panel.rows.len());
         for (index, row) in panel.rows.iter().enumerate() {
@@ -204,7 +211,7 @@ impl<const PLAYLIST: bool> MenuPanelModel<PLAYLIST> {
                 is_heading: row.is_heading,
                 info: row.info,
                 enabled: row.enabled,
-                focused: keys_shown && panel.focus == Some(index),
+                focused: panel.focus == Some(index),
                 has_checkbox: row.playlist_checked.is_some(),
                 checked: row.playlist_checked == Some(true),
                 wraps: row.wraps,

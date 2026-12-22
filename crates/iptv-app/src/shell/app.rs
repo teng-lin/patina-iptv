@@ -1857,12 +1857,19 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                                 .child(grid_host)
                                 .children(ruler_slot.map(|slot| {
                                     view()
+                                        .test_id("guide-ruler-layer")
                                         .absolute()
                                         .top(px(0.0))
                                         .left(px(0.0))
                                         .w(move || px(grid::channel_width()))
                                         .h(move || {
                                             px(size.whole(crate::kit::guide_appearance::RULER_H))
+                                        })
+                                        .accessibility_elements_hidden(move || {
+                                            (guide_store.hooks().guide_order_open)()
+                                        })
+                                        .pointer_events(move || {
+                                            (guide_store.hooks().guide_chrome_pointer_events)()
                                         })
                                         .flex_row()
                                         .items_center()
@@ -1871,6 +1878,7 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                                 }))
                                 .children(empty_slot.map(|slot| {
                                     view()
+                                        .test_id("guide-empty-layer")
                                         .absolute()
                                         .top(move || {
                                             px(size.whole(crate::kit::guide_appearance::RULER_H)
@@ -1879,6 +1887,9 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                                         .bottom(px(0.0))
                                         .left(px(0.0))
                                         .right(px(0.0))
+                                        .accessibility_elements_hidden(move || {
+                                            (guide_store.hooks().guide_order_open)()
+                                        })
                                         .pointer_events(PointerEvents::BoxNone)
                                         .child(slot.place(|s| {
                                             s.absolute()

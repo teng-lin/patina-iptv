@@ -34,6 +34,10 @@ impl<const PLAYLIST: bool> Panel for MenuPanelModel<PLAYLIST> {
     type Projection = MenuProjection;
     type Frame = MenuFrame;
 
+    fn paint(self, frame: &mut Self::Frame) {
+        self.paint_focus(frame);
+    }
+
     fn visible(self) -> bool {
         MenuPanelModel::visible(self)
     }
@@ -604,5 +608,69 @@ mod tests {
         // Keep FakeMenuPort referenced cleanly so unused-import lint stays quiet.
         let _ = FakeMenuPort::default();
         text("menu-isolation-ok")
+    }
+
+    #[test]
+    fn keyboard_to_pointer_input_switch_does_not_retire_menu_press() {
+        let config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<
+            KeyboardToPointerMenuFixture,
+        >());
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        app.wait_for("text:menu-keyboard-to-pointer-ok").unwrap();
+    }
+
+    #[component]
+    fn KeyboardToPointerMenuFixture() -> impl IntoElement {
+        let port = TestMenuPort::new();
+        let input = signal(crate::Input::Keys);
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(input),
+        );
+        let touches = signal(0u32);
+        let touch = TouchHook::new(move || touches.update(|n| *n += 1));
+        let store = MenuStore::new(port.clone(), NoTasks, Quiet, SurfacesStore::new(), hooks());
+        bind_menu(
+            0,
+            MenuPanelModel::<false>::new(store, kit, computed(|| false), test_layout()),
+            touch,
+        );
+        let menu_frame = Sessions::<MenuPanelModel<false>>::frame(0);
+
+        // Open channel 0 under keyboard input so the menu paints keyboard focus.
+        store.open_channel(0);
+        let keys_frame = menu_frame.get_untracked();
+        assert!(keys_frame.open);
+        assert!(keys_frame.rows.iter().any(|r| r.focused));
+        let fav_action = keys_frame
+            .rows
+            .iter()
+            .find(|r| r.title == "Add to favorites")
+            .expect("Add to favorites row")
+            .action;
+
+        // Desktop pointer travel (ChromeCommand::PointerInput) flips Input::Keys -> Input::Pointer
+        // without changing the menu target or available actions.
+        input.set(crate::Input::Pointer);
+        let painted = menu_frame.get_untracked();
+        assert!(painted.rows.iter().all(|row| !row.focused));
+        assert_eq!(keys_frame.version, painted.version);
+
+        // A press carrying the pre-pointer-move stamp must still apply to channel 0.
+        send_menu_command::<false>(MenuCommand {
+            surface: keys_frame.surface,
+            mount: keys_frame.mount,
+            version: keys_frame.version,
+            action: fav_action,
+            context: false,
+        });
+        assert_eq!(
+            *port.favorites.borrow(),
+            vec![0],
+            "keyboard-to-pointer focus paint change must not retire a valid menu press"
+        );
+        assert_eq!(touches.get_untracked(), 1);
+
+        text("menu-keyboard-to-pointer-ok")
     }
 }

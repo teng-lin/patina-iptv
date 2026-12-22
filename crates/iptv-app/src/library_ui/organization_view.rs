@@ -733,10 +733,7 @@ fn reorder_panel(
             move || slots.is_none() && confirming_order(store),
             move || confirm_order_sheet(store, kit, touch, size),
         ))
-        .child(when(
-            move || slots.is_some(),
-            move || mixed_modal(slots.expect("mixed organization slots")),
-        ))
+        .children(slots.map(mixed_modal))
 }
 
 fn inline_order(
@@ -845,10 +842,7 @@ fn inline_order(
             move || slots.is_none() && confirming_order(store),
             move || confirm_order_sheet(store, kit, touch, size),
         ))
-        .child(when(
-            move || slots.is_some(),
-            move || mixed_modal(slots.expect("mixed organization slots")),
-        ))
+        .children(slots.map(mixed_modal))
 }
 
 fn editor_rows(
@@ -983,10 +977,7 @@ pub(crate) fn layer(
                                 },
                                 move || sort_sheet(store, kit, touch, size),
                             ))
-                            .child(when(
-                                move || slots.is_some(),
-                                move || mixed_modal(slots.expect("mixed organization slots")),
-                            ))
+                            .children(slots.map(mixed_modal))
                             .into_element()
                     },
                 ))
@@ -1166,7 +1157,7 @@ pub(crate) fn layer(
                             .inset_0()
                             .pointer_events(PointerEvents::BoxNone)
                             .accessibility_elements_hidden(covered)
-                            .child(mixed_modal(slots.expect("mixed organization slots")))
+                            .children(slots.map(mixed_modal))
                     },
                 ))
         },
