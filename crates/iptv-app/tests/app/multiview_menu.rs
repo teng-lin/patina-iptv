@@ -134,11 +134,17 @@ fn changing_picker_group_or_query_reveals_selection_after_touch_scrolling() {
             ));
         }
     }
-    let mut app = Headless::start_controlled(EngineConfig {
+    let config = EngineConfig {
         viewport: Size::new(px(1280.0), px(720.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap();
+    };
+    #[cfg(feature = "mixed-pilot")]
+    let config = {
+        let mut config = config;
+        crate::headless::mount_mixed_bundle(&mut config);
+        config
+    };
+    let mut app = Headless::start_controlled(config).unwrap();
     app.on_pick(move |_| {
         vec![PickedFile::new(
             "synthetic.m3u",
@@ -196,6 +202,17 @@ fn changing_picker_group_or_query_reveals_selection_after_touch_scrolling() {
         "changing query must reveal selection even when key and row stay equal",
     );
     assert_eq!(tiles(&app), 1, "browsing does not open another stream");
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        step(app.wait_for("id:tsx-channel-picker-actions >> role:button[Clear]"));
+        step(app.wait_for("id:tsx-channel-picker-title >> text:Add screen"));
+    }
+    step(app.clear("id:multiview-channel-search"));
+    step(app.type_text("id:multiview-channel-search", "Shared Beta 000"));
+    step(app.wait_for("text:Beta · 1 channel"));
+    step(app.press("id:multiview-picker >> role:button[Clear]"));
+    step(app.wait_for("text:Beta · 60 channels"));
+    step(app.press("id:multiview-picker >> role:button[Close]"));
+    step(app.wait_for_gone(picker, IMPORT));
 }
 
 #[test]

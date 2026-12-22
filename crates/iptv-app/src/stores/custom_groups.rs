@@ -17,6 +17,11 @@ use nsh_core::prelude::*;
 
 use crate::stores::ports::{BoxFuture, KeyboardPort, TaskPort};
 
+#[cfg(feature = "mixed-screens")]
+mod pilot;
+#[cfg(feature = "mixed-screens")]
+pub(crate) use pilot::{OrdinaryAction, OrdinaryControls};
+
 /// Narrow runtime-area port for custom groups and membership edits.
 pub(crate) trait CustomGroupsPort {
     fn custom_groups(&self, source: SourceId) -> BoxFuture<Result<Vec<CustomGroup>, ()>>;
@@ -138,6 +143,8 @@ pub(crate) struct CustomGroupsView {
     pub(crate) status: CustomGroupsStatus,
     pub(crate) summary: CustomGroupsSummary,
     pub(crate) controls_len: usize,
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) ordinary_len: usize,
     pub(crate) members_len: usize,
     pub(crate) focused_control: Option<usize>,
     pub(crate) focused_member_index: Option<usize>,
@@ -158,6 +165,8 @@ pub(crate) struct CustomGroupsStore {
     status: Signal<CustomGroupsStatus>,
     epoch: Stored<u64>,
     reload_revision: Stored<u64>,
+    #[cfg(feature = "mixed-screens")]
+    members_revision: Signal<u64>,
     deps: Stored<Rc<Deps>>,
 }
 
@@ -174,6 +183,8 @@ impl CustomGroupsStore {
             status: signal(CustomGroupsStatus::None),
             epoch: stored(0),
             reload_revision: stored(0),
+            #[cfg(feature = "mixed-screens")]
+            members_revision: signal(0),
             deps: stored(Rc::new(Deps {
                 port: Rc::new(port),
                 tasks: Rc::new(tasks),
@@ -220,7 +231,11 @@ impl CustomGroupsStore {
             self.request(port.group_members(source, scope), move |store, result| {
                 if store.reload_revision.get() == revision {
                     match result {
-                        Ok((groups, rows)) => store.update(|s| s.reload_members(groups, rows)),
+                        Ok((groups, rows)) => batch(|| {
+                            #[cfg(feature = "mixed-screens")]
+                            store.members_revision.update(|revision| *revision += 1);
+                            store.update(|s| s.reload_members(groups, rows));
+                        }),
                         Err(()) => store.status.set(CustomGroupsStatus::ReloadFailed),
                     }
                 }
@@ -466,6 +481,8 @@ impl CustomGroupsStore {
                 status,
                 summary,
                 controls_len: control_count(s),
+                #[cfg(feature = "mixed-screens")]
+                ordinary_len: ordinary_count(s),
                 members_len: s.members.visible_len(),
                 focused_control: s.control,
                 focused_member_index,
@@ -818,8 +835,17 @@ impl CustomGroupsStore {
 }
 
 fn control_count(s: &Open) -> usize {
+    ordinary_count(s)
+        + match s.page {
+            Page::Groups => s.groups.len(),
+            Page::Destination(_) => s.groups.iter().filter(|g| Some(g.id) != s.origin()).count(),
+            _ => 0,
+        }
+}
+
+fn ordinary_count(s: &Open) -> usize {
     match s.page {
-        Page::Groups => 2 + s.groups.len(),
+        Page::Groups => 2,
         Page::Detail(_) => 5,
         Page::Members => {
             if s.origin().is_some() {
@@ -828,7 +854,7 @@ fn control_count(s: &Open) -> usize {
                 4
             }
         }
-        Page::Destination(_) => 1 + s.groups.iter().filter(|g| Some(g.id) != s.origin()).count(),
+        Page::Destination(_) => 1,
         Page::Delete(_) => 2,
     }
 }
@@ -1032,6 +1058,71 @@ mod tests {
             name: name.into(),
             channel_count: 3,
         }
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn ordinary_actions_reject_a_replaced_group_selection_or_overlay() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let data = Rc::new(RefCell::new(FakeState {
+                groups: vec![sample_group(1, "Same name"), sample_group(2, "Same name")],
+                ..Default::default()
+            }));
+            let store = CustomGroupsStore::new(
+                FakePort(Rc::clone(&data)),
+                ImmediateTasks,
+                FakeKeyboard(data),
+                CustomGroupsHooks::default(),
+            );
+            let source = SourceId(1);
+            store.open(source);
+            let groups = store.ordinary_controls().unwrap();
+            store.act(2);
+            let first = store.ordinary_controls().unwrap();
+            store.update(|s| s.show_page(Page::Detail(CustomGroupId(2)), 0));
+            store.press_ordinary(&first, OrdinaryAction::Control(3));
+            assert_eq!(
+                store.read(|s| s.page.clone()),
+                Some(Page::Detail(CustomGroupId(2)))
+            );
+            let second = store.ordinary_controls().unwrap();
+            store.press_ordinary(&second, OrdinaryAction::Control(3));
+            assert_eq!(
+                store.read(|s| s.page.clone()),
+                Some(Page::Delete(CustomGroupId(2)))
+            );
+
+            store.update(|s| {
+                let rows = ["one", "two"].map(|id| Member {
+                    id: id.into(),
+                    name: id.into(),
+                });
+                s.enter_members(ChannelScope::All, rows.into());
+            });
+            store.toggle_member("one");
+            let selection = store.ordinary_controls().unwrap();
+            store.toggle_member("one");
+            store.toggle_member("two");
+            store.press_ordinary(&selection, OrdinaryAction::Control(3));
+            assert_eq!(store.read(|s| s.page.clone()), Some(Page::Members));
+            let current = store.ordinary_controls().unwrap();
+            store.press_ordinary(&current, OrdinaryAction::Control(3));
+            assert_eq!(
+                store.read(|s| s.page.clone()),
+                Some(Page::Destination(false))
+            );
+
+            store.close();
+            store.open(source);
+            store.press_ordinary(&groups, OrdinaryAction::Control(0));
+            assert_eq!(store.view().unwrap().editing, None);
+            let reopened = store.ordinary_controls().unwrap();
+            store.press_ordinary(&reopened, OrdinaryAction::Control(0));
+            assert_eq!(store.view().unwrap().editing, Some(Text::Create));
+        });
+        owner.dispose();
     }
 
     #[test]

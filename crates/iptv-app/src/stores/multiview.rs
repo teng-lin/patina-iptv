@@ -26,12 +26,18 @@ pub(crate) type State = Multiview<usize>;
 /// the guide's selected category or its persisted expansion preferences.
 #[derive(Clone)]
 pub(crate) struct PickerScreen {
-    state: ChannelPicker,
-    catalog: Rc<dyn Schedule>,
+    pub(crate) state: ChannelPicker,
+    pub(crate) catalog: Rc<dyn Schedule>,
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) generation: u64,
 }
 
 impl PartialEq for PickerScreen {
     fn eq(&self, other: &Self) -> bool {
+        #[cfg(feature = "mixed-screens")]
+        if self.generation != other.generation {
+            return false;
+        }
         self.state == other.state && Rc::ptr_eq(&self.catalog, &other.catalog)
     }
 }
@@ -221,6 +227,8 @@ pub(crate) struct MultiviewStore {
     heard_before_pick: Stored<Option<(usize, Heard<Player>)>>,
     paused_replacement: Stored<Option<(usize, usize)>>,
     picker: Signal<Option<PickerScreen>>,
+    #[cfg(feature = "mixed-screens")]
+    picker_generation: Stored<u64>,
     pending_pick: Stored<Option<iptv_import::CancelToken>>,
     hooks: Stored<MultiviewHooks>,
 }
@@ -234,6 +242,8 @@ impl MultiviewStore {
             heard_before_pick: stored(None),
             paused_replacement: stored(None),
             picker: signal(None),
+            #[cfg(feature = "mixed-screens")]
+            picker_generation: stored(0),
             pending_pick: stored(None),
             hooks: stored(hooks),
         }
@@ -733,12 +743,8 @@ impl MultiviewStore {
         self.picker.with(Option::is_some)
     }
 
-    pub(crate) fn picker_catalog(&self) -> Option<Rc<dyn Schedule>> {
-        self.picker.with(|p| p.as_ref().map(|p| p.catalog.clone()))
-    }
-
-    pub(crate) fn picker_state(&self) -> Option<ChannelPicker> {
-        self.picker.with(|p| p.as_ref().map(|p| p.state.clone()))
+    pub(crate) fn picker_screen(&self) -> Option<PickerScreen> {
+        self.picker.get()
     }
 
     pub(crate) fn picker_command(&self, cmd: PickerCommand) {
@@ -748,9 +754,16 @@ impl MultiviewStore {
                 channel,
                 catalog,
             } => {
+                #[cfg(feature = "mixed-screens")]
+                let generation = self.picker_generation.with(|value| {
+                    *value = value.wrapping_add(1);
+                    *value
+                });
                 self.picker.set(Some(PickerScreen {
                     state: ChannelPicker::open(group, channel),
                     catalog,
+                    #[cfg(feature = "mixed-screens")]
+                    generation,
                 }));
             }
             PickerCommand::Close => {
@@ -893,6 +906,9 @@ impl MultiviewStore {
     }
 }
 
+#[cfg(all(test, feature = "mixed-screens"))]
+pub(crate) use tests::hooks as test_hooks;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -900,7 +916,7 @@ mod tests {
 
     use crate::kit::facts::{InputFacts, Kit, ThemeFacts, TouchHook};
     use crate::test_support::headless::Headless;
-    fn hooks() -> MultiviewHooks {
+    pub(crate) fn hooks() -> MultiviewHooks {
         MultiviewHooks {
             data_version: Rc::new(|| 0),
             guide_data: Rc::new(|| 0),

@@ -9,6 +9,9 @@
 //! tap a row, tap the field to type; a tap beside the panel closes it.
 //! Store: `stores::guide_assign`.
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod mixed;
+
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 
@@ -30,7 +33,11 @@ pub(crate) fn layer(
 ) -> impl IntoElement {
     when(
         move || store.is_open(),
-        move || panel(store, kit, touch, covered),
+        move || {
+            panel(store, kit, touch, covered, move |size| {
+                (header(store, kit, size).into_element(), None)
+            })
+        },
     )
 }
 
@@ -39,8 +46,15 @@ fn panel(
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
+    chrome: impl FnOnce(Scale) -> (AnyElement, Option<AnyElement>) + 'static,
 ) -> impl IntoElement {
     let size = Scale::new();
+    let (header, actions) = chrome(size);
+    let first = if actions.is_some() {
+        iptv_presentation::library::guide_assign::FIXED.len()
+    } else {
+        1
+    };
     let focused = computed(move || store.focus_index());
     view()
         .accessibility_elements_hidden(covered)
@@ -61,9 +75,10 @@ fn panel(
                 .py(move || size.px(16.0))
                 .gap(move || size.px(8.0))
                 .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
-                .child(header(store, kit, size))
+                .child(header)
                 .child(search_field(store, kit, size, focused))
-                .child(list(store, kit, touch, size, focused)),
+                .child(actions)
+                .child(list(store, kit, touch, size, focused, first)),
         )
 }
 
@@ -132,24 +147,28 @@ fn format_row_detail(fact: Option<RowFact>) -> String {
     }
 }
 
+fn title(store: GuideAssignStore) -> String {
+    store
+        .channel_name()
+        .map(|name| trf("Guide data for {channel}", &[("channel", (&name).into())]))
+        .unwrap_or_default()
+}
+
+fn hint(store: GuideAssignStore, kit: Kit) -> &'static str {
+    match (store.is_busy(), kit.keys_shown()) {
+        (true, _) => tr("Applying…"),
+        (false, true) => tr("▲▼ move   OK choose   Back close"),
+        (false, false) => tr("Tap the field to search, a row to choose it"),
+    }
+}
+
 fn header(store: GuideAssignStore, kit: Kit, size: Scale) -> impl IntoElement {
-    let title = move || {
-        store
-            .channel_name()
-            .map(|name| trf("Guide data for {channel}", &[("channel", (&name).into())]))
-            .unwrap_or_default()
-    };
+    let title = move || title(store);
     view()
         .gap(move || size.px(4.0))
         .child(ui_kit::title(size, title).label(title))
         .child(ui_kit::caption(size, move || format_now(store.now_fact())).number_of_lines(1))
-        .child(ui_kit::caption(size, move || {
-            match (store.is_busy(), kit.keys_shown()) {
-                (true, _) => tr("Applying…"),
-                (false, true) => tr("▲▼ move   OK choose   Back close"),
-                (false, false) => tr("Tap the field to search, a row to choose it"),
-            }
-        }))
+        .child(ui_kit::caption(size, move || hint(store, kit)))
 }
 
 fn list(
@@ -158,21 +177,24 @@ fn list(
     touch: TouchHook,
     size: Scale,
     focused: Memo<Option<usize>>,
+    first: usize,
 ) -> impl IntoElement {
     let rows = element_ref();
-    let count = move || store.row_count().saturating_sub(1);
+    let count = move || store.row_count().saturating_sub(first);
     effect(move || {
         if let Some(i) = focused.get()
-            && i >= 1
+            && i >= first
             && kit.keys_shown()
         {
-            rows.scroll_to_index((i - 1) as u32, percentage(0.5), px(0.0), false);
+            rows.scroll_to_index((i - first) as u32, percentage(0.5), px(0.0), false);
         }
     });
-    nsh_core::element::list(count, move |at| row(store, kit, touch, size, at, focused))
-        .estimated_item_size(list_rows::pitch(size, ROW_TWO))
-        .element_ref(&rows)
-        .flex_1()
+    nsh_core::element::list(count, move |at| {
+        row(store, kit, touch, size, at, focused, first)
+    })
+    .estimated_item_size(list_rows::pitch(size, ROW_TWO))
+    .element_ref(&rows)
+    .flex_1()
 }
 
 fn row(
@@ -182,9 +204,10 @@ fn row(
     size: Scale,
     at: Position,
     focused: Memo<Option<usize>>,
+    first: usize,
 ) -> impl IntoElement {
     // A recycled cell takes another row: read its index each time.
-    let index = move || at.index() + 1;
+    let index = move || at.index() + first;
     let current = move || store.row_is_current(index());
     let title = move || format_row_title(store.row_fact(index()));
     let detail = move || format_row_detail(store.row_fact(index()));
