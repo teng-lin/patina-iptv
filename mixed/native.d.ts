@@ -66,6 +66,19 @@ export interface CastPairingFrame {
   buttonTextSize: number;
 }
 
+/** Already localized and privacy-filtered text. There is no command or content ID. */
+export interface ChannelPreviewFrame {
+  channel: string;
+  title: string;
+  times: string;
+  swipe: boolean;
+  channelSize: number;
+  titleSize: number;
+  textColor: string;
+  secondaryColor: string;
+  fontFamily: string;
+}
+
 export interface ChooserChoice {
   index: number;
   label: string;
@@ -1039,6 +1052,21 @@ export interface RecordingsFrame {
   focusedBusy: boolean;
   actions: (RecordingsActionItem)[];
   confirm?: RecordingsDeleteConfirm | null;
+  nowPlaying?: RecordingsNowPlaying | null;
+  retiredNotice?: RecordingsRetiredNotice | null;
+}
+
+export interface RecordingsNowPlaying {
+  title: string;
+  returnLabel: string;
+  iconMarkup: string;
+  action: number;
+}
+
+export interface RecordingsRetiredNotice {
+  title: string;
+  description: string;
+  lines: string;
 }
 
 export interface RecoveryButton {
@@ -1154,6 +1182,16 @@ export interface SettingsSurface {
   surface: number;
 }
 
+export interface SportsBodyStyle {
+  scale: number;
+  titleSize: number;
+  controlSize: number;
+  controlHeight: number;
+  fontFamily: string;
+  controlBackground: string;
+  controlColor: string;
+}
+
 export interface SportsCommand {
   surface: number;
   mount: number;
@@ -1175,6 +1213,9 @@ export interface SportsFrame {
   okHint: string;
   fixtureStatus: string;
   emptyMessage: string;
+  nextSchedule?: SportsScheduleLine | null;
+  /** Set only when the existing Sports renderer is placed above the native grid. */
+  bodyStyle?: SportsBodyStyle | null;
   scoresVisible: boolean;
   back: number;
   preview: SportsPreview;
@@ -1245,6 +1286,12 @@ export interface SportsRailItem {
   background: string;
   height: number;
   sideMargin: number;
+}
+
+export interface SportsScheduleLine {
+  label: string;
+  action: number;
+  selected: boolean;
 }
 
 export interface UpdatesButton {
@@ -1453,6 +1500,7 @@ export interface MixedRootProps extends ComponentHostProps {
   renderMissingFavoritesBanner?: (value: MissingFavoritesBannerFrame) => JSX.Element;
   renderExitConfirmation?: (value: PassiveToastFrame) => JSX.Element;
   renderPlayerStatus?: (value: PlayerStatusFrame) => JSX.Element;
+  renderChannelPreview?: (value: ChannelPreviewFrame) => JSX.Element;
   renderPlayerInfo?: (value: PlayerInfoFrame) => JSX.Element;
   renderPipControls?: (value: PipControlsFrame) => JSX.Element;
   guideSources?: JSX.Element;

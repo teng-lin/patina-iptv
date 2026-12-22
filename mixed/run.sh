@@ -108,7 +108,12 @@ recovery=(
     corrupt_library_recovery::wrong_key_shows_credential_store_retry_and_never_offers_start_fresh
     corrupt_library_recovery::corrupt_library_restore_backup_rejects_bad_archive_then_restores_valid_library
 )
+sports_schedule=(
+    sports_pl_clubs::a_certified_empty_week_jumps_to_the_next_fixture_day
+    sports_pl_hub::opening_league_requests_its_fixtures_and_failure_focuses_retry
+)
 lab=(
+    "${sports_schedule[@]}"
     "${peer_library[@]}"
     cov_data_player::a_replaced_source_cannot_change_desktop_stream_information
     "${editors[@]}"
@@ -198,7 +203,7 @@ lab=(
 if [ "$(uname -s)" = Linux ]; then
     lab+=(app_updates::copying_a_verified_linux_install_command_leaves_the_download_action_open)
 fi
-mobile_shared=("${library[@]}" search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer)
+mobile_shared=("${library[@]}" "${sports_schedule[@]}" search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer)
 navigation=tablet_journey::tablet_welcome_rail_and_menu_route_through_the_primary_surface
 mobile_parity=(
     tablet_journey::touch_alone_plays_a_channel_and_a_past_program_and_returns
