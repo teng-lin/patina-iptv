@@ -3011,6 +3011,28 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
     let mounted_tsx = false;
 
     let mut app = Headless::start_controlled(config).unwrap();
+    let host_presses = crate::recorded::Recorded::<HashMap<NodeId, bool>>::default();
+    if mounted_tsx {
+        let observed = host_presses.clone();
+        app.observe(move |_, batch| {
+            observed.record(|presses| {
+                for item in &batch.items {
+                    match item {
+                        MountItem::Create { id, .. } => {
+                            presses.insert(*id, false);
+                        }
+                        MountItem::Events { id, events } => {
+                            presses.insert(*id, events.contains(EventKind::Press));
+                        }
+                        MountItem::Delete { id } => {
+                            presses.remove(id);
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        });
+    }
     step(app.wait_for_within(
         "id:guide-row >> text:Generated live",
         Duration::from_secs(20),
@@ -3069,11 +3091,57 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         // VodPilot.send -> native VodStore::toggle_block() -> Rust parental
         // policy prompt ("Choose a new PIN") while keeping focus/selection.
         step(app.wait_for("id:vod-pilot-actions >> text:Block content"));
+        let play = "id:vod-pilot-actions >> id:vod-action-play";
+        // Headless presses also honor accessibilityState.disabled. Check
+        // the Press event NSH mounts on whichever node renders this action.
+        host_presses.wait_with_screen(
+            &mut app,
+            "the available VOD button mounts its native Press event",
+            Duration::from_secs(5),
+            |screen, presses| {
+                screen
+                    .id(play)
+                    .is_ok_and(|id| presses.get(&id) == Some(&true))
+            },
+        );
         step(app.press("id:vod-action-block"));
         step(app.wait_for("text:Choose a new PIN"));
+        step(app.wait_until(
+            "the covered Play button reports disabled",
+            Duration::from_secs(5),
+            |screen| {
+                screen
+                    .accessibility_state(play)
+                    .is_ok_and(|state| state.disabled)
+            },
+        ));
+        assert_eq!(
+            app.screen().press_target(play).unwrap(),
+            None,
+            "the covered VOD action still advertises a press target"
+        );
+        host_presses.wait_with_screen(
+            &mut app,
+            "the covered VOD button unmounts its native Press event",
+            Duration::from_secs(5),
+            |screen, presses| {
+                screen
+                    .id(play)
+                    .is_ok_and(|id| presses.get(&id) == Some(&false))
+            },
+        );
         step(app.back());
         step(app.wait_for_gone("text:Choose a new PIN", Duration::from_secs(5)));
-        step(app.wait_for("id:vod-pilot-actions >> text:Block content"));
+        host_presses.wait_with_screen(
+            &mut app,
+            "the uncovered VOD button remounts its native Press event",
+            Duration::from_secs(5),
+            |screen, presses| {
+                screen
+                    .press_target(play)
+                    .is_ok_and(|target| target.is_some_and(|id| presses.get(&id) == Some(&true)))
+            },
+        );
 
         step(app.back());
         step(app.wait_for_gone("id:vod-pilot-detail-header", Duration::from_secs(5)));
@@ -3107,6 +3175,11 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         );
     } else {
         step(app.wait_for(&format!("{native_detail} >> text:Generated Aurora")));
+        step(app.wait_for(&format!("{native_actions} >> text:Play")));
+        step(app.press(&format!("{native_actions} >> text:Block content")));
+        step(app.wait_for("text:Choose a new PIN"));
+        step(app.back());
+        step(app.wait_for_gone("text:Choose a new PIN", Duration::from_secs(5)));
         step(app.wait_for(&format!("{native_actions} >> text:Play")));
         assert_eq!(
             app.screen().count("id:vod-pilot-detail-header").unwrap(),
