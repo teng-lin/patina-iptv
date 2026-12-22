@@ -934,6 +934,41 @@ export interface RecordingsFrame {
   confirm?: RecordingsDeleteConfirm | null;
 }
 
+export interface RecoveryButton {
+  id: string;
+  label: string;
+  background: string;
+  color: string;
+  focused: boolean;
+  disabled: boolean;
+  busy: boolean;
+  expanded?: boolean | null;
+}
+
+export interface RecoveryCommand {
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface RecoveryFrame {
+  open: boolean;
+  mount: number;
+  version: number;
+  fontFamily: string;
+  bodySize: number;
+  errorColor: string;
+  buttonSize: number;
+  buttonHeight: number;
+  buttonPadding: number;
+  buttonRadius: number;
+  gap: number;
+  actionGap: number;
+  buttons: (RecoveryButton)[];
+  retryFailed?: string | null;
+  notice?: string | null;
+}
+
 export interface RemoteEditorCommand {
   mount: number;
   version: number;
@@ -1271,6 +1306,7 @@ export interface MixedRootProps extends ComponentHostProps {
   wizard?: JSX.Element;
   quitDialog?: JSX.Element;
   recoveryDialog?: JSX.Element;
+  renderStartupRecovery?: (value: RecoveryFrame) => JSX.Element;
   organizationHeader?: JSX.Element;
   organizationControls?: JSX.Element;
   organizationModal?: JSX.Element;
@@ -1522,6 +1558,12 @@ export interface RecordingsPilotModule {
 }
 
 export declare const RecordingsPilot: RecordingsPilotModule;
+
+export interface RecoveryPilotModule {
+  send(command: RecoveryCommand): void;
+}
+
+export declare const RecoveryPilot: RecoveryPilotModule;
 
 export interface RemoteEditorPilotModule {
   frame(): Promise<Accessor<RemoteEditorFrame>>;
