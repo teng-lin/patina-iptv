@@ -38,7 +38,11 @@ impl Model {
         self.store.tap(action as usize);
     }
 
-    pub(crate) fn visible(self) -> bool {
+    pub(crate) fn open(self) -> bool {
+        self.store.is_open()
+    }
+
+    pub(crate) fn interactive(self) -> bool {
         self.store.is_open() && !self.covered.get()
     }
 
