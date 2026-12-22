@@ -1247,7 +1247,7 @@ GitHub requests use a separate client: update requests carry no provider
 headers, playlist addresses, credentials, history or device identifiers. Release
 notes render as text. Package links must match this repository's release and the
 installation's platform, architecture and package format. Store Android builds
-do not offer a direct APK. iOS/iPadOS and terminal builds do not use this
+do not offer a direct APK. iOS/iPadOS builds do not use this
 checker. See the [privacy policy](privacy-policy/index.html).
 
 ### Download and installation

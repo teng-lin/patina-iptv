@@ -1008,8 +1008,8 @@ A green source check cannot prove a grant was valid when a write committed.
   imports are tracked in the app inventories. Preserve window role and
   liveness checks when simplifying these paths.
 - The browser bridge shares a crate with the web adapters. The browser
-  host's `host/web/store.rs` handles storage directly. The terminal host
-  seeds synthetic data. These are explicit composition boundaries.
+  host's `host/web/store.rs` handles storage directly. These are explicit
+  composition boundaries.
 - Browser language lookup can load a package file on first use. Message
   keys also admit untyped strings. Keep translation out of business
   decisions and avoid widening either exception.
