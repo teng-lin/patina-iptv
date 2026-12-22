@@ -890,9 +890,12 @@ impl ScreenState {
 }
 
 /// Whether this headless run boots Settings through the production mixed TSX
-/// route (`MixedRoot` + `SettingsBridge` + `renderSettings`).
+/// route (`MixedRoot` + `SettingsBridge` + `renderSettings`). The deliberate
+/// missing-renderer control explicitly expects native Settings in a mixed root.
 pub(crate) fn mixed_settings_active() -> bool {
-    cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_MIXED_BUNDLE").is_some()
+    cfg!(feature = "mixed-pilot")
+        && std::env::var_os("PATINA_MIXED_BUNDLE").is_some()
+        && std::env::var("PATINA_NATIVE_SETTINGS").as_deref() != Ok("1")
 }
 
 pub(crate) fn settings_page_selector(page_key: &str, label: &str) -> String {
