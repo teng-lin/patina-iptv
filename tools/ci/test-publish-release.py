@@ -164,15 +164,20 @@ class Publishing(unittest.TestCase):
                 self.assertEqual(self.state()["latest"], [latest])
 
     def test_beta_tag_publishes_as_prerelease_and_never_takes_latest(self):
-        beta_tag = "v9.9.0-beta.1"
-        env = dict(self.environment, GITHUB_REF="refs/tags/" + beta_tag)
-        self.release("absent", tag=beta_tag)
-        checksums = subprocess.run([sys.executable, str(SCRIPT), "checksums", str(self.dist), beta_tag],
-                                   env=env, capture_output=True, text=True)
+        self.assert_prerelease("v9.9.0-beta.1")
+
+    def test_alpha_is_never_latest(self):
+        self.assert_prerelease("v0.3.0-alpha.1")
+
+    def assert_prerelease(self, tag):
+        env = dict(self.environment, GITHUB_REF="refs/tags/" + tag)
+        self.release("absent", tag=tag)
+        checksums = subprocess.run([sys.executable, str(SCRIPT), "checksums", str(self.dist), tag],
+                                   env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(checksums.returncode, 0, checksums.stderr)
-        self.release("absent", tag=beta_tag)
-        result = subprocess.run([sys.executable, str(SCRIPT), "publish", str(self.dist), beta_tag],
-                                env=env, capture_output=True, text=True)
+        self.release("absent", tag=tag)
+        result = subprocess.run([sys.executable, str(SCRIPT), "publish", str(self.dist), tag],
+                                env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.actions(), ["view", "create", "upload", "view", "edit"])
         self.assertEqual(self.state()["latest"], ["--latest=false"])

@@ -18,7 +18,7 @@ $manifest = $null
 $manifestPath = $null
 if ($ScreensArtifact) {
     # Only launch the installer produced by the isolated qualification step.
-    if ($env:VERSION -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-beta\.[1-9]\d*)?$') {
+    if ($env:VERSION -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-alpha\.1|-beta\.[1-9]\d*)?$') {
         throw 'Screens smoke requires the validated workspace VERSION.'
     }
     $cargoVersion = & python -c "import sys,tomllib; print(tomllib.load(open(sys.argv[1],'rb'))['workspace']['package']['version'])" (Join-Path $root 'Cargo.toml')

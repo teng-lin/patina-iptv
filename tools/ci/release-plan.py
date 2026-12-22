@@ -41,10 +41,10 @@ def check_promotion(event, ref, selection, rehearsal, tag, run):
     if (event, ref, selection, rehearsal) != ("workflow_dispatch", "refs/heads/master", "android-desktop", "false"):
         raise ValueError("promotion requires a manual Android and desktop release on master")
     if not re.fullmatch(
-        r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-beta\.[1-9][0-9]*)?",
+        r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-alpha\.1|-beta\.[1-9][0-9]*)?",
         tag,
     ):
-        raise ValueError("promotion requires an existing vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-beta.N tag")
+        raise ValueError("promotion requires an existing vMAJOR.MINOR.PATCH[-alpha.1|-beta.N] tag")
     if not re.fullmatch(r"[1-9][0-9]*", run):
         raise ValueError("promotion requires a numeric master Validation run ID")
 

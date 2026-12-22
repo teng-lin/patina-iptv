@@ -76,14 +76,14 @@ without repeating tests or compilation. If none is retained, the tag runs the fu
 validation and unsigned build path. Never promote PR or source-tree-equivalent
 artifacts: the compiled application embeds its commit SHA. Distribution Android
 version codes are stable across these workflows: `10,000,000 + major*10,000,000 +
-minor*100,000 + patch*100 + stage`, where `stage` is `N` (`1..=98`) for `-beta.N`
+minor*100,000 + patch*100 + stage`, where `stage` is 0 for `-alpha.1`, `N` (`1..=98`) for `-beta.N`
 and `99` for stable (minor at most 99, patch at most 999, Android maximum
 2,100,000,000). This starts above the historical `1,000,000` scheme so beta and
 stable upgrades remain strictly monotonic. Gradle derives the same code from
 the version for every build, including manual and local ones, so a rerun never
 produces a lower code. A build whose `IPTV_ANDROID_VERSION_CODE` differs from
 it fails; `tools/ci/test-release-contract.py` keeps the two formulas in
-agreement. A development version that is not `x.y.z[-beta.N]` gets code 1.
+agreement. A development version that is not `x.y.z[-alpha.1|-beta.N]` gets code 1.
 Publication waits for package verification and candidate-bound build provenance.
 Tags and manual runs default to platforms=android-desktop: Android ARM64 and ARMv7,
 Linux x86_64, macOS Apple silicon and Windows x64. Android produces one distribution-signed
@@ -1197,6 +1197,23 @@ never offered a downgrade when switching back to `stable`. The panel shows
 installed/latest versions, the release date, the last successful check and
 scrollable release notes. Failed checks remain failures, with the previous
 successful result available; a missing package is reported separately.
+
+An alpha is a manual install. The existing stable and beta channels skip
+alpha offers, even if a release has been signed. An installed alpha can
+upgrade to a newer stable release or, after the user opts into beta, a newer
+beta. GitHub must mark alpha releases as prereleases and leave Latest unchanged.
+No separate alpha feed or rollback file exists.
+
+Only one alpha per version fits the current package numbering. For 0.3.0,
+Android uses 10,300,000 for alpha.1, 10,300,001 for beta.1 and 10,300,099
+for stable. Do not reuse an alpha version code or tag. Installing a signed
+alpha over the regular app can prevent returning to a lower 0.2.x code.
+Use a separate application ID and profile for side-by-side testing.
+
+A development branch bump does not authorize publication. The existing release
+flow still requires a reviewed changelog, trusted master validation and the
+protected release environment. Do not tag a development build to bypass these
+requirements.
 
 Checks run in the foreground on launch by default (a legacy stored
 `general.app_update_frequency` value of `never` still opts out of automatic

@@ -60,7 +60,7 @@ import changelog_sections  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 CHANGELOG = "CHANGELOG.md"
-SEMVER = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-beta\.[1-9][0-9]*)?"
+SEMVER = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-alpha\.1|-beta\.[1-9][0-9]*)?"
 RELEASE_BRANCH = re.compile(rf"release/v({SEMVER})")
 MERGE = re.compile(r"Merge pull request #([0-9]+) from (\S+)")
 SQUASH = re.compile(r".*\(#([0-9]+)\)")
@@ -91,8 +91,8 @@ def default_since(version, ref="HEAD", cwd=ROOT):
     # First-parent, as the coverage walk is: a tag on a merged side branch is not a release of `ref`.
     arguments = ["describe", "--first-parent", "--tags", "--abbrev=0", "--match", "v[0-9]*",
                  "--exclude", f"v{version}"]
-    if "-beta." not in version:
-        arguments += ["--exclude", "v*-beta.*"]
+    if "-" not in version:
+        arguments += ["--exclude", "v*-beta.*", "--exclude", "v*-alpha.*"]
     try:
         return git(*arguments, ref, cwd=cwd).strip()
     except subprocess.CalledProcessError as error:

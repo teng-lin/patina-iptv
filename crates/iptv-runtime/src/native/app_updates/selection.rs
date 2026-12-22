@@ -104,7 +104,7 @@ pub(super) struct ReleaseVersion {
     pub major: u32,
     pub minor: u32,
     pub patch: u32,
-    /// `None` for stable, `Some(n)` for `-beta.n` (`n >= 1`).
+    /// `None` for stable, `Some(n)` for `-beta.n` (`n >= 1`), or zero for a local alpha.
     pub beta: Option<u32>,
 }
 
@@ -210,7 +210,21 @@ pub(super) fn select(
     if release["schema"].as_u64()? != 1 || release["source"] != "github-release" {
         return None;
     }
-    let current = version(installed.version)?;
+    // Stage zero is reserved for a manually installed alpha.1. Never allow
+    // that stage as a remote offer on either existing update channel.
+    let current = match installed.version.strip_suffix("-alpha.1") {
+        Some(core) => {
+            let stable = version(core)?;
+            if stable.is_prerelease() {
+                return None;
+            }
+            ReleaseVersion {
+                beta: Some(0),
+                ..stable
+            }
+        }
+        None => version(installed.version)?,
+    };
     let Some(format) = installed.format else {
         return Some(UpdateResult::NoCompatiblePackage);
     };

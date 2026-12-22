@@ -31,7 +31,7 @@ PURPOSE = "patina-update-manifest"
 SCHEMA = 1
 SUMMARY_LIMIT = 600
 MAX_MANIFEST = 64 * 1024
-VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.([1-9][0-9]*))?")
+VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-alpha\.1|-beta\.([1-9][0-9]*))?")
 
 
 def trusted_comment(version):
