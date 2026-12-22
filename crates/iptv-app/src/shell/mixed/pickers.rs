@@ -167,10 +167,10 @@ mod tests {
     use iptv_runtime::model::SourceId;
     use std::rc::Rc;
 
-    fn kit() -> Kit {
+    fn kit(input: Signal<crate::Input>) -> Kit {
         Kit::new(
             ThemeFacts::new(signal(crate::theme::Theme::default())),
-            InputFacts::new(signal(crate::Input::Pointer)),
+            InputFacts::new(input),
         )
     }
 
@@ -192,10 +192,11 @@ mod tests {
             let store =
                 GuideAssignStore::new(port.clone(), port.clone(), port.clone(), port.clone());
             let covered = signal(false);
+            let input = signal(crate::Input::Keys);
             let model = GuideModel::new(
                 store,
                 computed(move || covered.get()),
-                kit(),
+                kit(input),
                 computed(|| 1.0),
                 computed(|| 1.0),
             );
@@ -231,8 +232,14 @@ mod tests {
             store.open(1);
             guide_send(command(&uncovered, 3));
             assert!(port.chosen.borrow().is_empty());
+            store.key(iptv_nav::Action::MoveDown);
             let replacement = frame.get();
             assert_ne!(replacement.version, uncovered.version);
+            assert!(replacement.actions.iter().any(|action| action.focused));
+            input.set(crate::Input::Pointer);
+            let painted = frame.get();
+            assert!(painted.actions.iter().all(|action| !action.focused));
+            assert_eq!(painted.version, replacement.version);
             guide_send(command(&replacement, 3));
             let chosen = port.chosen.borrow();
             assert_eq!(chosen.len(), 1);
@@ -251,10 +258,11 @@ mod tests {
             let catalog = (hooks.default_schedule)();
             let store = MultiviewStore::new(hooks);
             let covered = signal(false);
+            let input = signal(crate::Input::Keys);
             let model = ChannelModel::new(
                 store,
                 computed(move || covered.get()),
-                kit(),
+                kit(input),
                 computed(|| 1.0),
                 computed(|| 1.0),
             );
@@ -290,8 +298,20 @@ mod tests {
             open();
             channel_send(command(&uncovered, 1));
             assert!(store.picker_is_open());
+            store.picker_command(PickerCommand::Edit);
+            for _ in 0..2 {
+                store.picker_command(PickerCommand::Horizontal {
+                    right: true,
+                    entries: iptv_presentation::lists::VisibleEntries::all(0),
+                });
+            }
             let replacement = frame.get();
             assert_ne!(replacement.version, uncovered.version);
+            assert!(replacement.actions.iter().any(|action| action.focused));
+            input.set(crate::Input::Pointer);
+            let painted = frame.get();
+            assert!(painted.actions.iter().all(|action| !action.focused));
+            assert_eq!(painted.version, replacement.version);
             channel_send(command(&replacement, 1));
             assert!(!store.picker_is_open());
         });
