@@ -4594,12 +4594,11 @@ dependencies = [
 
 [[package]]
 name = "maxminddb"
-version = "0.27.3"
+version = "0.33.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76371bd37ce742f8954daabd0fde7f1594ee43ac2200e20c003ba5c3d65e2192"
+checksum = "317d6b918ba3893345af072f52cb56bcfcb532a9d0ebcf861ab3c25b37a316ac"
 dependencies = [
  "ipnetwork",
- "log",
  "memchr",
  "memmap2",
  "serde",
@@ -4700,8 +4699,6 @@ dependencies = [
 [[package]]
 name = "meow-dns"
 version = "0.31.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2b2f82b477350ddd3c2142b164bc845471aa531e2952e34e6b1743d98395e38"
 dependencies = [
  "async-trait",
  "core-foundation 0.10.1",
