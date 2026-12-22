@@ -104,6 +104,9 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub peer_rail_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
+    // Older bundles expose the header callback but cannot draw the full screen.
+    pub supports_sports_schedule: Prop<Option<bool>>,
+    #[cfg(feature = "mixed-screens")]
     pub render_sports: Prop<Option<Renderer<sports::SportsFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_sports_preview: Prop<Option<Renderer<sports::SportsFrame>>>,
@@ -143,6 +146,9 @@ pub struct MixedRootProps {
     pub peer_guide_sources_modal_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub multiview_menu: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    // Older bundles expose the header callback but cannot draw the full screen.
+    pub supports_recording_sections: Prop<Option<bool>>,
     #[cfg(feature = "mixed-screens")]
     pub render_recordings: Prop<Option<Renderer<recordings::Frame>>>,
     #[cfg(feature = "mixed-screens")]
@@ -881,6 +887,7 @@ pub(crate) fn sports_renderers() -> Option<crate::screens::sports_view::SportsRe
     global::<Option<MixedRootProps>>().with_untracked(|config| {
         config
             .as_ref()
+            .filter(|props| props.supports_sports_schedule.get_untracked() == Some(true))
             .map(|props| crate::screens::sports_view::SportsRenderers {
                 header: props.render_sports,
                 preview: props.render_sports_preview,
@@ -965,8 +972,12 @@ pub(crate) fn game_check_slot(primary: bool) -> Option<Prop<Option<Slot>>> {
 pub(crate) use recordings::bind as bind_recordings;
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn recordings_renderer() -> Option<Prop<Option<Renderer<recordings::Frame>>>> {
-    global::<Option<MixedRootProps>>()
-        .with_untracked(|config| config.as_ref().map(|props| props.render_recordings))
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        config
+            .as_ref()
+            .filter(|props| props.supports_recording_sections.get_untracked() == Some(true))
+            .map(|props| props.render_recordings)
+    })
 }
 
 #[cfg(feature = "mixed-screens")]

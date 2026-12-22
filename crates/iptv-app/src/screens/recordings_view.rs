@@ -183,11 +183,7 @@ fn library_content(store: RecordingsStore, kit: Kit, touch: TouchHook, size: Sca
                 .child(view().flex_1())
                 .child(ui_kit::title(size, tr("Recordings"))),
         )
-        .child(rows::now_playing(store, touch, size))
-        .child(when(
-            move || store.read_screen(|s| !s.retired.is_empty()),
-            move || retired_schedules(store, size),
-        ))
+        .child(library_sections(store, touch, size))
         .child(
             ui_kit::body(size, move || message(store))
                 .text_color(rgb(ui_kit::ERROR))
@@ -263,6 +259,16 @@ fn retired_line(
             Repeat::Series => tr("Every matching program"),
         }
     )
+}
+
+fn library_sections(store: RecordingsStore, touch: TouchHook, size: Scale) -> View {
+    view()
+        .flex_shrink_0()
+        .child(rows::now_playing(store, touch, size))
+        .child(when(
+            move || store.read_screen(|s| !s.retired.is_empty()),
+            move || retired_schedules(store, size),
+        ))
 }
 
 fn library(store: RecordingsStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
@@ -363,6 +369,15 @@ pub(crate) fn mixed_layer(
                                     .flex_shrink_0()
                                     .child(when(move || !confirming.get(), render_chrome)),
                             )
+                            // The covered session has no active frame. Preserve the native
+                            // sections above the list without accepting input through the cover.
+                            .child(when(
+                                move || covered() && !confirming.get(),
+                                move || {
+                                    library_sections(store, touch, size)
+                                        .pointer_events(PointerEvents::None)
+                                },
+                            ))
                             .child(
                                 view()
                                     .flex_1()

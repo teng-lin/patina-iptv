@@ -140,6 +140,7 @@ export async function mountMobileScreens({
         renderSearchHistory={search.history}
         renderSearchResults={search.results}
         renderVodBrowse={vodBrowseText}
+        supportsSportsSchedule={true}
         renderSports={sportsChrome}
         renderPlayBarHeader={playBarHeader}
         playBar={<View testID="tsx-play-bar-host" style={{ width: "100%" }}>{() => PlayBar(playBar())}</View>}
@@ -170,6 +171,7 @@ export async function mountMobileScreens({
           </View>
         }
         renderVodDetail={renderVodDetail}
+        supportsRecordingSections={true}
         renderRecordings={recordingsChrome}
         primarySettingsOnly={true}
         recoveryDialog={<View>{() => Confirmation(recoveryDialog(), DialogPilot.sendRecovery)}</View>}
