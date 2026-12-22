@@ -408,6 +408,11 @@ impl CastStore {
         self.prompt.get()
     }
 
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn pairing_ticket(&self) -> Option<u64> {
+        self.state.with(|state| state.pairing_ticket())
+    }
+
     pub(crate) fn firewall_help(&self) -> Option<(FirewallHelp, FirewallKind)> {
         self.state
             .with(|state| state.firewall_help().cloned())

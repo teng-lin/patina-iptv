@@ -4,6 +4,8 @@ use std::rc::Rc;
 #[cfg(feature = "mixed-screens")]
 mod backup;
 #[cfg(feature = "mixed-screens")]
+mod cast_pairing;
+#[cfg(feature = "mixed-screens")]
 mod guide_inspect;
 #[cfg(feature = "mixed-screens")]
 mod guide_repair;
@@ -137,6 +139,8 @@ pub struct MixedRootProps {
     pub playlists: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub wizard: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub cast_pairing: Prop<Option<Slot>>,
 }
 
 #[component]
@@ -160,6 +164,9 @@ struct Channels;
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone)]
 struct Guide;
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone)]
+struct CastPinInput;
 #[cfg(feature = "mixed-screens")]
 type Native<T> = (T, Rc<dyn Fn() -> AnyElement>);
 
@@ -199,6 +206,14 @@ pub fn NativeGuideGrid() -> impl IntoElement {
         .expect("guide slot placed under app");
     view().flex_1().test_id("native-guide-host").child(render())
 }
+#[cfg(feature = "mixed-screens")]
+#[component]
+pub fn NativeCastPinInput() -> impl IntoElement {
+    let (_, render) = global::<Option<Native<CastPinInput>>>()
+        .get_untracked()
+        .expect("cast pairing PIN input slot placed under app");
+    view().test_id("native-cast-pin-host").child(render())
+}
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn channels(primary: bool, render: impl Fn() -> AnyElement + 'static) -> AnyElement {
@@ -228,13 +243,34 @@ pub(crate) fn guide(primary: bool, render: impl Fn() -> AnyElement + 'static) ->
     render()
 }
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn cast_pairing_pin(
+    primary: bool,
+    model: crate::screens::cast_pairing::PinChromeModel,
+    touch: crate::kit::facts::TouchHook,
+    render_input: impl Fn() -> AnyElement + 'static,
+    fallback: impl FnOnce() -> View,
+) -> AnyElement {
+    if primary
+        && let Some(props) = global::<Option<MixedRootProps>>().get_untracked()
+        && props.cast_pairing.get_untracked().is_some()
+    {
+        install(CastPinInput, render_input);
+        cast_pairing::bind(model, touch);
+        return props.cast_pairing.place(|s| s);
+    }
+    fallback().into_element()
+}
+
 pub fn registry() -> Registry {
     let mut r = Registry::ui_set("patina/desktop");
     r.register::<MixedRoot>().module::<SettingsBridge>();
     #[cfg(feature = "mixed-screens")]
-    r.register::<NativeChannelList>()
+    r.register::<NativeCastPinInput>()
+        .register::<NativeChannelList>()
         .register::<NativeGuideGrid>()
         .module::<backup::BackupPilot>()
+        .module::<cast_pairing::CastPairingPilot>()
         .module::<guide_inspect::GuideInspectPilot>()
         .module::<guide_repair::GuideRepairPilot>()
         .module::<guide_sources::GuideSourcesPilot>()
@@ -438,6 +474,7 @@ mod tests {
                 components,
                 vec![
                     "MixedRoot",
+                    "NativeCastPinInput",
                     "NativeChannelList",
                     "NativeGuideGrid",
                     "NativePlayBarVolume",
@@ -447,6 +484,7 @@ mod tests {
                 modules,
                 vec![
                     "BackupPilot",
+                    "CastPairingPilot",
                     "GuideInspectPilot",
                     "GuideRepairPilot",
                     "GuideSourcesPilot",

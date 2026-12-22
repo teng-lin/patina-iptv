@@ -1,6 +1,7 @@
 // Experimental screens are exercised separately from the desktop Settings build.
 import { nativeModule } from "nsh";
 import { Backup } from "./Backup";
+import { CastPairing } from "./CastPairing";
 import { GuideInspect } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
@@ -17,10 +18,25 @@ import { Window } from "nsh/desktop";
 import { editorFor } from "./TextEditor";
 import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
 
-const { BackupPilot, GuideInspectPilot, GuideRepairPilot, GuideSourcesPilot, PlayBarPilot, PlaylistsPilot, RecordingsPilot, SearchPilot, UpdatesPilot, WizardPilot, NativeGuideGrid, NativeChannelList } =
-  nativeModule<typeof import("./native")>("patina/desktop");
+const {
+  BackupPilot,
+  CastPairingPilot,
+  GuideInspectPilot,
+  GuideRepairPilot,
+  GuideSourcesPilot,
+  NativeCastPinInput,
+  PlayBarPilot,
+  PlaylistsPilot,
+  RecordingsPilot,
+  SearchPilot,
+  UpdatesPilot,
+  WizardPilot,
+  NativeGuideGrid,
+  NativeChannelList,
+} = nativeModule<typeof import("./native")>("patina/desktop");
 const [
   backupMain,
+  castPairing,
   mainGuideRepair,
   mainPlaylists,
   wizardMain,
@@ -52,6 +68,7 @@ const [
   peer3,
 ] = await Promise.all([
   BackupPilot.frame(0),
+  CastPairingPilot.frame(),
   GuideRepairPilot.frame(0),
   PlaylistsPilot.frame(0),
   WizardPilot.frame(0),
@@ -93,6 +110,18 @@ mount(() => {
       <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
       <MixedRoot
         backup={<View testID="tsx-backup" style={{ flex: 1 }}>{() => Backup(backupMain())}</View>}
+        castPairing={
+          <View testID="tsx-cast-pairing">
+            {() =>
+              CastPairing(
+                castPairing(),
+                <NativeCastPinInput />,
+                (mount, revision) => CastPairingPilot.cancel(mount, revision),
+                (mount, revision) => CastPairingPilot.submit(mount, revision),
+              )
+            }
+          </View>
+        }
         guideRepair={<View testID="tsx-guide-repair" style={{ width: "100%" }}>{() => GuideRepair(mainGuideRepair())}</View>}
         playlists={<View testID="tsx-playlists" style={{ flex: 1, width: "100%" }}>{() => Playlists(mainPlaylists())}</View>}
         wizard={<View testID="tsx-wizard" style={{ flex: 1 }}>{() => Wizard(wizardMain())}</View>}
