@@ -1288,7 +1288,22 @@ fn ui_layers(
                 ))
                 .child(player_panels::layer(panels, kit, touch, panel_actions)),
         )
-        .child(crate::playback::game_check::layer(ui, kit, touch))
+        .child({
+            #[cfg(feature = "mixed-screens")]
+            {
+                crate::playback::game_check::mixed_layer(
+                    crate::mixed::game_check_slot(primary_surface),
+                    crate::mixed::bind_game_check,
+                    ui,
+                    kit,
+                    touch,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                crate::playback::game_check::layer(ui, kit, touch)
+            }
+        })
         .child(multiview_view::layer(multiview, kit, touch, move |scale| {
             let native = move || multiview_view::menu_rows(multiview, kit, scale);
             #[cfg(feature = "mixed-screens")]
@@ -1604,7 +1619,22 @@ fn ui_layers(
         .child(desktop::quit_confirm_view::layer(chrome, kit, touch))
         // Frame-rate matching's notice and its trial prompt, under the
         // question before leaving (`Overlay::ALL`'s order).
-        .child(crate::playback::rate_match::layer(rate_match, kit, touch))
+        .child({
+            #[cfg(feature = "mixed-screens")]
+            {
+                crate::playback::rate_match::mixed_layer(
+                    crate::mixed::rate_match_slot(primary_surface),
+                    crate::mixed::bind_rate_match,
+                    rate_match,
+                    kit,
+                    touch,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                crate::playback::rate_match::layer(rate_match, kit, touch)
+            }
+        })
         // The question before leaving, over every screen it can be asked
         // from (the first run's welcome screen too); mounted only while it
         // is asked.

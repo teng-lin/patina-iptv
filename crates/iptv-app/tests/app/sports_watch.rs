@@ -3229,3 +3229,68 @@ fn mixed_sports_renders_header_status_and_routes_hub_controls() {
     step(app.press(toggle));
     step(app.wait_for("id:tsx-sports >> text:Hide scores"));
 }
+
+#[cfg(feature = "mixed-screens")]
+#[test]
+fn mixed_game_check_routes_typed_answers_and_replaces_candidate_safely() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(home) = sports_home!() else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        two_candidates(crate::support::now()),
+        |_, _| {},
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    step(app.press("id:tsx-sports >> id:sports-event-list >> role:button[/Red Valley/]"));
+    step(app.wait_for("id:tsx-sports >> id:sports-header >> text:/Red Valley/"));
+    step(app.press_key("m"));
+    wait_panel_title(app, OTHER_GAME);
+    step(app.wait_for("id:menu-panel >> role:menuitem[/^Local A/]"));
+    step(app.wait_for("id:menu-panel >> role:menuitem[/^Local C/]"));
+    let first_row = "id:menu-panel >> role:menuitem[/^Local [AC] ·/] >> nth=0";
+    let first = app
+        .screen()
+        .accessibility(Some(first_row))
+        .unwrap()
+        .unwrap()
+        .name;
+    let other = if first.starts_with("Local A") {
+        "Local C"
+    } else {
+        "Local A"
+    };
+
+    // Open first unverified candidate -> TSX Game Check card mounts with typed No/Yes/Later controls.
+    let opens = iptv_app::player_opens(0);
+    step(app.press(first_row));
+    wait_open(app, opens);
+    step(app.wait_for(&format!(
+        "id:tsx-game-check >> id:game-check-no >> text:Try {other}"
+    )));
+    step(app.wait_for(
+        "id:tsx-game-check >> id:game-check >> text:Yes saves this channel for this game on this TV. You can undo it.",
+    ));
+
+    // Pressing TSX No advances to the replacement candidate (new question serial).
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:tsx-game-check >> id:game-check-no"));
+    wait_open(app, opens);
+    step(app.wait_for("id:tsx-game-check >> id:game-check-no >> text:No, it isn't"));
+    step(app.wait_for(&format!(
+        "id:tsx-game-check >> id:game-check >> text:{other} · Not verified"
+    )));
+
+    // Pressing TSX Yes confirms the replacement channel, closes the card, and posts the undo toast.
+    step(app.press("id:tsx-game-check >> id:game-check-yes"));
+    step(app.wait_for_gone("id:tsx-game-check >> id:game-check", WAIT));
+    step(app.wait_for("id:app-notice >> text:/^Saved on this TV:/"));
+}

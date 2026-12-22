@@ -605,3 +605,34 @@ fn multiview_starts_no_switch() {
     assert!(!app.screen().matches(NOTICE).unwrap(), "no notice");
     no_request(app, &props, "nothing asked for in multiview");
 }
+
+#[cfg(feature = "mixed-screens")]
+#[test]
+fn mixed_rate_match_trial_countdown_accepts_keep_across_ticks() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    fn here() {}
+    let Some(mut rig) = start(std::any::type_name_of_val(&here)) else {
+        return;
+    };
+    let props = rig.props.clone();
+    let app = &mut rig.fixture.app;
+
+    // Trigger display mode trial -> TSX Keep Picture Mode prompt mounts with 15 s countdown.
+    step(app.run_for(Duration::from_secs(8)));
+    send(app, "device-signals", "display", display(2));
+    let prompt = "id:tsx-rate-match >> id:keep-picture-mode";
+    step(app.wait_for(prompt));
+    step(app.wait_for(&format!("{prompt} >> text:/Going back in 15 s\\./")));
+
+    // Advance 2 countdown ticks (15 s -> 13 s); valid Keep click must still succeed.
+    step(app.run_for(Duration::from_secs(2)));
+    step(app.wait_for(&format!("{prompt} >> text:/Going back in 13 s\\./")));
+    step(app.press(&format!("{prompt} >> role:button[Keep mode]")));
+    step(app.wait_for_gone(prompt, Duration::from_secs(2)));
+
+    // Mode 2 remains kept (not reverted to mode 1) even after the original 15 s window passes.
+    step(app.run_for(Duration::from_secs(20)));
+    assert_eq!(requested(app, &props, Some(2)), Some(2));
+}

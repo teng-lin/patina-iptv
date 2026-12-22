@@ -8,9 +8,11 @@ import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { ParentalChrome } from "./Parental";
 import { Playlists } from "./Playlists";
 import { Recordings } from "./Recordings";
+import { GameCheck, gameCheckFrame } from "./GameCheck";
 import { MultiviewMenu } from "./Multiview";
 import { PlayBar } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
+import { RateMatch, rateMatchFrame } from "./RateMatch";
 import { Sports, sportsFrame } from "./Sports";
 import { updatesFor } from "./Updates";
 import { Wizard } from "./Wizard";
@@ -57,6 +59,8 @@ const [
   peerUpdates,
   peerUpdates2,
   peerUpdates3,
+  gameCheckMain,
+  rateMatchMain,
   sportsMain,
   vodMain,
   mainGuideInspect,
@@ -99,6 +103,8 @@ const [
   UpdatesPilot.frame(1),
   UpdatesPilot.frame(2),
   UpdatesPilot.frame(3),
+  gameCheckFrame(),
+  rateMatchFrame(),
   sportsFrame(0),
   vodFrame(0),
   GuideInspectPilot.frame(0),
@@ -215,6 +221,8 @@ mount(() => {
         peerUpdates={<View testID="tsx-update-panel-1" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates)}</View>}
         peerUpdates2={<View testID="tsx-update-panel-2" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates2)}</View>}
         peerUpdates3={<View testID="tsx-update-panel-3" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates3)}</View>}
+        gameCheck={<View testID="tsx-game-check" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "box-none" }}>{() => GameCheck(gameCheckMain())}</View>}
+        rateMatch={<View testID="tsx-rate-match" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "box-none" }}>{() => RateMatch(rateMatchMain())}</View>}
         guide={<NativeGuideGrid />}
         channels={<NativeChannelList />}
         settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View>}

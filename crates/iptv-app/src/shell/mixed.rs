@@ -22,6 +22,10 @@ mod player_panels;
 #[cfg(feature = "mixed-screens")]
 mod playlists;
 #[cfg(feature = "mixed-screens")]
+mod game_check;
+#[cfg(feature = "mixed-screens")]
+mod rate_match;
+#[cfg(feature = "mixed-screens")]
 mod recordings;
 #[cfg(feature = "mixed-screens")]
 mod search;
@@ -169,6 +173,10 @@ pub struct MixedRootProps {
     pub peer_player_panel_2: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub peer_player_panel_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub game_check: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub rate_match: Prop<Option<Slot>>,
 }
 
 #[component]
@@ -358,6 +366,8 @@ pub fn registry() -> Registry {
         .module::<parental::ParentalPilot>()
         .module::<player_panels::PlayerPanelsPilot>()
         .module::<playlists::PlaylistsPilot>()
+        .module::<game_check::GameCheckPilot>()
+        .module::<rate_match::RateMatchPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
         .module::<multiview::MultiviewPilot>()
@@ -514,6 +524,24 @@ pub(crate) fn guide_sources_slots(surface: usize) -> Option<GuideSourcesSlots> {
     })
 }
 #[cfg(feature = "mixed-screens")]
+pub(crate) use game_check::bind as bind_game_check;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn game_check_slot(primary: bool) -> Option<Prop<Option<Slot>>> {
+    primary
+        .then(|| global::<Option<MixedRootProps>>().get_untracked())
+        .flatten()
+        .map(|props| props.game_check)
+}
+#[cfg(feature = "mixed-screens")]
+pub(crate) use rate_match::bind as bind_rate_match;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn rate_match_slot(primary: bool) -> Option<Prop<Option<Slot>>> {
+    primary
+        .then(|| global::<Option<MixedRootProps>>().get_untracked())
+        .flatten()
+        .map(|props| props.rate_match)
+}
+#[cfg(feature = "mixed-screens")]
 pub(crate) use recordings::bind as bind_recordings;
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn recordings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
@@ -630,6 +658,7 @@ mod tests {
                 vec![
                     "BackupPilot",
                     "CastPairingPilot",
+                    "GameCheckPilot",
                     "GuideInspectPilot",
                     "GuideRepairPilot",
                     "GuideSourcesPilot",
@@ -638,6 +667,7 @@ mod tests {
                     "PlayBarPilot",
                     "PlayerPanelsPilot",
                     "PlaylistsPilot",
+                    "RateMatchPilot",
                     "RecordingsPilot",
                     "SearchPilot",
                     "SettingsBridge",
