@@ -466,7 +466,11 @@ fn avplay_picture_loss_covers_the_backdrop_until_the_same_source_renders_again()
     step(app.press_key("space"));
     wait_prop(&mut app, &props, "paused", |value| value == &json!(true));
     send(&mut app, "pictureLost", json!({ "token": token }));
-    assert_eq!(backgrounds(&app), opaque, "AVPlay released this picture");
+    assert_eq!(
+        backgrounds(&app),
+        opaque,
+        "video plane released this picture"
+    );
     state(&mut app, "buffering");
     state(&mut app, "ready");
     assert_eq!(backgrounds(&app), opaque, "reopened while still paused");

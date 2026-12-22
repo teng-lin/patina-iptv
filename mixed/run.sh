@@ -9,13 +9,12 @@ python3 mixed/retirement_test.py
 python3 mixed/parity.py
 python3 mixed/parity_test.py
 python3 mixed/build_desktop_test.py
-"$cli" build mixed/App.tsx -o target/mixed
+mkdir -p target/mixed
 cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run --message-format=json >target/mixed/build.jsonl
 bin=$(snapshot_app_binary "$PWD/target/mixed/build.jsonl")
 trap 'unlink "$bin"' EXIT
 check_workflows "$bin" desktop_workflows::mixed_settings_types_follow_registry
 "$bin" --exact desktop_workflows::mixed_settings_types_follow_registry
-"$cli" check mixed/App.tsx
 "$cli" check mixed/Lab.tsx
 "$cli" build mixed/Lab.tsx -o target/mixed/lab
 mobile_source=target/mixed/mobile-source
@@ -224,10 +223,20 @@ mobile_parity=(
 mobile_sports=sports_watch::mixed_sports_renders_events_and_routes_score_visibility
 fallback=app_updates::mounted_updates_uses_native_fallback_when_peer_slot_is_absent
 settings_negative_control=cov_settings_screen::settings_renderer_assertion_rejects_native_fallback_when_tsx_expected
-check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "${mobile_parity[@]}" "${peer_library[@]}" "$navigation" "${content[@]}" "$mobile_sports" "$fallback" "$settings_negative_control"
+desktop_screens=()
+seen_desktop_screens=" "
+for workflow in "${desktop[@]}" "${lab[@]}"; do
+    case "$seen_desktop_screens" in
+        *" $workflow "*) ;;
+        *)
+            seen_desktop_screens+="$workflow "
+            desktop_screens+=("$workflow")
+            ;;
+    esac
+done
+check_workflows "$bin" "${settings[@]}" "${desktop_screens[@]}" "${mobile_shared[@]}" "${mobile_parity[@]}" "${peer_library[@]}" "$navigation" "${content[@]}" "$mobile_sports" "$fallback" "$settings_negative_control"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}" "${peer_library[@]}" "$settings_negative_control"
-PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
-PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
+PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${desktop_screens[@]}"
 # Primary-slot action contracts also run against the two mobile bundles.
 # These fixtures retain their own declared device shapes; the tablet journey
 # and Android display scenarios below exercise platform-specific boundaries.
@@ -294,4 +303,4 @@ PATINA_LAB_SLOTS=1 PATINA_UPDATES_MISSING_PEER=1 PATINA_MIXED_BUNDLE="$PWD/targe
     "$bin" --exact "$fallback"
 unlink "$fallback_entry"
 trap 'unlink "$bin"' EXIT
-python3 mixed/compare.py "$bin" "$PWD/target/mixed/bundle.js" "${1:-1}"
+PATINA_LAB_SLOTS=1 python3 mixed/compare.py "$bin" "$PWD/target/mixed/lab/bundle.js" "${1:-1}"

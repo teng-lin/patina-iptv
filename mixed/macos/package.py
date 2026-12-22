@@ -21,7 +21,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.desktop_artifact import (
     SCREENS_ENTRY,
-    SETTINGS_ENTRY,
     REQUIRED_SCREENS_RENDERERS as REQUIRED_SCREENS_RENDERERS,
     STALE_LIBRARY_SLOT_PROPS as STALE_LIBRARY_SLOT_PROPS,
     sha256_file,
@@ -30,8 +29,8 @@ from mixed.desktop_artifact import (
 )
 
 APP_SOURCE = ROOT / "crates/iptv-app"
-TITLE = "Patina Settings Pilot"
 SCREENS_TITLE = "Patina Screens Pilot"
+PILOT_SUFFIX = ".screens-pilot"
 ICON = "AppIcon.icns"
 EXE = "patina"
 LIBRARY = "libmpv.2.dylib"
@@ -70,11 +69,10 @@ def expect_bundle(binary, source):
                 raise ValueError("Executable lacks the requested TSX bundle")
 
 
-def verify_library_bundle(bundle_path, *, screens):
+def verify_library_bundle(bundle_path):
     """Fail before packaging when a macOS release bundle omits required typed
-    renderers, has profile drift, carries stale pre-renderer Library props, or
-    leaks screens/Library renderers into a Settings-only archive."""
-    verify_bundle_file(bundle_path, screens=screens, subject="macOS")
+    renderers, has profile drift, or carries stale pre-renderer Library props."""
+    verify_bundle_file(bundle_path, subject="macOS")
 
 
 def make_icon(source, destination, scratch):
@@ -317,7 +315,7 @@ def main():
     )
     parser.add_argument(
         "--screens", action="store_true",
-        help="Verify the opt-in mixed/Lab.tsx release artifact built with mixed-screens.",
+        help="Compatibility flag; macOS pilot packaging always targets mixed/Lab.tsx (mixed-screens).",
     )
     parser.add_argument(
         "--output", type=Path,
@@ -332,8 +330,6 @@ def main():
     parser.add_argument("--verify-only", action="store_true", help="inspect the existing output")
     args = parser.parse_args()
     release = args.profile == "release"
-    if args.screens and not release:
-        parser.error("--screens requires --profile release")
     if args.archive is not None and not release:
         parser.error("--archive requires --profile release")
     if release:
@@ -341,9 +337,9 @@ def main():
             parser.error("--profile release cannot be used with --verify-only")
         if args.binary is None or args.bundle is None:
             parser.error("--profile release requires explicit --binary and --bundle")
-    binary = args.binary or ROOT / "target/mixed-desktop/patina"
-    bundle = args.bundle or ROOT / "target/mixed-desktop/bundle.js"
-    title, suffix = (SCREENS_TITLE, ".screens-pilot") if args.screens else (TITLE, ".settings-pilot")
+    binary = args.binary or ROOT / "target/mixed-desktop-screens/patina"
+    bundle = args.bundle or ROOT / "target/mixed-desktop-screens/bundle.js"
+    title, suffix = SCREENS_TITLE, PILOT_SUFFIX
     args.output = args.output or ROOT / "target/mixed-macos" / f"{title}.app"
     if platform.system() != "Darwin":
         parser.error("requires macOS")
@@ -405,8 +401,8 @@ def main():
                 # before the bundler rewrites and signs the staged executable.
                 staged_bundle = scratch / "bundle.js"
                 shutil.copyfile(bundle, staged_bundle)
-                verify_release_inputs(binary, exe, staged_bundle, screens=args.screens)
-                verify_library_bundle(staged_bundle, screens=args.screens)
+                verify_release_inputs(binary, exe, staged_bundle)
+                verify_library_bundle(staged_bundle)
                 verify_input(exe, staged_bundle, runtime, library)
                 bundle = staged_bundle
             (contents / "Info.plist").write_bytes(plistlib.dumps(dict(info, LSMinimumSystemVersion=pin["macos_minimum"])))
@@ -450,7 +446,7 @@ def main():
         )
     if release:
         print("VERIFIED_PROFILE=release")
-        print(f"VERIFIED_ENTRY={SCREENS_ENTRY if args.screens else SETTINGS_ENTRY}")
+        print(f"VERIFIED_ENTRY={SCREENS_ENTRY}")
         print(f"VERIFIED_BUNDLE_ID={info['CFBundleIdentifier']}")
         if archive_digest is not None:
             print(f"ARCHIVE_PATH={args.archive}")

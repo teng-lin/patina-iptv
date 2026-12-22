@@ -23,7 +23,7 @@ native Settings renderer.
 | Check | Evidence |
 | --- | --- |
 | `mixed/qualify.py` | Portable fixtures, source contracts and rollout policy. Host gates report `unrun` or `unsupported-on-host`. |
-| [Headless workflows](README.md#developer-checks) | Mounted Rust and TSX controls and synthetic input. The bundle checks exercise the shared startup rejection, the Settings-only bundle with its regular registry, and desktop-only fallback cases. |
+| [Headless workflows](README.md#developer-checks) | Mounted Rust and TSX controls and synthetic input. The bundle checks exercise the shared startup rejection, the `mixed-pilot` Lab harness with its regular registry, and desktop-only fallback cases. |
 | [Host build paths](README.md#build-paths) | Runner and payload evidence for the selected entry. Desktop packaging also guards PiP and wide Sports chrome. Mobile packaging uses the shared renderer checks and wrapper-specific exclusions. |
 | Physical and release checks | Install and launch the actual package, then verify screen-reader announcements, keyboard and IME, touch or remote input, rotation, persistence, and applicable live services such as VPN. Use signing and upgrade or rollback evidence for release qualification. |
 

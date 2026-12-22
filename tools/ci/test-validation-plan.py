@@ -1125,7 +1125,7 @@ class Selection(unittest.TestCase):
                 self.assertTrue(plan["mixed_qualify"], path)
 
         # 2. Desktop-only TSX and shared desktop packaging stay off mobile lanes.
-        for path in ("mixed/Lab.tsx", "mixed/App.tsx", "mixed/build_desktop.py",
+        for path in ("mixed/Lab.tsx", "mixed/build_desktop.py",
                      "mixed/desktop_artifact.py", "mixed/check-features.py"):
             with self.subTest(desktop=path):
                 plan = v.select([path])

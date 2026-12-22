@@ -36,7 +36,7 @@ if ($ScreensArtifact) {
     if ($manifest.profile -ne 'release' -or $manifest.entry -ne 'mixed/Lab.tsx' -or
         $manifest.binary -ne 'patina.exe' -or $manifest.binary_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
         $manifest.debug_assertions -ne $false -or $manifest.opt_level -notin @('1', '2', '3', 's', 'z') -or
-        @($manifest.features).Count -ne 2 -or $manifest.features -cnotcontains 'mixed-ui' -or
+        @($manifest.features).Count -ne 1 -or
         $manifest.features -cnotcontains 'mixed-screens') { throw 'Invalid screens release manifest.' }
     $manifestPath = $expectedArtifact
     $installers = @($candidate)
@@ -55,7 +55,7 @@ if ($ScreensArtifact) {
         if ($manifest.profile -ne 'release' -or $manifest.entry -ne 'mixed/Lab.tsx' -or
             $manifest.binary -ne 'patina.exe' -or $manifest.binary_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
             $manifest.debug_assertions -ne $false -or $manifest.opt_level -notin @('1', '2', '3', 's', 'z') -or
-            @($manifest.features).Count -ne 2 -or $manifest.features -cnotcontains 'mixed-ui' -or
+            @($manifest.features).Count -ne 1 -or
             $manifest.features -cnotcontains 'mixed-screens') { throw 'Invalid screens release manifest.' }
         $manifestPath = $defaultArtifact
     }

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import plistlib
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -12,18 +13,17 @@ from unittest import mock
 import build_ios
 from mixed.desktop_artifact import SHARED_SCREENS_RENDERERS
 from mixed.mobile_library import (
-    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, ANDROID_UPDATES_MARKERS, DESKTOP_NAVIGATION_MARKERS, DESKTOP_PIP_MARKERS,
-    EDITOR_SLOTS,
+    ANDROID_EXIT_MARKER, ANDROID_UPDATES_MARKERS, DESKTOP_NAVIGATION_MARKERS, DESKTOP_PIP_MARKERS,
     MOBILE_RENDERER_MARKERS, MOBILE_CONTENT_MARKERS, MOBILE_MARKERS, MOBILE_PILOTS,
-    MOBILE_SLOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS, SPORTS_STALE_MARKERS,
-    RECOVERY_BRIDGE_MARKERS, RECOVERY_IDS, RECOVERY_MARKERS,
+    MOBILE_SLOTS, SPORTS_STALE_MARKERS,
+    RECOVERY_BRIDGE_MARKERS, RECOVERY_IDS,
 )
 
 
 class ArtifactIdentity(unittest.TestCase):
     def cargo_records(self, runner_manifest):
         manifests = {
-            build_ios.ROOT / "crates/iptv-app/Cargo.toml": "mixed-ui",
+            build_ios.ROOT / "crates/iptv-app/Cargo.toml": "mixed-screens",
             build_ios.NSH / "crates/nsh-ios-app/Cargo.toml": "js",
             build_ios.NSH / "crates/nsh-platform-ios/Cargo.toml": "js",
             build_ios.NSH / "crates/nsh-engine/Cargo.toml": "js-core",
@@ -84,40 +84,20 @@ class ArtifactIdentity(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, crate):
                         build_ios.checked_runner(records, manifest)
 
-    def test_settings_runner_rejects_mixed_screen_features(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            manifest = (Path(scratch) / "Cargo.toml").resolve()
-            for feature in ("mixed-screens", "mixed-pilot"):
-                with self.subTest(feature=feature):
-                    records = self.cargo_records(manifest)
-                    records[0]["features"].append(feature)
-                    with self.assertRaisesRegex(ValueError, feature):
-                        build_ios.checked_runner(records, manifest)
-
-    def test_screens_requires_matching_app_and_runner_features(self):
+    def test_requires_full_screens_without_pilot_or_runner_features(self):
         with tempfile.TemporaryDirectory() as scratch:
             manifest = (Path(scratch) / "Cargo.toml").resolve()
             records = self.cargo_records(manifest)
-            records[-1]["features"] = ["screens"]
-            with self.assertRaisesRegex(ValueError, "missing iptv-app/mixed-screens"):
-                build_ios.checked_runner(records, manifest, screens=True)
-
-            records[0]["features"].append("mixed-screens")
-            self.assertEqual(
-                build_ios.checked_runner(records, manifest, screens=True), manifest.parent / build_ios.RUNNER
-            )
-            with self.assertRaisesRegex(ValueError, "Wrong runner tier"):
+            records[0]["features"].clear()
+            with self.assertRaisesRegex(ValueError, "Unexpected features for iptv-app"):
                 build_ios.checked_runner(records, manifest)
-
-            records.insert(-1, {
-                "reason": "compiler-artifact",
-                "manifest_path": str(build_ios.ROOT / "crates/iptv-runtime/Cargo.toml"),
-                "features": ["native", "test-pin-cost"],
-                "target": {"kind": ["lib"], "name": "iptv_runtime"},
-                "executable": None,
-            })
-            with self.assertRaisesRegex(ValueError, "iptv-runtime/test-pin-cost"):
-                build_ios.checked_runner(records, manifest, screens=True)
+            records[0]["features"] = ["mixed-screens", "mixed-pilot"]
+            with self.assertRaisesRegex(ValueError, "mixed-pilot"):
+                build_ios.checked_runner(records, manifest)
+            records[0]["features"] = ["mixed-screens"]
+            records[-1]["features"] = ["screens"]
+            with self.assertRaisesRegex(ValueError, "Unexpected simulator runner features"):
+                build_ios.checked_runner(records, manifest)
 
     def test_requires_the_dev_simulator_profile(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -127,7 +107,7 @@ class ArtifactIdentity(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "simulator dev profile"):
                 build_ios.checked_runner(records, manifest)
 
-    def test_mobile_bundle_tiers_reject_each_other_and_desktop_symbols(self):
+    def test_mobile_screens_bundle_checks_required_and_forbidden_bindings(self):
         settings = 'nativeModule("patina/desktop").SettingsBridge; primarySettingsOnly; renderSettings; "tsx-settings";'
         screens = (
             settings + " SearchPilot; RecordingsPilot; SportsPilot; ({renderRecordings:recordingsChrome}); renderGuideInspect; "
@@ -154,11 +134,10 @@ class ArtifactIdentity(unittest.TestCase):
             js = bundle / "bundle.js"
             (bundle / "bundle.nshc").write_bytes(b"synthetic bytecode")
             js.write_text(settings)
-            build_ios.check_bundle(bundle)
             with self.assertRaisesRegex(ValueError, "missing SearchPilot"):
-                build_ios.check_bundle(bundle, screens=True)
+                build_ios.check_bundle(bundle)
             js.write_text(screens)
-            build_ios.check_bundle(bundle, screens=True)
+            build_ios.check_bundle(bundle)
             for original, changed, expected in (
                 ("renderRecordings:recordingsChrome", "renderRecordings:undefined", "renderRecordings"),
                 ('"recording-delete-confirmation"', '"recording-delete-confirmation-placeholder"',
@@ -168,12 +147,10 @@ class ArtifactIdentity(unittest.TestCase):
                     self.assertIn(original, screens)
                     js.write_text(screens.replace(original, changed))
                     with self.assertRaisesRegex(ValueError, expected):
-                        build_ios.check_bundle(bundle, screens=True)
+                        build_ios.check_bundle(bundle)
             # iOS can carry the shared exit-renderer prop without Android's visual marker.
             js.write_text(screens + ";({playlistMenu:() => null,renderExitConfirmation:undefined});")
-            build_ios.check_bundle(bundle, screens=True)
-            with self.assertRaisesRegex(ValueError, "unexpected SearchPilot"):
-                build_ios.check_bundle(bundle)
+            build_ios.check_bundle(bundle)
             for token in (
                 ANDROID_EXIT_MARKER, *ANDROID_UPDATES_MARKERS, "nsh/desktop", "peerSettings", "NativeGuideGrid",
                 "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
@@ -183,43 +160,45 @@ class ArtifactIdentity(unittest.TestCase):
                 with self.subTest(token=token):
                     js.write_text(f'{screens} "{token}";')
                     with self.assertRaisesRegex(ValueError, token):
-                        build_ios.check_bundle(bundle, screens=True)
+                        build_ios.check_bundle(bundle)
+            js.write_text(screens.replace("primarySettingsOnly;", ""))
+            with self.assertRaisesRegex(ValueError, "missing primarySettingsOnly"):
+                build_ios.check_bundle(bundle)
             for value in ("false", "!1", "0"):
                 with self.subTest(value=value):
                     js.write_text(screens.replace("primarySettingsOnly;", f"({{primarySettingsOnly:{value}}});"))
                     with self.assertRaisesRegex(ValueError, "primarySettingsOnly"):
-                        build_ios.check_bundle(bundle, screens=True)
+                        build_ios.check_bundle(bundle)
             for marker in (*MOBILE_MARKERS, *MOBILE_CONTENT_MARKERS, "renderSports"):
                 with self.subTest(marker=marker):
                     literal = f"`{marker}`" if marker in (*MOBILE_SLOTS.values(), *RECOVERY_IDS) else marker
                     js.write_text(screens.replace(literal, ""))
                     with self.assertRaisesRegex(ValueError, f"missing {marker}"):
-                        build_ios.check_bundle(bundle, screens=True)
+                        build_ios.check_bundle(bundle)
             for prop, _ in SHARED_SCREENS_RENDERERS:
                 with self.subTest(binding=prop):
                     js.write_text(screens.replace(f"{prop}:renderer", f"{prop}:undefined"))
                     with self.assertRaisesRegex(ValueError, f"renderer binding: {prop}"):
-                        build_ios.check_bundle(bundle, screens=True)
+                        build_ios.check_bundle(bundle)
             for control in ("missing-favorites-review", "missing-favorites-dismiss"):
                 with self.subTest(control=control):
                     js.write_text(screens.replace(f'"{control}"', f'"{control}-placeholder"'))
                     with self.assertRaisesRegex(ValueError, f"missing {control}"):
-                        build_ios.check_bundle(bundle, screens=True)
-            for screens_mode, original in ((False, settings), (True, screens)):
-                for token in DESKTOP_PIP_MARKERS:
-                    with self.subTest(screens=screens_mode, desktop_pip=token):
-                        js.write_text(f'{original} "{token}";')
-                        with self.assertRaisesRegex(ValueError, token):
-                            build_ios.check_bundle(bundle, screens=screens_mode)
-                for prop in (
-                    "guideHeaderDetails", "guideRulerLabel", "guideEmptyState",
-                    "playerStatus", "startupRecovery",
-                ):
-                    for binding in (f"get {prop}(){{return null}}", f"{prop}:null"):
-                        with self.subTest(screens=screens_mode, prop=prop, binding=binding):
-                            js.write_text(original + f";({{{binding}}});")
-                            with self.assertRaisesRegex(ValueError, f"stale renderer prop {prop}"):
-                                build_ios.check_bundle(bundle, screens=screens_mode)
+                        build_ios.check_bundle(bundle)
+            for token in DESKTOP_PIP_MARKERS:
+                with self.subTest(desktop_pip=token):
+                    js.write_text(f'{screens} "{token}";')
+                    with self.assertRaisesRegex(ValueError, token):
+                        build_ios.check_bundle(bundle)
+            for prop in (
+                "guideHeaderDetails", "guideRulerLabel", "guideEmptyState",
+                "playerStatus", "startupRecovery",
+            ):
+                for binding in (f"get {prop}(){{return null}}", f"{prop}:null"):
+                    with self.subTest(prop=prop, binding=binding):
+                        js.write_text(screens + f";({{{binding}}});")
+                        with self.assertRaisesRegex(ValueError, f"stale renderer prop {prop}"):
+                            build_ios.check_bundle(bundle)
             for stale in (
                 "get guideInspect(){}",
                 "get guideAssignTitle(){}",
@@ -239,21 +218,6 @@ class ArtifactIdentity(unittest.TestCase):
                 with self.subTest(stale=stale):
                     js.write_text(f"{screens} {stale}")
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):
-                        build_ios.check_bundle(bundle, screens=True)
-            for marker in (
-                *EDITOR_SLOTS.values(),
-                *PLAYBACK_SLOTS.values(),
-                *NAVIGATION_SLOTS.values(),
-                ANDROID_EXIT_MARKER,
-                ANDROID_EXIT_PROP,
-                *RECOVERY_MARKERS,
-                *ANDROID_UPDATES_MARKERS,
-                "renderSports",
-                "SportsPilot",
-            ):
-                with self.subTest(marker=marker):
-                    js.write_text(f'{settings} "{marker}";')
-                    with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):
                         build_ios.check_bundle(bundle)
 
     def test_requires_the_selected_runner_manifest(self):
@@ -278,12 +242,12 @@ class ArtifactIdentity(unittest.TestCase):
                 "CFBundleSupportedPlatforms": ["iPhoneSimulator"],
             }))
             (app / "nsh/app.json").write_text(json.dumps({"id": app_id}))
-            (bundle / "bundle.nshc").write_bytes(b"synthetic settings bytecode")
+            (bundle / "bundle.nshc").write_bytes(b"synthetic Screens bytecode")
             bytecode = app / "nsh/bundle.nshc"
             bytecode.write_bytes((bundle / "bundle.nshc").read_bytes())
             build_ios.check_payload(app, bundle, app_id)
 
-            bytecode.write_bytes(b"different settings bytecode")
+            bytecode.write_bytes(b"different Screens bytecode")
             with self.assertRaisesRegex(ValueError, "bytecode differs"):
                 build_ios.check_payload(app, bundle, app_id)
             bytecode.write_bytes((bundle / "bundle.nshc").read_bytes())
@@ -312,7 +276,7 @@ class PinnedCompiler(unittest.TestCase):
                 mock.patch.object(build_ios, "BUILD", build),
                 mock.patch.object(build_ios, "output", side_effect=pinned_executable) as which,
                 mock.patch.object(build_ios, "run", return_value=subprocess.CompletedProcess(
-                    [], 0, stdout="iptv-app v0.1.0|mixed-ui\niptv-runtime v0.1.0|native\n"
+                    [], 0, stdout="iptv-app v0.1.0|mixed-screens\niptv-runtime v0.1.0|native\n"
                 )) as run,
                 mock.patch.object(build_ios, "checked_runner", return_value=build / "binary"),
                 mock.patch.dict(os.environ, {"RUSTC": "/synthetic/wrong/rustc", "PATINA_AIRPLAY_PROBE": "1"}),
@@ -330,6 +294,7 @@ class PinnedCompiler(unittest.TestCase):
             self.assertEqual(run.call_args_list[0].args[0][run.call_args_list[0].args[0].index("-e") + 1], "normal,features")
             command = run.call_args_list[-1].args[0]
             self.assertIn("--locked", command)
+            self.assertNotIn("--features", command)
             self.assertEqual(command[command.index("--target-dir") + 1], build / "cargo")
 
     def test_transitive_feature_leak_stops_before_build(self):
@@ -338,25 +303,21 @@ class PinnedCompiler(unittest.TestCase):
             build = root / "target/mixed-ios"
             (root / "Cargo.lock").write_text("version = 4\n")
             (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "synthetic-pinned"\n')
-            for screens, features in ((False, "mixed-ui"), (True, "mixed-ui,mixed-screens")):
-                graph = f"iptv-app v0.1.0|{features}\niptv-runtime v0.1.0|native,test-pin-cost\n"
-                with (
-                    self.subTest(screens=screens),
-                    mock.patch.object(build_ios, "ROOT", root),
-                    mock.patch.object(build_ios, "BUILD", build),
-                    mock.patch.object(build_ios, "output", return_value="/synthetic/pinned/tool"),
-                    mock.patch.object(build_ios, "run", return_value=subprocess.CompletedProcess(
-                        [], 0, stdout=graph,
-                    )) as run,
-                ):
-                    with self.assertRaisesRegex(ValueError, "iptv-runtime/test-pin-cost"):
-                        build_ios.build_runner(root / "mpvkit", screens=screens)
-                    run.assert_called_once()
-                    command = run.call_args.args[0]
-                    self.assertEqual(command[1], "tree")
-                    self.assertEqual("--features" in command, screens)
-                    if screens:
-                        self.assertEqual(command[command.index("--features") + 1], "screens")
+            graph = "iptv-app v0.1.0|mixed-screens\niptv-runtime v0.1.0|native,test-pin-cost\n"
+            with (
+                mock.patch.object(build_ios, "ROOT", root),
+                mock.patch.object(build_ios, "BUILD", build),
+                mock.patch.object(build_ios, "output", return_value="/synthetic/pinned/tool"),
+                mock.patch.object(build_ios, "run", return_value=subprocess.CompletedProcess(
+                    [], 0, stdout=graph,
+                )) as run,
+            ):
+                with self.assertRaisesRegex(ValueError, "iptv-runtime/test-pin-cost"):
+                    build_ios.build_runner(root / "mpvkit")
+                run.assert_called_once()
+                command = run.call_args.args[0]
+                self.assertEqual(command[1], "tree")
+                self.assertNotIn("--features", command)
 
     def test_mobile_source_and_wrapper_reject_desktop_and_stale_slots(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -366,7 +327,7 @@ class PinnedCompiler(unittest.TestCase):
             original_wrapper = (build_ios.ROOT / "mixed/ios/Screens.tsx").read_text()
             source.write_text(original)
             wrapper.write_text(original_wrapper)
-            build_ios.check_entry_source(source, screens=True, wrapper_path=wrapper)
+            build_ios.check_entry_source(source, wrapper_path=wrapper)
             for mutation in ("<Window />", "peerPlayBar={null}", "guideAssignTitle={null}",
                              "missingFavoritesBanner={null}", "vodBrowse={null}", "exitConfirmation={null}",
                              "guideHeaderDetails={null}", "guideRulerLabel={null}", "guideEmptyState={null}",
@@ -374,76 +335,81 @@ class PinnedCompiler(unittest.TestCase):
                 with self.subTest(mutation=mutation):
                     source.write_text(original + "\n" + mutation)
                     with self.assertRaisesRegex(ValueError, "must not include"):
-                        build_ios.check_entry_source(source, screens=True, wrapper_path=wrapper)
+                        build_ios.check_entry_source(source, wrapper_path=wrapper)
             source.write_text(original)
             for mutation in ('<View testID="tsx-exit-confirmation" />', '<Window />'):
                 with self.subTest(mutation=mutation):
                     wrapper.write_text(original_wrapper + "\n" + mutation)
                     with self.assertRaisesRegex(ValueError, "must not include"):
-                        build_ios.check_entry_source(source, screens=True, wrapper_path=wrapper)
+                        build_ios.check_entry_source(source, wrapper_path=wrapper)
                     # Verify the real bundling entry refuses this wrapper before invoking the compiler.
                     with tempfile.TemporaryDirectory(dir=root) as stage, \
                             mock.patch.object(build_ios, "__file__", str(root / "build_ios.py")), \
                             mock.patch.object(build_ios, "run") as run:
                         with self.assertRaisesRegex(ValueError, "must not include"):
-                            build_ios.bundle_ui("unused", Path(stage), {}, screens=True)
+                            build_ios.bundle_ui("unused", Path(stage), {})
                         run.assert_not_called()
 
-    def test_settings_source_rejects_migrated_renderer_props(self):
-        original = (build_ios.ROOT / "mixed/android/App.tsx").read_text()
+    def test_primary_settings_only_source_mutations_are_rejected(self):
+        source = build_ios.ROOT / "mixed/MobileScreens.tsx"
+        wrapper = build_ios.ROOT / "mixed/ios/Screens.tsx"
+        build_ios.check_entry_source(source, wrapper_path=wrapper)
+        original = source.read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as scratch:
-            source = Path(scratch) / "App.tsx"
-            for prop in (
-                "guideHeaderDetails", "guideRulerLabel", "guideEmptyState",
-                "playerStatus", "startupRecovery",
+            mutated = Path(scratch) / source.name
+            for spoof in (
+                "// primarySettingsOnly={true}\nprimarySettingsOnly={allowPeers}",
+                "{/* primarySettingsOnly={true} */}\nprimarySettingsOnly={allowPeers}",
+                'primarySettingsOnly={"primarySettingsOnly={true}"}',
             ):
-                with self.subTest(prop=prop):
-                    source.write_text(original.replace("renderSettings=", f"{prop}={{null}}\n    renderSettings="))
-                    with self.assertRaisesRegex(ValueError, f"must not include '{prop}='"):
-                        build_ios.check_entry_source(source)
+                with self.subTest(spoof=spoof):
+                    mutated.write_text(original.replace("primarySettingsOnly={true}", spoof))
+                    with self.assertRaisesRegex(ValueError, "primarySettingsOnly"):
+                        build_ios.check_entry_source(mutated, wrapper_path=wrapper)
+            mutated.write_text(original.replace("primarySettingsOnly={true}", ""))
+            with self.assertRaisesRegex(ValueError, r"missing 'primarySettingsOnly=\{true\}'"):
+                build_ios.check_entry_source(mutated, wrapper_path=wrapper)
+            mutated.write_text(original.replace("primarySettingsOnly={true}", "primarySettingsOnly={false}"))
+            with self.assertRaisesRegex(ValueError, r"must not include 'primarySettingsOnly=\{false\}'"):
+                build_ios.check_entry_source(mutated, wrapper_path=wrapper)
 
-    def test_primary_settings_only_source_and_bundle_mutations_are_rejected(self):
-        build_ios.check_entry_source(build_ios.ROOT / "mixed/android/App.tsx", screens=False)
-        build_ios.check_entry_source(build_ios.ROOT / "mixed/MobileScreens.tsx", screens=True)
+
+class BundleCli(unittest.TestCase):
+    def test_default_and_screens_flag_use_same_bundle_builder(self):
+        for flags in ([], ["--screens"]):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as scratch:
+                root = Path(scratch)
+                cli = root / "nsh"
+                config = root / "nsh.json"
+                config.write_text('{"id":"org.example.synthetic"}')
+                with (
+                    mock.patch.object(sys, "argv", ["build_ios.py", "--nsh", str(cli), "--bundle-only", *flags]),
+                    mock.patch.object(build_ios, "BUILD", root / "target"),
+                    mock.patch.object(build_ios, "SHIPPING", config),
+                    mock.patch.object(build_ios, "pinned_revision", return_value="synthetic"),
+                    mock.patch.object(build_ios, "check_cli"),
+                    mock.patch.object(build_ios, "bundle_ui") as build,
+                ):
+                    build_ios.main()
+                build.assert_called_once()
+                self.assertEqual(build.call_args.args[0], cli.resolve())
+                self.assertEqual(build.call_args.args[2], {"id": "org.example.synthetic"})
+                self.assertEqual(build.call_args.kwargs, {})
+
+    def test_obsolete_screens_keyword_is_rejected_before_staging(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
-            for screens, rel in ((False, "mixed/android/App.tsx"), (True, "mixed/MobileScreens.tsx")):
-                with self.subTest(screens=screens):
-                    original = (build_ios.ROOT / rel).read_text(encoding="utf-8")
-                    mutated = root / f"entry-{int(screens)}.tsx"
-                    for spoof in (
-                        "// primarySettingsOnly={true}\nprimarySettingsOnly={allowPeers}",
-                        "{/* primarySettingsOnly={true} */}\nprimarySettingsOnly={allowPeers}",
-                        'primarySettingsOnly={"primarySettingsOnly={true}"}',
-                    ):
-                        with self.subTest(spoof=spoof):
-                            mutated.write_text(original.replace("primarySettingsOnly={true}", spoof))
-                            with self.assertRaisesRegex(ValueError, "primarySettingsOnly"):
-                                build_ios.check_entry_source(mutated, screens=screens)
-                    mutated.write_text(original.replace("primarySettingsOnly={true}", ""), encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, "missing 'primarySettingsOnly=\\{true\\}'"):
-                        build_ios.check_entry_source(mutated, screens=screens)
-                    mutated.write_text(
-                        original.replace("primarySettingsOnly={true}", "primarySettingsOnly={false}"),
-                        encoding="utf-8",
-                    )
-                    with self.assertRaisesRegex(ValueError, "must not include 'primarySettingsOnly=\\{false\\}'"):
-                        build_ios.check_entry_source(mutated, screens=screens)
-
-            bundle = root / "bundle"
-            bundle.mkdir()
-            (bundle / "bundle.nshc").write_bytes(b"synthetic bytecode")
-            (bundle / "bundle.js").write_text(
-                'nativeModule("patina/desktop").SettingsBridge; renderSettings; "tsx-settings";'
-            )
-            with self.assertRaisesRegex(ValueError, "missing primarySettingsOnly"):
-                build_ios.check_bundle(bundle, screens=False)
-            original_js = (bundle / "bundle.js").read_text()
-            for value in ("false", "!1", "0"):
-                with self.subTest(value=value):
-                    (bundle / "bundle.js").write_text(original_js + f"({{primarySettingsOnly:{value}}});")
-                    with self.assertRaisesRegex(ValueError, "primarySettingsOnly"):
-                        build_ios.check_bundle(bundle, screens=False)
+            stage = root / "stage"
+            for value in (False, True):
+                with self.subTest(fn="bundle_ui", screens=value), self.assertRaises(TypeError):
+                    build_ios.bundle_ui("unused", stage, {}, screens=value)
+                with self.subTest(fn="check_bundle", screens=value), self.assertRaises(TypeError):
+                    build_ios.check_bundle(stage, screens=value)
+                with self.subTest(fn="check_fixture_isolation", screens=value), self.assertRaises(TypeError):
+                    build_ios.check_fixture_isolation({}, screens=value)
+                with self.subTest(fn="app_feature_problems", screens=value), self.assertRaises(TypeError):
+                    build_ios.app_feature_problems(set(), screens=value)
+            self.assertFalse(stage.exists())
 
 
 if __name__ == "__main__":

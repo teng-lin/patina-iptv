@@ -80,6 +80,10 @@ class MixedSettingsSmokeTests(unittest.TestCase):
                 calls.append((list(argv), dict(env)))
                 if argv[0] == str(fake_nsh):
                     if argv[1] == "build":
+                        if argv[2].endswith("fallback-src/Lab.tsx"):
+                            stripped = Path(argv[2]).read_text(encoding="utf-8")
+                            self.assertNotIn(smoke.RENDER_SETTINGS_PROP, stripped)
+                            self.assertIn("<MixedRoot", stripped)
                         out_dir = Path(argv[argv.index("-o") + 1])
                         out_dir.mkdir(parents=True, exist_ok=True)
                         (out_dir / "bundle.js").write_text("// built\n", encoding="utf-8")
@@ -121,19 +125,28 @@ class MixedSettingsSmokeTests(unittest.TestCase):
     def test_run_smoke_executes_positive_native_and_negative_controls(self) -> None:
         rc, calls = self._run_with_fake_runner(reuse_bundle=False)
         self.assertEqual(rc, 0)
-        # 1 nsh check + 1 nsh build (App.tsx) + 1 tsx positive + 1 native reject +
+        # 1 nsh check + 1 nsh build (Lab.tsx) + 1 tsx positive + 1 native reject +
         # 1 nsh build (fallback) + 1 stripped negative + 1 explicit native fallback = 7
         self.assertEqual(len(calls), 7)
-        # Positive TSX run clears PATINA_NATIVE_SETTINGS and PATINA_LAB_SLOTS.
+        self.assertEqual(calls[0][0][1:], ["check", "mixed/Lab.tsx"])
+        self.assertEqual(calls[1][0][1:3], ["build", "mixed/Lab.tsx"])
+        # Positive Screens TSX run sets PATINA_LAB_SLOTS=1 and clears PATINA_NATIVE_SETTINGS.
         tsx_env = calls[2][1]
         self.assertIn("PATINA_MIXED_BUNDLE", tsx_env)
+        self.assertEqual(tsx_env.get("PATINA_LAB_SLOTS"), "1")
         self.assertNotIn("PATINA_NATIVE_SETTINGS", tsx_env)
-        self.assertNotIn("PATINA_LAB_SLOTS", tsx_env)
-        # Isolated native reject run clears PATINA_MIXED_BUNDLE.
+        # Isolated native reject run clears PATINA_MIXED_BUNDLE, PATINA_LAB_SLOTS, and opt-in.
         native_env = calls[3][1]
         self.assertNotIn("PATINA_MIXED_BUNDLE", native_env)
+        self.assertNotIn("PATINA_LAB_SLOTS", native_env)
         self.assertNotIn("PATINA_NATIVE_SETTINGS", native_env)
-        # Explicit native fallback sets PATINA_NATIVE_SETTINGS=1.
+        # Stripped fallback build compiles fallback-src/Lab.tsx without renderSettings.
+        self.assertIn("fallback-src/Lab.tsx", calls[4][0][2])
+        # Stripped negative control sets PATINA_LAB_SLOTS=1 and clears PATINA_NATIVE_SETTINGS.
+        self.assertEqual(calls[5][1].get("PATINA_LAB_SLOTS"), "1")
+        self.assertNotIn("PATINA_NATIVE_SETTINGS", calls[5][1])
+        # Explicit native fallback sets PATINA_NATIVE_SETTINGS=1 and PATINA_LAB_SLOTS=1.
+        self.assertEqual(calls[6][1].get("PATINA_LAB_SLOTS"), "1")
         self.assertEqual(calls[6][1].get("PATINA_NATIVE_SETTINGS"), "1")
 
     def test_run_smoke_reuses_precompiled_bundle(self) -> None:
@@ -141,7 +154,25 @@ class MixedSettingsSmokeTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         nsh_cmds = [argv for argv, _ in calls if argv[0].endswith("/nsh")]
         self.assertEqual(len(nsh_cmds), 1)
-        self.assertIn("fallback-src/App.tsx", nsh_cmds[0][2])
+        self.assertIn("fallback-src/Lab.tsx", nsh_cmds[0][2])
+
+    def test_cli_accepts_screens_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            fake_app = tmp_dir / "app"
+            fake_app.write_text("#!/bin/sh\n", encoding="utf-8")
+            missing_nsh = tmp_dir / "missing-nsh"
+            rc = smoke.main([
+                "--screens",
+                "--app-bin",
+                str(fake_app),
+                "--bundle-dir",
+                str(tmp_dir / "out"),
+                "--nsh",
+                str(missing_nsh),
+            ])
+            # Fails at missing nsh rather than CLI argument parsing (exit 2).
+            self.assertEqual(rc, 1)
 
     def test_run_smoke_fails_closed_when_negative_controls_break(self) -> None:
         rc, _ = self._run_with_fake_runner(stripped_bundle_passes=True)

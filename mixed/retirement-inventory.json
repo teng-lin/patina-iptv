@@ -249,17 +249,21 @@
       "id": "android-tablet-pilot",
       "kind": "pilot-build",
       "entry_paths": [
-        "mixed/android/nsh.json",
         "mixed/android/screens/nsh.json",
-        "mixed/android/App.tsx",
-        "mixed/android/bridge/src/lib.rs",
+        "mixed/android/Screens.tsx",
+        "mixed/MobileScreens.tsx",
+        "mixed/android/screens/bridge/src/lib.rs",
         "mixed/android/build_host_apk.py",
         "mixed/android/vpn_check.py",
         "crates/iptv-app/build.rs"
       ],
       "marker_checks": [
         {
-          "path": "mixed/android/App.tsx",
+          "path": "mixed/android/Screens.tsx",
+          "substring": "await mountMobileScreens("
+        },
+        {
+          "path": "mixed/MobileScreens.tsx",
           "substring": "SettingsBridge.frame(0)"
         },
         {

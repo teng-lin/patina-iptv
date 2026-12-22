@@ -4,7 +4,7 @@
   tools/ui-shot.py list
   tools/ui-shot.py render [STATE ...] [--size 1920x1080 ...] [--out DIR] [--no-build]
   tools/ui-shot.py watch STATE [--size 1920x1080] [--out DIR] [--window]
-  tools/ui-shot.py app NAME [STEP ...] [--size 1920x1080] [--streams DIR] [--out DIR] [--renderer tsx|mixed-screens|rust] [--ui-bundle FILE] [--no-build]
+  tools/ui-shot.py app NAME [STEP ...] [--size 1920x1080] [--streams DIR] [--out DIR] [--renderer mixed-screens|rust] [--ui-bundle FILE] [--no-build]
 
 A state is a name `list` prints: a real page and its store on synthetic
 in-memory data (crates/iptv-app/src/test_support/pages.rs). `render` without a
@@ -303,7 +303,11 @@ def run_group(command, **options):
 
 
 def prepare_ui_bundle(renderer, ui_bundle, no_build):
-    """Returns the validated TSX bundle path for `renderer`, or None for `--renderer rust`."""
+    """Returns the validated Screens bundle path for `renderer`, or None for `--renderer rust`."""
+    if renderer not in APP_RENDERERS:
+        raise SystemExit(
+            f"unsupported renderer {renderer!r}; expected one of {', '.join(APP_RENDERERS)}"
+        )
     return preview_bundle.prepare_ui_bundle(
         renderer,
         ui_bundle,
@@ -899,8 +903,8 @@ def main(argv=None):
     whole.add_argument("--size", type=parse_size, default=DEFAULT_SIZE)
     whole.add_argument("--streams", default=ROOT / "fixtures/hls", help="the synthetic streams' folder")
     whole.add_argument("--out", default=ROOT / "target/ui-shots")
-    whole.add_argument("--renderer", choices=APP_RENDERERS, default="tsx", help="UI renderer for the whole app preview (default: tsx)")
-    whole.add_argument("--ui-bundle", default=None, help="pre-built .js UI bundle for --renderer tsx or mixed-screens")
+    whole.add_argument("--renderer", choices=APP_RENDERERS, default="mixed-screens", help="UI renderer for the whole app preview (default: mixed-screens)")
+    whole.add_argument("--ui-bundle", default=None, help="pre-built .js UI bundle for --renderer mixed-screens")
     whole.add_argument("--no-build", action="store_true", help="use the preview as last built")
     # Runs inside the hidden session; `app` starts it.
     inside = commands.add_parser("drive")

@@ -7,7 +7,7 @@
 //! | Android TV | play bar, program details, Record key | always |
 //! | Android phone and tablet | play bar, under More first | once a read finds recordings |
 //! | iPad | nowhere | once a read finds recordings |
-//! | Tizen | nowhere | never |
+//! | Unknown / browser TV | nowhere | never |
 //!
 //! A desktop keeps Record now in the play bar (`recordings.rs`), and says
 //! as it starts when it cannot keep the computer awake.
@@ -297,9 +297,9 @@ fn an_ipad_offers_no_record_now_and_no_empty_library() {
 }
 
 #[test]
-fn a_tizen_tv_offers_neither_record_now_nor_the_library() {
+fn an_unknown_tv_host_offers_neither_record_now_nor_the_library() {
     fn here() {}
-    let Some(home) = home(std::any::type_name_of_val(&here), "tizen") else {
+    let Some(home) = home(std::any::type_name_of_val(&here), "unknown") else {
         return;
     };
     let (url, server) = local_capture();

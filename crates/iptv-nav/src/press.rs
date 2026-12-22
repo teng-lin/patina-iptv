@@ -881,7 +881,7 @@ mod tests {
         }
     }
 
-    /// Without source timestamps (desktop, Tizen, iOS) the timer fires at the
+    /// Without source timestamps (desktop, web, iOS) the timer fires at the
     /// threshold, as before #457.
     #[test]
     fn an_untimed_press_keeps_the_timer_at_the_threshold() {

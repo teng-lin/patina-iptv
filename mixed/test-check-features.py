@@ -17,9 +17,8 @@ def tree_fixture(tier):
     # Independent expectations from the desktop app's feature declarations.
     app = {
         "default": "",
-        "mixed-ui": "mixed-ui",
-        "mixed-screens": "mixed-screens,mixed-ui",
-        "mixed-pilot": "mixed-pilot,mixed-screens,mixed-ui,test-support,work-ledger",
+        "mixed-screens": "mixed-screens",
+        "mixed-pilot": "mixed-pilot,mixed-screens,test-support,work-ledger",
     }[tier]
     lines = [
         f"iptv-app v0.2.5 (/synthetic/iptv-app)|{app}",
@@ -49,7 +48,7 @@ def problems(tier, tree):
 
 class FeatureMatrixTests(unittest.TestCase):
     def test_each_tier_has_expected_feature_isolation(self):
-        for tier in ("default", "mixed-ui", "mixed-screens", "mixed-pilot"):
+        for tier in ("default", "mixed-screens", "mixed-pilot"):
             with self.subTest(tier=tier):
                 self.assertEqual(problems(tier, tree_fixture(tier)), [])
 
@@ -68,10 +67,12 @@ class FeatureMatrixTests(unittest.TestCase):
             self.assertTrue(any(expected in error for error in errors), errors)
 
     def test_wrong_tier_and_unexpected_declarations_are_rejected(self):
-        self.assertTrue(any("mixed-screens" in error for error in problems("mixed-screens", tree_fixture("mixed-ui"))))
-        broken = tree_fixture("mixed-ui").replace("nsh-core v0.9.0|svg", "nsh-core v0.9.0|svg,declarations")
-        self.assertTrue(any("nsh-core/declarations" in error for error in problems("mixed-ui", broken)))
-        self.assertTrue(any("nsh-platform-linux/js" in error for error in problems("default", tree_fixture("mixed-ui"))))
+        settings_only = tree_fixture("mixed-screens").replace("mixed-screens", "mixed-ui")
+        self.assertTrue(any("mixed-screens" in error for error in problems("mixed-screens", settings_only)))
+        broken = tree_fixture("mixed-screens").replace("nsh-core v0.9.0|svg", "nsh-core v0.9.0|svg,declarations")
+        self.assertTrue(any("nsh-core/declarations" in error for error in problems("mixed-screens", broken)))
+        self.assertTrue(any("nsh-platform-linux/js" in error for error in problems("default", settings_only)))
+        self.assertTrue(any("unexpected iptv-app/mixed-ui" in error for error in problems("default", settings_only)))
 
     def test_empty_graph_and_missing_js_runtime_fail_closed(self):
         empty = problems("default", "")
@@ -102,13 +103,13 @@ class FeatureMatrixTests(unittest.TestCase):
         def runner(argv, **kwargs):
             calls.append(argv)
             tier = argv[argv.index("--features") + 1] if "--features" in argv else "default"
-            if tier == "mixed-ui":
+            if tier == "mixed-screens":
                 return subprocess.CompletedProcess(argv, 101, stdout="", stderr="synthetic offline resolver failure")
             return subprocess.CompletedProcess(argv, 0, stdout=tree_fixture(tier), stderr="")
 
         out = io.StringIO()
         self.assertEqual(matrix.check(targets=[LINUX], runner=runner, out=out), 1)
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 3)
         for argv in calls:
             self.assertEqual(argv[:2], ["cargo", "tree"])
             self.assertIn("--offline", argv)

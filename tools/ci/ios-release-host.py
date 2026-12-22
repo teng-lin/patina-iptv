@@ -311,7 +311,7 @@ def prepare_native(app_dir, *, check_macho=True, tool_runner=_run_tool):
 
 def checked_release_runner(records, manifest):
     expected = {
-        (ROOT / "crates/iptv-app/Cargo.toml").resolve(): ("mixed-ui", "mixed-screens"),
+        (ROOT / "crates/iptv-app/Cargo.toml").resolve(): ("mixed-screens",),
         (NSH / "crates/nsh-platform-ios/Cargo.toml").resolve(): ("js",),
         (NSH / "crates/nsh-engine/Cargo.toml").resolve(): ("js-core",),
     }
@@ -352,7 +352,7 @@ def checked_release_runner(records, manifest):
             binary = Path(record["executable"]) if record.get("executable") else None
     if resolved != expected.keys() or binary is None:
         raise ValueError("Cargo did not report the expected iOS release runner and libraries")
-    check_fixture_isolation(packages, screens=True)
+    check_fixture_isolation(packages)
     return binary, opt_level, packages
 
 
@@ -370,7 +370,7 @@ def verify_evidence_manifest(evidence, exe_name):
     features = manifest.get("features")
     if (
         not isinstance(features, list)
-        or set(features) != {"mixed-ui", "mixed-screens", "nsh-platform-ios/js"}
+        or set(features) != {"mixed-screens", "nsh-platform-ios/js"}
     ):
         raise ValueError("iOS release evidence must record exact production MobileScreens features")
     bytecode_path = evidence / "bundle.nshc"
@@ -382,7 +382,7 @@ def verify_evidence_manifest(evidence, exe_name):
         raise ValueError("iOS evidence bundle.nshc SHA-256 does not match artifact.json")
     if sha256_file(js_path) != manifest.get("js_sha256"):
         raise ValueError("iOS evidence bundle.js SHA-256 does not match artifact.json")
-    check_bundle(evidence, screens=True)
+    check_bundle(evidence)
     return manifest, bytecode_path, js_path
 
 
@@ -431,7 +431,7 @@ def typecheck_ios_screens(nsh, staging):
 
 def check_preflight_device():
     packages = resolved_features(TARGET, IOS_FEATURES)
-    problems = app_feature_problems(packages["iptv-app"], screens=True)
+    problems = app_feature_problems(packages["iptv-app"])
     for name, feature in (("nsh-platform-ios", "js"), ("nsh-engine", "js-core")):
         if feature not in packages.get(name, set()):
             problems.append(f"missing {name}/{feature}")
@@ -512,7 +512,7 @@ def build_candidate(app_dir, evidence, nsh, mpvkit):
     with tempfile.TemporaryDirectory(dir=evidence) as temporary:
         staging = Path(temporary)
         typecheck_ios_screens(nsh, staging)
-        bundle_dir = bundle_ui(Path(nsh).resolve(), staging, config, screens=True)
+        bundle_dir = bundle_ui(Path(nsh).resolve(), staging, config)
         bundle_nshc = bundle_dir / "bundle.nshc"
         bundle_js = bundle_dir / "bundle.js"
 
@@ -541,7 +541,7 @@ def build_candidate(app_dir, evidence, nsh, mpvkit):
             cwd=ROOT, env=env, capture_output=True, text=True, check=True, timeout=120,
         )
         verify_runner_lock(runner_dir / "Cargo.lock")
-        check_fixture_isolation(SHIPPED_FEATURES["enabled"](graph.stdout), screens=True)
+        check_fixture_isolation(SHIPPED_FEATURES["enabled"](graph.stdout))
 
         log_path = staging / "build.jsonl"
         with log_path.open("wb") as log:
@@ -567,7 +567,7 @@ def build_candidate(app_dir, evidence, nsh, mpvkit):
             "opt_level": opt_level,
             "target": TARGET,
             "entry": "mixed/ios/Screens.tsx",
-            "features": ["mixed-ui", "mixed-screens", "nsh-platform-ios/js"],
+            "features": ["mixed-screens", "nsh-platform-ios/js"],
             "binary": exe_name,
             "bundle_sha256": sha256_file(evidence / "bundle.nshc"),
             "js_sha256": sha256_file(evidence / "bundle.js"),

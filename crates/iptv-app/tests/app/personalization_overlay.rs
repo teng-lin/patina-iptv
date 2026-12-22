@@ -242,10 +242,10 @@ fn overlay_rail_with_nothing_playing_hands_back_to_the_platform() {
     assert!(handed.contains("nothing to go back from"), "{handed}");
 }
 
-/// Where the host asks before leaving (`iptv_app::confirm_leaving`, the
-/// Tizen NSH host: Samsung's exit confirmation, #277), Back at the top
-/// level stays the app's and opens No/Yes with No focused: OK there, or
-/// Back, closes it and the app stays; Yes leaves.
+/// Where the host asks before leaving (`iptv_app::confirm_leaving`, e.g.
+/// a TV host's exit confirmation, #277), Back at the top level stays the
+/// app's and opens No/Yes with No focused: OK there, or Back, closes it
+/// and the app stays; Yes leaves.
 #[test]
 fn a_host_that_asks_before_leaving_confirms_back_at_the_top_level() {
     use std::sync::atomic::{AtomicUsize, Ordering};

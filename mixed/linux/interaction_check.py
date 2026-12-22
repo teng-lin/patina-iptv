@@ -14,6 +14,7 @@ import tempfile
 
 import package_check
 import rollback_check
+from mixed.desktop_artifact import SCREENS_PROFILE, SETTINGS_PROFILE
 
 BUS_CONFIG = """<busconfig>
 <type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth>
@@ -29,8 +30,8 @@ SETTINGS = {
     },
     "playlists": {}, "groups": {},
 }
-SCREENS_MARKER = b"tsx-root-mixed-screens-v1"
-SETTINGS_MARKER = b"tsx-root-mixed-ui-v1"
+SCREENS_MARKER = SCREENS_PROFILE.encode()
+SETTINGS_MARKER = SETTINGS_PROFILE.encode()
 RELEASE_MARKER = b"patina-linux-release-host-v1"
 HEX_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 EXEC_LINE = re.compile(r'^exec "\./([^/"]+)" "\$@"$')
@@ -45,14 +46,14 @@ def copy_checked(source, destination):
     return digest
 
 
-def prepare(binary, archive, work, *, screens=False):
+def prepare(binary, archive, work):
     builder = work / "builder"
     builder.mkdir()
     for name in (binary.name, "artifact.json", "bundle.js"):
         copy_checked(binary.parent / name, builder / name)
     staged = builder / binary.name
     bundle = builder / "bundle.js"
-    package_check.verify_release_inputs(staged, staged, bundle, screens=screens)
+    package_check.verify_release_inputs(staged, staged, bundle)
     package_check.verify_embedded_binary(staged, bundle)
     digest = copy_checked(archive, work / "package.tar.gz")
     with tarfile.open(work / "package.tar.gz", "r:gz") as package:
@@ -357,7 +358,11 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--archive", type=Path)
-    parser.add_argument("--screens", action="store_true", help="Check a mixed-screens archive")
+    parser.add_argument(
+        "--screens",
+        action="store_true",
+        help="Accepted for CLI compatibility; staged archives always verify mixed-screens.",
+    )
     parser.add_argument("--rollback", action="store_true", help="Build and exercise the native fallback")
     parser.add_argument("--mixed-deb", type=Path, help="Pinned mixed-screens .deb payload")
     parser.add_argument("--mixed-deb-sha256", help="Expected full SHA-256 of --mixed-deb")
@@ -403,7 +408,7 @@ def main(argv=None):
                 native_version=args.native_version,
             )
         else:
-            prepare(args.binary.resolve(), args.archive.resolve(), work, screens=args.screens)
+            prepare(args.binary.resolve(), args.archive.resolve(), work)
             if args.rollback:
                 prepare_rollback(work)
         settings = work / "home/.local/share/iptv-rs/settings.json"

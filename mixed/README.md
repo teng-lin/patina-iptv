@@ -18,28 +18,28 @@ and a clean sibling `nsh-patina` checkout at [`nsh.rev`](../nsh.rev). Set
 `../nsh-patina/target/release/`. For the iOS command below, set `NSH_CLI` to
 that executable and pass it through `--nsh`.
 
-| Host | Settings-only | Screens |
-| --- | --- | --- |
-| Linux, macOS, Windows | `python3 mixed/build_desktop.py` | `python3 mixed/build_desktop.py --screens` |
-| Android ARM64, Linux build host | `python3 mixed/android/build_android.py` | `python3 mixed/android/build_android.py --screens` |
-| iOS simulator, Apple Silicon Mac | `python3 mixed/ios/build_ios.py --nsh "$NSH_CLI"` | Add `--screens` to the iOS command. |
+| Host | Screens build (`--screens` optional) |
+| --- | --- |
+| Linux, macOS, Windows | `python3 mixed/build_desktop.py` (or `--screens`) |
+| Android ARM64, Linux build host | `python3 mixed/android/build_android.py` (or `--screens`) |
+| iOS simulator, Apple Silicon Mac | `python3 mixed/ios/build_ios.py --nsh "$NSH_CLI"` (or `--screens`) |
 
 Use `python` on Windows if that is how Python 3 is installed. On Linux and
 macOS, `./mixed/build-desktop.sh` wraps the desktop Python builder.
 
-- **Desktop** uses [`App.tsx`](App.tsx) with `mixed-ui` for Settings on primary
-  and peer surfaces. [`Lab.tsx`](Lab.tsx) uses `mixed-screens` for additional
-  panels, with peer coverage defined by each slot. The builder type-checks
-  and embeds the JS in the executable. Outputs are under
-  `target/mixed-desktop` or `target/mixed-desktop-screens`. Use `--release`
-  for optimized outputs in the corresponding `-release` directory. Keep
-  the executable, `bundle.js` and `artifact.json` together for package
-  checks. On Linux, `python3 mixed/preview-linux.py` launches the debug
-  Settings-only build with the pinned mpv runtime, a private session bus and
-  a disposable profile. Use generated playlists.
-- **Android** uses separate manifests and bridges for
-  [Settings-only](android/nsh.json) and [Screens](android/screens/nsh.json),
-  with a pilot application ID. The checker uses the Linux x86-64 NDK
+- **Desktop** uses [`Lab.tsx`](Lab.tsx) with `mixed-screens` (sharing
+  [`Settings.tsx`](Settings.tsx) for Settings pages and editors), with peer
+  coverage defined by each slot. The builder type-checks and embeds the JS in
+  the executable (explicit `--screens` is accepted for compatibility). Outputs
+  are under `target/mixed-desktop-screens`; use `--release` for optimized
+  outputs in `target/mixed-desktop-screens-release`. Keep the executable,
+  `bundle.js` and `artifact.json` together for package checks. On Linux,
+  `python3 mixed/preview-linux.py` launches the debug Screens build with the
+  pinned mpv runtime, a private session bus and a disposable profile. Use
+  generated playlists.
+- **Android** uses the [Screens](android/screens/nsh.json) manifest and bridge
+  with a pilot application ID (explicit `--screens` is accepted for
+  compatibility). The checker uses the Linux x86-64 NDK
   toolchain to check the generated ARM64 runner and writes verified JS and
   bytecode. Building a debug host APK is a separate step using a generic NSH
   APK as input to [`build_host_apk.py`](android/build_host_apk.py).
@@ -48,19 +48,19 @@ macOS, `./mixed/build-desktop.sh` wraps the desktop Python builder.
   To rebuild with native Rust views, export `PATINA_ANDROID_RENDERER=rust`
   before host sync, `tools/ci/notices.sh --android` and Gradle. Use the same
   renderer for every ABI. The pilot application ID stays separate.
-- **iOS** builds a separate arm64 simulator runner. It uses the mobile
-  Settings entry by default and the shared mobile Screens entry with
-  `--screens`. Use `--bundle-only` for JS and bytecode verification without
-  a native build. See the [simulator setup](ios/README.md) for MPVKit and
-  the disposable simulator profile.
+- **iOS** builds a separate arm64 simulator runner using the shared mobile
+  Screens entry (explicit `--screens` is accepted for compatibility). Use
+  `--bundle-only` for JS and bytecode verification without a native build. See
+  the [simulator setup](ios/README.md) for MPVKit and the disposable simulator
+  profile.
 
 ## UI scope and ownership
 
-Settings-only replaces the general Settings pages and editors. Rust keeps
-validation, persistence, window and session lifetimes, and native device
-dialogs. TSX renders localized projections and sends typed actions. Rust
-checks the owning surface, mount, revision and current target before
-dispatching them.
+Shared [`Settings.tsx`](Settings.tsx) renders the general Settings pages and
+editors inside the Screens hosts. Rust keeps validation, persistence, window
+and session lifetimes, and native device dialogs. TSX renders localized
+projections and sends typed actions. Rust checks the owning surface, mount,
+revision and current target before dispatching them.
 
 Both mobile Screens wrappers use [`MobileScreens.tsx`](MobileScreens.tsx)
 on surface 0. They supply Settings, Search, navigation and Guide chrome,
@@ -120,8 +120,8 @@ At startup, strict desktop Screens also requires `renderPipControls` and
 `supportsPipSoundBadge` set to true. The wide Sports bindings remain
 desktop package checks. All strict Screens hosts require both title and
 action renderers for each of Guide assignment and Channel picker.
-Settings-only uses the regular registry and its own entry. A permissive
-headless Lab run can exercise deliberate omissions with that registry.
+The `mixed-pilot` headless Lab harness can exercise deliberate omissions with
+the regular registry.
 
 The [build script](../crates/iptv-app/build.rs) selects embedded UI for
 packaged desktop, Android and release iOS device builds with the matching
@@ -153,8 +153,8 @@ From the same checkout, run the headless suite before bundle mutations:
 ```
 
 `run.sh` builds the `mixed-pilot` fixtures, checks generated declarations,
-and runs the native control, both desktop entries and both mobile wrappers
-with synthetic data. The argument is the number of desktop comparison
+and runs the native control, the desktop `Lab.tsx` entry and both mobile
+wrappers with synthetic data. The argument is the number of desktop comparison
 rounds. The scripts share `target/mixed/build.jsonl` and the compiled bundles.
 On Linux, set `PATINA_MPV_LIB` if the pinned mpv runtime lives outside
 `target/mpv-runtime-linux/lib`. After an intentional bridge API change,

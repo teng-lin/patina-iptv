@@ -17,11 +17,10 @@ use nsh_platform_windows as platform;
     any(target_os = "linux", target_os = "macos", windows)
 ))]
 fn embedded_bundle() -> platform::Bundle {
-    #[cfg(feature = "mixed-screens")]
-    let registry = iptv_app::mixed::screens_registry();
-    #[cfg(not(feature = "mixed-screens"))]
-    let registry = iptv_app::mixed::registry();
-    platform::set_ui_sets(vec![nsh_base::registry(), registry]);
+    platform::set_ui_sets(vec![
+        nsh_base::registry(),
+        iptv_app::mixed::screens_registry(),
+    ]);
     platform::Bundle::source(include_str!(concat!(env!("OUT_DIR"), "/patina-ui.js")).to_owned())
 }
 

@@ -1,5 +1,5 @@
 //! Run the actual UI with a fresh, generated library. Never opens the user's profile.
-//! cargo run -p iptv-app --features test-support,mixed-ui --example library_preview -- /tmp/new-profile
+//! cargo run -p iptv-app --features test-support,mixed-screens --example library_preview -- /tmp/new-profile
 #[cfg(target_os = "linux")]
 #[path = "support/preview_source.rs"]
 mod preview_source;

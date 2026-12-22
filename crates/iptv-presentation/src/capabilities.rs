@@ -558,12 +558,18 @@ mod tests {
             multiview(offer, true, true, true).reason(),
             Some(Reason::ExtraPlayerWindows)
         );
-        let tizen = Device {
+        let unknown_tv = Device {
             host: Host::default(),
             window: Class::Expanded,
         };
         assert_eq!(
-            multiview(multiview_offer(tizen, true, None, None), true, true, false).reason(),
+            multiview(
+                multiview_offer(unknown_tv, true, None, None),
+                true,
+                true,
+                false
+            )
+            .reason(),
             Some(Reason::DecoderLimit)
         );
         // A disabled offer names its reason once the rest allows it; an
@@ -627,7 +633,7 @@ mod tests {
             (Linux, Desktop, Expanded, true, None, Tiles(4)),
             (Macos, Desktop, Compact, false, Some(1), Tiles(4)),
             (Windows, Desktop, Medium, true, None, Tiles(4)),
-            // A browser TV package (Tizen): left out, never disabled.
+            // An unknown/browser TV host: left out, never disabled.
             (
                 Unknown,
                 Tv,

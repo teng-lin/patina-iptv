@@ -139,7 +139,7 @@ def verify_image(binary, mode, bundle=None):
                     or image.find(SETTINGS_MARKER) != -1
                 ):
                     raise ValueError("macOS release binary lacks the exact embedded screens bundle or packaged host marker")
-                verify_bundle_payload(bundle.decode("utf-8"), screens=True, subject="macOS")
+                verify_bundle_payload(bundle.decode("utf-8"), subject="macOS")
             elif (
                 image.find(SCREENS_MARKER) == -1
                 or image.find(RELEASE_MARKER) == -1
@@ -169,13 +169,13 @@ def install_candidate(app, evidence):
     verify_image(target, "rust")  # the actual staging input must be the native NSH runner
     manifest, bundle = candidate_evidence(evidence, name, subject="macOS")
     candidate = executable_in_dir(evidence, name)
-    verify_release_inputs(candidate, candidate, bundle, screens=True)
+    verify_release_inputs(candidate, candidate, bundle)
     verify_image(candidate, "mixed-screens", bundle.read_bytes())
     # Verify before replacing the runner; publish atomically in Contents/MacOS.
     with tempfile.TemporaryDirectory(dir=target.parent) as temporary:
         staged = Path(temporary) / name
         shutil.copy2(candidate, staged)
-        verify_release_inputs(candidate, staged, bundle, screens=True)
+        verify_release_inputs(candidate, staged, bundle)
         staged.replace(target)
     write_marker(app, "mixed-screens", name, manifest["bundle_sha256"])
 
@@ -201,7 +201,7 @@ def build_commands(nsh, cargo, stage, target, env, machine=None):
     from mixed.build_desktop import build_plan
 
     arch = platform.machine() if machine is None else machine
-    plan = build_plan("Darwin", arch, profile="release", screens=True)
+    plan = build_plan("Darwin", arch, profile="release")
     commands = [
         [nsh, "check", plan["entry"]],
         [nsh, "build", plan["entry"], "-o", str(stage)],
@@ -256,7 +256,7 @@ def build_candidate(app, evidence, nsh):
             subprocess.run(cmd, cwd=ROOT, check=True)
         with (stage / "build.jsonl").open("wb") as log:
             subprocess.run(commands[2], cwd=ROOT, env=env, stdout=log, check=True)
-        publish(stage, evidence / name, profile="release", screens=True)
+        publish(stage, evidence / name, profile="release")
     install_candidate(app, evidence)
 
 

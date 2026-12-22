@@ -1219,7 +1219,7 @@ mod tests {
         )
     }
 
-    /// When no TSX slot is provided (e.g. mixed/App.tsx Settings-only build),
+    /// When no TSX slot is provided (e.g. a fallback fixture omitting the slot),
     /// mixed_layer falls back cleanly to the native Rust Guide Repair screen.
     #[cfg(feature = "mixed-screens")]
     #[test]

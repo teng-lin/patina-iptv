@@ -10,7 +10,7 @@ pub(crate) mod exit_confirmation;
 pub(crate) mod input;
 pub(crate) mod keymap;
 pub(crate) mod menu_view;
-#[cfg(feature = "mixed-ui")]
+#[cfg(feature = "mixed-screens")]
 pub mod mixed;
 pub(crate) mod overlays;
 pub(crate) mod ports;

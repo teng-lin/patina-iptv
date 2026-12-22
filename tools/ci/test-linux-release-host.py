@@ -98,7 +98,7 @@ class ReleaseHost(unittest.TestCase):
         candidate.chmod(0o755)
         (self.evidence / "artifact.json").write_text(json.dumps({
             "profile": "release", "debug_assertions": False, "opt_level": "3",
-            "entry": "mixed/Lab.tsx", "features": ["mixed-ui", "mixed-screens"],
+            "entry": "mixed/Lab.tsx", "features": ["mixed-screens"],
             "binary": self.exe.name, "binary_sha256": HOST.sha256_file(candidate),
             "bundle_sha256": HOST.sha256_file(self.evidence / "bundle.js"),
         }))
@@ -122,7 +122,7 @@ class ReleaseHost(unittest.TestCase):
         candidate = self.fake_candidate()
         manifest_path = self.evidence / "artifact.json"
         manifest = json.loads(manifest_path.read_text())
-        for bad in ({"features": ["mixed-ui", "mixed-screens", "test-support"]},
+        for bad in ({"features": ["mixed-screens", "test-support"]},
                     {"entry": "mixed/App.tsx"}, {"profile": "debug"},
                     {"binary_sha256": "wrong"}):
             manifest_path.write_text(json.dumps(dict(manifest, **bad)))
@@ -313,7 +313,7 @@ class ReleaseHost(unittest.TestCase):
                 )))
                 kwargs["stdout"].write((json.dumps({
                     "target": {"name": "iptv-app"}, "executable": str(output),
-                    "features": ["mixed-ui", "mixed-screens"],
+                    "features": ["mixed-screens"],
                     "profile": {"test": False, "debug_assertions": False, "opt_level": "3"},
                 }) + "\n").encode())
             return subprocess.CompletedProcess(cmd, 0)

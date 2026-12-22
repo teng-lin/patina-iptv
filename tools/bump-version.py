@@ -100,10 +100,9 @@ def bump(root, requested, dry_run=False):
     config["version"] = version
     changes[manifest] = updated
     changes[config_path] = json.dumps(config, indent=2) + "\n"
-    for relative in ("mixed/android/nsh.json", "mixed/android/screens/nsh.json"):
-        android_screens_config_path = root / relative
-        if not android_screens_config_path.is_file():
-            continue
+    relative = "mixed/android/screens/nsh.json"
+    android_screens_config_path = root / relative
+    if android_screens_config_path.is_file():
         screens_config = json.loads(android_screens_config_path.read_text())
         if screens_config.get("version") != current:
             raise ValueError(f"{relative} version is out of sync")

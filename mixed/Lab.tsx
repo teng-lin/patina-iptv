@@ -1,4 +1,4 @@
-// Experimental screens are exercised separately from the desktop Settings build.
+// Full desktop Screens entry for packaged builds and headless TSX checks.
 import { nativeModule } from "nsh";
 import { renderBackup } from "./Backup";
 import { CastPairing } from "./CastPairing";

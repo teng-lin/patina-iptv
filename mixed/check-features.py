@@ -25,11 +25,10 @@ TARGETS = {
 }
 APP_FEATURES = {
     "default": set(),
-    "mixed-ui": {"mixed-ui"},
-    "mixed-screens": {"mixed-ui", "mixed-screens"},
-    "mixed-pilot": {"mixed-ui", "mixed-screens", "mixed-pilot", "test-support", "work-ledger"},
+    "mixed-screens": {"mixed-screens"},
+    "mixed-pilot": {"mixed-screens", "mixed-pilot", "test-support", "work-ledger"},
 }
-GUARDED_APP_FEATURES = set().union(*APP_FEATURES.values())
+GUARDED_APP_FEATURES = {"mixed-ui"}.union(*APP_FEATURES.values())
 
 # The fixture flags intentionally activated by iptv-app/test-support and its
 # normal dependencies. New fixture flags must not appear even in mixed-pilot

@@ -17,14 +17,14 @@ dir="$CARGO_TARGET_DIR/remote-check"
 mkdir -p "$dir"
 
 # 1. Build clean TSX Settings bundle.
-"$cli" check mixed/App.tsx
-"$cli" build mixed/App.tsx -o "$dir/bundle"
+"$cli" check mixed/Lab.tsx
+"$cli" build mixed/Lab.tsx -o "$dir/bundle"
 
 # 2. Build the headless app test binary with mixed-pilot enabled.
-mkdir -p "$CARGO_TARGET_DIR/mixed"
 cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run \
-    --message-format=json >"$CARGO_TARGET_DIR/mixed/build.jsonl"
-bin=$(app_binary "$CARGO_TARGET_DIR/mixed/build.jsonl")
+    --message-format=json >"$dir/build.jsonl"
+bin=$(snapshot_app_binary "$dir/build.jsonl")
+trap 'unlink "$bin"' EXIT
 
 tv_test=keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
 tv_tabs=keyboard_remote_settings::a_tv_keeps_remote_settings_and_puts_zapping_in_advanced
@@ -38,7 +38,7 @@ echo "=== [1/3] Native Rust TV Settings reference ==="
 
 # 4. TSX Settings bundle at TV layout.
 echo "=== [2/3] TSX Settings bundle at TV layout ==="
-PATINA_MIXED_BUNDLE="$dir/bundle/bundle.js" \
+PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/bundle/bundle.js" \
     "$bin" --exact "$tv_test" "$tv_tabs" "$tv_hold" --test-threads=1
 
 # 5. Negative control: strip keyboard/remote scroll reveal in TSX SettingsPageView.tsx
@@ -49,8 +49,8 @@ cp mixed/*.ts mixed/*.tsx "$dir/neg/"
 sed 's/node.reveal({ vertical, animated: false });/\/\/ Deliberately omit TV remote reveal./' \
     mixed/SettingsPageView.tsx >"$dir/neg/SettingsPageView.tsx"
 grep -q 'Deliberately omit TV remote reveal' "$dir/neg/SettingsPageView.tsx"
-"$cli" build "$dir/neg/App.tsx" -o "$dir/neg-bundle"
-if PATINA_MIXED_BUNDLE="$dir/neg-bundle/bundle.js" \
+"$cli" build "$dir/neg/Lab.tsx" -o "$dir/neg-bundle"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/neg-bundle/bundle.js" \
     "$bin" --exact "$tv_test" --nocapture >"$dir/neg.log" 2>&1; then
     echo "Negative control escaped detection: omitted TV reveal passed" >&2
     exit 1

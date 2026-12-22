@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "target/mixed-desktop/patina"
+BINARY = ROOT / "target/mixed-desktop-screens/patina"
 
 # The bus has no service activation directories. Wait for our temporary
 # Secret Service before the library starts opening its database.
@@ -23,7 +23,7 @@ gdbus wait --session --timeout 10 org.freedesktop.secrets
 
 def main():
     if not BINARY.is_file():
-        raise SystemExit("Build with ./mixed/build-desktop.sh first")
+        raise SystemExit("Build with ./mixed/build-desktop.sh --screens first")
     if "PATINA_MPV_LIB" in os.environ:
         os.environ["IPTV_RS_MPV_LIB_DIR"] = os.environ["PATINA_MPV_LIB"]
     shots = runpy.run_path(str(ROOT / "tools/ui-shot.py"))

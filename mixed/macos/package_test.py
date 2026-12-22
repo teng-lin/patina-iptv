@@ -25,20 +25,21 @@ class PackageInputs(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        artifacts = self.root / "target/mixed-desktop"
+        artifacts = self.root / "target/mixed-desktop-screens"
         artifacts.mkdir(parents=True)
         self.binary = artifacts / "patina"
         self.bundle = artifacts / "bundle.js"
         self.manifest_path = artifacts / "artifact.json"
-        self.bundle_bytes = b'const p = "tsx-root-mixed-ui-v1"; /* synthetic Settings script */'
+        self.bundle_bytes = self.valid_screens_bundle()
         self.binary_bytes = b"synthetic executable: " + self.bundle_bytes
         self.binary.write_bytes(self.binary_bytes)
         self.bundle.write_bytes(self.bundle_bytes)
         self.manifest = {
             "profile": "release",
+            "entry": "mixed/Lab.tsx",
             "opt_level": "3",
             "debug_assertions": False,
-            "features": ["mixed-ui"],
+            "features": ["mixed-screens"],
             "binary": self.binary.name,
             "bundle_sha256": hashlib.sha256(self.bundle_bytes).hexdigest(),
             "binary_sha256": hashlib.sha256(self.binary_bytes).hexdigest(),
@@ -70,7 +71,7 @@ class PackageInputs(unittest.TestCase):
             },
         }))
 
-        self.output = self.root / "target/mixed-macos" / f"{package.TITLE}.app"
+        self.output = self.root / "target/mixed-macos" / f"{package.SCREENS_TITLE}.app"
         self.patch(package, ROOT=self.root, RUNTIME_PIN=pin, APP_SOURCE=app_source, NOTICES={})
         self.patch(package.platform, system=mock.Mock(return_value="Darwin"))
         self.macho = mock.Mock(return_value=("13.0", []))
@@ -155,7 +156,7 @@ class PackageInputs(unittest.TestCase):
         self.assert_release_rejected("release artifact")
 
     def write_screens_manifest(self, **changes):
-        fields = {"entry": "mixed/Lab.tsx", "features": ["mixed-ui", "mixed-screens"]}
+        fields = {"entry": "mixed/Lab.tsx", "features": ["mixed-screens"]}
         self.write_manifest(**(fields | changes))
 
     def valid_screens_bundle(self):
@@ -178,33 +179,34 @@ class PackageInputs(unittest.TestCase):
             binary_sha256=hashlib.sha256(binary).hexdigest(),
         )
 
-    def test_release_tiers_use_distinct_identities_and_default_outputs(self):
-        self.write_screens_manifest()
-        self.assert_release_rejected("Settings-only")
-        self.write_manifest()
-        self.release()
-        screens_bundle = self.valid_screens_bundle()
-        screens_binary = b"synthetic executable: " + screens_bundle
-        self.bundle.write_bytes(screens_bundle)
-        self.binary.write_bytes(screens_binary)
-        self.write_screens_manifest(
-            bundle_sha256=hashlib.sha256(screens_bundle).hexdigest(),
-            binary_sha256=hashlib.sha256(screens_binary).hexdigest(),
+    def test_release_uses_screens_identity_with_or_without_screens_flag_and_rejects_legacy_settings(self):
+        legacy_bundle = b'const p = "tsx-root-mixed-ui-v1"; /* retired Settings-only script */'
+        legacy_binary = b"synthetic executable: " + legacy_bundle
+        self.bundle.write_bytes(legacy_bundle)
+        self.binary.write_bytes(legacy_binary)
+        self.write_manifest(
+            entry="mixed/App.tsx",
+            features=["mixed-ui"],
+            bundle_sha256=hashlib.sha256(legacy_bundle).hexdigest(),
+            binary_sha256=hashlib.sha256(legacy_binary).hexdigest(),
         )
-        self.release("--screens")
-        self.assertEqual((self.output / "Contents/MacOS/patina").read_bytes(), self.binary_bytes)
-        screens = self.output.with_name("Patina Screens Pilot.app")
-        self.assertEqual((screens / "Contents/MacOS/patina").read_bytes(), screens_binary)
+        self.assert_release_rejected("release artifact")
+
+        self.write_valid_screens_inputs()
+        alt_output = self.output.with_name("Patina Screens Pilot Compat.app")
+        self.release()
+        self.release("--screens", "--output", str(alt_output))
         self.assertEqual(self.verify.call_count, 2)
-        for app, suffix, title, check in (
-            (self.output, "settings-pilot", "Patina Settings Pilot", self.verify.call_args_list[0]),
-            (screens, "screens-pilot", "Patina Screens Pilot", self.verify.call_args_list[1]),
+        for app, check in (
+            (self.output, self.verify.call_args_list[0]),
+            (alt_output, self.verify.call_args_list[1]),
         ):
             with self.subTest(app=app):
+                self.assertEqual((app / "Contents/MacOS/patina").read_bytes(), self.binary.read_bytes())
                 info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-                self.assertEqual(info["CFBundleIdentifier"], f"test.synthetic.settings.{suffix}")
-                self.assertEqual(info["CFBundleName"], title)
-                self.assertEqual(info["CFBundleDisplayName"], title)
+                self.assertEqual(info["CFBundleIdentifier"], "test.synthetic.settings.screens-pilot")
+                self.assertEqual(info["CFBundleName"], "Patina Screens Pilot")
+                self.assertEqual(info["CFBundleDisplayName"], "Patina Screens Pilot")
                 self.assertEqual(check.args[3]["CFBundleIdentifier"], info["CFBundleIdentifier"])
 
     def test_verify_requires_matching_bundle_and_signature_identity_without_entitlements(self):
@@ -268,22 +270,21 @@ class PackageInputs(unittest.TestCase):
                 self.write_screens_manifest(**changes)
                 self.assert_release_rejected(message, "--screens")
 
-    def test_screens_requires_release_profile(self):
-        with contextlib.redirect_stderr(io.StringIO()) as stderr:
-            with self.assertRaises(SystemExit) as error:
-                self.invoke("--screens")
-        self.assertEqual(error.exception.code, 2)
-        self.assertIn("--screens requires --profile release", stderr.getvalue())
-        self.bundle_macos.assert_not_called()
-        self.assertFalse(self.output.exists())
+    def test_screens_flag_is_accepted_in_debug_mode_for_cli_compatibility(self):
+        self.invoke("--screens")
+        self.assertTrue(self.output.is_dir())
+        info = plistlib.loads((self.output / "Contents/Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleIdentifier"], "test.synthetic.settings.screens-pilot")
+        self.assertEqual(info["CFBundleName"], "Patina Screens Pilot")
 
-    def test_release_rejects_wrong_settings_metadata(self):
+    def test_release_rejects_wrong_screens_metadata(self):
         for changes in (
             {"debug_assertions": True},
             {"opt_level": "0"},
             {"binary": "other"},
-            {"features": ["mixed-ui", "test-support"]},
-            {"features": ["mixed-ui", "mixed-pilot"]},
+            {"features": ["mixed-ui"]},
+            {"features": ["mixed-screens", "test-support"]},
+            {"features": ["mixed-screens", "mixed-pilot"]},
             {"features": ["mixed-ui", {}]},
             {"features": []},
         ):
@@ -303,7 +304,7 @@ class PackageInputs(unittest.TestCase):
 
     def test_release_rejects_bundle_hash_mismatch(self):
         self.write_manifest()
-        self.bundle.write_bytes(b"Settings script")  # Still embedded in the executable.
+        self.bundle.write_bytes(b"synthetic executable")  # Still embedded in the executable.
         self.assert_release_rejected("bundle SHA-256")
 
     def test_release_requires_embedded_bundle_even_when_both_hashes_match(self):
@@ -623,6 +624,7 @@ class PackageInputs(unittest.TestCase):
         for drifted in (
             base.replace(b"tsx-root-mixed-screens-v1", b"unmarked"),
             base + b' "tsx-root-mixed-ui-v1";',
+            b'const p = "tsx-root-mixed-ui-v1";',
         ):
             with self.subTest(drifted=drifted[:60]):
                 binary = b"synthetic executable: " + drifted
@@ -644,22 +646,6 @@ class PackageInputs(unittest.TestCase):
                     binary_sha256=hashlib.sha256(binary).hexdigest(),
                 )
                 self.assert_release_rejected("stale Library slot prop", "--screens")
-
-    def test_settings_release_rejects_leaked_library_or_screens_renderer_before_archiving(self):
-        for suffix, expected in (
-            (b' renderBackup; "tsx-backup";', "must not contain Library renderer"),
-            (b' renderPlayerStatus: fn; "tsx-player-status";', "must not contain screens renderer"),
-        ):
-            with self.subTest(suffix=suffix):
-                leaked = self.bundle_bytes + suffix
-                binary = b"synthetic executable: " + leaked
-                self.bundle.write_bytes(leaked)
-                self.binary.write_bytes(binary)
-                self.write_manifest(
-                    bundle_sha256=hashlib.sha256(leaked).hexdigest(),
-                    binary_sha256=hashlib.sha256(binary).hexdigest(),
-                )
-                self.assert_release_rejected(expected)
 
 
 if __name__ == "__main__":

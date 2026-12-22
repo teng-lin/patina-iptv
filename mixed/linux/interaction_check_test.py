@@ -44,8 +44,8 @@ class InteractionCheckTests(unittest.TestCase):
             bundle = root / "bundle.js"
             bundle.write_bytes(b"embedded bundle")
             manifest = {
-                "profile": "release", "opt_level": "3", "debug_assertions": False,
-                "features": ["mixed-ui"], "binary": binary.name,
+                "profile": "release", "entry": "mixed/Lab.tsx", "opt_level": "3", "debug_assertions": False,
+                "features": ["mixed-screens"], "binary": binary.name,
                 "binary_sha256": interaction_check.package_check.sha256_file(binary),
                 "bundle_sha256": interaction_check.package_check.sha256_file(bundle),
             }
@@ -65,6 +65,10 @@ class InteractionCheckTests(unittest.TestCase):
             ):
                 interaction_check.prepare(binary, archive, work)
             verify.assert_not_called()
+
+    def test_prepare_rejects_obsolete_screens_selector_argument(self):
+        with self.assertRaises(TypeError):
+            interaction_check.prepare(Path("/p/patina"), Path("/p/a.tar.gz"), Path("/p/w"), screens=False)
 
     def test_rejects_copy_when_digest_changes(self):
         with tempfile.TemporaryDirectory() as tmp:

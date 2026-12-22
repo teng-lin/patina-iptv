@@ -27,8 +27,8 @@ REAL_ICO = REPO_ROOT / "crates/iptv-app/icon.ico"
 
 from mixed.desktop_artifact import REQUIRED_SCREENS_RENDERERS
 
-VALID_DESKTOP_BUNDLE = (
-    b'/* synthetic desktop bundle */ '
+STALE_SETTINGS_ONLY_BUNDLE = (
+    b'/* synthetic retired settings-only bundle */ '
     b'nativeModule("patina/desktop"); SettingsBridge.frame(0); '
     b'MixedRoot({ profile: "tsx-root-mixed-ui-v1", '
     b'renderSettings: () => ["tsx-settings", "tsx-peer"] });'
@@ -177,6 +177,44 @@ class WindowsPreflightTests(unittest.TestCase):
         self.assertIn("windows_accessibility_narrator_nvda", payload["windows_native_unverified"])
         self.assertIn("windows_native_startup_and_wm_close", payload["windows_native_unverified"])
 
+    def _build_screens_stage(
+        self,
+        root: Path,
+        *,
+        include_vpn: bool = True,
+        bundle_bytes: bytes = VALID_SCREENS_BUNDLE,
+    ) -> tuple[Path, Path, Path, Path, Path]:
+        stage, pin, bundle, dep = self._build_synthetic_stage(
+            root, include_vpn=include_vpn, bundle_bytes=bundle_bytes
+        )
+        assert bundle is not None and dep is not None
+        dep.write_text(
+            dep.read_text(encoding="utf-8").rstrip()
+            + " "
+            + " ".join(
+                "C:/src/crates/iptv-app/src" + suffix for suffix in preflight.SCREENS_BRIDGE_DEPS
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        manifest = root / "artifact.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "profile": "release",
+                    "opt_level": "3",
+                    "debug_assertions": False,
+                    "features": ["mixed-screens"],
+                    "entry": "mixed/Lab.tsx",
+                    "binary": "patina.exe",
+                    "binary_sha256": _sha((stage / "Patina.exe").read_bytes()),
+                    "bundle_sha256": _sha(bundle_bytes),
+                }
+            ),
+            encoding="utf-8",
+        )
+        return stage, pin, bundle, dep, manifest
+
     def test_synthetic_rust_stage_passes_with_and_without_vpn(self) -> None:
         for include_vpn in (True, False):
             with tempfile.TemporaryDirectory() as tmp:
@@ -184,65 +222,55 @@ class WindowsPreflightTests(unittest.TestCase):
                     Path(tmp), include_vpn=include_vpn, native_dep_info=True
                 )
                 unused_bundle = Path(tmp) / "retired-bundle.js"
-                unused_bundle.write_bytes(VALID_DESKTOP_BUNDLE)
+                unused_bundle.write_bytes(VALID_SCREENS_BUNDLE)
                 errors = preflight.inspect_stage(
                     stage,
                     pin,
                     REAL_ICO,
                     expect_vpn=include_vpn,
-                    expect_mixed_ui=False,
+                    screens=False,
                     bundle_path=unused_bundle,
                     dep_info_path=dep,
                 )
                 self.assertEqual(errors, [], f"vpn={include_vpn}: {errors}")
 
-    def test_synthetic_mixed_ui_stage_passes_inspection(self) -> None:
+    def test_synthetic_screens_stage_passes_inspection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            stage, pin, bundle, dep = self._build_synthetic_stage(
-                root, bundle_bytes=VALID_DESKTOP_BUNDLE
-            )
+            stage, pin, bundle, dep, manifest = self._build_screens_stage(root)
             src_dir = root / "mixed_src"
             src_dir.mkdir()
-            assert bundle is not None
             older_ts = bundle.stat().st_mtime - 60
-            for name in preflight.DESKTOP_TSX_SOURCES:
+            for name in preflight.SCREENS_TSX_SOURCES:
                 p = src_dir / name
                 p.write_text("// synthetic tsx\n", encoding="utf-8")
                 os.utime(p, (older_ts, older_ts))
+            self.assertNotIn("App.tsx", preflight.SCREENS_TSX_SOURCES)
+            self.assertFalse(hasattr(preflight, "DESKTOP_TSX_SOURCES"))
             errors = preflight.inspect_stage(
                 stage,
                 pin,
                 REAL_ICO,
                 expect_vpn=True,
-                expect_mixed_ui=True,
+                screens=True,
                 bundle_path=bundle,
                 dep_info_path=dep,
                 tsx_source_dir=src_dir,
+                release_artifact_path=manifest,
             )
             self.assertEqual(errors, [], errors)
 
     def test_opt_in_release_stage_requires_matching_builder_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            stage, pin, bundle, dep = self._build_synthetic_stage(
-                root, bundle_bytes=VALID_DESKTOP_BUNDLE
-            )
+            stage, pin, bundle, dep, manifest = self._build_screens_stage(root)
             exe = stage / "Patina.exe"
             release_bytes = exe.read_bytes()
-            manifest = root / "artifact.json"
-            release = {
-                "profile": "release",
-                "opt_level": "3",
-                "debug_assertions": False,
-                "features": ["mixed-ui"],
-                "binary": "patina.exe",
-                "binary_sha256": _sha(release_bytes),
-                "bundle_sha256": _sha(VALID_DESKTOP_BUNDLE),
-            }
+            release = json.loads(manifest.read_text(encoding="utf-8"))
+            manifest.unlink()
             args = [
                 "inspect-stage", str(stage), "--runtime-pin", str(pin),
-                "--expected-icon", str(REAL_ICO), "--bundle", str(bundle),
+                "--expected-icon", str(REAL_ICO), "--screens", "--bundle", str(bundle),
                 "--dep-info", str(dep), "--release-artifact", str(manifest), "--json",
             ]
 
@@ -251,7 +279,7 @@ class WindowsPreflightTests(unittest.TestCase):
                     code = preflight.main(args)
                 payload = json.loads(output.getvalue())
                 self.assertEqual(payload["expected_profile"], "release")
-                self.assertTrue(payload["expect_mixed_ui"])
+                self.assertTrue(payload["expect_screens"])
                 if expected_error is None:
                     self.assertEqual(code, 0, payload)
                     self.assertTrue(payload["ok"], payload)
@@ -263,6 +291,11 @@ class WindowsPreflightTests(unittest.TestCase):
             inspect("invalid JSON in release artifact manifest")
             manifest.write_text(json.dumps(release), encoding="utf-8")
             inspect()
+
+            # Retired --expect-mixed-ui CLI flag must be rejected.
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+                preflight.main(["inspect-stage", str(stage), "--expect-mixed-ui"])
+            self.assertNotEqual(ctx.exception.code, 0)
 
             # A debug build can embed the same bundle and have the same renderer dependencies.
             debug_bytes = release_bytes + b"synthetic debug build"
@@ -279,7 +312,9 @@ class WindowsPreflightTests(unittest.TestCase):
                 ({"opt_level": "0"}, "optimized release artifact"),
                 ({"debug_assertions": True}, "optimized release artifact"),
                 ({"binary": "patina"}, "optimized release artifact"),
-                ({"features": ["mixed-ui", "test-support"]}, "Settings-only mixed-ui"),
+                ({"features": ["mixed-ui"]}, "mixed-screens"),
+                ({"features": ["mixed-ui", "test-support"]}, "mixed-screens"),
+                ({"entry": "mixed/App.tsx"}, "mixed/Lab.tsx"),
                 ({"bundle_sha256": _sha(b"another bundle")}, "bundle.js SHA-256"),
             ):
                 with self.subTest(overrides=overrides):
@@ -287,7 +322,6 @@ class WindowsPreflightTests(unittest.TestCase):
                     inspect(error)
 
             manifest.write_text(json.dumps(release), encoding="utf-8")
-            assert dep is not None
             dep.unlink()
             inspect("requires --dep-info")
 
@@ -306,7 +340,7 @@ class WindowsPreflightTests(unittest.TestCase):
             manifest = root / "artifact.json"
             release = {
                 "profile": "release", "opt_level": "3", "debug_assertions": False,
-                "features": ["mixed-ui", "mixed-screens"], "entry": "mixed/Lab.tsx",
+                "features": ["mixed-screens"], "entry": "mixed/Lab.tsx",
                 "binary": "patina.exe", "binary_sha256": _sha((stage / "Patina.exe").read_bytes()),
                 "bundle_sha256": _sha(compiled),
             }
@@ -325,8 +359,9 @@ class WindowsPreflightTests(unittest.TestCase):
             for source in (REPO_ROOT / "mixed").glob("*.ts*"):
                 if source.is_file():
                     shutil.copy2(source, source_copy / source.name)
-            # Lab is a separate entry. Updating App.tsx cannot stale its bundle.
-            (source_copy / "App.tsx").unlink()
+            # Lab is the desktop entry; App.tsx is retired and never required.
+            if (source_copy / "App.tsx").exists():
+                (source_copy / "App.tsx").unlink()
             self.assertEqual(inspect(release_artifact_path=manifest, tsx_source_dir=source_copy), [])
             for name in (
                 "LibraryPanel.tsx",
@@ -360,7 +395,7 @@ class WindowsPreflightTests(unittest.TestCase):
             release["features"] = ["mixed-ui"]
             manifest.write_text(json.dumps(release))
             self.assertTrue(any("mixed-screens" in e for e in inspect(release_artifact_path=manifest)))
-            release["features"] = ["mixed-ui", "mixed-screens"]
+            release["features"] = ["mixed-screens"]
             manifest.write_text(json.dumps(release))
             assert bundle is not None
             bundle.write_bytes(compiled + b' "tsx-root-mixed-ui-v1";')
@@ -451,86 +486,82 @@ class WindowsPreflightTests(unittest.TestCase):
             errors = preflight.inspect_stage(stage, pin, REAL_ICO)
             self.assertTrue(any("patina-package marker" in e for e in errors), errors)
 
-    def test_negative_control_mixed_ui_missing_bundle_bytes_fails_closed(self) -> None:
+    def test_negative_control_screens_missing_bundle_bytes_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            stage, pin, bundle, dep = self._build_synthetic_stage(
-                Path(tmp), bundle_bytes=VALID_DESKTOP_BUNDLE
-            )
-            assert bundle is not None
-            bundle.write_bytes(VALID_DESKTOP_BUNDLE + b" /* rebuilt */")
+            stage, pin, bundle, dep, manifest = self._build_screens_stage(Path(tmp))
+            bundle.write_bytes(VALID_SCREENS_BUNDLE + b" /* rebuilt */")
             errors = preflight.inspect_stage(
                 stage,
                 pin,
                 REAL_ICO,
-                expect_mixed_ui=True,
+                screens=True,
                 bundle_path=bundle,
                 dep_info_path=dep,
+                release_artifact_path=manifest,
             )
             self.assertTrue(
                 any("does not contain the compiled TSX bundle bytes" in e for e in errors),
                 errors,
             )
 
-    def test_negative_control_trivial_mz_or_android_bundle_fails_closed(self) -> None:
-        for bad_bundle in (
-            b"MZ",
-            b'nativeModule("patina/desktop"); SettingsBridge; MixedRoot; tsx-settings;',
-            VALID_DESKTOP_BUNDLE.replace(b"renderSettings", b"peerSettings"),
-            VALID_DESKTOP_BUNDLE.replace(b"tsx-peer", b"missing-peer"),
+    def test_negative_control_trivial_mz_or_stale_settings_only_bundle_fails_closed(self) -> None:
+        for bad_bundle, expected in (
+            (b"MZ", "missing required marker"),
+            (b'nativeModule("patina/desktop"); SettingsBridge; MixedRoot; tsx-settings;', "missing required marker"),
+            (VALID_SCREENS_BUNDLE.replace(b"renderSettings", b"peerSettings"), "missing required marker"),
+            (VALID_SCREENS_BUNDLE.replace(b"tsx-peer", b"missing-peer"), "missing required marker"),
+            (STALE_SETTINGS_ONLY_BUNDLE, "tsx-root-mixed-screens-v1"),
         ):
             with tempfile.TemporaryDirectory() as tmp:
-                stage, pin, bundle, dep = self._build_synthetic_stage(
+                stage, pin, bundle, dep, manifest = self._build_screens_stage(
                     Path(tmp), bundle_bytes=bad_bundle
                 )
                 errors = preflight.inspect_stage(
                     stage,
                     pin,
                     REAL_ICO,
-                    expect_mixed_ui=True,
+                    screens=True,
                     bundle_path=bundle,
                     dep_info_path=dep,
+                    release_artifact_path=manifest,
                 )
                 self.assertTrue(
-                    any("missing required marker" in e for e in errors),
-                    f"expected marker failure for {bad_bundle!r}, got {errors}",
+                    any(expected in e for e in errors),
+                    f"expected {expected!r} failure for {bad_bundle!r}, got {errors}",
                 )
 
     def test_negative_control_stale_tsx_source_mtime_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            stage, pin, bundle, dep = self._build_synthetic_stage(
-                root, bundle_bytes=VALID_DESKTOP_BUNDLE
-            )
-            src_dir = root / "mixed_src"
-            src_dir.mkdir()
-            assert bundle is not None
-            older_ts = bundle.stat().st_mtime - 60
-            newer_ts = bundle.stat().st_mtime + 60
-            for name in preflight.DESKTOP_TSX_SOURCES:
-                p = src_dir / name
-                p.write_text("// synthetic tsx\n", encoding="utf-8")
-                ts = newer_ts if name == "Settings.tsx" else older_ts
-                os.utime(p, (ts, ts))
-            errors = preflight.inspect_stage(
-                stage,
-                pin,
-                REAL_ICO,
-                expect_mixed_ui=True,
-                bundle_path=bundle,
-                dep_info_path=dep,
-                tsx_source_dir=src_dir,
-            )
-            self.assertTrue(
-                any("stale TSX bundle: Settings.tsx is newer" in e for e in errors),
-                errors,
-            )
+        for stale_name in ("Settings.tsx", "editorIdentity.ts"):
+            with self.subTest(stale_name=stale_name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                stage, pin, bundle, dep, manifest = self._build_screens_stage(root)
+                src_dir = root / "mixed_src"
+                src_dir.mkdir()
+                older_ts = bundle.stat().st_mtime - 60
+                newer_ts = bundle.stat().st_mtime + 60
+                for name in preflight.SCREENS_TSX_SOURCES:
+                    p = src_dir / name
+                    p.write_text("// synthetic tsx\n", encoding="utf-8")
+                    ts = newer_ts if name == stale_name else older_ts
+                    os.utime(p, (ts, ts))
+                errors = preflight.inspect_stage(
+                    stage,
+                    pin,
+                    REAL_ICO,
+                    screens=True,
+                    bundle_path=bundle,
+                    dep_info_path=dep,
+                    tsx_source_dir=src_dir,
+                    release_artifact_path=manifest,
+                )
+                self.assertTrue(
+                    any(f"stale TSX bundle: {stale_name} is newer" in e for e in errors),
+                    errors,
+                )
 
-    def test_negative_control_mixed_ui_dep_info_missing_bundle_or_has_test_support_fails_closed(self) -> None:
+    def test_negative_control_screens_dep_info_missing_bundle_or_has_test_support_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            stage, pin, bundle, dep = self._build_synthetic_stage(
-                Path(tmp), bundle_bytes=VALID_DESKTOP_BUNDLE
-            )
-            assert dep is not None
+            stage, pin, bundle, dep, manifest = self._build_screens_stage(Path(tmp))
             dep.write_text(
                 "C:\\src\\target\\release\\iptv-app.exe: "
                 "C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\mixed.rs "
@@ -543,20 +574,19 @@ class WindowsPreflightTests(unittest.TestCase):
                 stage,
                 pin,
                 REAL_ICO,
-                expect_mixed_ui=True,
+                screens=True,
                 bundle_path=bundle,
                 dep_info_path=dep,
+                release_artifact_path=manifest,
             )
             self.assertTrue(any("test_support fixture code" in e for e in errors), errors)
             self.assertTrue(any("patina-ui.js" in e for e in errors), errors)
 
-    def test_negative_control_mixed_ui_missing_or_stale_staged_patina_ui_fails_closed(self) -> None:
+    def test_negative_control_screens_missing_or_stale_staged_patina_ui_fails_closed(self) -> None:
         # 1. Staged OUT_DIR/patina-ui.js referenced in .d is missing on disk.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            stage, pin, bundle, dep = self._build_synthetic_stage(
-                root, bundle_bytes=VALID_DESKTOP_BUNDLE
-            )
+            stage, pin, bundle, dep, manifest = self._build_screens_stage(root)
             staged_ui = (
                 root / "target" / "release" / "build" / "iptv-app-0123456789abcdef" / "out" / "patina-ui.js"
             )
@@ -565,39 +595,36 @@ class WindowsPreflightTests(unittest.TestCase):
                 stage,
                 pin,
                 REAL_ICO,
-                expect_mixed_ui=True,
+                screens=True,
                 bundle_path=bundle,
                 dep_info_path=dep,
+                release_artifact_path=manifest,
             )
             self.assertTrue(any("staged" in e and "patina-ui.js" in e for e in errors), errors)
 
         # 2. Staged OUT_DIR/patina-ui.js bytes are stale/different from supplied --bundle.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            stage, pin, bundle, dep = self._build_synthetic_stage(
-                root, bundle_bytes=VALID_DESKTOP_BUNDLE
-            )
+            stage, pin, bundle, dep, manifest = self._build_screens_stage(root)
             staged_ui = (
                 root / "target" / "release" / "build" / "iptv-app-0123456789abcdef" / "out" / "patina-ui.js"
             )
-            staged_ui.write_bytes(VALID_DESKTOP_BUNDLE + b" /* stale */")
+            staged_ui.write_bytes(VALID_SCREENS_BUNDLE + b" /* stale */")
             errors = preflight.inspect_stage(
                 stage,
                 pin,
                 REAL_ICO,
-                expect_mixed_ui=True,
+                screens=True,
                 bundle_path=bundle,
                 dep_info_path=dep,
+                release_artifact_path=manifest,
             )
             self.assertTrue(any("patina-ui.js" in e and "do not match" in e for e in errors), errors)
 
         # 3. Dep-info referencing external bundle.js instead of staged patina-ui.js is rejected.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            stage, pin, bundle, dep = self._build_synthetic_stage(
-                root, bundle_bytes=VALID_DESKTOP_BUNDLE
-            )
-            assert dep is not None
+            stage, pin, bundle, dep, manifest = self._build_screens_stage(root)
             dep.write_text(
                 "C:\\src\\target\\release\\iptv-app.exe: "
                 "C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\mixed.rs "
@@ -610,19 +637,17 @@ class WindowsPreflightTests(unittest.TestCase):
                 stage,
                 pin,
                 REAL_ICO,
-                expect_mixed_ui=True,
+                screens=True,
                 bundle_path=bundle,
                 dep_info_path=dep,
+                release_artifact_path=manifest,
             )
             self.assertTrue(any("patina-ui.js" in e for e in errors), errors)
 
         # 4. Symlinked staged patina-ui.js is rejected.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            stage, pin, bundle, dep = self._build_synthetic_stage(
-                root, bundle_bytes=VALID_DESKTOP_BUNDLE
-            )
-            assert bundle is not None
+            stage, pin, bundle, dep, manifest = self._build_screens_stage(root)
             staged_ui = (
                 root / "target" / "release" / "build" / "iptv-app-0123456789abcdef" / "out" / "patina-ui.js"
             )
@@ -632,19 +657,17 @@ class WindowsPreflightTests(unittest.TestCase):
                 stage,
                 pin,
                 REAL_ICO,
-                expect_mixed_ui=True,
+                screens=True,
                 bundle_path=bundle,
                 dep_info_path=dep,
+                release_artifact_path=manifest,
             )
             self.assertTrue(any("symlink" in e and "patina-ui.js" in e for e in errors), errors)
 
         # 5. Multiple distinct patina-ui.js entries in .d are rejected.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            stage, pin, bundle, dep = self._build_synthetic_stage(
-                root, bundle_bytes=VALID_DESKTOP_BUNDLE
-            )
-            assert dep is not None
+            stage, pin, bundle, dep, manifest = self._build_screens_stage(root)
             dep.write_text(
                 dep.read_text(encoding="utf-8").strip()
                 + " C:\\src\\target\\release\\build\\iptv-app-fedcba9876543210\\out\\patina-ui.js\n",
@@ -654,24 +677,27 @@ class WindowsPreflightTests(unittest.TestCase):
                 stage,
                 pin,
                 REAL_ICO,
-                expect_mixed_ui=True,
+                screens=True,
                 bundle_path=bundle,
                 dep_info_path=dep,
+                release_artifact_path=manifest,
             )
             self.assertTrue(any("multiple" in e and "patina-ui.js" in e for e in errors), errors)
 
-    def test_synthetic_mixed_ui_windows_paths_with_spaces_and_drive_case_pass(self) -> None:
+    def test_synthetic_screens_windows_paths_with_spaces_and_drive_case_pass(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            stage, pin, bundle, dep = self._build_synthetic_stage(
-                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            stage, pin, bundle, dep, manifest = self._build_screens_stage(root)
+            bridge_tokens = " ".join(
+                "C:\\Users\\Build\\ Agent\\patina\\crates\\iptv-app\\src" + suffix.replace("/", "\\")
+                for suffix in preflight.SCREENS_BRIDGE_DEPS
             )
-            assert dep is not None
             dep.write_text(
                 "C:\\Users\\Build\\ Agent\\patina\\target\\release\\iptv-app.exe: "
                 "C:\\Users\\Build\\ Agent\\patina\\crates\\iptv-app\\src\\screens\\settings_view\\mixed.rs "
                 "C:\\Users\\Build\\ Agent\\patina\\crates\\iptv-app\\src\\screens\\settings_view\\device.rs "
                 "C:\\Users\\Build\\ Agent\\patina\\crates\\iptv-app\\src\\screens\\settings_view\\model\\contract.rs "
+                f"{bridge_tokens} "
                 "c:\\Users\\Build\\ Agent\\patina\\target\\release\\build\\iptv-app-0123456789abcdef\\out\\patina-ui.js\n"
                 "c:\\Users\\Build\\ Agent\\patina\\target\\release\\build\\iptv-app-0123456789abcdef\\out\\patina-ui.js:\n",
                 encoding="utf-8",
@@ -680,18 +706,16 @@ class WindowsPreflightTests(unittest.TestCase):
                 stage,
                 pin,
                 REAL_ICO,
-                expect_mixed_ui=True,
+                screens=True,
                 bundle_path=bundle,
                 dep_info_path=dep,
+                release_artifact_path=manifest,
             )
             self.assertEqual(errors, [])
 
-    def test_negative_control_mixed_ui_leaked_rust_renderer_fails_closed(self) -> None:
+    def test_negative_control_screens_leaked_rust_renderer_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            stage, pin, bundle, dep = self._build_synthetic_stage(
-                Path(tmp), bundle_bytes=VALID_DESKTOP_BUNDLE
-            )
-            assert dep is not None
+            stage, pin, bundle, dep, manifest = self._build_screens_stage(Path(tmp))
             dep.write_text(
                 dep.read_text(encoding="utf-8")
                 + " C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\view.rs",
@@ -701,9 +725,10 @@ class WindowsPreflightTests(unittest.TestCase):
                 stage,
                 pin,
                 REAL_ICO,
-                expect_mixed_ui=True,
+                screens=True,
                 bundle_path=bundle,
                 dep_info_path=dep,
+                release_artifact_path=manifest,
             )
             self.assertTrue(
                 any("unexpected Settings renderer dependency view" in e for e in errors),
@@ -713,13 +738,13 @@ class WindowsPreflightTests(unittest.TestCase):
     def test_negative_control_rollback_missing_native_renderer_or_still_embeds_tsx_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             stage, pin, bundle, dep = self._build_synthetic_stage(
-                Path(tmp), bundle_bytes=VALID_DESKTOP_BUNDLE
+                Path(tmp), bundle_bytes=STALE_SETTINGS_ONLY_BUNDLE
             )
             errors = preflight.inspect_stage(
                 stage,
                 pin,
                 REAL_ICO,
-                expect_mixed_ui=False,
+                screens=False,
                 bundle_path=bundle,
                 dep_info_path=dep,
             )
@@ -755,7 +780,7 @@ class WindowsPreflightTests(unittest.TestCase):
                 stage,
                 pin,
                 REAL_ICO,
-                expect_mixed_ui=False,
+                screens=False,
                 dep_info_path=dep,
             )
             self.assertTrue(
@@ -813,7 +838,7 @@ class WindowsPreflightTests(unittest.TestCase):
                         "entry": "mixed/Lab.tsx",
                         "opt_level": "3",
                         "debug_assertions": False,
-                        "features": ["mixed-ui", "mixed-screens"],
+                        "features": ["mixed-screens"],
                         "binary": "patina.exe",
                         "bundle_sha256": _sha(VALID_SCREENS_BUNDLE),
                         "binary_sha256": _sha(screens_bytes),
@@ -872,7 +897,7 @@ class WindowsPreflightTests(unittest.TestCase):
 
             # Settings-only binary fails closed under mixed-screens mode.
             settings_exe = root / "Patina-settings.exe"
-            settings_exe.write_bytes(b"MZ\x90\x00" + VALID_DESKTOP_BUNDLE)
+            settings_exe.write_bytes(b"MZ\x90\x00" + STALE_SETTINGS_ONLY_BUNDLE)
             settings_errors = preflight.inspect_installed_binary(settings_exe, "mixed-screens")
             self.assertTrue(
                 any("missing profile marker 'tsx-root-mixed-screens-v1'" in e for e in settings_errors),
@@ -925,15 +950,16 @@ class WindowsPreflightTests(unittest.TestCase):
                     )
 
     def test_negative_control_rollback_stage_without_bundle_rejects_embedded_marker(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            stage, pin, _, _ = self._build_synthetic_stage(
-                Path(tmp), bundle_bytes=VALID_SCREENS_BUNDLE
-            )
-            errors = preflight.inspect_stage(stage, pin, REAL_ICO, expect_mixed_ui=False)
-            self.assertTrue(
-                any("still embeds a TSX UI profile marker" in e for e in errors),
-                errors,
-            )
+        for stale_bytes in (VALID_SCREENS_BUNDLE, STALE_SETTINGS_ONLY_BUNDLE):
+            with self.subTest(stale=stale_bytes[:40]), tempfile.TemporaryDirectory() as tmp:
+                stage, pin, _, _ = self._build_synthetic_stage(
+                    Path(tmp), bundle_bytes=stale_bytes
+                )
+                errors = preflight.inspect_stage(stage, pin, REAL_ICO, screens=False)
+                self.assertTrue(
+                    any("still embeds a TSX UI profile marker" in e for e in errors),
+                    errors,
+                )
 
     def test_windows_release_scripts_wire_mixed_screens_default_and_rust_fallback(self) -> None:
         pkg = (REPO_ROOT / "tools/package-windows.ps1").read_text(encoding="utf-8")

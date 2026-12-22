@@ -1,4 +1,4 @@
-"""Verify the opt-in Settings-only Android TSX entry, generated runner, and NDK check."""
+"""Verify the Android mixed-screens TSX entry, generated runner, and NDK check."""
 import argparse
 import json
 import os
@@ -13,14 +13,14 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
-    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, ANDROID_UPDATES_MARKERS, DESKTOP_BUNDLE_MARKERS,
+    ANDROID_EXIT_PROP, DESKTOP_BUNDLE_MARKERS,
     EDITOR_FRAME_CALLS, EDITOR_RENDERER_PROPS, LIBRARY_FRAME_PILOTS,
-    LIBRARY_RENDERER_PROPS, LIBRARY_VIEW_SLOTS, MOBILE_CONTENT_MARKERS,
-    MOBILE_MARKERS, MOBILE_SLOT_BRIDGE_DEPS, MOBILE_SLOTS, MOBILE_SOURCE_FORBIDDEN,
+    LIBRARY_RENDERER_PROPS, LIBRARY_VIEW_SLOTS,
+    MOBILE_SLOT_BRIDGE_DEPS, MOBILE_SOURCE_FORBIDDEN,
     MOBILE_VIEW_SLOTS, NAVIGATION_FRAME_CALLS, NAVIGATION_RENDERER_PROPS,
-    PLAYBACK_FRAME_CALLS, SCREENS_BUNDLE_MARKERS, primary_settings_only_source_problems,
+    PLAYBACK_FRAME_CALLS, PLAYBACK_RENDERER_PROPS, RECOVERY_SOURCE_TOKENS,
+    SCREENS_BUNDLE_MARKERS, primary_settings_only_source_problems,
     slot_bundle_problems,
-    PLAYBACK_RENDERER_PROPS, RECOVERY_SOURCE_TOKENS,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -31,7 +31,6 @@ ANDROID_NDK_VERSION = "30.0.16248370"
 ANDROID_MIN_SDK = "26"
 TARGET_TRIPLE = "aarch64-linux-android"
 RUNNER_FEATURES = "js,svg"
-SETTINGS_ENTRY = "mixed/android/App.tsx"
 SCREENS_ENTRY = "mixed/android/Screens.tsx"
 MOBILE_SCREENS_SHARED = "mixed/MobileScreens.tsx"
 SCREENS_NSH_ENTRY = "mixed/android/screens/Screens.tsx"
@@ -47,33 +46,19 @@ SCREENS_BRIDGE_DEPS = (
     "/shell/mixed/confirmation.rs",
     *MOBILE_SLOT_BRIDGE_DEPS,
 )
-SETTINGS_ONLY_EXCLUDED_DEPS = (
-    "/shell/mixed/search.rs",
-    "/shell/mixed/sports.rs",
-    "/shell/mixed/recordings.rs",
-    "/shell/mixed/updates.rs",
-    "/screens/search_view/model.rs",
-    "/screens/recordings_view/model.rs",
-    "/screens/recordings_view/model/pilot.rs",
-    "/screens/sports_view/model.rs",
-    "/screens/sports_view/model/pilot.rs",
-    "/shell/mixed/recovery.rs",
-    "/shell/mixed/confirmation.rs",
-    *MOBILE_SLOT_BRIDGE_DEPS,
-)
 
 
 def git(*args):
     return subprocess.check_output(["git", *args], cwd=NSH, text=True).strip()
 
 
-def resolve_build_plan(screens: bool = False, target_dir: Path | None = None, root: Path = ROOT):
-    default_dir = root / ("target/mixed-android-screens" if screens else "target/mixed-android")
+def resolve_build_plan(*, target_dir: Path | None = None, root: Path = ROOT):
+    default_dir = root / "target/mixed-android-screens"
     resolved_dir = (target_dir or default_dir).resolve()
-    app_dir = root / ("mixed/android/screens" if screens else "mixed/android")
+    app_dir = root / "mixed/android/screens"
     return {
-        "entry": SCREENS_ENTRY if screens else SETTINGS_ENTRY,
-        "nsh_entry": SCREENS_NSH_ENTRY if screens else SETTINGS_ENTRY,
+        "entry": SCREENS_ENTRY,
+        "nsh_entry": SCREENS_NSH_ENTRY,
         "manifest": app_dir / "nsh.json",
         "bridge_cargo": app_dir / "bridge/Cargo.toml",
         "runner_dir": app_dir / ".nsh/rust-describe/android",
@@ -81,183 +66,137 @@ def resolve_build_plan(screens: bool = False, target_dir: Path | None = None, ro
     }
 
 
-def check_bridge_manifest(bridge_cargo: Path, screens: bool = False):
+def check_bridge_manifest(bridge_cargo: Path):
     data = tomllib.loads(bridge_cargo.read_text(encoding="utf-8"))
     dep = data.get("dependencies", {}).get("iptv-app")
     if not isinstance(dep, dict):
         raise ValueError(f"Bridge manifest {bridge_cargo} missing iptv-app table dependency")
     features = set(dep.get("features", []))
-    for forbidden in ("mixed-pilot", "test-support"):
+    if "mixed-screens" not in features:
+        raise ValueError("Android screens bridge manifest must enable mixed-screens")
+    for forbidden in ("mixed-pilot", "test-support", "mixed-ui"):
         if forbidden in features:
             raise ValueError(f"Android bridge manifest must not enable {forbidden}")
-    if screens:
-        if "mixed-screens" not in features:
-            raise ValueError("Android screens bridge manifest must enable mixed-screens")
-    else:
-        if "mixed-ui" not in features:
-            raise ValueError("Android Settings-only bridge manifest must enable mixed-ui")
-        if "mixed-screens" in features:
-            raise ValueError("Android Settings-only bridge manifest must not enable mixed-screens")
 
 
 def check_app_entry(
     app_tsx: Path,
     manifest_json: Path,
     shipping_manifest_json: Path,
-    screens: bool = False,
+    *,
     shared_mobile_tsx: Path | None = None,
 ):
     source = app_tsx.read_text(encoding="utf-8")
-    if screens:
-        if shared_mobile_tsx is not None:
-            combined = source + "\n" + shared_mobile_tsx.read_text(encoding="utf-8")
-            if "../MobileScreens" not in source or "mountMobileScreens" not in source:
-                raise ValueError("Android screens entry must delegate to ../MobileScreens")
-            if "renderExitConfirmation: ExitConfirmation" not in source:
-                raise ValueError("Android screens entry must supply ExitConfirmation")
-            for token in ('"../Updates"', "UpdatesPilot.frame(0)", "renderUpdates:", 'testID="tsx-update-panel"'):
-                if token not in source:
-                    raise ValueError(f"Android screens wrapper missing {token!r}")
-        else:
-            combined = source
-        forbidden_tokens = MOBILE_SOURCE_FORBIDDEN
-        required_tokens = (
-            "./Settings",
-            "./TextEditor",
-            "./Search",
-            "./Recordings",
-            "./Sports",
-            "./VodBrowse",
-            "./PlayerStatus",
-            "renderPlayerStatus={playerStatusChrome}",
-            "renderVodDetail={renderVodDetail}",
-            "renderVodBrowse={vodBrowseText}",
-            "SettingsBridge.frame(0)",
-            "recordingsChrome",
-            "sportsChrome",
-            "SearchPilot.send",
-            "searchChromeRenderers",
-            "menuChromeRenderers",
-            "pickerChromeRenderers",
-            "MixedRoot",
-            "tsx-settings",
-            "renderSettings=",
-            "renderRecordings=",
-            "renderSports={sportsChrome}",
-            f"{ANDROID_EXIT_PROP}=",
-            "updates=",
-            "renderSearchTitle=",
-            "renderSearchControls=",
-            "renderSearchHint=",
-            "renderSearchHistory=",
-            "renderSearchResults=",
-            *LIBRARY_VIEW_SLOTS.values(), *LIBRARY_RENDERER_PROPS,
-            *(f"{pilot}.frame(0)" for pilot in LIBRARY_FRAME_PILOTS),
-            *EDITOR_FRAME_CALLS,
-            *PLAYBACK_FRAME_CALLS,
-            *NAVIGATION_FRAME_CALLS,
-            *RECOVERY_SOURCE_TOKENS,
-            *(f"{slot}=" for slot in MOBILE_VIEW_SLOTS),
-            *(f"{prop}=" for prop in (*EDITOR_RENDERER_PROPS, *PLAYBACK_RENDERER_PROPS, *NAVIGATION_RENDERER_PROPS)),
-        )
-        label = "Android screens entry"
-        checked_source = combined
+    if shared_mobile_tsx is not None:
+        combined = source + "\n" + shared_mobile_tsx.read_text(encoding="utf-8")
+        if "../MobileScreens" not in source or "mountMobileScreens" not in source:
+            raise ValueError("Android screens entry must delegate to ../MobileScreens")
+        if "renderExitConfirmation: ExitConfirmation" not in source:
+            raise ValueError("Android screens entry must supply ExitConfirmation")
+        for token in ('"../Updates"', "UpdatesPilot.frame(0)", "renderUpdates:", 'testID="tsx-update-panel"'):
+            if token not in source:
+                raise ValueError(f"Android screens wrapper missing {token!r}")
     else:
-        forbidden_tokens = (
-            *MOBILE_SOURCE_FORBIDDEN,
-            "renderSports=",
-            "sportsChrome", "SportsPilot", "tsx-sports",
-            "renderRecordings=",
-            "recordingsChrome",
-            "renderMenu=",
-            "renderPlaylistMenu=",
-            "renderDescription=",
-            "menuChromeRenderers",
-            "renderSearchTitle=",
-            "renderSearchControls=",
-            "renderSearchHint=",
-            "renderSearchHistory=",
-            "renderSearchResults=",
-            f"{ANDROID_EXIT_PROP}=",
-            ANDROID_EXIT_MARKER,
-            *ANDROID_UPDATES_MARKERS,
-            "searchChromeRenderers",
-            "searchClear=",
-            *MOBILE_MARKERS,
-            *MOBILE_CONTENT_MARKERS,
-            *(f"{slot}=" for slot in MOBILE_SLOTS),
-        )
-        required_tokens = (
-            "../Settings",
-            "../TextEditor",
-            "SettingsBridge.frame(0)",
-            "MixedRoot",
-            "renderSettings=",
-            "tsx-settings",
-        )
-        label = "Android Settings-only entry"
-        checked_source = source
+        combined = source
+
+    forbidden_tokens = MOBILE_SOURCE_FORBIDDEN
+    required_tokens = (
+        "./Settings",
+        "./TextEditor",
+        "./Search",
+        "./Recordings",
+        "./Sports",
+        "./VodBrowse",
+        "./PlayerStatus",
+        "renderPlayerStatus={playerStatusChrome}",
+        "renderVodDetail={renderVodDetail}",
+        "renderVodBrowse={vodBrowseText}",
+        "SettingsBridge.frame(0)",
+        "recordingsChrome",
+        "sportsChrome",
+        "SearchPilot.send",
+        "searchChromeRenderers",
+        "menuChromeRenderers",
+        "pickerChromeRenderers",
+        "MixedRoot",
+        "tsx-settings",
+        "renderSettings=",
+        "renderRecordings=",
+        "renderSports={sportsChrome}",
+        f"{ANDROID_EXIT_PROP}=",
+        "updates=",
+        "renderSearchTitle=",
+        "renderSearchControls=",
+        "renderSearchHint=",
+        "renderSearchHistory=",
+        "renderSearchResults=",
+        *LIBRARY_VIEW_SLOTS.values(), *LIBRARY_RENDERER_PROPS,
+        *(f"{pilot}.frame(0)" for pilot in LIBRARY_FRAME_PILOTS),
+        *EDITOR_FRAME_CALLS,
+        *PLAYBACK_FRAME_CALLS,
+        *NAVIGATION_FRAME_CALLS,
+        *RECOVERY_SOURCE_TOKENS,
+        *(f"{slot}=" for slot in MOBILE_VIEW_SLOTS),
+        *(f"{prop}=" for prop in (*EDITOR_RENDERER_PROPS, *PLAYBACK_RENDERER_PROPS, *NAVIGATION_RENDERER_PROPS)),
+    )
+    label = "Android screens entry"
 
     for forbidden in forbidden_tokens:
-        if forbidden in checked_source:
+        if forbidden in combined:
             raise ValueError(f"{label} must not include {forbidden!r}")
     for required in required_tokens:
-        if required not in checked_source:
+        if required not in combined:
             raise ValueError(f"{label} missing {required!r}")
 
-    for problem in primary_settings_only_source_problems(checked_source):
+    for problem in primary_settings_only_source_problems(combined):
         raise ValueError(f"{label} {problem}")
 
     manifest = json.loads(manifest_json.read_text(encoding="utf-8"))
     if manifest.get("root") is not None:
         raise ValueError("Android mixed manifest must not set 'root'")
-    expected_entry = "Screens.tsx" if screens else "App.tsx"
-    if manifest.get("entry") != expected_entry or manifest.get("rust") != "bridge":
-        raise ValueError(f"Android mixed manifest must point to {expected_entry} and bridge")
+    if manifest.get("entry") != "Screens.tsx" or manifest.get("rust") != "bridge":
+        raise ValueError("Android mixed manifest must point to Screens.tsx and bridge")
 
     shipping = json.loads(shipping_manifest_json.read_text(encoding="utf-8"))
     if shipping.get("root") != "App":
         raise ValueError("Default shipping crates/iptv-app/nsh.json must keep root='App'")
 
 
-def check_bundle_stage(stage: Path, screens: bool = False):
+def check_bundle_stage(stage: Path):
     for name in ("app.json", "bundle.js", "bundle.nshc"):
         path = stage / name
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Missing or empty Android TSX build artifact: {name}")
     bundle = (stage / "bundle.js").read_text(encoding="utf-8")
-    required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "primarySettingsOnly", "renderSettings", "tsx-settings")
-    forbidden_tokens = DESKTOP_BUNDLE_MARKERS
-    if screens:
-        required_tokens += SCREENS_BUNDLE_MARKERS
-    else:
-        forbidden_tokens += SCREENS_BUNDLE_MARKERS
+    required_tokens = (
+        "patina/desktop", "SettingsBridge", "MixedRoot", "primarySettingsOnly",
+        "renderSettings", "tsx-settings", *SCREENS_BUNDLE_MARKERS,
+    )
     for required in required_tokens:
         if required not in bundle:
             raise ValueError(f"Compiled Android bundle missing {required!r}")
-    for forbidden in forbidden_tokens:
+    for forbidden in DESKTOP_BUNDLE_MARKERS:
         if forbidden in bundle:
             raise ValueError(f"Compiled Android bundle unexpectedly includes {forbidden!r}")
-    problems = slot_bundle_problems(bundle, screens=screens, android=True)
+    problems = slot_bundle_problems(bundle, android=True)
     if problems:
         raise ValueError("Unexpected Android mobile slots: " + ", ".join(problems))
 
 
-def check_generated_android_runner(runner_lib_rs: Path, screens: bool = False):
+def check_generated_android_runner(runner_lib_rs: Path):
     source = runner_lib_rs.read_text(encoding="utf-8")
-    expected_set = (
-        "set_app_patina_android_mixed_screens()" if screens else "set_app_patina_android_mixed()"
-    )
     for required in (
         "nsh::ui_sets!(",
-        expected_set,
+        "set_app_patina_android_mixed_screens()",
         "nsh::components!(app_components)",
     ):
         if required not in source:
             raise ValueError(f"Generated android/lib.rs missing {required!r}")
-    if not screens and "set_app_patina_android_mixed_screens()" in source:
-        raise ValueError("Settings-only android/lib.rs must not include set_app_patina_android_mixed_screens()")
-    for forbidden in ("nsh::main!(app_root())", "nsh::root!(app_root())"):
+    for forbidden in (
+        "set_app_patina_android_mixed()",
+        "nsh::main!(app_root())",
+        "nsh::root!(app_root())",
+    ):
         if forbidden in source:
             raise ValueError(f"Generated android/lib.rs must not include {forbidden!r}")
 
@@ -272,7 +211,7 @@ def find_dep_info(artifact_path: Path) -> Path:
     raise ValueError(f"Unable to locate .d dep-info beside {artifact_path}")
 
 
-def check_cargo_artifacts(jsonl_path: Path, *, screens: bool = False):
+def check_cargo_artifacts(jsonl_path: Path):
     iptv_app = None
     nsh_android = None
     runner = None
@@ -296,19 +235,15 @@ def check_cargo_artifacts(jsonl_path: Path, *, screens: bool = False):
                 iptv_app = msg
             elif "nsh-platform-android#" in pkg and ("rlib" in kinds or "cdylib" in kinds):
                 nsh_android = msg
-            elif "nsh-app-patina-android-mixed" in pkg and "cdylib" in kinds:
+            elif "nsh-app-patina-android-mixed-screens" in pkg and "cdylib" in kinds:
                 runner = msg
 
     features = set(iptv_app.get("features", [])) if iptv_app else set()
-    if not iptv_app or "mixed-ui" not in features:
-        raise ValueError("Missing iptv-app lib artifact with mixed-ui feature")
-    for forbidden in ("test-support", "mixed-pilot"):
+    if not iptv_app or "mixed-screens" not in features:
+        raise ValueError("Missing iptv-app lib artifact with mixed-screens feature")
+    for forbidden in ("test-support", "mixed-pilot", "mixed-ui"):
         if forbidden in features:
             raise ValueError(f"Android mixed artifact must not enable {forbidden}")
-    if screens and "mixed-screens" not in features:
-        raise ValueError("Missing iptv-app lib artifact with mixed-screens feature")
-    if not screens and "mixed-screens" in features:
-        raise ValueError("Android Settings-only artifact must not enable mixed-screens")
     problems = SHIPPED_FEATURES["problems"](packages)
     problems.extend(
         f"package {name}" for name in sorted({"nsh-testing", "nsh-dev"} & packages.keys())
@@ -318,7 +253,7 @@ def check_cargo_artifacts(jsonl_path: Path, *, screens: bool = False):
     if not nsh_android or "js" not in nsh_android.get("features", []):
         raise ValueError("Missing nsh-platform-android artifact with js feature")
     if not runner or "js" not in runner.get("features", []):
-        raise ValueError("Missing generated Android mixed cdylib runner artifact with js feature")
+        raise ValueError("Missing generated Android mixed-screens cdylib runner artifact with js feature")
 
     dep_info = find_dep_info(Path(iptv_app["filenames"][0]))
     inputs = dep_info.read_text(encoding="utf-8").replace("\\", "/")
@@ -330,16 +265,9 @@ def check_cargo_artifacts(jsonl_path: Path, *, screens: bool = False):
                 f"Unexpected Settings renderer dependency {component} "
                 f"(present={present}, expected={expected})"
             )
-    if screens:
-        for bridge_dep in SCREENS_BRIDGE_DEPS:
-            if bridge_dep not in inputs:
-                raise ValueError(f"Missing Android screens bridge dependency: {bridge_dep}")
-    else:
-        for lab_only in SETTINGS_ONLY_EXCLUDED_DEPS:
-            if lab_only in inputs:
-                raise ValueError(
-                    f"Unexpected experimental lab dependency in Android Settings-only build: {lab_only}"
-                )
+    for bridge_dep in SCREENS_BRIDGE_DEPS:
+        if bridge_dep not in inputs:
+            raise ValueError(f"Missing Android screens bridge dependency: {bridge_dep}")
     return dep_info
 
 
@@ -371,21 +299,25 @@ def ndk_env(base_env: dict[str, str]) -> dict[str, str]:
     return env
 
 
-def main():
+def parse_args(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--target-dir",
         type=Path,
         default=None,
-        help="Separate Cargo target directory for Android mixed checks",
+        help="Separate Cargo target directory for Android mixed-screens checks",
     )
     parser.add_argument(
         "--screens",
         action="store_true",
-        help="Opt-in Android multi-screen entry (mixed/android/Screens.tsx with mixed-screens).",
+        help="Accepted for compatibility; Android mixed-screens is the default and only build path.",
     )
-    args = parser.parse_args()
-    plan = resolve_build_plan(screens=args.screens, target_dir=args.target_dir, root=ROOT)
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None):
+    args = parse_args(argv)
+    plan = resolve_build_plan(target_dir=args.target_dir, root=ROOT)
 
     os.chdir(ROOT)
     if git("rev-parse", "HEAD") != (ROOT / "nsh.rev").read_text(encoding="utf-8").strip() or git(
@@ -397,10 +329,9 @@ def main():
         ROOT / plan["entry"],
         plan["manifest"],
         ROOT / "crates/iptv-app/nsh.json",
-        screens=args.screens,
-        shared_mobile_tsx=(ROOT / MOBILE_SCREENS_SHARED) if args.screens else None,
+        shared_mobile_tsx=ROOT / MOBILE_SCREENS_SHARED,
     )
-    check_bridge_manifest(plan["bridge_cargo"], screens=args.screens)
+    check_bridge_manifest(plan["bridge_cargo"])
 
     cli = os.getenv("NSH_CLI") or str(NSH / "target/release/nsh")
     target_dir = plan["target_dir"]
@@ -422,10 +353,10 @@ def main():
             env=base_env,
             check=True,
         )
-        check_bundle_stage(stage, screens=args.screens)
+        check_bundle_stage(stage)
 
         runner_dir = plan["runner_dir"]
-        check_generated_android_runner(runner_dir / "lib.rs", screens=args.screens)
+        check_generated_android_runner(runner_dir / "lib.rs")
 
         android_env = ndk_env(base_env)
         android_env["CARGO_TARGET_DIR"] = str(target_dir / "android")
@@ -450,11 +381,10 @@ def main():
                 env=android_env,
                 check=True,
             )
-        dep_info = check_cargo_artifacts(jsonl, screens=args.screens)
+        dep_info = check_cargo_artifacts(jsonl)
         shutil.copy2(stage / "bundle.js", target_dir / "bundle.js")
         shutil.copy2(stage / "bundle.nshc", target_dir / "bundle.nshc")
-    label = "screens" if args.screens else "Settings-only"
-    print(f"Verified Android {label} TSX runner ({dep_info.name})")
+    print(f"Verified Android screens TSX runner ({dep_info.name})")
 
 
 if __name__ == "__main__":

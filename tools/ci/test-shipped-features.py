@@ -28,7 +28,7 @@ tokio v1.48.0|rt,sync
 CLEAN_ANDROID_SCREENS = """\
 patina-android-mixed-screens v0.1.0 (/w/mixed/android/screens/bridge)|
 iptv-app feature "mixed-screens"
-iptv-app v0.2.5 (/w/crates/iptv-app)|mixed-screens,mixed-ui
+iptv-app v0.2.5 (/w/crates/iptv-app)|mixed-screens
 iptv-import feature "default"
 iptv-import v0.2.5 (/w/crates/iptv-import)|
 iptv-net v0.2.5 (/w/crates/iptv-net)|vpn
@@ -135,7 +135,7 @@ class ShippedFeatures(unittest.TestCase):
 
     def test_android_screens_bridge_with_forbidden_feature_or_harness_fails(self):
         screens_test_build = TEST_BUILD.replace(
-            "|test-support,work-ledger", "|mixed-screens,mixed-ui,test-support,work-ledger")
+            "|test-support,work-ledger", "|mixed-screens,test-support,work-ledger")
         def answer(argv):
             if is_control(argv):
                 return TEST_BUILD

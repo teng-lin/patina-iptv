@@ -166,7 +166,7 @@ def verify_apk_archive(
                 raise ValueError(f"Host APK missing non-empty {required}")
 
         if expected_bundle is not None and zf.read("assets/nsh/bundle.nshc") != expected_bundle:
-            raise ValueError("Settings bundle changed during host packaging")
+            raise ValueError("TSX bundle changed during host packaging")
         vpn_engines = sorted(n for n in names if n.startswith("lib/") and n.endswith(f"/{VPN_ENGINE_LIB}"))
         vpn_runtimes = sorted(n for n in names if n.startswith("lib/") and n.endswith(f"/{VPN_RUNTIME_LIB}"))
         if vpn:

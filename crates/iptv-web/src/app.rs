@@ -173,7 +173,7 @@ fn set_locale(locale: &str) {
 
 /// Back on the guide's rail, or at the first launch's setup (the page's
 /// `leave` command): the page asks before the app leaves, with No and
-/// Yes (Samsung's exit confirmation on Return at the app's first screen).
+/// Yes (the web host's exit confirmation on Back at the top screen).
 /// The texts are in the interface language.
 fn ask_to_leave() {
     let language = LANGUAGE.with(Cell::get);
@@ -225,7 +225,7 @@ impl App {
             back_to_search: false,
             reorder: None,
             bar: PlayBar::with_idle_ms(BAR_IDLE_MS),
-            keymap: Keymap::tizen_bridge(),
+            keymap: Keymap::web_bridge(),
             presses: HeldPresses::default(),
             pressed_on: None,
             play_id: 0,

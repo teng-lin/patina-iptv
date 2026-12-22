@@ -377,7 +377,7 @@ fn imports_a_playlist_and_its_guide_then_plays_and_zaps() {
     );
 
     // Back: groups, then the rail (on TV). Back there asks the page to
-    // confirm leaving (Samsung's exit confirmation), in the TV's
+    // confirm leaving (exit confirmation), in the TV's
     // language, and the rail stays: the page leaves only on Yes.
     key("right");
     key("back");

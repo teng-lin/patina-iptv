@@ -1,76 +1,41 @@
 //! Desktop UI integration. The Rust root still owns windows and player surfaces.
-#[cfg(feature = "mixed-screens")]
 mod chooser;
-#[cfg(feature = "mixed-screens")]
 mod confirmation;
-#[cfg(feature = "mixed-screens")]
 mod custom_groups;
-#[cfg(feature = "mixed-screens")]
 use std::rc::Rc;
-#[cfg(feature = "mixed-screens")]
 mod backup;
-#[cfg(feature = "mixed-screens")]
 mod cast_pairing;
-#[cfg(feature = "mixed-screens")]
 mod device_sync;
-#[cfg(feature = "mixed-screens")]
 mod favorites;
-#[cfg(feature = "mixed-screens")]
 mod game_check;
-#[cfg(feature = "mixed-screens")]
 mod guide_header;
-#[cfg(feature = "mixed-screens")]
 mod guide_inspect;
-#[cfg(feature = "mixed-screens")]
 mod guide_repair;
-#[cfg(feature = "mixed-screens")]
 mod guide_sources;
-#[cfg(feature = "mixed-screens")]
 mod menu;
-#[cfg(feature = "mixed-screens")]
 mod missing_favorites;
-#[cfg(feature = "mixed-screens")]
 mod multiview;
-#[cfg(feature = "mixed-screens")]
 mod notifications;
-#[cfg(feature = "mixed-screens")]
 mod organization;
-#[cfg(feature = "mixed-screens")]
 mod parental;
-#[cfg(feature = "mixed-screens")]
 mod pickers;
-#[cfg(feature = "mixed-screens")]
 mod pip_controls;
-#[cfg(feature = "mixed-screens")]
 mod play_bar;
-#[cfg(feature = "mixed-screens")]
 mod player_panels;
-#[cfg(feature = "mixed-screens")]
 mod playlists;
-#[cfg(feature = "mixed-screens")]
 mod rail;
-#[cfg(feature = "mixed-screens")]
 mod rate_match;
-#[cfg(feature = "mixed-screens")]
 mod recordings;
-#[cfg(feature = "mixed-screens")]
 mod recovery;
-#[cfg(feature = "mixed-screens")]
 mod remote_editor;
-#[cfg(feature = "mixed-screens")]
 mod search;
 mod session;
 mod settings;
-#[cfg(feature = "mixed-screens")]
 mod sports;
-#[cfg(feature = "mixed-screens")]
 mod updates;
-#[cfg(feature = "mixed-screens")]
 mod vod;
-#[cfg(feature = "mixed-screens")]
 mod wizard;
 
-#[cfg(feature = "mixed-screens")]
 use crate::library_ui::{backup as backup_view, wizard_view};
 use settings::SettingsBridge;
 
@@ -83,238 +48,129 @@ const _: () = assert!(
 
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct MixedRootProps {
-    #[cfg(feature = "mixed-screens")]
     pub render_custom_groups: Prop<Option<Renderer<custom_groups::Frame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub guide: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_guide_header: Prop<Option<Renderer<guide_header::GuideSurface>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_guide_ruler: Prop<Option<Renderer<guide_header::GuideSurface>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_guide_empty: Prop<Option<Renderer<guide_header::GuideSurface>>>,
-    #[cfg(feature = "mixed-screens")]
     pub channels: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub rail: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_rail: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_rail_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_rail_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     // Older bundles expose the header callback but cannot draw the full screen.
     pub supports_sports_schedule: Prop<Option<bool>>,
-    #[cfg(feature = "mixed-screens")]
     pub supports_sports_dialogs: Prop<Option<bool>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_sports: Prop<Option<Renderer<sports::SportsFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_sports_preview: Prop<Option<Renderer<sports::SportsFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_sports_rail: Prop<Option<Renderer<sports::SportsFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_guide_inspect: Prop<Option<Renderer<guide_inspect::Frame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_missing_favorites_banner:
         Prop<Option<Renderer<missing_favorites::MissingFavoritesBannerFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_exit_confirmation: Prop<Option<Renderer<crate::kit::toast::PassiveToastFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_player_status: Prop<Option<Renderer<player_panels::PlayerStatusFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_channel_preview:
         Prop<Option<Renderer<crate::kit::channel_preview::ChannelPreviewFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_player_info: Prop<Option<Renderer<player_panels::PlayerInfoFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_pip_controls: Prop<Option<Renderer<pip_controls::PipControlsFrame>>>,
     /// The renderer handles passive badge frames while the hover controls are closed.
-    #[cfg(feature = "mixed-screens")]
     pub supports_pip_sound_badge: Prop<Option<bool>>,
-    #[cfg(feature = "mixed-screens")]
     pub guide_sources: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub guide_sources_modal: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_guide_sources: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_guide_sources_modal: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_guide_sources_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_guide_sources_modal_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_guide_sources_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_guide_sources_modal_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub multiview_menu: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_multiview_controls: Prop<
         Option<Renderer<crate::playback::multiview_view::mixed_controls::MultiviewControlsFrame>>,
     >,
-    #[cfg(feature = "mixed-screens")]
     // Older bundles expose the header callback but cannot draw the full screen.
     pub supports_recording_sections: Prop<Option<bool>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_recordings: Prop<Option<Renderer<recordings::Frame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_guide_assign_title:
         Prop<Option<Renderer<crate::kit::picker_chrome::PickerChromeFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_guide_assign_actions:
         Prop<Option<Renderer<crate::kit::picker_chrome::PickerChromeFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_channel_picker_title:
         Prop<Option<Renderer<crate::kit::picker_chrome::PickerChromeFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_channel_picker_actions:
         Prop<Option<Renderer<crate::kit::picker_chrome::PickerChromeFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub play_bar: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_play_bar: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_play_bar_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_play_bar_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_play_bar_header:
         Prop<Option<Renderer<crate::playback::play_bar::info::PlayBarHeaderFrame>>>,
     pub render_settings: Prop<Option<Renderer<SettingsSurface>>>,
     /// Mobile entries bind Settings and surface-indexed slots only on the primary surface.
     pub primary_settings_only: Prop<Option<bool>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_backup: Prop<Option<Renderer<backup_view::model::BackupFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub device_sync: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub favorites_header: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub favorites_menu: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_favorites_header: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_favorites_menu: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_favorites_header_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_favorites_menu_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_favorites_header_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_favorites_menu_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_search_title: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_search_controls: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_search_hint: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_search_history: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_search_results: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub chooser_items: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub leave_items: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_chooser_items: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_leave_items: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_chooser_items_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_leave_items_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_chooser_items_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_leave_items_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub updates: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_updates: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_updates_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_updates_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_vod_detail: Prop<Option<Renderer<crate::screens::vod_view::model::VodFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_vod_browse: Prop<Option<Renderer<vod::VodBrowseFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_guide_repair: Prop<Option<Renderer<guide_repair::Frame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_playlists: Prop<Option<Renderer<playlists::Frame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_playlists_modal: Prop<Option<Renderer<playlists::Frame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_remote_editor: Prop<Option<Renderer<remote_editor::RemoteEditorFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_wizard: Prop<Option<Renderer<wizard_view::model::WizardFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub quit_dialog: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub recovery_dialog: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_startup_recovery: Prop<Option<Renderer<recovery::RecoveryFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub organization_header: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub organization_controls: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub organization_modal: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_organization_header: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_organization_controls: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_organization_modal: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_organization_header_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_organization_controls_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_organization_modal_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_organization_header_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_organization_controls_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_organization_modal_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_menu: Prop<Option<Renderer<crate::shell::menu_view::MenuFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_playlist_menu: Prop<Option<Renderer<crate::shell::menu_view::MenuFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub render_description: Prop<Option<Renderer<crate::shell::menu_view::DescriptionFrame>>>,
-    #[cfg(feature = "mixed-screens")]
     pub cast_pairing: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub parental: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub player_panel: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_player_panel: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_player_panel_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_player_panel_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub game_check: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub toast: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_toast: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_toast_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub peer_toast_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub rate_match_warning: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
     pub picture_mode_trial: Prop<Option<Slot>>,
 }
 
@@ -323,11 +179,9 @@ pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
     mount_root(props)
 }
 
-#[cfg(feature = "mixed-screens")]
 #[path = "../../screens_renderers.rs"]
 mod screens_renderers;
 
-#[cfg(feature = "mixed-screens")]
 mod screens {
     use super::*;
 
@@ -417,7 +271,6 @@ fn install_root_props(props: MixedRootProps) {
 }
 
 fn mount_root(props: MixedRootProps) -> impl IntoElement {
-    #[cfg(feature = "mixed-screens")]
     provide_context(crate::screens::cast_pairing::CastPairingSlot(
         |model, touch, render_input, fallback| {
             cast_pairing_pin(
@@ -429,7 +282,6 @@ fn mount_root(props: MixedRootProps) -> impl IntoElement {
             )
         },
     ));
-    #[cfg(feature = "mixed-screens")]
     provide_context(crate::screens::parental_view::ParentalChromeSlot(
         |model, touch, render_body, fallback| {
             parental_chrome(
@@ -447,22 +299,16 @@ fn mount_root(props: MixedRootProps) -> impl IntoElement {
 
 // TSX slots run outside the window's reactive context. Register only a
 // factory for each primary surface. A late cleanup must keep its successor.
-#[cfg(feature = "mixed-screens")]
 #[derive(Clone)]
 struct Channels;
-#[cfg(feature = "mixed-screens")]
 #[derive(Clone)]
 struct Guide;
-#[cfg(feature = "mixed-screens")]
 #[derive(Clone)]
 struct CastPinInput;
-#[cfg(feature = "mixed-screens")]
 #[derive(Clone)]
 struct ParentalBody;
-#[cfg(feature = "mixed-screens")]
 type Native<T> = (T, Rc<dyn Fn() -> AnyElement>);
 
-#[cfg(feature = "mixed-screens")]
 fn install<T: Clone + 'static>(kind: T, render: impl Fn() -> AnyElement + 'static) {
     let host = global::<Option<Native<T>>>();
     let binding: Native<T> = (kind, Rc::new(render));
@@ -477,7 +323,6 @@ fn install<T: Clone + 'static>(kind: T, render: impl Fn() -> AnyElement + 'stati
     });
 }
 
-#[cfg(feature = "mixed-screens")]
 #[component]
 pub fn NativeChannelList() -> impl IntoElement {
     let (_, render) = global::<Option<Native<Channels>>>()
@@ -490,7 +335,6 @@ pub fn NativeChannelList() -> impl IntoElement {
         .pointer_events(PointerEvents::BoxNone)
         .child(render())
 }
-#[cfg(feature = "mixed-screens")]
 #[component]
 pub fn NativeGuideGrid() -> impl IntoElement {
     let (_, render) = global::<Option<Native<Guide>>>()
@@ -498,7 +342,6 @@ pub fn NativeGuideGrid() -> impl IntoElement {
         .expect("guide slot placed under app");
     view().flex_1().test_id("native-guide-host").child(render())
 }
-#[cfg(feature = "mixed-screens")]
 #[component]
 pub fn NativeCastPinInput() -> impl IntoElement {
     let (_, render) = global::<Option<Native<CastPinInput>>>()
@@ -506,7 +349,6 @@ pub fn NativeCastPinInput() -> impl IntoElement {
         .expect("cast pairing PIN input slot placed under app");
     view().test_id("native-cast-pin-host").child(render())
 }
-#[cfg(feature = "mixed-screens")]
 #[component]
 pub fn NativeParentalBody() -> impl IntoElement {
     let (_, render) = global::<Option<Native<ParentalBody>>>()
@@ -518,7 +360,6 @@ pub fn NativeParentalBody() -> impl IntoElement {
         .child(render())
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn channels(primary: bool, render: impl Fn() -> AnyElement + 'static) -> AnyElement {
     if primary
         && let Some(props) = global::<Option<MixedRootProps>>().get_untracked()
@@ -534,7 +375,6 @@ pub(crate) fn channels(primary: bool, render: impl Fn() -> AnyElement + 'static)
     render()
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn guide(primary: bool, render: impl Fn() -> AnyElement + 'static) -> AnyElement {
     if primary
         && let Some(props) = global::<Option<MixedRootProps>>().get_untracked()
@@ -546,25 +386,20 @@ pub(crate) fn guide(primary: bool, render: impl Fn() -> AnyElement + 'static) ->
     render()
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use custom_groups::bind as bind_custom_groups;
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn custom_groups_renderer()
 -> Option<crate::library_ui::custom_groups::CustomGroupsRenderer> {
     global::<Option<MixedRootProps>>()
         .with_untracked(|config| config.as_ref().map(|props| props.render_custom_groups))
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use remote_editor::{RemoteEditorFrame, bind as bind_remote_editor};
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn remote_editor_renderer() -> Option<crate::shell::remote_editor::RemoteEditorRenderer>
 {
     global::<Option<MixedRootProps>>()
         .with_untracked(|config| config.as_ref().map(|props| props.render_remote_editor))
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn cast_pairing_pin(
     primary: bool,
     model: crate::screens::cast_pairing::PinChromeModel,
@@ -583,7 +418,6 @@ pub(crate) fn cast_pairing_pin(
     fallback().into_element()
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn parental_chrome(
     primary: bool,
     model: crate::screens::parental_view::ParentalChromeModel,
@@ -608,7 +442,6 @@ pub fn registry() -> Registry {
 
 /// The registry selected by the production Screens host. The JS export is
 /// still MixedRoot, including for bundles built before this check existed.
-#[cfg(feature = "mixed-screens")]
 pub fn screens_registry() -> Registry {
     registry_with_root::<screens::MixedRoot>()
 }
@@ -616,7 +449,6 @@ pub fn screens_registry() -> Registry {
 fn registry_with_root<C: Component>() -> Registry {
     let mut r = Registry::ui_set("patina/desktop");
     r.register::<C>().module::<SettingsBridge>();
-    #[cfg(feature = "mixed-screens")]
     r.register::<NativeCastPinInput>()
         .register::<NativeChannelList>()
         .register::<NativeGuideGrid>()
@@ -659,13 +491,10 @@ fn registry_with_root<C: Component>() -> Registry {
     r
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use confirmation::bind as bind_confirmation;
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use recovery::bind as bind_startup_recovery;
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn startup_recovery_renderer() -> Option<Prop<Option<Renderer<recovery::RecoveryFrame>>>>
 {
     if nsh_core::element::desktop::current_window().id() != "main" {
@@ -675,7 +504,6 @@ pub(crate) fn startup_recovery_renderer() -> Option<Prop<Option<Renderer<recover
         .with_untracked(|config| config.as_ref().map(|props| props.render_startup_recovery))
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn confirmation_slot(kind: super::confirmation::Kind) -> Option<Prop<Option<Slot>>> {
     use super::confirmation::Kind;
 
@@ -690,10 +518,8 @@ pub(crate) fn confirmation_slot(kind: super::confirmation::Kind) -> Option<Prop<
     slot.get_untracked().is_some().then_some(slot)
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use favorites::bind as bind_favorites;
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn favorites_slots(surface: usize) -> Option<crate::guide::fav_editor::FavoritesSlots> {
     use crate::guide::fav_editor::FavoritesSlots;
     surface_slot(surface, |p| {
@@ -718,9 +544,7 @@ pub(crate) fn favorites_slots(surface: usize) -> Option<crate::guide::fav_editor
     })
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use menu::{bind_description, bind_menu, bind_playlist_menu};
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn menu_renderers() -> Option<crate::shell::menu_view::MenuRenderers> {
     global::<Option<MixedRootProps>>().with_untracked(|config| {
         config
@@ -733,10 +557,8 @@ pub(crate) fn menu_renderers() -> Option<crate::shell::menu_view::MenuRenderers>
     })
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use chooser::bind as bind_chooser;
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn chooser_slot(surface: usize, leave: bool) -> Option<Prop<Option<Slot>>> {
     surface_slot(surface, |p| {
         if leave {
@@ -757,16 +579,13 @@ pub(crate) fn chooser_slot(surface: usize, leave: bool) -> Option<Prop<Option<Sl
     })
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use guide_header::bind as bind_guide_header;
-#[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy)]
 pub(crate) struct GuideRenderers {
     pub(crate) header: Prop<Option<Renderer<guide_header::GuideSurface>>>,
     pub(crate) ruler: Prop<Option<Renderer<guide_header::GuideSurface>>>,
     pub(crate) empty: Prop<Option<Renderer<guide_header::GuideSurface>>>,
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn guide_renderers(surface: usize) -> Option<GuideRenderers> {
     surface_route(surface, |props| GuideRenderers {
         header: props.render_guide_header,
@@ -774,10 +593,8 @@ pub(crate) fn guide_renderers(surface: usize) -> Option<GuideRenderers> {
         empty: props.render_guide_empty,
     })
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) use rail::bind as bind_rail;
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn rail_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     surface_slot(surface, |p| {
         [p.rail, p.peer_rail, p.peer_rail_2, p.peer_rail_3]
@@ -785,10 +602,8 @@ pub(crate) fn rail_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
 }
 
 use crate::screens::settings_view::SettingsSurface;
-#[cfg(feature = "mixed-screens")]
 pub(crate) use multiview::rows as multiview_rows;
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn multiview_controls(primary: bool) -> crate::playback::multiview_view::Controls {
     use crate::playback::multiview_view::Controls;
     if !primary {
@@ -800,10 +615,8 @@ pub(crate) fn multiview_controls(primary: bool) -> crate::playback::multiview_vi
         })
     })
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) use play_bar::bind as bind_play_bar;
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn play_bar_controls(
     surface: usize,
 ) -> Option<crate::playback::play_bar::MixedControls> {
@@ -824,20 +637,16 @@ pub(crate) fn play_bar_controls(
     )
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use player_panels::actions as player_panel_actions;
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use player_panels::bind_status as bind_player_status;
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn player_status_renderer(
     surface: usize,
 ) -> Option<crate::playback::player_panels::PlayerStatusRenderer> {
     surface_route(surface, |props| props.render_player_status)
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn channel_preview_body(surface: usize) -> crate::kit::channel_preview::PreviewBody {
     surface_route(surface, |props| {
         crate::kit::channel_preview::PreviewBody::mixed(surface, props.render_channel_preview)
@@ -845,10 +654,8 @@ pub(crate) fn channel_preview_body(surface: usize) -> crate::kit::channel_previe
     .unwrap_or_default()
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use pip_controls::bind as bind_pip_controls;
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn pip_controls_renderer() -> Option<crate::playback::pip_window::PipControlsRenderer> {
     global::<Option<MixedRootProps>>().with_untracked(|config| {
         config
@@ -857,7 +664,6 @@ pub(crate) fn pip_controls_renderer() -> Option<crate::playback::pip_window::Pip
             .map(|props| props.render_pip_controls)
     })
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn player_info_body(surface: usize) -> crate::playback::player_panels::InfoBody {
     use crate::playback::player_panels::InfoBody;
     surface_route(surface, |props| {
@@ -865,11 +671,9 @@ pub(crate) fn player_info_body(surface: usize) -> crate::playback::player_panels
     })
     .unwrap_or_default()
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) use search::{SearchRenderers, bind as bind_search};
 pub(crate) use settings::{bind, forward_text_ok};
 
-#[cfg(feature = "mixed-screens")]
 fn player_panel_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     surface_slot(surface, |p| {
         [
@@ -881,7 +685,6 @@ fn player_panel_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     })
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn search_renderers() -> Option<SearchRenderers> {
     global::<Option<MixedRootProps>>().with_untracked(|config| {
         config.as_ref().map(|props| SearchRenderers {
@@ -906,12 +709,10 @@ fn tracked_surface_route<T>(surface: usize, pick: impl FnOnce(&MixedRootProps) -
     })
 }
 
-#[cfg(any(feature = "mixed-screens", test))]
 fn surface_route<T>(surface: usize, pick: impl FnOnce(&MixedRootProps) -> T) -> Option<T> {
     untracked(|| tracked_surface_route(surface, pick))
 }
 
-#[cfg(feature = "mixed-screens")]
 fn primary_slot(
     surface: usize,
     pick: impl FnOnce(&MixedRootProps) -> Prop<Option<Slot>>,
@@ -919,7 +720,6 @@ fn primary_slot(
     (surface == 0).then(|| surface_route(0, pick)).flatten()
 }
 
-#[cfg(feature = "mixed-screens")]
 fn surface_slot<T>(
     surface: usize,
     pick: impl FnOnce(&MixedRootProps) -> [T; crate::playback::player::SURFACES],
@@ -932,9 +732,7 @@ pub(crate) fn tracked_settings_renderer(
 ) -> Option<Prop<Option<Renderer<SettingsSurface>>>> {
     tracked_surface_route(surface, |props| props.render_settings)
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) use sports::bind as bind_sports;
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn sports_renderers() -> Option<crate::screens::sports_view::SportsRenderers> {
     global::<Option<MixedRootProps>>().with_untracked(|config| {
         config
@@ -948,15 +746,11 @@ pub(crate) fn sports_renderers() -> Option<crate::screens::sports_view::SportsRe
             })
     })
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) use device_sync::bind as bind_device_sync;
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn device_sync_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     primary_slot(surface, |p| p.device_sync)
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) use playlists::bind as bind_playlists;
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn playlists_renderers() -> Option<crate::library_ui::playlists_view::PlaylistsRenderers>
 {
     global::<Option<MixedRootProps>>().with_untracked(|config| {
@@ -965,17 +759,13 @@ pub(crate) fn playlists_renderers() -> Option<crate::library_ui::playlists_view:
             .map(|props| (props.render_playlists, props.render_playlists_modal))
     })
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) use guide_inspect::bind as bind_guide_inspect;
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn guide_inspect_renderer()
 -> Option<crate::library_ui::guide_inspect_view::GuideInspectRenderer> {
     global::<Option<MixedRootProps>>()
         .with_untracked(|config| config.as_ref().map(|props| props.render_guide_inspect))
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) use missing_favorites::bind as bind_missing_favorites;
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn missing_favorites_renderer()
 -> Option<crate::guide::grid::missing_favorites::BannerRenderer> {
     global::<Option<MixedRootProps>>().with_untracked(|config| {
@@ -984,24 +774,18 @@ pub(crate) fn missing_favorites_renderer()
             .map(|props| props.render_missing_favorites_banner)
     })
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn exit_confirmation_renderer() -> Option<crate::kit::toast::PassiveToastRenderer> {
     global::<Option<MixedRootProps>>()
         .with_untracked(|config| config.as_ref().map(|props| props.render_exit_confirmation))
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) use guide_repair::bind as bind_guide_repair;
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn guide_repair_renderer()
 -> Option<crate::library_ui::guide_repair_view::GuideRepairRenderer> {
     global::<Option<MixedRootProps>>()
         .with_untracked(|config| config.as_ref().map(|props| props.render_guide_repair))
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) type GuideSourcesSlots = (Prop<Option<Slot>>, Prop<Option<Slot>>);
-#[cfg(feature = "mixed-screens")]
 pub(crate) use guide_sources::bind as bind_guide_sources;
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn guide_sources_slots(surface: usize) -> Option<GuideSourcesSlots> {
     surface_slot(surface, |p| {
         [
@@ -1012,18 +796,14 @@ pub(crate) fn guide_sources_slots(surface: usize) -> Option<GuideSourcesSlots> {
         ]
     })
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) use game_check::bind as bind_game_check;
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn game_check_slot(primary: bool) -> Option<Prop<Option<Slot>>> {
     primary
         .then(|| global::<Option<MixedRootProps>>().get_untracked())
         .flatten()
         .map(|props| props.game_check)
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) use recordings::bind as bind_recordings;
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn recordings_renderer() -> Option<Prop<Option<Renderer<recordings::Frame>>>> {
     global::<Option<MixedRootProps>>().with_untracked(|config| {
         config
@@ -1033,43 +813,34 @@ pub(crate) fn recordings_renderer() -> Option<Prop<Option<Renderer<recordings::F
     })
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use backup::bind as bind_backup;
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn backup_renderer() -> Option<crate::library_ui::backup::BackupRenderer> {
     global::<Option<MixedRootProps>>()
         .with_untracked(|config| config.as_ref().map(|props| props.render_backup))
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use wizard::bind as bind_wizard;
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn wizard_renderer() -> Option<crate::library_ui::wizard_view::WizardRenderer> {
     global::<Option<MixedRootProps>>()
         .with_untracked(|config| config.as_ref().map(|props| props.render_wizard))
 }
-#[cfg(feature = "mixed-screens")]
 pub(crate) use vod::{bind as bind_vod, bind_browse as bind_vod_browse};
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn vod_detail_renderer() -> Option<crate::screens::vod_view::VodDetailRenderer> {
     global::<Option<MixedRootProps>>()
         .with_untracked(|config| config.as_ref().map(|props| props.render_vod_detail))
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn vod_browse_renderer() -> Option<Prop<Option<Renderer<vod::VodBrowseFrame>>>> {
     global::<Option<MixedRootProps>>()
         .with_untracked(|config| config.as_ref().map(|props| props.render_vod_browse))
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn updates_lab_enabled() -> bool {
     (0..crate::playback::player::SURFACES)
         .filter_map(updates_slot)
         .any(|updates| updates.slot.get_untracked().is_some())
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn updates_slot(surface: usize) -> Option<crate::screens::updates_view::UpdatesSlot> {
     surface_slot(surface, |p| {
         [
@@ -1086,7 +857,6 @@ pub(crate) fn updates_slot(surface: usize) -> Option<crate::screens::updates_vie
     })
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn toast(
     surface: usize,
     state: crate::kit::toast::Notice,
@@ -1102,7 +872,6 @@ pub(crate) fn toast(
     ))
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn rate_match(
     messages: crate::playback::rate_match::Messages,
     kit: crate::kit::facts::Kit,
@@ -1123,10 +892,8 @@ pub(crate) fn rate_match(
     (warning, trial)
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use pickers::{bind_channel as bind_channel_picker, bind_guide as bind_guide_assign};
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn picker_renderers(guide: bool) -> Option<crate::kit::picker_chrome::Renderers> {
     global::<Option<MixedRootProps>>().with_untracked(|config| {
         let props = config.as_ref()?;
@@ -1145,9 +912,7 @@ pub(crate) fn picker_renderers(guide: bool) -> Option<crate::kit::picker_chrome:
     })
 }
 
-#[cfg(feature = "mixed-screens")]
 pub(crate) use organization::{bind as bind_organization, forward_name_ok};
-#[cfg(feature = "mixed-screens")]
 pub(crate) fn organization_slots(
     surface: usize,
 ) -> Option<crate::library_ui::organization_view::OrganizationSlots> {
@@ -1188,82 +953,68 @@ mod tests {
         let components: Vec<String> = r.specs().iter().map(|s| s.export.clone()).collect();
         let modules: Vec<&str> = r.module_specs().iter().map(|m| m.name).collect();
 
-        #[cfg(not(feature = "mixed-screens"))]
-        {
-            assert!(
-                !cfg!(feature = "test-support"),
-                "mixed-ui Settings-only build must not pull in test-support"
-            );
-            assert_eq!(components, vec!["MixedRoot"]);
-            assert_eq!(modules, vec!["SettingsBridge"]);
-        }
-
-        #[cfg(feature = "mixed-screens")]
-        {
-            #[cfg(not(feature = "mixed-pilot"))]
-            assert!(
-                !cfg!(feature = "test-support"),
-                "mixed-screens must not pull in test-support"
-            );
-            #[cfg(feature = "mixed-pilot")]
-            const {
-                assert!(cfg!(feature = "test-support"))
-            };
-            assert_eq!(
-                components,
-                vec![
-                    "MixedRoot",
-                    "NativeCastPinInput",
-                    "NativeChannelList",
-                    "NativeGuideGrid",
-                    "NativeParentalBody",
-                    "NativePlayBarVolume",
-                    "NativeUpdatesScroll",
-                ]
-            );
-            assert_eq!(
-                modules,
-                vec![
-                    "BackupPilot",
-                    "CastPairingPilot",
-                    "ChooserPilot",
-                    "CustomGroupsPilot",
-                    "DeviceSyncPilot",
-                    "DialogPilot",
-                    "FavoritesPilot",
-                    "GameCheckPilot",
-                    "GuideHeaderPilot",
-                    "GuideInspectPilot",
-                    "GuideRepairPilot",
-                    "GuideSourcesPilot",
-                    "MenuPilot",
-                    "MissingFavoritesPilot",
-                    "MultiviewPilot",
-                    "NotificationsPilot",
-                    "OrganizationPilot",
-                    "ParentalPilot",
-                    "PickerChrome",
-                    "PipControlsPilot",
-                    "PlayBarPilot",
-                    "PlayerPanelsPilot",
-                    "PlaylistsPilot",
-                    "RailPilot",
-                    "RecordingsPilot",
-                    "RecoveryPilot",
-                    "RemoteEditorPilot",
-                    "SearchPilot",
-                    "SettingsBridge",
-                    "SportsPilot",
-                    "UpdatesPilot",
-                    "VodBrowsePilot",
-                    "VodPilot",
-                    "WizardPilot",
-                ]
-            );
-        }
+        #[cfg(not(feature = "mixed-pilot"))]
+        assert!(
+            !cfg!(feature = "test-support"),
+            "mixed-screens must not pull in test-support"
+        );
+        #[cfg(feature = "mixed-pilot")]
+        const {
+            assert!(cfg!(feature = "test-support"))
+        };
+        assert_eq!(
+            components,
+            vec![
+                "MixedRoot",
+                "NativeCastPinInput",
+                "NativeChannelList",
+                "NativeGuideGrid",
+                "NativeParentalBody",
+                "NativePlayBarVolume",
+                "NativeUpdatesScroll",
+            ]
+        );
+        assert_eq!(
+            modules,
+            vec![
+                "BackupPilot",
+                "CastPairingPilot",
+                "ChooserPilot",
+                "CustomGroupsPilot",
+                "DeviceSyncPilot",
+                "DialogPilot",
+                "FavoritesPilot",
+                "GameCheckPilot",
+                "GuideHeaderPilot",
+                "GuideInspectPilot",
+                "GuideRepairPilot",
+                "GuideSourcesPilot",
+                "MenuPilot",
+                "MissingFavoritesPilot",
+                "MultiviewPilot",
+                "NotificationsPilot",
+                "OrganizationPilot",
+                "ParentalPilot",
+                "PickerChrome",
+                "PipControlsPilot",
+                "PlayBarPilot",
+                "PlayerPanelsPilot",
+                "PlaylistsPilot",
+                "RailPilot",
+                "RecordingsPilot",
+                "RecoveryPilot",
+                "RemoteEditorPilot",
+                "SearchPilot",
+                "SettingsBridge",
+                "SportsPilot",
+                "UpdatesPilot",
+                "VodBrowsePilot",
+                "VodPilot",
+                "WizardPilot",
+            ]
+        );
     }
 
-    #[cfg(feature = "mixed-screens")]
     #[test]
     fn desktop_pip_gate_requires_renderer_and_sound_badge_only_when_strict_desktop() {
         let rt = nsh_core::element::Runtime::default();
@@ -1314,7 +1065,6 @@ mod tests {
         // Unmounted root yields None for all surfaces.
         global::<Option<MixedRootProps>>().set(None);
         assert!(tracked_settings_renderer(0).is_none());
-        #[cfg(feature = "mixed-screens")]
         {
             assert!(player_status_renderer(0).is_none());
             assert!(guide_renderers(0).is_none());
@@ -1338,7 +1088,6 @@ mod tests {
             }));
             for surface in 0..SURFACES {
                 assert!(tracked_settings_renderer(surface).is_some());
-                #[cfg(feature = "mixed-screens")]
                 {
                     assert!(player_status_renderer(surface).is_some());
                     assert!(guide_renderers(surface).is_some());
@@ -1356,7 +1105,6 @@ mod tests {
             }
             for oob in [SURFACES, SURFACES + 1, usize::MAX] {
                 assert!(tracked_settings_renderer(oob).is_none());
-                #[cfg(feature = "mixed-screens")]
                 {
                     assert!(player_status_renderer(oob).is_none());
                     assert!(guide_renderers(oob).is_none());
@@ -1379,7 +1127,6 @@ mod tests {
             ..Default::default()
         }));
         assert!(tracked_settings_renderer(0).is_some());
-        #[cfg(feature = "mixed-screens")]
         {
             assert!(player_status_renderer(0).is_some());
             assert!(guide_renderers(0).is_some());
@@ -1395,7 +1142,6 @@ mod tests {
         }
         for peer in 1..=SURFACES {
             assert!(tracked_settings_renderer(peer).is_none());
-            #[cfg(feature = "mixed-screens")]
             {
                 assert!(player_status_renderer(peer).is_none());
                 assert!(guide_renderers(peer).is_none());

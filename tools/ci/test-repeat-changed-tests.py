@@ -415,14 +415,14 @@ class RepeatChangedTests(unittest.TestCase):
             self.repo,
             {
                 "crates/iptv-runtime/src/lib.rs": """\
-                    #[cfg(feature = "mixed-ui")]
+                    #[cfg(feature = "mixed-screens")]
                     pub use shell::mixed;
                     mod updates;
                     #[cfg(windows)]
                     mod win_only_mod;
                 """,
                 "crates/iptv-runtime/src/updates.rs": """\
-                    #[cfg(feature = "mixed-ui")]
+                    #[cfg(feature = "mixed-screens")]
                     pub use shell::mixed;
                     #[test]
                     fn cross_platform_case() {
@@ -456,7 +456,7 @@ class RepeatChangedTests(unittest.TestCase):
             self.repo,
             {
                 "crates/iptv-runtime/src/updates.rs": """\
-                    #[cfg(feature = "mixed-ui")]
+                    #[cfg(feature = "mixed-screens")]
                     pub use shell::mixed;
                     #[test]
                     fn cross_platform_case() {

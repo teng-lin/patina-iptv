@@ -2,7 +2,7 @@
 //! (`iptv_presentation::capabilities::Device`):
 //!
 //! - The form factor (phone, tablet, TV, desktop). A desktop build is a
-//!   desktop and a browser TV package (Tizen) a TV, from the build. An
+//!   desktop and an unknown/browser TV host a TV, from the build. An
 //!   iPad build follows the system's idiom, which is the device's, not
 //!   the window's. Android's activity reports it ([`bridge`]): a TV by its
 //!   UI mode or the leanback feature, otherwise a phone or a tablet by
@@ -236,7 +236,7 @@ pub fn system_24_hour() -> Option<bool> {
 }
 
 /// The build's host; in the headless scenarios of other platforms' gates,
-/// the one `IPTV_TEST_PLATFORM` names (`android`, `ipad` or `tizen`), with
+/// the one `IPTV_TEST_PLATFORM` names (`android`, `ipad` or `unknown`), with
 /// the form factor and input reports still applying
 /// (`tests/app/record_now_hosts.rs`).
 fn built() -> Host {
@@ -245,8 +245,8 @@ fn built() -> Host {
         let platform = match name.to_str() {
             Some("android") => Platform::Android,
             Some("ipad") => Platform::Ipad,
-            Some("tizen") => Platform::Unknown,
-            _ => panic!("IPTV_TEST_PLATFORM: android, ipad or tizen"),
+            Some("unknown") => Platform::Unknown,
+            _ => panic!("IPTV_TEST_PLATFORM: android, ipad or unknown"),
         };
         return Host::of(platform);
     }

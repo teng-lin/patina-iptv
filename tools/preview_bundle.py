@@ -13,34 +13,25 @@ if str(ROOT) not in sys.path:
 
 from mixed.desktop_artifact import (  # noqa: E402
     SCREENS_ENTRY,
-    SETTINGS_ENTRY,
     verify_bundle_payload,
 )
 
 UI_BUNDLE_ENV = "PATINA_PREVIEW_UI_BUNDLE"
-RENDERERS = ("tsx", "mixed-screens", "rust")
+RENDERERS = ("mixed-screens", "rust")
 RENDERER_CONFIG = {
-    "tsx": {
-        "features": "test-support,mixed-ui",
-        "entry": SETTINGS_ENTRY,
-        "screens": False,
-    },
     "mixed-screens": {
         "features": "test-support,mixed-screens",
         "entry": SCREENS_ENTRY,
-        "screens": True,
     },
     "rust": {
         "features": "test-support",
         "entry": None,
-        "screens": False,
     },
 }
 
 
 def validate_ui_bundle(path, renderer):
     """Checks that `path` is a non-empty .js bundle passing mixed/desktop_artifact.py."""
-    config = RENDERER_CONFIG[renderer]
     bundle = Path(path)
     if bundle.suffix != ".js":
         raise SystemExit(f"{bundle}: expected a .js UI bundle for --renderer {renderer}")
@@ -53,7 +44,7 @@ def validate_ui_bundle(path, renderer):
     if not payload.strip():
         raise SystemExit(f"{bundle}: UI bundle is empty")
     try:
-        verify_bundle_payload(payload, screens=config["screens"], subject=f"preview ({renderer})")
+        verify_bundle_payload(payload, subject=f"preview ({renderer})")
     except ValueError as error:
         raise SystemExit(f"{bundle}: {error}") from error
 

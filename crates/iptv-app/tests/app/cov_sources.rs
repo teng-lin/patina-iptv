@@ -290,7 +290,17 @@ fn provider_details(t: &mut T, srv: &Server) {
     assert!(t.shows(
         "text:New details are tried first: the playlist keeps its old ones and its channels unless the new ones work."
     ));
-    assert!(t.shows(&format!("text:{link}")));
+    // Only the origin crosses the TSX boundary. The native editor below
+    // must still open with the complete, editable link.
+    if cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        t.wait(
+            &format!("id:playlist-details-fields >> text:{}", srv.url("/…")),
+            2,
+        );
+        assert!(!t.shows(&format!("text:{link}")));
+    } else {
+        assert!(t.shows(&format!("text:{link}")));
+    }
     t.press("text:Check and save");
     t.wait("text:Nothing was changed.", 2);
     // A tap beside the form keeps it (its edits would be lost).
@@ -544,11 +554,25 @@ fn adding(t: &mut T, srv: &Server) {
     t.wait(&format!("text:3.  {}", srv.url("/missing.xml")), 5);
 }
 
+fn check_guide_link(t: &mut T, srv: &Server, alt: &str) {
+    if cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        t.wait(
+            &format!(
+                "id:tsx-guide-sources-modal >> text:Added by you · {}",
+                srv.url("/…")
+            ),
+            2,
+        );
+    } else {
+        assert!(t.shows(&format!("text:Added by you · {alt} >> nth=1")));
+    }
+}
+
 /// A source the user added: every action.
 fn user_source(t: &mut T, srv: &Server, alt: &str) {
     t.press("text:2.  Alt Guide");
     t.wait("text:Remove", 2);
-    assert!(t.shows(&format!("text:Added by you · {alt} >> nth=1")));
+    check_guide_link(t, srv, alt);
     t.press("text:Switch off");
     t.wait("text:Switch on", 5);
     t.wait("text:Off", 2);
@@ -564,7 +588,9 @@ fn user_source(t: &mut T, srv: &Server, alt: &str) {
     assert!(t.shows("text:2.  The provider's guide"));
     t.press("text:Move down");
     t.wait("text:2.  Alt Guide", 5);
-    t.open_sheet("text:Name", "text:Name >> nth=1");
+    // The TSX modal unmounts its action row while the editor is open.
+    t.open_sheet("text:Name", "text:Done");
+    assert!(t.shows("text:Name"));
     assert_eq!(t.field(), "Alt Guide");
     t.enter("Alt Renamed");
     t.wait("text:2.  Alt Renamed", 5);
@@ -576,7 +602,7 @@ fn user_source(t: &mut T, srv: &Server, alt: &str) {
     t.open_sheet("text:Change the link", "text:New link (XMLTV)");
     t.enter("");
     t.gone("text:New link (XMLTV)", 2);
-    assert!(t.shows(&format!("text:Added by you · {alt} >> nth=1")));
+    check_guide_link(t, srv, alt);
     // Removing asks first; keeping it is the default.
     t.press("text:Remove");
     t.wait("text:Remove “Alt Renamed”?", 2);

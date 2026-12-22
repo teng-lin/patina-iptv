@@ -43,7 +43,7 @@ pub(crate) mod wizard_words;
 
 // Startup checks the bundle. If a binding disappears later, cover only the
 // affected surface and respect the accessibility order of the overlay stack.
-#[cfg(feature = "mixed-ui")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn missing_renderer(
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> nsh_core::prelude::AnyElement {
@@ -51,7 +51,7 @@ pub(crate) fn missing_renderer(
     renderer_alert(covered).absolute().inset_0().into_element()
 }
 
-#[cfg(feature = "mixed-ui")]
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn renderer_alert(
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> nsh_core::prelude::View {

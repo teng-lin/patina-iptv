@@ -11,7 +11,7 @@ mkdir -p "$dir"
 settings=desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
 channels=desktop_workflows::window_full_screen_resizing_and_display_scale_keep_the_stream_and_the_channel
 
-# Copy TSX helper modules beside mutated App.tsx variants so relative imports resolve.
+# Copy TSX helper modules beside mutated Lab.tsx variants so relative imports resolve.
 cp mixed/*.ts mixed/*.tsx "$dir/"
 
 # Desktop PiP's native hover controls remain usable without the typed renderer.
@@ -54,17 +54,17 @@ grep -Fq "PiP sound badge must be pointer-transparent" "$dir/pip-intercepts.log"
 # 1. Layout tweak bundle (positive control: pagesWidth 230 -> 248, columnsGap 14 -> 12).
 sed 's/pagesWidth: 230/pagesWidth: 248/;s/columnsGap: 14/columnsGap: 12/' mixed/settingsTheme.ts >"$dir/settingsTheme.ts"
 grep -q 'pagesWidth: 248' "$dir/settingsTheme.ts"
-cp mixed/App.tsx "$dir/layout.tsx"
+cp mixed/Lab.tsx "$dir/layout.tsx"
 "$cli" build "$dir/layout.tsx" -o "$dir/layout"
-PATINA_MIXED_BUNDLE="$dir/layout/bundle.js" "$bin" --exact "$settings" "$channels" --test-threads=1
+PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/layout/bundle.js" "$bin" --exact "$settings" "$channels" --test-threads=1
 cp mixed/settingsTheme.ts "$dir/settingsTheme.ts"
 
 # 2. Disconnected switch bundle (negative control: main window ignores resume_last_channel).
 sed 's/SettingsBridge.send({/if (panel.surface === 0 \&\& _id === "row-general.resume_last_channel") return; SettingsBridge.send({/' mixed/Settings.tsx >"$dir/Settings.tsx"
 grep -q 'row-general.resume_last_channel' "$dir/Settings.tsx"
-"$cli" build "$dir/App.tsx" -o "$dir/broken"
+"$cli" build "$dir/Lab.tsx" -o "$dir/broken"
 cp mixed/Settings.tsx "$dir/"
-if PATINA_MIXED_BUNDLE="$dir/broken/bundle.js" "$bin" --exact "$settings" --nocapture >"$dir/broken.log" 2>&1; then
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/broken/bundle.js" "$bin" --exact "$settings" --nocapture >"$dir/broken.log" 2>&1; then
     echo "The disconnected switch escaped detection" >&2
     exit 1
 fi
@@ -74,31 +74,31 @@ grep -F 'settings.json persists general.resume_last_channel never happened' "$di
 # exercise the deliberate Rust fallback when renderSettings is omitted.
 mkdir -p "$dir/required"
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$dir/required/"
-sed 's/renderSettings={settingsRenderer(frames)}//' mixed/App.tsx >"$dir/required/App.tsx"
-if "$cli" check "$dir/required/App.tsx" >"$dir/missing-renderSettings.log" 2>&1; then
+sed '/^[[:space:]]*renderSettings={/d' mixed/Lab.tsx >"$dir/required/Lab.tsx"
+if "$cli" check "$dir/required/Lab.tsx" >"$dir/missing-renderSettings.log" 2>&1; then
     echo "Missing renderSettings escaped bundle validation" >&2
     exit 1
 fi
 grep -Fq "Property 'renderSettings' is missing" "$dir/missing-renderSettings.log"
-sed 's/renderSettings={settingsRenderer(frames)}//' mixed/App.tsx >"$dir/fallback.tsx"
+sed '/^[[:space:]]*renderSettings={/d' mixed/Lab.tsx >"$dir/fallback.tsx"
 "$cli" build "$dir/fallback.tsx" -o "$dir/fallback"
 fallback_settings=cov_settings_screen::menus_favorites_and_settings
 check_workflows "$bin" "$fallback_settings"
-if PATINA_MIXED_BUNDLE="$dir/fallback/bundle.js" "$bin" --exact "$fallback_settings" \
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/fallback/bundle.js" "$bin" --exact "$fallback_settings" \
     >"$dir/fallback-settings.log" 2>&1; then
     echo "Missing renderSettings escaped mounted Settings verification" >&2
     exit 1
 fi
 grep -Fq 'expected production mixed TSX Settings renderer' "$dir/fallback-settings.log"
 # The same omitted bundle must still complete the explicitly native journey.
-PATINA_NATIVE_SETTINGS=1 PATINA_MIXED_BUNDLE="$dir/fallback/bundle.js" \
+PATINA_NATIVE_SETTINGS=1 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/fallback/bundle.js" \
     "$bin" --exact "$fallback_settings"
 
 # 4. Explicit stale/misrouted command probe bundle.
 python3 mixed/probe.py "$dir/Settings.tsx"
-"$cli" build "$dir/App.tsx" -o "$dir/probe"
+"$cli" build "$dir/Lab.tsx" -o "$dir/probe"
 cp mixed/Settings.tsx "$dir/"
-PATINA_STALE_PROBE=1 PATINA_MIXED_BUNDLE="$dir/probe/bundle.js" "$bin" --exact "$settings" \
+PATINA_STALE_PROBE=1 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/probe/bundle.js" "$bin" --exact "$settings" \
     desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import --test-threads=1
 
 # Native performance surfaces remain usable with both optional slots omitted.
@@ -188,9 +188,9 @@ PATINA_LAB_SLOTS=1 PATINA_MULTIVIEW_CONTROLS_PROBE=1 PATINA_SCREENS_GATE_TEST=pr
 sed 's/node.reveal({ vertical, animated: false });/\/\/ Deliberately omit scrolling./' \
     mixed/SettingsPageView.tsx >"$dir/SettingsPageView.tsx"
 grep -q 'Deliberately omit scrolling' "$dir/SettingsPageView.tsx"
-"$cli" build "$dir/App.tsx" -o "$dir/no-reveal"
+"$cli" build "$dir/Lab.tsx" -o "$dir/no-reveal"
 appearance=desktop_workflows::mixed_appearance_distinguishes_focused_and_saved_colors_across_windows
-if PATINA_MIXED_BUNDLE="$dir/no-reveal/bundle.js" "$bin" --exact "$appearance" --nocapture >"$dir/no-reveal.log" 2>&1; then
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-reveal/bundle.js" "$bin" --exact "$appearance" --nocapture >"$dir/no-reveal.log" 2>&1; then
     echo "Missing keyboard reveal escaped detection" >&2
     exit 1
 fi
@@ -199,7 +199,8 @@ grep -F 'last accent visible after keyboard navigation never happened' "$dir/no-
 # Exercise the TSX Sports settings against the complete native hub.
 # The pilot hub only renders a subset of the native fixture states.
 cp mixed/SettingsPageView.tsx "$dir/"
-"$cli" build "$dir/App.tsx" -o "$dir/native-hub"
+sed '/^[[:space:]]*renderSports={/d' mixed/Lab.tsx >"$dir/native-hub.tsx"
+"$cli" build "$dir/native-hub.tsx" -o "$dir/native-hub"
 sports=sports_ui::sports_master_setting_defaults_off_and_updates_the_live_rail
 "$bin" --list --exact "$sports" | grep -Fx "$sports: test"
 PATINA_MIXED_BUNDLE="$dir/native-hub/bundle.js" "$bin" --exact "$sports"
@@ -208,9 +209,9 @@ PATINA_MIXED_BUNDLE="$dir/native-hub/bundle.js" "$bin" --exact "$sports"
 sed 's/key={(p: Item) => p.id}/key={(p: Item) => p.action}/' \
     mixed/SettingsPageView.tsx >"$dir/SettingsPageView.tsx"
 grep -Fq 'key={(p: Item) => p.action}' "$dir/SettingsPageView.tsx"
-"$cli" build "$dir/App.tsx" -o "$dir/unstable-tabs"
+"$cli" build "$dir/Lab.tsx" -o "$dir/unstable-tabs"
 keyboard=keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once
-if PATINA_MIXED_BUNDLE="$dir/unstable-tabs/bundle.js" "$bin" --exact "$keyboard" --nocapture >"$dir/unstable-tabs.log" 2>&1; then
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/unstable-tabs/bundle.js" "$bin" --exact "$keyboard" --nocapture >"$dir/unstable-tabs.log" 2>&1; then
     echo "Unstable tab identity escaped detection" >&2
     exit 1
 fi
@@ -218,9 +219,9 @@ grep -F "assertion \`left == right\` failed" "$dir/unstable-tabs.log"
 
 # A long press and the More button cannot substitute for desktop right-click.
 sed '/onContextMenu={hold}/d' mixed/SettingsPageView.tsx >"$dir/SettingsPageView.tsx"
-"$cli" build "$dir/App.tsx" -o "$dir/no-context"
+"$cli" build "$dir/Lab.tsx" -o "$dir/no-context"
 playlist=desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility
-if PATINA_MIXED_BUNDLE="$dir/no-context/bundle.js" "$bin" --exact "$playlist" --nocapture >"$dir/no-context.log" 2>&1; then
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-context/bundle.js" "$bin" --exact "$playlist" --nocapture >"$dir/no-context.log" 2>&1; then
     echo "Missing playlist context action escaped detection" >&2
     exit 1
 fi
@@ -230,8 +231,8 @@ grep -Fq 'playlist-menu-panel' "$dir/no-context.log"
 cp mixed/SettingsPageView.tsx "$dir/"
 sed 's/^      onCommit(true);/      \/\/ Dropped hardware request./' mixed/TextEditor.tsx >"$dir/TextEditor.tsx"
 grep -q 'Dropped hardware request' "$dir/TextEditor.tsx"
-"$cli" build "$dir/App.tsx" -o "$dir/no-submit"
-if PATINA_MIXED_BUNDLE="$dir/no-submit/bundle.js" "$bin" --exact \
+"$cli" build "$dir/Lab.tsx" -o "$dir/no-submit"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-submit/bundle.js" "$bin" --exact \
     cov_settings_screen::mixed_text_editor_hardware_ok_commits_live_draft_across_focus_keyboard_and_remote \
     cov_settings_screen::mixed_text_editor_remote_ok_commits_live_draft_without_stale_submission \
     --test-threads=1 >"$dir/no-submit.log" 2>&1; then
@@ -246,8 +247,8 @@ cp mixed/TextEditor.tsx "$dir/"
 sed 's/const { read, sender, probeSlot } = props;/const { sender, probeSlot } = props; const read = () => ({ ...props.read(), pages: props.read().pages.map(p => ({...p, disabled: true})) });/' \
     mixed/SettingsPageView.tsx >"$dir/SettingsPageView.tsx"
 grep -Fq 'disabled: true' "$dir/SettingsPageView.tsx"
-"$cli" build "$dir/App.tsx" -o "$dir/dim-tabs"
-PATINA_MIXED_BUNDLE="$dir/dim-tabs/bundle.js" "$bin" --exact \
+"$cli" build "$dir/Lab.tsx" -o "$dir/dim-tabs"
+PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/dim-tabs/bundle.js" "$bin" --exact \
     desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import
 
 # Removing a migrated library slot must fail its mounted Lab and mobile
@@ -308,13 +309,19 @@ required=$(python3 -c 'from mixed.desktop_artifact import SHARED_SCREENS_RENDERE
 all_missing=$(paste -sd "|" - <<<"$required")
 all_missing=${all_missing//|/, }
 
-# A Settings-only payload still has renderSettings. It works in its own
-# host but must report all missing Screens bindings in the Screens host.
+# A payload that keeps only renderSettings (all shared Screens renderers omitted)
+# must report every missing Screens binding in the Screens host.
 settings_workflow=desktop_workflows::mixed_settings_reopen_after_cancel_and_save
 check_workflows "$bin" "$gate_workflow" "$settings_workflow"
-env -u PATINA_SCREENS_GATE_TEST -u IPTV_TEST_PLATFORM PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" \
+cp mixed/Lab.tsx "$gate_dir/missing-all-screens.tsx"
+while IFS= read -r slot; do
+    sed "/^[[:space:]]*$slot={/d" "$gate_dir/missing-all-screens.tsx" >"$gate_dir/missing-all-screens.tmp"
+    mv "$gate_dir/missing-all-screens.tmp" "$gate_dir/missing-all-screens.tsx"
+done <<<"$required"
+"$cli" build "$gate_dir/missing-all-screens.tsx" -o "$gate_dir/missing-all-screens"
+env -u PATINA_SCREENS_GATE_TEST -u IPTV_TEST_PLATFORM PATINA_MIXED_BUNDLE="$gate_dir/missing-all-screens/bundle.js" \
     "$bin" --exact "$settings_workflow"
-PATINA_SCREENS_GATE_TEST="missing:$all_missing" PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" \
+PATINA_SCREENS_GATE_TEST="missing:$all_missing" PATINA_MIXED_BUNDLE="$gate_dir/missing-all-screens/bundle.js" \
     "$bin" --exact "$gate_workflow"
 
 for platform in desktop ipad android; do
