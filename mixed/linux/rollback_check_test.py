@@ -124,7 +124,14 @@ class RollbackCheckNegativeControls(unittest.TestCase):
                     work_ok, mixed_bin, native_bin, Path("/fake/nsh"), screens=True
                 )
                 self.assertEqual(verified_mixed, work_ok / "verified-mixed-patina")
-                self.assertEqual(verified_native, native_bin)
+                self.assertEqual(verified_native.read_bytes(), native_bin.read_bytes())
+                # A concurrent install can replace the source after verification.
+                # Staging must use the exact native bytes already verified.
+                native_bytes = native_bin.read_bytes()
+                native_bin.write_bytes(b"\x7fELF" + SCREENS_BUNDLE)
+                self.assertEqual(verified_native.read_bytes(), native_bytes)
+                self.assertEqual(verified_native, work_ok / "verified-native-patina")
+                native_bin.write_bytes(native_bytes)
                 self.assertTrue(bundle.is_file())
                 mock_build.assert_called_with(
                     Path("/fake/nsh"), work_ok / "tsx", entry=package_check.SCREENS_ENTRY
@@ -175,8 +182,13 @@ class RollbackCheckNegativeControls(unittest.TestCase):
                 vm, vn, _ = rollback_check.prepare_binaries(
                     work_settings, settings_bin, native_bin, Path("/fake/nsh"), screens=False
                 )
-                self.assertEqual(vm, settings_bin)
-                self.assertEqual(vn, native_bin)
+                self.assertEqual(vm, work_settings / "verified-mixed-patina")
+                self.assertEqual(vn, work_settings / "verified-native-patina")
+                self.assertEqual(vm.read_bytes(), settings_bin.read_bytes())
+                self.assertEqual(vn.read_bytes(), native_bin.read_bytes())
+                settings_bytes = settings_bin.read_bytes()
+                settings_bin.write_bytes(b"\x7fELF" + SCREENS_BUNDLE)
+                self.assertEqual(vm.read_bytes(), settings_bytes)
                 mock_build.assert_called_with(
                     Path("/fake/nsh"), work_settings / "tsx", entry=package_check.SETTINGS_ENTRY
                 )
