@@ -4,11 +4,13 @@ import argparse
 import json
 import mmap
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import plistlib
+import posixpath
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -45,7 +47,8 @@ RESERVED_PLIST_KEYS = (
 def run(*args, stdout_only=False):
     result = subprocess.run(args, capture_output=True, text=True, timeout=120)
     if result.returncode:
-        raise ValueError(f"{args[0]} failed: {result.stderr.strip() or result.stdout.strip()}")
+        detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
+        raise ValueError(f"{args[0]} failed: {detail}")
     return result.stdout if stdout_only else result.stdout + result.stderr
 
 
@@ -103,7 +106,7 @@ def verify_input(binary, bundle, runtime, library):
 
 
 def verify(app, bundle, runtime, expected, floor, *, shipping_id=None, shipping_app_name=None):
-    if shipping_app_name and app.name == shipping_app_name:
+    if shipping_app_name and app.name.casefold() == shipping_app_name.casefold():
         raise ValueError(f"Pilot app name must not collide with shipping {shipping_app_name}")
     contents = app / "Contents"
     info = plistlib.loads((contents / "Info.plist").read_bytes())
@@ -175,27 +178,48 @@ def app_info_plist(config):
     conflict = sorted(set(extra) & (set(FORBIDDEN_PLIST_KEYS) | set(RESERVED_PLIST_KEYS)))
     if conflict:
         raise ValueError(f"Unexpected macos.infoPlist keys: {conflict}")
+    try:
+        plistlib.dumps(extra)
+    except (TypeError, ValueError) as error:
+        raise ValueError("Invalid macos.infoPlist in nsh.json") from error
     return extra
 
 
 def verify_archive_members(archive_path, app_name):
-    with zipfile.ZipFile(archive_path) as archive:
-        names = archive.namelist()
-    if not names:
-        raise ValueError("Archive is empty")
-    prefix = f"{app_name}/"
-    for name in names:
-        parts = Path(name).parts
-        if (
-            name.startswith("/")
-            or ".." in parts
-            or not (name == app_name or name.startswith(prefix))
-        ):
-            raise ValueError(f"Unexpected archive entry outside {app_name}: {name}")
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            infos = archive.infolist()
+            if not infos:
+                raise ValueError("Archive is empty")
+            prefix = f"{app_name}/"
+            for info in infos:
+                name = info.filename
+                parts = PurePosixPath(name).parts
+                if (
+                    name.startswith("/")
+                    or "\\" in name
+                    or ".." in parts
+                    or not (name == app_name or name.startswith(prefix))
+                ):
+                    raise ValueError(f"Unexpected archive entry outside {app_name}: {name}")
+                if parts and parts[-1].startswith("._"):
+                    raise ValueError(f"Unexpected AppleDouble entry in {app_name}: {name}")
+                mode = stat.S_IFMT(info.external_attr >> 16)
+                if mode == stat.S_IFLNK:
+                    target = archive.read(info).decode("utf-8", errors="surrogateescape")
+                    if not target or target.startswith("/") or "\\" in target:
+                        raise ValueError(f"Unexpected symlink target outside {app_name}: {name} -> {target}")
+                    parent = posixpath.dirname(name.rstrip("/"))
+                    resolved = posixpath.normpath(posixpath.join(parent, target))
+                    if not (resolved == app_name or resolved.startswith(prefix)):
+                        raise ValueError(f"Archive symlink escapes {app_name}: {name} -> {target}")
+    except zipfile.BadZipFile as error:
+        raise ValueError(f"Invalid archive: {error}") from error
 
 
 def archive_and_verify_install(
     staged_app,
+    output_path,
     archive_path,
     bundle,
     runtime,
@@ -209,7 +233,7 @@ def archive_and_verify_install(
     with tempfile.TemporaryDirectory(dir=archive_path.parent) as temporary:
         scratch = Path(temporary)
         staged_archive = scratch / archive_path.name
-        run("ditto", "-c", "-k", "--keepParent", staged_app, staged_archive)
+        run("ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent", staged_app, staged_archive)
         verify_archive_members(staged_archive, staged_app.name)
 
         # Extract into a fresh isolated install root alongside a synthetic
@@ -217,7 +241,8 @@ def archive_and_verify_install(
         # removal never touch shipping Patina.app.
         install_root = scratch / "install"
         install_root.mkdir()
-        shipping_marker = install_root / shipping_app_name / "Contents/Info.plist"
+        shipping_app = install_root / shipping_app_name
+        shipping_marker = shipping_app / "Contents/Info.plist"
         shipping_marker.parent.mkdir(parents=True)
         sentinel = b"synthetic-shipping-patina-sentinel"
         shipping_marker.write_bytes(sentinel)
@@ -235,14 +260,29 @@ def archive_and_verify_install(
             shipping_id=shipping_id,
             shipping_app_name=shipping_app_name,
         )
-        if shipping_marker.read_bytes() != sentinel:
+        if shipping_marker.is_symlink() or not shipping_marker.is_file() or shipping_marker.read_bytes() != sentinel:
             raise ValueError("Pilot install modified sibling shipping app")
         shutil.rmtree(extracted)
-        if not shipping_marker.is_file() or shipping_marker.read_bytes() != sentinel:
+        if extracted.exists():
+            raise ValueError("Pilot rollback removal left app bundle behind")
+        if {entry.name for entry in install_root.iterdir()} != {shipping_app_name}:
+            raise ValueError("Pilot rollback removal left unexpected entries in install root")
+        if (
+            shipping_marker.is_symlink()
+            or not shipping_marker.is_file()
+            or shipping_marker.read_bytes() != sentinel
+            or {p.relative_to(shipping_app) for p in shipping_app.rglob("*") if p.is_file()}
+            != {Path("Contents/Info.plist")}
+        ):
             raise ValueError("Pilot rollback removal affected sibling shipping app")
 
         digest = sha256_file(staged_archive)
-        staged_archive.rename(archive_path)
+        staged_app.rename(output_path)
+        try:
+            staged_archive.rename(archive_path)
+        except OSError:
+            shutil.rmtree(output_path, ignore_errors=True)
+            raise
         return digest
 
 
@@ -292,8 +332,11 @@ def main():
         parser.error("output must be a non-symlink .app path")
     if args.archive is not None and (args.archive.suffix != ".zip" or args.archive.is_symlink()):
         parser.error("archive must be a non-symlink .zip path")
-    if args.archive is not None and args.archive.resolve().is_relative_to(args.output.resolve()):
-        parser.error("archive must be outside the app")
+    if args.archive is not None:
+        output_resolved = args.output.resolve()
+        archive_resolved = args.archive.resolve()
+        if archive_resolved.is_relative_to(output_resolved) or output_resolved.is_relative_to(archive_resolved):
+            parser.error("archive and output paths must not overlap")
 
     pin = json.loads(RUNTIME_PIN.read_text(encoding="utf-8"))
     runtime = args.runtime.resolve()
@@ -306,6 +349,8 @@ def main():
     config = json.loads((APP_SOURCE / "nsh.json").read_text(encoding="utf-8"))
     shipping_id = config["id"]
     shipping_app_name = f"{config.get('name', 'Patina')}.app"
+    if args.output.name.casefold() == shipping_app_name.casefold():
+        parser.error(f"output must not collide with shipping {shipping_app_name}")
     info = {
         **app_info_plist(config),
         "CFBundleName": title,
@@ -362,6 +407,7 @@ def main():
             if args.archive is not None:
                 archive_digest = archive_and_verify_install(
                     staged,
+                    args.output,
                     args.archive,
                     bundle,
                     runtime,
@@ -370,7 +416,8 @@ def main():
                     shipping_id=shipping_id,
                     shipping_app_name=shipping_app_name,
                 )
-            staged.rename(args.output)
+            else:
+                staged.rename(args.output)
     else:
         verify(
             args.output,
@@ -396,5 +443,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError, subprocess.TimeoutExpired, zipfile.BadZipFile) as error:
         raise SystemExit(str(error)) from error
