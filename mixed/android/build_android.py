@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
     EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
-    LIBRARY_RENDERER_PROP, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
+    LIBRARY_RENDERER_PROPS, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
     DESKTOP_NAVIGATION_MARKERS, MOBILE_MARKERS, MOBILE_SLOTS, NAVIGATION_FRAME_CALLS,
     slot_bundle_problems,
 )
@@ -131,6 +131,7 @@ def check_app_entry(
             "searchHistory=",
             "searchResults=",
             "guideInspect=", "GuideInspectPilot.frame(",
+            "MissingFavoritesPilot.frame(",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
         required_tokens = (
@@ -153,7 +154,7 @@ def check_app_entry(
             "renderSearchHint=",
             "renderSearchHistory=",
             "renderSearchResults=",
-            *LIBRARY_VIEW_SLOTS.values(), LIBRARY_RENDERER_PROP,
+            *LIBRARY_VIEW_SLOTS.values(), *LIBRARY_RENDERER_PROPS,
             *(f"{pilot}.frame(0)" for pilot in LIBRARY_FRAME_PILOTS),
             *EDITOR_FRAME_CALLS,
             *NAVIGATION_FRAME_CALLS,

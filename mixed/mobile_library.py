@@ -3,15 +3,16 @@ import re
 
 LIBRARY_TSX = (
     "Backup.tsx", "GuideInspect.tsx", "GuideRepair.tsx", "GuideSources.tsx",
-    "LibraryPanel.tsx", "Playlists.tsx", "Wizard.tsx",
+    "LibraryPanel.tsx", "MissingFavorites.tsx", "Playlists.tsx", "Wizard.tsx",
 )
 LIBRARY_PILOTS = (
     "BackupPilot", "GuideInspectPilot", "GuideRepairPilot", "GuideSourcesPilot",
-    "PlaylistsPilot", "WizardPilot",
+    "MissingFavoritesPilot", "PlaylistsPilot", "WizardPilot",
 )
 LIBRARY_SLOTS = {
     "backup": "tsx-backup",
     "renderGuideInspect": "tsx-guide-inspect",
+    "renderMissingFavoritesBanner": "tsx-missing-favorites-banner",
     "guideRepair": "tsx-guide-repair",
     "guideSources": "tsx-guide-sources",
     "guideSourcesModal": "tsx-guide-sources-modal",
@@ -19,7 +20,7 @@ LIBRARY_SLOTS = {
     "playlistsModal": "tsx-playlists-modal",
     "wizard": "tsx-wizard",
 }
-LIBRARY_RENDERER_MARKERS = ("renderGuideInspect",)
+LIBRARY_RENDERER_MARKERS = ("renderGuideInspect", "renderMissingFavoritesBanner")
 LIBRARY_MARKERS = (*LIBRARY_PILOTS, *LIBRARY_RENDERER_MARKERS, *LIBRARY_SLOTS.values())
 LIBRARY_PEER_MARKERS = ("peerGuideInspect", "peerGuideSources")
 
@@ -75,10 +76,15 @@ DESKTOP_NAVIGATION_MARKERS = (
     "leaveItems", "quitDialog", "recoveryDialog", "tsx-root",
 )
 MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **NAVIGATION_SLOTS}
-LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot != "renderGuideInspect"}
-MOBILE_VIEW_SLOTS = {slot: marker for slot, marker in MOBILE_SLOTS.items() if slot != "renderGuideInspect"}
-LIBRARY_RENDERER_PROP = "renderGuideInspect={guideInspectChrome}"
-LIBRARY_FRAME_PILOTS = tuple(pilot for pilot in LIBRARY_PILOTS if pilot != "GuideInspectPilot")
+LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot not in LIBRARY_RENDERER_MARKERS}
+MOBILE_VIEW_SLOTS = {slot: marker for slot, marker in MOBILE_SLOTS.items() if slot not in LIBRARY_RENDERER_MARKERS}
+LIBRARY_RENDERER_PROPS = (
+    "renderGuideInspect={guideInspectChrome}",
+    "renderMissingFavoritesBanner={missingFavoritesChrome}",
+)
+LIBRARY_FRAME_PILOTS = tuple(
+    pilot for pilot in LIBRARY_PILOTS if pilot not in ("GuideInspectPilot", "MissingFavoritesPilot")
+)
 MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *NAVIGATION_PILOTS)
 MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.values())
 # JSX prop keys that survive minification; deleted slot props must never reappear.
@@ -103,6 +109,7 @@ MOBILE_SLOT_BRIDGE_DEPS = (
     "/shell/mixed/pickers.rs",
     "/shell/mixed/remote_editor.rs",
     "/shell/mixed/menu.rs",
+    "/shell/mixed/missing_favorites.rs",
     "/shell/mixed/rail.rs",
 )
 

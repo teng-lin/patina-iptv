@@ -9,6 +9,7 @@ import { favoritesChrome } from "./Favorites";
 import { guideHeaderChrome } from "./GuideHeader";
 import { CustomGroups, customGroupsFrame } from "./CustomGroups";
 import { DescriptionBody, MenuBody } from "./Menu";
+import { missingFavoritesChrome } from "./MissingFavorites";
 import { Rail, railFrame } from "./Rail";
 import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
@@ -96,6 +97,7 @@ export async function mountMobileScreens() {
           </View>
         }
         renderGuideInspect={guideInspectChrome}
+        renderMissingFavoritesBanner={missingFavoritesChrome}
         guideRepair={
           <View testID="tsx-guide-repair" style={{ width: "100%" }}>
             {() => GuideRepair(guideRepair())}

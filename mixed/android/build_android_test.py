@@ -206,7 +206,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             '    <MixedRoot\n'
             + "".join(f'      {slot}={{<View testID="{marker}" />}}\n'
                       for slot, marker in mod.MOBILE_VIEW_SLOTS.items())
-            + f"      {mod.LIBRARY_RENDERER_PROP}\n"
+            + "".join(f"      {prop}\n" for prop in mod.LIBRARY_RENDERER_PROPS)
             + '      renderSearchTitle={search.title}\n'
             '      renderSearchControls={search.controls}\n'
             '      renderSearchHint={search.hint}\n'
@@ -225,6 +225,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'MixedRoot; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-title"; '
             '"tsx-search-results"; "tsx-search-status"; renderSearchTitle; renderSearchControls; '
             'renderSearchHint; renderSearchHistory; renderSearchResults; renderGuideInspect; '
+            'renderMissingFavoritesBanner; '
             + "; ".join((*MOBILE_PILOTS, *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()))),
             encoding="utf-8",
         )
@@ -313,6 +314,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'peerSearchControls={<View />}',
             'peerGuideInspect={<View />}',
             "GuideInspectPilot.frame(0)", "guideInspect={<View />}",
+            "MissingFavoritesPilot.frame(0)",
             'peerGuideSourcesModal={<View />}',
             'guideAssignPeerTitle={<View />}',
             'channelPickerPeerActions={<View />}',

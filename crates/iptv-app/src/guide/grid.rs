@@ -22,6 +22,8 @@ mod cell;
 mod channel;
 use cell::RowFocus;
 pub(crate) mod keys;
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod missing_favorites;
 mod pan;
 mod ruler;
 mod wheel;
@@ -82,6 +84,8 @@ pub(crate) fn guide(
         false,
         #[cfg(feature = "mixed-screens")]
         None,
+        #[cfg(feature = "mixed-screens")]
+        None,
     )
 }
 
@@ -90,7 +94,8 @@ pub(crate) fn guide(
 pub(crate) fn mixed_guide(
     tsx_ruler_label: bool,
     tsx_empty_state: bool,
-    ruler_binding: crate::guide::header::model::RulerBinding,
+    ruler_binding: Option<crate::guide::header::model::RulerBinding>,
+    missing_banner: Option<missing_favorites::BannerHost>,
     store: GuideStore,
     kit: Kit,
     touch: TouchHook,
@@ -103,7 +108,8 @@ pub(crate) fn mixed_guide(
         rows,
         tsx_ruler_label,
         tsx_empty_state,
-        Some(ruler_binding),
+        ruler_binding,
+        missing_banner,
     )
 }
 
@@ -118,6 +124,7 @@ fn guide_inner(
     #[cfg(feature = "mixed-screens")] ruler_binding: Option<
         crate::guide::header::model::RulerBinding,
     >,
+    #[cfg(feature = "mixed-screens")] missing_banner_host: Option<missing_favorites::BannerHost>,
 ) -> impl IntoElement {
     // The program area's width: the window always spans all of it.
     let width = signal(0.0_f32);
@@ -329,59 +336,72 @@ fn guide_inner(
         .child(hint_card(store, kit));
     // Favorites missing from their playlists' latest updates: a line above
     // the channels, never a row (`missing_favorites`).
-    let missing = computed(move || (store.hooks().missing_favorites_banner)());
-    let missing_text = move || {
-        missing.with(|m| {
-            m.as_deref()
-                .map(|keys| (store.hooks().missing_favorites_summary)(keys))
-                .unwrap_or_default()
-        })
+    let native_missing_banner = move || {
+        let missing = computed(move || (store.hooks().missing_favorites_banner)());
+        let missing_text = move || {
+            missing.with(|m| {
+                m.as_deref()
+                    .map(|keys| (store.hooks().missing_favorites_summary)(keys))
+                    .unwrap_or_default()
+            })
+        };
+        when(
+            move || missing.with(Option::is_some),
+            move || {
+                view()
+                    .test_id("missing-favorites-banner")
+                    .flex_row()
+                    .items_center()
+                    .gap(move || size.px(12.0))
+                    .px(move || size.px(16.0))
+                    .py(move || size.px(6.0))
+                    .child(crate::kit::ui_kit::caption(size, missing_text).flex_1())
+                    // On a TV with a remote, the Favorites group menu has these.
+                    .child(when(
+                        move || kit.back_controls(),
+                        move || {
+                            view()
+                                .flex_row()
+                                .gap(move || size.px(12.0))
+                                .child(
+                                    crate::kit::ui_kit::button_kit(
+                                        kit,
+                                        touch,
+                                        size,
+                                        move || tr("Review"),
+                                        || false,
+                                        move || (store.hooks().missing_favorites_confirm_removal)(),
+                                    )
+                                    .test_id("missing-favorites-review"),
+                                )
+                                .child(
+                                    crate::kit::ui_kit::button_kit(
+                                        kit,
+                                        touch,
+                                        size,
+                                        "×",
+                                        || false,
+                                        move || (store.hooks().missing_favorites_dismiss)(),
+                                    )
+                                    .label(move || tr("Dismiss"))
+                                    .test_id("missing-favorites-dismiss"),
+                                )
+                        },
+                    ))
+            },
+        )
     };
-    let missing_banner = when(
-        move || missing.with(Option::is_some),
-        move || {
-            view()
-                .test_id("missing-favorites-banner")
-                .flex_row()
-                .items_center()
-                .gap(move || size.px(12.0))
-                .px(move || size.px(16.0))
-                .py(move || size.px(6.0))
-                .child(crate::kit::ui_kit::caption(size, missing_text).flex_1())
-                // On a TV with a remote, the Favorites group menu has these.
-                .child(when(
-                    move || kit.back_controls(),
-                    move || {
-                        view()
-                            .flex_row()
-                            .gap(move || size.px(12.0))
-                            .child(
-                                crate::kit::ui_kit::button_kit(
-                                    kit,
-                                    touch,
-                                    size,
-                                    move || tr("Review"),
-                                    || false,
-                                    move || (store.hooks().missing_favorites_confirm_removal)(),
-                                )
-                                .test_id("missing-favorites-review"),
-                            )
-                            .child(
-                                crate::kit::ui_kit::button_kit(
-                                    kit,
-                                    touch,
-                                    size,
-                                    "×",
-                                    || false,
-                                    move || (store.hooks().missing_favorites_dismiss)(),
-                                )
-                                .label(move || tr("Dismiss"))
-                                .test_id("missing-favorites-dismiss"),
-                            )
-                    },
-                ))
-        },
+    #[cfg(feature = "mixed-screens")]
+    let missing_banner = missing_favorites::banner_view(
+        missing_banner_host,
+        store,
+        kit,
+        touch,
+        size,
+        native_missing_banner,
     );
+    #[cfg(not(feature = "mixed-screens"))]
+    let missing_banner = native_missing_banner();
     let is_tui_mode = store.hooks().is_tui_mode;
     view()
         .flex_1()

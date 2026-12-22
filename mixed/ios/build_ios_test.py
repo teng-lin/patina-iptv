@@ -129,6 +129,7 @@ class ArtifactIdentity(unittest.TestCase):
             '"tsx-search-title"; "tsx-search-results"; "tsx-sports"; "tsx-recordings"; '
             "renderSearchTitle; renderSearchControls; renderSearchHint; "
             "renderSearchHistory; renderSearchResults; renderGuideInspect; "
+            "renderMissingFavoritesBanner; "
             + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
         )
         with tempfile.TemporaryDirectory() as scratch:

@@ -508,6 +508,28 @@ export interface MenuRowFrame {
   subtitle: string;
 }
 
+export interface MissingFavoritesBannerFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  visible: boolean;
+  scale: number;
+  textScale: number;
+  summary: string;
+  showActions: boolean;
+  reviewLabel: string;
+  dismissLabel: string;
+  reviewAction: number;
+  dismissAction: number;
+}
+
+export interface MissingFavoritesCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
 export interface OrganizationCommand {
   surface: number;
   mount: number;
@@ -891,6 +913,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerRail3?: JSX.Element;
   sports?: JSX.Element;
   renderGuideInspect?: (value: GuideInspectFrame) => JSX.Element;
+  renderMissingFavoritesBanner?: (value: MissingFavoritesBannerFrame) => JSX.Element;
   guideSources?: JSX.Element;
   guideSourcesModal?: JSX.Element;
   peerGuideSources?: JSX.Element;
@@ -1073,6 +1096,12 @@ export interface MenuPilotModule {
 }
 
 export declare const MenuPilot: MenuPilotModule;
+
+export interface MissingFavoritesPilotModule {
+  send(command: MissingFavoritesCommand): void;
+}
+
+export declare const MissingFavoritesPilot: MissingFavoritesPilotModule;
 
 export interface OrganizationPilotModule {
   frame(surface: number): Promise<Accessor<OrganizationFrame>>;

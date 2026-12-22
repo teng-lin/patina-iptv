@@ -3651,6 +3651,79 @@ fn missing_favorites_are_shown_and_removed_on_request() {
     rows_in_order(&mut app, &["Shared", "Only Beta"]);
 }
 
+/// Mounted TSX missing-favorites banner: verifies TSX banner rendering,
+/// Review -> Keep -> Review -> Remove flow, native fallback when omitted,
+/// and that virtualized guide rows remain native and intact.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_missing_favorites_banner_renders_tsx_and_removes_or_falls_back() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        assert!(
+            std::env::var_os("PATINA_LAB_SLOTS").is_none(),
+            "PATINA_LAB_SLOTS=1 requires PATINA_MIXED_BUNDLE; refusing silent skip"
+        );
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let (mut app, path, alpha, _) = favorites_fixture(
+        &home,
+        &[("Alpha", "Shared"), ("Beta", "Only Beta")],
+        |store, alpha, _| {
+            store
+                .set_favorite(
+                    alpha,
+                    &iptv_providers::ContentId::from_stored("generated-gone"),
+                    true,
+                )
+                .unwrap();
+        },
+    );
+    open_favorites(&mut app);
+    rows_in_order(&mut app, &["Shared", "Only Beta"]);
+    let banner = "id:missing-favorites-banner";
+    step(app.wait_for(&format!(
+        "{banner} >> text:1 favorite isn't in Alpha's latest update"
+    )));
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        assert!(
+            !app.screen()
+                .matches("id:tsx-missing-favorites-banner")
+                .unwrap()
+        );
+        step(app.press("id:missing-favorites-dismiss"));
+        step(app.wait_for_gone(banner, Duration::from_secs(5)));
+        assert_eq!(saved_favorites(&path, alpha).len(), 3);
+        return;
+    }
+    step(app.wait_for("id:tsx-missing-favorites-banner >> id:missing-favorites-banner"));
+    assert_eq!(app.screen().count("id:guide-row").unwrap(), 2);
+    step(app.press("id:tsx-missing-favorites-banner >> id:missing-favorites-review"));
+    step(app.wait_for(
+        "text:Remove 1 favorite that isn't in Alpha's latest update? If the provider brings it back, it won't be a favorite.",
+    ));
+    step(app.press("id:chooser-layer >> text:Keep favorites"));
+    step(app.wait_for_gone(
+        "id:chooser-layer >> text:Keep favorites",
+        Duration::from_secs(5),
+    ));
+    assert!(
+        app.screen()
+            .matches("id:tsx-missing-favorites-banner >> id:missing-favorites-banner")
+            .unwrap()
+    );
+    step(app.press("id:tsx-missing-favorites-banner >> id:missing-favorites-review"));
+    step(app.press("id:chooser-layer >> text:Remove 1"));
+    step(app.wait_for_gone(banner, Duration::from_secs(5)));
+    let expected = named(&[("Alpha", "Shared"), ("Beta", "Only Beta")]);
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "the missing favorite removed",
+        Duration::from_secs(5),
+        || saved_favorites(&path, alpha) == expected,
+    ));
+    rows_in_order(&mut app, &["Shared", "Only Beta"]);
+}
+
 /// Every favorite missing: the empty Favorites say so, with the removal
 /// at hand, also with a remote.
 #[test]
