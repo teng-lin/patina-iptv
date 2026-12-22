@@ -306,10 +306,6 @@ pub struct Stream {
     /// The open is a retry of a stream that played: the player keeps its
     /// last frame instead of going black.
     pub reconnect: Signal<bool>,
-    /// On hosts with video under the page, the `firstRender` token still
-    /// showing a picture (`video::backdrop_clear`). Picture loss or error
-    /// clears it.
-    pub rendered: Signal<Option<u64>>,
     /// The last token whose `firstRender` was logged: one line per open,
     /// however often the player reports its first frame again.
     pub(crate) render_logged: Signal<u64>,
@@ -395,7 +391,6 @@ impl Stream {
             archive: stored(None),
             live: signal(true),
             reconnect: signal(false),
-            rendered: signal(None),
             render_logged: signal(0),
             key: signal(None),
             channel_target: signal(None),

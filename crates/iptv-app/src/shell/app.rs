@@ -339,13 +339,9 @@ fn ready_app(
         .flex_1()
         .test_id("main-ui")
         .bg(move || {
-            if crate::root::player::backdrop_clear(ui) {
-                rgba(0)
-            } else {
-                shared
-                    .theme_facts()
-                    .with(|theme| rgb(theme.background.window))
-            }
+            shared
+                .theme_facts()
+                .with(|theme| rgb(theme.background.window))
         })
         // A moving mouse over full-screen video shows the player panels.
         .on_mouse_move(move |e: &MouseEvent| pointer_moved(ui, e))

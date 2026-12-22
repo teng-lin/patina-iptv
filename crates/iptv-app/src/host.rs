@@ -104,21 +104,6 @@ pub(crate) const WINDOWS: bool = on(Platform::Windows);
 /// Linux, macOS and Windows.
 pub(crate) const DESKTOP: bool = LINUX || MACOS || WINDOWS;
 
-/// The video plane is under the whole page, not a view among the app's
-/// layers: everything over a playing video, the backdrops below the video
-/// layer included, must stay transparent for the picture to show.
-pub(crate) fn video_under_page() -> bool {
-    #[cfg(all(not(target_family = "wasm"), feature = "test-support"))]
-    {
-        // Let an isolated native test render the browser host's backdrop.
-        std::env::var_os("IPTV_TEST_VIDEO_UNDER_PAGE").as_deref() == Some("1".as_ref())
-    }
-    #[cfg(not(all(not(target_family = "wasm"), feature = "test-support")))]
-    {
-        false
-    }
-}
-
 /// A first AirPlay cast shows this computer's firewall commands before it
 /// connects: on the Linux desktop. Windows asks with its own firewall prompt.
 pub(crate) fn airplay_firewall_notice() -> bool {

@@ -661,9 +661,7 @@ root/guide.rs	root::organization::invalidate_changed_guide_order
 root/guide.rs	root::panels::Started
 root/guide.rs	root::panels::present_started
 root/guide.rs	root::panels::show_playing
-root/guide.rs	root::player::backdrop_clear
 root/guide.rs	root::player::can_return
-root/guide.rs	root::player::layout_rect
 root/guide.rs	root::player::playback
 root/guide.rs	root::player::playing
 root/guide.rs	root::player::surface
@@ -1441,7 +1439,6 @@ shell/app.rs	root::play_bar::build_play_bar_store
 shell/app.rs	root::play_bar::pointer_moved
 shell/app.rs	root::play_bar::tapped
 shell/app.rs	root::play_bar::visible_height
-shell/app.rs	root::player::backdrop_clear
 shell/app.rs	root::player::build_player_store_with
 shell/app.rs	root::player::build_secondary_player_store_with
 shell/app.rs	root::player::can_return
