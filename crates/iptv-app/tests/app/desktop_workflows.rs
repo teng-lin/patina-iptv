@@ -45,6 +45,8 @@ pub(crate) fn channel(i: usize) -> String {
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Desktop {
     props: HashMap<NodeId, HashMap<String, Value>>,
+    // Retain the history even if a later batch restores the original source.
+    source_changes: HashMap<NodeId, usize>,
     pub(crate) badge_accessibility: [Option<bool>; 3],
     titles: HashMap<String, String>,
     quit: bool,
@@ -302,7 +304,14 @@ fn start_with_store(
                     MountItem::ComponentProps { id, props: changed } => {
                         let entry = props.entry(*id).or_default();
                         for (name, value) in changed {
-                            entry.insert(name.to_string(), value.clone().unwrap_or(Value::Null));
+                            let value = value.clone().unwrap_or(Value::Null);
+                            if name.as_ref() == "source"
+                                && players.contains(id)
+                                && entry.get("source").unwrap_or(&Value::Null) != &value
+                            {
+                                *observed.source_changes.entry(*id).or_default() += 1;
+                            }
+                            entry.insert(name.to_string(), value);
                         }
                         // Generated playback: acknowledge each load as a host would.
                         if players.contains(id)
@@ -3713,8 +3722,11 @@ fn mixed_recording_return_banner_preserves_native_list_and_player() {
         .wait(app, "recording source published", deadline, |state| {
             state.has_published_source(0) && state.prop(0, "source")["live"] == false
         });
+    let player = playing.player(0).expect("recorded source has a player");
     let source = playing.prop(0, "source");
+    let changes = playing.source_changes[&player];
     let opens = iptv_app::player_opens(0);
+    let tunes = iptv_app::tune_requests(0);
     step(app.press(&format!("{main} >> label:Video")));
     step(app.press(&format!("{main} >> id:play-bar-back")));
     step(app.wait_for(&format!("{banner} >> text:Generated recording 01")));
@@ -3877,19 +3889,50 @@ fn mixed_recording_return_banner_preserves_native_list_and_player() {
     step(app.press(&format!("{dialog} >> role:button[Cancel]")));
     step(app.wait_for(&format!("{banner} >> text:Generated recording 01")));
     assert_eq!(list_id(app), list);
+    let source_changed = |state: &Desktop| {
+        state.player(0) != Some(player)
+            || state.prop(0, "source") != source
+            || state.source_changes.get(&player) != Some(&changes)
+    };
     fixture
         .seen
-        .never("return banner changed the recorded source", |state| {
-            state.prop(0, "source") != source
-        });
+        .never("recording source changed before Return", source_changed);
     step(app.press(&banner));
     step(app.wait_for_gone(library, deadline));
+    step(app.wait_for(&format!(
+        "{main} >> id:play-bar-panel >> text:Generated recording 01"
+    )));
+    // The returned player must accept a fresh native timeline for the original
+    // token. Dismissing the list alone does not acknowledge the player.
+    let token = source["token"].as_u64().expect("recording source token");
+    let accepted = iptv_app::watch_playback_continuation(
+        0,
+        iptv_app::PlaybackContinuation::TimelineAccepted {
+            token,
+            seek_id: 0,
+            ms: 1_000,
+        },
+    );
+    app.engine().control().dispatch_event(
+        player,
+        EventKind::NativeEvent,
+        EventPayload::Native {
+            name: "timeline".into(),
+            data: json!({"token": token, "seekId": 0, "ms": 1_000, "durationMs": 120_000, "seekable": true}),
+        },
+    );
+    step(app.wait_outside(
+        "original recording accepts the returned timeline",
+        deadline,
+        || accepted.load(std::sync::atomic::Ordering::Acquire),
+    ));
+    assert!(app.settle(), "apply the acknowledged timeline's batches");
+    assert_eq!(iptv_app::tune_requests(0), tunes);
     assert_eq!(iptv_app::player_opens(0), opens);
-    fixture
-        .seen
-        .never("return banner changed the recorded source", |state| {
-            state.prop(0, "source") != source
-        });
+    fixture.seen.never(
+        "Return changed or replaced the recorded source",
+        source_changed,
+    );
 }
 
 /// The higher quit confirmation must remove the Recordings scrim as well as the card.
