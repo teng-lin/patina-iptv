@@ -229,6 +229,7 @@ def archive_and_verify_install(
     shipping_id,
     shipping_app_name,
 ):
+    staged_digest = sha256_file(staged_app / "Contents/MacOS" / EXE)
     archive_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=archive_path.parent) as temporary:
         scratch = Path(temporary)
@@ -251,6 +252,9 @@ def archive_and_verify_install(
         extracted = install_root / staged_app.name
         if not extracted.is_dir() or extracted.is_symlink():
             raise ValueError(f"Extracted archive missing {staged_app.name}")
+        exe = extracted / "Contents/MacOS" / EXE
+        if exe.is_symlink() or not exe.is_file() or sha256_file(exe) != staged_digest:
+            raise ValueError("Extracted executable differs from staged release")
         verify(
             extracted,
             bundle,

@@ -388,6 +388,7 @@ class PackageInputs(unittest.TestCase):
         self.assertIn("--archive requires --profile release", stderr.getvalue())
 
         self.write_screens_manifest()
+        corrupt_archive = False
 
         def fake_run(*args, **_):
             if args[:6] == ("ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent"):
@@ -395,7 +396,12 @@ class PackageInputs(unittest.TestCase):
                 with zipfile.ZipFile(dst_zip, "w") as zf:
                     for file in sorted(src_app.rglob("*")):
                         if file.is_file():
-                            zf.write(file, arcname=f"{src_app.name}/{file.relative_to(src_app)}")
+                            relative = file.relative_to(src_app)
+                            name = f"{src_app.name}/{relative}"
+                            if corrupt_archive and relative == Path("Contents/MacOS") / package.EXE:
+                                zf.writestr(name, file.read_bytes() + b" altered executable")
+                            else:
+                                zf.write(file, arcname=name)
             elif args[:3] == ("ditto", "-x", "-k"):
                 src_zip, dst_dir = Path(args[3]), Path(args[4])
                 with zipfile.ZipFile(src_zip, "r") as zf:
@@ -428,6 +434,20 @@ class PackageInputs(unittest.TestCase):
         self.assertIn(f"ARCHIVE_PATH={archive}", output_text)
         self.assertIn("INSTALL_EXTRACT_VERIFIED=true", output_text)
         self.assertIn("ROLLBACK_ISOLATION_VERIFIED=true", output_text)
+
+        # A different executable can still contain the same embedded script.
+        # The extracted bytes must match the already signed staged executable.
+        corrupt_archive = True
+        tampered = archive.with_name("tampered.zip")
+        tampered_out = archive.with_name("Tampered.app")
+        staged_app = archive.parent / f"{package.SCREENS_TITLE}.app"
+        with self.assertRaisesRegex(ValueError, "executable differs from staged"):
+            package.archive_and_verify_install(
+                staged_app, tampered_out, tampered, self.bundle, self.runtime, {}, (13, 0),
+                shipping_id="test.synthetic.settings", shipping_app_name="Patina.app",
+            )
+        self.assertFalse(tampered.exists())
+        self.assertFalse(tampered_out.exists())
 
     def test_archive_inside_output_is_rejected_before_staging(self):
         with contextlib.redirect_stderr(io.StringIO()) as stderr:
