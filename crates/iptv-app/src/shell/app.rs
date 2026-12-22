@@ -1444,7 +1444,7 @@ fn ui_layers(
             {
                 play_bar::mixed_layer(
                     crate::mixed::play_bar_slot(surface),
-                    move |model, volume| crate::mixed::bind_play_bar(surface, model, volume),
+                    move |model| crate::mixed::bind_play_bar(surface, model),
                     shown,
                     play_bar,
                     kit,

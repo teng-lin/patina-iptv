@@ -406,17 +406,16 @@ fn mixed_play_bar_routes_transport_more_and_overlay_close() {
     let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
     let Some(home) = isolated!() else { return };
     with_bar(home, DESKTOP, Settings::new(), |app, _| {
-        if mixed {
-            assert!(
-                app.screen()
-                    .matches("id:tsx-play-bar >> id:play-bar-volume")
-                    .unwrap(),
-                "wide layout retains the native volume slider inside TSX"
-            );
-        }
-        step(app.set_viewport(Size::new(px(480.0), px(800.0))));
-        step(app.wait_for("id:play-bar-more"));
         let prefix = if mixed { "id:tsx-play-bar >> " } else { "" };
+        let slider = format!("{prefix}id:play-bar-volume");
+        step(app.wait_for(&slider));
+        step(app.set_viewport(Size::new(px(480.0), px(800.0))));
+        step(app.wait_for_gone(&slider, WAIT));
+        step(app.set_viewport(Size::new(px(DESKTOP.size.0), px(DESKTOP.size.1))));
+        step(app.wait_for(&slider));
+        step(app.set_viewport(Size::new(px(480.0), px(800.0))));
+        step(app.wait_for_gone(&slider, WAIT));
+        step(app.wait_for("id:play-bar-more"));
         let pause = format!("{prefix}id:play-bar-play-pause");
         if mixed {
             assert!(

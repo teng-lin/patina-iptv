@@ -29,6 +29,14 @@ pub(super) trait Panel: Copy + 'static {
     fn frame(projection: &Self::Projection, stamp: Stamp) -> Self::Frame;
 }
 
+// Only panels retaining a native control implement this capability. The
+// session keeps ownership of the model and admits rendering and touch.
+#[cfg(feature = "mixed-screens")]
+pub(super) trait NativeView: Panel {
+    fn native_visible(self) -> bool;
+    fn render_native(self, current: impl Fn() -> bool + 'static) -> AnyElement;
+}
+
 #[derive(Clone, Copy)]
 struct Binding<M> {
     owner: Owner,
@@ -200,6 +208,25 @@ impl<M: Panel> Sessions<M> {
             }),
             None => R::default(),
         }
+    }
+}
+
+#[cfg(feature = "mixed-screens")]
+impl<M: NativeView> Sessions<M> {
+    fn native_binding(surface: usize, mount: u32) -> Option<Binding<M>> {
+        let active = global::<Self>().with_untracked(|s| s.slots.get(surface).map(|w| w.active))?;
+        active.get_untracked().filter(|b| {
+            b.mount == mount && b.owner.is_live() && b.model.visible() && b.model.native_visible()
+        })
+    }
+
+    pub(super) fn render_native(surface: usize, mount: u32) -> Option<AnyElement> {
+        let binding = Self::native_binding(surface, mount)?;
+        Some(
+            binding
+                .model
+                .render_native(move || Self::native_binding(surface, mount).is_some()),
+        )
     }
 }
 

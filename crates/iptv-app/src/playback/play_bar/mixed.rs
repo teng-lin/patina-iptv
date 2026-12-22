@@ -169,6 +169,15 @@ impl Model {
         self.visible.get()
     }
 
+    pub(crate) fn volume_offered(self) -> bool {
+        self.layout
+            .with(|layout| layout.row.contains(&Control::Volume))
+    }
+
+    pub(crate) fn render_volume(self, current: impl Fn() -> bool + 'static) -> AnyElement {
+        super::volume(self.store, current).into_element()
+    }
+
     pub(crate) fn project(self) -> Projection {
         let layout = self.layout.get();
         let geometry = self.geometry.get();
