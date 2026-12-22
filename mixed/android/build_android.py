@@ -19,7 +19,8 @@ from mixed.mobile_library import (
     LIBRARY_RENDERER_PROPS, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
     DESKTOP_NAVIGATION_MARKERS, MOBILE_MARKERS, MOBILE_SLOTS, NAVIGATION_FRAME_CALLS,
     PLAYBACK_FRAME_CALLS, PLAYBACK_PEER_MARKERS, slot_bundle_problems,
-    SCREENS_BUNDLE_MARKERS, DESKTOP_BUNDLE_MARKERS,
+    SCREENS_BUNDLE_MARKERS, DESKTOP_BUNDLE_MARKERS, MOBILE_SOURCE_FORBIDDEN,
+    primary_settings_only_source_problems,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -112,46 +113,7 @@ def check_app_entry(
                 raise ValueError("Android screens entry must supply ExitConfirmation")
         else:
             combined = source
-        forbidden_tokens = (
-            "nsh/desktop",
-            "<Window",
-            "peerSettings",
-            "peerRecordings",
-            "peerSearch",
-            "guide=",
-            "channels=",
-            "NativeGuideGrid",
-            "NativeChannelList",
-            "frame(1)",
-            "frame(2)",
-            "frame(3)",
-            *(call.replace("(0", f"({peer}", 1) for call in NAVIGATION_FRAME_CALLS for peer in (1, 2, 3)),
-            "ChooserPilot.frame(0, true)",
-            *(f"NotificationsPilot.toast({surface})" for surface in (1, 2, 3)),
-            *(f"vodFrame({surface})" for surface in (1, 2, 3)),
-            "searchStatus=",
-            "SearchStatus",
-            "SearchPilot.frame(",
-            "searchTitle=",
-            "searchControls=",
-            "searchHint=",
-            "searchHistory=",
-            "searchResults=",
-            "guideInspect=", "GuideInspectPilot.frame(",
-            "settings=",
-            "recordings=",
-            "RecordingsPilot.frame(",
-            "guideRepair=", "GuideRepairPilot.frame(",
-            "playlists=", "playlistsModal=", "PlaylistsPilot.frame(",
-            "backup=", "BackupPilot.frame(",
-            "wizard=", "WizardPilot.frame(",
-            "PickerChrome.guideFrame(", "PickerChrome.channelFrame(",
-            "guideAssignTitle=", "guideAssignActions=",
-            "channelPickerTitle=", "channelPickerActions=",
-            "primarySettingsOnly={false}",
-            "MissingFavoritesPilot.frame(",
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
-        )
+        forbidden_tokens = MOBILE_SOURCE_FORBIDDEN
         required_tokens = (
             "./Settings",
             "./TextEditor",
@@ -169,7 +131,6 @@ def check_app_entry(
             "MixedRoot",
             "tsx-settings",
             "tsx-sports",
-            "primarySettingsOnly={true}",
             "renderSettings=",
             "renderRecordings=",
             f"{ANDROID_EXIT_PROP}=",
@@ -220,7 +181,6 @@ def check_app_entry(
             "searchChromeRenderers",
             "searchStatus=",
             "searchClear=",
-            "primarySettingsOnly={false}",
             *MOBILE_MARKERS,
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
             *MOBILE_CONTENT_MARKERS,
@@ -231,7 +191,6 @@ def check_app_entry(
             "../TextEditor",
             "SettingsBridge.frame(0)",
             "MixedRoot",
-            "primarySettingsOnly={true}",
             "renderSettings=",
             "tsx-settings",
         )
@@ -244,6 +203,9 @@ def check_app_entry(
     for required in required_tokens:
         if required not in checked_source:
             raise ValueError(f"{label} missing {required!r}")
+
+    for problem in primary_settings_only_source_problems(checked_source):
+        raise ValueError(f"{label} {problem}")
 
     manifest = json.loads(manifest_json.read_text(encoding="utf-8"))
     if manifest.get("root") is not None:
