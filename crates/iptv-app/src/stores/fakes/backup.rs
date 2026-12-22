@@ -24,6 +24,7 @@ pub(crate) struct FakeBackupState {
     pending_reply: RefCell<Option<oneshot::Receiver<PendingRestoreAction>>>,
     restart_reply: RefCell<Option<oneshot::Receiver<()>>>,
     active_sessions: Cell<usize>,
+    staged_archives: RefCell<Vec<String>>,
     pub(crate) allow_session: Cell<bool>,
     pub(crate) flush_ok: Cell<bool>,
     pub(crate) confirm_export: Cell<bool>,
@@ -47,6 +48,7 @@ impl Default for FakeBackupState {
             pending_reply: RefCell::new(None),
             restart_reply: RefCell::new(None),
             active_sessions: Cell::new(0),
+            staged_archives: RefCell::new(Vec::new()),
             allow_session: Cell::new(true),
             flush_ok: Cell::new(true),
             confirm_export: Cell::new(true),
@@ -91,7 +93,9 @@ impl BackupSession for FakeSession {
         self.0.calls.borrow_mut().push("import_tivimate".to_owned());
         Box::pin(async { true })
     }
-    fn stage_restore(self: Box<Self>, _payload: Box<dyn Any>) -> BoxFuture<StageOutcome> {
+    fn stage_restore(self: Box<Self>, payload: Box<dyn Any>) -> BoxFuture<StageOutcome> {
+        let archive = *payload.downcast::<String>().expect("selected backup name");
+        self.0.staged_archives.borrow_mut().push(archive);
         self.0.calls.borrow_mut().push("stage_restore".to_owned());
         let outcome = self.0.stage_outcome.get();
         Box::pin(async move { outcome })
@@ -174,8 +178,8 @@ impl BackupPort for FakeBackupPort {
             .clone()
             .map(|name| SelectedBackup {
                 unnamed_tivimate: false,
-                name: Some(name),
-                payload: Box::new(()),
+                name: Some(name.clone()),
+                payload: Box::new(name),
             });
         Box::pin(async move { selected })
     }
@@ -711,6 +715,10 @@ fn backup_review_schedules_explicit_confirm_after_peer_schedule_and_cancel() {
     tasks.poll_all();
     assert!(!store_a.is_open());
     assert_eq!(state.active_sessions.get(), 0);
+    assert_eq!(
+        &*state.staged_archives.borrow(),
+        &["arch-b.patinabackup", "arch-a.patinabackup"]
+    );
     assert!(
         state
             .notices
