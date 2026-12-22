@@ -6,6 +6,7 @@ import os
 import shutil
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -310,6 +311,85 @@ class ReleaseHost(unittest.TestCase):
         self.assertIn('linux-release-host.py verify', checker)
         self.assertIn('apt-get install --reinstall -y "$prefix.deb"', checker)
         self.assertLess(checker.index('linux-release-host.py verify'), checker.index('apt-get install --reinstall'))
+        self.assertIn('--package-format "$format"', checker)
+        self.assertIn('--package-format appimage', checker)
+        self.assertIn('--package-format deb', checker)
+
+    def test_verify_package_format_stamp_checks_supported_formats_and_rejects_mismatches(self):
+        HOST.prepare_native(self.native, self.exe.name)
+        stamp = self.native / HOST.PACKAGE_STAMP
+
+        # Missing stamp fails closed when a package format is requested.
+        with self.assertRaisesRegex(ValueError, "Missing Linux package updater stamp"):
+            HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+
+        # Every supported Linux package format passes when stamped accurately (API + CLI).
+        for fmt in HOST.PACKAGE_FORMATS:
+            with self.subTest(format=fmt):
+                stamp.write_text(f"{fmt}\n", encoding="utf-8")
+                HOST.verify(self.native, "rust", self.evidence, package_format=fmt)
+                cli = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "tools/ci/linux-release-host.py"),
+                        "verify",
+                        "rust",
+                        str(self.native),
+                        str(self.evidence),
+                        "--package-format",
+                        fmt,
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(cli.returncode, 0, cli.stderr)
+
+        # Wrong format stamp, empty stamp, invalid UTF-8, symlink, and unsupported format fail closed.
+        stamp.write_text("appimage\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "updater stamp is 'appimage', expected 'deb'"):
+            HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+
+        stamp.write_text("   \n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "updater stamp is '', expected 'rpm'"):
+            HOST.verify(self.native, "rust", self.evidence, package_format="rpm")
+
+        stamp.write_bytes(b"\xff\xfe")
+        with self.assertRaisesRegex(ValueError, "Cannot read Linux package updater stamp"):
+            HOST.verify(self.native, "rust", self.evidence, package_format="pacman")
+
+        target = self.root / "real-stamp"
+        target.write_text("deb\n", encoding="utf-8")
+        stamp.unlink()
+        stamp.symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "Missing Linux package updater stamp"):
+            HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+        stamp.unlink()
+
+        with self.assertRaisesRegex(ValueError, "Unsupported Linux package format"):
+            HOST.verify_package_stamp(self.native, "flatpak")
+
+        # Mixed-screens mode enforces the stamp as well.
+        bundle = b'const profile="tsx-root-mixed-screens-v1";'
+        self.evidence.mkdir()
+        (self.evidence / "bundle.js").write_bytes(bundle)
+        binary = b"\x7fELF " + HOST.RELEASE_MARKER + b" " + bundle
+        (self.evidence / self.exe.name).write_bytes(binary)
+        (self.evidence / self.exe.name).chmod(0o755)
+        (self.evidence / "artifact.json").write_text(json.dumps({
+            "profile": "release",
+            "opt_level": "3",
+            "debug_assertions": False,
+            "features": ["mixed-ui", "mixed-screens"],
+            "entry": "mixed/Lab.tsx",
+            "binary": self.exe.name,
+            "binary_sha256": HOST.sha256_file(self.evidence / self.exe.name),
+            "bundle_sha256": HOST.sha256_file(self.evidence / "bundle.js"),
+        }))
+        HOST.install_candidate(self.native, self.exe.name, self.evidence)
+        stamp.write_text("deb\n", encoding="utf-8")
+        HOST.verify(self.native, "mixed-screens", self.evidence, package_format="deb")
+        with self.assertRaisesRegex(ValueError, "updater stamp is 'deb', expected 'rpm'"):
+            HOST.verify(self.native, "mixed-screens", self.evidence, package_format="rpm")
 
 
 if __name__ == "__main__":
