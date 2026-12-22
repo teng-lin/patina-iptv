@@ -152,3 +152,30 @@ no rollout or rollback evidence. Temporary files are removed on exit.
 
 Run the focused argument/artifact checks with
 `python3 -m unittest mixed/linux/interaction_check_test.py`.
+
+## Checking an installer transition
+
+Run the package manager in a disposable Ubuntu guest with the application
+dependencies installed. Use the installed launcher at `/usr/bin/patina` for
+each step. Keep the guest's home directory across the entire sequence.
+
+1. Install the previous native DEB, upgrade to the Screens DEB, then upgrade
+   to a newer native DEB. Downgrade through the same packages in reverse.
+2. After each `dpkg -i`, check the installed version and status with
+   `dpkg-query`, verify the package with `dpkg -V patina`, and compare the
+   installed executable's SHA-256 to the payload of the expected DEB.
+3. Check that `/opt/patina/patina-package` reads `deb`. The updater uses this
+   value to choose the next package. A directory reused to build several
+   formats cannot establish the installed format.
+4. Launch each version and confirm it opens a window. Separately verify input
+   and saved preferences across the transition before switching defaults.
+
+The 2026-12-22 check used the published native beta.5 and beta.7 packages
+around the [unsigned Screens beta.6 candidate](https://github.com/teng-lin/patina-iptv/actions/runs/50960502307).
+Each of the five installs in an offline Ubuntu 24.04 container passed the
+package checks and opened a 1280×720 window under Xvfb. The installed Screens
+executable had SHA-256
+`e70ade13acf31070f330f367fd2bbc625bfa59926a840772db9f03b9f2dc2cd2`.
+This covers explicit package installation and launch. In-app update
+discovery, signature validation, saved preferences across all five installs,
+and physical display and input still require separate evidence.

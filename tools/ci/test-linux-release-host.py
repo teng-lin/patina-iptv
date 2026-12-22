@@ -341,6 +341,7 @@ class ReleaseHost(unittest.TestCase):
                     ],
                     capture_output=True,
                     text=True,
+                    timeout=30,
                 )
                 self.assertEqual(cli.returncode, 0, cli.stderr)
 
@@ -357,13 +358,63 @@ class ReleaseHost(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Cannot read Linux package updater stamp"):
             HOST.verify(self.native, "rust", self.evidence, package_format="pacman")
 
+        stamp.write_text("deb\nextra\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "expected 'deb'"):
+            HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+
         target = self.root / "real-stamp"
         target.write_text("deb\n", encoding="utf-8")
         stamp.unlink()
-        stamp.symlink_to(target)
+        try:
+            stamp.symlink_to(target)
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:
+                raise
+        else:
+            with self.assertRaisesRegex(ValueError, "Missing Linux package updater stamp"):
+                HOST.verify(self.native, "rust", self.evidence, package_format="deb")
+            stamp.unlink()
+
+        stamp.mkdir()
         with self.assertRaisesRegex(ValueError, "Missing Linux package updater stamp"):
             HOST.verify(self.native, "rust", self.evidence, package_format="deb")
-        stamp.unlink()
+        stamp.rmdir()
+
+        stamp.write_text("rpm\n", encoding="utf-8")
+        bad_cli = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/ci/linux-release-host.py"),
+                "verify",
+                "rust",
+                str(self.native),
+                str(self.evidence),
+                "--package-format",
+                "deb",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(bad_cli.returncode, 1)
+        self.assertIn("updater stamp is 'rpm', expected 'deb'", bad_cli.stderr)
+
+        invalid_choice = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/ci/linux-release-host.py"),
+                "verify",
+                "rust",
+                str(self.native),
+                str(self.evidence),
+                "--package-format",
+                "flatpak",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(invalid_choice.returncode, 2)
 
         with self.assertRaisesRegex(ValueError, "Unsupported Linux package format"):
             HOST.verify_package_stamp(self.native, "flatpak")

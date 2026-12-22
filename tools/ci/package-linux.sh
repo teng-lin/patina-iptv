@@ -94,6 +94,9 @@ for format in deb rpm pacman; do
     --description 'Patina IPTV player' --maintainer 'Patina maintainers' \
     "${deps[@]}" -C "$stage" -p "$out/Patina-$VERSION-linux-x86_64.$extension" .
 done
+# Remove the loop's last format stamp so the shared staging tree cannot be
+# mistaken for a single-format package root.
+rm -f "$stage/opt/patina/patina-package"
 # The AppDir: the app, its launcher and the system libraries linuxdeploy
 # copies beside it. Runs again after the bundled packages are upgraded.
 deploy_appdir() {
