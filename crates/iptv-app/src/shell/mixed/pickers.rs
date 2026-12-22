@@ -239,12 +239,16 @@ mod tests {
             input.set(crate::Input::Pointer);
             let painted = frame.get();
             assert!(painted.actions.iter().all(|action| !action.focused));
-            assert_eq!(painted.version, replacement.version);
             guide_send(command(&replacement, 3));
             let chosen = port.chosen.borrow();
-            assert_eq!(chosen.len(), 1);
+            assert_eq!(
+                chosen.len(),
+                1,
+                "pointer focus paint must not discard a valid guide action"
+            );
             assert_eq!(chosen[0].0, SourceId(2));
             assert_eq!(chosen[0].1, "second");
+            assert_eq!(painted.version, replacement.version);
         });
         owner.dispose();
     }
@@ -311,9 +315,12 @@ mod tests {
             input.set(crate::Input::Pointer);
             let painted = frame.get();
             assert!(painted.actions.iter().all(|action| !action.focused));
-            assert_eq!(painted.version, replacement.version);
             channel_send(command(&replacement, 1));
-            assert!(!store.picker_is_open());
+            assert!(
+                !store.picker_is_open(),
+                "pointer focus paint must not discard a valid Close"
+            );
+            assert_eq!(painted.version, replacement.version);
         });
         owner.dispose();
     }
