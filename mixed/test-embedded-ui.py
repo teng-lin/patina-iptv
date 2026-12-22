@@ -151,6 +151,7 @@ fn main() {
             ("renderPlaylistsModal", "        renderPlaylistsModal={playlistsModalChrome}\n"),
             ("renderWizard", "        renderWizard={renderWizard}\n"),
             ("renderPlayerStatus", "        renderPlayerStatus={playerStatusChrome}\n"),
+            ("renderPlayerInfo", "        renderPlayerInfo={playerInfoChrome}\n"),
             ("renderStartupRecovery", "        renderStartupRecovery={startupRecoveryChrome}\n"),
         )
         self.assertEqual(

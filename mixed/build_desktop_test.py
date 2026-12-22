@@ -24,6 +24,7 @@ SCREENS_BUNDLE = (
     b'const wizardFn = () => View({testID:"tsx-wizard"});'
     b'const status = () => View({testID:"tsx-player-status"});'
     b'const recovery = () => View({testID:"tsx-startup-recovery"});'
+    b'const info = () => View({testID:"tsx-player-info-header"});'
     b'MixedRoot({'
     b'renderBackup:backupFn,'
     b'renderGuideInspect:inspectFn,'
@@ -33,6 +34,7 @@ SCREENS_BUNDLE = (
     b'renderPlaylistsModal:playlistsModalFn,'
     b'renderWizard:wizardFn,'
     b'renderPlayerStatus:status,'
+    b'renderPlayerInfo:info,'
     b'renderStartupRecovery:recovery'
     b'});'
 )
@@ -346,6 +348,7 @@ class DesktopArtifact(unittest.TestCase):
             (b"renderPlaylistsModal", b"playlistsModalFn", b"tsx-playlists-modal"),
             (b"renderWizard", b"wizardFn", b"tsx-wizard"),
             (b"renderPlayerStatus", b"status", b"tsx-player-status"),
+            (b"renderPlayerInfo", b"info", b"tsx-player-info-header"),
             (b"renderStartupRecovery", b"recovery", b"tsx-startup-recovery"),
         ):
             assignment = prop + b":" + binding
@@ -405,6 +408,7 @@ class DesktopArtifact(unittest.TestCase):
         lab = (build_desktop.ROOT / build_desktop.SCREENS_ENTRY).read_text()
         for prop, binding, component in (
             ("renderPlayerStatus", "playerStatusChrome", "PlayerStatus.tsx"),
+            ("renderPlayerInfo", "playerInfoChrome", "PlayerInfo.tsx"),
             ("renderStartupRecovery", "startupRecoveryChrome", "Recovery.tsx"),
         ):
             with self.subTest(prop=prop):

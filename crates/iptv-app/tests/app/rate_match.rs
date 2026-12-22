@@ -468,7 +468,12 @@ fn a_switch_after_the_dwell_and_its_trial() {
     assert_eq!(requested(app, &props, Some(2)), Some(2));
     // Stream information: the stream's rate beside the display's.
     step(app.press_key("enter"));
-    step(app.wait_for("id:player-rates"));
+    let rates = if lab_slots() {
+        "id:tsx-player-info-footer >> id:player-rates"
+    } else {
+        "id:player-rates"
+    };
+    step(app.wait_for(rates));
     step(app.wait_for("text:50 fps · display 50 Hz"));
     step(app.back());
     // A zap to another 50p channel keeps the mode; the guide too.

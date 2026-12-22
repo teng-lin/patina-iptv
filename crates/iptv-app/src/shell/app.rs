@@ -1314,7 +1314,22 @@ fn ui_layers(
                         )
                     }
                 })
-                .child(player_panels::layer(panels, kit, touch, panel_actions)),
+                .child(player_panels::layer(
+                    panels,
+                    kit,
+                    touch,
+                    {
+                        #[cfg(feature = "mixed-screens")]
+                        {
+                            crate::mixed::player_info_body(surface)
+                        }
+                        #[cfg(not(feature = "mixed-screens"))]
+                        {
+                            player_panels::InfoBody::default()
+                        }
+                    },
+                    panel_actions,
+                )),
         )
         .child({
             #[cfg(feature = "mixed-screens")]

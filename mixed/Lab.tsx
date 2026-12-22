@@ -15,6 +15,7 @@ import { MultiviewMenu } from "./Multiview";
 import { ParentalChrome } from "./Parental";
 import { PlayBar } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
+import { playerInfoChrome } from "./PlayerInfo";
 import { playerStatusChrome } from "./PlayerStatus";
 import { playlistsHeaderChrome, playlistsModalChrome } from "./Playlists";
 import { guideHeaderRenderers } from "./GuideHeader";
@@ -259,6 +260,7 @@ mount(() => {
         renderGuideInspect={guideInspectChrome}
         renderMissingFavoritesBanner={missingFavoritesChrome}
         renderPlayerStatus={playerStatusChrome}
+        renderPlayerInfo={playerInfoChrome}
         guideSources={<View testID="tsx-guide-sources">{() => GuideSourcesHeader(mainGuideSources())}</View>}
         guideSourcesModal={<View testID="tsx-guide-sources-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(mainGuideSources())}</View>}
         peerGuideSources={<View testID="tsx-peer-guide-sources">{() => GuideSourcesHeader(peerGuideSources())}</View>}

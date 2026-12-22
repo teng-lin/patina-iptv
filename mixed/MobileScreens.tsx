@@ -19,6 +19,7 @@ import { Toast, pictureMode } from "./Notifications";
 import { ParentalChrome } from "./Parental";
 import { PlayBar } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
+import { playerInfoChrome } from "./PlayerInfo";
 import { playerStatusChrome } from "./PlayerStatus";
 import { VodDetailInfo, vodFrame } from "./Vod";
 import { Rail, railFrame } from "./Rail";
@@ -143,6 +144,7 @@ export async function mountMobileScreens({
         playBar={<View testID="tsx-play-bar-host" style={{ width: "100%" }}>{() => PlayBar(playBar())}</View>}
         playerPanel={<View testID="tsx-player-panel-host">{() => PlayerPanels(playerPanel())}</View>}
         renderPlayerStatus={playerStatusChrome}
+        renderPlayerInfo={playerInfoChrome}
         multiviewMenu={<View testID="tsx-multiview-menu">{() => MultiviewMenu(multiview())}</View>}
         gameCheck={<View testID="tsx-game-check" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "box-none" }}>{() => GameCheck(gameCheck())}</View>}
         toast={<View testID="tsx-toast-host" style={{ maxWidth: "100%", pointerEvents: "box-none" }}>{() => Toast(toast(), activateToast)}</View>}

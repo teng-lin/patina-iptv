@@ -29,6 +29,9 @@ use crate::theme::{FOCUS_ALPHA, RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECOND
 use crate::{ViewMode, tint};
 
 mod card;
+pub(crate) use card::InfoBody;
+#[cfg(feature = "mixed-screens")]
+pub use card::PlayerInfoFrame;
 #[cfg(feature = "mixed-screens")]
 pub(crate) mod pilot;
 mod status;
@@ -135,10 +138,11 @@ fn events(hidden: bool, open: PointerEvents) -> PointerEvents {
     if hidden { PointerEvents::None } else { open }
 }
 
-pub fn layer(
+pub(crate) fn layer(
     store: PanelsStore,
     kit: Kit,
     touch: TouchHook,
+    info_body: InfoBody,
     actions: impl Fn() -> AnyElement + 'static,
 ) -> impl IntoElement {
     let hooks = store.hooks();
@@ -191,7 +195,7 @@ pub fn layer(
                 .child(when(banner, move || card::banner(store, kit, panel)))
                 .child(when(
                     move || card() && recorded_a().is_none() && vod_a() != PlayingKind::Vod,
-                    move || card::info_card(store, kit, panel),
+                    move || card::info_card(store, kit, panel, info_body),
                 ))
                 .child(when(
                     move || card() && (recorded_b().is_some() || vod_b() == PlayingKind::Vod),

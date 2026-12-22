@@ -336,6 +336,7 @@ class WindowsPreflightTests(unittest.TestCase):
                 "Vod.tsx",
                 "MissingFavorites.tsx",
                 "PlayerStatus.tsx",
+                "PlayerInfo.tsx",
                 "Recovery.tsx",
                 "ToastBubble.tsx",
                 "VodBrowse.tsx",

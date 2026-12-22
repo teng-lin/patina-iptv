@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 test "$(cat nsh.rev)" = "$(git -C ../nsh-patina rev-parse HEAD)"
 source mixed/env.sh
-unset PATINA_LAB_SLOTS PATINA_PLAYER_PANELS_PROBE
+unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO PATINA_PLAYER_PANELS_PROBE
 python3 mixed/retirement.py
 python3 mixed/retirement_test.py
 python3 mixed/parity.py
@@ -110,6 +110,7 @@ recovery=(
 )
 lab=(
     "${peer_library[@]}"
+    cov_data_player::a_replaced_source_cannot_change_desktop_stream_information
     "${editors[@]}"
     keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
     "$playlist_navigation"

@@ -113,6 +113,8 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub render_player_status: Prop<Option<Renderer<player_panels::PlayerStatusFrame>>>,
     #[cfg(feature = "mixed-screens")]
+    pub render_player_info: Prop<Option<Renderer<player_panels::PlayerInfoFrame>>>,
+    #[cfg(feature = "mixed-screens")]
     pub guide_sources: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub guide_sources_modal: Prop<Option<Slot>>,
@@ -752,6 +754,18 @@ pub(crate) fn player_status_renderer(
         let props = config.as_ref()?;
         (surface == 0 || props.primary_settings_only.get_untracked() != Some(true))
             .then_some(props.render_player_status)
+    })
+}
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn player_info_body(surface: usize) -> crate::playback::player_panels::InfoBody {
+    use crate::playback::player_panels::InfoBody;
+    global::<Option<MixedRootProps>>().with_untracked(|config| match config.as_ref() {
+        Some(props)
+            if surface == 0 || props.primary_settings_only.get_untracked() != Some(true) =>
+        {
+            InfoBody::mixed(surface, props.render_player_info)
+        }
+        _ => InfoBody::default(),
     })
 }
 #[cfg(feature = "mixed-screens")]

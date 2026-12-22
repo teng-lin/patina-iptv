@@ -23,8 +23,11 @@ use iptv_providers::{
 };
 use iptv_settings::Value as Setting;
 use nsh_core::{
-    Command, EventKind, EventPayload, MountItem, NodeId, Point, Size, desktop::DesktopCommand,
-    element::Root, platform::Idiom, prelude::*,
+    Command, EventKind, EventPayload, MountItem, NodeId, Point, Size,
+    desktop::DesktopCommand,
+    element::Root,
+    platform::{Idiom, Os},
+    prelude::*,
 };
 use nsh_engine::EngineConfig;
 use serde_json::{Value, json};
@@ -42,6 +45,7 @@ pub(crate) fn channel(i: usize) -> String {
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Desktop {
     props: HashMap<NodeId, HashMap<String, Value>>,
+    pub(crate) badge_accessibility: [Option<bool>; 3],
     titles: HashMap<String, String>,
     quit: bool,
 }
@@ -155,7 +159,7 @@ fn start_with(
     streams: i64,
     recordings: usize,
 ) -> Fixture {
-    start_with_store(home, settings, streams, recordings, |_| {})
+    start_with_store(home, settings, streams, recordings, Os::Linux, |_| {})
 }
 
 fn start_with_store(
@@ -163,6 +167,7 @@ fn start_with_store(
     settings: impl FnOnce(&mut iptv_settings::Settings),
     streams: i64,
     recordings: usize,
+    os: Os,
     prepare_store: impl FnOnce(&mut iptv_store_sqlite::Store),
 ) -> Fixture {
     let server = Server::start(&[(
@@ -271,7 +276,7 @@ fn start_with_store(
         config.app = Root::of::<iptv_app::App>().into();
     }
     config.viewport = Size::new(px(1280.0), px(720.0));
-    config.environment.os = nsh_core::platform::Os::Linux;
+    config.environment.os = os;
     config.environment.idiom = Idiom::Desktop;
     if std::env::var_os("PATINA_SCREENS_GATE_TEST").is_some() {
         crate::headless::configure_mobile_editor(&mut config);
@@ -309,6 +314,17 @@ fn start_with_store(
                     MountItem::Delete { id } => {
                         props.remove(id);
                         players.retain(|player| player != id);
+                    }
+                    MountItem::ViewProps { props, .. } => {
+                        if let Some(index) = props
+                            .test_id
+                            .as_deref()
+                            .and_then(|id| id.strip_prefix("player-info-badge-"))
+                            .and_then(|index| index.parse::<usize>().ok())
+                            .filter(|&index| index < observed.badge_accessibility.len())
+                        {
+                            observed.badge_accessibility[index] = Some(props.accessibility.hidden);
+                        }
                     }
                     MountItem::Command {
                         id,
@@ -2739,13 +2755,13 @@ fn mixed_settings_types_follow_registry() {
 }
 
 #[cfg(feature = "mixed-pilot")]
-#[test]
-fn mixed_player_info_actions_follow_focus_and_reject_retired_sessions() {
-    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
-        return;
-    }
-    let Some(home) = isolated!() else { return };
-    let mut fixture = start_with(
+fn start_mixed_player_info(home: crate::isolated::Home) -> Fixture {
+    let os = if cfg!(target_os = "macos") {
+        Os::MacOs
+    } else {
+        Os::Linux
+    };
+    start_with_store(
         home,
         |settings| {
             crate::browse_fixture::bind_ok_to_info_card(settings);
@@ -2756,7 +2772,19 @@ fn mixed_player_info_actions_follow_focus_and_reject_retired_sessions() {
         },
         3,
         0,
-    );
+        os,
+        |_| {},
+    )
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_player_info_actions_follow_focus_and_reject_retired_sessions() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_mixed_player_info(home);
     let app = &mut fixture.app;
     let seen = &fixture.seen;
     step(app.press("id:guide-ui >> text:Desk 01"));
@@ -2776,6 +2804,9 @@ fn mixed_player_info_actions_follow_focus_and_reject_retired_sessions() {
     let guide_action = "id:tsx-player-panel >> role:button[TV guide]";
     let more = "id:tsx-player-panel >> role:button[More controls]";
     step(app.wait_for(more));
+    let info = "id:tsx-player-info-header";
+    step(app.wait_for(&format!("{info} >> text:/Desk 01$/")));
+    assert_eq!(app.screen().count(info).unwrap(), 1);
     assert_eq!(app.screen().count("id:player-actions").unwrap(), 1);
     assert_eq!(app.screen().count("id:player-time-line").unwrap(), 1);
     step(app.press_key("right"));
@@ -2802,7 +2833,7 @@ fn mixed_player_info_actions_follow_focus_and_reject_retired_sessions() {
         |s| main_stream(s).ends_with("/2.m3u8"),
     );
     assert_eq!(initial.player(0), replaced.player(0));
-    step(app.wait_for("id:player-card >> text:/Desk 02$/"));
+    step(app.wait_for(&format!("{info} >> text:/Desk 02$/")));
     step(app.wait_for(more));
     if probe {
         step(app.press("id:player-panel-replay"));
@@ -2834,18 +2865,7 @@ fn secondary_info_panel_commands_follow_its_own_player() {
         return;
     }
     let Some(home) = isolated!() else { return };
-    let mut fixture = start_with(
-        home,
-        |settings| {
-            crate::browse_fixture::bind_ok_to_info_card(settings);
-            settings
-                .set("guide.after_choosing", Setting::choice("stay"))
-                .unwrap();
-            settings.set("guide.switch_delay", Setting::ms(0)).unwrap();
-        },
-        3,
-        0,
-    );
+    let mut fixture = start_mixed_player_info(home);
     let app = &mut fixture.app;
     let seen = &fixture.seen;
     play_then_guide(app, seen, 1);
@@ -2866,6 +2886,12 @@ fn secondary_info_panel_commands_follow_its_own_player() {
     let saved = format!("{panel} >> id:player-panel-saved");
     let controls = "id:auxiliary-player-1 >> id:player-controls >> text:Picture size · Normal";
     step(app.wait_for(&more));
+    let body = "id:auxiliary-player-1 >> id:tsx-player-info-header";
+    step(app.wait_for(&format!("{body} >> text:/Desk 06$/")));
+    let timeline = "id:auxiliary-player-1 >> id:player-time-line";
+    step(app.wait_for(timeline));
+    let timeline_node = app.screen().id(timeline).unwrap();
+    let main_opens = iptv_app::player_opens(0);
     step(app.press(&save));
     step(app.wait_for(&saved));
 
@@ -2878,12 +2904,16 @@ fn secondary_info_panel_commands_follow_its_own_player() {
     );
     assert_eq!(initial.player(1), peer_retune.player(1));
     assert!(main_stream(&peer_retune).ends_with("/1.m3u8"));
-    step(app.wait_for("id:auxiliary-player-1 >> id:player-card >> text:/Desk 07$/"));
+    assert_eq!(initial.player(0), peer_retune.player(0));
+    assert_eq!(iptv_app::player_opens(0), main_opens);
+    step(app.wait_for(&format!("{body} >> text:/Desk 07$/")));
+    assert_eq!(app.screen().id(timeline), Ok(timeline_node));
     step(app.press(&replay));
     step(app.wait_for(&format!("{panel} >> id:player-panel-stale-version")));
 
     step(app.press(&save));
     step(app.wait_for(&saved));
+    let peer_opens = iptv_app::player_opens(1);
     step(app.press("id:app-ui >> id:guide-ui >> text:Desk 03"));
     let main_retune = seen.wait(
         app,
@@ -2893,9 +2923,63 @@ fn secondary_info_panel_commands_follow_its_own_player() {
     );
     assert_eq!(peer_retune.player(1), main_retune.player(1));
     assert!(surface_stream(&main_retune, 1).ends_with("/7.m3u8"));
+    assert_eq!(iptv_app::player_opens(1), peer_opens);
+    step(app.wait_for(&format!("{body} >> text:/Desk 07$/")));
+    assert_eq!(app.screen().id(timeline), Ok(timeline_node));
+    assert!(
+        !app.screen()
+            .matches(&format!("{body} >> text:/Desk 03$/"))
+            .unwrap()
+    );
     step(app.wait_for(&saved));
     step(app.press(&replay));
     step(app.wait_for(controls));
+    step(app.press_key("escape"));
+    step(app.wait_for_gone(controls, Duration::from_secs(2)));
+
+    let main_opens = iptv_app::player_opens(0);
+    app.engine().control().dispatch_event(
+        main_retune.player(1).unwrap(),
+        EventKind::NativeEvent,
+        EventPayload::Native {
+            name: "error".into(),
+            data: json!({ "code": "ERROR_CODE_HTTPS_DOWNGRADE" }),
+        },
+    );
+    let peer_retry = "id:auxiliary-player-1 >> id:tsx-player-status >> id:player-retry";
+    step(app.wait_for(peer_retry));
+    assert_eq!(
+        app.screen()
+            .count("id:tsx-player-status >> id:player-retry")
+            .unwrap(),
+        1
+    );
+    step(app.press(peer_retry));
+    step(app.wait_for_gone(peer_retry, Duration::from_secs(5)));
+    step(app.wait_outside(
+        "retry reopens only the peer player",
+        Duration::from_secs(5),
+        || iptv_app::player_opens(1) > peer_opens,
+    ));
+    assert_eq!(iptv_app::player_opens(0), main_opens);
+
+    step(app.press_window_close("player-window-1"));
+    step(app.wait_for_gone("id:auxiliary-player-1", Duration::from_secs(5)));
+    seen.wait(
+        app,
+        "the peer window releases its player",
+        Duration::from_secs(5),
+        |s| s.player(1).is_none() && !iptv_app::player_has_source(1),
+    );
+    step(app.set_environment("a desktop", |e| e.idiom = Idiom::Desktop));
+    open_in_new_window(app, 8, 1);
+    let reopened = seen.wait(
+        app,
+        "Desk 08 plays in the reopened peer window",
+        Duration::from_secs(5),
+        |s| surface_stream(s, 1).ends_with("/8.m3u8"),
+    );
+    assert_ne!(initial.player(1).unwrap(), reopened.player(1).unwrap());
 }
 
 #[cfg(feature = "mixed-pilot")]
@@ -3658,6 +3742,7 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
         |_| {},
         3,
         2,
+        Os::Linux,
         |store| {
             assert!(
                 store

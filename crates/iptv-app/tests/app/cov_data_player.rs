@@ -624,24 +624,50 @@ fn a_replaced_source_cannot_change_desktop_stream_information() {
         "size",
         json!({ "token": current, "width": 1920, "height": 1080 }),
     );
+    step(app.press_key("i"));
+    let header = if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        "id:tsx-player-info-header"
+    } else {
+        CARD
+    };
+    step(app.wait_for(header));
+    let timeline = "id:player-card >> id:player-time-line";
+    step(app.wait_for(timeline));
+    let timeline_node = app.screen().id(timeline).unwrap();
+    step(app.wait_for(&format!("{header} >> text:FHD")));
+    let reported = published.wait(
+        app,
+        "the three badge accessibility properties are published",
+        Duration::from_secs(5),
+        |state| state.badge_accessibility.iter().all(Option::is_some),
+    );
+    assert_eq!(
+        reported.badge_accessibility,
+        [Some(false), Some(true), Some(true)]
+    );
     send(
         app,
         "format",
         json!({ "token": current, "fps": 50.0, "channels": 6 }),
     );
-    step(app.press_key("i"));
     let current_badges = ["FHD", "50 fps", "5.1"];
     for badge in current_badges {
-        step(app.wait_for(&format!("{CARD} >> text:{badge}")));
+        step(app.wait_for(&format!("{header} >> text:{badge}")));
     }
+    published.wait(
+        app,
+        "the newly populated badges are exposed to accessibility",
+        Duration::from_secs(5),
+        |state| state.badge_accessibility == [Some(false); 3],
+    );
 
     send(app, "size", held_size);
     send(app, "format", held_format);
     let retired_badges = ["SD", "25 fps", "Stereo"];
     assert_eq!(
         (
-            current_badges.map(|badge| seen(app, &format!("{CARD} >> text:{badge}"))),
-            retired_badges.map(|badge| seen(app, &format!("{CARD} >> text:{badge}"))),
+            current_badges.map(|badge| seen(app, &format!("{header} >> text:{badge}"))),
+            retired_badges.map(|badge| seen(app, &format!("{header} >> text:{badge}"))),
         ),
         ([true; 3], [false; 3]),
         "size, frame rate and audio layout still describe the replacement source",
@@ -658,8 +684,9 @@ fn a_replaced_source_cannot_change_desktop_stream_information() {
         json!({ "token": current, "fps": 60.0, "channels": 8 }),
     );
     for badge in ["4K", "60 fps", "7.1"] {
-        step(app.wait_for(&format!("{CARD} >> text:{badge}")));
+        step(app.wait_for(&format!("{header} >> text:{badge}")));
     }
+    assert_eq!(app.screen().id(timeline), Ok(timeline_node));
 }
 
 #[test]

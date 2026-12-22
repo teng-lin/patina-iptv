@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source mixed/env.sh
-unset PATINA_LAB_SLOTS
+unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO
 bin=$(app_binary target/mixed/build.jsonl)
 dir="$PWD/target/pilot-results"
 mkdir -p "$dir"
@@ -396,6 +396,18 @@ for platform in ipad android; do
         if [ "$slot" = toast ]; then selector='id:tsx-toast-host >> id:tsx-toast >> text:9'; fi
         grep -Fq "\`$selector\` showing never happened" "$omitted.log"
     done
+    sed '/^[[:space:]]*renderPlayerInfo={/d' mixed/MobileScreens.tsx >"$playback_dir/MobileScreens.tsx"
+    omitted="$playback_dir/no-renderPlayerInfo-$platform"
+    "$cli" build "$playback_dir/$entry" -o "$omitted"
+    if IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
+        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+        "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+        echo "Missing renderPlayerInfo escaped $platform mounted workflow verification" >&2
+        exit 1
+    fi
+    grep -Fq "\`id:tsx-player-info-header\` showing never happened" "$omitted.log"
+    IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 PATINA_NATIVE_PLAYER_INFO=1 \
+        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
     # A full bundle with the lab expectation cleared is not a native
     # fallback. Require the explicit renderer-absence assertion to reject it.
     full="$PWD/target/mixed/mobile/bundle.js"
@@ -406,7 +418,7 @@ for platform in ipad android; do
         exit 1
     fi
     grep -Fq 'native fallback must not mount TSX play bar' "$playback_dir/false-native-$platform.log"
-    sed '/^[[:space:]]*playBar={/d; /^[[:space:]]*playerPanel={/d; /^[[:space:]]*toast={/d' mixed/MobileScreens.tsx >"$playback_dir/MobileScreens.tsx"
+    sed '/^[[:space:]]*playBar={/d; /^[[:space:]]*playerPanel={/d; /^[[:space:]]*renderPlayerInfo={/d; /^[[:space:]]*toast={/d' mixed/MobileScreens.tsx >"$playback_dir/MobileScreens.tsx"
     omitted="$playback_dir/native-$platform"
     "$cli" build "$playback_dir/$entry" -o "$omitted"
     env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \

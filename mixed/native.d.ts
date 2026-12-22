@@ -787,6 +787,31 @@ export interface PlayBarSelection {
   action: number;
 }
 
+export interface PlayerInfoFooter {
+  next?: string | null;
+  rates?: string | null;
+}
+
+/** Read-only copy from the window's Panels store. The logo loader and the transport-driven timeline stay in the native card between these sections. */
+export interface PlayerInfoFrame {
+  header?: PlayerInfoHeader | null;
+  footer?: PlayerInfoFooter | null;
+  detailSize: number;
+  titleSize: number;
+  badgeSize: number;
+}
+
+export interface PlayerInfoHeader {
+  channel: string;
+  channelLines: number;
+  title: string;
+  titleLines: number;
+  game?: string | null;
+  kickoff?: string | null;
+  badges: (string)[];
+  showBadges: boolean;
+}
+
 export interface PlayerPanelAction {
   action: number;
   label: string;
@@ -1298,6 +1323,7 @@ export interface MixedRootProps extends ComponentHostProps {
   renderMissingFavoritesBanner?: (value: MissingFavoritesBannerFrame) => JSX.Element;
   renderExitConfirmation?: (value: PassiveToastFrame) => JSX.Element;
   renderPlayerStatus?: (value: PlayerStatusFrame) => JSX.Element;
+  renderPlayerInfo?: (value: PlayerInfoFrame) => JSX.Element;
   guideSources?: JSX.Element;
   guideSourcesModal?: JSX.Element;
   peerGuideSources?: JSX.Element;
