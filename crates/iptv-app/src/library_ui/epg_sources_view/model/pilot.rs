@@ -9,17 +9,21 @@ use nsh_core::prelude::*;
 
 use super::super::{hint_for, time_label, words};
 use super::{Action, Model};
-use crate::kit::guide_source::{js_masked_link, js_title};
+use crate::kit::guide_source::{LinkDisplay, title_with};
 use crate::kit::i18n::{tr, trf};
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Projection {
     pub(crate) frame: GuideSourcesFrame,
     actions: Vec<Action>,
+    interactive: bool,
 }
 
 impl Projection {
     pub(crate) fn resolve(&self, index: u32) -> Option<impl FnOnce(Model) + use<>> {
+        if !self.interactive {
+            return None;
+        }
         let action = self.actions.get(index.checked_sub(1)? as usize)?.clone();
         Some(move |model: Model| model.apply(action))
     }
@@ -66,6 +70,7 @@ impl Model {
         let Some(view) = store.view() else {
             return Projection::default();
         };
+        let interactive = self.interactive();
         let back_controls = self.back_controls.get();
         let keys_shown = self.keys_shown.get();
 
@@ -75,7 +80,7 @@ impl Model {
             u32::try_from(actions.len()).expect("guide sources action count fits in u32")
         };
 
-        let header_hidden = view.layer != Layer::List;
+        let header_hidden = !interactive || view.layer != Layer::List;
         let (close_label, close) = if back_controls && !header_hidden {
             (tr("Close").to_owned(), register(Action::Close))
         } else {
@@ -103,18 +108,21 @@ impl Model {
             ..GuideSourcesFrame::default()
         };
 
+        if !interactive {
+            return Projection {
+                frame,
+                actions,
+                interactive,
+            };
+        }
+
         match view.layer {
             Layer::Actions { feed, focus } => {
                 if let Some((line, acts)) = store.line_and_acts(feed) {
-                    let who = if line.source.is_provider() {
-                        tr("From the provider")
-                    } else {
-                        tr("Added by you")
-                    };
                     frame.modal_kind = "actions".to_owned();
-                    frame.modal_title = js_title(&line.source);
+                    frame.modal_title = title_with(&line.source, LinkDisplay::OriginOnly);
                     frame.modal_subtitle =
-                        format!("{who} · {}", js_masked_link(line.source.url.expose()));
+                        words::origin_with(&line.source, LinkDisplay::OriginOnly);
                     let now = store.wall_unix();
                     frame.modal_status = words::status(&line, |at| time_label(store, now, at)).0;
                     frame.dismiss = register(Action::DismissSheet);
@@ -142,7 +150,7 @@ impl Model {
             }
             Layer::Confirm { feed, remove } => {
                 if let Some((line, _)) = store.line_and_acts(feed) {
-                    let display_name = js_title(&line.source);
+                    let display_name = title_with(&line.source, LinkDisplay::OriginOnly);
                     frame.modal_kind = "confirm".to_owned();
                     frame.modal_title =
                         trf("Remove “{name}”?", &[("name", (&display_name).into())]);
@@ -207,6 +215,10 @@ impl Model {
             Layer::List | Layer::Reuse { .. } => {}
         }
 
-        Projection { frame, actions }
+        Projection {
+            frame,
+            actions,
+            interactive,
+        }
     }
 }

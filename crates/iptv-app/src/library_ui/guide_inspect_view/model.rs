@@ -36,11 +36,15 @@ impl Model {
     }
 
     pub(crate) fn visible(self) -> bool {
+        self.store.is_open()
+    }
+
+    pub(crate) fn interactive(self) -> bool {
         self.store.is_open() && !self.covered.get()
     }
 
     pub(crate) fn apply(self, action: Action) {
-        if !self.visible() {
+        if !self.interactive() {
             return;
         }
         match action {

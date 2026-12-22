@@ -5,57 +5,18 @@
 //! Keeps source IDs, credentials, file paths, and text-entry inputs private on
 //! the Rust side. Action indices are scoped to a single projection.
 
-use iptv_library::{Playlist, SourceId};
-use iptv_presentation::library::details::{Form, Param};
+use iptv_library::SourceId;
+use iptv_presentation::library::details::Param;
 use iptv_presentation::library::playlists::{Act, Item, Layer, Only};
-use iptv_presentation::wizard::Shown;
 use nsh_core::prelude::*;
 
 use super::yes_no;
 use crate::kit::facts::Kit;
-use crate::kit::guide_source::js_masked_link;
+use crate::kit::guide_source::LinkDisplay;
 use crate::kit::i18n::{tr, trf};
 use crate::kit::playlists_words::{self as words, PlaylistActivity};
 use crate::kit::wizard_words;
 use crate::stores::playlists::PlaylistsStore;
-
-fn js_guide_line(p: &Playlist) -> String {
-    let on: Vec<_> = p.guides.iter().filter(|g| g.enabled).collect();
-    let from = match (on.as_slice(), p.guides.len()) {
-        (_, 0) => tr("none").to_owned(),
-        ([], _) => tr("all sources switched off").to_owned(),
-        ([one], 1) if one.is_provider() => tr("the provider's own").to_owned(),
-        ([one], _) => one
-            .name
-            .clone()
-            .unwrap_or_else(|| js_masked_link(one.url.expose())),
-        (on, all) if on.len() == all => trf(
-            "{count, plural, one {# source} other {# sources}}",
-            &[("count", all.into())],
-        ),
-        (on, all) => trf(
-            "{on} of {all} sources",
-            &[("on", on.len().into()), ("all", all.into())],
-        ),
-    };
-    let guide = trf("Guide: {source}", &[("source", (&from).into())]);
-    if p.guide_failed {
-        format!("{guide} · {}", tr("did not load last time"))
-    } else {
-        guide
-    }
-}
-
-fn js_param_value(form: &Form, p: Param) -> String {
-    let value = form.value(p);
-    if p.field().is_masked(Shown::Form) {
-        "••••••••".to_owned()
-    } else if p.is_link() {
-        js_masked_link(&value)
-    } else {
-        value
-    }
-}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Model {
@@ -342,7 +303,8 @@ impl Model {
                         (
                             p.map(|p| p.name.clone()).unwrap_or_default(),
                             p.map(words::summary).unwrap_or_default(),
-                            p.map(js_guide_line).unwrap_or_default(),
+                            p.map(|p| words::guide_line_with(p, LinkDisplay::OriginOnly))
+                                .unwrap_or_default(),
                             s.notice()
                                 .map(|n| words::notice(n).to_owned())
                                 .unwrap_or_default(),
@@ -450,7 +412,7 @@ impl Model {
                                 (
                                     p,
                                     words::param(p).to_owned(),
-                                    js_param_value(f, p),
+                                    words::param_value_with(f, p, LinkDisplay::OriginOnly),
                                     err,
                                     focus == Some(p) && keys_shown,
                                 )

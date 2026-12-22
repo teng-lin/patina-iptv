@@ -3,11 +3,28 @@
 //! Used by both `epg_sources_view` and the Guide Assign live port so neither
 //! imports a sibling feature page.
 
+#[cfg(feature = "mixed-screens")]
+use iptv_core::add_playlist::{UrlScheme, url_origin, validate_url};
 use iptv_library::GuideSource;
 use iptv_library::inspection::InspectionError;
 use iptv_presentation::wizard::FieldError;
 
 use crate::kit::i18n::{tr, trf};
+
+/// How much of a source URL may be shown in a display surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LinkDisplay {
+    /// Native display: strips userinfo, masks query values, preserves host and path.
+    Native,
+    /// Origin-only display for mixed TSX frames: only validated `http`/`https`
+    /// origin via `iptv_core::add_playlist::url_origin`; malformed or incomplete
+    /// inputs fail closed to `•••`.
+    #[cfg(feature = "mixed-screens")]
+    OriginOnly,
+}
+
+#[cfg(feature = "mixed-screens")]
+const REDACTED_LINK: &str = "•••";
 
 /// Shared validation message for URL, port, and MAC input fields.
 pub(crate) fn field_error(error: FieldError) -> &'static str {
@@ -69,8 +86,17 @@ pub(crate) fn masked_link(link: &str) -> String {
     shown
 }
 
-/// A guide source's title: its name, else where it comes from.
-pub(crate) fn title(s: &GuideSource) -> String {
+/// Formats a link according to `display`.
+pub(crate) fn format_link(link: &str, display: LinkDisplay) -> String {
+    match display {
+        LinkDisplay::Native => masked_link(link),
+        #[cfg(feature = "mixed-screens")]
+        LinkDisplay::OriginOnly => origin_only_link(link),
+    }
+}
+
+/// A guide source's title: its name, else where it comes from formatted with `display`.
+pub(crate) fn title_with(s: &GuideSource, display: LinkDisplay) -> String {
     match (&s.name, s.provider_index) {
         (Some(name), _) => name.clone(),
         (None, Some(0)) => tr("The provider's guide").to_owned(),
@@ -78,90 +104,140 @@ pub(crate) fn title(s: &GuideSource) -> String {
             "The provider's guide {number}",
             &[("number", (n + 1).into())],
         ),
-        (None, None) => masked_link(s.url.expose()),
+        (None, None) => format_link(s.url.expose(), display),
     }
 }
 
-/// Minimized URL formatting for TSX projections: keeps only `scheme://host[:port]`
-/// and collapses any non-root path or query string into `/•••` so path-embedded
-/// tokens/credentials, userinfo, query keys/values, and fragments never cross into JS.
+/// A guide source's title: its name, else where it comes from.
+pub(crate) fn title(s: &GuideSource) -> String {
+    title_with(s, LinkDisplay::Native)
+}
+
+/// Fail-closed origin-only URL formatting for TSX projections: validates an
+/// `http`/`https` URL with `iptv_core::add_playlist::validate_url`, rejects
+/// backslashes, nested `://`, control characters, or malformed multi-`@`
+/// authorities, and delegates origin formatting to `iptv_core::add_playlist::url_origin`.
+/// Incomplete or malformed inputs fail closed to `•••` so raw fragments or
+/// credentials never cross into JS.
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn js_masked_link(link: &str) -> String {
+fn origin_only_link(link: &str) -> String {
     let trimmed = link.trim();
     if trimmed.is_empty() {
         return String::new();
     }
-    let (scheme, rest) = trimmed.split_once("://").unwrap_or(("", trimmed));
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, tail) = rest.split_at(end);
-    let host = authority.rsplit('@').next().unwrap_or("");
-    let (path_and_query, _) = tail.split_once('#').unwrap_or((tail, ""));
-    let (path, query) = path_and_query
-        .split_once('?')
-        .unwrap_or((path_and_query, ""));
-    let has_hidden_tail = (!path.is_empty() && path != "/") || !query.is_empty();
-    let mut shown = if scheme.is_empty() {
-        host.to_owned()
-    } else {
-        format!("{scheme}://{host}")
+    if trimmed.contains('\\')
+        || trimmed.chars().any(char::is_control)
+        || validate_url(trimmed, UrlScheme::Required).is_err()
+    {
+        return REDACTED_LINK.to_owned();
+    }
+    let Some((_, rest)) = trimmed.split_once("://") else {
+        return REDACTED_LINK.to_owned();
     };
-    if has_hidden_tail && !host.is_empty() {
-        shown.push_str("/•••");
+    if rest.contains("://") {
+        return REDACTED_LINK.to_owned();
     }
-    shown
-}
-
-/// Guide source title for TSX projections: never sends URL paths or query keys to JS.
-#[cfg(feature = "mixed-screens")]
-pub(crate) fn js_title(s: &GuideSource) -> String {
-    match (&s.name, s.provider_index) {
-        (Some(name), _) => name.clone(),
-        (None, Some(0)) => tr("The provider's guide").to_owned(),
-        (None, Some(n)) => trf(
-            "The provider's guide {number}",
-            &[("number", (n + 1).into())],
-        ),
-        (None, None) => js_masked_link(s.url.expose()),
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.matches('@').count() > 1 {
+        return REDACTED_LINK.to_owned();
     }
+    url_origin(trimmed)
 }
 
 #[cfg(all(test, feature = "mixed-screens"))]
 mod tests {
-    use super::{js_masked_link, masked_link};
+    use super::{LinkDisplay, REDACTED_LINK, format_link, masked_link};
 
     #[test]
-    fn js_masked_link_redacts_path_tokens_credentials_query_keys_and_fragments() {
+    fn origin_only_link_redacts_valid_urls_and_preserves_native_masked_link() {
         assert_eq!(
-            js_masked_link(
-                "https://acct:s3cr3t@provider.example.test:8443/api/pathTok77/epg.xml?token=priv99#frag"
+            format_link(
+                "https://acct:s3cr3t@provider.example.test:8443/api/pathTok77/epg.xml?token=priv99#frag",
+                LinkDisplay::OriginOnly,
             ),
-            "https://provider.example.test:8443/•••"
+            "https://provider.example.test:8443/…"
         );
         assert_eq!(
-            js_masked_link("https://provider.example.test/get/myuser/mypass/list.m3u"),
-            "https://provider.example.test/•••"
+            format_link(
+                "https://provider.example.test/get/myuser/mypass/list.m3u",
+                LinkDisplay::OriginOnly,
+            ),
+            "https://provider.example.test/…"
         );
         assert_eq!(
-            js_masked_link("http://provider.example.test/?api_key=secret"),
-            "http://provider.example.test/•••"
+            format_link(
+                "http://provider.example.test/?api_key=secret",
+                LinkDisplay::OriginOnly,
+            ),
+            "http://provider.example.test/…"
         );
         assert_eq!(
-            js_masked_link("http://provider.example.test"),
+            format_link("http://provider.example.test", LinkDisplay::OriginOnly),
             "http://provider.example.test"
         );
         assert_eq!(
-            js_masked_link("http://provider.example.test/"),
-            "http://provider.example.test"
+            format_link("http://provider.example.test/", LinkDisplay::OriginOnly),
+            "http://provider.example.test/…"
         );
         assert_eq!(
-            js_masked_link("panel.example.test/secret/path?a=1"),
-            "panel.example.test/•••"
+            format_link("http://[::1]:8080/secret/epg.xml", LinkDisplay::OriginOnly),
+            "http://[::1]:8080/…"
         );
-        assert_eq!(js_masked_link(""), "");
+        assert_eq!(format_link("", LinkDisplay::OriginOnly), "");
+        assert_eq!(format_link("   ", LinkDisplay::OriginOnly), "");
         // Native masked_link behavior remains unchanged.
         assert_eq!(
             masked_link("http://guide.example.test:8080/xmltv.php?username=u1&password=p1"),
             "http://guide.example.test:8080/xmltv.php?username=•••&password=•••"
         );
+    }
+
+    #[test]
+    fn origin_only_link_fails_closed_on_malformed_or_incomplete_inputs() {
+        let malformed = [
+            // Missing scheme / bare credentials / raw userinfo
+            "panel.example.test/secret/path?a=1",
+            "s3cr3tTok3n",
+            "acct:s3cr3t",
+            "acct:12345",
+            "acct:s3cr3t@provider.example.test/epg.xml",
+            "acct:s3cr3t@",
+            "https://acct:s3cr3t@",
+            "https://acct:s3cr3t",
+            "https://user:p@ss@provider.example.test/epg.xml",
+            // Unexpected scheme prefixes
+            "ftp://acct:s3cr3t@provider.example.test/epg.xml",
+            "file:///Users/private/secret.m3u",
+            "secret:tok://provider.example.test/a",
+            "javascript:alert(s3cr3t)",
+            "mailto:acct:s3cr3t@provider.example.test",
+            "data:text/plain,s3cr3t",
+            "http:/provider.example.test/secret",
+            // Nested ://
+            "https://secret://provider.example.test/a",
+            "https://acct:s3cr3t@http://provider.example.test/a",
+            "https://provider.example.test/http://nested.example.test/secret",
+            // Backslashes
+            r"C:\Users\private\secret.m3u",
+            r"https:\\acct:s3cr3t@provider.example.test\secret",
+            r"https://provider.example.test\secret",
+            r"https://acct:s3cr3t\@provider.example.test/a",
+            // Incomplete / invalid host, port, whitespace, control chars
+            "http://",
+            "https://",
+            "http://:8080/secret",
+            "http://provider.example.test:99999/secret",
+            "http://provider.example.test:badport/secret",
+            "http://provider.example.test /secret",
+            "http://[2001:db8::1/secret",
+            "https://provider.example.test/\0secret",
+        ];
+        for raw in malformed {
+            assert_eq!(
+                format_link(raw, LinkDisplay::OriginOnly),
+                REDACTED_LINK,
+                "malformed input must fail closed: {raw:?}"
+            );
+        }
     }
 }

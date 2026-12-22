@@ -717,7 +717,7 @@ mod tests {
         assert!(
             actions
                 .sheet_detail
-                .contains("https://guide.example.test/•••")
+                .contains("https://guide.example.test/…")
         );
         let actions_debug = format!("{actions:?}");
         for forbidden in [
@@ -753,7 +753,7 @@ mod tests {
             details
                 .sheet_fields
                 .iter()
-                .any(|f| f.value == "https://m3u.example.test/•••"),
+                .any(|f| f.value == "https://m3u.example.test/…"),
             "expected minimized origin in Details field, got {:?}",
             details.sheet_fields
         );
@@ -768,5 +768,119 @@ mod tests {
         }
 
         owner.dispose();
+
+        // Malformed or incomplete URLs fail closed in PlaylistsFrame Actions and Details.
+        for (guide_raw, detail_raw) in [
+            (
+                "secret:tok://guide.example.test/epg.xml",
+                "https://nested://m3u.example.test/list.m3u",
+            ),
+            (
+                r"https://acct:s3cr3t\@guide.example.test/epg.xml",
+                "acct:s3cr3t@m3u.example.test/list.m3u",
+            ),
+            (r"C:\Users\private\epg.xml", "https://acct:s3cr3t"),
+        ] {
+            let state = Rc::new(FakePlaylistsState::default());
+            let mut p = sample_playlist(2, "Malformed");
+            p.guides.push(GuideSource {
+                feed: FeedId(99),
+                provider_index: None,
+                url: SecretUrl::new(guide_raw),
+                name: None,
+                enabled: true,
+                shift_minutes: 0,
+            });
+            state.playlists.borrow_mut().push(p);
+            let detail = Source {
+                name: "Malformed".to_owned(),
+                config: SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new(detail_raw),
+                    user_agent: None,
+                    referrer: None,
+                    origin: None,
+                }),
+            };
+            let (owner, store) = create_root(|| {
+                let store = PlaylistsStore::new(
+                    DetailsPort {
+                        inner: FakePlaylistsPort {
+                            state: Rc::clone(&state),
+                        },
+                        detail,
+                    },
+                    ReadyTasks,
+                    NoKeyboard,
+                    PlaylistsHooks {
+                        request_settings_access: Rc::new(|done| done()),
+                        settings_guarded: Rc::new(|done| done()),
+                        picks_files: Rc::new(|| true),
+                        wizard_is_open: Rc::new(|| false),
+                        open_add_wizard: Rc::new(|| {}),
+                        open_custom_groups: Rc::new(|_| {}),
+                        open_epg_sources: Rc::new(|_| {}),
+                        open_organization: Rc::new(|_| {}),
+                        open_playlist_order: Rc::new(|_| {}),
+                        return_to_browse: Rc::new(|| {}),
+                    },
+                );
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+                bind(0, Model::mount(store, kit, || false), TouchHook::new(|| {}));
+                store
+            });
+            store.sync_library(LibrarySync {
+                shown: Some(SourceId(2)),
+                all: false,
+                activity: BTreeMap::new(),
+            });
+            store.open();
+            store.tap(Item::Playlist(SourceId(2)));
+            let actions = current_frame(0);
+            assert_eq!(actions.sheet_detail, "Guide: •••", "guide={guide_raw:?}");
+            let actions_debug = format!("{actions:?}");
+            for forbidden in [
+                "acct",
+                "s3cr3t",
+                "secret",
+                "tok",
+                "private",
+                "guide.example.test",
+            ] {
+                assert!(
+                    !actions_debug.contains(forbidden),
+                    "malformed PlaylistsFrame actions leaked {forbidden:?} for {guide_raw:?}: {actions_debug}"
+                );
+            }
+
+            let details_act = actions
+                .sheet_actions
+                .iter()
+                .find(|a| a.title == "Playlist link")
+                .expect("Playlist link action")
+                .action;
+            dispatch(PlaylistsCommand {
+                surface: actions.surface,
+                mount: actions.mount,
+                version: actions.version,
+                action: details_act,
+            });
+            let details = current_frame(0);
+            assert!(
+                details.sheet_fields.iter().any(|f| f.value == "•••"),
+                "expected fail-closed placeholder for {detail_raw:?}, got {:?}",
+                details.sheet_fields
+            );
+            let details_debug = format!("{details:?}");
+            for forbidden in ["acct", "s3cr3t", "nested", "m3u.example.test", "list.m3u"] {
+                assert!(
+                    !details_debug.contains(forbidden),
+                    "malformed PlaylistsFrame details leaked {forbidden:?} for {detail_raw:?}: {details_debug}"
+                );
+            }
+            owner.dispose();
+        }
     }
 }
