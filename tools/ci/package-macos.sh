@@ -62,6 +62,12 @@ python3 tools/ci/check-notices.py "$app" mpv-runtime/components.json
 # A package without the VPN engine (or with a broken one) fails here, as Linux's does.
 python3 tools/ci/check-macos-engine.py "$app"
 codesign --verify --deep --strict "$app"
+renderer=${PATINA_MACOS_RENDERER-mixed-screens}
+verify_args=(verify "$renderer" "$app")
+if [ "$renderer" = mixed-screens ] && [ -d target/package/release-host ]; then
+  verify_args+=(--evidence target/package/release-host)
+fi
+python3 tools/ci/macos-release-host.py "${verify_args[@]}"
 python3 - "$app" <<'PY'
 from pathlib import Path
 import os

@@ -26,7 +26,7 @@ fn embedded_bundle() -> platform::Bundle {
 }
 
 #[cfg(all(
-    not(patina_linux_release_host),
+    not(any(patina_linux_release_host, patina_macos_release_host)),
     any(target_os = "linux", target_os = "macos", windows)
 ))]
 fn app_source() -> platform::AppSource {
@@ -40,19 +40,31 @@ fn app_source() -> platform::AppSource {
     }
 }
 
-// The packaged candidate uses the same identity, window options, URL schemes,
-// asset directory, limits and login-item semantics as the pinned NSH Linux
-// release runner. Its renderer remains a compile-time choice, and missing
-// package metadata is fatal.
-#[cfg(all(target_os = "linux", patina_linux_release_host))]
-fn linux_release_options() -> Result<(platform::AppOptions, String), String> {
-    let executable = std::env::current_exe()
-        .and_then(|path| path.canonicalize())
-        .map_err(|error| error.to_string())?;
-    let directory = executable
-        .parent()
-        .ok_or("missing package directory")?
-        .join("nsh");
+// Shared package metadata validation and option parsing for packaged Linux and
+// macOS release hosts. Both keep OS-specific directory layout, AppOptions and
+// URL scheme plumbing in their own callers.
+#[cfg(any(
+    all(target_os = "linux", patina_linux_release_host),
+    all(target_os = "macos", patina_macos_release_host)
+))]
+struct PackagedReleaseConfig {
+    title: String,
+    app_id: String,
+    size: (i32, i32),
+    appearance: platform::Appearance,
+    schemes: Vec<String>,
+    assets_dir: std::path::PathBuf,
+    window_json: String,
+}
+
+#[cfg(any(
+    all(target_os = "linux", patina_linux_release_host),
+    all(target_os = "macos", patina_macos_release_host)
+))]
+fn load_packaged_release_config(
+    directory: &std::path::Path,
+    extra_unsupported: &[&str],
+) -> Result<PackagedReleaseConfig, String> {
     let info: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(directory.join("app.json")).map_err(|error| error.to_string())?,
     )
@@ -71,7 +83,10 @@ fn linux_release_options() -> Result<(platform::AppOptions, String), String> {
         "singleInstance",
         "application",
         "links",
-    ] {
+    ]
+    .into_iter()
+    .chain(extra_unsupported.iter().copied())
+    {
         if info.get(key).is_some() {
             return Err(format!("unsupported package option {key}"));
         }
@@ -113,22 +128,47 @@ fn linux_release_options() -> Result<(platform::AppOptions, String), String> {
     };
     let size = (dimension("width")?, dimension("height")?);
     let window_json = serde_json::to_string(window).map_err(|error| error.to_string())?;
+    Ok(PackagedReleaseConfig {
+        title: info["name"]
+            .as_str()
+            .ok_or("missing package name")?
+            .to_owned(),
+        app_id: info["id"].as_str().ok_or("missing package id")?.to_owned(),
+        size,
+        appearance,
+        schemes,
+        assets_dir: directory.join("assets"),
+        window_json,
+    })
+}
+
+// The packaged candidate uses the same identity, window options, URL schemes,
+// asset directory, limits and login-item semantics as the pinned NSH Linux
+// release runner. Its renderer remains a compile-time choice, and missing
+// package metadata is fatal.
+#[cfg(all(target_os = "linux", patina_linux_release_host))]
+fn linux_release_options() -> Result<(platform::AppOptions, String), String> {
+    let executable = std::env::current_exe()
+        .and_then(|path| path.canonicalize())
+        .map_err(|error| error.to_string())?;
+    let directory = executable
+        .parent()
+        .ok_or("missing package directory")?
+        .join("nsh");
+    let config = load_packaged_release_config(&directory, &[])?;
     Ok((
         platform::AppOptions {
-            title: info["name"]
-                .as_str()
-                .ok_or("missing package name")?
-                .to_owned(),
-            app_id: info["id"].as_str().ok_or("missing package id")?.to_owned(),
-            size,
-            appearance,
-            schemes,
-            asset_base: Some(platform::AssetBase::Directory(directory.join("assets"))),
+            title: config.title,
+            app_id: config.app_id,
+            size: config.size,
+            appearance: config.appearance,
+            schemes: config.schemes,
+            asset_base: Some(platform::AssetBase::Directory(config.assets_dir)),
             limits: platform::Limits::standalone(),
             login_item: true,
             ..Default::default()
         },
-        window_json,
+        config.window_json,
     ))
 }
 
@@ -169,11 +209,60 @@ fn main() -> impl std::process::Termination {
     code
 }
 
+// The packaged macOS host uses the same identity, appearance, window options,
+// URL schemes, asset directory, limits and login-item semantics as the pinned
+// NSH macOS release runner. Its renderer remains a compile-time choice, and
+// missing package metadata is fatal.
+#[cfg(all(target_os = "macos", patina_macos_release_host))]
+fn macos_release_options() -> Result<(platform::AppOptions, Vec<String>, String), String> {
+    let executable = std::env::current_exe()
+        .and_then(|path| path.canonicalize())
+        .map_err(|error| error.to_string())?;
+    let directory = executable
+        .parent()
+        .and_then(|macos| macos.parent())
+        .ok_or("missing app bundle directory")?
+        .join("Resources")
+        .join("nsh");
+    let config = load_packaged_release_config(&directory, &["activationPolicy"])?;
+    Ok((
+        platform::AppOptions {
+            title: config.title,
+            app_id: config.app_id,
+            size: config.size,
+            appearance: config.appearance,
+            asset_base: Some(platform::AssetBase::Directory(config.assets_dir)),
+            limits: platform::Limits::standalone(),
+            login_item: true,
+            ..Default::default()
+        },
+        config.schemes,
+        config.window_json,
+    ))
+}
+
 #[cfg(target_os = "macos")]
 fn main() -> impl std::process::Termination {
     iptv_app::install_diagnostics();
     iptv_app::exit_background_recorder_launch();
     platform::set_components(iptv_app::components);
+    #[cfg(patina_macos_release_host)]
+    let code = {
+        let (options, schemes, window_json) = match macos_release_options() {
+            Ok(options) => options,
+            Err(error) => {
+                eprintln!("patina-macos-release-host-v1: {error}");
+                iptv_app::flush_diagnostics();
+                return std::process::ExitCode::FAILURE;
+            }
+        };
+        let bundle = embedded_bundle()
+            .with_app_id(Some(&options.app_id))
+            .with_url_schemes(schemes.iter().map(String::as_str))
+            .with_main_window(Some(&window_json));
+        platform::run_app(platform::AppSource::Bundle(bundle), options)
+    };
+    #[cfg(not(patina_macos_release_host))]
     let code = platform::run_app(
         app_source(),
         platform::AppOptions {
