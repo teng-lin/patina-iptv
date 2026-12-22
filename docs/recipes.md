@@ -9,6 +9,25 @@ if a generated inventory changed. Review its diff and run the architecture
 and catalog checks again without bless mode. If a ratchet increases, look
 for an existing route through the owner or bring the exception to review.
 
+## Change a packaged view
+
+1. Check which [entry point](../mixed/README.md#build-paths) renders the
+   control. Plain Cargo can exercise the native fallback instead of the
+   packaged TSX view. For example, inspect [the play bar](../mixed/PlayBar.tsx)
+   alongside the [generated types](../mixed/native.d.ts).
+2. If the frame already contains the required state, change the presentation
+   and reuse its command. For a new action, define the target and decision
+   in Rust. Carry the surface, mount and projection version when dispatching
+   a session command. Follow the [composition rules](architecture.md#composing-rust-and-tsx-views).
+3. If the exported interface changes, regenerate the declarations with
+   `PATINA_WRITE_TYPES=1 ./mixed/run.sh 1` from the repository root and
+   review the diff. Keep the generated declarations in sync with Rust.
+4. Run `./mixed/check-bundles.sh` for desktop bindings. Exercise the actual
+   host with a synthetic fixture and observe a renderer-specific control.
+   Cover stale input after a window is replaced and verify the native path
+   separately. See [qualification](../mixed/qualify.md) for the limits of
+   portable tests.
+
 ## Add a setting
 
 Follow [#726](https://github.com/teng-lin/patina-iptv/pull/726), which added
