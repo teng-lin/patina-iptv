@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 import build_android as mod
-from mixed.mobile_library import DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_PILOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS
+from mixed.mobile_library import DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, LIBRARY_RENDERER_MARKERS, MOBILE_PILOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS
 
 
 def write_valid_fixture(root: Path):
@@ -230,7 +230,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'renderGuideAssignTitle; renderGuideAssignActions; renderChannelPickerTitle; renderChannelPickerActions; '
             f'{mod.ANDROID_EXIT_PROP}; "{mod.ANDROID_EXIT_MARKER}"; '
             + "; ".join((
-                *MOBILE_PILOTS, *mod.LIBRARY_RENDERER_MARKERS,
+                *MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS,
                 *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()),
                 *(json.dumps(marker) for marker in mod.MOBILE_CONTENT_MARKERS),
             )),
@@ -458,7 +458,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, f"missing {control}"):
                         mod.check_bundle_stage(stage, screens=True)
 
-            for marker in mod.LIBRARY_RENDERER_MARKERS:
+            for marker in LIBRARY_RENDERER_MARKERS:
                 with self.subTest(renderer=marker):
                     bundle.write_text(original.replace(marker, ""), encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, marker):
@@ -470,6 +470,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 "get playlists(){}",
                 "get playlistsModal(){}",
                 "get searchTitle(){}",
+                "get missingFavoritesBanner(){}", "get vodBrowse(){}", "get exitConfirmation(){}",
             ):
                 with self.subTest(stale=stale):
                     bundle.write_text(original + f" {stale}", encoding="utf-8")
@@ -716,6 +717,34 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     bundle.write_text(orig + f" {desktop_only};", encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, desktop_only):
                         mod.check_bundle_stage(stage, screens=True)
+
+    def test_primary_settings_only_rejects_spoofed_sources_and_false_bundle_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for screens, fixture in ((False, write_valid_fixture), (True, self._write_screens_fixture)):
+                with self.subTest(screens=screens):
+                    directory = root / str(screens)
+                    directory.mkdir()
+                    source, manifest, shipping, stage, *_ = fixture(directory)
+                    original = source.read_text()
+                    for replacement in (
+                        "// primarySettingsOnly={true}\nprimarySettingsOnly={allowPeers}",
+                        "{/* primarySettingsOnly={true} */}\nprimarySettingsOnly={allowPeers}",
+                        'primarySettingsOnly={"primarySettingsOnly={true}"}',
+                    ):
+                        with self.subTest(replacement=replacement):
+                            source.write_text(original.replace("primarySettingsOnly={true}", replacement))
+                            with self.assertRaisesRegex(ValueError, "primarySettingsOnly"):
+                                mod.check_app_entry(source, manifest, shipping, screens=screens)
+                    source.write_text(original.replace("primarySettingsOnly={true}", "primarySettingsOnly = { /* mobile only */ true }"))
+                    mod.check_app_entry(source, manifest, shipping, screens=screens)
+                    bundle = stage / "bundle.js"
+                    original_js = bundle.read_text()
+                    for value in ("false", "!1", "0"):
+                        with self.subTest(value=value):
+                            bundle.write_text(original_js.replace("primarySettingsOnly;", f"({{primarySettingsOnly:{value}}});"))
+                            with self.assertRaisesRegex(ValueError, "primarySettingsOnly"):
+                                mod.check_bundle_stage(stage, screens=screens)
 
     def test_primary_settings_only_absence_and_false_mutations_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

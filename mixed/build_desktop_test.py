@@ -74,6 +74,12 @@ class DesktopArtifact(unittest.TestCase):
                 self.dep.write_text(inputs + f" C:{lab_only.replace('/', chr(92))}")
                 self.reject("experimental lab dependency")
 
+    def test_bridge_and_marker_inventories_are_unique(self):
+        from mobile_library import DESKTOP_BUNDLE_MARKERS
+        for inventory in (build_desktop.SCREENS_BRIDGE_DEPS, build_desktop.SETTINGS_ONLY_EXCLUDED_DEPS,
+                          DESKTOP_BUNDLE_MARKERS):
+            self.assertEqual(len(inventory), len(set(inventory)))
+
     def test_screens_bridge_inventory_matches_the_branch_modules(self):
         source = (build_desktop.ROOT / "crates/iptv-app/src/shell/mixed.rs").read_text()
         declared = re.findall(r'#\[cfg\(feature = "mixed-screens"\)\]\s*mod (\w+);', source)

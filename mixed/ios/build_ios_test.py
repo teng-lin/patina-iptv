@@ -163,6 +163,11 @@ class ArtifactIdentity(unittest.TestCase):
                     js.write_text(f'{screens} "{token}";')
                     with self.assertRaisesRegex(ValueError, token):
                         build_ios.check_bundle(bundle, screens=True)
+            for value in ("false", "!1", "0"):
+                with self.subTest(value=value):
+                    js.write_text(screens.replace("primarySettingsOnly;", f"({{primarySettingsOnly:{value}}});"))
+                    with self.assertRaisesRegex(ValueError, "primarySettingsOnly"):
+                        build_ios.check_bundle(bundle, screens=True)
             for marker in (*MOBILE_MARKERS, *MOBILE_CONTENT_MARKERS):
                 with self.subTest(marker=marker):
                     literal = f"`{marker}`" if marker in MOBILE_SLOTS.values() else marker
@@ -174,7 +179,7 @@ class ArtifactIdentity(unittest.TestCase):
                     js.write_text(screens.replace(f'"{control}"', f'"{control}-placeholder"'))
                     with self.assertRaisesRegex(ValueError, f"missing {control}"):
                         build_ios.check_bundle(bundle, screens=True)
-            for stale in ("get guideInspect(){}", "get guideAssignTitle(){}", "get channelPickerActions(){}", "get searchTitle(){}", "guideInspect:ae"):
+            for stale in ("get guideInspect(){}", "get guideAssignTitle(){}", "get channelPickerActions(){}", "get searchTitle(){}", "guideInspect:ae", "missingFavoritesBanner:ae", "vodBrowse:ae", "exitConfirmation:ae"):
                 with self.subTest(stale=stale):
                     js.write_text(f"{screens} {stale}")
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):
@@ -287,6 +292,35 @@ class PinnedCompiler(unittest.TestCase):
                     if screens:
                         self.assertEqual(command[command.index("--features") + 1], "screens")
 
+    def test_mobile_source_and_wrapper_reject_desktop_and_stale_slots(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            source, wrapper = root / "MobileScreens.tsx", root / "Screens.tsx"
+            original = (build_ios.ROOT / "mixed/MobileScreens.tsx").read_text()
+            original_wrapper = (build_ios.ROOT / "mixed/ios/Screens.tsx").read_text()
+            source.write_text(original)
+            wrapper.write_text(original_wrapper)
+            build_ios.check_entry_source(source, screens=True, wrapper_path=wrapper)
+            for mutation in ("<Window />", "peerPlayBar={null}", "guideAssignTitle={null}",
+                             "missingFavoritesBanner={null}", "vodBrowse={null}", "exitConfirmation={null}"):
+                with self.subTest(mutation=mutation):
+                    source.write_text(original + "\n" + mutation)
+                    with self.assertRaisesRegex(ValueError, "must not include"):
+                        build_ios.check_entry_source(source, screens=True, wrapper_path=wrapper)
+            source.write_text(original)
+            for mutation in ('<View testID="tsx-exit-confirmation" />', '<Window />'):
+                with self.subTest(mutation=mutation):
+                    wrapper.write_text(original_wrapper + "\n" + mutation)
+                    with self.assertRaisesRegex(ValueError, "must not include"):
+                        build_ios.check_entry_source(source, screens=True, wrapper_path=wrapper)
+                    # Verify the real bundling entry refuses this wrapper before invoking the compiler.
+                    with tempfile.TemporaryDirectory(dir=root) as stage, \
+                            mock.patch.object(build_ios, "__file__", str(root / "build_ios.py")), \
+                            mock.patch.object(build_ios, "run") as run:
+                        with self.assertRaisesRegex(ValueError, "must not include"):
+                            build_ios.bundle_ui("unused", Path(stage), {}, screens=True)
+                        run.assert_not_called()
+
     def test_primary_settings_only_source_and_bundle_mutations_are_rejected(self):
         build_ios.check_entry_source(build_ios.ROOT / "mixed/android/App.tsx", screens=False)
         build_ios.check_entry_source(build_ios.ROOT / "mixed/MobileScreens.tsx", screens=True)
@@ -296,6 +330,15 @@ class PinnedCompiler(unittest.TestCase):
                 with self.subTest(screens=screens):
                     original = (build_ios.ROOT / rel).read_text(encoding="utf-8")
                     mutated = root / f"entry-{int(screens)}.tsx"
+                    for spoof in (
+                        "// primarySettingsOnly={true}\nprimarySettingsOnly={allowPeers}",
+                        "{/* primarySettingsOnly={true} */}\nprimarySettingsOnly={allowPeers}",
+                        'primarySettingsOnly={"primarySettingsOnly={true}"}',
+                    ):
+                        with self.subTest(spoof=spoof):
+                            mutated.write_text(original.replace("primarySettingsOnly={true}", spoof))
+                            with self.assertRaisesRegex(ValueError, "primarySettingsOnly"):
+                                build_ios.check_entry_source(mutated, screens=screens)
                     mutated.write_text(original.replace("primarySettingsOnly={true}", ""), encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, "missing 'primarySettingsOnly=\\{true\\}'"):
                         build_ios.check_entry_source(mutated, screens=screens)
@@ -314,6 +357,12 @@ class PinnedCompiler(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "missing primarySettingsOnly"):
                 build_ios.check_bundle(bundle, screens=False)
+            original_js = (bundle / "bundle.js").read_text()
+            for value in ("false", "!1", "0"):
+                with self.subTest(value=value):
+                    (bundle / "bundle.js").write_text(original_js + f"({{primarySettingsOnly:{value}}});")
+                    with self.assertRaisesRegex(ValueError, "primarySettingsOnly"):
+                        build_ios.check_bundle(bundle, screens=False)
 
 
 if __name__ == "__main__":
