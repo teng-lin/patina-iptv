@@ -2270,6 +2270,31 @@ pub(crate) fn pointer_moved(ui: nsh_core::prelude::Owner, e: &MouseEvent) {
     crate::root::play_bar::pointer_moved(ui);
 }
 
+/// Consume only actions owned by unavailable Settings controls.
+pub(crate) fn intercept_unavailable_settings(ui: Owner, action: iptv_nav::Action) -> bool {
+    #[cfg(feature = "mixed-ui")]
+    {
+        ui.run(crate::stores::window::WindowSet::lookup)
+            .regular(|main| {
+                settings_route::intercept_unavailable(
+                    main.player.surface(),
+                    cfg!(patina_embedded_ui),
+                    &main.settings,
+                    action,
+                )
+            })
+            .unwrap_or(false)
+    }
+    #[cfg(not(feature = "mixed-ui"))]
+    {
+        let _ = (ui, action);
+        false
+    }
+}
+
+#[cfg(feature = "mixed-ui")]
+mod settings_route;
+
 #[cfg(test)]
 mod window_test {
     use super::*;
@@ -2341,28 +2366,3 @@ mod window_test {
         }
     }
 }
-
-/// Consume only actions owned by unavailable Settings controls.
-pub(crate) fn intercept_unavailable_settings(ui: Owner, action: iptv_nav::Action) -> bool {
-    #[cfg(feature = "mixed-ui")]
-    {
-        ui.run(crate::stores::window::WindowSet::lookup)
-            .regular(|main| {
-                settings_route::intercept_unavailable(
-                    main.player.surface(),
-                    cfg!(patina_embedded_ui),
-                    &main.settings,
-                    action,
-                )
-            })
-            .unwrap_or(false)
-    }
-    #[cfg(not(feature = "mixed-ui"))]
-    {
-        let _ = (ui, action);
-        false
-    }
-}
-
-#[cfg(feature = "mixed-ui")]
-mod settings_route;
