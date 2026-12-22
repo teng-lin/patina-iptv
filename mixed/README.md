@@ -1,6 +1,33 @@
-# Patina desktop Settings
+# Patina desktop TSX
 
 The desktop entry in `App.tsx` replaces the general Settings renderer on all four window surfaces. Other screens use their native implementations. The separate `Lab.tsx` entry exercises partial Sports, Search, Recordings and native slot experiments. Normal Cargo launches and release packages still use the Rust root.
+
+## Choosing a desktop build
+
+| Command | Entry and feature | Scope |
+| --- | --- | --- |
+| `./mixed/build-desktop.sh` | `App.tsx` with `mixed-ui` | Settings only |
+| `./mixed/build-desktop.sh --screens` | `Lab.tsx` with `mixed-screens` | Settings, Search and Recordings controls on four surfaces, plus experimental Sports and Updates content |
+| `./mixed/run.sh 1` | Both entries with `mixed-pilot` | Headless tests and generated type checks with fixture support |
+
+Use `--release` with either desktop build command for the optimized profile.
+The screen builder writes to `target/mixed-desktop-screens` or
+`target/mixed-desktop-screens-release`. Each desktop entry has a distinct
+marker checked before Cargo embeds the bundle. Package checks verify the
+profile and the hashes of the staged files. Keep the matching manifest and
+bundle beside the executable.
+
+Rust still owns the Search input and results, recording jobs and deletion
+confirmation, video playback, the Guide grid and the virtualized channel list.
+An action captured before a panel closes or its target changes must be
+rejected. Tests exercise window reuse, covered controls and a second copy of
+a Save command arriving after a conflict with another window.
+
+Run `python3 mixed/check-features.py` with the locked offline dependencies
+available. Run `python3 mixed/test-check-features.py` and
+`python3 mixed/test-embedded-ui.py` for graph and bundle regression cases.
+The latter uses the pinned NSH CLI. Run `./mixed/check-bundles.sh` after
+the headless suite for deliberate bundle substitutions.
 
 ## Waves 33–35 · Platform coverage and retirement
 
@@ -95,7 +122,7 @@ The main and first peer Settings slots use shared TSX page and editor layouts. R
 
 The two-window workflow checks independent navigation and saved preferences. A separate workflow edits transparency, changes another setting from a peer, and checks the committed value on disk. This covers a numeric draft. Free-text IME interaction, VPN pointer routing and accessibility with real assistive technology still need device testing.
 
-## Wave 22
+## Wave 22 baseline
 
 All four features share a Rust session implementation. The feature model supplies a projection and resolves allowed actions. Rust checks the live window, mount and current revision before dispatch. Late cleanup can clear only its own binding. Work already started by a command still needs the feature's own completion and cancellation checks.
 
