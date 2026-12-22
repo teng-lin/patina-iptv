@@ -153,17 +153,17 @@ class ReleasePackageCheck(unittest.TestCase):
             bundle_sha256=hashlib.sha256(self.bundle.read_bytes()).hexdigest(),
         )
 
-    def test_retired_settings_only_mode_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, "retired"):
+    def test_obsolete_settings_only_selector_arguments_are_rejected(self):
+        with self.assertRaises(TypeError):
             self.snapshot(screens=False)
-        with self.assertRaisesRegex(ValueError, "retired"):
+        with self.assertRaises(TypeError):
             package_check.verify_embedded_binary(self.binary, self.bundle, screens=False)
-        with self.assertRaisesRegex(ValueError, "retired"):
+        with self.assertRaises(TypeError):
             package_check.build_tsx_bundle(self.root / "nsh", self.root, "mixed/App.tsx")
 
     def test_screens_require_explicit_entry_and_production_features(self):
         self.select_screens()
-        self.assertEqual(self.snapshot(screens=True).read_bytes(), self.binary.read_bytes())
+        self.assertEqual(self.snapshot().read_bytes(), self.binary.read_bytes())
         for key, value in (
             ("entry", "mixed/App.tsx"),
             ("entry", None),
@@ -180,21 +180,21 @@ class ReleasePackageCheck(unittest.TestCase):
                 original = self.manifest[key]
                 self.manifest[key] = value
                 with self.assertRaises(ValueError):
-                    self.snapshot(screens=True)
+                    self.snapshot()
                 self.manifest[key] = original
         self.manifest.pop("entry")
         with self.assertRaisesRegex(ValueError, "entry"):
-            self.snapshot(screens=True)
+            self.snapshot()
 
     def test_screens_reject_stale_binary_and_bundle(self):
         self.select_screens()
         self.binary.write_bytes(self.binary.read_bytes() + b"replacement")
         with self.assertRaisesRegex(ValueError, "binary SHA-256"):
-            self.snapshot(screens=True)
+            self.snapshot()
         self.binary.write_bytes(b"\x7fELF" + self.bundle.read_bytes())
         self.bundle.write_bytes(SETTINGS_BUNDLE)
         with self.assertRaisesRegex(ValueError, "bundle SHA-256"):
-            self.snapshot(screens=True)
+            self.snapshot()
 
     def test_screens_reject_malformed_or_retired_settings_bundle_even_with_matching_digests(self):
         valid = valid_screens_bundle()
@@ -219,10 +219,10 @@ class ReleasePackageCheck(unittest.TestCase):
                     bundle_sha256=hashlib.sha256(payload).hexdigest(),
                 )
                 with self.assertRaisesRegex(ValueError, pattern):
-                    self.snapshot(screens=True)
+                    self.snapshot()
                 with mock.patch.object(subprocess, "check_output", return_value=fake_dyn):
                     with self.assertRaisesRegex(ValueError, pattern):
-                        package_check.verify_embedded_binary(self.binary, self.bundle, screens=True)
+                        package_check.verify_embedded_binary(self.binary, self.bundle)
 
     def test_build_tsx_bundle_rejects_malformed_compiled_output(self):
         for payload, pattern in (
@@ -240,9 +240,7 @@ class ReleasePackageCheck(unittest.TestCase):
 
                 with mock.patch.object(subprocess, "run", side_effect=fake_run):
                     with self.assertRaisesRegex(ValueError, pattern):
-                        package_check.build_tsx_bundle(
-                            self.root / "nsh", stage, package_check.SCREENS_ENTRY
-                        )
+                        package_check.build_tsx_bundle(self.root / "nsh", stage)
 
     def test_release_snapshot_matches_verified_input(self):
         snapshot = self.snapshot()
@@ -383,8 +381,8 @@ class ReleasePackageCheck(unittest.TestCase):
                     stage.side_effect = ValueError("stage checkpoint")
                     with self.assertRaisesRegex(ValueError, "stage checkpoint"):
                         package_check.main()
-                self.assertEqual(build.call_args.args[2], "mixed/Lab.tsx")
-                verify.assert_called_once_with(self.binary, self.bundle, screens=True)
+                self.assertEqual(build.call_args.args, (package_check.ROOT.parent / "nsh-patina/target/release/nsh", self.root / "debug/tsx"))
+                verify.assert_called_once_with(self.binary, self.bundle)
                 self.assertEqual(stage.call_args.args[0], self.binary)
                 self.assertEqual(stage.call_args.args[3].name, "Patina-mixed-screens-linux-x86_64.tar.gz")
 

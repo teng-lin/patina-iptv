@@ -45,17 +45,15 @@ def copy_checked(source, destination):
     return digest
 
 
-def prepare(binary, archive, work, *, screens=True):
-    if not screens:
-        raise ValueError("Standalone Settings-only mode is retired; use Screens")
+def prepare(binary, archive, work):
     builder = work / "builder"
     builder.mkdir()
     for name in (binary.name, "artifact.json", "bundle.js"):
         copy_checked(binary.parent / name, builder / name)
     staged = builder / binary.name
     bundle = builder / "bundle.js"
-    package_check.verify_release_inputs(staged, staged, bundle, screens=True)
-    package_check.verify_embedded_binary(staged, bundle, screens=True)
+    package_check.verify_release_inputs(staged, staged, bundle)
+    package_check.verify_embedded_binary(staged, bundle)
     digest = copy_checked(archive, work / "package.tar.gz")
     with tarfile.open(work / "package.tar.gz", "r:gz") as package:
         package.extractall(work / "extract", filter="data")
@@ -409,7 +407,7 @@ def main(argv=None):
                 native_version=args.native_version,
             )
         else:
-            prepare(args.binary.resolve(), args.archive.resolve(), work, screens=True)
+            prepare(args.binary.resolve(), args.archive.resolve(), work)
             if args.rollback:
                 prepare_rollback(work)
         settings = work / "home/.local/share/iptv-rs/settings.json"

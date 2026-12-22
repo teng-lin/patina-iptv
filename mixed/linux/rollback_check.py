@@ -336,19 +336,15 @@ def prepare_binaries(
     mixed_binary: Path,
     native_binary: Path,
     nsh_cli: Path,
-    *,
-    screens: bool = True,
 ) -> tuple[Path, Path, Path]:
     """Build the Screens TSX bundle and verify both mixed-screens and native binaries."""
-    if not screens:
-        raise ValueError("Standalone Settings-only mode is retired; use Screens")
     tsx_dir = work / "tsx"
     tsx_dir.mkdir(parents=True, exist_ok=True)
-    bundle = package_check.build_tsx_bundle(nsh_cli, tsx_dir, entry=package_check.SCREENS_ENTRY)
+    bundle = package_check.build_tsx_bundle(nsh_cli, tsx_dir)
 
     verified_mixed = work / "verified-mixed-patina"
-    package_check.snapshot_release_binary(mixed_binary, bundle, verified_mixed, screens=True)
-    package_check.verify_embedded_binary(verified_mixed, bundle, screens=True)
+    package_check.snapshot_release_binary(mixed_binary, bundle, verified_mixed)
+    package_check.verify_embedded_binary(verified_mixed, bundle)
 
     # The installed native candidate can be replaced by an updater between
     # verification and packaging. Stage only the private copy we inspected.
@@ -414,7 +410,6 @@ def main() -> int:
             args.mixed_binary,
             args.native_binary,
             args.nsh_cli,
-            screens=True,
         )
 
         mixed_archive = work / "Patina-mixed-screens-release-linux-x86_64.tar.gz"

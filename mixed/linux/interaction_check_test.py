@@ -66,8 +66,8 @@ class InteractionCheckTests(unittest.TestCase):
                 interaction_check.prepare(binary, archive, work)
             verify.assert_not_called()
 
-    def test_prepare_rejects_retired_settings_only_mode(self):
-        with self.assertRaisesRegex(ValueError, "retired"):
+    def test_prepare_rejects_obsolete_screens_selector_argument(self):
+        with self.assertRaises(TypeError):
             interaction_check.prepare(Path("/p/patina"), Path("/p/a.tar.gz"), Path("/p/w"), screens=False)
 
     def test_rejects_copy_when_digest_changes(self):

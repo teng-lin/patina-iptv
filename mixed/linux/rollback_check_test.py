@@ -106,9 +106,7 @@ class RollbackCheckNegativeControls(unittest.TestCase):
             }
             manifest_path.write_text(json.dumps(valid_manifest), encoding="utf-8")
 
-            def fake_build(_cli, stage, entry=package_check.SCREENS_ENTRY):
-                if entry != package_check.SCREENS_ENTRY:
-                    raise ValueError(f"Unsupported desktop entry: {entry!r}")
+            def fake_build(_cli, stage):
                 out = stage / "bundle.js"
                 out.write_bytes(SCREENS_BUNDLE)
                 return out
@@ -122,7 +120,7 @@ class RollbackCheckNegativeControls(unittest.TestCase):
                 work_ok = root / "work-ok"
                 work_ok.mkdir()
                 verified_mixed, verified_native, bundle = rollback_check.prepare_binaries(
-                    work_ok, mixed_bin, native_bin, Path("/fake/nsh"), screens=True
+                    work_ok, mixed_bin, native_bin, Path("/fake/nsh")
                 )
                 self.assertEqual(verified_mixed, work_ok / "verified-mixed-patina")
                 self.assertEqual(verified_native.read_bytes(), native_bin.read_bytes())
@@ -134,9 +132,7 @@ class RollbackCheckNegativeControls(unittest.TestCase):
                 self.assertEqual(verified_native, work_ok / "verified-native-patina")
                 native_bin.write_bytes(native_bytes)
                 self.assertTrue(bundle.is_file())
-                mock_build.assert_called_with(
-                    Path("/fake/nsh"), work_ok / "tsx", entry=package_check.SCREENS_ENTRY
-                )
+                mock_build.assert_called_with(Path("/fake/nsh"), work_ok / "tsx")
 
                 # 2. Mismatched Settings-only manifest is rejected.
                 manifest_path.write_text(
@@ -145,38 +141,38 @@ class RollbackCheckNegativeControls(unittest.TestCase):
                 )
                 with self.assertRaisesRegex(ValueError, "mixed-screens"):
                     rollback_check.prepare_binaries(
-                        root / "work-bad-features", mixed_bin, native_bin, Path("/fake/nsh"), screens=True
+                        root / "work-bad-features", mixed_bin, native_bin, Path("/fake/nsh")
                     )
 
-                # 3. Mismatched binary digest is rejected under --screens.
+                # 3. Mismatched binary digest is rejected.
                 manifest_path.write_text(
                     json.dumps({**valid_manifest, "binary_sha256": "0" * 64}),
                     encoding="utf-8",
                 )
                 with self.assertRaisesRegex(ValueError, "binary SHA-256"):
                     rollback_check.prepare_binaries(
-                        root / "work-bad-sha", mixed_bin, native_bin, Path("/fake/nsh"), screens=True
+                        root / "work-bad-sha", mixed_bin, native_bin, Path("/fake/nsh")
                     )
 
-                # 4. Non-release / test-support manifest is rejected under --screens.
+                # 4. Non-release / test-support manifest is rejected.
                 manifest_path.write_text(
                     json.dumps({**valid_manifest, "profile": "debug", "debug_assertions": True}),
                     encoding="utf-8",
                 )
                 with self.assertRaisesRegex(ValueError, "optimized release"):
                     rollback_check.prepare_binaries(
-                        root / "work-debug", mixed_bin, native_bin, Path("/fake/nsh"), screens=True
+                        root / "work-debug", mixed_bin, native_bin, Path("/fake/nsh")
                     )
 
-                # 5. Missing sibling artifact.json is rejected under --screens.
+                # 5. Missing sibling artifact.json is rejected.
                 manifest_path.unlink()
                 with self.assertRaisesRegex(ValueError, "Cannot read release evidence"):
                     rollback_check.prepare_binaries(
-                        root / "work-missing-manifest", mixed_bin, native_bin, Path("/fake/nsh"), screens=True
+                        root / "work-missing-manifest", mixed_bin, native_bin, Path("/fake/nsh")
                     )
 
-                # 6. Retired Settings-only mode (screens=False) is rejected.
-                with self.assertRaisesRegex(ValueError, "retired"):
+                # 6. Obsolete screens=False keyword selector is rejected.
+                with self.assertRaises(TypeError):
                     rollback_check.prepare_binaries(
                         root / "work-settings", mixed_bin, native_bin, Path("/fake/nsh"), screens=False
                     )

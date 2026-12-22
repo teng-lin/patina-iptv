@@ -115,38 +115,28 @@ fi
 """
 
 
-def build_tsx_bundle(nsh_cli: Path, stage: Path, entry: str = SCREENS_ENTRY) -> Path:
-    if entry != SCREENS_ENTRY:
-        raise ValueError(f"Unsupported desktop entry (Settings-only is retired): {entry!r}")
-    subprocess.run([str(nsh_cli), "check", entry], cwd=ROOT, check=True)
-    subprocess.run([str(nsh_cli), "build", entry, "-o", str(stage)], cwd=ROOT, check=True)
+def build_tsx_bundle(nsh_cli: Path, stage: Path) -> Path:
+    subprocess.run([str(nsh_cli), "check", SCREENS_ENTRY], cwd=ROOT, check=True)
+    subprocess.run([str(nsh_cli), "build", SCREENS_ENTRY, "-o", str(stage)], cwd=ROOT, check=True)
     bundle = stage / "bundle.js"
     if not bundle.is_file() or bundle.stat().st_size == 0:
         raise ValueError("nsh build did not produce a non-empty bundle.js")
-    verify_bundle_file(bundle, screens=True, subject="Linux")
+    verify_bundle_file(bundle, subject="Linux")
     return bundle
 
 
-def snapshot_release_binary(
-    binary: Path, bundle: Path, snapshot: Path, *, screens: bool = True
-) -> Path:
+def snapshot_release_binary(binary: Path, bundle: Path, snapshot: Path) -> Path:
     """Check builder evidence against a private copy of the exact input bytes."""
-    if not screens:
-        raise ValueError("Standalone Settings-only mode is retired; use Screens")
     # The builder can replace the published executable while verification runs.
     # Verify the private copy and use that same copy for the package.
     shutil.copy2(binary, snapshot)
-    verify_release_inputs(binary, snapshot, bundle, screens=True)
-    verify_bundle_file(bundle, screens=True, subject="Linux")
+    verify_release_inputs(binary, snapshot, bundle)
+    verify_bundle_file(bundle, subject="Linux")
     return snapshot
 
 
-def verify_embedded_binary(
-    binary: Path, bundle: Path, *, screens: bool | None = True
-) -> list[str]:
+def verify_embedded_binary(binary: Path, bundle: Path) -> list[str]:
     """Verify ELF executable embeds the exact bundle and leaks no build RUNPATH."""
-    if screens is False:
-        raise ValueError("Standalone Settings-only mode is retired; use Screens")
     if not binary.is_file():
         raise ValueError(f"Missing binary: {binary}")
     bundle_bytes = bundle.read_bytes()
@@ -156,8 +146,7 @@ def verify_embedded_binary(
         with mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as image:
             if not bundle_bytes or image.find(bundle_bytes) == -1:
                 raise ValueError("Executable does not embed the compiled TSX bundle")
-    if screens is True:
-        verify_bundle_file(bundle, screens=True, subject="Linux")
+    verify_bundle_file(bundle, subject="Linux")
     dyn = subprocess.check_output(["readelf", "-d", str(binary)], text=True)
     needed = re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", dyn)
     for required in ("libmpv.so.2", "libgtk-4.so.1", "libdbus-1.so.3"):
@@ -387,8 +376,6 @@ def main() -> int:
     if not args.skip_launch and args.run_ms <= 0:
         parser.error("--run-ms must be positive")
 
-    entry = SCREENS_ENTRY
-
     def run_in(work: Path) -> int:
         tsx_dir = work / "tsx"
         stage_dir = work / "stage"
@@ -402,11 +389,11 @@ def main() -> int:
         tsx_dir.mkdir(parents=True, exist_ok=True)
         extract_dir.mkdir(parents=True, exist_ok=True)
 
-        bundle = build_tsx_bundle(args.nsh_cli, tsx_dir, entry)
+        bundle = build_tsx_bundle(args.nsh_cli, tsx_dir)
         binary = args.binary
         if args.profile == "release":
-            binary = snapshot_release_binary(binary, bundle, work / "release-input", screens=True)
-        needed = verify_embedded_binary(binary, bundle, screens=True)
+            binary = snapshot_release_binary(binary, bundle, work / "release-input")
+        needed = verify_embedded_binary(binary, bundle)
         stage_package(binary, args.mpv_lib, stage_dir, archive_path)
         archive_bytes = archive_path.stat().st_size
 
@@ -414,11 +401,11 @@ def main() -> int:
             tar.extractall(extract_dir, filter="data")
 
         if args.profile == "release":
-            verify_embedded_binary(extract_dir / "opt/patina/patina", bundle, screens=True)
+            verify_embedded_binary(extract_dir / "opt/patina/patina", bundle)
         extracted = verify_extracted_package(extract_dir)
         if args.profile == "release":
             print("VERIFIED_PROFILE=release")
-            print(f"VERIFIED_ENTRY={entry}")
+            print(f"VERIFIED_ENTRY={SCREENS_ENTRY}")
             print(f"ARCHIVE_PATH={archive_path}")
         print(f"EMBEDDED_BUNDLE_BYTES={bundle.stat().st_size}")
         print(f"NEEDED_COUNT={len(needed)}")
