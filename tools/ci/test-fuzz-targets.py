@@ -40,9 +40,11 @@ class Targets(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     fuzz_targets.targets(manifest)
 
-    def test_repository_manifest_lists_the_import_target(self):
+    def test_repository_manifest_lists_the_import_and_manifest_targets(self):
         result = subprocess.run([sys.executable, str(SCRIPT)], check=True, capture_output=True, text=True)
-        self.assertIn("m3u", json.loads(result.stdout))
+        listed = json.loads(result.stdout)
+        for target in ("m3u", "hls", "dash"):
+            self.assertIn(target, listed)
 
 
 class Runner(unittest.TestCase):
@@ -121,6 +123,14 @@ class Runner(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("parallel fuzz targets must be unique: imports", result.stderr)
         self.assertEqual(calls, [])
+
+    def test_manifest_targets_run_with_same_bounds_and_seeds(self):
+        result, calls, _ = self.run_script("300", "hls", "dash", listed="m3u\nhls\ndash")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([call.split("/nightly-synthetic/bin/cargo ")[1] for call in calls], [
+            f"run {target} --target x86_64-unknown-linux-gnu -- -max_total_time=300 -max_len=65537 -rss_limit_mb=1024 -malloc_limit_mb=512"
+            for target in ("hls", "dash")
+        ])
 
     def test_no_targets_and_toolchain_query(self):
         result, calls, _ = self.run_script("60", listed="")
