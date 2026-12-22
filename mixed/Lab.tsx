@@ -24,8 +24,7 @@ import { searchChromeRenderers } from "./Search";
 import type { DescriptionCommand, GuideHeaderCommand, MenuCommand, SearchCommand } from "./native";
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { editorFor } from "./TextEditor";
-import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
+import { MixedRoot, SettingsBridge, settingsRenderer } from "./Settings";
 
 const {
   BackupPilot,
@@ -279,10 +278,7 @@ mount(() => {
         peerRail={<View style={{ flex: 1 }}>{() => Rail(peerRail())}</View>}
         peerRail2={<View style={{ flex: 1 }}>{() => Rail(peerRail2())}</View>}
         peerRail3={<View style={{ flex: 1 }}>{() => Rail(peerRail3())}</View>}
-        settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View>}
-        peerSettings={<View testID="tsx-peer" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer, SettingsBridge, Settings, Pages)}</View>}
-        peerSettings2={<View testID="tsx-peer-2" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer2, SettingsBridge, Settings, Pages)}</View>}
-        peerSettings3={<View testID="tsx-peer-3" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(peer3, SettingsBridge, Settings, Pages)}</View>}
+        renderSettings={settingsRenderer([main, peer, peer2, peer3])}
       />
     </>
   );

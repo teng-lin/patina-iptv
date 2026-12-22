@@ -32,21 +32,20 @@ if PATINA_MIXED_BUNDLE="$dir/broken/bundle.js" "$bin" --exact "$settings" --noca
 fi
 grep -F 'settings.json persists general.resume_last_channel never happened' "$dir/broken.log"
 
-# 3. Production type checking must reject a missing Settings slot. Also
-# exercise the deliberate Rust fallback in the test-only control host.
+# 3. Production type checking must reject a missing Settings renderer. Also
+# exercise the deliberate Rust fallback when renderSettings is omitted.
 mkdir -p "$dir/required"
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$dir/required/"
-for slot in settings peerSettings peerSettings2 peerSettings3; do
-    sed "/^ *$slot={/d" mixed/App.tsx >"$dir/required/App.tsx"
-    if "$cli" check "$dir/required/App.tsx" >"$dir/missing-$slot.log" 2>&1; then
-        echo "Missing $slot escaped bundle validation" >&2
-        exit 1
-    fi
-    grep -Fq "Property '$slot' is missing" "$dir/missing-$slot.log"
-done
-sed '/peerSettings={/d' mixed/App.tsx >"$dir/single.tsx"
-"$cli" build "$dir/single.tsx" -o "$dir/single"
-PATINA_RUST_PEER=1 PATINA_MIXED_BUNDLE="$dir/single/bundle.js" "$bin" --exact "$settings"
+sed 's/renderSettings={settingsRenderer(frames)}//' mixed/App.tsx >"$dir/required/App.tsx"
+if "$cli" check "$dir/required/App.tsx" >"$dir/missing-renderSettings.log" 2>&1; then
+    echo "Missing renderSettings escaped bundle validation" >&2
+    exit 1
+fi
+grep -Fq "Property 'renderSettings' is missing" "$dir/missing-renderSettings.log"
+sed 's/renderSettings={settingsRenderer(frames)}//' mixed/App.tsx >"$dir/fallback.tsx"
+"$cli" build "$dir/fallback.tsx" -o "$dir/fallback"
+PATINA_MIXED_BUNDLE="$dir/fallback/bundle.js" "$bin" --exact \
+    cov_settings_screen::menus_favorites_and_settings
 
 # 4. Explicit stale/misrouted command probe bundle.
 python3 mixed/probe.py "$dir/Settings.tsx"

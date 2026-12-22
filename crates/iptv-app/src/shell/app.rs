@@ -1393,7 +1393,8 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 settings_view::mixed_layer(
-                    crate::mixed::settings_slot(surface),
+                    surface,
+                    crate::mixed::settings_renderer(),
                     move |model| crate::mixed::bind(surface, model, touch),
                     covered,
                     settings,

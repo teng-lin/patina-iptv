@@ -155,10 +155,7 @@ pub struct MixedRootProps {
     pub channel_picker_peer_3_title: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub channel_picker_peer_3_actions: Prop<Option<Slot>>,
-    pub settings: Prop<Option<Slot>>,
-    pub peer_settings: Prop<Option<Slot>>,
-    pub peer_settings_2: Prop<Option<Slot>>,
-    pub peer_settings_3: Prop<Option<Slot>>,
+    pub render_settings: Prop<Option<Renderer<settings::SettingsSurface>>>,
     #[cfg(feature = "mixed-screens")]
     pub backup: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -553,7 +550,7 @@ pub(crate) fn rail_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) use search::{SearchRenderers, bind as bind_search};
-pub(crate) use settings::{bind, forward_text_ok};
+pub(crate) use settings::{SettingsSurface, bind, forward_text_ok};
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn search_renderers() -> Option<SearchRenderers> {
@@ -578,20 +575,15 @@ fn primary_slot(
         .flatten()
 }
 
+#[cfg(feature = "mixed-screens")]
 fn surface_slot<T>(surface: usize, pick: impl FnOnce(MixedRootProps) -> [T; 4]) -> Option<T> {
     let slots = pick(global::<Option<MixedRootProps>>().get_untracked()?);
     slots.into_iter().nth(surface)
 }
 
-pub(crate) fn settings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
-    surface_slot(surface, |p| {
-        [
-            p.settings,
-            p.peer_settings,
-            p.peer_settings_2,
-            p.peer_settings_3,
-        ]
-    })
+pub(crate) fn settings_renderer() -> Option<Prop<Option<Renderer<SettingsSurface>>>> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_settings))
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use sports::bind as bind_sports;

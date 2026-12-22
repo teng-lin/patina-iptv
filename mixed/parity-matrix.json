@@ -370,29 +370,29 @@
   "window_slots": [
     {
       "surface": 0,
-      "rust_prop": "settings",
-      "tsx_prop": "settings",
+      "rust_prop": "render_settings",
+      "tsx_prop": "renderSettings",
       "test_id": "tsx-settings",
       "workflow": "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
     },
     {
       "surface": 1,
-      "rust_prop": "peer_settings",
-      "tsx_prop": "peerSettings",
+      "rust_prop": "render_settings",
+      "tsx_prop": "renderSettings",
       "test_id": "tsx-peer",
       "workflow": "desktop_workflows::mixed_appearance_distinguishes_focused_and_saved_colors_across_windows"
     },
     {
       "surface": 2,
-      "rust_prop": "peer_settings_2",
-      "tsx_prop": "peerSettings2",
+      "rust_prop": "render_settings",
+      "tsx_prop": "renderSettings",
       "test_id": "tsx-peer-2",
       "workflow": "desktop_workflows::mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface"
     },
     {
       "surface": 3,
-      "rust_prop": "peer_settings_3",
-      "tsx_prop": "peerSettings3",
+      "rust_prop": "render_settings",
+      "tsx_prop": "renderSettings",
       "test_id": "tsx-peer-3",
       "workflow": "desktop_workflows::mixed_settings_covers_all_desktop_window_slots_and_reuses_closed_peer_surface"
     }

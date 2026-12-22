@@ -63,6 +63,11 @@ impl Panel for Model {
 pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
     Sessions::bind(surface, model, Some(touch))
 }
+#[derive(Clone, Debug, PartialEq, Eq, JsObject)]
+pub struct SettingsSurface {
+    pub surface: u32,
+}
+
 #[derive(JsObject)]
 pub struct Command {
     pub surface: u32,
