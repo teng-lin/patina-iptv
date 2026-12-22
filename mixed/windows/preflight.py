@@ -92,7 +92,6 @@ SHARED_TSX_SOURCES = (
     "settingsTheme.ts",
 )
 
-DESKTOP_TSX_SOURCES = ("App.tsx", *SHARED_TSX_SOURCES)
 SCREENS_TSX_SOURCES = (
     *SHARED_TSX_SOURCES,
     "Lab.tsx",
@@ -370,7 +369,7 @@ def verify_contracts(repo_root: Path) -> list[str]:
         ("crates/iptv-app/src/host/native/credential_key/vpn/engine.rs", 'b"patina_tunnel_v1\\0"'),
         ("crates/iptv-player-mpv/src/mpv/ffi.rs", '#[cfg_attr(windows, link(name = "libmpv-2", kind = "raw-dylib"))]'),
         ("mixed/build_desktop.py", 'ext = ".exe" if host == "Windows" else ""'),
-        ("mixed/build_desktop.py", '"mixed-ui"'),
+        ("mixed/build_desktop.py", '"mixed-screens"'),
     ]
     for rel, sub in markers:
         _check_marker(repo_root, rel, sub, errors)
@@ -432,14 +431,14 @@ def verify_contracts(repo_root: Path) -> list[str]:
 
 
 def _check_release_artifact(
-    manifest_path: Path, exe_bytes: bytes, bundle_bytes: bytes, errors: list[str], *, screens: bool = False
+    manifest_path: Path, exe_bytes: bytes, bundle_bytes: bytes, errors: list[str]
 ) -> None:
     manifest = _load_json_object(manifest_path, "release artifact manifest", errors)
     if manifest is None:
         return
     try:
-        verify_metadata(manifest, "patina.exe", screens=screens)
-        if screens and set(manifest["features"]) != {"mixed-ui", "mixed-screens"}:
+        verify_metadata(manifest, "patina.exe", screens=True)
+        if set(manifest["features"]) != {"mixed-ui", "mixed-screens"}:
             raise ValueError("Expected isolated mixed-screens release features")
     except ValueError as exc:
         errors.append(str(exc))
@@ -455,7 +454,6 @@ def inspect_stage(
     expected_ico_path: Path,
     *,
     expect_vpn: bool = True,
-    expect_mixed_ui: bool = False,
     bundle_path: Path | None = None,
     dep_info_path: Path | None = None,
     tsx_source_dir: Path | None = None,
@@ -597,13 +595,14 @@ def inspect_stage(
     elif vpn_dll.exists() or vpn_dll.is_symlink():
         errors.append("unexpected iptv_tunnel.dll in stage built with --no-vpn")
 
-    # TSX mixed-ui vs Rust-native rollback verification.
-    if screens and release_artifact_path is None:
+    # TSX mixed-screens vs Rust-native rollback verification.
+    expect_screens = screens or release_artifact_path is not None
+    if expect_screens and release_artifact_path is None:
         errors.append("mixed-screens inspection requires --release-artifact")
-    if screens or expect_mixed_ui or release_artifact_path is not None:
+    if expect_screens:
         bundle_bytes: bytes | None = None
         if not bundle_path or not bundle_path.is_file():
-            errors.append("mixed-ui inspection requires --bundle pointing to compiled bundle.js")
+            errors.append("mixed-screens inspection requires --bundle pointing to compiled bundle.js")
         else:
             raw_bundle_bytes = bundle_path.read_bytes()
             if not raw_bundle_bytes:
@@ -619,7 +618,7 @@ def inspect_stage(
                     if marker not in bundle_text:
                         errors.append(f"compiled desktop bundle.js missing required marker {marker!r}")
                 try:
-                    verify_bundle_payload(bundle_text, screens=screens, subject="Windows")
+                    verify_bundle_payload(bundle_text, screens=True, subject="Windows")
                 except ValueError as exc:
                     errors.append(str(exc))
                 if bundle_bytes not in exe_bytes:
@@ -629,8 +628,7 @@ def inspect_stage(
                         errors.append(f"tsx source directory does not exist: {tsx_source_dir}")
                     else:
                         bundle_mtime = bundle_path.stat().st_mtime
-                        sources = SCREENS_TSX_SOURCES if screens else DESKTOP_TSX_SOURCES
-                        for src_name in sources:
+                        for src_name in SCREENS_TSX_SOURCES:
                             src_path = tsx_source_dir / src_name
                             if not src_path.is_file():
                                 errors.append(f"missing desktop TSX source file: {src_name}")
@@ -639,17 +637,16 @@ def inspect_stage(
                                     f"stale TSX bundle: {src_name} is newer than {bundle_path.name}"
                                 )
         if release_artifact_path is not None and bundle_bytes is not None:
-            _check_release_artifact(release_artifact_path, exe_bytes, bundle_bytes, errors, screens=screens)
+            _check_release_artifact(release_artifact_path, exe_bytes, bundle_bytes, errors)
         if not dep_info_path or not dep_info_path.is_file():
-            errors.append("mixed-ui inspection requires --dep-info pointing to Cargo .d file")
+            errors.append("mixed-screens inspection requires --dep-info pointing to Cargo .d file")
         else:
             dep_targets, tokens = _parse_dep_info(dep_info_path)
             if _dep_has_test_support(tokens):
-                errors.append("mixed-ui build must not compile test_support fixture code")
-            if screens:
-                for suffix in SCREENS_BRIDGE_DEPS:
-                    if not any(token.endswith(suffix) for token in tokens):
-                        errors.append(f"missing screens bridge dependency: {suffix}")
+                errors.append("mixed-screens build must not compile test_support fixture code")
+            for suffix in SCREENS_BRIDGE_DEPS:
+                if not any(token.endswith(suffix) for token in tokens):
+                    errors.append(f"missing screens bridge dependency: {suffix}")
             staged_ui_tokens = _dep_matching_files(tokens, EMBEDDED_UI_STAGED_FILENAME)
             if not staged_ui_tokens:
                 errors.append(
@@ -794,13 +791,12 @@ def main(argv: list[str] | None = None) -> int:
     p_stage.add_argument("--expected-icon", type=Path, default=REPO_ROOT / "crates/iptv-app/icon.ico")
     p_stage.add_argument("--no-vpn", action="store_true", help="Expect PATINA_VPN=0 layout without iptv_tunnel.dll")
     p_stage.add_argument("--screens", action="store_true", help="Require the optimized mixed-screens artifact")
-    p_stage.add_argument("--expect-mixed-ui", action="store_true", help="Require embedded TSX bundle and no Rust renderer deps")
     p_stage.add_argument(
         "--release-artifact",
         type=Path,
-        help="Require mixed-ui checks and match Patina.exe and bundle.js to the builder's release artifact.json",
+        help="Require mixed-screens checks and match Patina.exe and bundle.js to the builder's release artifact.json",
     )
-    p_stage.add_argument("--bundle", type=Path, default=None, help="Compiled bundle.js (embedded for mixed-ui; forbidden for rollback)")
+    p_stage.add_argument("--bundle", type=Path, default=None, help="Compiled bundle.js (embedded for mixed-screens; forbidden for rollback)")
     p_stage.add_argument("--dep-info", type=Path, default=None, help="Cargo .d dep-info for renderer/rollback verification")
     p_stage.add_argument("--tsx-source-dir", type=Path, default=None, help="Optional mixed/ source dir for stale-TSX mtime check")
     p_stage.add_argument("--package-marker", default="exe", help="Expected patina-package marker content")
@@ -841,13 +837,12 @@ def main(argv: list[str] | None = None) -> int:
             "windows_native_unverified": UNVERIFIED_WINDOWS_NATIVE_CHECKS,
         }
     else:
-        expect_mixed_ui = args.screens or args.expect_mixed_ui or args.release_artifact is not None
+        expect_screens = args.screens or args.release_artifact is not None
         errors = inspect_stage(
             args.stage_dir,
             args.runtime_pin,
             args.expected_icon,
             expect_vpn=not args.no_vpn,
-            expect_mixed_ui=args.expect_mixed_ui,
             bundle_path=args.bundle,
             dep_info_path=args.dep_info,
             tsx_source_dir=args.tsx_source_dir,
@@ -860,7 +855,7 @@ def main(argv: list[str] | None = None) -> int:
             "evidence_class": "portable-artifact-inspection",
             "stage_dir": str(args.stage_dir),
             "expect_vpn": not args.no_vpn,
-            "expect_mixed_ui": expect_mixed_ui,
+            "expect_screens": expect_screens,
             "ok": len(errors) == 0,
             "errors": errors,
             "windows_native_unverified": UNVERIFIED_WINDOWS_NATIVE_CHECKS,
