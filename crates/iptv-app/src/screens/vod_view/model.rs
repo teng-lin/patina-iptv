@@ -5,12 +5,71 @@
 //! display frames and typed action indices. Video, backdrop images, episode
 //! lists, and lifecycle stay in Rust.
 
-use iptv_presentation::vod::Control;
+use iptv_core::vod::Key;
+use iptv_presentation::vod::{Control, Operation};
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::scale::Scale;
-use crate::stores::vod::{DetailActionTarget, VodStore};
+use crate::stores::vod::{VodDetailsView, VodStore};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DetailActionTarget {
+    item: Key,
+    incarnation: String,
+    intent: DetailIntent,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DetailIntent {
+    Play {
+        key: Key,
+        resumes: bool,
+    },
+    Restart(Key),
+    Next {
+        selected: Key,
+        next: Key,
+    },
+    Block(bool),
+    Trailer(String),
+    Retry {
+        generation: u64,
+        operation: Operation,
+    },
+}
+
+impl DetailActionTarget {
+    fn read(details: &VodDetailsView, control: Control) -> Option<Self> {
+        let target = details.target.as_ref()?;
+        let intent = match control {
+            Control::Play => DetailIntent::Play {
+                key: target.play.clone()?,
+                resumes: details.resumes,
+            },
+            Control::Restart => DetailIntent::Restart(target.play.clone()?),
+            Control::Next => DetailIntent::Next {
+                selected: details.selected_episode.clone()?,
+                next: target.next.clone()?,
+            },
+            Control::Block => DetailIntent::Block(details.is_blocked),
+            Control::Trailer => DetailIntent::Trailer(target.trailer.clone()?),
+            Control::Retry => {
+                let (generation, operation) = target.retry.clone()?;
+                DetailIntent::Retry {
+                    generation,
+                    operation,
+                }
+            }
+            _ => return None,
+        };
+        Some(Self {
+            item: target.item.clone(),
+            incarnation: target.incarnation.clone(),
+            intent,
+        })
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DetailAction {
@@ -137,7 +196,8 @@ impl Model {
     fn apply(self, action: DetailAction) -> bool {
         if !self.visible()
             || self.covered.get_untracked()
-            || self.store.detail_action_target(action.control) != Some(action.target)
+            || DetailActionTarget::read(&self.store.details(), action.control)
+                != Some(action.target)
         {
             return false;
         }
@@ -200,8 +260,7 @@ impl Model {
         let mut action_items = Vec::with_capacity(specs.len());
         for spec in specs {
             let index = if !covered {
-                self.store
-                    .detail_action_target(spec.control)
+                DetailActionTarget::read(&details, spec.control)
                     .map(|target| {
                         let action = DetailAction {
                             control: spec.control,

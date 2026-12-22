@@ -157,36 +157,21 @@ pub(crate) struct VodDetailsView {
     pub(crate) has_next_episode: bool,
     pub(crate) is_blocked: bool,
     pub(crate) has_trailer: bool,
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) target: Option<DetailTargetFacts>,
 }
 
-/// Private target of a queued detail command. Keep provider identifiers and
-/// trailer links inside Rust, including the playlist incarnation.
+/// Private command facts for the detail presenter. Provider keys and links
+/// stay in Rust, alongside the playlist incarnation.
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DetailActionTarget {
-    item: Key,
-    incarnation: String,
-    intent: DetailIntent,
-}
-
-#[cfg(feature = "mixed-screens")]
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum DetailIntent {
-    Play {
-        key: Key,
-        resumes: bool,
-    },
-    Restart(Key),
-    Next {
-        selected: Key,
-        next: Key,
-    },
-    Block(bool),
-    Trailer(String),
-    Retry {
-        generation: u64,
-        operation: Operation,
-    },
+pub(crate) struct DetailTargetFacts {
+    pub(crate) item: Key,
+    pub(crate) incarnation: String,
+    pub(crate) play: Option<Key>,
+    pub(crate) next: Option<Key>,
+    pub(crate) trailer: Option<String>,
+    pub(crate) retry: Option<(u64, Operation)>,
 }
 
 fn play_target(screen: &Screen) -> Option<Key> {
@@ -589,40 +574,22 @@ impl VodStore {
                 has_next_episode,
                 is_blocked,
                 has_trailer: s.trailer_url().is_some(),
+                #[cfg(feature = "mixed-screens")]
+                target: s
+                    .details
+                    .as_ref()
+                    .filter(|_| s.open)
+                    .map(|details| DetailTargetFacts {
+                        item: details.item.key.clone(),
+                        incarnation: details.incarnation.clone(),
+                        play: play_target(s),
+                        next: next_target(s),
+                        trailer: s.trailer_url(),
+                        retry: s
+                            .retry_operation()
+                            .map(|operation| (s.generation, operation)),
+                    }),
             }
-        })
-    }
-
-    #[cfg(feature = "mixed-screens")]
-    pub(crate) fn detail_action_target(self, control: Control) -> Option<DetailActionTarget> {
-        let deps = self.deps()?;
-        self.screen.with(|screen| {
-            let details = screen.details.as_ref().filter(|_| screen.open)?;
-            let intent = match control {
-                Control::Play => DetailIntent::Play {
-                    key: play_target(screen)?,
-                    resumes: screen.resumes(),
-                },
-                Control::Restart => DetailIntent::Restart(play_target(screen)?),
-                Control::Next => DetailIntent::Next {
-                    selected: screen.episode.clone()?,
-                    next: next_target(screen)?,
-                },
-                Control::Block => {
-                    DetailIntent::Block(deps.port.parental_explicitly_blocked(&details.item.key))
-                }
-                Control::Trailer => DetailIntent::Trailer(screen.trailer_url()?),
-                Control::Retry => DetailIntent::Retry {
-                    generation: screen.generation,
-                    operation: screen.retry_operation()?,
-                },
-                _ => return None,
-            };
-            Some(DetailActionTarget {
-                item: details.item.key.clone(),
-                incarnation: details.incarnation.clone(),
-                intent,
-            })
         })
     }
 
