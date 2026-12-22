@@ -1,29 +1,15 @@
-//! Web application layer of iptv-rs, for browser web runtimes.
+//! Browser runtime adapters for `iptv-app` in WebAssembly.
 //!
-//! The portable core runs in WebAssembly inside a Web Worker. The page's
-//! JavaScript renders the views this emits, sends remote
-//! keys and plays streams with the host's player; the worker's
-//! JavaScript performs the HTTP requests the import describes.
+//! The portable runtime runs in WebAssembly inside a Web Worker; the worker's
+//! JavaScript performs HTTP requests, IndexedDB storage, timers and package
+//! reads on behalf of the adapters here:
 //!
-//! - `host`: the imports the module calls (fetch, chunks, timers, storage,
-//!   events, clocks).
-//! - `chunks`, `files`, `device`, `package`: for an application on the
-//!   real runtime, the browser store's chunks and the app's small files in
-//!   IndexedDB, randomness, the time zone and the package's own files.
+//! - `host`: the imports the module calls (fetch, timers, storage, clocks).
+//! - `chunks`, `files`, `device`, `package`: the browser store's chunks and the
+//!   app's small files in IndexedDB, randomness, the time zone and the
+//!   package's own files.
 //! - `exec`: a single-threaded executor polled after every delivery, and
 //!   the `iptv_import::Fetch` adapter over the host.
-//! - `store`: what is kept between launches: the stored guide (an
-//!   `iptv_epg` snapshot) with its refresh state, and the user's lists.
-//! - `app`: Live TV: import a source (Xtream or M3U), its guide, the
-//!   guide screen under the preview, full screen and zapping, moving
-//!   favorites, using the list, guide focus and reorder models in `iptv_presentation`.
-//! - `grid`: the guide screen's rail, groups column and grid, on
-//!   `iptv_presentation`'s guide focus and browse columns, emitting only the rows
-//!   and time on screen.
-//! - `search`: channel and program search with `iptv_search`'s indexes and
-//!   `iptv_presentation`'s search screen state.
-//!
-//! Live channels only: movies and series are not imported here.
 //!
 //! **Destination policy.** Content-supplied addresses (guide feeds named by
 //! a playlist, stream and logo addresses) must be public, by
@@ -34,24 +20,14 @@
 //! redirects.
 //!
 //! The exports are a C ABI: bytes cross through [`input`] (a buffer the host
-//! fills before an export that reads it) and the host's `emit` import.
+//! fills before an export that reads it).
 
-#[cfg(feature = "bridge")]
-mod app;
 mod chunks;
 mod device;
 mod exec;
 mod files;
-#[cfg(feature = "bridge")]
-mod grid;
 mod host;
 mod package;
-#[cfg(feature = "bridge")]
-mod presentation;
-#[cfg(feature = "bridge")]
-mod search;
-#[cfg(feature = "bridge")]
-mod store;
 
 /// The adapters an application on the real runtime builds its ports from
 /// (`iptv-app`'s web host): the host's fetch, its timer and clock, and the
@@ -114,7 +90,7 @@ pub mod adapters {
     }
 }
 
-#[cfg(all(test, feature = "bridge"))]
+#[cfg(test)]
 mod tests;
 
 use std::cell::RefCell;
@@ -140,15 +116,6 @@ pub extern "C" fn input(len: u32) -> *mut u8 {
         i.resize(len as usize, 0);
         i.as_mut_ptr()
     })
-}
-
-/// A command (JSON, `len` bytes in [`input`]).
-#[cfg(feature = "bridge")]
-#[unsafe(no_mangle)]
-pub extern "C" fn command(len: u32) {
-    let bytes = take_input(len);
-    app::command(&String::from_utf8_lossy(&bytes));
-    exec::poll();
 }
 
 /// Request `id` answered with `status`; `length` is the declared body size,
