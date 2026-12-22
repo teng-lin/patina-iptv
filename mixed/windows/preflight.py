@@ -747,6 +747,8 @@ def inspect_installed_binary(
     exe_bytes = exe_path.read_bytes()
     if not exe_bytes.startswith(b"MZ"):
         errors.append("Patina.exe does not start with Windows PE MZ header")
+    if b"PATINA_TEST_FIXTURE" in exe_bytes:
+        errors.append("installed Patina.exe contains test-support fixture marker 'PATINA_TEST_FIXTURE'")
 
     screens_marker = SCREENS_PROFILE.encode("utf-8")
     settings_marker = SETTINGS_PROFILE.encode("utf-8")

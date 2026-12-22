@@ -26,6 +26,22 @@ try {
         throw 'Cannot combine PATINA_WINDOWS_RENDERER=rust with explicit screens qualification paths.'
     }
     $screens = $qualification -or ($renderer -ceq 'mixed-screens')
+    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
+    if (!$qualification) {
+        $distDir = Join-Path $root 'dist'
+        $expectedInstallerName = "Patina-$version-windows-x86_64-setup.exe"
+        $targetInstaller = Join-Path $distDir $expectedInstallerName
+        if (Test-Path -LiteralPath $distDir -PathType Container) {
+            $otherInstallers = @(Get-ChildItem -LiteralPath $distDir -Filter 'Patina-*-windows-x86_64-setup.exe' -File |
+                Where-Object { $_.Name -cne $expectedInstallerName })
+            if ($otherInstallers.Count -gt 0) {
+                throw "Stale Windows installer for another version exists in dist: $($otherInstallers.Name -join ', ')"
+            }
+            if (Test-Path -LiteralPath $targetInstaller -PathType Leaf) {
+                Remove-Item -LiteralPath $targetInstaller -Force
+            }
+        }
+    }
     if ($screens) {
         if ($qualification) {
             if ($SkipBuild -or !$ScreensArtifactDir -or !$ScreensDepInfo -or !$QualificationDir) {
@@ -35,12 +51,22 @@ try {
             $ScreensDepInfo = (Resolve-Path -LiteralPath $ScreensDepInfo).Path
             $QualificationDir = [IO.Path]::GetFullPath($QualificationDir)
             if (Test-Path -LiteralPath $QualificationDir) { throw 'Qualification directory must be fresh.' }
+            # The explicit artifact path skips build-windows.ps1, so refresh the
+            # same checksum-pinned runtime that the native build would fetch.
+            & "$PSScriptRoot/fetch-mpv-windows.ps1"
         }
         if (!$qualification) {
             if ($SkipBuild) {
                 throw 'Mixed-screens Windows packaging cannot use -SkipBuild; set PATINA_WINDOWS_RENDERER=rust for a prebuilt Rust-native binary.'
             }
-            if (!$env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $root 'target' }
+            if (Test-Path 'C:/Strawberry/perl/bin/perl.exe') {
+                $env:PATH = "C:\Strawberry\perl\bin;C:\Strawberry\c\bin;$env:PATH"
+            }
+            if (!(Get-Command perl -ErrorAction SilentlyContinue)) {
+                throw 'Install Strawberry Perl and put its perl/bin directory on PATH (SQLCipher builds OpenSSL).'
+            }
+            & "$PSScriptRoot/fetch-mpv-windows.ps1"
+            if (!$env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = $targetDir }
             if (!$env:CMAKE_GENERATOR -and (Get-Command ninja -ErrorAction SilentlyContinue)) {
                 $env:CMAKE_GENERATOR = 'Ninja'
             }
@@ -50,6 +76,11 @@ try {
             if (!(Test-Path -LiteralPath $env:NSH_CLI -PathType Leaf)) {
                 & python "$PSScriptRoot/ci/nsh-release.py" fetch-cli $env:NSH_CLI --platform Windows-X64
                 if ($LASTEXITCODE -ne 0) { throw 'Pinned Windows NSH CLI unavailable.' }
+            }
+            $nshRev = (Get-Content -LiteralPath (Join-Path $root 'nsh.rev') -Raw).Trim()
+            $nshVersion = (& $env:NSH_CLI --version | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $nshVersion -notmatch '^nsh \S+ \(([0-9a-f]{7,40})(?:\s|\))' -or !$nshRev.StartsWith($Matches[1])) {
+                throw "NSH CLI does not match nsh.rev ($nshRev): $nshVersion"
             }
             & python "$root/mixed/check-features.py" --target x86_64-pc-windows-msvc --tier mixed-screens --online
             if ($LASTEXITCODE -ne 0) { throw 'Mixed-screens feature graph failed.' }
@@ -64,14 +95,11 @@ try {
         foreach ($path in @($exe, $bundle, $artifact, $ScreensDepInfo)) {
             if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing screens evidence: $path" }
         }
-        # The explicit artifact path skips build-windows.ps1, so refresh the
-        # same checksum-pinned runtime that the native build would fetch.
-        & "$PSScriptRoot/fetch-mpv-windows.ps1"
     } else {
         if (!$SkipBuild) {
             & "$PSScriptRoot/build-windows.ps1" -Release
         }
-        $exe = Join-Path $root 'target/release/iptv-app.exe'
+        $exe = Join-Path $targetDir 'release/iptv-app.exe'
     }
     & python "$PSScriptRoot/ci/check-windows-icon.py" $exe
     if ($LASTEXITCODE -ne 0) { throw 'Executable icon verification failed.' }
@@ -149,9 +177,14 @@ try {
         if ($qualification) { $evidence | Set-Content (Join-Path $QualificationDir 'preflight.json') }
         if ($status -ne 0) { throw 'Mixed-screens stage preflight failed.' }
         # This invocation must return the inspector's expected nonzero status.
-        $PSNativeCommandUseErrorActionPreference = $false
-        $negative = & python $preflight inspect-stage $stage @vpnArgs --bundle $bundle --dep-info $ScreensDepInfo --json
-        $status = $LASTEXITCODE
+        $previousNativeErrorPreference = $PSNativeCommandUseErrorActionPreference
+        try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $negative = & python $preflight inspect-stage $stage @vpnArgs --bundle $bundle --dep-info $ScreensDepInfo --json
+            $status = $LASTEXITCODE
+        } finally {
+            $PSNativeCommandUseErrorActionPreference = $previousNativeErrorPreference
+        }
         if ($qualification) { $negative | Set-Content (Join-Path $QualificationDir 'native-negative.json') }
         $result = $negative | Out-String | ConvertFrom-Json
         if ($status -ne 1 -or $result.ok -ne $false -or
