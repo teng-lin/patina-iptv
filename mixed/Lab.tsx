@@ -6,7 +6,7 @@ import { DeviceSync } from "./DeviceSync";
 import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
-import { DescriptionBody, MenuBody } from "./Menu";
+import { menuChromeRenderers } from "./Menu";
 import { pickerChromeRenderers } from "./PickerChrome";
 import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
 import { guideHeaderChrome } from "./GuideHeader";
@@ -21,7 +21,7 @@ import { Wizard } from "./Wizard";
 import { organizationChrome } from "./Organization";
 import { favoritesChrome } from "./Favorites";
 import { searchChromeRenderers } from "./Search";
-import type { DescriptionCommand, GuideHeaderCommand, MenuCommand, SearchCommand } from "./native";
+import type { GuideHeaderCommand, SearchCommand } from "./native";
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { MixedRoot, SettingsBridge, settingsRenderer } from "./Settings";
@@ -35,7 +35,6 @@ const {
   GuideHeaderPilot,
   GuideRepairPilot,
   GuideSourcesPilot,
-  MenuPilot,
   OrganizationPilot,
   PlaylistsPilot,
   RemoteEditorPilot,
@@ -61,18 +60,6 @@ const [
   guideHeaderPeer,
   guideHeaderPeer2,
   guideHeaderPeer3,
-  menuMain,
-  menuPeer,
-  menuPeer2,
-  menuPeer3,
-  playlistMenuMain,
-  playlistMenuPeer,
-  playlistMenuPeer2,
-  playlistMenuPeer3,
-  descriptionMain,
-  descriptionPeer,
-  descriptionPeer2,
-  descriptionPeer3,
   updatesNotes,
   quitDialog,
   recoveryDialog,
@@ -107,18 +94,6 @@ const [
   GuideHeaderPilot.frame(1),
   GuideHeaderPilot.frame(2),
   GuideHeaderPilot.frame(3),
-  MenuPilot.menuFrame(0),
-  MenuPilot.menuFrame(1),
-  MenuPilot.menuFrame(2),
-  MenuPilot.menuFrame(3),
-  MenuPilot.playlistMenuFrame(0),
-  MenuPilot.playlistMenuFrame(1),
-  MenuPilot.playlistMenuFrame(2),
-  MenuPilot.playlistMenuFrame(3),
-  MenuPilot.descriptionFrame(0),
-  MenuPilot.descriptionFrame(1),
-  MenuPilot.descriptionFrame(2),
-  MenuPilot.descriptionFrame(3),
   UpdatesPilot.frame(),
   DialogPilot.quitFrame(),
   DialogPilot.recoveryFrame(),
@@ -146,9 +121,7 @@ mount(() => {
       guideHeaderChrome(frame, sendGuideHeader),
     );
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
-  const sendMenu = (command: MenuCommand) => MenuPilot.sendMenu(command);
-  const sendPlaylistMenu = (command: MenuCommand) => MenuPilot.sendPlaylistMenu(command);
-  const recordDescription = (command: DescriptionCommand) => MenuPilot.recordDescription(command);
+  const menu = menuChromeRenderers();
   const guidePicker = pickerChromeRenderers(true);
   const channelPicker = pickerChromeRenderers(false);
   const search = searchChromeRenderers(sendSearch);
@@ -209,18 +182,9 @@ mount(() => {
         peerGuideHeaderDetails3={peerGuideHeader3.details}
         peerGuideRulerLabel3={peerGuideHeader3.ruler}
         peerGuideEmptyState3={peerGuideHeader3.empty}
-        menu={<View testID="tsx-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(menuMain(), sendMenu)}</View>}
-        playlistMenu={<View testID="tsx-playlist-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(playlistMenuMain(), sendPlaylistMenu)}</View>}
-        description={<View testID="tsx-description" style={{ width: "100%" }}>{() => DescriptionBody(descriptionMain(), recordDescription)}</View>}
-        peerMenu={<View testID="tsx-peer-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(menuPeer(), sendMenu)}</View>}
-        peerPlaylistMenu={<View testID="tsx-peer-playlist-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(playlistMenuPeer(), sendPlaylistMenu)}</View>}
-        peerDescription={<View testID="tsx-peer-description" style={{ width: "100%" }}>{() => DescriptionBody(descriptionPeer(), recordDescription)}</View>}
-        peerMenu2={<View testID="tsx-peer-menu-2" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(menuPeer2(), sendMenu)}</View>}
-        peerPlaylistMenu2={<View testID="tsx-peer-playlist-menu-2" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(playlistMenuPeer2(), sendPlaylistMenu)}</View>}
-        peerDescription2={<View testID="tsx-peer-description-2" style={{ width: "100%" }}>{() => DescriptionBody(descriptionPeer2(), recordDescription)}</View>}
-        peerMenu3={<View testID="tsx-peer-menu-3" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(menuPeer3(), sendMenu)}</View>}
-        peerPlaylistMenu3={<View testID="tsx-peer-playlist-menu-3" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(playlistMenuPeer3(), sendPlaylistMenu)}</View>}
-        peerDescription3={<View testID="tsx-peer-description-3" style={{ width: "100%" }}>{() => DescriptionBody(descriptionPeer3(), recordDescription)}</View>}
+        renderMenu={menu.menu}
+        renderPlaylistMenu={menu.playlistMenu}
+        renderDescription={menu.description}
         renderSearchTitle={search.title}
         renderSearchControls={search.controls}
         renderSearchHint={search.hint}

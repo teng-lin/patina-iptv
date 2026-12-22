@@ -217,29 +217,11 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub peer_organization_modal_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub menu: Prop<Option<Slot>>,
+    pub render_menu: Prop<Option<Renderer<crate::shell::menu_view::MenuFrame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub playlist_menu: Prop<Option<Slot>>,
+    pub render_playlist_menu: Prop<Option<Renderer<crate::shell::menu_view::MenuFrame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub description: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_menu: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_playlist_menu: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_description: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_menu_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_playlist_menu_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_description_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_menu_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_playlist_menu_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_description_3: Prop<Option<Slot>>,
+    pub render_description: Prop<Option<Renderer<crate::shell::menu_view::DescriptionFrame>>>,
 }
 
 #[component]
@@ -433,30 +415,15 @@ pub(crate) fn favorites_slots(surface: usize) -> Option<crate::guide::fav_editor
 #[cfg(feature = "mixed-screens")]
 pub(crate) use menu::{bind_description, bind_menu, bind_playlist_menu};
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn menu_slots(surface: usize) -> Option<crate::shell::menu_view::MenuSlots> {
-    let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    Some(match surface {
-        0 => crate::shell::menu_view::MenuSlots {
-            menu: props.menu,
-            playlist_menu: props.playlist_menu,
-            description: props.description,
-        },
-        1 => crate::shell::menu_view::MenuSlots {
-            menu: props.peer_menu,
-            playlist_menu: props.peer_playlist_menu,
-            description: props.peer_description,
-        },
-        2 => crate::shell::menu_view::MenuSlots {
-            menu: props.peer_menu_2,
-            playlist_menu: props.peer_playlist_menu_2,
-            description: props.peer_description_2,
-        },
-        3 => crate::shell::menu_view::MenuSlots {
-            menu: props.peer_menu_3,
-            playlist_menu: props.peer_playlist_menu_3,
-            description: props.peer_description_3,
-        },
-        _ => return None,
+pub(crate) fn menu_renderers() -> Option<crate::shell::menu_view::MenuRenderers> {
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        config
+            .as_ref()
+            .map(|props| crate::shell::menu_view::MenuRenderers {
+                menu: props.render_menu,
+                playlist_menu: props.render_playlist_menu,
+                description: props.render_description,
+            })
     })
 }
 

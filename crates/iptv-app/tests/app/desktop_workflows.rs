@@ -4105,10 +4105,10 @@ fn mixed_menus_playlist_menu_and_description_route_across_windows_and_preserve_g
     step(app.wait_for("id:auxiliary-player-1 >> id:menu-panel >> text:Add to favorites"));
     if lab {
         step(app.wait_for(
-            "id:auxiliary-player-1 >> id:menu-panel >> id:tsx-peer-menu >> id:menu-scroll-viewport",
+            "id:auxiliary-player-1 >> id:menu-panel >> id:tsx-menu >> id:menu-scroll-viewport",
         ));
     } else {
-        assert!(!app.screen().matches("id:tsx-peer-menu").unwrap());
+        assert!(!app.screen().matches("id:tsx-menu").unwrap());
     }
     step(app.press("id:auxiliary-player-1 >> id:menu-panel >> text:Add to favorites"));
     step(app.wait_for_gone(

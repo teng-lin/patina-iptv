@@ -1,4 +1,4 @@
-import { Scroll, Text, View } from "nsh";
+import { nativeModule, Scroll, Text, View } from "nsh";
 import type {
   DescriptionCommand,
   DescriptionFrame,
@@ -12,6 +12,7 @@ import { PATINA_THEME } from "./settingsTheme";
 const FONT = "Roboto, sans-serif";
 const SECONDARY = "#FFFFFFC4";
 const DISABLED = "#FFFFFF66";
+const { MenuPilot } = nativeModule<typeof import("./native")>("patina/desktop");
 
 type SendMenu = (command: MenuCommand) => void;
 type RecordDescription = (command: DescriptionCommand) => void;
@@ -242,4 +243,29 @@ export function DescriptionBody(frame: DescriptionFrame, record: RecordDescripti
       ) : null}
     </View>
   );
+}
+
+// Rust places each Menu, PlaylistMenu, and Description renderer with the frame
+// of the active window and mount.
+export function menuChromeRenderers() {
+  const sendMenu: SendMenu = (command) => MenuPilot.sendMenu(command);
+  const sendPlaylistMenu: SendMenu = (command) => MenuPilot.sendPlaylistMenu(command);
+  const recordDescription: RecordDescription = (command) => MenuPilot.recordDescription(command);
+  return {
+    menu: (frame: MenuFrame) => (
+      <View testID="tsx-menu" style={{ flex: 1, minHeight: 0 }}>
+        {MenuBody(frame, sendMenu)}
+      </View>
+    ),
+    playlistMenu: (frame: MenuFrame) => (
+      <View testID="tsx-playlist-menu" style={{ flex: 1, minHeight: 0 }}>
+        {MenuBody(frame, sendPlaylistMenu)}
+      </View>
+    ),
+    description: (frame: DescriptionFrame) => (
+      <View testID="tsx-description" style={{ width: "100%" }}>
+        {DescriptionBody(frame, recordDescription)}
+      </View>
+    ),
+  };
 }

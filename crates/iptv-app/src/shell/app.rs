@@ -1328,7 +1328,7 @@ fn ui_layers(
                 let surface = stores.player.surface();
                 menu_view::mixed_layer(
                     surface,
-                    crate::mixed::menu_slots(surface),
+                    crate::mixed::menu_renderers(),
                     crate::mixed::bind_menu,
                     crate::mixed::bind_description,
                     menu,
@@ -1417,7 +1417,7 @@ fn ui_layers(
                 let surface = stores.player.surface();
                 menu_view::mixed_playlist_layer(
                     surface,
-                    crate::mixed::menu_slots(surface),
+                    crate::mixed::menu_renderers(),
                     crate::mixed::bind_playlist_menu,
                     crate::mixed::bind_description,
                     menu,

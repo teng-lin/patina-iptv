@@ -965,18 +965,9 @@ export interface MixedRootProps extends ComponentHostProps {
   peerOrganizationHeader3?: JSX.Element;
   peerOrganizationControls3?: JSX.Element;
   peerOrganizationModal3?: JSX.Element;
-  menu?: JSX.Element;
-  playlistMenu?: JSX.Element;
-  description?: JSX.Element;
-  peerMenu?: JSX.Element;
-  peerPlaylistMenu?: JSX.Element;
-  peerDescription?: JSX.Element;
-  peerMenu2?: JSX.Element;
-  peerPlaylistMenu2?: JSX.Element;
-  peerDescription2?: JSX.Element;
-  peerMenu3?: JSX.Element;
-  peerPlaylistMenu3?: JSX.Element;
-  peerDescription3?: JSX.Element;
+  renderMenu?: (value: MenuFrame) => JSX.Element;
+  renderPlaylistMenu?: (value: MenuFrame) => JSX.Element;
+  renderDescription?: (value: DescriptionFrame) => JSX.Element;
 }
 
 export declare const MixedRoot: ((props: MixedRootProps) => JSX.Element);
@@ -1063,9 +1054,6 @@ export interface GuideSourcesPilotModule {
 export declare const GuideSourcesPilot: GuideSourcesPilotModule;
 
 export interface MenuPilotModule {
-  menuFrame(surface: number): Promise<Accessor<MenuFrame>>;
-  playlistMenuFrame(surface: number): Promise<Accessor<MenuFrame>>;
-  descriptionFrame(surface: number): Promise<Accessor<DescriptionFrame>>;
   sendMenu(command: MenuCommand): void;
   sendPlaylistMenu(command: MenuCommand): void;
   recordDescription(command: DescriptionCommand): void;
