@@ -875,6 +875,7 @@ fn parental_setting_without_pin_requires_setup_under_default_policy() {
 mod hidden_window {
     use super::*;
     use crate::recorded::Recorded;
+    use iptv_core::recording::JobId;
     use nsh_core::element::Root;
     use nsh_core::prelude::*;
     use nsh_engine::EngineConfig;
@@ -913,15 +914,29 @@ mod hidden_window {
             .map(str::to_owned)
     }
 
-    #[test]
-    fn hiding_a_window_during_pin_commit_gates_the_notice_and_stops_video() {
-        use iptv_core::recording::{JobId, Request};
+    fn start_desktop() -> Headless {
+        let mut config = EngineConfig {
+            viewport: nsh_core::Size::new(px(1920.0), px(1080.0)),
+            ..EngineConfig::new(Root::of::<WindowHarness>())
+        };
+        config.environment.os = if cfg!(target_os = "macos") {
+            nsh_core::platform::Os::MacOs
+        } else if cfg!(windows) {
+            nsh_core::platform::Os::Windows
+        } else {
+            nsh_core::platform::Os::Linux
+        };
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        Headless::start_controlled(config).unwrap()
+    }
+
+    fn start_with_recording(home: &crate::isolated::Home, job: JobId) -> Headless {
+        use iptv_core::recording::Request;
         use iptv_providers::{
             SecretUrl,
             model::{M3uSourceConfig, Source, SourceConfig},
         };
         use std::time::{SystemTime, UNIX_EPOCH};
-        let Some(home) = isolated!() else { return };
         let root = home.data_dir();
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("iptv.sqlite");
@@ -957,7 +972,7 @@ mod hidden_window {
             .as_secs() as i64;
         store
             .schedule_recording(
-                JobId(681),
+                job,
                 &Request {
                     source: source.0,
                     channel: catalog.channels.items[0].id.as_str().into(),
@@ -979,19 +994,14 @@ mod hidden_window {
             .set("general.resume_last_channel", Value::Bool(false))
             .unwrap();
         std::fs::write(root.join("settings.json"), settings.to_json_string()).unwrap();
-        let mut config = EngineConfig {
-            viewport: nsh_core::Size::new(px(1920.0), px(1080.0)),
-            ..EngineConfig::new(Root::of::<WindowHarness>())
-        };
-        config.environment.os = if cfg!(target_os = "macos") {
-            nsh_core::platform::Os::MacOs
-        } else if cfg!(windows) {
-            nsh_core::platform::Os::Windows
-        } else {
-            nsh_core::platform::Os::Linux
-        };
-        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
-        let mut app = Headless::start_controlled(config).unwrap();
+        start_desktop()
+    }
+
+    #[test]
+    fn hiding_a_window_during_pin_commit_gates_the_notice_and_stops_video() {
+        let Some(home) = isolated!() else { return };
+        let path = home.data_dir().join("iptv.sqlite");
+        let mut app = start_with_recording(&home, JobId(681));
         // Headless excludes hidden windows from its visible screen. Observe
         // mounted content separately to check that the notice itself is gated.
         let mut mounted = nsh_testing::Screen::default();
@@ -1181,19 +1191,7 @@ mod hidden_window {
             .set("general.resume_last_channel", Value::Bool(false))
             .unwrap();
         std::fs::write(root.join("settings.json"), settings.to_json_string()).unwrap();
-        let mut config = EngineConfig {
-            viewport: nsh_core::Size::new(px(1920.0), px(1080.0)),
-            ..EngineConfig::new(Root::of::<WindowHarness>())
-        };
-        config.environment.os = if cfg!(target_os = "macos") {
-            nsh_core::platform::Os::MacOs
-        } else if cfg!(windows) {
-            nsh_core::platform::Os::Windows
-        } else {
-            nsh_core::platform::Os::Linux
-        };
-        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
-        let mut app = Headless::start_controlled(config).unwrap();
+        let mut app = start_desktop();
         step(app.wait_for("id:app-ui >> text:Local A"));
         app
     }
@@ -1420,83 +1418,8 @@ mod hidden_window {
 
     #[test]
     fn delayed_parental_check_across_hide_and_reopen_does_not_open_prompt() {
-        use iptv_core::recording::{JobId, Request};
-        use iptv_providers::{
-            SecretUrl,
-            model::{M3uSourceConfig, Source, SourceConfig},
-        };
-        use std::time::{SystemTime, UNIX_EPOCH};
         let Some(home) = isolated!() else { return };
-        let root = home.data_dir();
-        std::fs::create_dir_all(&root).unwrap();
-        let path = root.join("iptv.sqlite");
-        let mut store = crate::isolated::open_database(&path).unwrap();
-        let source = store
-            .add_source(&Source {
-                name: "Generated recording owner".into(),
-                config: SourceConfig::M3u(M3uSourceConfig {
-                    location: SecretUrl::new("https://example.test/generated.m3u"),
-                    user_agent: None,
-                    referrer: None,
-                    origin: None,
-                }),
-            })
-            .unwrap();
-        let catalog = iptv_providers::m3u::parse_m3u(personalization::M3U);
-        store
-            .replace_catalog(source, &catalog.groups, &catalog.channels.items, &[], &[])
-            .unwrap();
-        store
-            .set_source_policy(
-                source,
-                iptv_store_sqlite::SourcePolicy {
-                    refresh_on_start: false,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        store.set_active_source(source).unwrap();
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64;
-        store
-            .schedule_recording(
-                JobId(682),
-                &Request {
-                    source: source.0,
-                    channel: catalog.channels.items[0].id.as_str().into(),
-                    channel_name: "Generated recording channel".into(),
-                    title: "Generated future program".into(),
-                    start: now + 3600,
-                    end: now + 7200,
-                },
-                now,
-            )
-            .unwrap();
-        drop(store);
-        let mut settings = Settings::new();
-        settings
-            .set("guide.stay_on_guide", Value::Bool(true))
-            .unwrap();
-        settings.set("guide.autoplay", Value::Bool(false)).unwrap();
-        settings
-            .set("general.resume_last_channel", Value::Bool(false))
-            .unwrap();
-        std::fs::write(root.join("settings.json"), settings.to_json_string()).unwrap();
-        let mut config = EngineConfig {
-            viewport: nsh_core::Size::new(px(1920.0), px(1080.0)),
-            ..EngineConfig::new(Root::of::<WindowHarness>())
-        };
-        config.environment.os = if cfg!(target_os = "macos") {
-            nsh_core::platform::Os::MacOs
-        } else if cfg!(windows) {
-            nsh_core::platform::Os::Windows
-        } else {
-            nsh_core::platform::Os::Linux
-        };
-        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
-        let mut app = Headless::start_controlled(config).unwrap();
+        let mut app = start_with_recording(&home, JobId(682));
         step(app.wait_for("text:Local A"));
         // Hold the actual reply across both window transitions.
         let reply = iptv_runtime::boundary_delay::hold_next("store_results", "parental_check");
