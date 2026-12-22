@@ -405,6 +405,17 @@ mod screens {
     }
 }
 
+fn install_root_props(props: MixedRootProps) {
+    let host = global::<Option<MixedRootProps>>();
+    let installed = props.clone();
+    host.set(Some(props));
+    cleanup(move || {
+        if host.with_untracked(|current| current.as_ref() == Some(&installed)) {
+            host.set(None);
+        }
+    });
+}
+
 fn mount_root(props: MixedRootProps) -> impl IntoElement {
     #[cfg(feature = "mixed-screens")]
     provide_context(crate::screens::cast_pairing::CastPairingSlot(
@@ -430,8 +441,7 @@ fn mount_root(props: MixedRootProps) -> impl IntoElement {
             )
         },
     ));
-    global::<Option<MixedRootProps>>().set(Some(props));
-    cleanup(|| global::<Option<MixedRootProps>>().set(None));
+    install_root_props(props);
     crate::shell::app::app_content()
 }
 
@@ -1440,5 +1450,90 @@ mod tests {
 
         global::<Option<MixedRootProps>>().set(None);
         owner.dispose();
+    }
+
+    #[test]
+    fn mount_root_cleanup_clears_owned_props_on_dispose() {
+        use nsh_core::element::{Runtime, create_root};
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+
+        let (owner, props) = create_root(|| {
+            let props = MixedRootProps::default();
+            install_root_props(props.clone());
+            props
+        });
+
+        assert_eq!(tracked_settings_renderer(0), Some(props.render_settings));
+        owner.dispose();
+        assert!(global::<Option<MixedRootProps>>().get_untracked().is_none());
+        assert!(tracked_settings_renderer(0).is_none());
+    }
+
+    #[test]
+    fn mount_root_late_cleanup_keeps_overlapping_successor_props() {
+        use nsh_core::element::{Runtime, create_root};
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+
+        let (owner_a, props_a) = create_root(|| {
+            let props = MixedRootProps {
+                primary_settings_only: Prop::from(Some(false)),
+                ..Default::default()
+            };
+            install_root_props(props.clone());
+            props
+        });
+        let (owner_b, props_b) = create_root(|| {
+            let props = MixedRootProps {
+                primary_settings_only: Prop::from(Some(true)),
+                ..Default::default()
+            };
+            install_root_props(props.clone());
+            props
+        });
+
+        assert_ne!(props_a, props_b);
+        assert_eq!(tracked_settings_renderer(0), Some(props_b.render_settings));
+        assert!(tracked_settings_renderer(1).is_none());
+
+        // Disposing the superseded root must not clear the surviving successor.
+        owner_a.dispose();
+        assert_eq!(
+            global::<Option<MixedRootProps>>().get_untracked(),
+            Some(props_b.clone())
+        );
+        assert_eq!(tracked_settings_renderer(0), Some(props_b.render_settings));
+        assert!(tracked_settings_renderer(1).is_none());
+
+        // Disposing the active successor clears the global root props.
+        owner_b.dispose();
+        assert!(global::<Option<MixedRootProps>>().get_untracked().is_none());
+        assert!(tracked_settings_renderer(0).is_none());
+    }
+
+    #[test]
+    fn mount_root_successor_dispose_then_older_dispose_stays_clear() {
+        use nsh_core::element::{Runtime, create_root};
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+
+        let (owner_a, _) = create_root(|| {
+            install_root_props(MixedRootProps::default());
+        });
+        let (owner_b, props_b) = create_root(|| {
+            let props = MixedRootProps::default();
+            install_root_props(props.clone());
+            props
+        });
+
+        assert_eq!(tracked_settings_renderer(0), Some(props_b.render_settings));
+        owner_b.dispose();
+        assert!(global::<Option<MixedRootProps>>().get_untracked().is_none());
+        owner_a.dispose();
+        assert!(global::<Option<MixedRootProps>>().get_untracked().is_none());
     }
 }
