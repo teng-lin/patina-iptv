@@ -288,7 +288,7 @@ for platform in ios android; do
         echo "Missing primary Settings capability escaped $platform mounted peer verification" >&2
         exit 1
     fi
-    grep -Fq '`id:auxiliary-player-1 >> id:settings-content >> role:tab[Playlists]` showing never happened' "$bad.log"
+    grep -Fq "\`id:auxiliary-player-1 >> id:settings-content >> role:tab[Playlists]\` showing never happened" "$bad.log"
 done
 
 # Both mobile wrappers must detect omitted editor and Sports chrome.
@@ -612,7 +612,7 @@ if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$editor_dir/no-description/bundle.js"
     echo "Missing renderDescription escaped desktop Lab verification" >&2
     exit 1
 fi
-grep -Fq '`id:description-layer >> id:tsx-description-card` showing never happened' "$editor_dir/no-description.log"
+grep -Fq "\`id:description-layer >> id:tsx-description-card\` showing never happened" "$editor_dir/no-description.log"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$editor_dir/no-description/bundle.js" \
     "$bin" --exact recordings::upcoming_guide_menu_and_search_open_the_same_airing_details
 
