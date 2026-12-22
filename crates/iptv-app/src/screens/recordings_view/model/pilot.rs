@@ -6,7 +6,7 @@
 use iptv_core::recording::Status;
 use nsh_core::prelude::*;
 
-use super::super::{action_label, status, translated_reason};
+use super::super::{action_label, action_selected, status, translated_reason};
 use super::{Action, Model};
 use crate::kit::i18n::tr;
 
@@ -29,6 +29,7 @@ pub struct RecordingsActionItem {
     pub title: String,
     pub disabled: bool,
     pub destructive: bool,
+    pub selected: bool,
     pub action: u32,
 }
 
@@ -62,20 +63,21 @@ impl Model {
         };
 
         let close = register(Action::Close);
-        let (total, active, error, focused, actions_open) = store.read_screen(|s| {
-            let total = s.visible().count() as u32;
-            let active = s
-                .visible()
-                .filter(|job| job.status == Status::Recording)
-                .count() as u32;
-            let error = s
-                .error
-                .as_ref()
-                .map(|message| translated_reason(message).to_owned())
-                .unwrap_or_default();
-            let focused = s.focused().map(|job| (job.clone(), s.row_busy(job.id)));
-            (total, active, error, focused, s.actions)
-        });
+        let (total, active, error, focused, actions_open, selected_action) =
+            store.read_screen(|s| {
+                let total = s.visible().count() as u32;
+                let active = s
+                    .visible()
+                    .filter(|job| job.status == Status::Recording)
+                    .count() as u32;
+                let error = s
+                    .error
+                    .as_ref()
+                    .map(|message| translated_reason(message).to_owned())
+                    .unwrap_or_default();
+                let focused = s.focused().map(|job| (job.clone(), s.row_busy(job.id)));
+                (total, active, error, focused, s.actions, s.action)
+            });
 
         let status_summary = if active > 0 {
             format!(
@@ -102,7 +104,7 @@ impl Model {
             frame.focused_status = status(store, &job).to_owned();
             frame.focused_busy = busy;
             if actions_open {
-                for recording_action in store.actions_for(&job) {
+                for (index, recording_action) in store.actions_for(&job).into_iter().enumerate() {
                     let action_id = register(Action::Row(job.id, recording_action));
                     let destructive = matches!(
                         recording_action,
@@ -115,6 +117,7 @@ impl Model {
                         title: action_label(recording_action).to_owned(),
                         disabled: busy,
                         destructive,
+                        selected: action_selected(selected_action, index),
                         action: action_id,
                     });
                 }

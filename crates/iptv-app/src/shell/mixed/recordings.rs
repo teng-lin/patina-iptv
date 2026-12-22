@@ -490,4 +490,64 @@ mod tests {
             h.dispose();
         }
     }
+
+    #[test]
+    fn keyboard_action_cursor_updates_selected_projection_while_pointer_actions_stay_stable() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let mut job = sample_job(42, "Evening Match", Status::Completed);
+        job.bytes = 4 * 1024 * 1024;
+        let harness = RecordingsHarness::open(vec![job]);
+        let (touch, touches) = RecordingsHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+
+        harness.open_actions();
+        let f0 = current_frame(0);
+        assert_eq!(
+            f0.actions.len(),
+            3,
+            "completed job offers Play, Play from beginning, Delete"
+        );
+        assert!(f0.actions[0].selected);
+        assert!(!f0.actions[1].selected);
+        assert!(!f0.actions[2].selected);
+
+        // Keyboard Down moves the Rust action cursor and updates the projected highlight.
+        harness.store().key(iptv_nav::Action::MoveDown);
+        let f1 = current_frame(0);
+        assert!(f1.version > f0.version);
+        assert!(!f1.actions[0].selected);
+        assert!(f1.actions[1].selected);
+        assert!(!f1.actions[2].selected);
+
+        harness.store().key(iptv_nav::Action::MoveDown);
+        let f2 = current_frame(0);
+        assert!(f2.version > f1.version);
+        assert!(!f2.actions[0].selected);
+        assert!(!f2.actions[1].selected);
+        assert!(f2.actions[2].selected);
+        assert!(f2.actions[2].destructive);
+
+        // Keyboard Up moves back; pointer click on non-selected Delete still opens confirmation.
+        harness.store().key(iptv_nav::Action::MoveUp);
+        let f3 = current_frame(0);
+        assert!(f3.actions[1].selected);
+        assert!(!f3.actions[2].selected);
+
+        dispatch(RecordingsCommand {
+            surface: f3.surface,
+            mount: f3.mount,
+            version: f3.version,
+            action: f3.actions[2].action,
+        });
+        assert!(harness.has_delete_confirmation());
+        assert_eq!(touches.get(), 1);
+        assert!(
+            !current_frame(0).open,
+            "native delete confirmation retires TSX mount"
+        );
+
+        harness.dispose();
+    }
 }

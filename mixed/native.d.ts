@@ -72,6 +72,7 @@ export interface RecordingsActionItem {
   title: string;
   disabled: boolean;
   destructive: boolean;
+  selected: boolean;
   action: number;
 }
 

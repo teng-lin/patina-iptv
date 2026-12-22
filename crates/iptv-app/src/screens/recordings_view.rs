@@ -13,6 +13,11 @@ use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::stores::recordings::{RecordingAction, RecordingsStore};
 
+#[cfg(feature = "mixed-screens")]
+pub(super) fn action_selected(current: usize, index: usize) -> bool {
+    current == index
+}
+
 fn action_label(action: RecordingAction) -> &'static str {
     tr(action.label())
 }
@@ -119,7 +124,18 @@ fn action_view(store: RecordingsStore, touch: TouchHook, size: Scale) -> impl In
                     touch,
                     size,
                     move || action_label(action).to_owned(),
-                    move || store.read_screen(|s| s.action == index.get()),
+                    move || {
+                        store.read_screen(|s| {
+                            #[cfg(feature = "mixed-screens")]
+                            {
+                                action_selected(s.action, index.get())
+                            }
+                            #[cfg(not(feature = "mixed-screens"))]
+                            {
+                                s.action == index.get()
+                            }
+                        })
+                    },
                     move || store.perform(id, action),
                 )
             },

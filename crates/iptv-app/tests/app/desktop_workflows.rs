@@ -2932,6 +2932,129 @@ fn recordings_controls_follow_the_reused_surface_and_close_only_their_own_window
 
 #[cfg(feature = "mixed-pilot")]
 #[test]
+fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_with(home, |_| {}, 3, 2);
+    let database = fixture._home.data_dir().join("iptv.sqlite");
+    {
+        let mut store = crate::isolated::open_database(&database).unwrap();
+        assert!(
+            store
+                .transition_recording(
+                    iptv_core::recording::JobId(891),
+                    iptv_core::recording::Status::Scheduled,
+                    iptv_core::recording::Status::Completed,
+                    4096,
+                    "",
+                )
+                .unwrap()
+        );
+    }
+
+    let app = &mut fixture.app;
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+
+    open_window_rail_item(app, "id:app-ui", "Recordings");
+    step(app.wait_for("id:app-ui >> id:tsx-recordings >> id:recordings-close"));
+    open_window_rail_item(app, "id:auxiliary-player-1", "Recordings");
+    let peer = "id:auxiliary-player-1 >> id:recordings-screen";
+    let header = format!("{peer} >> id:recordings-pilot-header");
+    let dialog = format!("{peer} >> id:recording-delete-confirmation");
+    step(app.wait_for(&format!("{peer} >> id:recordings-close")));
+
+    // Open the action strip for the completed recording in the peer window.
+    let more = format!("{peer} >> role:button[/^More options for Generated recording 02/]");
+    step(app.press(&more));
+
+    let play_btn = format!("{header} >> role:button[Play recording]");
+    let restart_btn = format!("{header} >> role:button[Play from beginning]");
+    let delete_btn = format!("{header} >> role:button[Delete recording]");
+    step(app.wait_for(&play_btn));
+    step(app.wait_for(&restart_btn));
+    step(app.wait_for(&delete_btn));
+
+    let bg_of = |app: &Headless, sel: &str| {
+        app.screen()
+            .view_style(sel)
+            .unwrap()
+            .unwrap()
+            .background_color
+    };
+    let selected_of = |app: &Headless, sel: &str| {
+        app.screen().accessibility_state(sel).unwrap().selected
+    };
+
+    // Initial keyboard cursor highlights Play (index 0); Restart and Delete are unselected.
+    let play_selected_bg = bg_of(app, &play_btn);
+    let restart_unselected_bg = bg_of(app, &restart_btn);
+    let delete_unselected_bg = bg_of(app, &delete_btn);
+    assert!(selected_of(app, &play_btn));
+    assert!(!selected_of(app, &restart_btn));
+    assert!(!selected_of(app, &delete_btn));
+    assert_ne!(
+        play_selected_bg, restart_unselected_bg,
+        "selected keyboard action must have a visibly distinct highlight fill"
+    );
+
+    // Move keyboard cursor Down -> Play from beginning is visibly highlighted.
+    step(app.press_key("down"));
+    assert!(!selected_of(app, &play_btn));
+    assert!(selected_of(app, &restart_btn));
+    assert!(!selected_of(app, &delete_btn));
+    assert_eq!(bg_of(app, &play_btn), restart_unselected_bg);
+    assert_eq!(bg_of(app, &restart_btn), play_selected_bg);
+
+    // Move keyboard cursor Down again -> Delete recording is visibly highlighted
+    // with a distinct destructive focus fill; main window Recordings stays isolated.
+    step(app.press_key("down"));
+    assert!(!selected_of(app, &play_btn));
+    assert!(!selected_of(app, &restart_btn));
+    assert!(selected_of(app, &delete_btn));
+    assert_ne!(
+        bg_of(app, &delete_btn),
+        delete_unselected_bg,
+        "selected destructive action must visibly change fill"
+    );
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-recordings >> id:recordings-close")
+            .unwrap(),
+        "main window Recordings panel remains isolated"
+    );
+
+    // Pressing Enter invokes the visibly highlighted Delete recording action and
+    // opens the native confirmation dialog only in the peer window.
+    step(app.press_key("enter"));
+    step(app.wait_for(&dialog));
+    assert!(!app.screen().matches(&header).unwrap());
+    assert!(
+        app.screen()
+            .matches("id:app-ui >> id:tsx-recordings >> id:recordings-close")
+            .unwrap()
+    );
+
+    // Native modal defaults to Cancel on Enter; dismissing restores TSX actions.
+    // Re-opening actions via keyboard ("m") resets cursor to Play recording, and
+    // pointer click on unselected Delete recording still opens confirmation.
+    step(app.press_key("enter"));
+    step(app.wait_for_gone(&dialog, Duration::from_secs(5)));
+    step(app.wait_for(&header));
+    step(app.press_key("m"));
+    step(app.wait_for(&delete_btn));
+    assert!(selected_of(app, &play_btn));
+    assert!(!selected_of(app, &delete_btn));
+    step(app.press(&delete_btn));
+    step(app.wait_for(&dialog));
+    step(app.press_key("enter"));
+    step(app.wait_for_gone(&dialog, Duration::from_secs(5)));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
 fn search_chrome_is_independent_across_desktop_windows_and_surface_reuse() {
     let Some(home) = isolated!() else { return };
     let mut fixture = start_without_recordings(home);

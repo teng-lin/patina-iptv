@@ -1,6 +1,7 @@
 import { nativeModule, Text, View } from "nsh";
 
 import type { RecordingsActionItem, RecordingsFrame } from "./native";
+import { PATINA_THEME } from "./settingsTheme";
 
 const { RecordingsPilot } = nativeModule<typeof import("./native")>("patina/desktop");
 
@@ -19,36 +20,56 @@ export function Recordings(panel: RecordingsFrame) {
     id: string,
     title: string,
     action: number,
-    opts?: { disabled?: boolean; destructive?: boolean },
-  ) => (
-    <View
-      testID={id}
-      accessible
-      role="button"
-      accessibilityLabel={title}
-      disabled={opts?.disabled}
-      onPress={() => send(action)}
-      style={{
-        backgroundColor: opts?.destructive ? "#5A2424" : "#1B2631",
-        padding: 8,
-        borderRadius: 6,
-      }}
-    >
-      <Text
+    opts?: { disabled?: boolean; destructive?: boolean; selected?: boolean },
+  ) => {
+    const selected = Boolean(opts?.selected);
+    const backgroundColor = selected
+      ? opts?.destructive
+        ? PATINA_THEME.error
+        : PATINA_THEME.focusedCell
+      : opts?.destructive
+        ? "#5A2424"
+        : "#1B2631";
+    const color = opts?.disabled
+      ? "#8094A8"
+      : selected
+        ? opts?.destructive
+          ? PATINA_THEME.errorFocused
+          : PATINA_THEME.focusedText
+        : "#E8EDF0";
+
+    return (
+      <View
+        testID={id}
+        accessible
+        role="button"
+        accessibilityLabel={title}
+        accessibilityState={opts?.selected === undefined ? undefined : { selected }}
+        disabled={opts?.disabled}
+        onPress={() => send(action)}
         style={{
-          fontSize: 15,
-          color: opts?.disabled ? "#8094A8" : "#E8EDF0",
+          backgroundColor,
+          padding: 8,
+          borderRadius: 6,
         }}
       >
-        {title}
-      </Text>
-    </View>
-  );
+        <Text
+          style={{
+            fontSize: 15,
+            color,
+          }}
+        >
+          {title}
+        </Text>
+      </View>
+    );
+  };
 
   const actionButton = (item: RecordingsActionItem) =>
     button(item.id, item.title, item.action, {
       disabled: item.disabled,
       destructive: item.destructive,
+      selected: item.selected,
     });
 
   return (
