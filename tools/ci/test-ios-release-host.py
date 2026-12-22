@@ -54,6 +54,10 @@ def mobile_screens_js():
     return f"const root = {{{bindings}, primarySettingsOnly: !0}}; [{tokens}];".encode()
 
 
+def frame_bytecode(bytecode):
+    return HOST.EMBEDDED_BYTECODE_MAGIC + len(bytecode).to_bytes(8, "little") + bytecode
+
+
 def mobile_screens_bytecode():
     return b"\x1c\x15NSHC:" + b"\x00".join(HOST.REQUIRED_IOS_BYTECODE_ATOMS) + b":END"
 
@@ -94,8 +98,15 @@ class IosReleaseHostTests(unittest.TestCase):
         (self.evidence / "bundle.nshc").write_bytes(bytecode)
         (self.evidence / "bundle.js").write_bytes(js)
         candidate = self.evidence / "Patina"
+        # Include Rust-side schema strings (`renderPipControls`, `supportsPipSoundBadge`,
+        # `nsh/desktop`) outside the framed bytecode, matching a real linked Mach-O.
+        rust_schema = b" renderPipControls supportsPipSoundBadge nsh/desktop "
         candidate.write_bytes(
-            b"\xcf\xfa\xed\xfe " + HOST.RELEASE_MARKER + b" " + bytecode + extra_payload
+            b"\xcf\xfa\xed\xfe "
+            + HOST.RELEASE_MARKER
+            + rust_schema
+            + frame_bytecode(bytecode)
+            + extra_payload
         )
         candidate.chmod(0o755)
         artifact = {
@@ -215,15 +226,32 @@ class IosReleaseHostTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             HOST.verify(self.app, "rust", tool_runner=fake_device_tool)
 
-        # Missing required bytecode atom fails closed.
-        tampered = candidate.read_bytes().replace(b"renderBackup", b"missingXXXXX")
+        # Missing required bytecode atom inside framed payload fails closed even if
+        # the atom appears elsewhere in Rust rodata.
+        tampered = candidate.read_bytes().replace(b"renderBackup", b"missingXXXXX") + b"renderBackup"
         self.exe.write_bytes(tampered)
         with self.assertRaisesRegex(ValueError, "renderBackup"):
             HOST.verify(self.app, tool_runner=fake_device_tool)
 
-        # Desktop-only PiP leakage fails closed.
-        self.exe.write_bytes(candidate.read_bytes() + b" supportsPipSoundBadge")
+        # Desktop-only TSX marker in binary fails closed.
+        self.exe.write_bytes(candidate.read_bytes() + b" tsx-pip-controls")
         with self.assertRaisesRegex(ValueError, "desktop-only"):
+            HOST.verify(self.app, tool_runner=fake_device_tool)
+
+        # Desktop-only atom leaked into embedded bytecode fails closed (even self-contained).
+        bad_bytecode = mobile_screens_bytecode() + b"\x00supportsPipSoundBadge"
+        self.exe.write_bytes(
+            b"\xcf\xfa\xed\xfe " + HOST.RELEASE_MARKER + b" " + frame_bytecode(bad_bytecode)
+        )
+        with self.assertRaisesRegex(ValueError, "bytecode contains desktop-only"):
+            HOST.verify(self.app, tool_runner=fake_device_tool)
+
+        # Mutated embedded bytecode without updating marker fails self-contained SHA-256 check.
+        mutated_bytecode = mobile_screens_bytecode() + b"\x00extra"
+        self.exe.write_bytes(
+            b"\xcf\xfa\xed\xfe " + HOST.RELEASE_MARKER + b" " + frame_bytecode(mutated_bytecode)
+        )
+        with self.assertRaisesRegex(ValueError, "embedded bytecode SHA-256"):
             HOST.verify(self.app, tool_runner=fake_device_tool)
 
         # Restoring executable and tampering evidence fails evidence verification.
@@ -231,6 +259,58 @@ class IosReleaseHostTests(unittest.TestCase):
         (self.evidence / "bundle.nshc").write_bytes(b"corrupted")
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             HOST.verify(self.app, "mixed-screens", self.evidence, tool_runner=fake_device_tool)
+
+    def test_runner_lock_provenance_and_arbitrary_stage_paths(self):
+        root_lock = self.root / "root.lock"
+        root_lock.write_text(
+            'version = 4\n\n'
+            '[[package]]\nname = "log"\nversion = "0.4.35"\n'
+            'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+            'checksum = "aaa"\n',
+            encoding="utf-8",
+        )
+        runner_lock = self.root / "runner.lock"
+        runner_lock.write_text(
+            'version = 4\n\n'
+            '[[package]]\nname = "log"\nversion = "0.4.35"\n'
+            'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+            'checksum = "aaa"\n\n'
+            '[[package]]\nname = "patina-ios-release"\nversion = "0.1.0"\n',
+            encoding="utf-8",
+        )
+        HOST.verify_runner_lock(runner_lock, root_lock)
+
+        # Unpinned extra package rejected.
+        extra_lock = self.root / "extra.lock"
+        extra_lock.write_text(
+            runner_lock.read_text(encoding="utf-8")
+            + '\n[[package]]\nname = "rogue"\nversion = "0.1.0"\n',
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "unpinned package rogue"):
+            HOST.verify_runner_lock(extra_lock, root_lock)
+
+        # Checksum drift rejected.
+        drift_lock = self.root / "drift.lock"
+        drift_lock.write_text(
+            runner_lock.read_text(encoding="utf-8").replace('checksum = "aaa"', 'checksum = "bbb"'),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "drifted from root Cargo.lock"):
+            HOST.verify_runner_lock(drift_lock, root_lock)
+
+        # Staging manifest rewrites relative paths for arbitrary evidence directory depths.
+        staged = self.root / "deep/nested/evidence/runner"
+        staged.mkdir(parents=True)
+        (staged / "Cargo.toml").write_text(
+            (ROOT / "mixed/ios/release-runner/Cargo.toml").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        rewritten = HOST.stage_runner_manifest(staged).read_text(encoding="utf-8")
+        self.assertIn(str(ROOT / "crates/iptv-app"), rewritten)
+        self.assertIn(f"{ROOT.parent / 'nsh-patina'}/crates/nsh-platform-ios", rewritten)
+        self.assertNotIn("../../../crates/iptv-app", rewritten)
+        self.assertNotIn("../../../../nsh-patina/", rewritten)
 
     def test_checked_release_runner_enforces_release_profile_and_rejects_fixtures(self):
         manifest = self.root / "runner/Cargo.toml"

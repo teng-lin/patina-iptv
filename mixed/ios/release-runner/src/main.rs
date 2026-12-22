@@ -8,10 +8,29 @@
 const RELEASE_HOST_MARKER: &str = "patina-ios-release-host-v1";
 
 #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-const EMBEDDED_BYTECODE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/patina-ios-ui.nshc"));
+const FRAMED_BYTECODE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/patina-ios-ui.framed"));
 
 #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-const SHIPPING_MANIFEST: &str = include_str!("../../../../crates/iptv-app/nsh.json");
+const SHIPPING_MANIFEST: &str = include_str!(concat!(env!("OUT_DIR"), "/shipping-nsh.json"));
+
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+fn embedded_bytecode() -> Result<&'static [u8], &'static str> {
+    // Prevent dead-stripping of the 24-byte header and avoid duplicating the
+    // full 16-byte magic literal outside `FRAMED_BYTECODE`.
+    let framed = std::hint::black_box(FRAMED_BYTECODE);
+    if framed.len() < 24 || &framed[..8] != b"PATINA-I" || &framed[8..16] != b"OS-NSHC\0" {
+        return Err("corrupt embedded UI bytecode header");
+    }
+    let len = u64::from_le_bytes([
+        framed[16], framed[17], framed[18], framed[19],
+        framed[20], framed[21], framed[22], framed[23],
+    ]) as usize;
+    let payload = &framed[24..];
+    if len == 0 || len != payload.len() {
+        return Err("corrupt embedded UI bytecode length");
+    }
+    Ok(payload)
+}
 
 #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 struct ReleasePackage {
@@ -81,6 +100,14 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let bytecode = match embedded_bytecode() {
+        Ok(bytecode) => bytecode,
+        Err(error) => {
+            log::error!("{RELEASE_HOST_MARKER}: {error}");
+            iptv_app::flush_diagnostics();
+            std::process::exit(1);
+        }
+    };
     nsh_platform_ios::set_ui_sets(vec![
         nsh_base::registry(),
         iptv_app::mixed::screens_registry(),
@@ -88,7 +115,7 @@ fn main() {
     nsh_platform_ios::set_components(iptv_app::components);
     // SAFETY: bytecode was compiled by the pinned NSH CLI from mixed/ios/Screens.tsx
     // and embedded inside this codesigned executable at build time.
-    let bundle = unsafe { nsh_platform_ios::Bundle::bytecode(EMBEDDED_BYTECODE.to_vec()) }
+    let bundle = unsafe { nsh_platform_ios::Bundle::bytecode(bytecode.to_vec()) }
         .with_app_id(Some(&package.app_id))
         .with_url_schemes(package.schemes.iter().map(String::as_str));
     let options = nsh_platform_ios::AppOptions {
