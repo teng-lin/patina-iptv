@@ -1237,7 +1237,7 @@ export interface MixedRootProps extends ComponentHostProps {
   renderSettings?: (value: SettingsSurface) => JSX.Element;
   /** Mobile entries only acquire a Settings frame for the primary surface. */
   primarySettingsOnly?: boolean | null;
-  backup?: JSX.Element;
+  renderBackup?: (value: BackupFrame) => JSX.Element;
   deviceSync?: JSX.Element;
   favoritesHeader?: JSX.Element;
   favoritesMenu?: JSX.Element;
@@ -1266,11 +1266,11 @@ export interface MixedRootProps extends ComponentHostProps {
   peerUpdates3?: JSX.Element;
   vodDetail?: JSX.Element;
   renderVodBrowse?: (value: VodBrowseText) => JSX.Element;
-  guideRepair?: JSX.Element;
-  playlists?: JSX.Element;
-  playlistsModal?: JSX.Element;
+  renderGuideRepair?: (value: GuideRepairFrame) => JSX.Element;
+  renderPlaylists?: (value: PlaylistsFrame) => JSX.Element;
+  renderPlaylistsModal?: (value: PlaylistsFrame) => JSX.Element;
   remoteEditor?: JSX.Element;
-  wizard?: JSX.Element;
+  renderWizard?: (value: WizardFrame) => JSX.Element;
   quitDialog?: JSX.Element;
   recoveryDialog?: JSX.Element;
   organizationHeader?: JSX.Element;
@@ -1349,7 +1349,6 @@ export interface NativeUpdatesScrollProps extends ComponentHostProps {
 export declare const NativeUpdatesScroll: ((props: NativeUpdatesScrollProps) => JSX.Element);
 
 export interface BackupPilotModule {
-  frame(surface: number): Promise<Accessor<BackupFrame>>;
   send(command: BackupCommand): void;
 }
 
@@ -1421,7 +1420,6 @@ export interface GuideInspectPilotModule {
 export declare const GuideInspectPilot: GuideInspectPilotModule;
 
 export interface GuideRepairPilotModule {
-  frame(surface: number): Promise<Accessor<GuideRepairFrame>>;
   send(command: GuideRepairCommand): void;
 }
 
@@ -1506,7 +1504,6 @@ export interface PlayerPanelsPilotModule {
 export declare const PlayerPanelsPilot: PlayerPanelsPilotModule;
 
 export interface PlaylistsPilotModule {
-  frame(surface: number): Promise<Accessor<PlaylistsFrame>>;
   send(command: PlaylistsCommand): void;
 }
 
@@ -1568,7 +1565,6 @@ export interface VodPilotModule {
 export declare const VodPilot: VodPilotModule;
 
 export interface WizardPilotModule {
-  frame(surface: number): Promise<Accessor<WizardFrame>>;
   send(command: WizardCommand): void;
 }
 
