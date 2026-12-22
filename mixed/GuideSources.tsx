@@ -1,6 +1,7 @@
 import { nativeModule, Scroll, Text, View } from "nsh";
 
 import type { GuideSourcesActionItem, GuideSourcesFrame } from "./native";
+import { revealAfterLayout } from "./SettingsPageView";
 import { PATINA_THEME } from "./settingsTheme";
 
 const { GuideSourcesPilot } =
@@ -114,50 +115,55 @@ export function GuideSourcesModal(panel: GuideSourcesFrame) {
     </View>
   );
 
-  const actionRow = (item: GuideSourcesActionItem) => (
-    <View
-      testID={item.id}
-      accessible
-      role="button"
-      accessibilityLabel={item.title}
-      onPress={() => dispatchAction(panel, item.action)}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        minHeight: 48,
-        paddingHorizontal: 14,
-        paddingVertical: 8,
-        borderRadius: 6,
-        gap: 8,
-        backgroundColor: item.focused
-          ? PATINA_THEME.focusedCell
-          : PATINA_THEME.restingBg,
-      }}
-    >
-      <Text
+  const actionRow = (item: GuideSourcesActionItem) => {
+    const reveal = revealAfterLayout(item.focused ? "nearest" : undefined);
+    return (
+      <View
+        ref={reveal.ref}
+        onLayout={reveal.onLayout}
+        testID={item.id}
+        accessible
+        role="button"
+        accessibilityLabel={item.title}
+        onPress={() => dispatchAction(panel, item.action)}
         style={{
-          flex: 1,
-          fontSize: 16,
-          fontWeight: "500",
-          color: item.focused
-            ? item.destructive
-              ? PATINA_THEME.errorFocused
-              : PATINA_THEME.focusedText
-            : item.destructive
-              ? PATINA_THEME.error
-              : PATINA_THEME.brightText,
+          flexDirection: "row",
+          alignItems: "center",
+          minHeight: 48,
+          paddingHorizontal: 14,
+          paddingVertical: 8,
+          borderRadius: 6,
+          gap: 8,
+          backgroundColor: item.focused
+            ? PATINA_THEME.focusedCell
+            : PATINA_THEME.restingBg,
         }}
       >
-        {item.title}
-      </Text>
-      {item.stepDown > 0
-        ? stepButton(`${item.id}-minus`, "−", item.stepDown)
-        : null}
-      {item.stepUp > 0
-        ? stepButton(`${item.id}-plus`, "+", item.stepUp)
-        : null}
-    </View>
-  );
+        <Text
+          style={{
+            flex: 1,
+            fontSize: 16,
+            fontWeight: "500",
+            color: item.focused
+              ? item.destructive
+                ? PATINA_THEME.errorFocused
+                : PATINA_THEME.focusedText
+              : item.destructive
+                ? PATINA_THEME.error
+                : PATINA_THEME.brightText,
+          }}
+        >
+          {item.title}
+        </Text>
+        {item.stepDown > 0
+          ? stepButton(`${item.id}-minus`, "−", item.stepDown)
+          : null}
+        {item.stepUp > 0
+          ? stepButton(`${item.id}-plus`, "+", item.stepUp)
+          : null}
+      </View>
+    );
+  };
 
   const actionsContent = (
     <View style={{ gap: 6 }}>{panel.actions.map(actionRow)}</View>

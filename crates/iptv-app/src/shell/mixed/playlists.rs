@@ -5,9 +5,7 @@
 //! emitted them and are rejected when a sheet, editor, or covering overlay is up.
 
 use crate::kit::facts::TouchHook;
-use crate::library_ui::playlists_view::model::{
-    Model, PlaylistsFrame as Frame, Projection,
-};
+use crate::library_ui::playlists_view::model::{Model, PlaylistsFrame as Frame, Projection};
 use nsh_core::prelude::*;
 
 use super::session::{Panel, Sessions, Stamp};
@@ -206,7 +204,12 @@ mod tests {
             .iter()
             .find(|a| a.id == "playlists-action-refresh-all")
             .expect("Refresh all action present");
-        assert!(initial.actions.iter().any(|a| a.id == "playlists-action-all"));
+        assert!(
+            initial
+                .actions
+                .iter()
+                .any(|a| a.id == "playlists-action-all")
+        );
 
         // Positive: Add playlist dispatches to PlaylistsStore.
         dispatch(PlaylistsCommand {
@@ -238,7 +241,11 @@ mod tests {
             version: initial.version,
             action: add_btn.action,
         });
-        assert_eq!(state.add_opened.get(), 1, "stale pre-refresh action must be ignored");
+        assert_eq!(
+            state.add_opened.get(),
+            1,
+            "stale pre-refresh action must be ignored"
+        );
 
         // Fresh callback preserved during pending refresh.
         let fresh_add = during_refresh
@@ -284,7 +291,10 @@ mod tests {
             version: initial.version,
             action: initial.close,
         });
-        assert!(store.is_open(), "stale list Close must not close while sheet is open");
+        assert!(
+            store.is_open(),
+            "stale list Close must not close while sheet is open"
+        );
 
         // Trigger Delete from the actions sheet -> transitions to Confirm sheet (not immediate delete).
         let delete_act = sheet_open

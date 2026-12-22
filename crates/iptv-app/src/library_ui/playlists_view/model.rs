@@ -21,7 +21,7 @@ use crate::stores::playlists::PlaylistsStore;
 pub(crate) struct Model {
     store: PlaylistsStore,
     kit: Kit,
-    covered: Signal<bool>,
+    covered: Memo<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,14 +158,10 @@ impl Model {
         kit: Kit,
         covered: impl Fn() -> bool + 'static,
     ) -> Self {
-        let covered_sig = signal(false);
-        effect(move || {
-            covered_sig.set(covered());
-        });
         Self {
             store,
             kit,
-            covered: covered_sig,
+            covered: computed(covered),
         }
     }
 
@@ -293,7 +289,9 @@ impl Model {
                             p.map(|p| p.name.clone()).unwrap_or_default(),
                             p.map(words::summary).unwrap_or_default(),
                             p.map(words::guide_line).unwrap_or_default(),
-                            s.notice().map(|n| words::notice(n).to_owned()).unwrap_or_default(),
+                            s.notice()
+                                .map(|n| words::notice(n).to_owned())
+                                .unwrap_or_default(),
                             s.acts(id),
                         )
                     })
@@ -405,7 +403,14 @@ impl Model {
                             })
                             .collect();
                         let notice = s.notice();
-                        Some((kind, checking, focus.is_none(), http_warning, fields, notice))
+                        Some((
+                            kind,
+                            checking,
+                            focus.is_none(),
+                            http_warning,
+                            fields,
+                            notice,
+                        ))
                     })
                     .flatten();
 
@@ -440,10 +445,9 @@ impl Model {
                     frame.sheet_notice = status_text;
                     frame.sheet_notice_error = status_error;
                     if http_warning {
-                        frame.sheet_warning = tr(
-                            "Not encrypted: HTTP can expose your login and viewing activity.",
-                        )
-                        .to_owned();
+                        frame.sheet_warning =
+                            tr("Not encrypted: HTTP can expose your login and viewing activity.")
+                                .to_owned();
                     }
                     // Details intentionally refuses backdrop dismiss so edits are not lost.
                     frame.sheet_dismiss = 0;

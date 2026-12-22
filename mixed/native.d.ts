@@ -91,6 +91,69 @@ export interface Frame {
   save: string;
 }
 
+export interface GuideInspectCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface GuideInspectFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  title: string;
+  windowLabel: string;
+  disclaimer: string;
+  busy: boolean;
+  busyLabel: string;
+  error: string;
+  currentSummary: string;
+  emptySamples: string;
+  closeLabel: string;
+  close: number;
+  backLabel: string;
+  back: number;
+}
+
+export interface GuideSourcesActionItem {
+  id: string;
+  title: string;
+  focused: boolean;
+  destructive: boolean;
+  action: number;
+  stepDown: number;
+  stepUp: number;
+}
+
+export interface GuideSourcesCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface GuideSourcesFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  headerHidden: boolean;
+  title: string;
+  hint: string;
+  notice: string;
+  closeLabel: string;
+  close: number;
+  modalKind: string;
+  modalTitle: string;
+  modalSubtitle: string;
+  modalStatus: string;
+  modalBody: string;
+  dismiss: number;
+  actions: (GuideSourcesActionItem)[];
+}
+
 export interface Item {
   id: string;
   title: string;
@@ -112,6 +175,60 @@ export interface Item {
   hold: number;
   more: number;
   delete: number;
+}
+
+export interface PlaylistsActionItem {
+  id: string;
+  title: string;
+  active: boolean;
+  focused: boolean;
+  destructive: boolean;
+  disabled: boolean;
+  action: number;
+}
+
+export interface PlaylistsCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface PlaylistsDetailField {
+  id: string;
+  label: string;
+  value: string;
+  error: string;
+  focused: boolean;
+  action: number;
+}
+
+export interface PlaylistsFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  covered: boolean;
+  title: string;
+  statusSummary: string;
+  hint: string;
+  closeLabel: string;
+  close: number;
+  playlistCount: number;
+  refreshingCount: number;
+  actions: (PlaylistsActionItem)[];
+  sheetKind: string;
+  sheetTestId: string;
+  sheetSidePanel: boolean;
+  sheetTitle: string;
+  sheetSubtitle: string;
+  sheetDetail: string;
+  sheetNotice: string;
+  sheetNoticeError: boolean;
+  sheetWarning: string;
+  sheetDismiss: number;
+  sheetFields: (PlaylistsDetailField)[];
+  sheetActions: (PlaylistsActionItem)[];
 }
 
 export interface RecordingsActionItem {
@@ -274,6 +391,18 @@ export interface MixedRootProps extends ComponentHostProps {
   guide?: JSX.Element;
   channels?: JSX.Element;
   sports?: JSX.Element;
+  guideInspect?: JSX.Element;
+  peerGuideInspect?: JSX.Element;
+  peerGuideInspect2?: JSX.Element;
+  peerGuideInspect3?: JSX.Element;
+  guideSources?: JSX.Element;
+  guideSourcesModal?: JSX.Element;
+  peerGuideSources?: JSX.Element;
+  peerGuideSourcesModal?: JSX.Element;
+  peerGuideSources2?: JSX.Element;
+  peerGuideSourcesModal2?: JSX.Element;
+  peerGuideSources3?: JSX.Element;
+  peerGuideSourcesModal3?: JSX.Element;
   recordings?: JSX.Element;
   peerRecordings?: JSX.Element;
   peerRecordings2?: JSX.Element;
@@ -304,6 +433,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerSearchHistory3?: JSX.Element;
   peerSearchResults3?: JSX.Element;
   updatesNotes?: JSX.Element;
+  playlists?: JSX.Element;
   wizard?: JSX.Element;
 }
 
@@ -325,6 +455,27 @@ export interface BackupPilotModule {
 }
 
 export declare const BackupPilot: BackupPilotModule;
+
+export interface GuideInspectPilotModule {
+  frame(surface: number): Promise<Accessor<GuideInspectFrame>>;
+  send(command: GuideInspectCommand): void;
+}
+
+export declare const GuideInspectPilot: GuideInspectPilotModule;
+
+export interface GuideSourcesPilotModule {
+  frame(surface: number): Promise<Accessor<GuideSourcesFrame>>;
+  send(command: GuideSourcesCommand): void;
+}
+
+export declare const GuideSourcesPilot: GuideSourcesPilotModule;
+
+export interface PlaylistsPilotModule {
+  frame(surface: number): Promise<Accessor<PlaylistsFrame>>;
+  send(command: PlaylistsCommand): void;
+}
+
+export declare const PlaylistsPilot: PlaylistsPilotModule;
 
 export interface RecordingsPilotModule {
   frame(surface: number): Promise<Accessor<RecordingsFrame>>;

@@ -3389,7 +3389,8 @@ fn mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet() {
     step(app.wait_for("id:tsx-playlists >> id:playlist-management-panel"));
     step(app.wait_for("id:tsx-playlists >> id:playlist-actions-list"));
     assert!(
-        app.press_now("id:tsx-playlists >> id:playlists-close").is_err(),
+        app.press_now("id:tsx-playlists >> id:playlists-close")
+            .is_err(),
         "header Close must not be pressable while a contextual sheet is open"
     );
 
@@ -3403,7 +3404,8 @@ fn mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet() {
     step(app.press("id:tsx-playlists >> id:playlist-actions-list >> role:button[Rename]"));
     step(app.wait_for("text:Playlist name"));
     assert!(
-        app.press_now("id:tsx-playlists >> id:playlist-management-panel").is_err(),
+        app.press_now("id:tsx-playlists >> id:playlist-management-panel")
+            .is_err(),
         "TSX actions sheet must be covered/hidden while native text input is open"
     );
     step(app.press("id:playlists-task >> role:button[Cancel]"));

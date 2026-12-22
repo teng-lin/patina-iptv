@@ -5,6 +5,7 @@ import type {
   PlaylistsDetailField,
   PlaylistsFrame,
 } from "./native";
+import { revealAfterLayout } from "./SettingsPageView";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
 
 const { PlaylistsPilot } = nativeModule<typeof import("./native")>("patina/desktop");
@@ -23,6 +24,7 @@ export function Playlists(panel: PlaylistsFrame) {
   };
 
   const buttonRow = (item: PlaylistsActionItem, fullWidth: boolean) => {
+    const reveal = revealAfterLayout(item.focused ? "nearest" : undefined);
     const bg = item.focused
       ? PATINA_THEME.focusedCell
       : item.destructive
@@ -41,6 +43,8 @@ export function Playlists(panel: PlaylistsFrame) {
           : PATINA_THEME.listText;
     return (
       <View
+        ref={reveal.ref}
+        onLayout={reveal.onLayout}
         testID={item.id}
         accessible
         role="button"
@@ -65,6 +69,7 @@ export function Playlists(panel: PlaylistsFrame) {
   };
 
   const detailField = (field: PlaylistsDetailField) => {
+    const reveal = revealAfterLayout(field.focused ? "nearest" : undefined);
     const bg = field.focused ? PATINA_THEME.focusedCell : PATINA_THEME.restingBg;
     const labelColor = field.focused
       ? PATINA_THEME.focusedSecondary
@@ -74,6 +79,8 @@ export function Playlists(panel: PlaylistsFrame) {
       : PATINA_THEME.listText;
     return (
       <View
+        ref={reveal.ref}
+        onLayout={reveal.onLayout}
         testID={field.id}
         accessible
         role="button"
