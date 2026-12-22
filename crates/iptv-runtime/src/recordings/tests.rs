@@ -2865,3 +2865,34 @@ async fn closing_previous_recording_source_preserves_a_pending_replacement_prepa
     delete_current_recording(&owner, id_b).await.unwrap();
     assert!(owner.drain_services());
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn departing_recording_keeps_a_shared_grant_until_its_peer_leaves() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = owner(directory.path());
+    let mut first = seed(&owner, "https://example.test/generated.ts").await;
+    first.start = now() - 120;
+    first.end = now() - 60;
+    let mut second = first.clone();
+    second.start = first.end;
+    second.end = now();
+    let id_a = JobId(101);
+    let id_b = JobId(102);
+    seed_completed_recording(&owner, id_a, &first).await;
+    seed_completed_recording(&owner, id_b, &second).await;
+    let target = protect_recording(&owner, &first).await;
+
+    let source_a = owner.open_recording_for(1, id_a).await.unwrap();
+    let source_b = owner.open_recording_for(2, id_b).await.unwrap();
+    assert!(owner.close_recording_playback_source(1, &source_a));
+    owner.parental_release_recording_grant(&target);
+    assert!(
+        owner.parental_allowed(&target),
+        "a peer still plays a protected recording under the same channel grant"
+    );
+
+    assert!(owner.close_recording_playback_source(2, &source_b));
+    owner.parental_release_recording_grant(&target);
+    assert!(!owner.parental_allowed(&target));
+    assert!(owner.drain_services());
+}

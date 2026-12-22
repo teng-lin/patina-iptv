@@ -690,7 +690,7 @@ fn back_returns_to_the_library_and_delete_handles_the_playing_file_after_consent
     );
 }
 
-fn seed_other_recording(database: &Path, id: JobId) {
+pub(super) fn seed_other_recording(database: &Path, id: JobId) {
     let mut store = crate::isolated::open_database(database).unwrap();
     let mut other = store.recording_job(id).unwrap().unwrap().request;
     other.title = "Generated other program".into();
@@ -719,7 +719,7 @@ fn seed_other_recording(database: &Path, id: JobId) {
 #[test]
 fn tablet_recording_delete_preserves_new_playback() {
     let Some(home) = isolated!() else { return };
-    let (mut app, database, id, _) = saved_fixture(&home);
+    let (mut app, database, id, props) = saved_fixture_with_protection(&home, true);
     step(app.set_environment("a tablet", |env| {
         env.idiom = Idiom::Pad;
         env.os = nsh_core::platform::Os::Ios;
@@ -735,7 +735,52 @@ fn tablet_recording_delete_preserves_new_playback() {
             (id, "Generated saved program"),
             (JobId(98), "Generated other program"),
         ],
+        DeleteReplacement::ProtectedKeep,
     );
+    props.wait(
+        &mut app,
+        "the authorized replacement is playing unpaused",
+        Duration::from_secs(5),
+        |state| !state.source.is_null() && state.paused == false && state.source_changes >= 2,
+    );
+}
+
+#[test]
+fn tablet_delete_releases_grant_when_replacement_is_canceled_afterward() {
+    let Some(home) = isolated!() else { return };
+    let (mut app, database, id, _) = saved_fixture_with_protection(&home, true);
+    step(app.set_environment("a tablet", |env| {
+        env.idiom = Idiom::Pad;
+        env.os = nsh_core::platform::Os::Ios;
+    }));
+    seed_other_recording(&database, id);
+    step(app.run_for(Duration::from_secs(1)));
+    play_during_recording_delete(
+        &mut app,
+        &database,
+        0,
+        [
+            (id, "Generated saved program"),
+            (JobId(98), "Generated other program"),
+        ],
+        DeleteReplacement::CancelAfter,
+    );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DeleteReplacement {
+    Keep,
+    ProtectedKeep,
+    CancelBefore,
+    CancelAfter,
+}
+
+fn unlock_recording(app: &mut Headless) {
+    step(app.wait_for("id:parental-layer >> text:Continue"));
+    for digit in ["2", "4", "6", "8"] {
+        step(app.press_key(digit));
+    }
+    step(app.press("id:parental-layer >> text:Continue"));
 }
 
 pub(super) fn play_during_recording_delete(
@@ -743,6 +788,7 @@ pub(super) fn play_during_recording_delete(
     database: &Path,
     surface: usize,
     [(a, a_title), (b, b_title)]: [(JobId, &str); 2],
+    behavior: DeleteReplacement,
 ) {
     use iptv_runtime::boundary_delay::hold_next;
 
@@ -759,6 +805,9 @@ pub(super) fn play_during_recording_delete(
     step(app.wait_for_within(&play(b_title), deadline));
     let opens = iptv_app::player_opens(surface);
     step(app.press(&play(a_title)));
+    if behavior != DeleteReplacement::Keep {
+        unlock_recording(app);
+    }
     step(app.wait_for_gone(&library, deadline));
     step(app.wait_outside("the first recording opens", deadline, || {
         iptv_app::player_has_source(surface) && iptv_app::player_opens(surface) > opens
@@ -771,6 +820,9 @@ pub(super) fn play_during_recording_delete(
             "{library} >> id:recording-return-to-player >> text:{title}"
         )));
     };
+    if behavior == DeleteReplacement::ProtectedKeep {
+        step(app.press_key("space"));
+    }
     return_to_library(app, a_title);
     step(app.press(&remove(a_title)));
     step(app.wait_for(&format!("{dialog} >> text:{a_title}")));
@@ -791,6 +843,10 @@ pub(super) fn play_during_recording_delete(
     ));
     assert!(iptv_app::player_has_source(surface));
     assert_eq!(iptv_app::player_opens(surface), playing_a);
+    if behavior == DeleteReplacement::CancelBefore {
+        step(app.press(&format!("{library} >> role:button[Close]")));
+        step(app.wait_for_gone(&library, deadline));
+    }
     deletion.release();
     let media = iptv_runtime::recordings::media_directory(database.parent().unwrap());
     step(app.wait_outside(
@@ -805,7 +861,26 @@ pub(super) fn play_during_recording_delete(
                 && !media.join(format!("{}.ts", a.0)).exists()
         },
     ));
+    if behavior == DeleteReplacement::CancelAfter {
+        step(app.press(&format!("{library} >> role:button[Close]")));
+        step(app.wait_for_gone(&library, deadline));
+    }
     opening.release();
+    if matches!(
+        behavior,
+        DeleteReplacement::CancelBefore | DeleteReplacement::CancelAfter
+    ) {
+        step(app.wait_outside(
+            "the deleted recording leaves no player source",
+            deadline,
+            || !iptv_app::player_has_source(surface),
+        ));
+        step(app.wait_for(&format!("{root} >> id:guide-ui")));
+        assert_eq!(iptv_app::player_opens(surface), playing_a);
+        crate::desktop_workflows::open_window_rail_item(app, &root, "Recordings");
+        step(app.press(&play(b_title)));
+        unlock_recording(app);
+    }
     let failed = format!("{root} >> text:/^Recording action failed/");
     step(app.wait_until(
         "the second recording's playback completes after deletion",

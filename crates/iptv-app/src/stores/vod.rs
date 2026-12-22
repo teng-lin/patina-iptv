@@ -364,6 +364,8 @@ pub(crate) struct VodStore {
     reads: Stored<Reads>,
     episode_end_generation: Stored<u64>,
     trailer_open: Signal<Option<TrailerOpen>>,
+    #[cfg(feature = "mixed-screens")]
+    authorization_intent: Signal<u64>,
 }
 
 impl VodStore {
@@ -381,6 +383,8 @@ impl VodStore {
             reads: stored(Reads::default()),
             episode_end_generation: stored(0),
             trailer_open: signal(None),
+            #[cfg(feature = "mixed-screens")]
+            authorization_intent: signal(0),
             deps: stored(Rc::new(Deps {
                 port: Rc::new(port),
                 tasks: Rc::new(tasks),
@@ -601,6 +605,21 @@ impl VodStore {
                     }),
             }
         })
+    }
+
+    fn begin_authorization(self) -> u64 {
+        // Retire queued mixed commands before the check can suspend. Native
+        // authorization and async reply ownership continue to use generation.
+        #[cfg(feature = "mixed-screens")]
+        self.authorization_intent
+            .update(|intent| *intent = intent.wrapping_add(1));
+        self.screen.with_untracked(|s| s.generation)
+    }
+
+    /// Mixed command identity changes as soon as an authorization request starts.
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn authorization_intent(self) -> u64 {
+        self.authorization_intent.get()
     }
 
     #[cfg(feature = "mixed-screens")]
@@ -1361,7 +1380,7 @@ impl VodStore {
         let Some(deps) = self.deps() else {
             return;
         };
-        let generation = self.screen.with_untracked(|s| s.generation);
+        let generation = self.begin_authorization();
         let target = Target::vod(&item);
         let current = Box::new(move || self.accepts_reply(generation));
         (deps.hooks.request_parental)(
@@ -1469,7 +1488,7 @@ impl VodStore {
         if expected.is_none() && !(deps.hooks.vod_playing_item_is)(&key) {
             deps.port.parental_content_closed();
         }
-        let generation = self.screen.with_untracked(|s| s.generation);
+        let generation = self.begin_authorization();
         let target = Target::vod(&key);
         let current = Box::new(move || self.accepts_reply(generation));
         (deps.hooks.request_parental)(

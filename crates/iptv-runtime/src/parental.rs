@@ -560,6 +560,26 @@ impl Runtime {
         state.clear_transferred_groups(target);
         state.epoch.fetch_add(1, Ordering::SeqCst);
     }
+    /// Retire the per-use grant of a departing recording. A timed grant or
+    /// another target's grant belongs to its own authorization lifetime.
+    pub fn parental_release_recording_grant(&self, target: &Target) {
+        #[cfg(feature = "native")]
+        if self.recording_uses_grant(target) {
+            return;
+        }
+        let granted = {
+            let state = self.parental.borrow();
+            state.access.policy.window == UnlockWindow::EveryTime
+                && state
+                    .access
+                    .content_grants()
+                    .any(|granted| granted == target)
+        };
+        if granted {
+            self.parental_content_left(target);
+        }
+    }
+
     pub fn parental_content_closed(&self) {
         self.clear_per_use_grants(None);
     }
@@ -847,6 +867,41 @@ mod tests {
 
     fn require_admin(store: &Store, snapshot: &Snapshot) -> Result<(), StoreError> {
         ParentalRepo::require_admin(store, snapshot)
+    }
+
+    #[test]
+    fn recording_departure_retires_only_its_existing_per_use_grant() {
+        let directory = tempfile::tempdir().unwrap();
+        let owner = Runtime::new(crate::Ports::new(directory.path().to_owned(), |_| {
+            Ok(iptv_store_sqlite::DatabaseKey::from_bytes([0x31; 32]))
+        }));
+        let departing = Target::live(1, "generated-recording");
+        let other = Target::live(1, "generated-other");
+        let settings = Target::settings();
+        {
+            let mut state = owner.parental.borrow_mut();
+            state.access.policy.window = UnlockWindow::EveryTime;
+            for target in [&departing, &other, &settings] {
+                state.access.unlock(target.clone(), now_ms());
+            }
+        }
+        owner.parental_release_recording_grant(&departing);
+        {
+            let state = owner.parental.borrow();
+            assert!(!state.access.granted(&departing, now_ms()));
+            assert!(state.access.granted(&other, now_ms()));
+            assert!(state.access.granted(&settings, now_ms()));
+        }
+        let epoch = owner.parental.borrow().epoch.load(Ordering::SeqCst);
+        owner.parental_release_recording_grant(&departing);
+        assert_eq!(owner.parental.borrow().epoch.load(Ordering::SeqCst), epoch);
+
+        let mut state = owner.parental.borrow_mut();
+        state.access.policy.window = UnlockWindow::Minutes(5);
+        state.access.unlock(departing.clone(), now_ms());
+        drop(state);
+        owner.parental_release_recording_grant(&departing);
+        assert!(owner.parental.borrow().access.granted(&departing, now_ms()));
     }
 
     #[test]

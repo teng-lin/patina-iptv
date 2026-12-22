@@ -530,6 +530,45 @@ mod tests {
     }
 
     #[test]
+    fn retry_pending_authorization_retires_pre_retry_commands() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let h = VodHarness::open(
+            vec![sample_movie("movie", "Generated movie", "Plot")],
+            Some(0),
+        );
+        let (touch, touches) = VodHarness::touch_hook();
+        h.owner.run(|| bind(0, h.model, touch));
+        assert!(dispatch(command(&current_frame(0), "vod-action-play")));
+        let before = current_frame(0);
+        let generation = h.store.catalog().generation;
+        h.parental_state.has_pin.set(true);
+        h.parental_state.check_locked.set(true);
+        let (reply, pending) = futures_channel::oneshot::channel();
+        h.parental_state.check_reply.replace(Some(pending));
+        assert!(dispatch(command(&before, "vod-retry")));
+        assert!(h.parental_state.check_reply.borrow().is_none());
+        assert!(!h.parental.is_open());
+        assert!(!h.store.chrome().busy);
+        assert_eq!(h.store.catalog().generation, generation);
+        let checks = h.parental_state.calls.borrow().len();
+        assert!(!dispatch(command(&before, "vod-action-play")));
+        assert!(!dispatch(command(&before, "vod-action-restart")));
+        assert!(!dispatch(command(&before, "vod-retry")));
+        assert_eq!(h.parental_state.calls.borrow().len(), checks);
+        assert_eq!(touches.get(), 2);
+        assert_eq!(h.state.borrow().plays.len(), 1);
+        h.parental_state.check_locked.set(false);
+        assert!(dispatch(command(&current_frame(0), "vod-action-play")));
+        assert_eq!(h.state.borrow().plays.len(), 2);
+        reply.send(()).unwrap();
+        h.finish_pending();
+        assert!(!h.parental.is_open());
+        assert_eq!(touches.get(), 3);
+        h.dispose();
+    }
+
+    #[test]
     fn retry_prompt_cancel_and_reopen_retires_the_previous_press() {
         use crate::kit::overlay::Overlay;
         use crate::stores::window::FixtureStores;
@@ -901,6 +940,131 @@ mod tests {
 
         replacement.dispose();
         assert!(!current_frame(0).visible);
+    }
+
+    #[test]
+    fn browse_pending_select_retires_pre_select_commands() {
+        browse_command_identity(false);
+    }
+
+    #[test]
+    fn browse_same_query_pagination_preserves_commands() {
+        browse_command_identity(true);
+    }
+
+    fn browse_command_identity(paging: bool) {
+        use super::{BrowseModel, VodBrowseCommand, bind_browse, dispatch_browse};
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::kit::scale::Scale;
+        use crate::screens::vod_view::ACTION_SORT;
+        use crate::stores::fakes::playback_controllers_tests::seeded::{
+            SeedOptions, run_seeded_async,
+        };
+        use iptv_core::vod::Sort;
+        use nsh_core::prelude::*;
+
+        run_seeded_async(SeedOptions::default(), move |_env| {
+            Box::pin(async move {
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+                let h = VodHarness::open(
+                    (0..90)
+                        .map(|i| {
+                            sample_movie(
+                                &format!("movie-{i}"),
+                                &format!("Generated movie {i}"),
+                                "Plot",
+                            )
+                        })
+                        .collect(),
+                    None,
+                );
+                if paging {
+                    h.state.borrow_mut().catalog_page_size = Some(40);
+                    h.store.reload(false);
+                }
+                let (touch, touches) = VodHarness::touch_hook();
+                let frame = h.owner.run(|| {
+                    bind_browse(
+                        0,
+                        BrowseModel::mount(
+                            h.store,
+                            kit,
+                            Scale::new(),
+                            computed(move || h.covered.get()),
+                        ),
+                        touch,
+                    )
+                });
+                let sort = |f: &super::VodBrowseFrame| {
+                    dispatch_browse(VodBrowseCommand {
+                        surface: f.surface,
+                        mount: f.mount,
+                        version: f.version,
+                        action: ACTION_SORT,
+                    })
+                };
+                let before = frame.get();
+                let generation = h.store.catalog().generation;
+                let (reply, pending) = futures_channel::oneshot::channel();
+                if paging {
+                    assert!(h.store.catalog().has_more);
+                    let count = h.store.catalog().cards_len;
+                    h.state.borrow_mut().list_reply = Some(pending);
+                    h.store.load_more_if_idle();
+                    assert!(h.store.chrome().busy);
+                    let loading = frame.get();
+                    reply.send(()).unwrap();
+                    h.finish_pending();
+                    assert!(!h.store.chrome().busy);
+                    assert!(h.store.catalog().cards_len > count);
+                    assert_eq!(h.store.catalog().generation, generation);
+                    assert!(
+                        sort(&loading),
+                        "same-query pagination must preserve queued Sort"
+                    );
+                } else {
+                    // Native scrolling/focus bindings observe catalog fields.
+                    // Starting a check must not invalidate those dependencies.
+                    let native_reads = std::rc::Rc::new(std::cell::Cell::new(0));
+                    let native_focus = h.owner.run(|| {
+                        let reads = std::rc::Rc::clone(&native_reads);
+                        let store = h.store;
+                        computed(move || {
+                            reads.set(reads.get() + 1);
+                            store.catalog().focused_index
+                        })
+                    });
+                    let focused = native_focus.get();
+                    assert!(focused.is_some());
+                    let reads_before = native_reads.get();
+                    let key = h.store.card_at(0).unwrap().key;
+                    h.parental_state.check_reply.replace(Some(pending));
+                    h.store.select(key);
+                    assert!(h.parental_state.check_reply.borrow().is_none());
+                    assert!(!h.store.chrome().busy);
+                    assert!(!h.parental.is_open());
+                    assert_eq!(h.store.catalog().generation, generation);
+                    assert_eq!(native_focus.get(), focused);
+                    assert_eq!(native_reads.get(), reads_before);
+                    assert!(
+                        !sort(&before),
+                        "pre-Select Sort must be retired while checking authorization"
+                    );
+                    assert_eq!(touches.get(), 0);
+                    assert_eq!(h.store.chrome().sort, Sort::Name);
+                    assert!(sort(&frame.get()), "current Sort remains available");
+                    reply.send(()).unwrap();
+                    h.finish_pending();
+                    assert!(!h.store.chrome().has_details);
+                }
+                assert_eq!(touches.get(), 1);
+                assert_ne!(h.store.chrome().sort, Sort::Name);
+                h.dispose();
+            })
+        });
     }
 
     #[test]
