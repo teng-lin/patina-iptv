@@ -1,4 +1,5 @@
-"""Slot expectations shared by the opt-in mobile bundle checks."""
+"""Slot and bridge expectations shared by the opt-in mixed-screens checks."""
+import re
 
 LIBRARY_TSX = (
     "Backup.tsx", "GuideInspect.tsx", "GuideRepair.tsx", "GuideSources.tsx",
@@ -18,7 +19,8 @@ LIBRARY_SLOTS = {
     "playlistsModal": "tsx-playlists-modal",
     "wizard": "tsx-wizard",
 }
-LIBRARY_MARKERS = (*LIBRARY_PILOTS, *LIBRARY_SLOTS.values())
+LIBRARY_RENDERER_MARKERS = ("renderGuideInspect",)
+LIBRARY_MARKERS = (*LIBRARY_PILOTS, *LIBRARY_RENDERER_MARKERS, *LIBRARY_SLOTS.values())
 LIBRARY_PEER_MARKERS = ("peerGuideInspect", "peerGuideSources")
 
 EDITOR_TSX = ("CustomGroups.tsx", "PickerChrome.tsx", "RemoteEditor.tsx")
@@ -43,16 +45,48 @@ LIBRARY_RENDERER_PROP = "renderGuideInspect={guideInspectChrome}"
 LIBRARY_FRAME_PILOTS = tuple(pilot for pilot in LIBRARY_PILOTS if pilot != "GuideInspectPilot")
 MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS)
 MOBILE_MARKERS = (*LIBRARY_MARKERS, *EDITOR_PILOTS, *EDITOR_SLOTS.values())
+# JSX prop keys that survive minification; deleted slot props must never reappear.
+# Call-site expressions like GuideInspectPilot.frame(0) are mangled to alias.frame(0)
+# under --release and are enforced on TSX source instead.
+STALE_RENDERER_PROPS = (
+    "guideInspect",
+    "searchTitle",
+    "searchControls",
+    "searchHint",
+    "searchHistory",
+    "searchResults",
+)
+MOBILE_SLOT_BRIDGE_DEPS = (
+    "/shell/mixed/backup.rs",
+    "/shell/mixed/guide_inspect.rs",
+    "/shell/mixed/guide_repair.rs",
+    "/shell/mixed/guide_sources.rs",
+    "/shell/mixed/playlists.rs",
+    "/shell/mixed/wizard.rs",
+    "/shell/mixed/custom_groups.rs",
+    "/shell/mixed/pickers.rs",
+    "/shell/mixed/remote_editor.rs",
+)
 
 
 def slot_bundle_problems(source, *, screens):
     """Read exact ID literals so the modal cannot satisfy the header check."""
     present = {pilot for pilot in MOBILE_PILOTS if pilot in source}
     present.update(
+        marker for marker in LIBRARY_RENDERER_MARKERS
+        if re.search(rf"\b{re.escape(marker)}\b", source)
+    )
+    present.update(
         name for name in MOBILE_SLOTS.values()
         if any(f"{quote}{name}{quote}" in source for quote in ('"', "'", "`"))
     )
-    return [
+    problems = [
         (f"missing {name}" if screens else f"unexpected {name}")
         for name in MOBILE_MARKERS if (name in present) != screens
     ]
+    problems.extend(
+        f"stale renderer prop {prop}"
+        for prop in STALE_RENDERER_PROPS
+        if re.search(rf"\b{re.escape(prop)}\b", source)
+    )
+    return problems

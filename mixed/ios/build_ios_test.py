@@ -126,7 +126,7 @@ class ArtifactIdentity(unittest.TestCase):
             settings + " SearchPilot; RecordingsPilot; SportsPilot; "
             '"tsx-search-title"; "tsx-search-results"; "tsx-sports"; "tsx-recordings"; '
             "renderSearchTitle; renderSearchControls; renderSearchHint; "
-            "renderSearchHistory; renderSearchResults; "
+            "renderSearchHistory; renderSearchResults; renderGuideInspect; "
             + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
         )
         with tempfile.TemporaryDirectory() as scratch:
@@ -154,6 +154,11 @@ class ArtifactIdentity(unittest.TestCase):
                     literal = f"`{marker}`" if marker in MOBILE_SLOTS.values() else marker
                     js.write_text(screens.replace(literal, ""))
                     with self.assertRaisesRegex(ValueError, f"missing {marker}"):
+                        build_ios.check_bundle(bundle, screens=True)
+            for stale in ("get guideInspect(){}", "get searchTitle(){}", "guideInspect:ae"):
+                with self.subTest(stale=stale):
+                    js.write_text(f"{screens} {stale}")
+                    with self.assertRaisesRegex(ValueError, "stale renderer prop"):
                         build_ios.check_bundle(bundle, screens=True)
             for marker in EDITOR_SLOTS.values():
                 with self.subTest(marker=marker):

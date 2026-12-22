@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
     EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
-    LIBRARY_RENDERER_PROP, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
+    LIBRARY_RENDERER_PROP, LIBRARY_VIEW_SLOTS, MOBILE_SLOT_BRIDGE_DEPS, MOBILE_VIEW_SLOTS,
     MOBILE_MARKERS, MOBILE_SLOTS, slot_bundle_problems,
 )
 
@@ -30,17 +30,6 @@ SETTINGS_ENTRY = "mixed/android/App.tsx"
 SCREENS_ENTRY = "mixed/android/Screens.tsx"
 MOBILE_SCREENS_SHARED = "mixed/MobileScreens.tsx"
 SCREENS_NSH_ENTRY = "mixed/android/screens/Screens.tsx"
-MOBILE_SLOT_BRIDGE_DEPS = (
-    "/shell/mixed/backup.rs",
-    "/shell/mixed/guide_inspect.rs",
-    "/shell/mixed/guide_repair.rs",
-    "/shell/mixed/guide_sources.rs",
-    "/shell/mixed/playlists.rs",
-    "/shell/mixed/wizard.rs",
-    "/shell/mixed/custom_groups.rs",
-    "/shell/mixed/pickers.rs",
-    "/shell/mixed/remote_editor.rs",
-)
 SCREENS_BRIDGE_DEPS = (
     "/shell/mixed/search.rs",
     "/shell/mixed/recordings.rs",
@@ -250,6 +239,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "renderSearchHint",
             "renderSearchHistory",
             "renderSearchResults",
+            "renderGuideInspect",
         )
         forbidden_tokens = (
             "nsh/desktop",
@@ -268,6 +258,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "peerSearch",
             "SearchPilot",
             "renderSearchTitle",
+            "renderGuideInspect",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
         )
     for required in required_tokens:

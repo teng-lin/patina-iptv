@@ -224,7 +224,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'nativeModule("patina/desktop"); SettingsBridge; RecordingsPilot; SearchPilot; SportsPilot; '
             'MixedRoot; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-title"; '
             '"tsx-search-results"; "tsx-search-status"; renderSearchTitle; renderSearchControls; '
-            'renderSearchHint; renderSearchHistory; renderSearchResults; '
+            'renderSearchHint; renderSearchHistory; renderSearchResults; renderGuideInspect; '
             + "; ".join((*MOBILE_PILOTS, *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()))),
             encoding="utf-8",
         )
@@ -366,6 +366,16 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 with self.subTest(marker=marker):
                     bundle.write_text(original.replace(json.dumps(marker), ""), encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, f"missing {marker}"):
+                        mod.check_bundle_stage(stage, screens=True)
+
+            bundle.write_text(original.replace("renderGuideInspect", ""), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "renderGuideInspect"):
+                mod.check_bundle_stage(stage, screens=True)
+
+            for stale in ("get guideInspect(){}", "get searchTitle(){}"):
+                with self.subTest(stale=stale):
+                    bundle.write_text(original + f" {stale}", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "stale renderer prop"):
                         mod.check_bundle_stage(stage, screens=True)
 
             bundle.write_text(original + " NativeGuideGrid;", encoding="utf-8")
