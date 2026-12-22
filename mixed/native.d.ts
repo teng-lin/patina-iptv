@@ -112,12 +112,14 @@ export interface CustomGroupsAction {
 }
 
 export interface CustomGroupsCommand {
+  surface: number;
   mount: number;
   version: number;
   action: number;
 }
 
 export interface CustomGroupsFrame {
+  surface: number;
   mount: number;
   version: number;
   title: string;
@@ -486,6 +488,12 @@ export interface GuideSourcesFrame {
   actions: (GuideSourcesActionItem)[];
 }
 
+/** The lease passed to the renderer stays equal while the Guide frame repaints. The mounted TSX view reads the frame for this surface separately. */
+export interface GuideSurface {
+  surface: number;
+  mount: number;
+}
+
 export interface Item {
   id: string;
   title: string;
@@ -802,6 +810,49 @@ export interface PlayerPanelFrame {
   focusFill: string;
 }
 
+export interface PlayerStatusCommand {
+  surface: number;
+  mount: number;
+  version: number;
+}
+
+export interface PlayerStatusFrame {
+  open: boolean;
+  surface: number;
+  mount: number;
+  version: number;
+  compact: boolean;
+  panelBg: string;
+  textColor: string;
+  secondaryColor: string;
+  castEnded?: string | null;
+  castBottom: number;
+  castPx: number;
+  castPy: number;
+  castFontSize: number;
+  waiting?: string | null;
+  waitingPx: number;
+  waitingPy: number;
+  waitingFontSize: number;
+  cardTitle?: string | null;
+  cardMessage: string;
+  cardDetail?: string | null;
+  cardGap: number;
+  cardPx: number;
+  cardPy: number;
+  cardTitleSize: number;
+  cardMessageSize: number;
+  cardDetailSize: number;
+  actionLabel?: string | null;
+  actionSelected: boolean;
+  actionDisabled: boolean;
+  actionBg: string;
+  actionBorder: string;
+  actionFontSize: number;
+  radius: number;
+  radiusLarge: number;
+}
+
 export interface PlaylistsActionItem {
   id: string;
   title: string;
@@ -935,13 +986,50 @@ export interface RecordingsFrame {
   confirm?: RecordingsDeleteConfirm | null;
 }
 
+export interface RecoveryButton {
+  id: string;
+  label: string;
+  background: string;
+  color: string;
+  focused: boolean;
+  disabled: boolean;
+  busy: boolean;
+  expanded?: boolean | null;
+}
+
+export interface RecoveryCommand {
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface RecoveryFrame {
+  open: boolean;
+  mount: number;
+  version: number;
+  fontFamily: string;
+  bodySize: number;
+  errorColor: string;
+  buttonSize: number;
+  buttonHeight: number;
+  buttonPadding: number;
+  buttonRadius: number;
+  gap: number;
+  actionGap: number;
+  buttons: (RecoveryButton)[];
+  retryFailed?: string | null;
+  notice?: string | null;
+}
+
 export interface RemoteEditorCommand {
+  surface: number;
   mount: number;
   version: number;
   action: number;
 }
 
 export interface RemoteEditorFrame {
+  surface: number;
   mount: number;
   version: number;
   open: boolean;
@@ -1194,29 +1282,21 @@ export interface WizardRow {
 }
 
 export interface MixedRootProps extends ComponentHostProps {
-  customGroups?: JSX.Element;
+  renderCustomGroups?: (value: CustomGroupsFrame) => JSX.Element;
   guide?: JSX.Element;
-  guideHeaderDetails?: JSX.Element;
-  guideRulerLabel?: JSX.Element;
-  guideEmptyState?: JSX.Element;
-  peerGuideHeaderDetails?: JSX.Element;
-  peerGuideRulerLabel?: JSX.Element;
-  peerGuideEmptyState?: JSX.Element;
-  peerGuideHeaderDetails2?: JSX.Element;
-  peerGuideRulerLabel2?: JSX.Element;
-  peerGuideEmptyState2?: JSX.Element;
-  peerGuideHeaderDetails3?: JSX.Element;
-  peerGuideRulerLabel3?: JSX.Element;
-  peerGuideEmptyState3?: JSX.Element;
+  renderGuideHeader?: (value: GuideSurface) => JSX.Element;
+  renderGuideRuler?: (value: GuideSurface) => JSX.Element;
+  renderGuideEmpty?: (value: GuideSurface) => JSX.Element;
   channels?: JSX.Element;
   rail?: JSX.Element;
   peerRail?: JSX.Element;
   peerRail2?: JSX.Element;
   peerRail3?: JSX.Element;
-  sports?: JSX.Element;
+  renderSports?: (value: SportsFrame) => JSX.Element;
   renderGuideInspect?: (value: GuideInspectFrame) => JSX.Element;
   renderMissingFavoritesBanner?: (value: MissingFavoritesBannerFrame) => JSX.Element;
   renderExitConfirmation?: (value: PassiveToastFrame) => JSX.Element;
+  renderPlayerStatus?: (value: PlayerStatusFrame) => JSX.Element;
   guideSources?: JSX.Element;
   guideSourcesModal?: JSX.Element;
   peerGuideSources?: JSX.Element;
@@ -1238,7 +1318,7 @@ export interface MixedRootProps extends ComponentHostProps {
   renderSettings?: (value: SettingsSurface) => JSX.Element;
   /** Mobile entries only acquire a Settings frame for the primary surface. */
   primarySettingsOnly?: boolean | null;
-  backup?: JSX.Element;
+  renderBackup?: (value: BackupFrame) => JSX.Element;
   deviceSync?: JSX.Element;
   favoritesHeader?: JSX.Element;
   favoritesMenu?: JSX.Element;
@@ -1267,13 +1347,14 @@ export interface MixedRootProps extends ComponentHostProps {
   peerUpdates3?: JSX.Element;
   vodDetail?: JSX.Element;
   renderVodBrowse?: (value: VodBrowseText) => JSX.Element;
-  guideRepair?: JSX.Element;
-  playlists?: JSX.Element;
-  playlistsModal?: JSX.Element;
-  remoteEditor?: JSX.Element;
-  wizard?: JSX.Element;
+  renderGuideRepair?: (value: GuideRepairFrame) => JSX.Element;
+  renderPlaylists?: (value: PlaylistsFrame) => JSX.Element;
+  renderPlaylistsModal?: (value: PlaylistsFrame) => JSX.Element;
+  renderRemoteEditor?: (value: RemoteEditorFrame) => JSX.Element;
+  renderWizard?: (value: WizardFrame) => JSX.Element;
   quitDialog?: JSX.Element;
   recoveryDialog?: JSX.Element;
+  renderStartupRecovery?: (value: RecoveryFrame) => JSX.Element;
   organizationHeader?: JSX.Element;
   organizationControls?: JSX.Element;
   organizationModal?: JSX.Element;
@@ -1286,18 +1367,9 @@ export interface MixedRootProps extends ComponentHostProps {
   peerOrganizationHeader3?: JSX.Element;
   peerOrganizationControls3?: JSX.Element;
   peerOrganizationModal3?: JSX.Element;
-  menu?: JSX.Element;
-  playlistMenu?: JSX.Element;
-  description?: JSX.Element;
-  peerMenu?: JSX.Element;
-  peerPlaylistMenu?: JSX.Element;
-  peerDescription?: JSX.Element;
-  peerMenu2?: JSX.Element;
-  peerPlaylistMenu2?: JSX.Element;
-  peerDescription2?: JSX.Element;
-  peerMenu3?: JSX.Element;
-  peerPlaylistMenu3?: JSX.Element;
-  peerDescription3?: JSX.Element;
+  renderMenu?: (value: MenuFrame) => JSX.Element;
+  renderPlaylistMenu?: (value: MenuFrame) => JSX.Element;
+  renderDescription?: (value: DescriptionFrame) => JSX.Element;
   castPairing?: JSX.Element;
   parental?: JSX.Element;
   playerPanel?: JSX.Element;
@@ -1350,7 +1422,6 @@ export interface NativeUpdatesScrollProps extends ComponentHostProps {
 export declare const NativeUpdatesScroll: ((props: NativeUpdatesScrollProps) => JSX.Element);
 
 export interface BackupPilotModule {
-  frame(surface: number): Promise<Accessor<BackupFrame>>;
   send(command: BackupCommand): void;
 }
 
@@ -1372,7 +1443,6 @@ export interface ChooserPilotModule {
 export declare const ChooserPilot: ChooserPilotModule;
 
 export interface CustomGroupsPilotModule {
-  frame(): Promise<Accessor<CustomGroupsFrame>>;
   send(command: CustomGroupsCommand): void;
 }
 
@@ -1422,7 +1492,6 @@ export interface GuideInspectPilotModule {
 export declare const GuideInspectPilot: GuideInspectPilotModule;
 
 export interface GuideRepairPilotModule {
-  frame(surface: number): Promise<Accessor<GuideRepairFrame>>;
   send(command: GuideRepairCommand): void;
 }
 
@@ -1436,9 +1505,6 @@ export interface GuideSourcesPilotModule {
 export declare const GuideSourcesPilot: GuideSourcesPilotModule;
 
 export interface MenuPilotModule {
-  menuFrame(surface: number): Promise<Accessor<MenuFrame>>;
-  playlistMenuFrame(surface: number): Promise<Accessor<MenuFrame>>;
-  descriptionFrame(surface: number): Promise<Accessor<DescriptionFrame>>;
   sendMenu(command: MenuCommand): void;
   sendPlaylistMenu(command: MenuCommand): void;
   recordDescription(command: DescriptionCommand): void;
@@ -1502,12 +1568,12 @@ export declare const PlayBarPilot: PlayBarPilotModule;
 export interface PlayerPanelsPilotModule {
   frame(surface: number): Promise<Accessor<PlayerPanelFrame>>;
   send(command: PlayerPanelCommand): Promise<boolean>;
+  sendStatus(command: PlayerStatusCommand): Promise<boolean>;
 }
 
 export declare const PlayerPanelsPilot: PlayerPanelsPilotModule;
 
 export interface PlaylistsPilotModule {
-  frame(surface: number): Promise<Accessor<PlaylistsFrame>>;
   send(command: PlaylistsCommand): void;
 }
 
@@ -1526,8 +1592,13 @@ export interface RecordingsPilotModule {
 
 export declare const RecordingsPilot: RecordingsPilotModule;
 
+export interface RecoveryPilotModule {
+  send(command: RecoveryCommand): void;
+}
+
+export declare const RecoveryPilot: RecoveryPilotModule;
+
 export interface RemoteEditorPilotModule {
-  frame(): Promise<Accessor<RemoteEditorFrame>>;
   send(command: RemoteEditorCommand): void;
 }
 
@@ -1548,7 +1619,6 @@ export interface SettingsBridgeModule {
 export declare const SettingsBridge: SettingsBridgeModule;
 
 export interface SportsPilotModule {
-  frame(surface: number): Promise<Accessor<SportsFrame>>;
   send(command: SportsCommand): void;
 }
 
@@ -1569,7 +1639,6 @@ export interface VodPilotModule {
 export declare const VodPilot: VodPilotModule;
 
 export interface WizardPilotModule {
-  frame(surface: number): Promise<Accessor<WizardFrame>>;
   send(command: WizardCommand): void;
 }
 

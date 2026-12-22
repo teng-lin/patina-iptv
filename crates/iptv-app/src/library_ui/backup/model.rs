@@ -65,6 +65,14 @@ impl Model {
         }
     }
 
+    pub(crate) fn paint_focus(self, frame: &mut BackupFrame) {
+        let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
+        frame.reveal &= keys_shown;
+        for action in &mut frame.actions {
+            action.focused &= keys_shown;
+        }
+    }
+
     pub(crate) fn project(self) -> BackupProjection {
         let Some(id) = self.store.review_id() else {
             return BackupProjection::default();
@@ -90,10 +98,9 @@ impl Model {
             None => (tr("Patina backup").to_owned(), String::new()),
         };
 
-        let keys_shown = self.kit.is_none_or(|kit| kit.keys_shown());
         let mut frame = BackupFrame {
             open: true,
-            reveal: keys_shown && view.reveal,
+            reveal: view.reveal,
             scroll_seq: u32::try_from(view.scroll_seq).unwrap_or(u32::MAX),
             scroll_dir: i32::from(view.scroll_dir),
             kicker: tr("Library setup").to_owned(),
@@ -118,7 +125,7 @@ impl Model {
                     id: "backup-schedule".to_owned(),
                     title: tr("Schedule restore").to_owned(),
                     primary: true,
-                    focused: keys_shown && view.focus == RestoreChoice::Schedule,
+                    focused: view.focus == RestoreChoice::Schedule,
                     disabled: false,
                     action: schedule_id,
                 },
@@ -126,7 +133,7 @@ impl Model {
                     id: "backup-cancel".to_owned(),
                     title: tr("Cancel").to_owned(),
                     primary: false,
-                    focused: keys_shown && view.focus == RestoreChoice::Cancel,
+                    focused: view.focus == RestoreChoice::Cancel,
                     disabled: false,
                     action: cancel_id,
                 },

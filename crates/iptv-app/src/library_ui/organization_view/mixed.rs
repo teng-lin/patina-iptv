@@ -19,6 +19,7 @@ pub(crate) struct Model {
     pub(super) store: OrganizationStore,
     covered: Memo<bool>,
     layout: Memo<Layout>,
+    keys_shown: Memo<bool>,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -27,7 +28,6 @@ struct Layout {
     title_size: f32,
     caption_size: f32,
     button_size: f32,
-    keys_shown: bool,
     back_controls: bool,
     panel_bg: String,
     alt_bg: String,
@@ -152,7 +152,6 @@ impl Model {
                 title_size: size.text_px(fonts::TITLE).0,
                 caption_size: size.text_px(fonts::CAPTION).0,
                 button_size: size.text_px(ui_kit::BUTTON).0,
-                keys_shown: kit.keys_shown(),
                 back_controls: kit.back_controls(),
                 panel_bg,
                 alt_bg,
@@ -163,6 +162,7 @@ impl Model {
             store,
             covered,
             layout,
+            keys_shown: computed(move || kit.keys_shown()),
         }
     }
 
@@ -173,15 +173,28 @@ impl Model {
             covered,
             layout: computed(|| Layout {
                 scale: 1.0,
-                keys_shown: true,
                 back_controls: true,
                 ..Layout::default()
             }),
+            keys_shown: computed(|| true),
         }
     }
 
     pub(crate) fn visible(self) -> bool {
         self.store.is_open() && !self.covered.get()
+    }
+
+    pub(crate) fn paint_focus(self, frame: &mut OrganizationFrame) {
+        if self.keys_shown.get() {
+            return;
+        }
+        let reorder_hint = reorder_hint_for(self.store, false);
+        if !reorder_hint.is_empty() {
+            frame.caption = reorder_hint.to_owned();
+        }
+        for choice in &mut frame.choices {
+            choice.focused = false;
+        }
     }
 
     pub(crate) fn project(self) -> Projection {
@@ -200,7 +213,7 @@ impl Model {
                 let mut control = |action, title: &str, focused| OrganizationControl {
                     label: title.to_owned(),
                     action: register(action),
-                    focused: focused && layout.keys_shown,
+                    focused,
                 };
                 let screen = s.placement == Placement::Screen;
                 let panel = matches!(s.placement, Placement::Panel(_));
@@ -225,7 +238,7 @@ impl Model {
                     .into(),
                     title: screen_title(s).into(),
                     caption: if reordering {
-                        reorder_hint_for(self.store, layout.keys_shown)
+                        reorder_hint_for(self.store, true)
                     } else if screen {
                         screen_caption(s)
                     } else {

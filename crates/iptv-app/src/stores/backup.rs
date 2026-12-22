@@ -136,6 +136,7 @@ pub(crate) trait BackupPort {
     fn is_android(&self) -> bool;
     fn restore_is_pending(&self) -> bool;
     fn probe_pickers(&self);
+    /// Acquires the runtime operation lease, or reports that it is busy.
     fn begin_backup(&self) -> Option<Box<dyn BackupSession>>;
     fn flush_favorites(&self) -> BoxFuture<bool>;
     fn confirm_export_dialog(&self) -> BoxFuture<bool>;
@@ -173,6 +174,11 @@ pub(crate) struct RestoreReviewView {
     pub(crate) scroll_dir: i8,
 }
 
+enum ReviewDecision {
+    Cancel,
+    Schedule(Option<Box<dyn BackupSession>>),
+}
+
 #[derive(Clone)]
 struct ReviewState {
     id: u64,
@@ -181,7 +187,8 @@ struct ReviewState {
     reveal: bool,
     scroll_seq: u64,
     scroll_dir: i8,
-    response: Rc<Cell<Option<oneshot::Sender<RestoreChoice>>>>,
+    acquire_on_schedule: bool,
+    response: Rc<Cell<Option<oneshot::Sender<ReviewDecision>>>>,
 }
 
 struct Deps {
@@ -346,19 +353,36 @@ impl BackupStore {
         if !self.owner.is_live() {
             return false;
         }
-        let response = self.review.with_untracked(|review| {
+        let Some((acquire_on_schedule, response)) = self.review.with_untracked(|review| {
             review
                 .as_ref()
                 .filter(|review| review.id == id)
-                .and_then(|review| review.response.take())
-        });
-        if let Some(response) = response {
-            self.review.set(None);
-            let _ = response.send(choice);
-            true
-        } else {
-            false
+                .map(|review| (review.acquire_on_schedule, Rc::clone(&review.response)))
+        }) else {
+            return false;
+        };
+        let Some(reply) = response.take() else {
+            return false;
+        };
+        let decision = match choice {
+            RestoreChoice::Cancel => ReviewDecision::Cancel,
+            RestoreChoice::Schedule if acquire_on_schedule => {
+                let Some(session) = self.deps().port.begin_backup() else {
+                    // Keep the selected archive and this review's reply live
+                    // so the user can retry after the busy notice.
+                    response.set(Some(reply));
+                    return false;
+                };
+                ReviewDecision::Schedule(Some(session))
+            }
+            RestoreChoice::Schedule => ReviewDecision::Schedule(None),
+        };
+        if untracked(|| self.review_id()) != Some(id) {
+            return false;
         }
+        self.review.set(None);
+        let _ = reply.send(decision);
+        true
     }
 
     pub(crate) fn key(self, action: Action) {
@@ -439,13 +463,17 @@ impl BackupStore {
         let notices = Rc::clone(&deps.notices);
         let on_settings_changed = Rc::clone(&deps.hooks.on_settings_changed);
         deps.tasks.spawn(Box::pin(async move {
-            if !self.owner.is_live() {
+            let concurrent_reviews = cfg!(feature = "mixed-screens");
+            if !self.owner.is_live()
+                || (concurrent_reviews && self.review.get_untracked().is_some())
+            {
                 return;
             }
             let Some(session) = port.begin_backup() else {
                 return;
             };
-            if port.restore_is_pending() {
+            let replacing = port.restore_is_pending();
+            if replacing {
                 let can_replace = self.pickers.get_untracked().open;
                 let action = port.pending_restore_dialog(can_replace).await;
                 if !self.owner.is_live() {
@@ -493,7 +521,19 @@ impl BackupStore {
                 }
                 return;
             }
-            if !self.confirm_review(file.name.take()).await || !self.owner.is_live() {
+            // A first review holds no library-wide operation lease while the
+            // user decides. A replacement keeps the lease covering the pending
+            // restore the user explicitly chose to replace.
+            let acquire_on_schedule = concurrent_reviews && !replacing;
+            let session = (!acquire_on_schedule).then_some(session);
+            let Some(session) = self.confirm_review(file.name.take(), session).await else {
+                return;
+            };
+            if !self.owner.is_live() {
+                return;
+            }
+            if acquire_on_schedule && port.restore_is_pending() {
+                notices.notify(StoreNotice::BackupReviewSuperseded);
                 return;
             }
             notices.notify(StoreNotice::BackupChecking);
@@ -509,9 +549,13 @@ impl BackupStore {
         }));
     }
 
-    async fn confirm_review(self, filename: Option<String>) -> bool {
+    async fn confirm_review(
+        self,
+        filename: Option<String>,
+        session: Option<Box<dyn BackupSession>>,
+    ) -> Option<Box<dyn BackupSession>> {
         if !self.owner.is_live() {
-            return false;
+            return None;
         }
         let (response, answer) = oneshot::channel();
         let id = self.next_review.get_untracked().wrapping_add(1);
@@ -523,11 +567,13 @@ impl BackupStore {
             reveal: false,
             scroll_seq: 0,
             scroll_dir: 0,
+            acquire_on_schedule: session.is_none(),
             response: Rc::new(Cell::new(Some(response))),
         }));
-        answer
-            .await
-            .is_ok_and(|choice| choice == RestoreChoice::Schedule)
+        match answer.await.ok()? {
+            ReviewDecision::Cancel => None,
+            ReviewDecision::Schedule(confirmed) => confirmed.or(session),
+        }
     }
 }
 

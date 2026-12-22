@@ -7,6 +7,7 @@ import mmap
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,7 @@ SCREENS_BRIDGE_DEPS = (
     "/shell/mixed/recordings.rs",
     "/shell/mixed/sports.rs",
     "/shell/mixed/confirmation.rs",
+    "/shell/mixed/recovery.rs",
     "/library_ui/organization_view/mixed.rs",
     "/screens/search_view/model.rs",
     "/screens/recordings_view/model.rs",
@@ -36,6 +38,12 @@ SCREENS_BRIDGE_DEPS = (
     *MOBILE_SLOT_BRIDGE_DEPS,
     *DESKTOP_ONLY_BRIDGE_DEPS,
 )
+# The bridge remains compiled even when these optional Lab renderers are
+# omitted. Packaged Screens must mount both visual implementations.
+SCREENS_REQUIRED_RENDERERS = {
+    "renderPlayerStatus": "tsx-player-status",
+    "renderStartupRecovery": "tsx-startup-recovery",
+}
 SETTINGS_ONLY_EXCLUDED_DEPS = (
     *SCREENS_BRIDGE_DEPS,
     "/screens/recordings_view/model/pilot.rs",
@@ -202,11 +210,22 @@ def publish(stage, output, profile="debug", screens=False, entry=None):
                     f"Unexpected experimental lab dependency in Settings-only build: {lab_only}"
                 )
 
+    bundle = (stage / "bundle.js").read_bytes()
+    if screens:
+        source = bundle.decode("utf-8")
+        for prop, marker in SCREENS_REQUIRED_RENDERERS.items():
+            # Match a compiled JSX property, not an incidental module symbol.
+            key = rf"""(?:{prop}|"{prop}"|'{prop}')"""
+            binding = re.search(rf"(?<![\w$]){key}\s*:\s*([^,}}\s]+)", source)
+            if not binding or binding[1] in ("undefined", "null", "void", "false", "!1", "0"):
+                raise ValueError(f"Missing screens renderer binding: {prop}")
+            if not any(f"{quote}{marker}{quote}" in source for quote in ('"', "'", "`")):
+                raise ValueError(f"Missing screens renderer marker: {marker}")
+
     # Concurrent Cargo builds can replace the artifact before we copy it.
     # Validate the copy, then publish with a same-filesystem rename.
     candidate = stage / output.name
     shutil.copy2(binary, candidate)
-    bundle = (stage / "bundle.js").read_bytes()
     with candidate.open("rb") as executable:
         with mmap.mmap(executable.fileno(), 0, access=mmap.ACCESS_READ) as image:
             if not bundle or image.find(bundle) == -1:

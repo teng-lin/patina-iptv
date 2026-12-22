@@ -57,13 +57,22 @@ pub(crate) struct Choice<A> {
     pub(crate) primary: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct ResetContext {
+    pub(super) failure: super::startup_view::FailureId,
+    pub(super) actions: &'static [iptv_presentation::library_recovery::Action],
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Prompt<A> {
     pub(crate) title: &'static str,
     pub(crate) body: &'static str,
     pub(crate) choices: [Choice<A>; 2],
     pub(crate) focused: Option<A>,
     pub(crate) disabled: bool,
+    #[cfg(feature = "mixed-screens")]
+    pub(super) reset_context: Option<ResetContext>,
 }
 
 #[derive(Clone, Copy)]
@@ -98,6 +107,13 @@ impl<A: Copy + Eq> MountedConfirmation<A> {
 }
 
 impl<A: Copy + Eq + 'static> Confirmation<A> {
+    pub(super) fn mount(self, chrome: ChromeStore) -> MountedConfirmation<A> {
+        MountedConfirmation {
+            confirmation: self,
+            chrome,
+        }
+    }
+
     pub(crate) fn body(
         self,
         chrome: ChromeStore,
@@ -106,10 +122,7 @@ impl<A: Copy + Eq + 'static> Confirmation<A> {
         size: Scale,
     ) -> AnyElement {
         let kind = self.kind;
-        let mounted = MountedConfirmation {
-            confirmation: self,
-            chrome,
-        };
+        let mounted = self.mount(chrome);
         #[cfg(feature = "mixed-screens")]
         if let Some(slot) = crate::mixed::confirmation_slot(kind) {
             crate::mixed::bind_confirmation(mounted, kit, touch, size);

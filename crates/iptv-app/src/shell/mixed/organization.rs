@@ -34,6 +34,9 @@ impl Panel for Model {
     fn project(self) -> Projection {
         Model::project(self)
     }
+    fn paint(self, frame: &mut OrganizationFrame) {
+        self.paint_focus(frame);
+    }
     fn frame(p: &Projection, stamp: Stamp) -> OrganizationFrame {
         OrganizationFrame {
             surface: stamp.surface,

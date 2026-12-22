@@ -1,4 +1,4 @@
-import { nativeModule } from "nsh";
+import { nativeModule, View } from "nsh";
 
 import { LibraryPanel } from "./LibraryPanel";
 import type { GuideRepairFrame } from "./native";
@@ -32,5 +32,14 @@ export function GuideRepair(panel: GuideRepairFrame) {
       actions={panel.actions}
       onAction={send}
     />
+  );
+}
+
+// Rust supplies one frame from the window that places this repair panel.
+export function guideRepairChrome(panel: GuideRepairFrame) {
+  return (
+    <View testID="tsx-guide-repair" style={{ width: "100%" }}>
+      {GuideRepair(panel)}
+    </View>
   );
 }

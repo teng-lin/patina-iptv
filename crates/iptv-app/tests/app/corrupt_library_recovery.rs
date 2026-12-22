@@ -44,10 +44,11 @@ fn start_app() -> Headless {
     config.environment.window = size;
     config.environment.idiom = nsh_core::platform::Idiom::Tv;
     #[cfg(feature = "mixed-pilot")]
-    if std::env::var_os("PATINA_LAB_SLOTS").is_some()
-        && crate::headless::mount_mixed_bundle(&mut config)
-    {
-        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    if crate::headless::mount_mixed_bundle(&mut config) {
+        if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+            config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        }
+        crate::headless::configure_mobile_editor(&mut config);
     }
     Headless::start_controlled(config).unwrap()
 }
@@ -116,7 +117,13 @@ fn wrong_key_shows_credential_store_retry_and_never_offers_start_fresh() {
             "text:Patina couldn’t unlock your library from the device’s credential store.",
         ),
     );
-    assert!(app.screen().matches("id:store-recovery-retry").unwrap());
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    if mixed {
+        step(app.wait_for("id:tsx-startup-recovery >> id:store-recovery-retry"));
+    } else {
+        step(app.wait_for("id:store-recovery-retry"));
+        assert!(!app.screen().matches("id:tsx-startup-recovery").unwrap());
+    }
     assert!(
         app.screen()
             .matches("id:store-recovery-details-button")
@@ -142,6 +149,12 @@ fn wrong_key_shows_credential_store_retry_and_never_offers_start_fresh() {
 
     step(app.press("id:store-recovery-details-button"));
     step(app.wait_for("id:store-recovery-details"));
+    assert!(
+        !app.screen()
+            .matches("id:tsx-startup-recovery >> id:store-recovery-details")
+            .unwrap(),
+        "details panel (which can contain filesystem paths) must stay native"
+    );
     step(app.wait_for(
         "text:The saved library could not be unlocked with the key from the credential store.",
     ));
@@ -155,8 +168,38 @@ fn wrong_key_shows_credential_store_retry_and_never_offers_start_fresh() {
 
     // Pressing Retry re-runs startup, reports that the library still cannot open,
     // and continues to withhold Start fresh and Restore backup.
+    let pending = iptv_runtime::boundary_delay::hold_next("startup_library", "present");
     step(app.press("id:store-recovery-retry"));
-    step(app.wait_for_within("text:Patina still can’t open your library.", WAIT));
+    step(
+        app.wait_outside("retry result held before presentation", WAIT, || {
+            pending.is_entered()
+        }),
+    );
+    if mixed {
+        step(app.wait_until(
+            "retry is busy and recovery actions are disabled",
+            WAIT,
+            |screen| {
+                screen
+                    .accessibility_state("id:tsx-startup-recovery >> id:store-recovery-retry")
+                    .is_ok_and(|state| state.busy && state.disabled)
+                    && screen
+                        .accessibility_state("id:store-recovery-details-button")
+                        .is_ok_and(|state| state.disabled)
+            },
+        ));
+    } else {
+        step(app.wait_for("text:Checking library…"));
+    }
+    assert_eq!(fs::read(&db_path).unwrap(), intact_bytes);
+    assert!(!root.join("recovered").exists());
+    pending.release();
+    let failed_retry = if mixed {
+        "id:tsx-startup-recovery >> text:Patina still can’t open your library."
+    } else {
+        "text:Patina still can’t open your library."
+    };
+    step(app.wait_for_within(failed_retry, WAIT));
     assert!(
         !app.screen()
             .matches("id:store-recovery-start-fresh")
@@ -167,6 +210,19 @@ fn wrong_key_shows_credential_store_retry_and_never_offers_start_fresh() {
         !app.screen().matches("id:store-recovery-restore").unwrap(),
         "wrong key retry must still never offer Restore backup"
     );
+    let details = "id:store-recovery-details";
+    let details_button = "id:store-recovery-details-button";
+    step(app.wait_for(details));
+    if std::env::var_os("PATINA_STALE_RECOVERY_PROBE").is_some() {
+        step(app.press(details_button));
+        step(app.wait_for("id:stale-recovery-command-sent"));
+        assert!(
+            app.screen().matches(details).unwrap(),
+            "a stale command must not dismiss the current recovery details"
+        );
+    }
+    step(app.press(details_button));
+    step(app.wait_for_gone(details, WAIT));
     assert_eq!(fs::read(&db_path).unwrap(), intact_bytes);
     assert!(!root.join("recovered").exists());
 }
@@ -247,7 +303,9 @@ fn corrupt_library_start_fresh_requires_confirmation_defaults_to_cancel_and_open
 
     let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
     let dialog = "id:store-recovery-confirm-fresh >> id:tsx-confirmation";
+    let start_fresh = "id:tsx-startup-recovery >> id:store-recovery-start-fresh";
     if mixed {
+        step(app.wait_for_gone("id:tsx-startup-recovery", WAIT));
         let cancel = format!("{dialog} >> role:button[Cancel]");
         step(
             app.wait_until("Cancel has confirmation focus", WAIT, |screen| {
@@ -267,11 +325,13 @@ fn corrupt_library_start_fresh_requires_confirmation_defaults_to_cancel_and_open
 
     // Reopen with a fresh mount before pressing either TSX action.
     if mixed {
-        step(app.press("id:store-recovery-start-fresh"));
+        step(app.wait_for(start_fresh));
+        step(app.press(start_fresh));
         step(app.press(&format!("{dialog} >> id:store-recovery-cancel-fresh")));
         step(app.wait_for_gone("id:store-recovery-confirm-fresh", Duration::from_secs(3)));
         assert_eq!(fs::read(&db_path).unwrap(), db_at_recovery);
-        step(app.press("id:store-recovery-start-fresh"));
+        step(app.wait_for(start_fresh));
+        step(app.press(start_fresh));
         step(app.press(&format!(
             "{dialog} >> id:store-recovery-confirm-fresh-button"
         )));
@@ -402,7 +462,12 @@ fn corrupt_library_restore_backup_rejects_bad_archive_then_restores_valid_librar
     step(app.on_pick_paths(vec![bad_archive]));
     // Initial focus for Cause::Corrupt is Restore backup; Enter activates it.
     step(app.press_key("enter"));
-    step(app.wait_for_within("id:store-recovery-error", WAIT));
+    let rejection = if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        "id:tsx-startup-recovery >> id:store-recovery-error"
+    } else {
+        "id:store-recovery-error"
+    };
+    step(app.wait_for_within(rejection, WAIT));
     assert!(app.screen().matches("id:store-startup-failure").unwrap());
     assert!(!root.join("recovered").exists());
     assert_eq!(fs::read(&db_path).unwrap(), corrupt_bytes);

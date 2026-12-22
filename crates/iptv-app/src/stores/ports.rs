@@ -33,6 +33,7 @@ pub(crate) enum StoreNotice {
     BackupCanceled,
     BackupChecking,
     BackupRestoreCanceled,
+    BackupReviewSuperseded,
     BackupRestoreScheduled,
     GuideUpdated,
     NoGuideSourceSwitchedOn,

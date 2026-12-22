@@ -312,3 +312,30 @@ export function PlaylistsModal(panel: PlaylistsFrame) {
     </View>
   );
 }
+
+// Rust supplies one frame from the window that places each playlists region.
+export function playlistsHeaderChrome(panel: PlaylistsFrame) {
+  return (
+    <View testID="tsx-playlists" style={{ width: "100%" }}>
+      {PlaylistsHeader(panel)}
+    </View>
+  );
+}
+
+export function playlistsModalChrome(panel: PlaylistsFrame) {
+  return (
+    <View
+      testID="tsx-playlists-modal"
+      style={{
+        position: "absolute",
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        pointerEvents: "box-none",
+      }}
+    >
+      {PlaylistsModal(panel)}
+    </View>
+  );
+}

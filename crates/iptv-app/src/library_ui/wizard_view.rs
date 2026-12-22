@@ -73,16 +73,19 @@ pub(crate) fn layer(
 }
 
 #[cfg(feature = "mixed-screens")]
+pub(crate) type WizardRenderer = Prop<Option<Renderer<model::WizardFrame>>>;
+
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
-    bind: impl Fn(model::Model) + Copy + 'static,
+    render: Option<WizardRenderer>,
+    bind: impl Fn(model::Model) -> Memo<model::WizardFrame> + Copy + 'static,
     store: WizardStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
     away_in_sports: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    let Some(slot) = slot else {
+    let Some(render) = render else {
         return layer(store, kit, touch, covered, away_in_sports).into_element();
     };
     let screen = computed(move || store.screen());
@@ -98,13 +101,22 @@ pub(crate) fn mixed_layer(
                 .accessibility_elements_hidden(covered)
                 .child(dynamic(move || {
                     let shown = screen.get();
-                    let use_tsx = slot.get().is_some()
+                    let use_tsx = render.get().is_some()
                         && !editing.get()
                         && matches!(shown, Some(WizardScreen::Empty | WizardScreen::ChooseType));
                     untracked(move || {
                         if use_tsx {
-                            bind(model::Model::mount(store).with_kit(kit).with_cover(covered));
-                            slot.place(|s| s.absolute().inset_0()).into_element()
+                            let frame =
+                                bind(model::Model::mount(store).with_kit(kit).with_cover(covered));
+                            dynamic(move || {
+                                let render = render.get()?;
+                                let frame = frame.get();
+                                frame.open.then(|| {
+                                    let key = format!("{}:{}", frame.surface, frame.mount);
+                                    render.render(key, frame).absolute().inset_0()
+                                })
+                            })
+                            .into_element()
                         } else {
                             match shown {
                                 Some(WizardScreen::Empty) => {
