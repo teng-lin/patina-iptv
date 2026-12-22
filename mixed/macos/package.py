@@ -1,4 +1,4 @@
-"""Stage and inspect a local, ad hoc signed Settings pilot. Never launch it."""
+"""Stage and inspect a local, ad hoc signed mixed desktop pilot. Never launch it."""
 
 import argparse
 import json
@@ -150,10 +150,16 @@ def main():
         help="Default: debug. Release staging requires explicit --binary and --bundle "
              "and a matching artifact.json beside the binary.",
     )
+    parser.add_argument(
+        "--screens", action="store_true",
+        help="Verify the opt-in mixed/Lab.tsx release artifact built with mixed-screens.",
+    )
     parser.add_argument("--output", type=Path, default=ROOT / "target/mixed-macos" / f"{TITLE}.app")
     parser.add_argument("--verify-only", action="store_true", help="inspect the existing output")
     args = parser.parse_args()
     release = args.profile == "release"
+    if args.screens and not release:
+        parser.error("--screens requires --profile release")
     if release:
         if args.verify_only:
             parser.error("--profile release cannot be used with --verify-only")
@@ -206,7 +212,7 @@ def main():
                 # before the bundler rewrites and signs the staged executable.
                 staged_bundle = scratch / "bundle.js"
                 shutil.copyfile(bundle, staged_bundle)
-                verify_release_inputs(binary, exe, staged_bundle)
+                verify_release_inputs(binary, exe, staged_bundle, screens=args.screens)
                 verify_input(exe, staged_bundle, runtime, library)
                 bundle = staged_bundle
             (contents / "Info.plist").write_bytes(plistlib.dumps(dict(info, LSMinimumSystemVersion=pin["macos_minimum"])))

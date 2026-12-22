@@ -78,13 +78,13 @@ class PackageInputs(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 package.main()
 
-    def release(self):
+    def release(self, *options):
         self.invoke("--profile", "release", "--binary", str(self.binary),
-                    "--bundle", str(self.bundle))
+                    "--bundle", str(self.bundle), *options)
 
-    def assert_release_rejected(self, message):
+    def assert_release_rejected(self, message, *options):
         with self.assertRaisesRegex(ValueError, message):
-            self.release()
+            self.release(*options)
         self.macho.assert_not_called()
         self.bundle_macos.assert_not_called()
         self.verify.assert_not_called()
@@ -137,6 +137,37 @@ class PackageInputs(unittest.TestCase):
     def test_release_rejects_debug_profile_even_when_both_hashes_match(self):
         self.write_manifest(profile="debug")
         self.assert_release_rejected("release artifact")
+
+    def write_screens_manifest(self, **changes):
+        fields = {"entry": "mixed/Lab.tsx", "features": ["mixed-ui", "mixed-screens"]}
+        self.write_manifest(**(fields | changes))
+
+    def test_screens_release_stages_only_with_explicit_opt_in(self):
+        self.write_screens_manifest()
+        self.assert_release_rejected("Settings-only")
+        self.release("--screens")
+        self.assertEqual((self.output / "Contents/MacOS/patina").read_bytes(), self.binary_bytes)
+        self.verify.assert_called_once()
+
+    def test_screens_release_rejects_wrong_tier_or_profile_with_matching_hashes(self):
+        for changes, message in (
+            ({"profile": "debug"}, "optimized release"),
+            ({"features": ["mixed-ui"]}, "mixed-screens"),
+            ({"entry": "mixed/App.tsx"}, "release artifact entry"),
+            ({"entry": None}, "release artifact entry"),
+        ):
+            with self.subTest(changes=changes):
+                self.write_screens_manifest(**changes)
+                self.assert_release_rejected(message, "--screens")
+
+    def test_screens_requires_release_profile(self):
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as error:
+                self.invoke("--screens")
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("--screens requires --profile release", stderr.getvalue())
+        self.bundle_macos.assert_not_called()
+        self.assertFalse(self.output.exists())
 
     def test_release_rejects_wrong_settings_metadata(self):
         for changes in (
