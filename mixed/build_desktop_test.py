@@ -26,6 +26,10 @@ SCREENS_BUNDLE = (
     b'const recovery = () => View({testID:"tsx-startup-recovery"});'
     b'const vodBrowseFn = () => View({testID:"tsx-vod-browse-nav"});'
     b'const vodDetailFn = () => View({testID:"tsx-vod-detail"});'
+    b'const guideAssignTitleFn = () => View({testID:"tsx-guide-assign-title"});'
+    b'const guideAssignActionsFn = () => View({testID:"tsx-guide-assign-actions"});'
+    b'const channelPickerTitleFn = () => View({testID:"tsx-channel-picker-title"});'
+    b'const channelPickerActionsFn = () => View({testID:"tsx-channel-picker-actions"});'
     b'const recordingsFn = () => View({testID:"recording-delete-confirmation"});'
     b'const preview = () => View({testID:"tsx-sports-preview"});'
     b'const rail = () => View({testID:"tsx-sports-rail"});'
@@ -42,7 +46,12 @@ SCREENS_BUNDLE = (
     b'renderPlayerStatus:status,'
     b'renderStartupRecovery:recovery,'
     b'renderVodBrowse:vodBrowseFn,'
-    b'renderVodDetail:vodDetailFn,renderRecordings:recordingsFn,renderPlayerInfo:info,renderPipControls:pip,'
+    b'renderVodDetail:vodDetailFn,'
+    b'renderGuideAssignTitle:guideAssignTitleFn,'
+    b'renderGuideAssignActions:guideAssignActionsFn,'
+    b'renderChannelPickerTitle:channelPickerTitleFn,'
+    b'renderChannelPickerActions:channelPickerActionsFn,'
+    b'renderRecordings:recordingsFn,renderPlayerInfo:info,renderPipControls:pip,'
     b'renderSportsPreview:preview,renderSportsRail:rail'
     b'});'
 )
@@ -360,6 +369,10 @@ class DesktopArtifact(unittest.TestCase):
             (b"renderStartupRecovery", b"recovery", b"tsx-startup-recovery"),
             (b"renderVodBrowse", b"vodBrowseFn", b"tsx-vod-browse-nav"),
             (b"renderVodDetail", b"vodDetailFn", b"tsx-vod-detail"),
+            (b"renderGuideAssignTitle", b"guideAssignTitleFn", b"tsx-guide-assign-title"),
+            (b"renderGuideAssignActions", b"guideAssignActionsFn", b"tsx-guide-assign-actions"),
+            (b"renderChannelPickerTitle", b"channelPickerTitleFn", b"tsx-channel-picker-title"),
+            (b"renderChannelPickerActions", b"channelPickerActionsFn", b"tsx-channel-picker-actions"),
             (b"renderRecordings", b"recordingsFn", b"recording-delete-confirmation"),
             (b"renderSportsPreview", b"preview", b"tsx-sports-preview"),
             (b"renderSportsRail", b"rail", b"tsx-sports-rail"),
@@ -409,6 +422,14 @@ class DesktopArtifact(unittest.TestCase):
         for leaked, expected_err in (
             (SETTINGS_BUNDLE + b' renderBackup; "tsx-backup";', "must not contain Library renderer"),
             (SETTINGS_BUNDLE + b' renderPlayerStatus:fn; "tsx-player-status";', "must not contain screens renderer"),
+            (
+                SETTINGS_BUNDLE + b' renderGuideAssignTitle:fn; "tsx-guide-assign-title";',
+                "must not contain screens renderer",
+            ),
+            (
+                SETTINGS_BUNDLE + b' renderChannelPickerActions:fn; "tsx-channel-picker-actions";',
+                "must not contain screens renderer",
+            ),
             (b'const p = "unmarked";', "profile"),
         ):
             with self.subTest(leaked=leaked):
@@ -435,6 +456,16 @@ class DesktopArtifact(unittest.TestCase):
                 self.assertIn(f"{prop}={{{binding}}}", lab)
                 source = (build_desktop.ROOT / "mixed" / component).read_text()
                 self.assertIn(f'testID="{build_desktop.SCREENS_REQUIRED_RENDERERS[prop]}"', source)
+        picker_source = (build_desktop.ROOT / "mixed" / "PickerChrome.tsx").read_text()
+        for prop, binding in (
+            ("renderGuideAssignTitle", "guidePicker.title"),
+            ("renderGuideAssignActions", "guidePicker.actions"),
+            ("renderChannelPickerTitle", "channelPicker.title"),
+            ("renderChannelPickerActions", "channelPicker.actions"),
+        ):
+            with self.subTest(prop=prop):
+                self.assertIn(f"{prop}={{{binding}}}", lab)
+                self.assertIn(f'"{build_desktop.SCREENS_REQUIRED_RENDERERS[prop]}"', picker_source)
 
     def test_publish_rejects_test_only_and_mismatched_features(self):
         self.dep.write_text(self._screens_deps())

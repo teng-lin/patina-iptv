@@ -44,6 +44,7 @@ fn focused(store: MultiviewStore, pane: Pane) -> bool {
     state(store, |p| p.pane == pane).unwrap_or(false)
 }
 
+#[cfg(any(test, not(all(patina_embedded_ui, feature = "mixed-screens"))))]
 pub fn layer(
     store: MultiviewStore,
     kit: Kit,
@@ -251,10 +252,12 @@ fn title_text(store: MultiviewStore) -> &'static str {
     }
 }
 
+#[cfg(any(test, not(all(patina_embedded_ui, feature = "mixed-screens"))))]
 fn title(store: MultiviewStore, size: Scale) -> impl IntoElement {
     ui_kit::title(size, move || title_text(store))
 }
 
+#[cfg(any(test, not(all(patina_embedded_ui, feature = "mixed-screens"))))]
 fn buttons(store: MultiviewStore, kit: Kit, touch: TouchHook, size: Scale) -> Vec<AnyElement> {
     let type_query_clear = store.hooks().picker_type_query;
     vec![

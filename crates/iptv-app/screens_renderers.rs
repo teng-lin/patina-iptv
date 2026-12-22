@@ -20,6 +20,10 @@ macro_rules! required_screens_renderers {
                 render_startup_recovery => ("renderStartupRecovery", "tsx-startup-recovery"),
                 render_vod_browse => ("renderVodBrowse", "tsx-vod-browse-nav"),
                 render_vod_detail => ("renderVodDetail", "tsx-vod-detail"),
+                render_guide_assign_title => ("renderGuideAssignTitle", "tsx-guide-assign-title"),
+                render_guide_assign_actions => ("renderGuideAssignActions", "tsx-guide-assign-actions"),
+                render_channel_picker_title => ("renderChannelPickerTitle", "tsx-channel-picker-title"),
+                render_channel_picker_actions => ("renderChannelPickerActions", "tsx-channel-picker-actions"),
             }
         }
     };
