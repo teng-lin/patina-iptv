@@ -154,7 +154,12 @@ fn a_player_windows_star_offers_undo_in_that_window() {
     step(app.press(guide));
     let star = "id:auxiliary-player-1 >> role:button[Remove Local A from favorites]";
     step(app.press(star));
-    let undo = "id:auxiliary-player-1 >> id:window-notice >> id:toast-action";
+    let lab = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let undo = if lab {
+        "id:auxiliary-player-1 >> id:window-notice >> id:tsx-toast >> role:button[Undo]"
+    } else {
+        "id:auxiliary-player-1 >> id:window-notice >> role:button[Undo]"
+    };
     step(app.wait_for(undo));
     assert!(
         !app.screen()
@@ -164,6 +169,35 @@ fn a_player_windows_star_offers_undo_in_that_window() {
     step(app.wait_for_gone(star, Duration::from_secs(5)));
     step(app.press(undo));
     step(app.wait_for(star));
+    step(app.wait_for_gone(undo, Duration::from_secs(5)));
+}
+
+#[test]
+fn a_replacement_toast_keeps_its_own_expiry() {
+    let Some(home) = isolated!() else { return };
+    let (mut app, _, _server) = launch(&home);
+    step(app.wait_for("id:guide-row >> text:Local A"));
+    let lab = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let toast = if lab {
+        "id:app-notice >> id:tsx-toast"
+    } else {
+        "id:app-notice"
+    };
+    // The second digit arrives within the number-entry window and replaces
+    // the first toast. Neither 9 nor 98 identifies a generated channel.
+    step(app.press_key("9"));
+    step(app.wait_for(&format!("{toast} >> text:9")));
+    step(app.run_for(Duration::from_millis(1_300)));
+    step(app.press_key("8"));
+    let replacement = format!("{toast} >> text:98");
+    step(app.wait_for(&replacement));
+    step(app.run_for(Duration::from_millis(1_300)));
+    assert!(
+        app.screen().matches(&replacement).unwrap(),
+        "the first toast's timer cannot close its replacement"
+    );
+    step(app.run_for(Duration::from_millis(1_300)));
+    step(app.wait_for_gone("id:app-notice", Duration::ZERO));
 }
 
 #[test]
@@ -286,7 +320,8 @@ fn launch_source(
         .set("playlists.max_connections", iptv_settings::Value::Int(3))
         .unwrap();
     std::fs::write(root.join("settings.json"), settings.to_json_string()).unwrap();
-    let mut config = EngineConfig::new(Root::of::<iptv_app::App>());
+    let mut config =
+        crate::headless::settings_config(EngineConfig::new(Root::of::<iptv_app::App>()));
     config.viewport = Size::new(px(1920.0), px(1080.0));
     config.environment.os = if cfg!(target_os = "macos") {
         nsh_core::platform::Os::MacOs

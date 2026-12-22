@@ -1,69 +1,15 @@
-//! Keep Picture Mode display-trial prompt transport for opt-in TSX.
-//! Countdown repaints (15 s -> 14 s -> ...) stay decoupled from the prompt
-//! serial's action stamp so ticking never drops a valid click, while an
-//! expired or replaced trial always rejects old callbacks before touch.
-
+//! Picture-mode action identity is independent of countdown and focus paint.
 use super::session::{Panel, Sessions, Stamp};
-use crate::playback::rate_match::{Model, Snapshot};
+use crate::kit::facts::TouchHook;
+use crate::playback::rate_match::Messages;
 use iptv_presentation::rate_match::Answer;
 use nsh_core::prelude::*;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, JsObject)]
-pub struct RateMatchFrame {
-    pub mount: u32,
-    pub revision: u32,
-    pub visible: bool,
-    pub question: String,
-    pub message: String,
-    pub revert_label: String,
-    pub keep_label: String,
-    pub focus: u32,
-}
-
-#[derive(JsObject)]
-pub struct RateMatchCommand {
-    pub mount: u32,
-    pub revision: u32,
-    pub answer: String,
-}
-
-fn parse_answer(value: &str) -> Option<Answer> {
-    match value {
-        "revert" => Some(Answer::Revert),
-        "keep" => Some(Answer::Keep),
-        _ => None,
-    }
-}
-
 #[derive(Clone, Copy)]
-struct Actions(Model);
-
-impl Panel for Model {
-    type Projection = Option<Snapshot>;
-    type Frame = RateMatchFrame;
-
-    fn visible(self) -> bool {
-        Model::visible(self)
-    }
-
-    fn project(self) -> Self::Projection {
-        self.snapshot()
-    }
-
-    fn frame(p: &Self::Projection, _stamp: Stamp) -> Self::Frame {
-        let Some(p) = p else {
-            return Self::Frame::default();
-        };
-        RateMatchFrame {
-            visible: true,
-            question: p.question.clone(),
-            message: p.message.clone(),
-            revert_label: p.revert_label.clone(),
-            keep_label: p.keep_label.clone(),
-            focus: p.focus as u32,
-            ..Self::Frame::default()
-        }
-    }
+struct Actions {
+    messages: Messages,
+    shown: Memo<bool>,
+    touch: TouchHook,
 }
 
 impl Panel for Actions {
@@ -71,11 +17,11 @@ impl Panel for Actions {
     type Frame = Option<Stamp>;
 
     fn visible(self) -> bool {
-        self.0.visible()
+        self.shown.get() && self.messages.trial().is_some()
     }
 
     fn project(self) -> Self::Projection {
-        self.0.serial()
+        self.messages.trial()
     }
 
     fn frame(_: &Self::Projection, stamp: Stamp) -> Self::Frame {
@@ -83,50 +29,41 @@ impl Panel for Actions {
     }
 }
 
-pub(crate) fn bind(model: Model) {
-    // The model notifies touch only after validating the live prompt serial.
-    Sessions::bind(0, model, None);
-    Sessions::bind(0, Actions(model), None);
+pub(super) fn bind(messages: Messages, touch: TouchHook, shown: Memo<bool>) {
+    Sessions::bind(
+        0,
+        Actions {
+            messages,
+            shown,
+            touch,
+        },
+        None,
+    );
 }
 
-fn dispatch(command: RateMatchCommand) -> bool {
-    let Some(choice) = parse_answer(&command.answer) else {
-        return false;
-    };
+pub(super) fn stamp() -> Memo<Option<Stamp>> {
+    Sessions::<Actions>::frame(0)
+}
+
+pub(super) fn choose(mount: u32, revision: u32, answer: Answer) -> bool {
     Sessions::<Actions>::send(
         Stamp {
             surface: 0,
-            mount: command.mount,
-            version: command.revision,
+            mount,
+            version: revision,
         },
         |serial| {
             let serial = (*serial)?;
-            Some(move |actions: Actions| actions.0.answer(serial, choice))
+            Some(move |model: Actions| {
+                if !model.shown.get_untracked() || model.messages.trial() != Some(serial) {
+                    return false;
+                }
+                model.touch.notify();
+                model.messages.choose(serial, answer);
+                true
+            })
         },
     )
-}
-
-#[module]
-pub struct RateMatchPilot;
-
-#[module]
-impl RateMatchPilot {
-    pub fn frame(_cx: &mut ModuleCx) -> Memo<RateMatchFrame> {
-        let visual = Sessions::<Model>::frame(0);
-        let action_stamp = Sessions::<Actions>::frame(0);
-        computed(move || {
-            let mut frame = visual.get();
-            if let Some(stamp) = action_stamp.get() {
-                frame.mount = stamp.mount;
-                frame.revision = stamp.version;
-            }
-            frame
-        })
-    }
-
-    pub fn send(command: RateMatchCommand, _cx: &mut ModuleCx) {
-        dispatch(command);
-    }
 }
 
 #[cfg(test)]
@@ -302,17 +239,6 @@ mod tests {
         let _entered = rt.enter();
 
         let (host, ()) = create_root(|| {
-            let visual = Sessions::<Model>::frame(0);
-            let action_stamp = Sessions::<Actions>::frame(0);
-            let frame = computed(move || {
-                let mut f = visual.get();
-                if let Some(stamp) = action_stamp.get() {
-                    f.mount = stamp.mount;
-                    f.revision = stamp.version;
-                }
-                f
-            });
-
             let touches = Rc::new(Cell::new(0u32));
             let touch = {
                 let touches = Rc::clone(&touches);
@@ -320,84 +246,83 @@ mod tests {
             };
             let port = FakePort::new();
 
-            let (owner, store) = create_root(|| {
+            let (owner, (store, shown)) = create_root(|| {
                 let store = RateMatchStore::new(PortHandle(Rc::clone(&port)));
                 store.set_enabled(true);
                 store.set_display(Some(display_modes(1)));
-                bind(Model::new(store, touch));
-                store
+                let shown = signal(true);
+                bind(Messages::new(store), touch, computed(move || shown.get()));
+                (store, shown)
             });
+
+            let messages = Messages::new(store);
+            let action_stamp = stamp();
+            let frame = move || {
+                let stamp = action_stamp.get();
+                (stamp, messages.mode(), messages.focus())
+            };
 
             // 1. Open trial #1 (50 Hz -> mode 2).
             start_trial(store, &port, 1, 50.0, 2);
-            let f_t0 = frame.get();
-            assert!(f_t0.visible);
-            assert!(f_t0.message.contains("15 s"), "got: {}", f_t0.message);
+            let (stamp0, message, _) = frame();
+            let stamp0 = stamp0.expect("open trial");
+            assert!(message.contains("15 s"), "got: {message}");
 
             // Capture click stamp at 15 s, then let countdown tick twice (14 s, 13 s) and move focus.
-            let captured_mount = f_t0.mount;
-            let captured_rev = f_t0.revision;
+            let captured_mount = stamp0.mount;
+            let captured_rev = stamp0.version;
             port.advance(2_000);
             store.key(iptv_nav::Action::MoveRight);
-            let f_t2 = frame.get();
-            assert!(f_t2.visible);
-            assert!(f_t2.message.contains("13 s"), "got: {}", f_t2.message);
-            assert_eq!(f_t2.focus, 1);
+            let (stamp2, message, focus) = frame();
+            let stamp2 = stamp2.expect("trial stays open");
+            assert!(message.contains("13 s"), "got: {message}");
+            assert_eq!(focus, 1);
             assert_eq!(
-                (f_t2.mount, f_t2.revision),
+                (stamp2.mount, stamp2.version),
                 (captured_mount, captured_rev),
                 "countdown ticks and focus moves must not invalidate the active trial stamp"
             );
 
-            // Invalid answer string is rejected before touch.
-            assert!(!dispatch(RateMatchCommand {
-                mount: captured_mount,
-                revision: captured_rev,
-                answer: "invalid".into(),
-            }));
+            // A stale action revision never reaches touch or the matcher.
+            assert!(!choose(captured_mount, captured_rev - 1, Answer::Revert));
             assert_eq!(touches.get(), 0);
 
             // Click captured at 15 s succeeds after 2 countdown ticks and keeps mode 2.
-            assert!(dispatch(RateMatchCommand {
-                mount: captured_mount,
-                revision: captured_rev,
-                answer: "keep".into(),
-            }));
+            assert!(choose(captured_mount, captured_rev, Answer::Keep));
             assert_eq!(touches.get(), 1);
             assert!(!store.prompt_open());
-            assert!(!frame.get().visible);
+            assert!(frame().0.is_none());
 
             // Late duplicate callback after prompt closed is rejected before touch.
-            assert!(!dispatch(RateMatchCommand {
-                mount: captured_mount,
-                revision: captured_rev,
-                answer: "revert".into(),
-            }));
+            assert!(!choose(captured_mount, captured_rev, Answer::Revert));
             assert_eq!(touches.get(), 1);
 
             // 2. Open replacement trial #2 (59.94 Hz -> mode 3): old callback from trial #1
             //    must be rejected before touch and must not revert trial #2.
             start_trial(store, &port, 2, 59.94, 3);
-            let f_trial2 = frame.get();
-            assert!(f_trial2.visible);
-            assert!(f_trial2.revision > captured_rev);
+            let trial2 = frame().0.expect("replacement trial");
+            assert!(trial2.version > captured_rev);
             assert!(
-                !dispatch(RateMatchCommand {
-                    mount: captured_mount,
-                    revision: captured_rev,
-                    answer: "revert".into(),
-                }),
+                !choose(captured_mount, captured_rev, Answer::Revert),
                 "old callback from trial #1 must not apply to replacement trial #2"
             );
             assert_eq!(touches.get(), 1);
             assert!(store.prompt_open());
 
+            // Covering the open trial retires its action even when the store's
+            // prompt stays open. The uncovered frame must issue a fresh stamp.
+            shown.set(false);
+            assert!(!choose(trial2.mount, trial2.version, Answer::Revert));
+            assert_eq!(touches.get(), 1);
+            assert!(store.prompt_open());
+            shown.set(true);
+            let fresh = frame().0.expect("uncovered trial");
+            assert!(fresh.version > trial2.version);
+            assert!(!choose(trial2.mount, trial2.version, Answer::Revert));
+            assert_eq!(touches.get(), 1);
+
             // Fresh Revert on trial #2 succeeds and requests display mode 2 (previous mode).
-            assert!(dispatch(RateMatchCommand {
-                mount: f_trial2.mount,
-                revision: f_trial2.revision,
-                answer: "revert".into(),
-            }));
+            assert!(choose(fresh.mount, fresh.version, Answer::Revert));
             assert_eq!(touches.get(), 2);
             assert!(!store.prompt_open());
 

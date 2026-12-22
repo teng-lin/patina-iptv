@@ -143,10 +143,10 @@ pub(crate) fn mixed_layer(
 ) -> impl IntoElement {
     if let Some(slot) = slot {
         let size = Scale::new();
-        bind(Model::new(ui, touch, size));
         return when(
             move || slot.get().is_some(),
             move || {
+                bind(Model::new(ui, touch, size));
                 slot.place(|s| {
                     s.absolute()
                         .inset_0()

@@ -6,6 +6,8 @@ mod backup;
 #[cfg(feature = "mixed-screens")]
 mod cast_pairing;
 #[cfg(feature = "mixed-screens")]
+mod game_check;
+#[cfg(feature = "mixed-screens")]
 mod guide_inspect;
 #[cfg(feature = "mixed-screens")]
 mod guide_repair;
@@ -14,6 +16,8 @@ mod guide_sources;
 #[cfg(feature = "mixed-screens")]
 mod multiview;
 #[cfg(feature = "mixed-screens")]
+mod notifications;
+#[cfg(feature = "mixed-screens")]
 mod parental;
 #[cfg(feature = "mixed-screens")]
 mod play_bar;
@@ -21,8 +25,6 @@ mod play_bar;
 mod player_panels;
 #[cfg(feature = "mixed-screens")]
 mod playlists;
-#[cfg(feature = "mixed-screens")]
-mod game_check;
 #[cfg(feature = "mixed-screens")]
 mod rate_match;
 #[cfg(feature = "mixed-screens")]
@@ -176,7 +178,17 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub game_check: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub rate_match: Prop<Option<Slot>>,
+    pub toast: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_toast: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_toast_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_toast_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub rate_match_warning: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub picture_mode_trial: Prop<Option<Slot>>,
 }
 
 #[component]
@@ -367,7 +379,6 @@ pub fn registry() -> Registry {
         .module::<player_panels::PlayerPanelsPilot>()
         .module::<playlists::PlaylistsPilot>()
         .module::<game_check::GameCheckPilot>()
-        .module::<rate_match::RateMatchPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
         .module::<multiview::MultiviewPilot>()
@@ -375,6 +386,7 @@ pub fn registry() -> Registry {
         .module::<updates::UpdatesPilot>()
         .module::<vod::VodPilot>()
         .module::<wizard::WizardPilot>()
+        .module::<notifications::NotificationsPilot>()
         .module::<play_bar::PlayBarPilot>()
         .register::<play_bar::NativePlayBarVolume>();
     r
@@ -533,15 +545,6 @@ pub(crate) fn game_check_slot(primary: bool) -> Option<Prop<Option<Slot>>> {
         .map(|props| props.game_check)
 }
 #[cfg(feature = "mixed-screens")]
-pub(crate) use rate_match::bind as bind_rate_match;
-#[cfg(feature = "mixed-screens")]
-pub(crate) fn rate_match_slot(primary: bool) -> Option<Prop<Option<Slot>>> {
-    primary
-        .then(|| global::<Option<MixedRootProps>>().get_untracked())
-        .flatten()
-        .map(|props| props.rate_match)
-}
-#[cfg(feature = "mixed-screens")]
 pub(crate) use recordings::bind as bind_recordings;
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn recordings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
@@ -663,11 +666,11 @@ mod tests {
                     "GuideRepairPilot",
                     "GuideSourcesPilot",
                     "MultiviewPilot",
+                    "NotificationsPilot",
                     "ParentalPilot",
                     "PlayBarPilot",
                     "PlayerPanelsPilot",
                     "PlaylistsPilot",
-                    "RateMatchPilot",
                     "RecordingsPilot",
                     "SearchPilot",
                     "SettingsBridge",
@@ -679,4 +682,46 @@ mod tests {
             );
         }
     }
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn toast(
+    surface: usize,
+    state: crate::kit::toast::Notice,
+    placement: impl Fn() -> crate::kit::toast::Placement + Copy + 'static,
+    allowed: impl Fn(bool) -> bool + Copy + 'static,
+) -> Option<AnyElement> {
+    let props = global::<Option<MixedRootProps>>().get_untracked()?;
+    let slot = match surface {
+        0 => props.toast,
+        1 => props.peer_toast,
+        2 => props.peer_toast_2,
+        3 => props.peer_toast_3,
+        _ => return None,
+    };
+    slot.get_untracked()?;
+    Some(notifications::toast(
+        slot, surface, state, placement, allowed,
+    ))
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn rate_match(
+    messages: crate::playback::rate_match::Messages,
+    kit: crate::kit::facts::Kit,
+    touch: crate::kit::facts::TouchHook,
+    shown: Memo<bool>,
+) -> (Option<AnyElement>, Option<AnyElement>) {
+    let Some(props) = global::<Option<MixedRootProps>>().get_untracked() else {
+        return (None, None);
+    };
+    let warning = props
+        .rate_match_warning
+        .get_untracked()
+        .map(|_| notifications::warning(props.rate_match_warning, messages));
+    let trial = props
+        .picture_mode_trial
+        .get_untracked()
+        .map(|_| notifications::trial(props.picture_mode_trial, messages, kit, touch, shown));
+    (warning, trial)
 }

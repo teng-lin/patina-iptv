@@ -3233,7 +3233,9 @@ fn mixed_sports_renders_header_status_and_routes_hub_controls() {
 #[cfg(feature = "mixed-screens")]
 #[test]
 fn mixed_game_check_routes_typed_answers_and_replaces_candidate_safely() {
-    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none()
+        || std::env::var_os("PATINA_LAB_SLOTS").is_none()
+    {
         return;
     }
     let Some(home) = sports_home!() else {
@@ -3280,6 +3282,16 @@ fn mixed_game_check_routes_typed_answers_and_replaces_candidate_safely() {
         "id:tsx-game-check >> id:game-check >> text:Yes saves this channel for this game on this TV. You can undo it.",
     ));
 
+    // The native info panel covers Game Check. No answer may be exposed
+    // until Back reveals the same candidate again.
+    step(app.press_key("i"));
+    step(app.wait_for("id:player-card >> text:Red Valley – Summit"));
+    step(app.wait_for_gone("id:tsx-game-check >> id:game-check", WAIT));
+    step(app.back());
+    step(app.wait_for(&format!(
+        "id:tsx-game-check >> id:game-check-no >> text:Try {other}"
+    )));
+
     // Pressing TSX No advances to the replacement candidate (new question serial).
     let opens = iptv_app::player_opens(0);
     step(app.press("id:tsx-game-check >> id:game-check-no"));
@@ -3292,5 +3304,5 @@ fn mixed_game_check_routes_typed_answers_and_replaces_candidate_safely() {
     // Pressing TSX Yes confirms the replacement channel, closes the card, and posts the undo toast.
     step(app.press("id:tsx-game-check >> id:game-check-yes"));
     step(app.wait_for_gone("id:tsx-game-check >> id:game-check", WAIT));
-    step(app.wait_for("id:app-notice >> text:/^Saved on this TV:/"));
+    step(app.wait_for("id:app-notice >> id:tsx-toast >> text:/^Saved on this TV:/"));
 }

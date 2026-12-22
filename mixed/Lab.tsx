@@ -12,10 +12,10 @@ import { GameCheck, gameCheckFrame } from "./GameCheck";
 import { MultiviewMenu } from "./Multiview";
 import { PlayBar } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
-import { RateMatch, rateMatchFrame } from "./RateMatch";
 import { Sports, sportsFrame } from "./Sports";
 import { updatesFor } from "./Updates";
 import { Wizard } from "./Wizard";
+import { Toast, pictureMode } from "./Notifications";
 import { searchChrome } from "./Search";
 import type { SearchCommand } from "./native";
 import { VodDetailInfo, vodFrame } from "./Vod";
@@ -33,6 +33,7 @@ const {
   MultiviewPilot,
   NativeCastPinInput,
   NativeParentalBody,
+  NotificationsPilot,
   ParentalPilot,
   PlayBarPilot,
   PlayerPanelsPilot,
@@ -60,7 +61,12 @@ const [
   peerUpdates2,
   peerUpdates3,
   gameCheckMain,
-  rateMatchMain,
+  toast,
+  peerToast,
+  peerToast2,
+  peerToast3,
+  rateMatchWarning,
+  pictureModeTrial,
   sportsMain,
   vodMain,
   mainGuideInspect,
@@ -104,7 +110,12 @@ const [
   UpdatesPilot.frame(2),
   UpdatesPilot.frame(3),
   gameCheckFrame(),
-  rateMatchFrame(),
+  NotificationsPilot.toast(0),
+  NotificationsPilot.toast(1),
+  NotificationsPilot.toast(2),
+  NotificationsPilot.toast(3),
+  NotificationsPilot.warning(),
+  NotificationsPilot.trial(),
   sportsFrame(0),
   vodFrame(0),
   GuideInspectPilot.frame(0),
@@ -136,6 +147,9 @@ const [
 // The closed JS window keeps NSH from synthesizing another main window.
 // Patina owns the actual main window, secondary windows and native surfaces.
 mount(() => {
+  const activate = (frame: ReturnType<typeof toast>) =>
+    NotificationsPilot.activateToast(frame.surface, frame.mount, frame.revision);
+  const trial = pictureMode(pictureModeTrial, NotificationsPilot);
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
   const [search, peerSearch, peerSearch2, peerSearch3] =
     [searchMain, searchPeer, searchPeer2, searchPeer3].map((frame) => searchChrome(frame, sendSearch));
@@ -222,7 +236,12 @@ mount(() => {
         peerUpdates2={<View testID="tsx-update-panel-2" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates2)}</View>}
         peerUpdates3={<View testID="tsx-update-panel-3" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates3)}</View>}
         gameCheck={<View testID="tsx-game-check" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "box-none" }}>{() => GameCheck(gameCheckMain())}</View>}
-        rateMatch={<View testID="tsx-rate-match" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "box-none" }}>{() => RateMatch(rateMatchMain())}</View>}
+        toast={<View style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(toast(), activate)}</View>}
+        peerToast={<View style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(peerToast(), activate)}</View>}
+        peerToast2={<View style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(peerToast2(), activate)}</View>}
+        peerToast3={<View style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(peerToast3(), activate)}</View>}
+        rateMatchWarning={<View style={{maxWidth: "100%", pointerEvents: "none"}}>{() => Toast(rateMatchWarning())}</View>}
+        pictureModeTrial={<View testID="tsx-rate-match" style={{width: "100%", alignItems: "center", pointerEvents: "box-none"}}>{trial}</View>}
         guide={<NativeGuideGrid />}
         channels={<NativeChannelList />}
         settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View>}

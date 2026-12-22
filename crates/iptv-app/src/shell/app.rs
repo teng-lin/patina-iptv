@@ -1093,39 +1093,41 @@ fn notice_layer(
 ) -> View {
     let size = crate::kit::scale::Scale::new();
 
+    let placement = move || {
+        if updates.overlay_open() || updates.notice_open() || input::InputOwner::game_check(ui) {
+            toast::Placement::Top
+        } else if crate::kit::scale::tv() && menu.sports_panel().is_some() {
+            toast::Placement::BottomBeside(menu_view::panel_width(size))
+        } else if !pip::in_window(ui)
+            && let Some(height) = crate::root::play_bar::visible_height(ui)
+        {
+            toast::Placement::BottomAbove(height)
+        } else {
+            toast::Placement::Bottom
+        }
+    };
+    let allowed = move |sports_watch| {
+        let top = crate::wiring::navigation::top_overlay(ui);
+        !input::InputOwner::game_check(ui)
+            && (top.is_none()
+                || (sports_watch
+                    && top == Some(Overlay::Sports)
+                    && crate::root::sports::watch_notice_allowed(ui)))
+    };
+    let state = toast::mount(surface);
+    #[cfg(feature = "mixed-screens")]
+    let mixed = crate::mixed::toast(surface, state, placement, allowed);
+    #[cfg(not(feature = "mixed-screens"))]
+    let mixed: Option<AnyElement> = None;
+    let line =
+        mixed.unwrap_or_else(|| toast::render(state, surface, placement, allowed).into_element());
+
     view()
         .absolute()
         .inset_0()
         .pointer_events(PointerEvents::BoxNone)
         .accessibility_elements_hidden(move || input::InputOwner::game_check(ui))
-        .child(toast::layer(
-            surface,
-            move || {
-                if updates.overlay_open()
-                    || updates.notice_open()
-                    || input::InputOwner::game_check(ui)
-                {
-                    toast::Placement::Top
-                } else if crate::kit::scale::tv() && menu.sports_panel().is_some() {
-                    toast::Placement::BottomBeside(menu_view::panel_width(size))
-                } else if !pip::in_window(ui)
-                    && let Some(height) = crate::root::play_bar::visible_height(ui)
-                {
-                    toast::Placement::BottomAbove(height)
-                } else {
-                    toast::Placement::Bottom
-                }
-            },
-            move |sports_watch| {
-                use crate::kit::overlay::Overlay;
-                let top = crate::wiring::navigation::top_overlay(ui);
-                !input::InputOwner::game_check(ui)
-                    && (top.is_none()
-                        || (sports_watch
-                            && top == Some(Overlay::Sports)
-                            && crate::root::sports::watch_notice_allowed(ui)))
-            },
-        ))
+        .child(line)
 }
 
 fn player_window_layers(
@@ -1620,20 +1622,27 @@ fn ui_layers(
         // Frame-rate matching's notice and its trial prompt, under the
         // question before leaving (`Overlay::ALL`'s order).
         .child({
+            use crate::playback::rate_match;
+            let messages = rate_match::Messages::new(rate_match);
             #[cfg(feature = "mixed-screens")]
-            {
-                crate::playback::rate_match::mixed_layer(
-                    crate::mixed::rate_match_slot(primary_surface),
-                    crate::mixed::bind_rate_match,
-                    rate_match,
+            let (warning, trial) = if primary_surface {
+                crate::mixed::rate_match(
+                    messages,
                     kit,
                     touch,
+                    computed(move || {
+                        shown() && !Overlay::KeepPictureMode.accessibility_covered(ui)
+                    }),
                 )
-            }
+            } else {
+                (None, None)
+            };
             #[cfg(not(feature = "mixed-screens"))]
-            {
-                crate::playback::rate_match::layer(rate_match, kit, touch)
-            }
+            let (warning, trial): (Option<AnyElement>, Option<AnyElement>) = (None, None);
+            rate_match::layer(
+                warning.unwrap_or_else(|| messages.native_warning().into_element()),
+                trial.unwrap_or_else(|| messages.native_trial(kit, touch).into_element()),
+            )
         })
         // The question before leaving, over every screen it can be asked
         // from (the first run's welcome screen too); mounted only while it
