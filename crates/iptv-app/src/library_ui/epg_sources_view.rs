@@ -3,6 +3,9 @@
 //! Pure view over [`EpgSourcesStore`] — holds no `Ui`, no runtime/settings
 //! references, no `WindowSet`, and no sibling feature imports.
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod model;
+
 use iptv_epg::FeedId;
 use iptv_presentation::library::epg_sources as state;
 use nsh_core::Checked;
@@ -89,9 +92,69 @@ pub(crate) fn layer(
     )
 }
 
-fn hint(store: EpgSourcesStore, kit: Kit) -> &'static str {
-    let layer = store.view().map(|v| v.layer).unwrap_or(Layer::List);
-    match (kit.keys_shown(), layer) {
+#[cfg(feature = "mixed-screens")]
+pub(crate) type GuideSourcesSlots = (Prop<Option<Slot>>, Prop<Option<Slot>>);
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    slots: Option<GuideSourcesSlots>,
+    bind: impl Fn(model::Model) + Copy + 'static,
+    store: EpgSourcesStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    if let Some((header_slot, modal_slot)) = slots {
+        let editing = computed(move || store.view().is_some_and(|v| v.editing_kind.is_some()));
+        let size = Scale::new();
+        return when(
+            move || header_slot.get().is_some() && modal_slot.get().is_some() && store.is_open(),
+            move || {
+                let covered_memo = computed(covered);
+                let back_controls = computed(move || kit.back_controls());
+                let keys_shown = computed(move || kit.keys_shown());
+                bind(model::Model::mount(
+                    store,
+                    covered_memo,
+                    back_controls,
+                    keys_shown,
+                ));
+                ui_kit::screen_kit(kit, size)
+                    .test_id("guide-sources-screen")
+                    .accessibility_elements_hidden(covered)
+                    .child(
+                        view()
+                            .accessibility_elements_hidden(move || contents_hidden(store))
+                            .child(header_slot.place(|s| s)),
+                    )
+                    .child(list(store, kit, touch, size))
+                    .child(reuse_sheet(store, kit, touch, size))
+                    .child(
+                        view()
+                            .absolute()
+                            .inset_0()
+                            .pointer_events(PointerEvents::BoxNone)
+                            .accessibility_elements_hidden(move || editing.get())
+                            .child(modal_slot.place(|s| {
+                                s.absolute()
+                                    .inset_0()
+                                    .pointer_events(PointerEvents::BoxNone)
+                            })),
+                    )
+                    .child(when(
+                        move || editing.get(),
+                        move || edit_sheet(store, kit, touch, size),
+                    ))
+            },
+        )
+        .otherwise(move || layer(store, kit, touch, covered))
+        .into_element();
+    }
+    layer(store, kit, touch, covered).into_element()
+}
+
+pub(super) fn hint_for(keys_shown: bool, layer: Layer) -> &'static str {
+    match (keys_shown, layer) {
         (true, Layer::List) => {
             tr("▲▼ choose   OK actions   Back close   The first source with a channel wins")
         }
@@ -106,6 +169,11 @@ fn hint(store: EpgSourcesStore, kit: Kit) -> &'static str {
             tr("Tap a source for what you can do with it. The first source with a channel wins")
         }
     }
+}
+
+fn hint(store: EpgSourcesStore, kit: Kit) -> &'static str {
+    let layer = store.view().map(|v| v.layer).unwrap_or(Layer::List);
+    hint_for(kit.keys_shown(), layer)
 }
 
 fn header(store: EpgSourcesStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
@@ -319,6 +387,30 @@ enum Sheet2 {
     Actions,
     Confirm,
     Clear,
+}
+
+#[cfg(feature = "mixed-screens")]
+fn reuse_sheet(
+    store: EpgSourcesStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+) -> impl IntoElement {
+    let open = computed(move || matches!(store.view().map(|v| v.layer), Some(Layer::Reuse { .. })));
+    dynamic(move || {
+        let shown = open.get();
+        untracked(move || {
+            if shown {
+                backdrop(
+                    store,
+                    touch,
+                    reuse_card(store, kit, touch, size).into_element(),
+                )
+            } else {
+                view()
+            }
+        })
+    })
 }
 
 fn sheet(store: EpgSourcesStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {

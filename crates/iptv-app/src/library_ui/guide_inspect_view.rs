@@ -3,6 +3,9 @@
 //! Pure view over [`GuideInspectStore`] — holds no `Ui`, no runtime/settings
 //! references, no `WindowSet`, and no sibling feature imports.
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod model;
+
 use iptv_library::inspection::{Diagnosis, Evidence};
 use iptv_presentation::library::guide_inspect::{Mode, Row};
 use nsh_core::{element::input, prelude::*};
@@ -118,13 +121,12 @@ fn detail(store: GuideInspectStore, row: &Row) -> String {
     }
 }
 
-pub(crate) fn layer(
+fn interactive_body(
     store: GuideInspectStore,
     kit: Kit,
     touch: TouchHook,
-    covered: impl Fn() -> bool + Copy + 'static,
+    size: Scale,
 ) -> impl IntoElement {
-    let size = Scale::new();
     let rows = element_ref();
     let focused = computed(move || store.focused_index());
     effect(move || {
@@ -136,6 +138,130 @@ pub(crate) fn layer(
     });
     let field = element_ref();
     crate::kit::input::bind_field_focus(field, move || store.typing());
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .gap(move || size.px(12.0))
+        .child(when(
+            move || {
+                store
+                    .read_screen(|s| s.mode != Mode::Samples && s.mode != Mode::Link)
+                    .unwrap_or(false)
+            },
+            move || {
+                ui_kit::field(size, input())
+                    .test_id("guide-inspection-search")
+                    .element_ref(&field)
+                    .value(move || store.read_screen(|s| s.query.clone()).unwrap_or_default())
+                    .placeholder(tr("Search"))
+                    .auto_capitalize(AutoCapitalize::None)
+                    .auto_correct(false)
+                    .on_change(move |value: &str| store.set_query(value))
+                    .on_focus(move || store.set_typing(true))
+                    .on_submit(move |_: &str| store.submit_search())
+            },
+        ))
+        .child(when(
+            move || store.read_screen(|s| s.mode == Mode::Link).unwrap_or(false),
+            move || {
+                ui_kit::field(size, input())
+                    .test_id("guide-inspection-link")
+                    .element_ref(&field)
+                    .value(move || store.read_screen(|s| s.link.clone()).unwrap_or_default())
+                    .placeholder(tr("An XMLTV link (.xml or .xml.gz)"))
+                    .auto_capitalize(AutoCapitalize::None)
+                    .auto_correct(false)
+                    .on_change(move |value: &str| store.set_link(value))
+                    .on_submit(move |_: &str| store.inspect_link())
+            },
+        ))
+        .child(when(
+            move || {
+                store
+                    .read_screen(|s| s.mode == Mode::Samples)
+                    .unwrap_or(false)
+            },
+            move || {
+                list(
+                    move || store.read_screen(|s| s.samples.len()).unwrap_or(0),
+                    move |at| {
+                        ui_kit::body(size, move || {
+                            store
+                                .read_screen(|s| {
+                                    s.samples.get(at.index()).map(|p| {
+                                        format!(
+                                            "{} — {} · {}",
+                                            time_label(store, p.start),
+                                            time_label(store, p.stop),
+                                            p.title
+                                        )
+                                    })
+                                })
+                                .flatten()
+                                .unwrap_or_default()
+                        })
+                    },
+                )
+                .estimated_item_size(move || size.px(ROW_TWO))
+                .flex_1()
+            },
+        ))
+        .child(
+            list(
+                move || store.read_screen(|s| s.rows().len()).unwrap_or(0),
+                move |at| {
+                    let row = move || {
+                        store
+                            .read_screen(|s| s.rows().get(at.index()).cloned())
+                            .flatten()
+                    };
+                    let mark = move || {
+                        Mark::of(
+                            store
+                                .read_screen(|s| {
+                                    s.rows().get(at.index()).is_some_and(|r| s.focus == *r)
+                                })
+                                .unwrap_or(false)
+                                && kit.keys_shown(),
+                            false,
+                        )
+                    };
+                    list_rows::row(size, ROW_TWO, mark)
+                        .role(AccessibilityRole::Button)
+                        .test_id("guide-inspection-row")
+                        .child(
+                            ui_kit::label(size, move || {
+                                row().map(|r| title(store, &r)).unwrap_or_default()
+                            })
+                            .text_color(move || mark().text()),
+                        )
+                        .child(
+                            ui_kit::detail(size, move || {
+                                row().map(|r| detail(store, &r)).unwrap_or_default()
+                            })
+                            .text_color(move || mark().secondary()),
+                        )
+                        .on_press(move || {
+                            touch.notify();
+                            if let Some(row) = row() {
+                                store.activate(row);
+                            }
+                        })
+                },
+            )
+            .element_ref(&rows)
+            .estimated_item_size(move || size.px(ROW_TWO))
+            .flex_1(),
+        )
+}
+
+pub(crate) fn layer(
+    store: GuideInspectStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    let size = Scale::new();
     when(
         move || store.is_open(),
         move || {
@@ -182,27 +308,6 @@ pub(crate) fn layer(
                 .child(when(
                     move || {
                         store
-                            .read_screen(|s| s.mode != Mode::Samples && s.mode != Mode::Link)
-                            .unwrap_or(false)
-                    },
-                    move || {
-                        ui_kit::field(size, input())
-                            .test_id("guide-inspection-search")
-                            .element_ref(&field)
-                            .value(move || {
-                                store.read_screen(|s| s.query.clone()).unwrap_or_default()
-                            })
-                            .placeholder(tr("Search"))
-                            .auto_capitalize(AutoCapitalize::None)
-                            .auto_correct(false)
-                            .on_change(move |value: &str| store.set_query(value))
-                            .on_focus(move || store.set_typing(true))
-                            .on_submit(move |_: &str| store.submit_search())
-                    },
-                ))
-                .child(when(
-                    move || {
-                        store
                             .read_screen(|s| s.mode == Mode::Candidates && !s.current.is_empty())
                             .unwrap_or(false)
                     },
@@ -232,100 +337,37 @@ pub(crate) fn layer(
                     },
                     move || ui_kit::body(size, move || tr("No programs in this interval")),
                 ))
-                .child(when(
-                    move || store.read_screen(|s| s.mode == Mode::Link).unwrap_or(false),
-                    move || {
-                        ui_kit::field(size, input())
-                            .test_id("guide-inspection-link")
-                            .element_ref(&field)
-                            .value(move || {
-                                store.read_screen(|s| s.link.clone()).unwrap_or_default()
-                            })
-                            .placeholder(tr("An XMLTV link (.xml or .xml.gz)"))
-                            .auto_capitalize(AutoCapitalize::None)
-                            .auto_correct(false)
-                            .on_change(move |value: &str| store.set_link(value))
-                            .on_submit(move |_: &str| store.inspect_link())
-                    },
-                ))
-                .child(when(
-                    move || {
-                        store
-                            .read_screen(|s| s.mode == Mode::Samples)
-                            .unwrap_or(false)
-                    },
-                    move || {
-                        list(
-                            move || store.read_screen(|s| s.samples.len()).unwrap_or(0),
-                            move |at| {
-                                ui_kit::body(size, move || {
-                                    store
-                                        .read_screen(|s| {
-                                            s.samples.get(at.index()).map(|p| {
-                                                format!(
-                                                    "{} — {} · {}",
-                                                    time_label(store, p.start),
-                                                    time_label(store, p.stop),
-                                                    p.title
-                                                )
-                                            })
-                                        })
-                                        .flatten()
-                                        .unwrap_or_default()
-                                })
-                            },
-                        )
-                        .estimated_item_size(move || size.px(ROW_TWO))
-                        .flex_1()
-                    },
-                ))
-                .child(
-                    list(
-                        move || store.read_screen(|s| s.rows().len()).unwrap_or(0),
-                        move |at| {
-                            let row = move || {
-                                store
-                                    .read_screen(|s| s.rows().get(at.index()).cloned())
-                                    .flatten()
-                            };
-                            let mark = move || {
-                                Mark::of(
-                                    store
-                                        .read_screen(|s| {
-                                            s.rows().get(at.index()).is_some_and(|r| s.focus == *r)
-                                        })
-                                        .unwrap_or(false)
-                                        && kit.keys_shown(),
-                                    false,
-                                )
-                            };
-                            list_rows::row(size, ROW_TWO, mark)
-                                .role(AccessibilityRole::Button)
-                                .test_id("guide-inspection-row")
-                                .child(
-                                    ui_kit::label(size, move || {
-                                        row().map(|r| title(store, &r)).unwrap_or_default()
-                                    })
-                                    .text_color(move || mark().text()),
-                                )
-                                .child(
-                                    ui_kit::detail(size, move || {
-                                        row().map(|r| detail(store, &r)).unwrap_or_default()
-                                    })
-                                    .text_color(move || mark().secondary()),
-                                )
-                                .on_press(move || {
-                                    touch.notify();
-                                    if let Some(row) = row() {
-                                        store.activate(row);
-                                    }
-                                })
-                        },
-                    )
-                    .element_ref(&rows)
-                    .estimated_item_size(move || size.px(ROW_TWO))
-                    .flex_1(),
-                )
+                .child(interactive_body(store, kit, touch, size))
         },
     )
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(model::Model) + Copy + 'static,
+    store: GuideInspectStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    if let Some(slot) = slot {
+        let size = Scale::new();
+        return when(
+            move || slot.get().is_some() && store.is_open(),
+            move || {
+                let covered_memo = computed(covered);
+                let back_controls = computed(move || kit.back_controls());
+                bind(model::Model::mount(store, covered_memo, back_controls));
+                ui_kit::screen_kit(kit, size)
+                    .test_id("guide-inspection-screen")
+                    .accessibility_elements_hidden(covered)
+                    .child(slot.place(|s| s))
+                    .child(interactive_body(store, kit, touch, size))
+            },
+        )
+        .otherwise(move || layer(store, kit, touch, covered))
+        .into_element();
+    }
+    layer(store, kit, touch, covered).into_element()
 }

@@ -307,6 +307,12 @@ fn restore_from_welcome(root: &std::path::Path) {
     ]));
     step(app.press("id:wizard-welcome-restore"));
     step(app.wait_for("id:restore-review"));
+    #[cfg(feature = "mixed-pilot")]
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && std::env::var_os("PATINA_MIXED_BUNDLE").is_some()
+    {
+        step(app.wait_for("id:tsx-backup >> id:restore-review"));
+    }
     step(app.wait_for("text:generated.patinabackup"));
     exposure.shown(&app, "wizard-layer", false);
     exposure.shown(&app, "restore-review", true);
@@ -463,11 +469,13 @@ fn start_app() -> Headless {
 }
 
 fn start_app_at(viewport: Size<Points>) -> Headless {
-    Headless::start_controlled(EngineConfig {
+    let mut config = EngineConfig {
         viewport,
         ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap()
+    };
+    #[cfg(feature = "mixed-pilot")]
+    crate::headless::mount_mixed_bundle(&mut config);
+    Headless::start_controlled(config).unwrap()
 }
 
 /// Opens Settings on its first page (General) from the guide.

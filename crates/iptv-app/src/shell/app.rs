@@ -1383,9 +1383,25 @@ fn ui_layers(
         ))
         // The playlists screen opens over settings, a guide sources screen
         // over both.
-        .child(playlists_view::layer(playlists, kit, touch, move || {
-            Overlay::Playlists.accessibility_covered(ui)
-        }))
+        .child({
+            let covered = move || Overlay::Playlists.accessibility_covered(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                playlists_view::mixed_layer(
+                    crate::mixed::playlists_slot(surface),
+                    move |model| crate::mixed::bind_playlists(surface, model, touch),
+                    covered,
+                    playlists,
+                    kit,
+                    touch,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                playlists_view::layer(playlists, kit, touch, covered)
+            }
+        })
         .child(remote_editor::layer(remote_editor, kit, touch, move || {
             Overlay::RemoteEditor.accessibility_covered(ui)
         }))
@@ -1399,34 +1415,91 @@ fn ui_layers(
             move || Overlay::Organization.accessibility_covered(ui),
             move || crate::root::organization::inline_layout(ui),
         ))
-        .child(epg_sources_view::layer(
-            epg_sources,
-            crate::root::chrome::kit(ui),
-            touch,
-            move || Overlay::GuideSources.accessibility_covered(ui),
-        ))
-        .child(guide_inspect_view::layer(
-            guide_inspect,
-            kit,
-            touch,
-            move || Overlay::GuideInspection.accessibility_covered(ui),
-        ))
+        .child({
+            let covered = move || Overlay::GuideSources.accessibility_covered(ui);
+            let epg_kit = crate::root::chrome::kit(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                epg_sources_view::mixed_layer(
+                    crate::mixed::guide_sources_slots(surface),
+                    move |model| crate::mixed::bind_guide_sources(surface, model, touch),
+                    epg_sources,
+                    epg_kit,
+                    touch,
+                    covered,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                epg_sources_view::layer(epg_sources, epg_kit, touch, covered)
+            }
+        })
+        .child({
+            let covered = move || Overlay::GuideInspection.accessibility_covered(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                guide_inspect_view::mixed_layer(
+                    crate::mixed::guide_inspect_slot(surface),
+                    move |model| crate::mixed::bind_guide_inspect(surface, model, touch),
+                    guide_inspect,
+                    kit,
+                    touch,
+                    covered,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                guide_inspect_view::layer(guide_inspect, kit, touch, covered)
+            }
+        })
         .child(guide_repair_view::layer(
             guide_repair,
             kit,
             touch,
             move || Overlay::GuideRepair.accessibility_covered(ui),
         ))
-        .child(wizard_view::layer(
-            wizard,
-            kit,
-            touch,
-            move || Overlay::Wizard.accessibility_covered(ui),
-            move || crate::root::sports::exploring(ui),
-        ))
-        .child(backup::layer(backup, kit, touch, move || {
-            Overlay::RestoreReview.accessibility_covered(ui)
-        }))
+        .child({
+            let covered = move || Overlay::Wizard.accessibility_covered(ui);
+            let away_in_sports = move || crate::root::sports::exploring(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                wizard_view::mixed_layer(
+                    crate::mixed::wizard_slot(surface),
+                    move |model| crate::mixed::bind_wizard(surface, model, touch),
+                    wizard,
+                    kit,
+                    touch,
+                    covered,
+                    away_in_sports,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                wizard_view::layer(wizard, kit, touch, covered, away_in_sports)
+            }
+        })
+        .child({
+            let covered = move || Overlay::RestoreReview.accessibility_covered(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                backup::mixed_layer(
+                    crate::mixed::backup_slot(surface),
+                    move |model| crate::mixed::bind_backup(surface, model, touch),
+                    covered,
+                    backup,
+                    kit,
+                    touch,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                backup::layer(backup, kit, touch, covered)
+            }
+        })
         .child(crate::library_ui::device_sync::layer(
             device_sync,
             kit,

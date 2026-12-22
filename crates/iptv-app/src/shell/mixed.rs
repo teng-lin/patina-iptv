@@ -2,6 +2,14 @@
 #[cfg(feature = "mixed-screens")]
 use std::rc::Rc;
 #[cfg(feature = "mixed-screens")]
+mod backup;
+#[cfg(feature = "mixed-screens")]
+mod guide_inspect;
+#[cfg(feature = "mixed-screens")]
+mod guide_sources;
+#[cfg(feature = "mixed-screens")]
+mod playlists;
+#[cfg(feature = "mixed-screens")]
 mod recordings;
 #[cfg(feature = "mixed-screens")]
 mod search;
@@ -11,6 +19,8 @@ mod settings;
 mod sports;
 #[cfg(feature = "mixed-screens")]
 mod updates;
+#[cfg(feature = "mixed-screens")]
+mod wizard;
 
 use settings::SettingsBridge;
 
@@ -30,6 +40,30 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub sports: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
+    pub guide_inspect: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_inspect: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_inspect_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_inspect_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_sources: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_sources_modal: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_sources: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_sources_modal: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_sources_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_sources_modal_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_sources_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_sources_modal_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
     pub recordings: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub peer_recordings: Prop<Option<Slot>>,
@@ -41,6 +75,8 @@ pub struct MixedRootProps {
     pub peer_settings: Prop<Option<Slot>>,
     pub peer_settings_2: Prop<Option<Slot>>,
     pub peer_settings_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub backup: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub search_title: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -83,6 +119,10 @@ pub struct MixedRootProps {
     pub peer_search_results_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub updates_notes: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub playlists: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub wizard: Prop<Option<Slot>>,
 }
 
 #[component]
@@ -180,10 +220,15 @@ pub fn registry() -> Registry {
     #[cfg(feature = "mixed-screens")]
     r.register::<NativeChannelList>()
         .register::<NativeGuideGrid>()
+        .module::<backup::BackupPilot>()
+        .module::<guide_inspect::GuideInspectPilot>()
+        .module::<guide_sources::GuideSourcesPilot>()
+        .module::<playlists::PlaylistsPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
         .module::<recordings::RecordingsPilot>()
-        .module::<updates::UpdatesPilot>();
+        .module::<updates::UpdatesPilot>()
+        .module::<wizard::WizardPilot>();
     r
 }
 
@@ -247,6 +292,44 @@ pub(crate) fn sports_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
         .and_then(|props| (surface == 0).then_some(props.sports))
 }
 #[cfg(feature = "mixed-screens")]
+pub(crate) use playlists::bind as bind_playlists;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn playlists_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .and_then(|props| (surface == 0).then_some(props.playlists))
+}
+#[cfg(feature = "mixed-screens")]
+pub(crate) use guide_inspect::bind as bind_guide_inspect;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn guide_inspect_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .and_then(|props| match surface {
+            0 => Some(props.guide_inspect),
+            1 => Some(props.peer_guide_inspect),
+            2 => Some(props.peer_guide_inspect_2),
+            3 => Some(props.peer_guide_inspect_3),
+            _ => None,
+        })
+}
+#[cfg(feature = "mixed-screens")]
+pub(crate) type GuideSourcesSlots = (Prop<Option<Slot>>, Prop<Option<Slot>>);
+#[cfg(feature = "mixed-screens")]
+pub(crate) use guide_sources::bind as bind_guide_sources;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn guide_sources_slots(surface: usize) -> Option<GuideSourcesSlots> {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .and_then(|props| match surface {
+            0 => Some((props.guide_sources, props.guide_sources_modal)),
+            1 => Some((props.peer_guide_sources, props.peer_guide_sources_modal)),
+            2 => Some((props.peer_guide_sources_2, props.peer_guide_sources_modal_2)),
+            3 => Some((props.peer_guide_sources_3, props.peer_guide_sources_modal_3)),
+            _ => None,
+        })
+}
+#[cfg(feature = "mixed-screens")]
 pub(crate) use recordings::bind as bind_recordings;
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn recordings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
@@ -259,6 +342,24 @@ pub(crate) fn recordings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
             3 => Some(props.peer_recordings_3),
             _ => None,
         })
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) use backup::bind as bind_backup;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn backup_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .and_then(|props| (surface == 0).then_some(props.backup))
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) use wizard::bind as bind_wizard;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn wizard_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .and_then(|props| (surface == 0).then_some(props.wizard))
 }
 
 #[cfg(test)]
@@ -299,11 +400,16 @@ mod tests {
             assert_eq!(
                 modules,
                 vec![
+                    "BackupPilot",
+                    "GuideInspectPilot",
+                    "GuideSourcesPilot",
+                    "PlaylistsPilot",
                     "RecordingsPilot",
                     "SearchPilot",
                     "SettingsBridge",
                     "SportsPilot",
                     "UpdatesPilot",
+                    "WizardPilot",
                 ]
             );
         }

@@ -3402,3 +3402,146 @@ fn number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx() {
         Setting::Int(75),
     );
 }
+
+#[test]
+fn wizard_entry_add_back_and_cancellation() {
+    let Some(_home) = isolated!() else { return };
+    let mut config = EngineConfig {
+        viewport: Size::new(px(1280.), px(720.)),
+        ..EngineConfig::new(Root::of::<iptv_app::App>())
+    };
+    #[cfg(feature = "mixed-pilot")]
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && crate::headless::mount_mixed_bundle(&mut config);
+    #[cfg(not(feature = "mixed-pilot"))]
+    let mixed = false;
+
+    let mut app = Headless::start_controlled(config).unwrap();
+
+    // 1. First-run Wizard Welcome mounts (TSX via LibraryPanel when Lab bundle active).
+    step(app.wait_for("id:wizard-welcome"));
+    if mixed {
+        step(app.wait_for("id:tsx-wizard >> id:wizard-welcome"));
+    }
+
+    // 2. Entry -> Add a playlist -> native Form fallback (URL/credentials/IME
+    //    stay host-owned) -> Source type picker (TSX LibraryPanel) -> Back -> Form -> Back -> Welcome.
+    step(app.press("id:wizard-welcome-add"));
+    step(app.wait_for_gone("id:wizard-welcome", Duration::from_secs(3)));
+    step(app.wait_for("id:wizard-source-type"));
+    if mixed {
+        step(app.wait_for_gone("id:tsx-wizard", Duration::from_secs(3)));
+    }
+    step(app.press("id:wizard-source-type"));
+    step(app.wait_for("id:wizard-source-picker"));
+    if mixed {
+        step(app.wait_for("id:tsx-wizard >> id:wizard-source-picker"));
+    }
+    // On a short window, keyboard navigation down to Back must keep the
+    // focused button visibly revealed inside the setup scroll viewport.
+    let back_visible = |screen: &nsh_testing::Screen| {
+        let Ok(scroll_id) = screen.id("id:wizard-layer >> id:setup-scroll") else {
+            return false;
+        };
+        let nodes = screen.layout_nodes();
+        let Some(back) = nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("wizard-source-back"))
+        else {
+            return false;
+        };
+        let Some(scroll) = nodes.iter().find(|node| node.id == scroll_id) else {
+            return false;
+        };
+        back.bounds.origin.y.0 >= scroll.bounds.origin.y.0
+            && back.bounds.origin.y.0 + back.bounds.size.height.0
+                <= scroll.bounds.origin.y.0 + scroll.bounds.size.height.0
+    };
+    step(app.set_viewport(Size::new(px(400.), px(280.))));
+    for _ in 0..8 {
+        step(app.press_key("down"));
+        if back_visible(app.screen()) {
+            break;
+        }
+    }
+    step(app.wait_until(
+        "focused wizard-source-back button visibly revealed on small window",
+        Duration::from_secs(3),
+        back_visible,
+    ));
+    step(app.press("id:wizard-source-back"));
+    step(app.set_viewport(Size::new(px(1280.), px(720.))));
+    step(app.wait_for_gone("id:wizard-source-picker", Duration::from_secs(3)));
+    step(app.wait_for("id:wizard-source-type"));
+    step(app.back());
+    step(app.wait_for("id:wizard-welcome"));
+    if mixed {
+        step(app.wait_for("id:tsx-wizard >> id:wizard-welcome"));
+    }
+}
+
+/// Positive + covered negative control for the opt-in Playlists TSX header and
+/// main action group (`mixed/Playlists.tsx`, `PlaylistsPilot`).
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+
+    // Open Settings -> Playlists -> Manage playlists.
+    open_window_rail_item(app, "id:app-ui", "Settings");
+    step(app.press("id:tsx-settings >> id:page-playlists"));
+    let manage = "id:tsx-settings >> text:Manage playlists";
+    step(app.wait_for(manage));
+    step(app.press(manage));
+
+    // Positive: TSX header, status summary, hint, close button, and native scrolling list all mount.
+    step(app.wait_for("id:tsx-playlists >> id:playlists-pilot-header"));
+    step(app.wait_for("id:tsx-playlists >> id:playlists-status-summary"));
+    step(app.wait_for("id:tsx-playlists >> id:playlists-pilot-hint"));
+    step(app.wait_for("id:tsx-playlists >> id:playlists-close"));
+    step(app.wait_for("id:playlists-list >> id:playlist-row"));
+
+    // Modal isolation + contextual sheets in mounted JS:
+    // 1. Tapping a playlist row opens the TSX actions sheet; header Close is unmounted/isolated.
+    step(app.press("id:playlists-list >> id:playlist-row"));
+    step(app.wait_for("id:tsx-playlists >> id:playlist-management-panel"));
+    step(app.wait_for("id:tsx-playlists >> id:playlist-actions-list"));
+    assert!(
+        app.press_now("id:tsx-playlists >> id:playlists-close")
+            .is_err(),
+        "header Close must not be pressable while a contextual sheet is open"
+    );
+
+    // 2. Delete opens the TSX confirmation sheet (not immediate deletion); Keep it returns to Actions.
+    step(app.press("id:tsx-playlists >> id:playlist-actions-list >> role:button[Delete]"));
+    step(app.wait_for("id:tsx-playlists >> id:playlist-delete-confirmation"));
+    step(app.press("id:tsx-playlists >> id:playlist-confirm-keep"));
+    step(app.wait_for("id:tsx-playlists >> id:playlist-management-panel"));
+
+    // 3. Rename opens the native text-entry sheet (inputs stay native) and hides the TSX sheet behind it.
+    step(app.press("id:tsx-playlists >> id:playlist-actions-list >> role:button[Rename]"));
+    step(app.wait_for("text:Playlist name"));
+    assert!(
+        app.press_now("id:tsx-playlists >> id:playlist-management-panel")
+            .is_err(),
+        "TSX actions sheet must be covered/hidden while native text input is open"
+    );
+    step(app.press("id:playlists-task >> role:button[Cancel]"));
+    step(app.wait_for_gone("text:Playlist name", Duration::from_secs(5)));
+    step(app.wait_for("id:tsx-playlists >> id:playlist-management-panel"));
+
+    // 4. Backdrop dismiss closes the contextual sheet; then TSX Close closes Playlists.
+    step(app.press("id:tsx-playlists >> id:playlists-sheet-backdrop"));
+    step(app.wait_for_gone("id:playlist-management-panel", Duration::from_secs(5)));
+    if !app.screen().matches("id:playlists-screen").unwrap() {
+        step(app.press(manage));
+        step(app.wait_for("id:tsx-playlists >> id:playlists-close"));
+    }
+    step(app.press("id:tsx-playlists >> id:playlists-close"));
+    step(app.wait_for_gone("id:playlists-screen", Duration::from_secs(5)));
+}
