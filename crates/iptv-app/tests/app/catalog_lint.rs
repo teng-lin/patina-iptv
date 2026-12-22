@@ -1166,15 +1166,49 @@ fn matching(tokens: &[Token], at: usize) -> usize {
     tokens.len().saturating_sub(1)
 }
 
-/// The index after the item that starts at `at`: after its `;`, or after
-/// the block that ends it.
+/// The index after the item that starts at `at`: after its `;`, the
+/// block that ends it, or its delimiter if it is a named field.
 fn after_item(tokens: &[Token], at: usize) -> usize {
+    let mut field = at;
+    if tokens.get(field) == Some(&Token::Ident("pub".to_owned())) {
+        field += 1;
+        if tokens.get(field) == Some(&Token::Punct('(')) {
+            field = matching(tokens, field) + 1;
+        }
+    }
+    if matches!(tokens.get(field), Some(Token::Ident(_)))
+        && tokens.get(field + 1) == Some(&Token::Punct(':'))
+        && tokens.get(field + 2) != Some(&Token::Punct(':'))
+    {
+        return after_field(tokens, field + 2);
+    }
     let mut i = at;
     while i < tokens.len() {
         match &tokens[i] {
             Token::Punct(';') => return i + 1,
             Token::Punct('{') => return matching(tokens, i) + 1,
             Token::Punct('(' | '[') => i = matching(tokens, i),
+            _ => {}
+        }
+        i += 1;
+    }
+    tokens.len()
+}
+
+/// Skip a test-only named field or initializer without consuming the
+/// containing struct or the following production item.
+fn after_field(tokens: &[Token], at: usize) -> usize {
+    let mut i = at;
+    let mut angles = 0usize;
+    while i < tokens.len() {
+        match tokens[i] {
+            Token::Punct('(' | '[' | '{') => i = matching(tokens, i),
+            Token::Punct('<') => angles += 1,
+            Token::Punct('>') if tokens[i - 1] != Token::Punct('-') => {
+                angles = angles.saturating_sub(1);
+            }
+            Token::Punct(',') if angles == 0 => return i + 1,
+            Token::Punct('}') => return i,
             _ => {}
         }
         i += 1;
@@ -1614,7 +1648,8 @@ fn test_only_fields_leave_production_code_visible() {
             #[cfg(test)]
             pair: Option<(u8, u8)>,
             #[cfg(test)]
-            generic: Map<u8, String>,
+            pub(crate) generic: Map<u8, String>,
+            label: String,
             #[cfg(test)]
             last: bool
         }
@@ -1627,6 +1662,7 @@ fn test_only_fields_leave_production_code_visible() {
                     pair: Some((0, 1)),
                     #[cfg(test)]
                     generic: Map::new(),
+                    label: text("visible initializer"),
                     #[cfg(test)]
                     last: text("hidden field")
                 }
@@ -1635,8 +1671,18 @@ fn test_only_fields_leave_production_code_visible() {
         }
         fn after() { text("visible after service"); }
     "##;
-    let found: Vec<_> = literals("f.rs", source).into_iter().map(|l| l.text).collect();
-    assert_eq!(found, ["cannot create data directory", "visible after service"]);
+    let found: Vec<_> = literals("f.rs", source)
+        .into_iter()
+        .map(|l| l.text)
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "visible initializer",
+            "cannot create data directory",
+            "visible after service"
+        ]
+    );
 }
 
 /// A character literal ends at its own quote, whatever it escapes: one
