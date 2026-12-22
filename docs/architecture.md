@@ -306,6 +306,15 @@ can replace the item at row zero. Keep credentials and raw source addresses
 out of display frames. Recheck the target and the active input owner before
 applying an action.
 
+Separate redraws from changes to the action target. A pointer press can hide
+a focus highlight before release. Read that highlight in `Panel::paint` so
+the release can still use its original command. Keep visibility, enablement
+and target identity in the tracked projection. A source can reload with the
+same ID, or a PIN prompt can open and close between frames. Include the
+operation generation when the final display state cannot distinguish these
+cases. After an await, check the resource being changed again. The panel
+stamp only established which command was current at dispatch.
+
 Review a migration by changing one thing. Add a window, replace a row under
 a pending action, or change the refusal order shared by two entry points.
 Count the independent decisions, registrations and synchronization steps
