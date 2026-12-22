@@ -1402,9 +1402,25 @@ fn ui_layers(
             move || Overlay::Description.accessibility_hidden(ui),
             move || bar_bottom(8.0),
         ))
-        .child(vod_view::layer(vod, kit, touch, move || {
-            Overlay::Vod.accessibility_covered(ui)
-        }))
+        .child({
+            let covered = move || Overlay::Vod.accessibility_covered(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                vod_view::mixed_layer(
+                    crate::mixed::vod_slot(surface),
+                    move |model| crate::mixed::bind_vod(surface, model, touch),
+                    vod,
+                    kit,
+                    touch,
+                    covered,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                vod_view::layer(vod, kit, touch, covered)
+            }
+        })
         .child({
             let covered = move || Overlay::Recordings.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]

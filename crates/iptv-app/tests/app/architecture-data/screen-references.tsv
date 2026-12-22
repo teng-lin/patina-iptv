@@ -171,3 +171,4 @@ screens::updates_view	shell/app.rs	1
 screens::updates_view	shell/mixed.rs	1
 screens::updates_view	shell/mixed/updates.rs	1
 screens::vod_view	shell/app.rs	1
+screens::vod_view	shell/mixed/vod.rs	1

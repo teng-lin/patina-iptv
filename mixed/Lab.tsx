@@ -16,6 +16,7 @@ import { updatesFor } from "./Updates";
 import { Wizard } from "./Wizard";
 import { searchChrome } from "./Search";
 import type { SearchCommand } from "./native";
+import { VodDetailInfo, vodFrame } from "./Vod";
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { editorFor } from "./TextEditor";
@@ -57,6 +58,7 @@ const [
   peerUpdates2,
   peerUpdates3,
   sportsMain,
+  vodMain,
   mainGuideInspect,
   peerGuideInspect,
   peerGuideInspect2,
@@ -98,6 +100,7 @@ const [
   UpdatesPilot.frame(2),
   UpdatesPilot.frame(3),
   sportsFrame(0),
+  vodFrame(0),
   GuideInspectPilot.frame(0),
   GuideInspectPilot.frame(1),
   GuideInspectPilot.frame(2),
@@ -181,6 +184,7 @@ mount(() => {
         peerSearchHint3={peerSearch3.hint}
         peerSearchHistory3={peerSearch3.history}
         peerSearchResults3={peerSearch3.results}
+        vodDetail={<View testID="tsx-vod-detail">{() => VodDetailInfo(vodMain())}</View>}
         sports={<View testID="tsx-sports" style={{flex:1}}>{() => Sports(sportsMain())}</View>}
         guideInspect={<View testID="tsx-guide-inspect">{() => GuideInspect(mainGuideInspect())}</View>}
         peerGuideInspect={<View testID="tsx-peer-guide-inspect">{() => GuideInspect(peerGuideInspect())}</View>}

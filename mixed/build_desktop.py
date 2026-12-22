@@ -21,19 +21,23 @@ SCREENS_BRIDGE_DEPS = (
     "/shell/mixed/search.rs",
     "/shell/mixed/recordings.rs",
     "/shell/mixed/sports.rs",
+    "/shell/mixed/vod.rs",
     "/screens/search_view/model.rs",
     "/screens/recordings_view/model.rs",
     "/screens/sports_view/model.rs",
+    "/screens/vod_view/model.rs",
 )
 SETTINGS_ONLY_EXCLUDED_DEPS = (
     "/shell/mixed/search.rs",
     "/shell/mixed/sports.rs",
     "/shell/mixed/recordings.rs",
+    "/shell/mixed/vod.rs",
     "/screens/search_view/model.rs",
     "/screens/recordings_view/model.rs",
     "/screens/recordings_view/model/pilot.rs",
     "/screens/sports_view/model.rs",
     "/screens/sports_view/model/pilot.rs",
+    "/screens/vod_view/model.rs",
 )
 
 

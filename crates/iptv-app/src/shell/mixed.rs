@@ -32,6 +32,8 @@ mod sports;
 #[cfg(feature = "mixed-screens")]
 mod updates;
 #[cfg(feature = "mixed-screens")]
+mod vod;
+#[cfg(feature = "mixed-screens")]
 mod wizard;
 
 use settings::SettingsBridge;
@@ -147,6 +149,8 @@ pub struct MixedRootProps {
     pub peer_updates_2: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub peer_updates_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub vod_detail: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub guide_repair: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -359,6 +363,7 @@ pub fn registry() -> Registry {
         .module::<multiview::MultiviewPilot>()
         .module::<recordings::RecordingsPilot>()
         .module::<updates::UpdatesPilot>()
+        .module::<vod::VodPilot>()
         .module::<wizard::WizardPilot>()
         .module::<play_bar::PlayBarPilot>()
         .register::<play_bar::NativePlayBarVolume>();
@@ -535,6 +540,14 @@ pub(crate) use wizard::bind as bind_wizard;
 pub(crate) fn wizard_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
     primary_slot(surface, |p| p.wizard)
 }
+#[cfg(feature = "mixed-screens")]
+pub(crate) use vod::bind as bind_vod;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn vod_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .and_then(|props| (surface == 0).then_some(props.vod_detail))
+}
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn updates_lab_enabled() -> bool {
@@ -630,6 +643,7 @@ mod tests {
                     "SettingsBridge",
                     "SportsPilot",
                     "UpdatesPilot",
+                    "VodPilot",
                     "WizardPilot",
                 ]
             );

@@ -15,6 +15,113 @@ use crate::stores::vod::{VodMessage, VodStatusFact, VodStore};
 
 mod browser;
 mod empty;
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod model;
+
+#[cfg(feature = "mixed-screens")]
+pub(super) struct DetailActionSpec {
+    pub(super) id: &'static str,
+    pub(super) control: Control,
+    pub(super) label: &'static str,
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(super) fn detail_action_specs(store: VodStore) -> Vec<DetailActionSpec> {
+    let chrome = store.chrome();
+    let details = store.details();
+    let mut specs = Vec::with_capacity(6);
+    if chrome.can_retry {
+        specs.push(DetailActionSpec {
+            id: "vod-retry",
+            control: Control::Retry,
+            label: tr("Retry"),
+        });
+    }
+    specs.push(DetailActionSpec {
+        id: "vod-action-play",
+        control: Control::Play,
+        label: if details.resumes {
+            tr("Resume")
+        } else {
+            tr("Play")
+        },
+    });
+    specs.push(DetailActionSpec {
+        id: "vod-action-restart",
+        control: Control::Restart,
+        label: tr("Play from beginning"),
+    });
+    if details.has_next_episode {
+        specs.push(DetailActionSpec {
+            id: "vod-action-next",
+            control: Control::Next,
+            label: tr("Next episode"),
+        });
+    }
+    if details.has_trailer {
+        specs.push(DetailActionSpec {
+            id: "vod-action-trailer",
+            control: Control::Trailer,
+            label: tr("Trailer"),
+        });
+    }
+    specs.push(DetailActionSpec {
+        id: "vod-action-block",
+        control: Control::Block,
+        label: if details.is_blocked {
+            tr("Unblock content")
+        } else {
+            tr("Block content")
+        },
+    });
+    specs
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(super) fn apply_detail_action(store: VodStore, control: Control) -> bool {
+    match control {
+        Control::Retry => {
+            if !store.chrome().can_retry {
+                return false;
+            }
+            store.set_control(Control::Retry);
+            store.retry();
+            true
+        }
+        Control::Play => {
+            store.set_control(Control::Play);
+            store.play(false);
+            true
+        }
+        Control::Restart => {
+            store.set_control(Control::Restart);
+            store.play(true);
+            true
+        }
+        Control::Next => {
+            if !store.details().has_next_episode {
+                return false;
+            }
+            store.set_control(Control::Next);
+            store.next_episode();
+            true
+        }
+        Control::Trailer => {
+            if !store.details().has_trailer {
+                return false;
+            }
+            store.set_control(Control::Trailer);
+            store.activate_control(Control::Trailer);
+            true
+        }
+        Control::Block => {
+            store.set_control(Control::Block);
+            store.toggle_block();
+            true
+        }
+        _ => false,
+    }
+}
 
 fn format_message(message: VodMessage) -> &'static str {
     match message {
@@ -313,8 +420,7 @@ fn episodes(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl In
         .child(list)
 }
 
-fn details(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
-    let page = ui_kit::FocusScroll::new();
+fn native_detail_actions(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
     let play_button = button(
         store,
         kit,
@@ -367,10 +473,11 @@ fn details(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl Int
             )
         },
     );
-    let actions = view()
+    view()
         .flex_row()
         .flex_wrap()
         .gap(move || size.px(12.0))
+        .test_id("vod-detail-actions-native")
         .child(when(
             move || store.chrome().can_retry,
             move || {
@@ -404,7 +511,18 @@ fn details(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl Int
                 }
             },
             move || store.toggle_block(),
-        ));
+        ))
+}
+
+fn details(
+    store: VodStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    detail_info: impl Fn(Scale) -> AnyElement + Copy + 'static,
+    tsx_detail_active: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    let page = ui_kit::FocusScroll::new();
     let seasons = when(
         move || store.details().is_series,
         move || {
@@ -421,20 +539,25 @@ fn details(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl Int
             .min_h(move || px(crate::kit::viewport::size().height.0 * 0.9))
             .gap(move || size.px(12.0))
             .child(
-                browser::hero(store, touch, size)
+                browser::hero_with_info(store, touch, size, detail_info)
                     .h(move || px(crate::kit::viewport::size().height.0 * 0.75)),
             )
-            .child(page.control(actions, move || {
-                matches!(
-                    store.chrome().control,
-                    Control::Retry
-                        | Control::Play
-                        | Control::Restart
-                        | Control::Next
-                        | Control::Trailer
-                        | Control::Block
-                )
-            }))
+            .child(when(
+                move || !tsx_detail_active(),
+                move || {
+                    page.control(native_detail_actions(store, kit, touch, size), move || {
+                        matches!(
+                            store.chrome().control,
+                            Control::Retry
+                                | Control::Play
+                                | Control::Restart
+                                | Control::Next
+                                | Control::Trailer
+                                | Control::Block
+                        )
+                    })
+                },
+            ))
             .child(seasons),
     )
 }
@@ -445,6 +568,8 @@ fn detail_screen(
     touch: TouchHook,
     size: Scale,
     covered: impl Fn() -> bool + Copy + 'static,
+    detail_info: impl Fn(Scale) -> AnyElement + Copy + 'static,
+    tsx_detail_active: impl Fn() -> bool + Copy + 'static,
 ) -> View {
     view()
         .absolute()
@@ -456,7 +581,14 @@ fn detail_screen(
         .bg(move || rgb(kit.with_theme(|t| t.background.window)))
         .test_id("vod-screen")
         .accessibility_elements_hidden(covered)
-        .child(details(store, kit, touch, size))
+        .child(details(
+            store,
+            kit,
+            touch,
+            size,
+            detail_info,
+            tsx_detail_active,
+        ))
         .child(when(
             move || kit.back_controls(),
             move || {
@@ -487,6 +619,8 @@ fn library_screen(
     touch: TouchHook,
     size: Scale,
     covered: impl Fn() -> bool + Copy + 'static,
+    detail_info: impl Fn(Scale) -> AnyElement + Copy + 'static,
+    tsx_detail_active: impl Fn() -> bool + Copy + 'static,
 ) -> View {
     let header = ui_kit::header_kit(
         kit,
@@ -552,7 +686,16 @@ fn library_screen(
     });
     let content = when(
         move || store.chrome().has_details,
-        move || details(store, kit, touch, size),
+        move || {
+            details(
+                store,
+                kit,
+                touch,
+                size,
+                detail_info,
+                tsx_detail_active,
+            )
+        },
     )
     .otherwise(move || shelf_catalog(store, kit, touch, size));
     ui_kit::screen_kit(kit, size)
@@ -567,11 +710,13 @@ fn library_screen(
         .child(content)
 }
 
-pub(crate) fn layer(
+fn layer_with_detail_info(
     store: VodStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
+    detail_info: impl Fn(Scale) -> AnyElement + Copy + 'static,
+    tsx_detail_active: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let size = Scale::new();
     when(
@@ -584,10 +729,348 @@ pub(crate) fn layer(
             .otherwise(move || {
                 when(
                     move || store.chrome().has_details,
-                    move || detail_screen(store, kit, touch, size, covered),
+                    move || {
+                        detail_screen(
+                            store,
+                            kit,
+                            touch,
+                            size,
+                            covered,
+                            detail_info,
+                            tsx_detail_active,
+                        )
+                    },
                 )
-                .otherwise(move || library_screen(store, kit, touch, size, covered))
+                .otherwise(move || {
+                    library_screen(
+                        store,
+                        kit,
+                        touch,
+                        size,
+                        covered,
+                        detail_info,
+                        tsx_detail_active,
+                    )
+                })
             })
         },
     )
+}
+
+pub(crate) fn layer(
+    store: VodStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    layer_with_detail_info(
+        store,
+        kit,
+        touch,
+        covered,
+        move |size| browser::hero_info(store, size).into_element(),
+        || false,
+    )
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(model::Model) + Copy + 'static,
+    store: VodStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    let Some(slot) = slot else {
+        return layer(store, kit, touch, covered).into_element();
+    };
+    let tsx_active = move || slot.get().is_some() && store.chrome().has_details;
+    layer_with_detail_info(
+        store,
+        kit,
+        touch,
+        covered,
+        move |size| {
+            when(tsx_active, move || {
+                bind(model::Model::mount(store, kit, size));
+                slot.place(|slot| slot)
+            })
+            .otherwise(move || browser::hero_info(store, size))
+            .into_element()
+        },
+        tsx_active,
+    )
+    .into_element()
+}
+
+#[cfg(all(test, feature = "mixed-pilot"))]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::task::{Context, Waker};
+
+    use iptv_core::vod::{Card, Key, Kind, Progress};
+    use iptv_presentation::vod::SourceVod;
+    use nsh_core::prelude::*;
+
+    use super::{layer, mixed_layer, model};
+    use crate::kit::facts::{InputFacts, Kit, ThemeFacts, TouchHook};
+    use crate::stores::fakes::vod::{FakeVodPort, FakeVodState};
+    use crate::stores::ports::{BoxFuture, TaskPort};
+    use crate::stores::vod::{VodHooks, VodStore};
+
+    struct ReadyTasks;
+    impl TaskPort for ReadyTasks {
+        fn spawn(&self, mut task: BoxFuture<()>) {
+            let _ = task.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        }
+    }
+
+    fn test_card(id: &str, name: &str, plot: &str) -> Card {
+        Card {
+            key: Key {
+                source: 1,
+                kind: Kind::Movie,
+                id: id.into(),
+            },
+            name: name.into(),
+            source_name: "Synthetic".into(),
+            year: Some(2025),
+            rating_x10: Some(82),
+            duration_secs: Some(5_400),
+            poster: None,
+            plot: Some(plot.into()),
+            categories: Vec::new(),
+            progress: Progress::default(),
+        }
+    }
+
+    fn make_store(cards: Vec<Card>) -> VodStore {
+        let state = Rc::new(std::cell::RefCell::new(FakeVodState {
+            cards,
+            ..Default::default()
+        }));
+        let store = VodStore::new(
+            0,
+            FakeVodPort(state),
+            ReadyTasks,
+            VodHooks {
+                source_vods: Rc::new(|_| {
+                    vec![SourceVod {
+                        source: 1,
+                        eligible: true,
+                        imports_enabled: true,
+                        has_titles: true,
+                        ..Default::default()
+                    }]
+                }),
+                ..Default::default()
+            },
+        );
+        store.open(Kind::Movie);
+        if let Some(card) = store.card_at(0) {
+            store.select(card.key);
+        }
+        store
+    }
+
+    #[derive(Clone, PartialEq, Props)]
+    struct FallbackProps {
+        use_mixed_none: bool,
+    }
+
+    fn test_kit() -> Kit {
+        crate::kit::viewport::provide(Size::new(px(1280.0), px(800.0)));
+        Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Pointer)),
+        )
+    }
+
+    #[component]
+    fn FallbackHost(props: FallbackProps) -> impl IntoElement {
+        let kit = test_kit();
+        let touch = TouchHook::new(|| {});
+        let store = make_store(vec![test_card(
+            "m-default",
+            "Native Horizon",
+            "Fallback plot text.",
+        )]);
+        if props.use_mixed_none {
+            mixed_layer(None, |_| {}, store, kit, touch, || false).into_element()
+        } else {
+            layer(store, kit, touch, || false).into_element()
+        }
+    }
+
+    #[test]
+    fn default_layer_and_missing_slot_fallback_render_native_detail_info() {
+        for use_mixed_none in [false, true] {
+            let root = nsh_core::element::Root::new::<FallbackHost>(move || FallbackProps {
+                use_mixed_none,
+            });
+            let mut app = crate::test_support::headless::Headless::start_controlled(
+                nsh_engine::EngineConfig::new(root),
+            )
+            .unwrap();
+            app.wait_for("id:vod-detail-info-native").unwrap();
+            let texts: Vec<String> = app
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .filter_map(|n| n.text.map(|t| t.text.text.to_string()))
+                .collect();
+            assert!(
+                texts.iter().any(|t| t == "Native Horizon"),
+                "native title must render (use_mixed_none={use_mixed_none}): {texts:?}"
+            );
+            assert!(
+                texts.iter().any(|t| t.contains("8.2") && t.contains("2025")),
+                "native metadata must render (use_mixed_none={use_mixed_none}): {texts:?}"
+            );
+            assert!(
+                texts.iter().any(|t| t == "Fallback plot text."),
+                "native plot must render (use_mixed_none={use_mixed_none}): {texts:?}"
+            );
+            assert_eq!(
+                app.screen().count("id:vod-pilot-detail-header").unwrap(),
+                0,
+                "TSX pilot header must not render in native fallback"
+            );
+        }
+    }
+
+    #[derive(Clone, PartialEq, Props)]
+    struct MountedSlotHostProps {
+        pub vod_detail: Prop<Option<Slot>>,
+    }
+
+    #[component]
+    fn MountedSlotHost(props: MountedSlotHostProps) -> impl IntoElement {
+        let kit = test_kit();
+        let touch = TouchHook::new(|| {});
+        let first = test_card("m-one", "First Voyage", "Initial synthetic plot.");
+        let second = test_card("m-two", "Second Voyage", "Updated synthetic plot.");
+        let second_key = second.key.clone();
+        let store = make_store(vec![first, second]);
+        let switched = Rc::new(Cell::new(false));
+        view()
+            .flex_1()
+            .child(mixed_layer(
+                Some(props.vod_detail),
+                move |model: model::Model| crate::mixed::bind_vod(0, model, touch),
+                store,
+                kit,
+                touch,
+                || false,
+            ))
+            .child(
+                view()
+                    .absolute()
+                    .bottom(px(10.0))
+                    .right(px(10.0))
+                    .w(px(120.0))
+                    .h(px(40.0))
+                    .test_id("test-switch-vod")
+                    .role(AccessibilityRole::Button)
+                    .label("Switch VOD")
+                    .on_press(move || {
+                        if !switched.replace(true) {
+                            store.select(second_key.clone());
+                        }
+                    }),
+            )
+    }
+
+    #[test]
+    fn mounted_tsx_slot_replaces_native_info_without_second_renderer_and_updates_reactively() {
+        let mut reg = Registry::ui_set("patina/desktop");
+        reg.register::<MountedSlotHost>();
+        let mut app_reg = crate::mixed::registry();
+        for m in app_reg.module_specs() {
+            let _ = m;
+        }
+        // Register VodPilot via the real app registry alongside our test host component.
+        app_reg.register::<MountedSlotHost>();
+        let js = r#"
+            import { append, component, element, insert, prop } from "nsh:rt";
+            import { mount, nativeModule } from "nsh";
+            const { MountedSlotHost, VodPilot } = nativeModule("patina/desktop");
+            const frame = await VodPilot.frame(0);
+            mount(() => component(MountedSlotHost, {
+                get vodDetail() {
+                    const slot = element("view");
+                    prop(slot, "testID", "tsx-vod-detail");
+                    insert(slot, () => {
+                        const f = frame();
+                        if (!f.visible) return null;
+                        const box = element("view");
+                        prop(box, "testID", "vod-pilot-detail-header");
+                        const title = element("text");
+                        prop(title, "testID", "vod-pilot-title");
+                        insert(title, () => f.title);
+                        const meta = element("text");
+                        prop(meta, "testID", "vod-pilot-metadata");
+                        insert(meta, () => f.metadata);
+                        const plot = element("text");
+                        prop(plot, "testID", "vod-pilot-plot");
+                        insert(plot, () => f.plot);
+                        append(box, [title, meta, plot]);
+                        return box;
+                    });
+                    return slot;
+                }
+            }));
+        "#;
+        let bundle = nsh_engine::Bundle::source(js.to_string());
+        let mut config = nsh_engine::EngineConfig::new(bundle);
+        config.ui_sets.push(app_reg);
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+
+        app.wait_for("id:vod-pilot-detail-header").unwrap();
+        assert_eq!(
+            app.screen().count("id:vod-detail-info-native").unwrap(),
+            0,
+            "native detail info must not render alongside mounted TSX slot"
+        );
+        assert_eq!(
+            app.screen().count("id:vod-detail-actions-native").unwrap(),
+            0,
+            "native detail actions must not render alongside mounted TSX slot"
+        );
+        let text_of = |app: &crate::test_support::headless::Headless, id: &str| {
+            app.screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|n| n.test_id.as_deref() == Some(id))
+                .and_then(|n| n.text)
+                .map(|t| t.text.text.to_string())
+        };
+        assert_eq!(
+            text_of(&app, "vod-pilot-title").as_deref(),
+            Some("First Voyage")
+        );
+        assert_eq!(
+            text_of(&app, "vod-pilot-plot").as_deref(),
+            Some("Initial synthetic plot.")
+        );
+
+        // Trigger a live Rust store update and confirm the mounted TSX slot reflects it.
+        app.press("id:test-switch-vod").unwrap();
+        app.wait_for("text:Second Voyage").unwrap();
+        assert_eq!(
+            app.screen().count("id:vod-detail-info-native").unwrap(),
+            0,
+            "native detail info must remain hidden after reactive update"
+        );
+        assert_eq!(
+            text_of(&app, "vod-pilot-title").as_deref(),
+            Some("Second Voyage")
+        );
+        assert_eq!(
+            text_of(&app, "vod-pilot-plot").as_deref(),
+            Some("Updated synthetic plot.")
+        );
+    }
 }

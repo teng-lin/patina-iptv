@@ -72,11 +72,13 @@ class DesktopArtifact(unittest.TestCase):
             "/shell/mixed/search.rs",
             "/shell/mixed/sports.rs",
             "/shell/mixed/recordings.rs",
+            "/shell/mixed/vod.rs",
             "/screens/search_view/model.rs",
             "/screens/recordings_view/model.rs",
             "/screens/recordings_view/model/pilot.rs",
             "/screens/sports_view/model.rs",
             "/screens/sports_view/model/pilot.rs",
+            "/screens/vod_view/model.rs",
         ):
             self.dep.write_text(inputs + f" C:{lab_only.replace('/', chr(92))}")
             self.reject("experimental lab dependency")
@@ -203,9 +205,11 @@ class DesktopArtifact(unittest.TestCase):
             "/shell/mixed/search.rs",
             "/shell/mixed/recordings.rs",
             "/shell/mixed/sports.rs",
+            "/shell/mixed/vod.rs",
             "/screens/search_view/model.rs",
             "/screens/recordings_view/model.rs",
             "/screens/sports_view/model.rs",
+            "/screens/vod_view/model.rs",
         )
         return self.dep.read_text() + " " + " ".join(
             f"C:{path.replace('/', chr(92))}" for path in extra
@@ -296,9 +300,11 @@ class DesktopArtifact(unittest.TestCase):
             "/shell/mixed/search.rs",
             "/shell/mixed/recordings.rs",
             "/shell/mixed/sports.rs",
+            "/shell/mixed/vod.rs",
             "/screens/search_view/model.rs",
             "/screens/recordings_view/model.rs",
             "/screens/sports_view/model.rs",
+            "/screens/vod_view/model.rs",
         ):
             win_path = f"C:{required.replace('/', chr(92))}"
             self.dep.write_text(full_deps.replace(win_path, ""))
