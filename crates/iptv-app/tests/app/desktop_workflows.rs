@@ -3526,6 +3526,71 @@ fn mixed_settings_pages_route_other_and_cancel_vpn_import() {
     step(app.wait_for("id:tsx-settings >> id:row-vpn.enter_link"));
 }
 
+/// The higher quit confirmation must remove the Recordings scrim as well as the card.
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn quit_confirmation_covers_the_recording_delete_backdrop() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_CLOSE_ASKS", "1")],
+    ) else {
+        return;
+    };
+    let mut fixture = start_with_store(
+        home,
+        |_| {},
+        3,
+        2,
+        |store| {
+            assert!(
+                store
+                    .transition_recording(
+                        iptv_core::recording::JobId(891),
+                        iptv_core::recording::Status::Scheduled,
+                        iptv_core::recording::Status::Canceled,
+                        0,
+                        "",
+                    )
+                    .unwrap()
+            );
+        },
+    );
+    let app = &mut fixture.app;
+    open_window_rail_item(app, "id:app-ui", "Recordings");
+    let row = "id:recordings-screen >> label:/^Delete recording · Generated recording 02/";
+    let confirm =
+        "id:recording-delete-backdrop >> id:tsx-recordings >> id:recording-delete-confirmation";
+    let cancel = format!("{confirm} >> role:button[Cancel]");
+    step(app.press(row));
+    step(app.wait_for(&cancel));
+
+    step(app.press_window_close("main"));
+    let keep = "id:quit-confirm >> id:quit-confirm-keep";
+    step(app.wait_for(keep));
+    // Inspect layout because covered accessibility can hide a still-mounted scrim.
+    step(app.wait_until(
+        "quit confirmation removes the Recordings delete backdrop",
+        Duration::from_secs(5),
+        |screen| {
+            screen.matches(keep).unwrap()
+                && screen
+                    .layout_nodes()
+                    .iter()
+                    .all(|node| node.test_id.as_deref() != Some("recording-delete-backdrop"))
+        },
+    ));
+    step(app.press(keep));
+    step(app.wait_for_gone("id:quit-confirm", Duration::from_secs(5)));
+    step(app.wait_for(&format!("{confirm} >> text:Generated recording 02")));
+    step(app.press(&cancel));
+    step(app.wait_for_gone(confirm, Duration::from_secs(5)));
+    step(app.wait_for(row));
+}
+
 /// A replacement window gets a fresh Recordings control bar in the freed
 /// surface. Closing that bar must leave the other window's controls mounted.
 #[cfg(feature = "mixed-pilot")]

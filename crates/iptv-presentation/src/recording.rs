@@ -404,6 +404,11 @@ impl Screen {
             self.focus = first;
             self.actions = false;
             self.confirmation = None;
+        } else if self
+            .confirmation
+            .is_some_and(|choice| self.confirmed_job(choice).is_none())
+        {
+            self.confirmation = None;
         }
     }
     pub fn move_focus(&mut self, step: isize) {
@@ -532,6 +537,32 @@ mod tests {
     }
 
     #[test]
+    fn reload_dismisses_delete_confirmation_when_the_job_stops_being_deletable() {
+        let mut retained = job(1);
+        retained.status = Status::Completed;
+        let mut screen = Screen::default();
+        screen.reload(vec![retained.clone()]);
+        screen.request_delete(retained.id);
+        let old = screen.delete_choice().unwrap();
+
+        screen.reload(vec![retained.clone()]);
+        assert_eq!(screen.delete_choice(), Some(old));
+        retained.status = Status::Recording;
+        screen.reload(vec![retained.clone()]);
+        assert_eq!(screen.focus, Some(retained.id));
+        assert_eq!(screen.delete_choice(), None);
+        assert!(screen.confirmed_job(old).is_none());
+
+        retained.status = Status::Completed;
+        screen.reload(vec![retained.clone()]);
+        assert_eq!(screen.delete_choice(), None);
+        screen.request_delete(retained.id);
+        let fresh = screen.delete_choice().unwrap();
+        assert_ne!(old, fresh);
+        assert_eq!(screen.confirmed_job(fresh), Some(&retained));
+    }
+
+    #[test]
     fn library_navigation_works_while_a_change_is_pending() {
         let mut screen = Screen::default();
         screen.open();
@@ -573,7 +604,9 @@ mod tests {
     fn successful_delete_removes_the_row_even_if_its_snapshot_was_superseded() {
         let mut screen = Screen::default();
         screen.open();
-        screen.reload(vec![job(1), job(2)]);
+        let mut second = job(2);
+        second.status = Status::Completed;
+        screen.reload(vec![job(1), second.clone()]);
         let ticket = screen
             .begin_change(JobId(1), PendingChange::Delete)
             .unwrap();
@@ -581,8 +614,8 @@ mod tests {
         screen.begin_reload();
         screen.request_delete(JobId(2));
 
-        assert!(!screen.finish_change(ticket, Some((action_read, vec![job(2)])), None));
-        assert_eq!(screen.jobs, vec![job(2)]);
+        assert!(!screen.finish_change(ticket, Some((action_read, vec![second.clone()])), None));
+        assert_eq!(screen.jobs, vec![second]);
         assert_eq!(screen.focus, Some(JobId(2)));
         assert!(screen.delete_choice().is_some());
     }

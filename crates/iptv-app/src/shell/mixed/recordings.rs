@@ -24,6 +24,9 @@ impl Panel for Model {
     fn visible(self) -> bool {
         Model::visible(self)
     }
+    fn paint(self, frame: &mut Self::Frame) {
+        self.paint_focus(frame);
+    }
     fn project(self) -> Self::Projection {
         Model::project(self)
     }
@@ -625,14 +628,14 @@ mod tests {
         // Keyboard Down moves the Rust action cursor and updates the projected highlight.
         harness.store().key(iptv_nav::Action::MoveDown);
         let f1 = current_frame(0);
-        assert!(f1.version > f0.version);
+        assert_eq!(f1.version, f0.version);
         assert!(!f1.actions[0].selected);
         assert!(f1.actions[1].selected);
         assert!(!f1.actions[2].selected);
 
         harness.store().key(iptv_nav::Action::MoveDown);
         let f2 = current_frame(0);
-        assert!(f2.version > f1.version);
+        assert_eq!(f2.version, f1.version);
         assert!(!f2.actions[0].selected);
         assert!(!f2.actions[1].selected);
         assert!(f2.actions[2].selected);
@@ -643,12 +646,13 @@ mod tests {
         let f3 = current_frame(0);
         assert!(f3.actions[1].selected);
         assert!(!f3.actions[2].selected);
+        assert_eq!(f3.version, f0.version);
 
         dispatch(RecordingsCommand {
-            surface: f3.surface,
-            mount: f3.mount,
-            version: f3.version,
-            action: f3.actions[2].action,
+            surface: f0.surface,
+            mount: f0.mount,
+            version: f0.version,
+            action: f0.actions[2].action,
         });
         assert!(harness.has_delete_confirmation());
         assert_eq!(touches.get(), 1);
@@ -657,6 +661,22 @@ mod tests {
             confirm_frame.confirm.is_some() && confirm_frame.actions.is_empty(),
             "TSX delete confirmation replaces action strip and retires row actions"
         );
+
+        let confirm = confirm_frame.confirm.as_ref().unwrap();
+        assert!(!confirm.confirm_selected);
+        harness.store().key(iptv_nav::Action::MoveRight);
+        let painted = current_frame(0);
+        assert!(painted.confirm.as_ref().unwrap().confirm_selected);
+        assert_eq!(painted.version, confirm_frame.version);
+        dispatch(RecordingsCommand {
+            surface: confirm_frame.surface,
+            mount: confirm_frame.mount,
+            version: confirm_frame.version,
+            action: confirm.cancel_action,
+        });
+        assert_eq!(touches.get(), 2);
+        assert_eq!(current_frame(0).confirm, None);
+        assert_eq!(harness.visible_count(), 1);
 
         harness.dispose();
     }

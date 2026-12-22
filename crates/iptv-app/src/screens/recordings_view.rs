@@ -386,9 +386,10 @@ pub(crate) fn mixed_layer(
                             ),
                     )
                     .child(when(
-                        move || confirming.get(),
+                        move || confirming.get() && !covered(),
                         move || {
                             view()
+                                .test_id("recording-delete-backdrop")
                                 .absolute()
                                 .inset_0()
                                 .justify_center()
