@@ -6,20 +6,20 @@ internal enum class HostBootMode {
     MIXED_TSX_ASSET_BUNDLE,
 }
 
-internal fun selectHostBootMode(mixedPilot: Boolean): HostBootMode =
-    if (mixedPilot) HostBootMode.MIXED_TSX_ASSET_BUNDLE else HostBootMode.RUST_ROOT
+internal fun selectHostBootMode(tsxAssetBundle: Boolean): HostBootMode =
+    if (tsxAssetBundle) HostBootMode.MIXED_TSX_ASSET_BUNDLE else HostBootMode.RUST_ROOT
 
 internal fun launchHostApp(
-    mixedPilot: Boolean,
+    tsxAssetBundle: Boolean,
     runRustApp: (String) -> Unit,
     loadAssetBundle: (String) -> Boolean,
 ): HostBootMode {
-    val mode = selectHostBootMode(mixedPilot)
+    val mode = selectHostBootMode(tsxAssetBundle)
     when (mode) {
         HostBootMode.RUST_ROOT -> runRustApp("nsh")
         HostBootMode.MIXED_TSX_ASSET_BUNDLE -> {
             check(loadAssetBundle("nsh")) {
-                "Mixed TSX pilot failed to load assets/nsh/bundle.nshc"
+                "Android TSX host failed to load assets/nsh/bundle.nshc"
             }
         }
     }

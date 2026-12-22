@@ -6,11 +6,21 @@ import org.junit.Test
 
 class HostBootTest {
     @Test
-    fun defaultBuildLaunchesRustRootOnly() {
+    fun buildConfigMatchesSelectedAndroidRendererAndPreservesStockIdentity() {
+        val expectedRenderer = System.getenv("PATINA_ANDROID_RENDERER") ?: "mixed-screens"
+        val expectedTsx = BuildConfig.MIXED_TSX_PILOT || expectedRenderer == "mixed-screens"
+        assertEquals(expectedTsx, BuildConfig.TSX_ASSET_BUNDLE)
+        if (!BuildConfig.MIXED_TSX_PILOT && System.getenv("IPTV_VALIDATION_APP_ID") == null) {
+            assertEquals("com.hantekllc.iptvrs", BuildConfig.APPLICATION_ID)
+        }
+    }
+
+    @Test
+    fun rustRollbackLaunchesRustRootOnly() {
         val calls = mutableListOf<String>()
         val mode =
             launchHostApp(
-                mixedPilot = false,
+                tsxAssetBundle = false,
                 runRustApp = { dir -> calls += "rust:$dir" },
                 loadAssetBundle = { dir ->
                     calls += "tsx:$dir"
@@ -22,11 +32,11 @@ class HostBootTest {
     }
 
     @Test
-    fun optInMixedPilotLaunchesAssetBundleOnly() {
+    fun tsxHostLaunchesAssetBundleOnly() {
         val calls = mutableListOf<String>()
         val mode =
             launchHostApp(
-                mixedPilot = true,
+                tsxAssetBundle = true,
                 runRustApp = { dir -> calls += "rust:$dir" },
                 loadAssetBundle = { dir ->
                     calls += "tsx:$dir"
@@ -38,11 +48,11 @@ class HostBootTest {
     }
 
     @Test
-    fun mixedPilotFailsLoudlyWhenAssetBundleMissing() {
+    fun tsxHostFailsLoudlyWhenAssetBundleMissing() {
         val calls = mutableListOf<String>()
         assertThrows(IllegalStateException::class.java) {
             launchHostApp(
-                mixedPilot = true,
+                tsxAssetBundle = true,
                 runRustApp = { dir -> calls += "rust:$dir" },
                 loadAssetBundle = { dir ->
                     calls += "tsx:$dir"

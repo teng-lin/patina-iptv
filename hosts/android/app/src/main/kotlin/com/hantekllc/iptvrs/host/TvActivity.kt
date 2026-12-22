@@ -118,7 +118,7 @@ open class TvActivity : Activity() {
         if (state == null) nsh.handleUrlSchemeIntent(intent)
         val bootMode =
             launchHostApp(
-                mixedPilot = BuildConfig.MIXED_TSX_PILOT,
+                tsxAssetBundle = BuildConfig.TSX_ASSET_BUNDLE,
                 runRustApp = nsh::runRustApp,
                 loadAssetBundle = nsh::loadAssetBundle,
             )
