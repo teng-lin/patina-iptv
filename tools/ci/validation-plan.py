@@ -23,7 +23,7 @@ LANES = ("host", "windows", "android", "packages", "windows-package", "coverage"
 ADVISORY_LANES = ("coverage", "fuzz", "stress")
 HOST_VERIFICATIONS = {"credentials": "credentials-verified", "ios": "ios-verified"}
 MACOS_APP_VERIFIED = "macos-app-verified"
-BUILD = ("Cargo.toml", "Cargo.lock", "crates/**/Cargo.toml", "rust-toolchain.toml", "nsh.rev", ".cargo/**", "vendor/nsh-tv/**")
+BUILD = ("Cargo.toml", "Cargo.lock", "crates/**/Cargo.toml", "rust-toolchain.toml", "nsh.rev", ".cargo/**", "vendor/nsh-tv/**", "vendor/meow-dns/**")
 CI = (".github/workflows/**", ".github/actions/**", "tools/ci/validation-plan.py", "tools/ci/check-plan.py",
       "tools/ci/pins.py", "tools/ci/apt-install.sh", "tools/ci/linux-packages.txt", "tools/ci/locked-build-env.sh",
       "tools/ci/locked-cargo.py", "tools/check.sh",

@@ -1,0 +1,190 @@
+[package]
+edition = "2021"
+rust-version = "1.91"
+name = "meow-dns"
+version = "0.31.2"
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "DNS resolver, cache, snooping (IP to domain), and FakeIP for the meow-rs proxy kernel."
+homepage = "https://meow-rs.github.io/meow-rs/"
+readme = false
+license = "MIT"
+repository = "https://github.com/meow-rs/meow-rs"
+
+[features]
+default = [
+    "encrypted",
+    "doh-h2",
+    "dns-server",
+]
+dns-server = []
+doh-h2 = [
+    "encrypted",
+    "dep:h2",
+    "dep:http",
+    "dep:bytes",
+]
+encrypted = [
+    "dep:meow-transport",
+    "dep:tokio-boring",
+]
+quic-dns = [
+    "encrypted",
+    "dep:quiche",
+    "dep:boring",
+]
+
+[lib]
+name = "meow_dns"
+path = "src/lib.rs"
+
+[dependencies.async-trait]
+version = "0.1"
+
+[dependencies.boring]
+version = "5.2"
+optional = true
+
+[dependencies.bytes]
+version = "1"
+optional = true
+
+[dependencies.dashmap]
+version = "6"
+
+[dependencies.futures]
+version = "0.3"
+
+[dependencies.h2]
+version = "0.4"
+optional = true
+
+[dependencies.hickory-proto]
+version = "0.26"
+
+[dependencies.http]
+version = "1"
+optional = true
+
+[dependencies.ipnet]
+version = "2"
+
+[dependencies.lru]
+version = "0.18"
+
+[dependencies.maxminddb]
+version = "=0.33.0"
+features = ["mmap"]
+
+[dependencies.meow-common]
+version = "0.31.2"
+
+[dependencies.meow-transport]
+version = "0.31.2"
+features = ["tls"]
+optional = true
+default-features = false
+
+[dependencies.meow-trie]
+version = "0.31.2"
+
+[dependencies.parking_lot]
+version = "0.12"
+
+[dependencies.quiche]
+version = "0.30"
+features = ["boringssl-boring-crate"]
+optional = true
+default-features = false
+
+[dependencies.rand]
+version = "0.9"
+
+[dependencies.serde]
+version = "1"
+features = [
+    "derive",
+    "rc",
+]
+
+[dependencies.serde_json]
+version = "1"
+
+[dependencies.smallvec]
+version = "1"
+features = [
+    "union",
+    "serde",
+]
+
+[dependencies.smol_str]
+version = "0.3"
+features = ["serde"]
+
+[dependencies.thiserror]
+version = "2"
+
+[dependencies.tokio]
+version = "1"
+features = ["full"]
+
+[dependencies.tokio-boring]
+version = "5.2"
+optional = true
+
+[dependencies.tracing]
+version = "0.1"
+
+[target.'cfg(target_os = "macos")'.dependencies.core-foundation]
+version = "0.10"
+
+[target.'cfg(target_os = "macos")'.dependencies.core-foundation-sys]
+version = "0.8"
+
+[target.'cfg(target_os = "macos")'.dependencies.system-configuration-sys]
+version = "0.6"
+
+[target."cfg(unix)".dependencies.libc]
+version = "0.2"
+
+[target."cfg(windows)".dependencies.windows-sys]
+version = "0.60"
+features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+]
+
+[lints.clippy]
+clone_on_ref_ptr = "deny"
+cloned_instead_of_copied = "warn"
+explicit_iter_loop = "warn"
+format_push_string = "deny"
+if_not_else = "warn"
+large_enum_variant = "deny"
+large_types_passed_by_value = "deny"
+manual_let_else = "warn"
+map_unwrap_or = "warn"
+match_same_arms = "warn"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+module_name_repetitions = "allow"
+needless_collect = "deny"
+needless_pass_by_value = "warn"
+redundant_clone = "deny"
+redundant_closure = "warn"
+redundant_closure_for_method_calls = "warn"
+semicolon_if_nothing_returned = "warn"
+string_add = "deny"
+struct_excessive_bools = "allow"
+too_many_lines = "allow"
+uninlined_format_args = "warn"
+unnecessary_box_returns = "deny"
+unnecessary_wraps = "warn"
+useless_format = "deny"
+vec_init_then_push = "deny"

@@ -226,7 +226,7 @@ class ReleaseHost(unittest.TestCase):
         (ci / "crypto-native-notices.py").write_text("pass\n")
         (ci / "audit-runners.sh").write_text('printf "%s\\n" "$@" > audit-args.txt\n')
         for name in ("LICENSE", "crates/iptv-app/fonts/OFL.txt", "crates/iptv-cast/NOTICE-pyatv.md",
-                     "vendor/nsh-tv/LICENSE", "vendor/nsh-tv/README.md"):
+                     "vendor/nsh-tv/LICENSE", "vendor/nsh-tv/README.md", "vendor/meow-dns/LICENSE"):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("synthetic\n")
