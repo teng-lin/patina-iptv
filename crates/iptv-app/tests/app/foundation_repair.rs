@@ -99,13 +99,33 @@ fn pin(t: &mut T, digits: &str) {
     t.press("id:parental-layer >> text:Continue");
 }
 
+fn repair_action(mixed: bool, action: &str, label: &str) -> String {
+    if mixed {
+        format!(
+            "id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-pilot-panel >> id:guide-repair-action-{action}"
+        )
+    } else {
+        format!("id:guide-repair-screen >> id:guide-repair-row >> text:{label}")
+    }
+}
+
+fn repair_mounted(t: &mut T, mixed: bool) {
+    t.wait("id:guide-repair-screen", 5);
+    let panel = "id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-pilot-panel";
+    if mixed {
+        t.wait(panel, 5);
+    } else {
+        assert!(!t.shows(panel));
+    }
+}
+
 /// "Preview guide changes", until its preview is on screen. A preview
 /// shown already keeps "Apply guide changes" there while the new one is
 /// made, and the screen ignores presses until it is ("Loading…").
-fn previewed(t: &mut T) {
-    t.press("text:Preview guide changes");
+fn previewed(t: &mut T, mixed: bool) {
+    t.press(&repair_action(mixed, "preview", "Preview guide changes"));
     t.gone("id:guide-repair-screen >> text:Loading…", 10);
-    t.wait("text:Apply guide changes", 10);
+    t.wait(&repair_action(mixed, "apply", "Apply guide changes"), 10);
 }
 
 fn lock(t: &mut T, player: NodeId) {
@@ -252,10 +272,21 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
             .unwrap();
     }
     std::fs::write(directory.join("settings.json"), settings.to_json_string()).unwrap();
-    let mut t = T::new_controlled(EngineConfig {
+    let config = EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
-    });
+    };
+    #[cfg(feature = "mixed-pilot")]
+    let (config, mixed) = {
+        let mut config = config;
+        let lab = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+        let mounted = crate::headless::mount_mixed_bundle(&mut config);
+        assert!(!lab || mounted, "Lab requires PATINA_MIXED_BUNDLE");
+        (config, lab)
+    };
+    #[cfg(not(feature = "mixed-pilot"))]
+    let mixed = false;
+    let mut t = T::new_controlled(config);
     let observed = Recorded::<PlaybackObserved>::default();
     let changes = observed.clone();
     t.app.observe(move |_, batch| {
@@ -374,8 +405,12 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
     t.press("text:Synthetic Amber East");
     t.wait("text:/Synthetic Unmatched Program/", 10);
     t.press("text:Add this guide choice");
-    t.wait("id:guide-repair-screen", 5);
-    t.press("text:Keep selecting channels");
+    repair_mounted(&mut t, mixed);
+    t.press(&repair_action(
+        mixed,
+        "select-more",
+        "Keep selecting channels",
+    ));
     t.gone("id:guide-repair-screen", 5);
     t.key("backspace");
     t.key("backspace");
@@ -387,8 +422,8 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
     t.press("text:Synthetic Birch East");
     t.wait("text:/Synthetic Birch Program/", 10);
     t.press("text:Add this guide choice");
-    t.wait("id:guide-repair-screen", 5);
-    previewed(&mut t);
+    repair_mounted(&mut t, mixed);
+    previewed(&mut t, mixed);
     assert_playback_unchanged(&mut t, &observed, player, &ancestry, &baseline, opens);
     assert!(
         crate::isolated::open_database(directory.join("iptv.sqlite"))
@@ -411,14 +446,14 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
         // Preview grants no authority: revoke the earlier source-update
         // grant after the immutable plan has already been produced.
         lock(&mut t, player);
-        t.press("text:Apply guide changes");
+        t.press(&repair_action(mixed, "apply", "Apply guide changes"));
         t.wait("id:parental-layer >> text:Enter parental PIN", 20);
         t.press("id:parental-cancel");
         assert_eq!(durable(), before);
         // Re-preview is still read-only and available while locked.
-        previewed(&mut t);
+        previewed(&mut t, mixed);
         assert!(!t.shows("id:parental-layer >> text:Enter parental PIN"));
-        t.press("text:Apply guide changes");
+        t.press(&repair_action(mixed, "apply", "Apply guide changes"));
         t.wait("id:parental-layer >> text:Enter parental PIN", 20);
         pin(&mut t, "2469");
         t.wait(
@@ -428,7 +463,7 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
         assert_eq!(durable(), before);
         pin(&mut t, "2468");
     } else {
-        t.press("text:Apply guide changes");
+        t.press(&repair_action(mixed, "apply", "Apply guide changes"));
     }
     t.wait("text:Guide choices saved; verification pending", 10);
     // The runtime checks edited guide sources once the edits settle
@@ -453,7 +488,7 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
         },
     );
     t.ok("configured staged repair refresh", refreshed);
-    t.press("text:Verify guide changes");
+    t.press(&repair_action(mixed, "verify", "Verify guide changes"));
     t.wait("text:Guide coverage verified", 10);
     assert_playback_unchanged(&mut t, &observed, player, &ancestry, &baseline, opens);
     let store = crate::isolated::open_database(directory.join("iptv.sqlite")).unwrap();
@@ -467,17 +502,18 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
         t.press("text:Recent guide repairs");
         t.wait("text:/^History · /", 10);
         t.press("text:/^History · /");
-        t.wait("text:Undo guide changes", 10);
+        repair_mounted(&mut t, mixed);
+        t.wait(&repair_action(mixed, "undo", "Undo guide changes"), 10);
         let before = durable();
         assert_eq!(before.0.len(), 2);
         assert_eq!(before.1.len(), 1);
         assert!(!before.1[0].undone);
         lock(&mut t, player);
-        t.press("text:Undo guide changes");
+        t.press(&repair_action(mixed, "undo", "Undo guide changes"));
         t.wait("id:parental-layer >> text:Enter parental PIN", 20);
         t.press("id:parental-cancel");
         assert_eq!(durable(), before);
-        t.press("text:Undo guide changes");
+        t.press(&repair_action(mixed, "undo", "Undo guide changes"));
         t.wait("id:parental-layer >> text:Enter parental PIN", 20);
         pin(&mut t, "2469");
         t.wait(
@@ -487,7 +523,7 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
         assert_eq!(durable(), before);
         pin(&mut t, "2468");
     } else {
-        t.press("text:Undo guide changes");
+        t.press(&repair_action(mixed, "undo", "Undo guide changes"));
     }
     t.wait("text:Guide changes undone", 10);
     assert_playback_unchanged(&mut t, &observed, player, &ancestry, &baseline, opens);

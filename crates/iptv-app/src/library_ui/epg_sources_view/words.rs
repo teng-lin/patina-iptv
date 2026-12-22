@@ -6,7 +6,7 @@ use iptv_library::{GuideSource, ImportErrorKind, ReusableGuideSource, SourceLine
 use iptv_presentation::wizard::FieldError;
 
 use super::state::{Act, EditKind, Notice};
-use crate::kit::guide_source::masked_link;
+use crate::kit::guide_source::{LinkDisplay, format_link, masked_link};
 
 /// A source's title: its name, else where it comes from.
 pub fn title(s: &GuideSource) -> String {
@@ -35,14 +35,19 @@ pub fn reusable_origin(s: &ReusableGuideSource) -> String {
     }
 }
 
-/// Second line: who added it and its address (accounts hidden).
-pub fn origin(s: &GuideSource) -> String {
+/// Second line: who added it and its address formatted with `display`.
+pub(crate) fn origin_with(s: &GuideSource, display: LinkDisplay) -> String {
     let who = if s.is_provider() {
         tr("From the provider")
     } else {
         tr("Added by you")
     };
-    format!("{who} · {}", masked_link(s.url.expose()))
+    format!("{who} · {}", format_link(s.url.expose(), display))
+}
+
+/// Second line: who added it and its address (accounts hidden).
+pub fn origin(s: &GuideSource) -> String {
+    origin_with(s, LinkDisplay::Native)
 }
 
 /// A time shift: `No time shift`, `+1 h`, `−0:30 h`.

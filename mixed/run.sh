@@ -27,6 +27,10 @@ settings=(
     cov_sources::reusing_existing_guide_source_across_playlists_shares_download
     cov_settings_wizard::the_wizard_and_the_choosers
     cov_settings_wizard::a_late_result_from_a_closed_wizard_cannot_complete_its_reopened_successor
+    backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library
+    desktop_workflows::wizard_entry_add_back_and_cancellation
+    foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback
+    foundation_repair::protected_repair_apply_and_history_undo_recheck_pin_after_preview
     keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once
     keyboard_remote_settings::handheld_replay_jumps_are_editable_in_advanced_without_connected_keys
     keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
@@ -73,6 +77,13 @@ lab=(
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility
     sports_watch::mixed_sports_renders_header_status_and_routes_hub_controls
     search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
+    backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library
+    desktop_workflows::wizard_entry_add_back_and_cancellation
+    desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet
+    foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount
+    foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal
+    foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback
+    foundation_repair::protected_repair_apply_and_history_undo_recheck_pin_after_preview
 )
 check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"

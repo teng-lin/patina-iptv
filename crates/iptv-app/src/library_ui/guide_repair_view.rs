@@ -3,7 +3,10 @@
 //! Pure view over [`GuideRepairStore`] — holds no `Ui`, no runtime/settings
 //! references, no `WindowSet`, and no sibling feature imports.
 
-use iptv_library::{Choice, guide_repair as model};
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod model;
+
+use iptv_library::{Choice, guide_repair as repair_model};
 use iptv_presentation::library::guide_repair_screen::Row;
 use nsh_core::Checked;
 use nsh_core::prelude::*;
@@ -21,12 +24,12 @@ fn time_label(store: GuideRepairStore, at: i64) -> String {
     iptv_presentation::clock::label(at, now, |u| store.local_offset_minutes(u), clock_style())
 }
 
-fn target(value: &model::Target) -> String {
+fn target(value: &repair_model::Target) -> String {
     match value {
-        model::Target::Automatic => tr("Automatic").into(),
-        model::Target::NoGuide => tr("No guide data").into(),
-        model::Target::Configured(key) => key.epg_channel.clone(),
-        model::Target::Staged { epg_channel, .. } => epg_channel.clone(),
+        repair_model::Target::Automatic => tr("Automatic").into(),
+        repair_model::Target::NoGuide => tr("No guide data").into(),
+        repair_model::Target::Configured(key) => key.epg_channel.clone(),
+        repair_model::Target::Staged { epg_channel, .. } => epg_channel.clone(),
     }
 }
 
@@ -47,16 +50,18 @@ fn choice(value: &Choice) -> String {
     }
 }
 
-fn error(error: &model::Error) -> &'static str {
+fn error(error: &repair_model::Error) -> &'static str {
     match error {
-        model::Error::Conflict(_) => tr("Guide changes conflict; inspect again"),
-        model::Error::UndoExpired => tr("Undo is no longer available"),
-        model::Error::CompletionUnknown { .. } => tr("Save outcome is unknown; check status"),
-        model::Error::PlanExpired | model::Error::PlanMissing | model::Error::WrongDigest => {
-            tr("Guide evidence changed; inspect again")
+        repair_model::Error::Conflict(_) => tr("Guide changes conflict; inspect again"),
+        repair_model::Error::UndoExpired => tr("Undo is no longer available"),
+        repair_model::Error::CompletionUnknown { .. } => {
+            tr("Save outcome is unknown; check status")
         }
-        model::Error::Inspection(value) => inspection_error_text(value.clone()),
-        model::Error::Canceled => tr("Canceled"),
+        repair_model::Error::PlanExpired
+        | repair_model::Error::PlanMissing
+        | repair_model::Error::WrongDigest => tr("Guide evidence changed; inspect again"),
+        repair_model::Error::Inspection(value) => inspection_error_text(value.clone()),
+        repair_model::Error::Canceled => tr("Canceled"),
         _ => tr("Guide changes could not be saved"),
     }
 }
@@ -151,7 +156,7 @@ fn outcome(store: GuideRepairStore, size: Scale) -> impl IntoElement {
                         } else if s
                             .outcome
                             .as_ref()
-                            .is_some_and(|o| o.effective == model::Effective::Failed)
+                            .is_some_and(|o| o.effective == repair_model::Effective::Failed)
                         {
                             tr("Guide choices saved; guide refresh failed")
                         } else {
@@ -318,8 +323,30 @@ fn indirect(store: GuideRepairStore, size: Scale) -> impl IntoElement {
 }
 
 fn rows(store: GuideRepairStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
-    let list = element_ref();
+    let visible_rows = computed(move || store.read_screen(|s| s.rows()).unwrap_or_default());
     let focused = computed(move || store.focused_index());
+    row_list(store, kit, touch, size, visible_rows, focused)
+}
+
+fn row_key(row: &Row) -> String {
+    match row {
+        Row::Mapping(key) => format!("mapping:{}:{}", key.source.0, key.content.as_str()),
+        Row::Remove(key) => format!("remove:{}:{}", key.source.0, key.content.as_str()),
+        Row::History(id) => format!("history:{id}"),
+        // The remaining row variants have no payload and occur once per screen.
+        _ => format!("{row:?}"),
+    }
+}
+
+fn row_list(
+    store: GuideRepairStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    visible_rows: Memo<Vec<Row>>,
+    focused: Memo<Option<usize>>,
+) -> impl IntoElement {
+    let list = element_ref();
     effect(move || {
         if let Some(index) = focused.get()
             && kit.keys_shown()
@@ -328,76 +355,80 @@ fn rows(store: GuideRepairStore, kit: Kit, touch: TouchHook, size: Scale) -> imp
         }
     });
     nsh_core::element::list(
-        move || store.read_screen(|s| s.rows().len()).unwrap_or(0),
+        move || visible_rows.with(Vec::len),
         move |at| {
-            let row = move || {
-                store
-                    .read_screen(|s| s.rows().get(at.index()).cloned())
-                    .flatten()
-            };
-            let mark = move || {
-                Mark::of(
-                    kit.keys_shown()
-                        && store
-                            .read_screen(|s| {
-                                s.rows().get(at.index()).is_some_and(|r| s.focus == *r)
-                            })
-                            .unwrap_or(false),
-                    false,
-                )
-            };
-            list_rows::row(size, ROW_TWO, mark)
-                .test_id("guide-repair-row")
-                .role(move || {
-                    if matches!(row(), Some(Row::Mapping(_))) {
-                        AccessibilityRole::Checkbox
-                    } else {
-                        AccessibilityRole::Button
-                    }
-                })
-                .accessibility_state(move || AccessibilityState {
-                    checked: if let Some(Row::Mapping(key)) = row() {
-                        Some(
-                            if store
-                                .read_screen(|s| {
-                                    s.request
-                                        .mappings
-                                        .iter()
-                                        .find(|r| r.channel == key)
-                                        .is_some_and(|r| r.replace_explicit)
-                                })
-                                .unwrap_or(false)
-                            {
-                                Checked::True
-                            } else {
-                                Checked::False
-                            },
+            let identity =
+                computed(move || visible_rows.with(|items| items.get(at.index()).cloned()));
+            // NSH can recycle the cell even when a keyed logical row vanishes.
+            // Give the pressable child its own key so a pending release cannot
+            // be delivered to a different row when that cell is rebound.
+            dynamic(move || {
+                identity.get().map(|row| {
+                    let key = row_key(&row);
+                    let row = stored(row);
+                    let mark = move || {
+                        Mark::of(
+                            kit.keys_shown()
+                                && store
+                                    .read_screen(|s| row.with(|r| s.focus == *r))
+                                    .unwrap_or(false),
+                            false,
                         )
-                    } else {
-                        None
-                    },
-                    ..Default::default()
+                    };
+                    list_rows::row(size, ROW_TWO, mark)
+                        .key(key)
+                        .test_id("guide-repair-row")
+                        .role(if row.with(|r| matches!(r, Row::Mapping(_))) {
+                            AccessibilityRole::Checkbox
+                        } else {
+                            AccessibilityRole::Button
+                        })
+                        .accessibility_state(move || AccessibilityState {
+                            checked: row.with(|r| {
+                                let Row::Mapping(key) = r else {
+                                    return None;
+                                };
+                                Some(
+                                    if store
+                                        .read_screen(|s| {
+                                            s.request
+                                                .mappings
+                                                .iter()
+                                                .find(|r| r.channel == *key)
+                                                .is_some_and(|r| r.replace_explicit)
+                                        })
+                                        .unwrap_or(false)
+                                    {
+                                        Checked::True
+                                    } else {
+                                        Checked::False
+                                    },
+                                )
+                            }),
+                            ..Default::default()
+                        })
+                        .child(
+                            ui_kit::label(size, move || row.with(|r| title(store, r)))
+                                .text_color(move || mark().text()),
+                        )
+                        .child(
+                            ui_kit::detail(size, move || row.with(|r| detail(store, r)))
+                                .text_color(move || mark().secondary()),
+                        )
+                        .on_press(move || {
+                            let Some(row) = row.try_with(|r| r.clone()) else {
+                                return;
+                            };
+                            if visible_rows.with_untracked(|rows| rows.contains(&row)) {
+                                touch.notify();
+                                store.activate(row);
+                            }
+                        })
                 })
-                .child(
-                    ui_kit::label(size, move || {
-                        row().map(|r| title(store, &r)).unwrap_or_default()
-                    })
-                    .text_color(move || mark().text()),
-                )
-                .child(
-                    ui_kit::detail(size, move || {
-                        row().map(|r| detail(store, &r)).unwrap_or_default()
-                    })
-                    .text_color(move || mark().secondary()),
-                )
-                .on_press(move || {
-                    touch.notify();
-                    if let Some(row) = row() {
-                        store.activate(row);
-                    }
-                })
+            })
         },
     )
+    .key_at(move |index| visible_rows.with(|rows| rows.get(index).map(row_key)))
     .estimated_item_size(move || size.px(ROW_TWO))
     .element_ref(&list)
     .flex_1()
@@ -501,16 +532,70 @@ pub(crate) fn layer(
     )
 }
 
+#[cfg(feature = "mixed-screens")]
+fn virtualized_rows(
+    store: GuideRepairStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+) -> impl IntoElement {
+    let visible_rows = computed(move || {
+        store
+            .read_screen(|s| {
+                s.rows()
+                    .into_iter()
+                    .filter(model::is_virtualized_row)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    });
+    let focused = computed(move || {
+        let focus = store.read_screen(|s| s.focus.clone())?;
+        visible_rows.with(|list| list.iter().position(|r| *r == focus))
+    });
+    row_list(store, kit, touch, size, visible_rows, focused)
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(model::Model) + Copy + 'static,
+    covered: impl Fn() -> bool + Copy + 'static,
+    store: GuideRepairStore,
+    kit: Kit,
+    touch: TouchHook,
+) -> impl IntoElement {
+    if let Some(slot) = slot {
+        let size = Scale::new();
+        return when(
+            move || slot.get().is_some() && store.is_open(),
+            move || {
+                bind(model::Model::mount(store, kit, covered));
+                ui_kit::screen_kit(kit, size)
+                    .test_id("guide-repair-screen")
+                    .accessibility_elements_hidden(covered)
+                    .child(slot.place(|s| s.w(percentage(1.0))))
+                    .child(feeds(store, size))
+                    .child(indirect(store, size))
+                    .child(virtualized_rows(store, kit, touch, size))
+            },
+        )
+        .otherwise(move || layer(store, kit, touch, covered))
+        .into_element();
+    }
+    layer(store, kit, touch, covered).into_element()
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
     use iptv_epg::FeedId;
-    use iptv_library::SourceId;
     use iptv_library::inspection::{
         CandidateRef, ChannelInfo, ChannelRef, InspectionError, ProbeEvidence, ProbeId, TimeWindow,
     };
+    use iptv_library::{SourceId, guide_repair as model};
     use nsh_core::{EventKind, EventPayload};
 
     use super::*;
@@ -558,8 +643,8 @@ mod tests {
         }
     }
 
-    fn configured(epg_channel: &str) -> model::Target {
-        model::Target::Configured(CandidateRef {
+    fn configured(epg_channel: &str) -> repair_model::Target {
+        repair_model::Target::Configured(CandidateRef {
             source: SourceId(1),
             feed: FeedId(4),
             incarnation: "generated".into(),
@@ -567,14 +652,14 @@ mod tests {
         })
     }
 
-    fn commit(id: &str, undone: bool) -> model::Commit {
-        model::Commit {
+    fn commit(id: &str, undone: bool) -> repair_model::Commit {
+        repair_model::Commit {
             id: id.into(),
             source: SourceId(1),
             created_at: WINDOW.from,
             undo_expires_at: WINDOW.to,
             undone,
-            revisions: model::Revisions {
+            revisions: repair_model::Revisions {
                 mapping: 1,
                 configuration: 1,
             },
@@ -582,8 +667,8 @@ mod tests {
         }
     }
 
-    fn outcome(effective: model::Effective, undone: bool) -> model::Outcome {
-        model::Outcome {
+    fn outcome(effective: repair_model::Effective, undone: bool) -> repair_model::Outcome {
+        repair_model::Outcome {
             commit: commit("generated-commit", undone),
             configuration_committed: true,
             mapping_saved: true,
@@ -593,8 +678,8 @@ mod tests {
         }
     }
 
-    fn preview() -> model::Preview {
-        model::Preview {
+    fn preview() -> repair_model::Preview {
+        repair_model::Preview {
             id: "generated-plan".into(),
             digest: [3; 32],
             source: SourceId(1),
@@ -603,7 +688,7 @@ mod tests {
             mapping_count: 2,
             indirect_count: 5,
             indirect_complete: true,
-            mappings: vec![model::MappingPreview {
+            mappings: vec![repair_model::MappingPreview {
                 channel: key("channel-a"),
                 name: "Generated Channel A".into(),
                 before: Choice::Channel {
@@ -1080,5 +1165,223 @@ mod tests {
         app.press("text:Back").unwrap();
         app.wait_for_gone("id:guide-repair-screen", nsh_testing::WAIT)
             .unwrap();
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[component]
+    fn MixedFallbackFixture() -> impl IntoElement {
+        let state = Rc::new(FakeGuideRepairState::default());
+        let store = GuideRepairStore::new(
+            FakeGuideRepairPort {
+                state: Rc::clone(&state),
+            },
+            ReadyTasks,
+            Quiet,
+            GuideRepairHooks {
+                protected_settings_if: Rc::new(|current, run| {
+                    if current() {
+                        run();
+                    }
+                }),
+                dismiss_inspection_input: Rc::new(|| {}),
+                inspection_cancel_token: Rc::new(|| None),
+            },
+        );
+        *state.channel.borrow_mut() =
+            Some(info("channel-a", "Generated Channel A", Choice::Automatic));
+        store.add(key("channel-a"), configured("generated.after"), WINDOW);
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Keys)),
+        );
+        let touch = TouchHook::new(|| {});
+        mixed_layer(None, |_| {}, || false, store, kit, touch)
+    }
+
+    /// When no TSX slot is provided (e.g. mixed/App.tsx Settings-only build),
+    /// mixed_layer falls back cleanly to the native Rust Guide Repair screen.
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn mixed_layer_falls_back_to_native_when_slot_is_absent() {
+        let mut app = start::<MixedFallbackFixture>();
+        app.wait_for("id:guide-repair-screen").unwrap();
+        app.wait_for("text:Preview guide changes").unwrap();
+        app.press("text:Back").unwrap();
+        app.wait_for_gone("id:guide-repair-screen", nsh_testing::WAIT)
+            .unwrap();
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    fn row_identity_fixture(mixed: bool, paged: bool) -> impl IntoElement {
+        let state = Rc::new(FakeGuideRepairState::default());
+        let store = GuideRepairStore::new(
+            FakeGuideRepairPort {
+                state: Rc::clone(&state),
+            },
+            ReadyTasks,
+            Quiet,
+            GuideRepairHooks {
+                protected_settings_if: Rc::new(|current, run| {
+                    if current() {
+                        run();
+                    }
+                }),
+                dismiss_inspection_input: Rc::new(|| {}),
+                inspection_cancel_token: Rc::new(|| None),
+            },
+        );
+        if paged {
+            let total = model::MAX_MAPPING_CHANGES;
+            let limit = model::MAX_PREVIEW_PAGE;
+            let mappings: Vec<_> = (1..=total)
+                .map(|i| {
+                    let id = format!("channel-{i}");
+                    let name = format!("Generated page channel {i}");
+                    *state.channel.borrow_mut() = Some(info(&id, &name, Choice::Automatic));
+                    store.add(key(&id), configured("generated.epg"), WINDOW);
+                    model::MappingPreview {
+                        channel: key(&id),
+                        name,
+                        before: Choice::Automatic,
+                        after: configured("generated.epg"),
+                        explicit_replacement: false,
+                    }
+                })
+                .collect();
+            let page = |offset| {
+                let mut plan = preview();
+                plan.mapping_count = total;
+                plan.indirect_count = 0;
+                plan.mappings = mappings.iter().skip(offset).take(limit).cloned().collect();
+                plan.next_mapping = (offset + limit < total).then_some(offset + limit);
+                plan
+            };
+            *state.preview.borrow_mut() = Some(Ok(page(0)));
+            *state.page.borrow_mut() = Some(Ok(page(limit)));
+            store.activate(Row::Preview);
+        } else {
+            for (id, name) in [("channel-a", "Generated A"), ("channel-b", "Generated B")] {
+                *state.channel.borrow_mut() = Some(info(id, name, Choice::Automatic));
+                store.add(key(id), configured("generated.epg"), WINDOW);
+            }
+        }
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Pointer)),
+        );
+        view()
+            .flex_1()
+            .child(text("Change rows independently").on_press(move || {
+                if paged {
+                    store.activate(Row::MoreMappings);
+                } else {
+                    store.activate(Row::Remove(key("channel-a")));
+                }
+            }))
+            .child(text(move || {
+                format!("Pending mappings: {}", store.pending_repairs())
+            }))
+            .child(text(move || {
+                let target = key(if paged { "channel-201" } else { "channel-b" });
+                let present = store
+                    .read_screen(|s| s.request.mappings.iter().any(|r| r.channel == target))
+                    .unwrap_or(false);
+                format!("Target present: {present}")
+            }))
+            .child(if mixed {
+                virtualized_rows(store, kit, TouchHook::new(|| {}), Scale::new()).into_element()
+            } else {
+                rows(store, kit, TouchHook::new(|| {}), Scale::new()).into_element()
+            })
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[component]
+    fn MixedRowIdentityFixture() -> impl IntoElement {
+        row_identity_fixture(true, false)
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[component]
+    fn NativeRowIdentityFixture() -> impl IntoElement {
+        row_identity_fixture(false, false)
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    fn check_delayed_row_press(mut app: Headless, first: &str, second: &str, pending: usize) {
+        app.wait_for(first).unwrap();
+        app.wait_for("text:Target present: true").unwrap();
+        let label = app.screen().id(first).unwrap();
+        let nodes = app.screen().layout_nodes();
+        let held = nodes.iter().find(|n| n.id == label).unwrap().parent;
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n.id == held && n.test_id.as_deref() == Some("guide-repair-row"))
+        );
+        app.engine()
+            .control()
+            .dispatch_event(held, EventKind::PressDown, EventPayload::None);
+        // Another input replaces the visible row while the press is held.
+        // The pending release must not act on the new row at that position.
+        press_button(&mut app, "Change rows independently");
+        app.wait_for_gone(first, nsh_testing::WAIT).unwrap();
+        app.wait_for(second).unwrap();
+        app.wait_for(&format!("text:Pending mappings: {pending}"))
+            .unwrap();
+        for kind in [EventKind::PressUp, EventKind::Press] {
+            app.engine()
+                .control()
+                .dispatch_event(held, kind, EventPayload::None);
+        }
+        app.settle();
+        assert!(
+            app.screen().shows("Target present: true"),
+            "the delayed press removed a different mapping"
+        );
+        // A fresh press on the new target still performs the ordinary removal.
+        app.press(second).unwrap();
+        app.wait_for("text:Target present: false").unwrap();
+        app.wait_for(&format!("text:Pending mappings: {}", pending - 1))
+            .unwrap();
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn a_delayed_virtual_repair_row_press_cannot_remove_a_different_mapping() {
+        check_delayed_row_press(
+            start::<MixedRowIdentityFixture>(),
+            "text:Remove · Generated A",
+            "text:Remove · Generated B",
+            1,
+        );
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn a_delayed_native_repair_row_press_cannot_remove_a_different_mapping() {
+        check_delayed_row_press(
+            start::<NativeRowIdentityFixture>(),
+            "text:Remove · Generated A",
+            "text:Remove · Generated B",
+            1,
+        );
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[component]
+    fn MixedPageIdentityFixture() -> impl IntoElement {
+        row_identity_fixture(true, true)
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn a_delayed_virtual_repair_row_press_cannot_retarget_on_same_count_page_turn() {
+        check_delayed_row_press(
+            start::<MixedPageIdentityFixture>(),
+            "text:Remove · Generated page channel 1",
+            "text:Remove · Generated page channel 201",
+            model::MAX_MAPPING_CHANGES,
+        );
     }
 }
