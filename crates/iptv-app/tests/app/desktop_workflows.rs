@@ -2984,9 +2984,8 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
             .unwrap()
             .background_color
     };
-    let selected_of = |app: &Headless, sel: &str| {
-        app.screen().accessibility_state(sel).unwrap().selected
-    };
+    let selected_of =
+        |app: &Headless, sel: &str| app.screen().accessibility_state(sel).unwrap().selected;
 
     // Initial keyboard cursor highlights Play (index 0); Restart and Delete are unselected.
     let play_selected_bg = bg_of(app, &play_btn);

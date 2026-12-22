@@ -134,6 +134,7 @@ mod tests {
         let _entered = rt.enter();
 
         let (host, ()) = create_root(|| {
+            crate::kit::viewport::provide(Size::new(px(1280.0), px(800.0)));
             let frame = Sessions::<Model>::frame(0);
             let touches = Rc::new(Cell::new(0u32));
             let touch = {
@@ -156,7 +157,7 @@ mod tests {
                     ..Snapshot::default()
                 };
                 store.publish(Some(snap));
-                bind(0, Model::mount(store, covered), touch);
+                bind(0, Model::mount(store, covered, computed(|| true)), touch);
 
                 (store, surfaces)
             });
@@ -219,7 +220,8 @@ mod tests {
                 "empty favorites must not expose Scores toggle"
             );
             assert!(
-                !Model::mount(first_store, covered).apply(Action::Control(SportsControl::Scores)),
+                !Model::mount(first_store, covered, computed(|| true))
+                    .apply(Action::Control(SportsControl::Scores)),
                 "Scores toggle must be rejected when not in store.controls()"
             );
             first_store.select_group(GroupKey::Today);
@@ -254,7 +256,8 @@ mod tests {
                 "rejected covered command must not invoke touch.notify()"
             );
             assert!(
-                !Model::mount(first_store, covered).apply(Action::Control(SportsControl::Scores)),
+                !Model::mount(first_store, covered, computed(|| true))
+                    .apply(Action::Control(SportsControl::Scores)),
                 "direct Model::apply must also reject while covered"
             );
             covered_sig.set(false);
@@ -273,9 +276,9 @@ mod tests {
 
             // Stale control rejection: direct Model::apply rejects controls not in store.controls().
             assert!(
-                !Model::mount(first_store, covered).apply(Action::Control(SportsControl::Next(
-                    EventKey("removed-game".into())
-                ))),
+                !Model::mount(first_store, covered, computed(|| true)).apply(Action::Control(
+                    SportsControl::Next(EventKey("removed-game".into()))
+                )),
                 "stale control for removed event must be rejected by Rust policy"
             );
 
@@ -363,10 +366,12 @@ mod tests {
             assert!(first_surfaces.panel_untracked().is_none());
             // Direct stale Model::apply for the removed event is also rejected by Rust policy.
             assert!(
-                !Model::mount(first_store, covered).apply(Action::ActivateEvent {
-                    row: None,
-                    key: EventKey("game-alpha".into()),
-                }),
+                !Model::mount(first_store, covered, computed(|| true)).apply(
+                    Action::ActivateEvent {
+                        row: None,
+                        key: EventKey("game-alpha".into()),
+                    }
+                ),
                 "removed event must be rejected even on direct Model::apply"
             );
             assert!(first_surfaces.panel_untracked().is_none());
@@ -393,7 +398,7 @@ mod tests {
                     ..Snapshot::default()
                 };
                 store.publish(Some(snap));
-                bind(0, Model::mount(store, covered), touch);
+                bind(0, Model::mount(store, covered, computed(|| true)), touch);
                 (store, surfaces)
             });
 
@@ -427,6 +432,7 @@ mod tests {
         let _entered = rt.enter();
 
         let (host, ()) = create_root(|| {
+            crate::kit::viewport::provide(Size::new(px(1280.0), px(800.0)));
             let frame = Sessions::<Model>::frame(0);
             let touches = Rc::new(Cell::new(0u32));
             let touch = {
@@ -446,7 +452,7 @@ mod tests {
                     ..Snapshot::default()
                 }));
                 let covered = computed(move || surfaces.contains(&Surface::Search));
-                bind(0, Model::mount(store, covered), touch);
+                bind(0, Model::mount(store, covered, computed(|| true)), touch);
                 (store, surfaces)
             });
 
@@ -526,5 +532,77 @@ mod tests {
             owner.dispose();
         });
         host.dispose();
+    }
+    #[test]
+    fn sports_header_commands_retire_when_agenda_or_missing_slot_replaces_header() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let (owner, ()) = create_root(|| {
+            let viewport = crate::kit::viewport::provide(Size::new(px(1280.0), px(800.0)));
+            let (store, _) = test_store();
+            store.publish(Some(Snapshot {
+                events: vec![event(
+                    "game-alpha",
+                    "Northport",
+                    "Lake City",
+                    Some([88, 84]),
+                )],
+                ..Snapshot::default()
+            }));
+            let slot_present = signal(true);
+            let touches = Rc::new(Cell::new(0u32));
+            let touch = {
+                let touches = Rc::clone(&touches);
+                TouchHook::new(move || touches.set(touches.get() + 1))
+            };
+            let model = Model::mount(
+                store,
+                computed(|| false),
+                computed(move || slot_present.get()),
+            );
+            bind(0, model, touch);
+            let frame = Sessions::<Model>::frame(0);
+            let toggle = |frame: &SportsFrame| SportsCommand {
+                surface: frame.surface,
+                mount: frame.mount,
+                version: frame.version,
+                action: score_toggle_action(frame).expect("Scores control available"),
+            };
+
+            let wide = frame.get_untracked();
+            assert!(wide.visible);
+            assert!(!wide.scores_visible);
+
+            // The native agenda replaces the TSX header in a tall window.
+            // Dispatch must reject the old callback even without an intermediate frame read.
+            nsh_core::element::batch(|| {
+                viewport.set(Size::new(px(800.0), px(1280.0)));
+                assert!(crate::kit::layout::sports_agenda());
+                assert!(!dispatch(toggle(&wide)));
+                assert_eq!(touches.get(), 0);
+                assert!(!frame.get_untracked().visible);
+                viewport.set(Size::new(px(1280.0), px(800.0)));
+            });
+            let restored = frame.get_untracked();
+            assert!(restored.visible);
+            assert!(restored.version > wide.version);
+            assert!(!dispatch(toggle(&wide)));
+            assert_eq!(touches.get(), 0);
+
+            // A missing JS slot also switches to the native header.
+            slot_present.set(false);
+            assert!(!dispatch(toggle(&restored)));
+            assert!(!frame.get_untracked().visible);
+            assert_eq!(touches.get(), 0);
+            slot_present.set(true);
+            let fresh = frame.get_untracked();
+            assert!(fresh.visible);
+            assert!(fresh.version > restored.version);
+            assert!(!dispatch(toggle(&restored)));
+            assert!(dispatch(toggle(&fresh)));
+            assert_eq!(touches.get(), 1);
+            assert!(frame.get_untracked().scores_visible);
+        });
+        owner.dispose();
     }
 }
