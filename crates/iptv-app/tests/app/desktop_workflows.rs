@@ -3762,6 +3762,7 @@ fn secondary_window_delete_retires_grant_after_replacement_is_canceled() {
         },
         3,
         1,
+        Os::Linux,
         |store| {
             let job = store.recording_job(id).unwrap().unwrap();
             store
@@ -3789,6 +3790,7 @@ fn secondary_window_delete_retires_grant_after_replacement_is_canceled() {
         app,
         &database,
         1,
+        Os::Linux,
         [
             (id, "Generated recording 01"),
             (JobId(98), "Generated other program"),
