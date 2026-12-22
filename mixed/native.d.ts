@@ -1071,12 +1071,12 @@ export interface RecordingsFrame {
   confirm?: RecordingsDeleteConfirm | null;
   nowPlaying?: RecordingsNowPlaying | null;
   retiredNotice?: RecordingsRetiredNotice | null;
+  sectionStyle: RecordingsSectionStyle;
 }
 
 export interface RecordingsNowPlaying {
   title: string;
   returnLabel: string;
-  iconMarkup: string;
   action: number;
 }
 
@@ -1084,6 +1084,25 @@ export interface RecordingsRetiredNotice {
   title: string;
   description: string;
   lines: string;
+}
+
+/** Visual facts for the two native-equivalent library sections. Only the paint pass reads them, independently of semantic command identity. */
+export interface RecordingsSectionStyle {
+  actionHeight: number;
+  horizontalInset: number;
+  playingGap: number;
+  playingIconSize: number;
+  retiredVerticalInset: number;
+  retiredGap: number;
+  fontFamily: string;
+  bodySize: number;
+  labelSize: number;
+  captionSize: number;
+  panelColor: string;
+  windowColor: string;
+  textColor: string;
+  secondaryColor: string;
+  playIconMarkup: string;
 }
 
 export interface RecoveryButton {
