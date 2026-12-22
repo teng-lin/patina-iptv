@@ -2,6 +2,9 @@
 
 mod fetch;
 
+// The fake host records timers. Only an explicit on_wake delivery completes one.
+use crate::adapters::sleep as host_timer;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -512,12 +515,12 @@ fn adapters_sleep_wakes_on_host_timer_and_clamps_to_i32_max() {
     let second_done = Rc::new(Cell::new(false));
     let done1 = Rc::clone(&first_done);
     crate::adapters::spawn(async move {
-        crate::adapters::sleep(Duration::from_millis(250)).await;
+        host_timer(Duration::from_millis(250)).await;
         done1.set(true);
     });
     let done2 = Rc::clone(&second_done);
     crate::adapters::spawn(async move {
-        crate::adapters::sleep(Duration::from_secs(u64::from(u32::MAX))).await;
+        host_timer(Duration::from_secs(u64::from(u32::MAX))).await;
         done2.set(true);
     });
     crate::adapters::poll();
@@ -564,7 +567,7 @@ fn dropped_storage_get_and_sleep_ignore_late_and_stale_deliveries() {
     {
         let mut dropped_get = std::pin::pin!(crate::adapters::storage_get("dropped-key"));
         assert!(dropped_get.as_mut().poll(&mut cx).is_pending());
-        let mut dropped_sleep = std::pin::pin!(crate::adapters::sleep(Duration::from_millis(500)));
+        let mut dropped_sleep = std::pin::pin!(host_timer(Duration::from_millis(500)));
         assert!(dropped_sleep.as_mut().poll(&mut cx).is_pending());
     }
     let dropped_get_id = fake.gets.borrow_mut().remove(0).0;
@@ -585,7 +588,7 @@ fn dropped_storage_get_and_sleep_ignore_late_and_stale_deliveries() {
     });
     let live_woke_slot = Rc::clone(&live_woke);
     crate::adapters::spawn(async move {
-        crate::adapters::sleep(Duration::from_millis(100)).await;
+        host_timer(Duration::from_millis(100)).await;
         live_woke_slot.set(true);
     });
     crate::adapters::poll();

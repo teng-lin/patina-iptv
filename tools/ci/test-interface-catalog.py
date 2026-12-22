@@ -22,7 +22,7 @@ class CatalogTests(unittest.TestCase):
     def run_catalog(self, *options):
         return subprocess.run(
             [sys.executable, CHECKER, self.messages, LANGUAGES, *options],
-            capture_output=True, text=True,
+            capture_output=True, text=True, timeout=30,
         )
 
     def test_english_only_and_partial_rows_preserve_column_positions(self):
