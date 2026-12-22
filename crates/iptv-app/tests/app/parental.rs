@@ -726,9 +726,34 @@ fn six_digit_pins_by_dpad_and_number_keys() {
     step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(10)));
 }
 
+fn mixed_parental_lab() -> bool {
+    cfg!(feature = "mixed-screens")
+        && std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && std::env::var_os("PATINA_MIXED_BUNDLE").is_some()
+}
+
+fn assert_parental_pin_surface(app: &mut Headless) {
+    if mixed_parental_lab() {
+        step(app.wait_for("id:tsx-parental-chrome"));
+        step(app.wait_for("id:tsx-parental-heading"));
+        step(app.wait_for("id:tsx-parental-chrome >> id:parental-cancel"));
+        // Native sensitive PIN keypad and actions remain hosted inside the native body leaf.
+        step(app.wait_for("id:native-parental-body-host >> id:parental-scroll"));
+        step(app.wait_for("id:native-parental-body-host >> id:parental-key"));
+        step(app.wait_for("id:native-parental-body-host >> id:parental-continue"));
+    } else {
+        assert!(!app.screen().matches("id:tsx-parental-chrome").unwrap());
+        step(app.wait_for("id:parental-scroll"));
+        step(app.wait_for("id:parental-key"));
+        step(app.wait_for("id:parental-continue"));
+        step(app.wait_for("id:parental-cancel"));
+    }
+}
+
 #[test]
 fn number_key_entry_protects_settings_and_changes_an_existing_pin() {
     let Some(home) = isolated!() else { return };
+    let mixed = mixed_parental_lab();
     let mut settings = Settings::new();
     settings
         .set("general.resume_last_channel", Value::Bool(false))
@@ -744,12 +769,23 @@ fn number_key_entry_protects_settings_and_changes_an_existing_pin() {
     let (mut app, path) = (fixture.app, fixture.path);
     personalization::menu(&mut app, "Protect channel with PIN");
     wait(&mut app, "Choose a new PIN");
+    assert_parental_pin_surface(&mut app);
     digits(&mut app, "2468");
+    if mixed {
+        assert!(
+            !app.screen()
+                .matches("id:tsx-parental-heading >> text:/2468/")
+                .unwrap()
+        );
+    }
     step(app.press_key("enter"));
     wait(&mut app, "Confirm new PIN");
     digits(&mut app, "2468");
     step(app.press_key("enter"));
     wait(&mut app, "Save your recovery code");
+    if mixed {
+        step(app.wait_for("id:native-parental-body-host >> text:I saved the code"));
+    }
     step(app.press("text:I saved the code"));
     step(app.wait_for("text:Content blocked"));
     let previous = crate::isolated::open_database(&path)
@@ -763,6 +799,7 @@ fn number_key_entry_protects_settings_and_changes_an_existing_pin() {
     step(app.press("text:Lock now"));
     settings_menu(&mut app);
     wait(&mut app, "Enter parental PIN");
+    assert_parental_pin_surface(&mut app);
     digits(&mut app, "2468");
     step(app.press_key("enter"));
     wait_for_unlock(&mut app);
@@ -770,6 +807,7 @@ fn number_key_entry_protects_settings_and_changes_an_existing_pin() {
     step(app.press("text:Parental control"));
     step(app.press("text:Set the PIN"));
     wait(&mut app, "Enter current PIN");
+    assert_parental_pin_surface(&mut app);
     // A change verifies the existing PIN; choosing a replacement alone cannot bypass it.
     for pin in ["2469", "1357", "1357"] {
         digits(&mut app, pin);
@@ -820,8 +858,17 @@ fn parental_setting_without_pin_requires_setup_under_default_policy() {
     // Changing a parental.* setting with no PIN requires PIN setup first.
     step(app.press("text:Protect live channels"));
     wait(&mut app, "Choose a new PIN");
-    step(app.press("id:parental-cancel"));
+    assert_parental_pin_surface(&mut app);
+    let cancel = if mixed_parental_lab() {
+        "id:tsx-parental-chrome >> id:parental-cancel"
+    } else {
+        "id:parental-cancel"
+    };
+    step(app.press(cancel));
     step(app.wait_for_gone("text:Choose a new PIN", Duration::from_secs(5)));
+    if mixed_parental_lab() {
+        assert!(!app.screen().matches("id:tsx-parental-chrome").unwrap());
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
