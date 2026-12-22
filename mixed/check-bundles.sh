@@ -125,3 +125,24 @@ grep -Fq 'disabled: true' "$dir/SettingsPageView.tsx"
 "$cli" build "$dir/App.tsx" -o "$dir/dim-tabs"
 PATINA_MIXED_BUNDLE="$dir/dim-tabs/bundle.js" "$bin" --exact \
     desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import
+
+# Removing a migrated library slot must fail its Lab workflow at the mounted
+# control, even though Rust can complete the same operation (run.sh exercises
+# the native and Settings-only bundle controls). Keep the other slots intact.
+library_dir="$dir/library-slots"
+mkdir -p "$library_dir"
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$library_dir/"
+while IFS='|' read -r slot workflow selector; do
+    sed "/^[[:space:]]*$slot={/d" mixed/Lab.tsx >"$library_dir/no-$slot.tsx"
+    "$cli" build "$library_dir/no-$slot.tsx" -o "$library_dir/no-$slot"
+    if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$library_dir/no-$slot/bundle.js" \
+        "$bin" --exact "$workflow" >"$library_dir/no-$slot.log" 2>&1; then
+        echo "Missing $slot escaped mounted workflow verification" >&2
+        exit 1
+    fi
+    grep -Fq "\`$selector\` showing never happened" "$library_dir/no-$slot.log"
+done <<'LIBRARY_SLOTS'
+backup|backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library|id:tsx-backup >> id:restore-review >> id:backup-schedule
+wizard|desktop_workflows::wizard_entry_add_back_and_cancellation|id:tsx-wizard >> id:wizard-welcome
+guideRepair|foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback|id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-pilot-panel
+LIBRARY_SLOTS

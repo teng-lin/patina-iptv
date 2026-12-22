@@ -2984,9 +2984,8 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
             .unwrap()
             .background_color
     };
-    let selected_of = |app: &Headless, sel: &str| {
-        app.screen().accessibility_state(sel).unwrap().selected
-    };
+    let selected_of =
+        |app: &Headless, sel: &str| app.screen().accessibility_state(sel).unwrap().selected;
 
     // Initial keyboard cursor highlights Play (index 0); Restart and Delete are unselected.
     let play_selected_bg = bg_of(app, &play_btn);
@@ -3406,41 +3405,74 @@ fn number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx() {
 #[test]
 fn wizard_entry_add_back_and_cancellation() {
     let Some(_home) = isolated!() else { return };
-    let mut config = EngineConfig {
+    let config = EngineConfig {
         viewport: Size::new(px(1280.), px(720.)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     #[cfg(feature = "mixed-pilot")]
-    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some()
-        && crate::headless::mount_mixed_bundle(&mut config);
+    let (config, mixed) = {
+        let mut config = config;
+        let lab = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+        let mounted = crate::headless::mount_mixed_bundle(&mut config);
+        assert!(!lab || mounted, "Lab requires PATINA_MIXED_BUNDLE");
+        (config, lab)
+    };
     #[cfg(not(feature = "mixed-pilot"))]
     let mixed = false;
 
     let mut app = Headless::start_controlled(config).unwrap();
 
     // 1. First-run Wizard Welcome mounts (TSX via LibraryPanel when Lab bundle active).
-    step(app.wait_for("id:wizard-welcome"));
-    if mixed {
-        step(app.wait_for("id:tsx-wizard >> id:wizard-welcome"));
-    }
+    let welcome = if mixed {
+        "id:tsx-wizard >> id:wizard-welcome"
+    } else {
+        "id:wizard-welcome"
+    };
+    step(app.wait_for(welcome));
+    assert_eq!(
+        app.screen()
+            .matches("id:tsx-wizard >> id:wizard-welcome")
+            .unwrap(),
+        mixed
+    );
 
     // 2. Entry -> Add a playlist -> native Form fallback (URL/credentials/IME
     //    stay host-owned) -> Source type picker (TSX LibraryPanel) -> Back -> Form -> Back -> Welcome.
-    step(app.press("id:wizard-welcome-add"));
+    step(app.press(&format!("{welcome} >> id:wizard-welcome-add")));
     step(app.wait_for_gone("id:wizard-welcome", Duration::from_secs(3)));
-    step(app.wait_for("id:wizard-source-type"));
-    if mixed {
-        step(app.wait_for_gone("id:tsx-wizard", Duration::from_secs(3)));
-    }
-    step(app.press("id:wizard-source-type"));
-    step(app.wait_for("id:wizard-source-picker"));
-    if mixed {
-        step(app.wait_for("id:tsx-wizard >> id:wizard-source-picker"));
-    }
+    let source_type = "id:wizard-form >> id:wizard-source-type";
+    step(app.wait_for(source_type));
+    step(app.wait_for_gone("id:tsx-wizard", Duration::from_secs(3)));
+    step(app.press(source_type));
+    let picker = if mixed {
+        "id:tsx-wizard >> id:wizard-source-picker"
+    } else {
+        "id:wizard-source-picker"
+    };
+    step(app.wait_for(picker));
+    assert_eq!(
+        app.screen()
+            .matches("id:tsx-wizard >> id:wizard-source-picker")
+            .unwrap(),
+        mixed
+    );
     // On a short window, keyboard navigation down to Back must keep the
     // focused button visibly revealed inside the setup scroll viewport.
+    let back_selector = if mixed {
+        "id:tsx-wizard >> id:wizard-source-picker >> id:wizard-source-back"
+    } else {
+        "id:wizard-source-back"
+    };
+    let scroll_selector = "id:wizard-layer >> id:setup-scroll";
     let back_visible = |screen: &nsh_testing::Screen| {
-        let Ok(scroll_id) = screen.id("id:wizard-layer >> id:setup-scroll") else {
+        if mixed
+            && !screen
+                .accessibility_state(back_selector)
+                .is_ok_and(|state| state.selected)
+        {
+            return false;
+        }
+        let Ok(scroll_id) = screen.id(scroll_selector) else {
             return false;
         };
         let nodes = screen.layout_nodes();
@@ -3469,15 +3501,19 @@ fn wizard_entry_add_back_and_cancellation() {
         Duration::from_secs(3),
         back_visible,
     ));
-    step(app.press("id:wizard-source-back"));
+    step(app.press(back_selector));
     step(app.set_viewport(Size::new(px(1280.), px(720.))));
     step(app.wait_for_gone("id:wizard-source-picker", Duration::from_secs(3)));
-    step(app.wait_for("id:wizard-source-type"));
+    step(app.wait_for(source_type));
+    step(app.wait_for_gone("id:tsx-wizard", Duration::from_secs(3)));
     step(app.back());
-    step(app.wait_for("id:wizard-welcome"));
-    if mixed {
-        step(app.wait_for("id:tsx-wizard >> id:wizard-welcome"));
-    }
+    step(app.wait_for(welcome));
+    assert_eq!(
+        app.screen()
+            .matches("id:tsx-wizard >> id:wizard-welcome")
+            .unwrap(),
+        mixed
+    );
 }
 
 /// Positive + covered negative control for the opt-in Playlists TSX header and
