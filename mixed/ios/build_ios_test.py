@@ -14,6 +14,7 @@ from mixed.mobile_library import (
     MOBILE_CONTENT_MARKERS,
     ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS,
     LIBRARY_RENDERER_MARKERS,
+    RECOVERY_BRIDGE_MARKERS, RECOVERY_IDS, RECOVERY_MARKERS,
 )
 
 
@@ -137,7 +138,8 @@ class ArtifactIdentity(unittest.TestCase):
             "renderChannelPickerTitle; renderChannelPickerActions; "
             + "; ".join((
                 *MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS,
-                *(f"`{id_}`" for id_ in MOBILE_SLOTS.values()),
+                *RECOVERY_BRIDGE_MARKERS,
+                *(f"`{id_}`" for id_ in (*MOBILE_SLOTS.values(), *RECOVERY_IDS)),
                 *MOBILE_CONTENT_MARKERS,
             ))
         )
@@ -170,7 +172,7 @@ class ArtifactIdentity(unittest.TestCase):
                         build_ios.check_bundle(bundle, screens=True)
             for marker in (*MOBILE_MARKERS, *MOBILE_CONTENT_MARKERS):
                 with self.subTest(marker=marker):
-                    literal = f"`{marker}`" if marker in MOBILE_SLOTS.values() else marker
+                    literal = f"`{marker}`" if marker in (*MOBILE_SLOTS.values(), *RECOVERY_IDS) else marker
                     js.write_text(screens.replace(literal, ""))
                     with self.assertRaisesRegex(ValueError, f"missing {marker}"):
                         build_ios.check_bundle(bundle, screens=True)
@@ -184,7 +186,7 @@ class ArtifactIdentity(unittest.TestCase):
                     js.write_text(f"{screens} {stale}")
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):
                         build_ios.check_bundle(bundle, screens=True)
-            for marker in (*EDITOR_SLOTS.values(), *PLAYBACK_SLOTS.values(), *NAVIGATION_SLOTS.values(), ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP):
+            for marker in (*EDITOR_SLOTS.values(), *PLAYBACK_SLOTS.values(), *NAVIGATION_SLOTS.values(), ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, *RECOVERY_MARKERS):
                 with self.subTest(marker=marker):
                     js.write_text(f'{settings} "{marker}";')
                     with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):

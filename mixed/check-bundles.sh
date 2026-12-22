@@ -479,3 +479,60 @@ done <<'PINPAIR_SLOTS'
 castPairing|casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes|id:tsx-cast-pairing-card
 parental|parental::parental_setting_without_pin_requires_setup_under_default_policy|id:tsx-parental-chrome
 PINPAIR_SLOTS
+
+# Recovery remains usable without its optional Lab renderer. A mounted Lab
+# workflow must detect that omission, and reject a command from before Retry.
+recovery=corrupt_library_recovery::wrong_key_shows_credential_store_retry_and_never_offers_start_fresh
+check_workflows "$bin" "$recovery"
+recovery_dir="$dir/startup-recovery"
+mkdir -p "$recovery_dir"
+cp mixed/*.ts mixed/*.tsx "$recovery_dir/"
+sed '/renderStartupRecovery={startupRecoveryChrome}/d' mixed/Lab.tsx >"$recovery_dir/no-startup-recovery.tsx"
+"$cli" build "$recovery_dir/no-startup-recovery.tsx" -o "$recovery_dir/no-startup-recovery"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$recovery_dir/no-startup-recovery/bundle.js" \
+    "$bin" --exact "$recovery" >"$recovery_dir/no-startup-recovery.log" 2>&1; then
+    echo "Missing startup recovery renderer escaped detection" >&2
+    exit 1
+fi
+grep -Fq 'id:tsx-startup-recovery >> id:store-recovery-retry` showing never happened' "$recovery_dir/no-startup-recovery.log"
+PATINA_MIXED_BUNDLE="$recovery_dir/no-startup-recovery/bundle.js" "$bin" --exact "$recovery"
+
+python3 mixed/recovery-probe.py "$recovery_dir/Recovery.tsx"
+"$cli" build "$recovery_dir/Lab.tsx" -o "$recovery_dir/replay"
+PATINA_STALE_RECOVERY_PROBE=1 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$recovery_dir/replay/bundle.js" \
+    "$bin" --exact "$recovery"
+
+# Exercise both mobile entry points with the same omission and stale-command probes.
+for platform in ipad android; do
+    entry=ios
+    if [ "$platform" = android ]; then
+        entry=android
+    fi
+    mobile_dir="$recovery_dir/$entry"
+    mkdir -p "$mobile_dir"
+    cp "mixed/$entry/Screens.tsx" "$mobile_dir/"
+    "$cli" build "$mobile_dir/Screens.tsx" -o "$mobile_dir/replay"
+    IPTV_TEST_PLATFORM="$platform" PATINA_STALE_RECOVERY_PROBE=1 PATINA_LAB_SLOTS=1 \
+        PATINA_MIXED_BUNDLE="$mobile_dir/replay/bundle.js" "$bin" --exact "$recovery"
+done
+cp mixed/Recovery.tsx "$recovery_dir/"
+sed '/renderStartupRecovery={startupRecoveryChrome}/d; /recoveryDialog={<View>/d' \
+    mixed/MobileScreens.tsx >"$recovery_dir/MobileScreens.tsx"
+for platform in ipad android; do
+    entry=ios
+    if [ "$platform" = android ]; then
+        entry=android
+    fi
+    mobile_dir="$recovery_dir/$entry"
+    "$cli" build "$mobile_dir/Screens.tsx" -o "$mobile_dir/no-startup-recovery"
+    if IPTV_TEST_PLATFORM="$platform" PATINA_LAB_SLOTS=1 \
+        PATINA_MIXED_BUNDLE="$mobile_dir/no-startup-recovery/bundle.js" \
+        "$bin" --exact "$recovery" >"$mobile_dir/no-startup-recovery.log" 2>&1; then
+        echo "Missing mobile startup recovery renderer escaped detection ($platform)" >&2
+        exit 1
+    fi
+    grep -Fq 'id:tsx-startup-recovery >> id:store-recovery-retry` showing never happened' \
+        "$mobile_dir/no-startup-recovery.log"
+    IPTV_TEST_PLATFORM="$platform" PATINA_MIXED_BUNDLE="$mobile_dir/no-startup-recovery/bundle.js" \
+        "$bin" --exact "$recovery"
+done

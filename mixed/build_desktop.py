@@ -28,6 +28,7 @@ SCREENS_BRIDGE_DEPS = (
     "/shell/mixed/recordings.rs",
     "/shell/mixed/sports.rs",
     "/shell/mixed/confirmation.rs",
+    "/shell/mixed/recovery.rs",
     "/library_ui/organization_view/mixed.rs",
     "/screens/search_view/model.rs",
     "/screens/recordings_view/model.rs",

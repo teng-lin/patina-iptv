@@ -2,6 +2,8 @@
 // Mounts primary surface 0 only, with no desktop Window, no peer surfaces, and
 // no desktop-only guide or channel host slots.
 import { mount, nativeModule, View } from "nsh";
+import { Confirmation } from "./Confirmation";
+import { startupRecoveryChrome } from "./Recovery";
 import { renderBackup } from "./Backup";
 import { CastPairing } from "./CastPairing";
 import { chooserSlot } from "./Chooser";
@@ -36,7 +38,7 @@ import { editorFor } from "./TextEditor";
 import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
-  CastPairingPilot, ChooserPilot, DeviceSyncPilot, FavoritesPilot,
+  CastPairingPilot, ChooserPilot, DeviceSyncPilot, DialogPilot, FavoritesPilot,
   GuideHeaderPilot, GuideSourcesPilot, MenuPilot,
   MultiviewPilot, NativeCastPinInput, NativeParentalBody, NotificationsPilot,
   OrganizationPilot, ParentalPilot, PlayBarPilot, PlayerPanelsPilot,
@@ -50,6 +52,7 @@ export async function mountMobileScreens(renderExitConfirmation?: MixedRootProps
     customGroups, remoteEditor,
     rail, menu, playlistMenu, description, guideHeader, favorites, organization, chooser, deviceSync,
     playBar, playerPanel, multiview, gameCheck, toast, warning, trial, castPairing, parental, vod,
+    recoveryDialog,
   ] = await Promise.all([
     GuideSourcesPilot.frame(0),
     sportsFrame(0),
@@ -75,6 +78,7 @@ export async function mountMobileScreens(renderExitConfirmation?: MixedRootProps
     CastPairingPilot.frame(),
     ParentalPilot.frame(),
     vodFrame(0),
+    DialogPilot.recoveryFrame(),
   ]);
 
   const sendMenu = (command: MenuCommand) => MenuPilot.sendMenu(command);
@@ -169,6 +173,8 @@ export async function mountMobileScreens(renderExitConfirmation?: MixedRootProps
         vodDetail={<View testID="tsx-vod-detail">{() => VodDetailInfo(vod())}</View>}
         renderRecordings={recordingsChrome}
         primarySettingsOnly={true}
+        recoveryDialog={<View>{() => Confirmation(recoveryDialog(), DialogPilot.sendRecovery)}</View>}
+        renderStartupRecovery={startupRecoveryChrome}
         renderSettings={({ surface }) =>
           surface === 0 ? (
             <View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>

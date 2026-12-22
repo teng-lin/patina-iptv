@@ -113,8 +113,18 @@ DESKTOP_NAVIGATION_MARKERS = (
     "peerMenu", "peerPlaylistMenu", "peerDescription", "peerRail",
     "peerGuideHeader", "peerGuideRuler", "peerGuideEmpty", "peerFavorites",
     "peerOrganization", "peerChooserItems", "peerLeaveItems",
-    "leaveItems", "quitDialog", "recoveryDialog", "updatesNotes",
-    "DialogPilot", "UpdatesPilot", "tsx-root",
+    "leaveItems", "quitDialog", "updatesNotes",
+    "UpdatesPilot", "tsx-root",
+)
+RECOVERY_TSX = ("Confirmation.tsx", "Recovery.tsx")
+RECOVERY_IDS = ("tsx-startup-recovery", "tsx-confirmation")
+RECOVERY_BRIDGE_MARKERS = (
+    "RecoveryPilot", "DialogPilot", "renderStartupRecovery", "recoveryDialog", "sendRecovery",
+)
+RECOVERY_MARKERS = (*RECOVERY_BRIDGE_MARKERS, *RECOVERY_IDS)
+RECOVERY_SOURCE_TOKENS = (
+    "DialogPilot.recoveryFrame()", "DialogPilot.sendRecovery",
+    "renderStartupRecovery={startupRecoveryChrome}", "recoveryDialog=",
 )
 MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **PLAYBACK_SLOTS, **NAVIGATION_SLOTS}
 LIBRARY_VIEW_SLOTS = {
@@ -139,7 +149,7 @@ LIBRARY_FRAME_PILOTS = tuple(
     if pilot not in ("BackupPilot", "GuideInspectPilot", "MissingFavoritesPilot", "GuideRepairPilot", "PlaylistsPilot", "WizardPilot")
 )
 MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *PLAYBACK_PILOTS, *NAVIGATION_PILOTS)
-MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.values())
+MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.values(), *RECOVERY_MARKERS)
 MISSING_FAVORITES_CONTROL_IDS = ("missing-favorites-review", "missing-favorites-dismiss")
 # JSX prop keys that survive minification; deleted slot props must never reappear.
 # Call-site expressions like GuideInspectPilot.frame(0) are mangled to alias.frame(0)
@@ -265,11 +275,11 @@ def slot_bundle_problems(source, *, screens, android=False):
     """Read exact ID literals so the modal cannot satisfy the header check."""
     present = {pilot for pilot in MOBILE_PILOTS if pilot in source}
     present.update(
-        marker for marker in LIBRARY_RENDERER_MARKERS
+        marker for marker in (*LIBRARY_RENDERER_MARKERS, *RECOVERY_BRIDGE_MARKERS)
         if re.search(rf"\b{re.escape(marker)}\b", source)
     )
     present.update(
-        name for name in (*MOBILE_SLOTS.values(), *MISSING_FAVORITES_CONTROL_IDS)
+        name for name in (*MOBILE_SLOTS.values(), *MISSING_FAVORITES_CONTROL_IDS, *RECOVERY_IDS)
         if any(f"{quote}{name}{quote}" in source for quote in ('"', "'", "`"))
     )
     problems = [
