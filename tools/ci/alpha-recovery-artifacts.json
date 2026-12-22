@@ -1,0 +1,70 @@
+{
+  "packages-android": {
+    "digest": "sha256:94adaad4776f6eafb1977ae8891ec842db2e550c769e84a77bfee6ca557bf533",
+    "id": 17597025379
+  },
+  "packages-candidate-evidence": {
+    "digest": "sha256:354bb79f50be2cb6c3951e609e5fc402c539a3abcd98f7f45e288343f2e53c71",
+    "id": 17594518063
+  },
+  "packages-linux": {
+    "digest": "sha256:403ae2e20463ac8e9ec6c6e590f93413e955444b567c48fb1942182896702313",
+    "id": 17576940969
+  },
+  "packages-linux-media-sbom": {
+    "digest": "sha256:ba71114093b3d37a4eb4966ce4dfa7449c36cad4175a199ed174a4cc282dcc90",
+    "id": 17577655095
+  },
+  "packages-linux-native-sources": {
+    "digest": "sha256:d944a2a1bb8871f4074582e90863d4d9ffd24262180964ded09158114ce3c2a7",
+    "id": 17577081706
+  },
+  "packages-macos": {
+    "digest": "sha256:f52e73c1fa7e02a0f20e33ea06120d0d3437eacbbe3a291470d613ad1660b64b",
+    "id": 17597843834
+  },
+  "packages-macos-media-sbom": {
+    "digest": "sha256:cb7a8555637f27dc30d0ee511323905deb1fed0d9a826d474cd1e112f1b7ce2a",
+    "id": 17595503776
+  },
+  "packages-sbom": {
+    "digest": "sha256:6006aed5ce582750d604d3da7ad00dd310db788a28098af0df37c354827c64a6",
+    "id": 17573100179
+  },
+  "packages-windows": {
+    "digest": "sha256:928b8b7fec19d5b527ee586910bdd098cc9489344fd7b8c7333103fab0ad483d",
+    "id": 17595958366
+  },
+  "packages-windows-media-sbom": {
+    "digest": "sha256:18b2492332bfa275d2f6e32ee894fdb92b77d392203a558b0b5c2bf673cf6968",
+    "id": 17576606162
+  },
+  "signing-input-android": {
+    "digest": "sha256:be2e27a46648f9d2c0396a2306e5c6f6cd2c1203b89166a4df3aadd27f735ae7",
+    "id": 17576451598
+  },
+  "signing-input-macos": {
+    "digest": "sha256:eda1bba28a5e9c28745a52b959140bb6edcb21413c8c5be8a93a20c421a26714",
+    "id": 17594349273
+  },
+  "signing-input-windows": {
+    "digest": "sha256:3570e833892b72fb8a8786eeaf9c35a435a942de73d3df16799807a3b1e6f02f",
+    "id": 17576650263
+  },
+  "signing-status-macos": {
+    "digest": "sha256:07619d4ac6b6686d31b32b4c76993fafda7233053ffb45801a14bb9620c380fe",
+    "id": 17599331881
+  },
+  "signing-status-windows": {
+    "digest": "sha256:1f2e3affb13a58982a1cb3817235ba1ecfa805beeaa00e460d287663bc651f43",
+    "id": 17596312582
+  },
+  "update-manifest": {
+    "digest": "sha256:7de6710f49a65bf32020d890443ed40d62035ff1411e8d97f6744bd19b03f78d",
+    "id": 17597789006
+  },
+  "validated-changelog": {
+    "digest": "sha256:009188d3f3aced79af19f4225dab0a1e3febe0e173b017a7800c482a8c900008",
+    "id": 17570988228
+  }
+}

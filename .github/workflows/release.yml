@@ -4,6 +4,10 @@ on:
     tags: ['v[0-9]*']
   workflow_dispatch:
     inputs:
+      recover_alpha:
+        description: Recover the approved alpha.1 manifest and publish its exact retained packages
+        type: boolean
+        default: false
       platforms:
         description: Platforms to package (all requires Apple signing secrets; a rehearsal takes android-desktop only)
         type: choice
@@ -28,10 +32,11 @@ permissions:
   actions: read
   checks: read
 concurrency:
-  group: release-${{ inputs.promote_tag && format('refs/tags/{0}', inputs.promote_tag) || github.ref }}
+  group: release-${{ inputs.recover_alpha && 'refs/tags/v0.3.0-alpha.1' || inputs.promote_tag && format('refs/tags/{0}', inputs.promote_tag) || github.ref }}
   cancel-in-progress: false
 jobs:
   plan:
+    if: ${{ !inputs.recover_alpha }}
     runs-on: ubuntu-24.04
     outputs:
       candidate: ${{ steps.candidate.outputs.run }}
@@ -667,6 +672,156 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.promote_tag || github.ref_name }}
         run: python3 tools/ci/verify-public-release.py "$TAG" "$GITHUB_SHA" "$GITHUB_REF" --update-record update-release.json --signing-directory signing-status
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-update-record-${{ github.run_attempt }}
+          path: update-release.json
+          if-no-files-found: error
+
+  # One-shot recovery of the protected alpha.1 tag. No build or platform
+  # signing jobs run; the original release run's artifact IDs and digests are pinned.
+  recover-alpha-stage:
+    if: github.event_name == 'workflow_dispatch' && inputs.recover_alpha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ALPHA_RELEASE_SHA: ${{ vars.ALPHA_RELEASE_SHA }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: fa5b9bc45ce87a12c48746282e94f02613bece73
+          path: source
+          persist-credentials: false
+      - name: Reject incompatible recovery inputs
+        env:
+          RECOVERY_INPUTS_VALID: ${{ github.event_name == 'workflow_dispatch' && inputs.recover_alpha && !inputs.rehearsal && inputs.promote_tag == '' && inputs.validation_run == '' && !inputs.require_publish_approval && inputs.platforms == 'android-desktop' && github.ref == 'refs/heads/master' }}
+        run: test "$RECOVERY_INPUTS_VALID" = true
+      - run: python3 tools/ci/recover-alpha.py stage source recovery
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: alpha-recovery-inputs
+          path: recovery/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  recover-alpha-sign-manifest:
+    needs: recover-alpha-stage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: update-signing
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ALPHA_RELEASE_SHA: ${{ vars.ALPHA_RELEASE_SHA }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: fa5b9bc45ce87a12c48746282e94f02613bece73
+          path: source
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: alpha-recovery-inputs
+          path: recovery
+      - run: python3 tools/ci/recover-alpha.py check source recovery
+      - run: python3 source/tools/ci/sign-update-manifest.py install-minisign "$RUNNER_TEMP/minisign/minisign"
+      - name: Sign existing update manifest
+        env:
+          UPDATE_MANIFEST_KEY: ${{ secrets.UPDATE_MANIFEST_KEY }}
+        run: python3 source/tools/ci/sign-update-manifest.py sign recovery/manifest/update.json v0.3.0-alpha.1 --minisign "$RUNNER_TEMP/minisign/minisign"
+      - name: Sign appcast metadata for existing DMG
+        env:
+          SPARKLE_ED_KEY: ${{ secrets.SPARKLE_ED_KEY }}
+        run: python3 source/tools/ci/sparkle-appcast.py sign recovery/manifest/update.json recovery/dist recovery/manifest
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: alpha-recovery-signatures
+          path: |
+            recovery/manifest/update.json.minisig
+            recovery/manifest/appcast.xml
+          if-no-files-found: error
+
+  recover-alpha-publish:
+    needs: recover-alpha-sign-manifest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ALPHA_RELEASE_SHA: ${{ vars.ALPHA_RELEASE_SHA }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: fa5b9bc45ce87a12c48746282e94f02613bece73
+          path: source
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: alpha-recovery-inputs
+          path: recovery
+      - run: python3 tools/ci/recover-alpha.py check source recovery
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: alpha-recovery-signatures
+          path: recovery/manifest
+      - name: Adopt exact signed manifest and appcast
+        run: |
+          python3 source/tools/ci/sign-update-manifest.py adopt recovery/dist recovery/manifest v0.3.0-alpha.1 recovery/signing-status --repository "$GH_REPO" --commit fa5b9bc45ce87a12c48746282e94f02613bece73
+          python3 source/tools/ci/sparkle-appcast.py adopt recovery/dist recovery/manifest
+          python3 source/tools/ci/publish-release.py checksums recovery/dist v0.3.0-alpha.1
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: recovery/dist/SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: recovery/dist/SHA256SUMS
+      - name: Publish verified prerelease
+        run: |
+          python3 tools/ci/recover-alpha.py gate source recovery
+          python3 source/tools/ci/publish-release.py notes recovery/signing-status recovery/release-notes.md
+          python3 source/tools/ci/publish-release.py publish recovery/dist v0.3.0-alpha.1 recovery/release-notes.md
+
+  recover-alpha-verify-published:
+    needs: recover-alpha-publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: fa5b9bc45ce87a12c48746282e94f02613bece73
+          path: source
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: alpha-recovery-inputs
+          path: recovery
+      - run: python3 source/tools/ci/verify-public-release.py v0.3.0-alpha.1 "$GITHUB_SHA" "$GITHUB_REF" --update-record update-release.json --signing-directory recovery/signing-status
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: verified-update-record-${{ github.run_attempt }}

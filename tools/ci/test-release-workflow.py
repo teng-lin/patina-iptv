@@ -178,6 +178,8 @@ SECRET_NAMES = sorted(set(re.findall(r"\bsecrets\.([A-Z0-9_]+)", WORKFLOW.read_t
 # Package signing, then the update manifest's own key in its own environment.
 PACKAGE_SIGNING_JOBS = ("sign", "windows-sign")
 SIGNING_JOBS = (*PACKAGE_SIGNING_JOBS, "sign-manifest")
+RECOVERY_SIGNER = "recover-alpha-sign-manifest"
+RECOVERY_JOBS = {"recover-alpha-stage", RECOVERY_SIGNER, "recover-alpha-publish", "recover-alpha-verify-published"}
 ENVIRONMENTS = {"sign": "release", "windows-sign": "release", "sign-manifest": "update-signing"}
 
 
@@ -236,7 +238,7 @@ class Workflow(unittest.TestCase):
 
     def test_the_file_is_read_as_expected(self):
         self.assertEqual(set(self.jobs), {"plan", "tests", "windows-sign", "verify-windows", "verify-published", "package", "sign",
-                                          "manifest", "sign-manifest", "approve-publish", "publish"})
+                                          "manifest", "sign-manifest", "approve-publish", "publish"} | RECOVERY_JOBS)
         self.assertGreaterEqual(len(SECRET_NAMES), 20)
         for name in ("ANDROID_KEYSTORE_BASE64", "ANDROID_STORE_PASSWORD", "ANDROID_KEY_PASSWORD", "ANDROID_KEY_ALIAS",
                      "MACOS_CERTIFICATE_BASE64", "APPLE_APP_PASSWORD", "AZURE_CLIENT_SECRET", "IOS_PROFILE_BASE64"):
@@ -246,14 +248,14 @@ class Workflow(unittest.TestCase):
         for name, text in self.jobs.items():
             code = without_comments(text)
             with self.subTest(job=name):
-                self.assertEqual("environment:" in code, name in (*SIGNING_JOBS, "approve-publish"))
-                self.assertEqual("secrets" in code.replace("AZURE_* secrets", ""), name in SIGNING_JOBS)
+                self.assertEqual("environment:" in code, name in (*SIGNING_JOBS, RECOVERY_SIGNER, "approve-publish"))
+                self.assertEqual("secrets" in code.replace("AZURE_* secrets", ""), name in (*SIGNING_JOBS, RECOVERY_SIGNER))
         head = WORKFLOW.read_text().split("\njobs:\n")[0]
         self.assertNotIn("secrets.", head)
 
     def test_secrets_are_only_read_by_name_inside_expressions(self):
         """No `secrets: inherit`, `toJSON(secrets)` or `secrets[...]`, which this test could not follow."""
-        for job in SIGNING_JOBS:
+        for job in (*SIGNING_JOBS, RECOVERY_SIGNER):
             code = without_comments(self.jobs[job]).replace("AZURE_* secrets", "")
             outside = EXPRESSION.sub("", code)
             self.assertNotIn("secrets", outside, job)
@@ -509,7 +511,8 @@ class Workflow(unittest.TestCase):
             self.assertIn(f'python3 tools/ci/{step} "$TAG" "$GITHUB_SHA"', publish)
         # The publication rights stay in the one job that has no signing secret.
         self.assertNotIn("environment:", publish)
-        self.assertEqual(without_comments(WORKFLOW.read_text()).count("contents: write"), 1)
+        self.assertEqual({name for name, job in self.jobs.items() if "contents: write" in without_comments(job)},
+                         {"publish", "recover-alpha-publish"})
         # The manifest is built for every publication, with the same gate.
         self.assertEqual(re.search(r"^    if: (.*)$", self.jobs["manifest"], re.M)[1], condition.split(" && needs.manifest.result")[0])
         self.assertEqual(re.search(r"^      TAG: \$\{\{(.*)\}\}$", self.jobs["manifest"], re.M)[1], tag)
@@ -626,7 +629,7 @@ class Workflow(unittest.TestCase):
         # The update manifest key and Sparkle's own appcast key, nothing else.
         self.assertEqual(set(re.findall(r"\bsecrets\.([A-Z0-9_]+)", job)), {"UPDATE_MANIFEST_KEY", "SPARKLE_ED_KEY"})
         for name, text in self.jobs.items():
-            if name != "sign-manifest":
+            if name not in ("sign-manifest", RECOVERY_SIGNER):
                 self.assertNotIn("UPDATE_MANIFEST_KEY", text, name)
                 self.assertNotIn("SPARKLE_ED_KEY", text, name)
         appcast = self.step("sign-manifest", "sparkle-appcast.py sign ")
@@ -670,6 +673,37 @@ class Workflow(unittest.TestCase):
         promoted = run(**MANUAL)
         promoted["needs"]["plan"]["outputs"] = {"commit": "a" * 40}
         self.assertEqual(render(evaluate(values["PROMOTED_COMMIT"], promoted)), "a" * 40)
+
+    def test_recovery_only_stages_from_explicit_master_dispatch(self):
+        job = self.jobs["recover-alpha-stage"]
+        gate = re.search(r"RECOVERY_INPUTS_VALID: \$\{\{(.*?)\}\}", job)[1]
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.recover_alpha", job)
+        self.assertLess(job.index('test "$RECOVERY_INPUTS_VALID" = true'), job.index("recover-alpha.py stage"))
+        contexts = run(**MANUAL)
+        contexts["inputs"].update(recover_alpha=True, promote_tag="", validation_run="")
+        self.assertTrue(truthy(evaluate(gate, contexts)))
+        for key, value in (("rehearsal", True), ("recover_alpha", False), ("promote_tag", "v9.8.7"),
+                           ("validation_run", "123"), ("require_publish_approval", True), ("platforms", "all")):
+            with self.subTest(key=key):
+                changed = {**contexts, "inputs": {**contexts["inputs"], key: value}}
+                self.assertFalse(truthy(evaluate(gate, changed)))
+        for ref in ("refs/heads/develop/0.3.0", "refs/tags/v0.3.0-alpha.1"):
+            self.assertFalse(truthy(evaluate(gate, {**contexts, "github": {**contexts["github"], "ref": ref}})))
+        self.assertFalse(truthy(evaluate(gate, {**contexts, "github": {**contexts["github"], "event_name": "push"}})))
+        self.assertIn("if: ${{ !inputs.recover_alpha }}", self.jobs["plan"])
+        for job, upstream in ((RECOVERY_SIGNER, "recover-alpha-stage"), ("recover-alpha-publish", RECOVERY_SIGNER),
+                              ("recover-alpha-verify-published", "recover-alpha-publish")):
+            self.assertIn(f"needs: {upstream}", self.jobs[job])
+            self.assertNotIn("always()", without_comments(self.jobs[job]))
+        signer = self.jobs[RECOVERY_SIGNER]
+        self.assertIn("name: update-signing", signer)
+        self.assertEqual(set(re.findall(r"\bsecrets\.([A-Z0-9_]+)", signer)), {"UPDATE_MANIFEST_KEY", "SPARKLE_ED_KEY"})
+        self.assertNotIn("id-token", signer)
+        self.assertLess(signer.index("recover-alpha.py check"), signer.index("secrets.UPDATE_MANIFEST_KEY"))
+        publish = self.jobs["recover-alpha-publish"]
+        self.assertLess(publish.index("sign-update-manifest.py adopt"), publish.index("publish-release.py checksums"))
+        self.assertLess(publish.index("attest-build-provenance"), publish.index("publish-release.py publish"))
+        self.assertIn("verify-public-release.py", self.jobs["recover-alpha-verify-published"])
 
     def test_the_signed_manifest_joins_the_release_before_its_checksums(self):
         publish = self.jobs["publish"]
