@@ -154,19 +154,36 @@ while IFS='|' read -r slot workflow selector; do
         grep -Fq "\`$selector\` showing never happened" "$omitted.log"
     done
 done <<'LIBRARY_SLOTS'
-backup|backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library|id:tsx-backup >> id:restore-review >> id:backup-schedule
+renderBackup|backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library|id:tsx-backup >> id:restore-review >> id:backup-schedule
 renderPlaylists|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
 renderPlaylistsModal|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
-wizard|desktop_workflows::wizard_entry_add_back_and_cancellation|id:tsx-wizard >> id:wizard-welcome
+renderWizard|desktop_workflows::wizard_entry_add_back_and_cancellation|id:tsx-wizard >> id:wizard-welcome
 renderGuideRepair|foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback|id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-pilot-panel
 renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
 guideSources|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 guideSourcesModal|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 LIBRARY_SLOTS
 
+# Keep the retired window's actual typed command in JS after its view is gone.
+# The normal Lab and mobile bundles never import this fixture.
+peer_library_dir="$dir/peer-library"
+mkdir -p "$peer_library_dir/test-fixtures"
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$peer_library_dir/"
+cp mixed/test-fixtures/PeerLibraryProbe.tsx "$peer_library_dir/test-fixtures/"
+sed -e '/^import { nativeModule }/a\
+import { peerLibraryProbes } from "./test-fixtures/PeerLibraryProbe";
+' -e '/^mount(() => {/a\
+  const peerLibrary = peerLibraryProbes();
+' -e 's/{renderBackup}/{peerLibrary.backup}/; s/{renderWizard}/{peerLibrary.wizard}/' \
+    mixed/Lab.tsx >"$peer_library_dir/Lab.tsx"
+"$cli" build "$peer_library_dir/Lab.tsx" -o "$peer_library_dir/bundle"
+PATINA_LAB_SLOTS=1 PATINA_PEER_LIBRARY_REPLAY=1 PATINA_MIXED_BUNDLE="$peer_library_dir/bundle/bundle.js" \
+    "$bin" --exact desktop_workflows::peer_wizard_renderer_is_window_local_and_rejects_a_retired_mount \
+    desktop_workflows::peer_backup_renderer_is_window_local_and_rejects_a_retired_mount --test-threads=1
+
 # The mobile entry is also valid with its optional library slots omitted.
 # Run the same journeys with the native control assertions enabled.
-sed -E '/^[[:space:]]*(backup|guideSources|guideSourcesModal|wizard)=\{$/,/^[[:space:]]*\}$/d; /render(GuideInspect|GuideRepair|Playlists|PlaylistsModal)=/d' \
+sed -E '/^[[:space:]]*(guideSources|guideSourcesModal)=\{$/,/^[[:space:]]*\}$/d; /render(Backup|GuideInspect|GuideRepair|Playlists|PlaylistsModal|Wizard)=/d' \
     mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
 "$cli" build "$library_dir/ios/Screens.tsx" -o "$library_dir/native-library"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library/bundle.js" \

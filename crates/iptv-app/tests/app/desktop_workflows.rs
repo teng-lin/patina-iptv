@@ -3753,6 +3753,164 @@ fn number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx() {
     );
 }
 
+#[cfg(feature = "mixed-pilot")]
+const LIBRARY_WINDOWS: [&str; 4] = [
+    "id:app-ui",
+    "id:auxiliary-player-1",
+    "id:auxiliary-player-2",
+    "id:auxiliary-player-3",
+];
+
+#[cfg(feature = "mixed-pilot")]
+fn open_library_peers(app: &mut Headless) {
+    for window in &LIBRARY_WINDOWS[1..] {
+        step(app.press_key("mod+n"));
+        step(app.wait_for(&format!("{window} >> id:guide-ui")));
+    }
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn replace_library_peer(app: &mut Headless) -> &'static str {
+    step(app.press_window_close("player-window-1"));
+    step(app.wait_for_gone(LIBRARY_WINDOWS[1], Duration::from_secs(5)));
+    // New Window uses the only free surface while the other panels keep
+    // their original window owners.
+    step(app.press_key("mod+n"));
+    let replacement = "id:auxiliary-player-4";
+    step(app.wait_for(&format!("{replacement} >> id:guide-ui")));
+    replacement
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn save_peer_library_action(app: &mut Headless, window: &str) {
+    if std::env::var_os("PATINA_PEER_LIBRARY_REPLAY").is_some() {
+        step(app.press(&format!("{window} >> id:save-library-action")));
+        step(app.wait_for(&format!("{window} >> id:saved-library-action")));
+    }
+}
+
+#[cfg(feature = "mixed-pilot")]
+fn replay_peer_library_action(app: &mut Headless, replacement: &str) {
+    if std::env::var_os("PATINA_PEER_LIBRARY_REPLAY").is_some() {
+        step(app.press(&format!("{replacement} >> id:replay-library-action")));
+        step(app.wait_for(&format!("{replacement} >> id:replayed-library-action")));
+    }
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn peer_wizard_renderer_is_window_local_and_rejects_a_retired_mount() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    open_library_peers(app);
+
+    let pick = |window: &str| {
+        format!("{window} >> id:tsx-wizard >> id:wizard-source-picker >> id:wizard-source-back")
+    };
+    let form = |window: &str| format!("{window} >> id:wizard-form >> id:wizard-source-type");
+    let open = |app: &mut Headless, window: &str| {
+        open_window_rail_item(app, window, "Settings");
+        step(app.press(&format!("{window} >> id:page-playlists")));
+        step(app.press(&format!(
+            "{window} >> id:settings-content >> text:Add a playlist"
+        )));
+        step(app.press(&form(window)));
+        step(app.wait_for(&pick(window)));
+    };
+    let [main, retired, neighbor, _] = LIBRARY_WINDOWS;
+    for window in [main, retired, neighbor] {
+        open(app, window);
+    }
+    save_peer_library_action(app, retired);
+    let replacement = replace_library_peer(app);
+    open(app, replacement);
+    replay_peer_library_action(app, replacement);
+
+    // A fresh action must still work on the replacement. The other pickers
+    // retain both their screen and their original controls across that action.
+    let main_back = app.screen().id(&pick(main)).unwrap();
+    let neighbor_back = app.screen().id(&pick(neighbor)).unwrap();
+    step(app.press(&pick(replacement)));
+    step(app.wait_for(&form(replacement)));
+    assert_eq!(app.screen().id(&pick(main)).unwrap(), main_back);
+    assert_eq!(app.screen().id(&pick(neighbor)).unwrap(), neighbor_back);
+    step(app.press(&pick(main)));
+    step(app.wait_for(&form(main)));
+    assert_eq!(app.screen().id(&pick(neighbor)).unwrap(), neighbor_back);
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn peer_backup_renderer_is_window_local_and_rejects_a_retired_mount() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let archives = ["main", "retired", "neighbor", "replacement"]
+        .map(|name| home.path().join(format!("{name}.patinabackup")));
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    open_library_peers(app);
+
+    let [main, retired, neighbor, _] = LIBRARY_WINDOWS;
+    let settings = |app: &mut Headless, window: &str| {
+        open_window_rail_item(app, window, "Settings");
+        step(app.wait_for(&format!(
+            "{window} >> id:settings-content >> text:Restore a backup"
+        )));
+    };
+    settings(app, main);
+    step(app.on_pick_save_path(Some(archives[0].clone())));
+    app.answer_dialogs_myself();
+    step(app.press(&format!("{main} >> id:settings-content >> text:Back up")));
+    step(app.wait_for_dialog("Back up Patina", Duration::from_secs(5)));
+    step(app.answer_dialog(nsh_testing::DialogAnswer::Press("Choose file…".to_owned())));
+    step(app.wait_for_within("text:Backup saved", Duration::from_secs(20)));
+    for archive in &archives[1..] {
+        std::fs::copy(&archives[0], archive).unwrap();
+    }
+
+    let review = |window: &str| format!("{window} >> id:tsx-backup >> id:restore-review");
+    let cancel = |window: &str| format!("{} >> id:backup-cancel", review(window));
+    let open = |app: &mut Headless, window: &str, index: usize| {
+        step(app.on_pick_paths(vec![archives[index].clone()]));
+        step(app.press(&format!(
+            "{window} >> id:settings-content >> text:Restore a backup"
+        )));
+        step(app.wait_for(&format!("{window} >> id:settings-editor")));
+        step(app.press_key("down"));
+        step(app.press_key("enter"));
+        step(app.wait_for(&cancel(window)));
+        let name = archives[index].file_name().unwrap().to_str().unwrap();
+        step(app.wait_for(&format!("{} >> text:{name}", review(window))));
+    };
+
+    open(app, main, 0);
+    settings(app, retired);
+    open(app, retired, 1);
+    settings(app, neighbor);
+    open(app, neighbor, 2);
+    save_peer_library_action(app, retired);
+    let replacement = replace_library_peer(app);
+    settings(app, replacement);
+    open(app, replacement, 3);
+    replay_peer_library_action(app, replacement);
+
+    let main_cancel = app.screen().id(&cancel(main)).unwrap();
+    let neighbor_cancel = app.screen().id(&cancel(neighbor)).unwrap();
+    step(app.press(&cancel(replacement)));
+    step(app.wait_for_gone(&review(replacement), Duration::from_secs(5)));
+    assert_eq!(app.screen().id(&cancel(main)).unwrap(), main_cancel);
+    assert_eq!(app.screen().id(&cancel(neighbor)).unwrap(), neighbor_cancel);
+    step(app.press(&cancel(main)));
+    step(app.wait_for_gone(&review(main), Duration::from_secs(5)));
+    assert_eq!(app.screen().id(&cancel(neighbor)).unwrap(), neighbor_cancel);
+}
+
 #[test]
 fn wizard_entry_add_back_and_cancellation() {
     let Some(_home) = isolated!() else { return };

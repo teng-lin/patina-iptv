@@ -93,6 +93,8 @@ editors=(
 )
 playlist_navigation=combined_playlists::guide_playlist_checkbox_keeps_a_second_press_during_the_first_save
 lab=(
+    desktop_workflows::peer_wizard_renderer_is_window_local_and_rejects_a_retired_mount
+    desktop_workflows::peer_backup_renderer_is_window_local_and_rejects_a_retired_mount
     "${editors[@]}"
     keyboard_remote_settings::a_d_pad_shows_remote_settings_with_every_key
     "$playlist_navigation"

@@ -39,8 +39,9 @@ impl Panel for Model {
     }
 }
 
-pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
+pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<BackupFrame> {
     Sessions::bind(surface, model, Some(touch));
+    Sessions::<Model>::frame(surface as u32)
 }
 
 fn dispatch(command: BackupCommand) -> bool {
@@ -65,10 +66,6 @@ pub struct BackupPilot;
 
 #[module]
 impl BackupPilot {
-    pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<BackupFrame> {
-        Sessions::<Model>::frame(surface)
-    }
-
     pub fn send(command: BackupCommand, _cx: &mut ModuleCx) {
         dispatch(command);
     }

@@ -439,13 +439,17 @@ impl BackupStore {
         let notices = Rc::clone(&deps.notices);
         let on_settings_changed = Rc::clone(&deps.hooks.on_settings_changed);
         deps.tasks.spawn(Box::pin(async move {
-            if !self.owner.is_live() {
+            let concurrent_reviews = cfg!(feature = "mixed-screens");
+            if !self.owner.is_live()
+                || (concurrent_reviews && self.review.get_untracked().is_some())
+            {
                 return;
             }
             let Some(session) = port.begin_backup() else {
                 return;
             };
-            if port.restore_is_pending() {
+            let replacing = port.restore_is_pending();
+            if replacing {
                 let can_replace = self.pickers.get_untracked().open;
                 let action = port.pending_restore_dialog(can_replace).await;
                 if !self.owner.is_live() {
@@ -493,9 +497,26 @@ impl BackupStore {
                 }
                 return;
             }
+            // A first review holds no library-wide operation lease while the
+            // user decides. A replacement keeps the lease covering the pending
+            // restore the user explicitly chose to replace.
+            let session = (!concurrent_reviews || replacing).then_some(session);
             if !self.confirm_review(file.name.take()).await || !self.owner.is_live() {
                 return;
             }
+            let session = match session {
+                Some(authorized_replacement) => authorized_replacement,
+                None => {
+                    let Some(session) = port.begin_backup() else {
+                        return;
+                    };
+                    if port.restore_is_pending() {
+                        notices.notify(StoreNotice::BackupReviewSuperseded);
+                        return;
+                    }
+                    session
+                }
+            };
             notices.notify(StoreNotice::BackupChecking);
             let outcome = session.stage_restore(file.payload).await;
             if !self.owner.is_live() {

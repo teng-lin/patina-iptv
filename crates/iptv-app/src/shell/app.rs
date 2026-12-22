@@ -1586,7 +1586,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 wizard_view::mixed_layer(
-                    crate::mixed::wizard_slot(surface),
+                    crate::mixed::wizard_renderer(),
                     move |model| crate::mixed::bind_wizard(surface, model, touch),
                     wizard,
                     kit,
@@ -1606,7 +1606,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 backup::mixed_layer(
-                    crate::mixed::backup_slot(surface),
+                    crate::mixed::backup_renderer(),
                     move |model| crate::mixed::bind_backup(surface, model, touch),
                     covered,
                     backup,

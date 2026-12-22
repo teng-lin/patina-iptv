@@ -922,7 +922,7 @@ export interface MixedRootProps extends ComponentHostProps {
   renderChannelPickerTitle?: (value: PickerChromeFrame) => JSX.Element;
   renderChannelPickerActions?: (value: PickerChromeFrame) => JSX.Element;
   renderSettings?: (value: SettingsSurface) => JSX.Element;
-  backup?: JSX.Element;
+  renderBackup?: (value: BackupFrame) => JSX.Element;
   deviceSync?: JSX.Element;
   favoritesHeader?: JSX.Element;
   favoritesMenu?: JSX.Element;
@@ -950,7 +950,7 @@ export interface MixedRootProps extends ComponentHostProps {
   renderPlaylists?: (value: PlaylistsFrame) => JSX.Element;
   renderPlaylistsModal?: (value: PlaylistsFrame) => JSX.Element;
   remoteEditor?: JSX.Element;
-  wizard?: JSX.Element;
+  renderWizard?: (value: WizardFrame) => JSX.Element;
   quitDialog?: JSX.Element;
   recoveryDialog?: JSX.Element;
   organizationHeader?: JSX.Element;
@@ -992,7 +992,6 @@ export interface NativeGuideGridProps extends ComponentHostProps {
 export declare const NativeGuideGrid: ((props: NativeGuideGridProps) => JSX.Element);
 
 export interface BackupPilotModule {
-  frame(surface: number): Promise<Accessor<BackupFrame>>;
   send(command: BackupCommand): void;
 }
 
@@ -1141,7 +1140,6 @@ export interface UpdatesPilotModule {
 export declare const UpdatesPilot: UpdatesPilotModule;
 
 export interface WizardPilotModule {
-  frame(surface: number): Promise<Accessor<WizardFrame>>;
   send(command: WizardCommand): void;
 }
 

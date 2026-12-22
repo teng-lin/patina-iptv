@@ -1,6 +1,6 @@
 // Experimental screens are exercised separately from the desktop Settings build.
 import { nativeModule } from "nsh";
-import { Backup } from "./Backup";
+import { renderBackup } from "./Backup";
 import { CustomGroups, customGroupsFrame } from "./CustomGroups";
 import { DeviceSync } from "./DeviceSync";
 import { guideInspectChrome } from "./GuideInspect";
@@ -17,7 +17,7 @@ import { Confirmation } from "./Confirmation";
 import { chooserSlot } from "./Chooser";
 import { Sports, sportsFrame } from "./Sports";
 import { Updates } from "./Updates";
-import { Wizard } from "./Wizard";
+import { renderWizard } from "./Wizard";
 import { organizationChrome } from "./Organization";
 import { favoritesChrome } from "./Favorites";
 import { searchChromeRenderers } from "./Search";
@@ -27,7 +27,6 @@ import { Window } from "nsh/desktop";
 import { MixedRoot, SettingsBridge, settingsRenderer } from "./Settings";
 
 const {
-  BackupPilot,
   ChooserPilot,
   DeviceSyncPilot,
   DialogPilot,
@@ -39,16 +38,13 @@ const {
   RemoteEditorPilot,
   SearchPilot,
   UpdatesPilot,
-  WizardPilot,
   NativeGuideGrid,
   NativeChannelList,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 const customGroups = await customGroupsFrame();
 const [
-  backupMain,
   deviceSyncMain,
   remoteEditor,
-  wizardMain,
   favoritesMain, favoritesPeer, favoritesPeer2, favoritesPeer3,
   organizationMain, organizationPeer, organizationPeer2, organizationPeer3,
   chooserMain, leaveMain, chooserPeer, leavePeer,
@@ -86,10 +82,8 @@ const [
   peerRail2,
   peerRail3,
 ] = await Promise.all([
-  BackupPilot.frame(0),
   DeviceSyncPilot.frame(0),
   RemoteEditorPilot.frame(),
-  WizardPilot.frame(0),
   FavoritesPilot.frame(0), FavoritesPilot.frame(1),
   FavoritesPilot.frame(2), FavoritesPilot.frame(3),
   OrganizationPilot.frame(0), OrganizationPilot.frame(1), OrganizationPilot.frame(2), OrganizationPilot.frame(3),
@@ -152,13 +146,13 @@ mount(() => {
     <>
       <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
       <MixedRoot
-        backup={<View testID="tsx-backup" style={{ flex: 1 }}>{() => Backup(backupMain())}</View>}
+        renderBackup={renderBackup}
         customGroups={<View>{() => CustomGroups(customGroups())}</View>}
         deviceSync={<View testID="tsx-device-sync" style={{ flex: 1 }}>{() => DeviceSync(deviceSyncMain())}</View>}
         renderGuideRepair={guideRepairChrome}
         renderPlaylists={playlistsHeaderChrome}
         renderPlaylistsModal={playlistsModalChrome}
-        wizard={<View testID="tsx-wizard" style={{ flex: 1 }}>{() => Wizard(wizardMain())}</View>}
+        renderWizard={renderWizard}
         renderGuideAssignTitle={guidePicker.title}
         renderGuideAssignActions={guidePicker.actions}
         renderChannelPickerTitle={channelPicker.title}

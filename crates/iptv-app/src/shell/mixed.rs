@@ -46,6 +46,8 @@ mod updates;
 #[cfg(feature = "mixed-screens")]
 mod wizard;
 
+#[cfg(feature = "mixed-screens")]
+use crate::library_ui::{backup as backup_view, wizard_view};
 use settings::SettingsBridge;
 
 use nsh_core::prelude::*;
@@ -131,7 +133,7 @@ pub struct MixedRootProps {
         Prop<Option<Renderer<crate::kit::picker_chrome::PickerChromeFrame>>>,
     pub render_settings: Prop<Option<Renderer<SettingsSurface>>>,
     #[cfg(feature = "mixed-screens")]
-    pub backup: Prop<Option<Slot>>,
+    pub render_backup: Prop<Option<Renderer<backup_view::model::BackupFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub device_sync: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -187,7 +189,7 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub remote_editor: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub wizard: Prop<Option<Slot>>,
+    pub render_wizard: Prop<Option<Renderer<wizard_view::model::WizardFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub quit_dialog: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -625,15 +627,17 @@ pub(crate) fn recordings_renderer() -> Option<Prop<Option<Renderer<recordings::F
 #[cfg(feature = "mixed-screens")]
 pub(crate) use backup::bind as bind_backup;
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn backup_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
-    primary_slot(surface, |p| p.backup)
+pub(crate) fn backup_renderer() -> Option<crate::library_ui::backup::BackupRenderer> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_backup))
 }
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) use wizard::bind as bind_wizard;
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn wizard_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
-    primary_slot(surface, |p| p.wizard)
+pub(crate) fn wizard_renderer() -> Option<crate::library_ui::wizard_view::WizardRenderer> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_wizard))
 }
 
 #[cfg(feature = "mixed-screens")]

@@ -11,7 +11,7 @@ from unittest import mock
 
 import build_ios
 from mixed.mobile_library import (
-    DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS,
+    DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, LIBRARY_RENDERER_MARKERS, MOBILE_MARKERS, MOBILE_PILOTS, MOBILE_SLOTS, NAVIGATION_SLOTS,
 )
 
 
@@ -132,7 +132,7 @@ class ArtifactIdentity(unittest.TestCase):
             "renderGuideRepair; renderPlaylists; renderPlaylistsModal; "
             "renderGuideAssignTitle; renderGuideAssignActions; "
             "renderChannelPickerTitle; renderChannelPickerActions; "
-            + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
+            + "; ".join((*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
         )
         with tempfile.TemporaryDirectory() as scratch:
             bundle = Path(scratch)

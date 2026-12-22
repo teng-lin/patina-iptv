@@ -293,6 +293,38 @@ fn backup_restore_review_schedule_and_cancel_flows() {
     });
 }
 
+#[cfg(feature = "mixed-screens")]
+#[test]
+fn backup_review_preserves_a_restore_scheduled_while_waiting() {
+    with_store(|_owner, store, state, tasks| {
+        store.request_restore();
+        let review = store.review_id().unwrap();
+        store.request_restore();
+        assert_eq!(store.review_id(), Some(review));
+        state.restore_pending.set(true);
+        assert!(store.choose(review, RestoreChoice::Schedule));
+        tasks.poll_all();
+        assert!(!store.is_open());
+        assert_eq!(
+            state
+                .calls
+                .borrow()
+                .iter()
+                .filter(|call| *call == "begin_backup")
+                .count(),
+            2,
+            "confirmation must reacquire the runtime operation lease"
+        );
+        assert!(!state.calls.borrow().iter().any(|c| c == "stage_restore"));
+        assert!(
+            state
+                .notices
+                .borrow()
+                .contains(&StoreNotice::BackupReviewSuperseded)
+        );
+    });
+}
+
 #[test]
 fn backup_stale_review_buttons_cannot_answer_a_reopened_file() {
     with_store(|_owner, store, state, tasks| {

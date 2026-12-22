@@ -2,7 +2,7 @@
 // Mounts primary surface 0 only, with no desktop Window, no peer surfaces, and
 // no desktop-only guide or channel host slots.
 import { mount, nativeModule, View } from "nsh";
-import { Backup } from "./Backup";
+import { renderBackup } from "./Backup";
 import { CustomGroups, customGroupsFrame } from "./CustomGroups";
 import { MenuBody } from "./Menu";
 import { Rail, railFrame } from "./Rail";
@@ -14,27 +14,25 @@ import { playlistsHeaderChrome, playlistsModalChrome } from "./Playlists";
 import { recordingsChrome } from "./Recordings";
 import { RemoteEditor } from "./RemoteEditor";
 import { Sports, sportsFrame } from "./Sports";
-import { Wizard } from "./Wizard";
+import { renderWizard } from "./Wizard";
 import { searchChromeRenderers } from "./Search";
 import type { MenuCommand, RemoteEditorCommand, SearchCommand } from "./native";
 import { editorFor } from "./TextEditor";
 import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
-  BackupPilot, GuideSourcesPilot, MenuPilot,
-  MixedRoot, RemoteEditorPilot, SearchPilot, WizardPilot,
+  GuideSourcesPilot, MenuPilot,
+  MixedRoot, RemoteEditorPilot, SearchPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
 export async function mountMobileScreens() {
   const [
-    backup, guideSources, wizard,
+    guideSources,
     sportsMain, mainSettings,
     customGroups, remoteEditor,
     rail, menu, playlistMenu,
   ] = await Promise.all([
-    BackupPilot.frame(0),
     GuideSourcesPilot.frame(0),
-    WizardPilot.frame(0),
     sportsFrame(0),
     SettingsBridge.frame(0),
     customGroupsFrame(),
@@ -57,11 +55,7 @@ export async function mountMobileScreens() {
         rail={<View style={{ flex: 1 }}>{() => Rail(rail())}</View>}
         menu={<View testID="tsx-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(menu(), sendMenu)}</View>}
         playlistMenu={<View testID="tsx-playlist-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(playlistMenu(), sendPlaylistMenu)}</View>}
-        backup={
-          <View testID="tsx-backup" style={{ flex: 1 }}>
-            {() => Backup(backup())}
-          </View>
-        }
+        renderBackup={renderBackup}
         renderGuideInspect={guideInspectChrome}
         renderGuideRepair={guideRepairChrome}
         guideSources={
@@ -74,11 +68,7 @@ export async function mountMobileScreens() {
         }
         renderPlaylists={playlistsHeaderChrome}
         renderPlaylistsModal={playlistsModalChrome}
-        wizard={
-          <View testID="tsx-wizard" style={{ flex: 1 }}>
-            {() => Wizard(wizard())}
-          </View>
-        }
+        renderWizard={renderWizard}
         renderGuideAssignTitle={guide.title}
         renderGuideAssignActions={guide.actions}
         renderChannelPickerTitle={channel.title}

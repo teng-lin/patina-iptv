@@ -10,20 +10,22 @@ LIBRARY_PILOTS = (
     "PlaylistsPilot", "WizardPilot",
 )
 LIBRARY_SLOTS = {
-    "backup": "tsx-backup",
+    "renderBackup": "tsx-backup",
     "renderGuideInspect": "tsx-guide-inspect",
     "renderGuideRepair": "tsx-guide-repair",
     "guideSources": "tsx-guide-sources",
     "guideSourcesModal": "tsx-guide-sources-modal",
     "renderPlaylists": "tsx-playlists",
     "renderPlaylistsModal": "tsx-playlists-modal",
-    "wizard": "tsx-wizard",
+    "renderWizard": "tsx-wizard",
 }
 LIBRARY_RENDERER_MARKERS = (
+    "renderBackup",
     "renderGuideInspect",
     "renderGuideRepair",
     "renderPlaylists",
     "renderPlaylistsModal",
+    "renderWizard",
 )
 LIBRARY_MARKERS = (*LIBRARY_PILOTS, *LIBRARY_RENDERER_MARKERS, *LIBRARY_SLOTS.values())
 LIBRARY_PEER_MARKERS = ("peerGuideInspect", "peerGuideSources")
@@ -70,14 +72,16 @@ MOBILE_VIEW_SLOTS = {
     if slot not in LIBRARY_RENDERER_MARKERS and slot not in EDITOR_RENDERER_PROPS
 }
 LIBRARY_RENDERER_PROPS = (
+    "renderBackup={renderBackup}",
     "renderGuideInspect={guideInspectChrome}",
     "renderGuideRepair={guideRepairChrome}",
     "renderPlaylists={playlistsHeaderChrome}",
     "renderPlaylistsModal={playlistsModalChrome}",
+    "renderWizard={renderWizard}",
 )
 LIBRARY_FRAME_PILOTS = tuple(
     pilot for pilot in LIBRARY_PILOTS
-    if pilot not in ("GuideInspectPilot", "GuideRepairPilot", "PlaylistsPilot")
+    if pilot not in ("BackupPilot", "GuideInspectPilot", "GuideRepairPilot", "PlaylistsPilot", "WizardPilot")
 )
 MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *NAVIGATION_PILOTS)
 MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.values())
