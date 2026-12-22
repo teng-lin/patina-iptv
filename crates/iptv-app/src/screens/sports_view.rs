@@ -273,6 +273,7 @@ fn wide_content(
     #[cfg(feature = "mixed-screens")] mounted: Option<MountedRenderers>,
 ) -> View {
     let layout = preview.layout;
+    let has_content = computed(move || has_timeline_content(store));
     view()
         .flex_1()
         .min_h(px(0.0))
@@ -310,19 +311,18 @@ fn wide_content(
                     view()
                         .flex_1()
                         .min_w(px(0.0))
-                        .child(timeline::next_schedule_line(store, touch, size))
-                        .child(
-                            when(
-                                move || has_timeline_content(store),
-                                move || timeline::grid(store, kit, touch, size),
-                            )
-                            .otherwise(move || {
-                                when(
-                                    move || store.hub_header().next_schedule.is_none(),
-                                    move || empty(store, size),
-                                )
-                            }),
-                        ),
+                        .child(schedule_body(
+                            store,
+                            touch,
+                            size,
+                            move || !has_content.get(),
+                            #[cfg(feature = "mixed-screens")]
+                            mounted.map(|m| (m.renderers.header, m.model, m.frame)),
+                        ))
+                        .child(when(
+                            move || has_content.get(),
+                            move || timeline::grid(store, kit, touch, size),
+                        )),
                 ),
         )
 }
@@ -330,6 +330,78 @@ fn wide_content(
 fn has_timeline_content(store: SportsStore) -> bool {
     let group = store.focus().group;
     !store.group_events(&group).is_empty() || !store.absences(&group).is_empty()
+}
+
+/// The header and schedule body use the same mounted Sports frame. The native
+/// schedule still owns the grid/list and decides when its body is empty.
+fn schedule_body(
+    store: SportsStore,
+    touch: TouchHook,
+    size: Scale,
+    empty_content: impl Fn() -> bool + Copy + 'static,
+    #[cfg(feature = "mixed-screens")] chrome: Option<HeaderRenderer>,
+) -> AnyElement {
+    let show_empty = move || empty_content() && store.hub_header().next_schedule.is_none();
+    let native = move || {
+        view()
+            .child(timeline::next_schedule_line(store, touch, size))
+            .child(when(show_empty, move || empty(store, size)))
+    };
+    #[cfg(feature = "mixed-screens")]
+    if let Some((render, model, frame)) = chrome {
+        return when(
+            move || render.get().is_some() && model.host_eligible(),
+            move || {
+                view().flex_shrink_0().child(dynamic(move || {
+                    let render = render.get()?;
+                    let f = frame.get();
+                    if f.mount == 0 || !f.visible {
+                        return None;
+                    }
+                    let empty_message = if show_empty() {
+                        if f.empty_message.is_empty() {
+                            empty_state_text(store)
+                        } else {
+                            f.empty_message
+                        }
+                    } else {
+                        String::new()
+                    };
+                    if empty_message.is_empty() && f.next_schedule.is_none() {
+                        return None;
+                    }
+                    let mark = Mark::of(
+                        f.next_schedule.as_ref().is_some_and(|line| line.selected),
+                        true,
+                    );
+                    let body = model::pilot::SportsFrame {
+                        surface: f.surface,
+                        mount: f.mount,
+                        version: f.version,
+                        visible: f.visible,
+                        empty_message,
+                        next_schedule: f.next_schedule,
+                        body_style: Some(model::pilot::SportsBodyStyle {
+                            scale: size.get(),
+                            title_size: size.text_px(HEADER_TITLE).0,
+                            control_size: size.text_px(LIST_ITEM).0,
+                            control_height: control_height(size).0,
+                            font_family: SANS.to_owned(),
+                            control_background: format!("#{:08X}", u32::from(mark.bg())),
+                            control_color: format!("#{:08X}", u32::from(mark.text())),
+                        }),
+                        ..model::pilot::SportsFrame::default()
+                    };
+                    Some(
+                        render.render(format!("sports-body:{}:{}", body.surface, body.mount), body),
+                    )
+                }))
+            },
+        )
+        .otherwise(native)
+        .into_element();
+    }
+    native().into_element()
 }
 
 fn navigation_slot(
@@ -1110,6 +1182,17 @@ fn fixture_consent(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, 
         )
 }
 
+fn control_height(size: Scale) -> Points {
+    let height = size.px(40.0);
+    if crate::kit::layout::sports_agenda()
+        || crate::wiring::device::handheld(crate::wiring::device::host().form_factor)
+    {
+        height.max(px(TOUCH))
+    } else {
+        height
+    }
+}
+
 fn control(
     size: Scale,
     touch: TouchHook,
@@ -1120,16 +1203,7 @@ fn control(
     let selected = focused.clone();
     let mark = computed(move || Mark::of(focused(), true));
     view()
-        .min_h(move || {
-            let height = size.px(40.0);
-            if crate::kit::layout::sports_agenda()
-                || crate::wiring::device::handheld(crate::wiring::device::host().form_factor)
-            {
-                height.max(px(TOUCH))
-            } else {
-                height
-            }
-        })
+        .min_h(move || control_height(size))
         .px(move || size.px(12.0))
         .py(move || size.px(4.0))
         .justify_center()

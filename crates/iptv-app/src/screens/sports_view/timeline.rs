@@ -1065,6 +1065,31 @@ pub(super) fn schedule_line_control(
     matches!(control, SportsControl::Next(key) if next_schedule.is_some_and(|(_, event)| event.key == *key))
 }
 
+pub(super) fn schedule_line_label(
+    league: &iptv_core::sports::LeagueKey,
+    event: &Event,
+) -> Option<String> {
+    let date = crate::kit::clock::date_only(event.interval?.start());
+    Some(crate::kit::i18n::trf(
+        match GameNoun::for_league(&league.0) {
+            GameNoun::Game => "Next {league} games {date}.",
+            GameNoun::Match => "Next {league} matches {date}.",
+        },
+        &[
+            (
+                "league",
+                crate::kit::sports_words::league_name(league).into(),
+            ),
+            ("date", date.as_str().into()),
+        ],
+    ))
+}
+
+pub(super) fn schedule_line_selected(store: SportsStore, action: &SportsControl) -> bool {
+    store.pane() == Pane::Controls(action.clone())
+        || (store.pane() == Pane::Grid && store.focus().row.is_none())
+}
+
 pub(super) fn next_schedule_line(
     store: SportsStore,
     touch: TouchHook,
@@ -1075,20 +1100,7 @@ pub(super) fn next_schedule_line(
             .hub_header()
             .next_schedule
             .and_then(|(league, event)| {
-                let date = crate::kit::clock::date_only(event.interval?.start());
-                let label = crate::kit::i18n::trf(
-                    match GameNoun::for_league(&league.0) {
-                        GameNoun::Game => "Next {league} games {date}.",
-                        GameNoun::Match => "Next {league} matches {date}.",
-                    },
-                    &[
-                        (
-                            "league",
-                            crate::kit::sports_words::league_name(&league).into(),
-                        ),
-                        ("date", date.as_str().into()),
-                    ],
-                );
+                let label = schedule_line_label(&league, &event)?;
                 let action = SportsControl::Next(event.key);
                 let selected = action.clone();
                 Some(
@@ -1096,10 +1108,7 @@ pub(super) fn next_schedule_line(
                         size,
                         touch,
                         move || label.clone(),
-                        move || {
-                            store.pane() == Pane::Controls(selected.clone())
-                                || (store.pane() == Pane::Grid && store.focus().row.is_none())
-                        },
+                        move || schedule_line_selected(store, &selected),
                         move || store.control(action.clone()),
                     )
                     .test_id("sports-next-schedule"),

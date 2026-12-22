@@ -239,9 +239,15 @@ fn a_certified_empty_week_jumps_to_the_next_fixture_day() {
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     selected(app, "role:button[/No league match this week.*Next match/]");
-    step(app.wait_for("id:sports-next-schedule >> text:/^Next Premier League matches /"));
+    let next = if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        "id:tsx-sports-body >> id:sports-next-schedule"
+    } else {
+        NEXT
+    };
+    step(app.wait_for(&format!("{next} >> text:/^Next Premier League matches /")));
+    assert_eq!(app.screen().count(NEXT).unwrap(), 1);
     step(app.press_key("up"));
-    selected(app, NEXT);
+    selected(app, next);
     step(app.press_key("enter"));
     step(app.wait_for_gone(NEXT, WAIT));
     step(app.wait_for("role:cell[/Thornwick United – Calderby Rovers/]"));

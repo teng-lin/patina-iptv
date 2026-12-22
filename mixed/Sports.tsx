@@ -6,9 +6,68 @@ const { SportsPilot } =
   nativeModule<typeof import("./native")>("patina/desktop");
 
 export function sportsChrome(panel: SportsFrame) {
+  if (panel.bodyStyle) return sportsBody(panel);
+
   return (
     <View testID="tsx-sports" style={{ flex: 1 }}>
       {Sports(panel)}
+    </View>
+  );
+}
+
+function sportsBody(panel: SportsFrame) {
+  const style = panel.bodyStyle;
+  if (!style || !panel.visible) return null;
+  const next = panel.nextSchedule;
+  return (
+    <View testID="tsx-sports-body" style={{ flexShrink: 0 }}>
+      {next ? (
+        <View
+          testID="sports-next-schedule"
+          accessible
+          focusable
+          role="button"
+          accessibilityLabel={next.label}
+          accessibilityState={{ selected: next.selected }}
+          onPress={() => SportsPilot.send({
+            surface: panel.surface,
+            mount: panel.mount,
+            version: panel.version,
+            action: next.action,
+          })}
+          style={{
+            minHeight: style.controlHeight,
+            paddingHorizontal: 12 * style.scale,
+            paddingVertical: 4 * style.scale,
+            justifyContent: "center",
+            borderRadius: 6,
+            backgroundColor: style.controlBackground,
+          }}
+        >
+          <Text style={{
+            fontFamily: style.fontFamily,
+            fontSize: style.controlSize,
+            color: style.controlColor,
+            numberOfLines: 1,
+            textOverflow: "ellipsis",
+          }}>
+            {next.label}
+          </Text>
+        </View>
+      ) : null}
+      {panel.emptyMessage ? (
+        <View testID="sports-empty" style={{ padding: 24 * style.scale, alignItems: "flex-start" }}>
+          <Text style={{
+            fontFamily: style.fontFamily,
+            fontSize: style.titleSize,
+            fontWeight: "500",
+            color: "#F5F3EE",
+            numberOfLines: 2,
+          }}>
+            {panel.emptyMessage}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }

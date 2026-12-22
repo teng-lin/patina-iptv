@@ -117,6 +117,24 @@ pub struct SportsItem {
     pub details_action: u32,
 }
 
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SportsScheduleLine {
+    pub label: String,
+    pub action: u32,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SportsBodyStyle {
+    pub scale: f32,
+    pub title_size: f32,
+    pub control_size: f32,
+    pub control_height: f32,
+    pub font_family: String,
+    pub control_background: String,
+    pub control_color: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct SportsFrame {
     pub surface: u32,
@@ -132,6 +150,9 @@ pub struct SportsFrame {
     pub ok_hint: String,
     pub fixture_status: String,
     pub empty_message: String,
+    pub next_schedule: Option<SportsScheduleLine>,
+    /// Set only when the existing Sports renderer is placed above the native grid.
+    pub body_style: Option<SportsBodyStyle>,
     pub scores_visible: bool,
     pub back: u32,
     pub preview: SportsPreview,
@@ -275,10 +296,21 @@ impl Model {
             })
             .collect();
 
+        let next_schedule = header.next_schedule.as_ref().and_then(|(league, event)| {
+            let label = super::super::timeline::schedule_line_label(league, event)?;
+            let control = SportsControl::Next(event.key.clone());
+            Some(SportsScheduleLine {
+                label,
+                action: register(Action::Control(control)),
+                selected: false,
+            })
+        });
+
         let mut frame = SportsFrame {
             visible: true,
             agenda,
             title: super::super::group_label(&focus.group),
+            next_schedule,
             scores_visible,
             back,
             groups,
@@ -333,7 +365,7 @@ impl Model {
             }
         }
 
-        if events.is_empty() {
+        if group_events.is_empty() && absences.is_empty() && header.next_schedule.is_none() {
             frame.empty_message = super::super::empty_state_text(store);
         }
         frame.events = events;
@@ -479,6 +511,15 @@ impl Model {
     }
 
     pub(crate) fn paint_focus(self, frame: &mut SportsFrame) {
+        if let Some(line) = frame.next_schedule.as_mut()
+            && let Some((_, event)) = self.store.hub_header().next_schedule
+        {
+            line.selected = super::super::timeline::schedule_line_selected(
+                self.store,
+                &SportsControl::Next(event.key),
+            );
+        }
+
         let Some(kit) = self.wide.and_then(|w| w.try_with(|c| c.kit)) else {
             return;
         };
