@@ -200,7 +200,7 @@ impl Default for VodBrowseFrame {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct BrowseProjection {
     generation: u64,
-    busy: bool,
+    authorization_intent: u64,
     kind: Kind,
     one_pane: bool,
     shows_navigation: bool,
@@ -259,7 +259,7 @@ impl BrowseModel {
         let catalog = self.store.catalog();
         BrowseProjection {
             generation: catalog.generation,
-            busy: chrome.busy,
+            authorization_intent: self.store.authorization_intent(),
             kind: chrome.kind,
             one_pane: chrome.one_pane,
             shows_navigation: chrome.shows_navigation,

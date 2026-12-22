@@ -6,6 +6,7 @@ use std::{cell::Cell, future::poll_fn, pin::pin, rc::Rc, task::Poll};
 
 use iptv_core::guide::Program;
 use iptv_core::on_demand::Progress;
+use iptv_core::parental::Target;
 use iptv_core::playback::PlaySource;
 use iptv_core::recording::{
     AiringTarget, CaptureSelection, Job, JobId, Request, RetiredSchedule, Status,
@@ -124,7 +125,8 @@ pub(crate) struct RecordingsHooks {
     pub(crate) checkpoint_before_playback: Rc<dyn Fn() -> bool>,
     pub(crate) play_recording: Rc<dyn Fn(Job, PlaySource, u64)>,
     pub(crate) stop_playback: Rc<dyn Fn()>,
-    pub(crate) stop_recording_for_delete: Rc<dyn Fn(JobId, Option<iptv_core::parental::Target>)>,
+    pub(crate) stop_recording_for_delete:
+        Rc<dyn Fn(JobId, Option<Target>) -> Option<ReleaseRecordingGrant>>,
     pub(crate) return_to_player: Rc<dyn Fn()>,
     pub(crate) now_minute: Rc<dyn Fn() -> i32>,
     pub(crate) close_description: Rc<dyn Fn()>,
@@ -148,6 +150,23 @@ struct RecordingsDeps {
     hooks: RecordingsHooks,
 }
 
+type ReleaseRecordingGrant = Box<dyn FnOnce()>;
+
+struct PendingPlayback {
+    cancel: CancelToken,
+    admitted: Option<(JobId, Target)>,
+    release_departed_grant: Option<ReleaseRecordingGrant>,
+}
+
+impl Drop for PendingPlayback {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        if let Some(release) = self.release_departed_grant.take() {
+            release();
+        }
+    }
+}
+
 /// Store for the recordings library screen and Record now actions.
 #[derive(Clone, Copy)]
 pub(crate) struct RecordingsStore {
@@ -155,7 +174,7 @@ pub(crate) struct RecordingsStore {
     screen: Signal<Screen>,
     open: Memo<bool>,
     deps: Stored<RecordingsDeps>,
-    play_cancel: Stored<Option<CancelToken>>,
+    play_request: Stored<Option<PendingPlayback>>,
     /// Whether the window's construction ran [`Self::bind`].
     #[cfg(test)]
     bound: Stored<bool>,
@@ -174,7 +193,7 @@ impl RecordingsStore {
             owner: Owner::current(),
             screen,
             open,
-            play_cancel: stored(None),
+            play_request: stored(None),
             #[cfg(test)]
             bound: stored(false),
             deps: stored(RecordingsDeps {
@@ -239,10 +258,16 @@ impl RecordingsStore {
     }
 
     fn cancel_play(&self) {
-        if let Some(cancel) = self.play_cancel.with(Option::take) {
-            cancel.cancel();
+        drop(self.take_play_request());
+    }
+
+    fn take_play_request(&self) -> Option<PendingPlayback> {
+        let pending = self.play_request.with(Option::take);
+        if let Some(pending) = &pending {
+            pending.cancel.cancel();
             self.screen.update(|s| s.pending_play = None);
         }
+        pending
     }
 
     fn pause_polling(&self) -> PollPause {
@@ -761,15 +786,25 @@ impl RecordingsStore {
                         if !store.owner.is_live() {
                             return false;
                         }
-                        let replacement = store.screen.with_untracked(|screen| {
-                            let pending = screen.pending_play?;
-                            screen
-                                .jobs
-                                .iter()
-                                .find(|job| job.id == pending)
-                                .map(|job| iptv_core::parental::Target::recording(&job.request))
+                        let replacement = store.play_request.with(|pending| {
+                            pending
+                                .as_ref()
+                                .and_then(|pending| pending.admitted.as_ref())
+                                .filter(|(job, _)| *job != id)
+                                .cloned()
                         });
-                        (hooks.stop_recording_for_delete)(id, replacement);
+                        let target = replacement.as_ref().map(|(_, target)| target.clone());
+                        if let Some(release) = (hooks.stop_recording_for_delete)(id, target) {
+                            let release = store.play_request.with(|pending| match pending {
+                                Some(pending) if pending.admitted == replacement => {
+                                    pending.release_departed_grant.replace(release)
+                                }
+                                _ => Some(release),
+                            });
+                            if let Some(release) = release {
+                                release();
+                            }
+                        }
                         true
                     }),
                 )
@@ -810,9 +845,14 @@ impl RecordingsStore {
     fn request_play(&self, job: Job, action: RecordingAction) {
         self.cancel_play();
         let cancel = CancelToken::new();
-        self.play_cancel
-            .with(|pending| *pending = Some(cancel.clone()));
-        let target = iptv_core::parental::Target::recording(&job.request);
+        self.play_request.with(|pending| {
+            *pending = Some(PendingPlayback {
+                cancel: cancel.clone(),
+                admitted: None,
+                release_departed_grant: None,
+            });
+        });
+        let target = Target::recording(&job.request);
         let store = *self;
         let current = cancel.clone();
         (self.hooks().request_parental)(
@@ -831,6 +871,11 @@ impl RecordingsStore {
             self.cancel_play();
             return;
         }
+        self.play_request.with(|pending| {
+            if let Some(pending) = pending {
+                pending.admitted = Some((job.id, Target::recording(&job.request)));
+            }
+        });
         self.screen.update(|s| {
             s.dismiss_row_controls(job.id);
             s.pending_play = Some(job.id);
@@ -866,7 +911,7 @@ impl RecordingsStore {
             let Some(result) = result.filter(|_| store.owner.is_live()) else {
                 return;
             };
-            store.cancel_play();
+            let mut pending = store.take_play_request();
             let result = match result {
                 Ok((start, resume)) => {
                     // The departing recording can still save through its own lease.
@@ -879,6 +924,10 @@ impl RecordingsStore {
             };
             match result {
                 Ok((source, resume)) => {
+                    // The active replacement now owns this authorization.
+                    if let Some(pending) = &mut pending {
+                        pending.release_departed_grant = None;
+                    }
                     store.screen.update(Screen::close);
                     (hooks.play_recording)(job, source, resume);
                 }
@@ -1332,7 +1381,7 @@ mod tests {
                         .stopped_playback
                         .set(stopping.stopped_playback.get() + 1);
                 }),
-                stop_recording_for_delete: Rc::new(|_, _| {}),
+                stop_recording_for_delete: Rc::new(|_, _| None),
                 return_to_player: Rc::new(|| {}),
                 now_minute: Rc::new(|| 0),
                 close_description: Rc::new(|| {}),
@@ -1767,6 +1816,50 @@ mod tests {
             assert!(task.as_mut().poll(&mut cx).is_ready());
             assert_eq!(state.played.get(), 0);
             assert!(!store.read_screen(|s| s.row_busy(JobId(1))));
+        });
+        root.dispose();
+    }
+
+    #[test]
+    fn one_job_cannot_play_and_delete_concurrently() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (root, ()) = create_root(|| {
+            let state = Rc::new(FakeState::default());
+            let id = JobId(1);
+            state.jobs.borrow_mut().push(sample_recording(id.0));
+            let store = fake_store(&state);
+            store.open();
+            state.drain();
+
+            let (release_play, play_reply) = oneshot::channel();
+            *state.open_reply.borrow_mut() = Some(play_reply);
+            store.row_action(id, RecordingAction::Play);
+            let mut playing = state.tasks.borrow_mut().pop().unwrap();
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(playing.as_mut().poll(&mut cx).is_pending());
+            store.row_action(id, RecordingAction::Delete);
+            assert!(store.read_screen(Screen::delete_choice).is_none());
+            store.close();
+            release_play.send(()).unwrap();
+            assert!(playing.as_mut().poll(&mut cx).is_ready());
+
+            store.open();
+            state.drain();
+            let (release_delete, delete_reply) = oneshot::channel();
+            state.delete_replies.borrow_mut().insert(id, delete_reply);
+            store.row_action(id, RecordingAction::Delete);
+            store.confirm_delete(store.read_screen(Screen::delete_choice).unwrap());
+            let mut deleting = state.tasks.borrow_mut().pop().unwrap();
+            assert!(deleting.as_mut().poll(&mut cx).is_pending());
+            store.row_action(id, RecordingAction::Play);
+            assert_eq!(store.read_screen(|s| s.pending_play), None);
+            release_delete.send(()).unwrap();
+            assert!(deleting.as_mut().poll(&mut cx).is_ready());
+            state.drain();
+
+            assert_eq!(state.deleted.borrow().as_slice(), &[id]);
+            assert_eq!(state.activated.get(), 0);
         });
         root.dispose();
     }
