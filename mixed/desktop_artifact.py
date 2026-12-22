@@ -129,44 +129,39 @@ def required_screens_renderer_problems(text, *, desktop=False):
     return problems
 
 
-def verify_bundle_payload(text, *, screens=False, subject="desktop"):
-    """Validate compiled desktop TSX payload against the shared profile and
-    required-renderer contract matching crates/iptv-app/desktop_bundle.rs."""
-    expected, unexpected = (
-        (SCREENS_PROFILE, SETTINGS_PROFILE) if screens else (SETTINGS_PROFILE, SCREENS_PROFILE)
-    )
-    if not _has_quoted_literal(text, expected) or _has_quoted_literal(text, unexpected):
+def _require_screens(screens):
+    if screens is not True:
         raise ValueError(
-            f"{subject} UI bundle must contain profile {expected!r} and exclude {unexpected!r}"
+            "Settings-only desktop artifacts are retired; only mixed-screens is supported"
         )
 
-    if screens:
-        problems = required_screens_renderer_problems(text, desktop=True)
-        if problems:
-            raise ValueError(problems[0])
-        for stale in STALE_LIBRARY_SLOT_PROPS:
-            if _renderer_binding(text, stale) is not None:
-                raise ValueError(
-                    f"{subject} screens bundle contains stale Library slot prop {stale!r}"
-                )
-    else:
-        for prop, marker in REQUIRED_LIBRARY_RENDERERS:
-            if _has_identifier(text, prop) or _has_quoted_literal(text, marker):
-                raise ValueError(
-                    f"{subject} Settings-only bundle must not contain Library renderer {prop!r} ({marker!r})"
-                )
-        for prop, marker in (*REQUIRED_SCREENS_ONLY_RENDERERS, *REQUIRED_DESKTOP_ONLY_RENDERERS):
-            if _has_identifier(text, prop) or _has_quoted_literal(text, marker):
-                raise ValueError(
-                    f"{subject} Settings-only bundle must not contain screens renderer {prop!r} ({marker!r})"
-                )
+
+def verify_bundle_payload(text, *, screens=True, subject="desktop"):
+    """Validate compiled desktop TSX payload against the shared profile and
+    required-renderer contract matching crates/iptv-app/desktop_bundle.rs."""
+    _require_screens(screens)
+    if not _has_quoted_literal(text, SCREENS_PROFILE) or _has_quoted_literal(text, SETTINGS_PROFILE):
+        raise ValueError(
+            f"{subject} UI bundle must contain profile {SCREENS_PROFILE!r} and exclude {SETTINGS_PROFILE!r}"
+        )
+
+    problems = required_screens_renderer_problems(text, desktop=True)
+    if problems:
+        raise ValueError(problems[0])
+    for stale in STALE_LIBRARY_SLOT_PROPS:
+        if _renderer_binding(text, stale) is not None:
+            raise ValueError(
+                f"{subject} screens bundle contains stale Library slot prop {stale!r}"
+            )
 
 
-def verify_bundle_file(path, *, screens=False, subject="desktop"):
-    verify_bundle_payload(path.read_text(encoding="utf-8"), screens=screens, subject=subject)
+def verify_bundle_file(path, *, screens=True, subject="desktop"):
+    _require_screens(screens)
+    verify_bundle_payload(path.read_text(encoding="utf-8"), screens=True, subject=subject)
 
 
-def verify_metadata(manifest, binary_name, *, screens=False):
+def verify_metadata(manifest, binary_name, *, screens=True):
+    _require_screens(screens)
     if (
         not isinstance(manifest, dict)
         or manifest.get("profile") != "release"
@@ -179,20 +174,15 @@ def verify_metadata(manifest, binary_name, *, screens=False):
     if (
         not isinstance(features, list)
         or not all(isinstance(feature, str) for feature in features)
-        or "mixed-ui" not in features
+        or "mixed-screens" not in features
+        or "mixed-ui" in features
         or "test-support" in features
         or "mixed-pilot" in features
-        or ("mixed-screens" in features) != screens
     ):
-        mode = "mixed-screens" if screens else "Settings-only mixed-ui"
-        raise ValueError(f"Expected {mode} release artifact")
+        raise ValueError("Expected mixed-screens release artifact")
 
-    expected_entry = SCREENS_ENTRY if screens else SETTINGS_ENTRY
-    # Older Settings-only builder manifests predate the entry field. Screens
-    # builds must always identify the distinct entry explicitly.
-    legacy_entry = None if screens else SETTINGS_ENTRY
-    if manifest.get("entry", legacy_entry) != expected_entry:
-        raise ValueError(f"Expected release artifact entry {expected_entry!r}")
+    if manifest.get("entry") != SCREENS_ENTRY:
+        raise ValueError(f"Expected release artifact entry {SCREENS_ENTRY!r}")
 
 
 def sha256_file(path):
@@ -204,13 +194,14 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
-def verify_release_inputs(binary, staged_binary, staged_bundle, *, screens=False):
+def verify_release_inputs(binary, staged_binary, staged_bundle, *, screens=True):
+    _require_screens(screens)
     manifest_path = binary.parent / "artifact.json"
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise ValueError(f"Cannot read release evidence: {manifest_path}") from error
-    verify_metadata(manifest, binary.name, screens=screens)
+    verify_metadata(manifest, binary.name, screens=True)
     if sha256_file(staged_binary) != manifest.get("binary_sha256"):
         raise ValueError("Release artifact binary SHA-256 does not match builder evidence")
     if sha256_file(staged_bundle) != manifest.get("bundle_sha256"):
@@ -251,7 +242,7 @@ def validate_release_mode(platform, mode, env=None):
 def candidate_evidence(evidence, name, *, subject):
     manifest = read_json(evidence / "artifact.json")
     verify_metadata(manifest, name, screens=True)
-    if set(manifest["features"]) != {"mixed-ui", "mixed-screens"}:
+    if set(manifest["features"]) != {"mixed-screens"}:
         raise ValueError(f"{subject} release candidate must have exactly the production screens features")
     bundle = evidence / "bundle.js"
     if bundle.is_symlink() or not bundle.is_file():

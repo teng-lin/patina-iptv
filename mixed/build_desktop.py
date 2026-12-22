@@ -1,4 +1,4 @@
-"""Build the Settings-only desktop entry and publish a verified local executable."""
+"""Build the mixed-screens desktop entry and publish a verified local executable."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -22,7 +22,6 @@ except ImportError:
     from mobile_library import MOBILE_SLOT_BRIDGE_DEPS
 
 PROFILES = ("debug", "release")
-SETTINGS_ENTRY = "mixed/App.tsx"
 SCREENS_ENTRY = "mixed/Lab.tsx"
 SCREENS_BRIDGE_DEPS = (
     "/shell/mixed/search.rs",
@@ -38,11 +37,6 @@ SCREENS_BRIDGE_DEPS = (
     *MOBILE_SLOT_BRIDGE_DEPS,
     "/shell/mixed/updates.rs",
     "/shell/mixed/pip_controls.rs",
-)
-SETTINGS_ONLY_EXCLUDED_DEPS = (
-    *SCREENS_BRIDGE_DEPS,
-    "/screens/recordings_view/model/pilot.rs",
-    "/screens/sports_view/model/pilot.rs",
 )
 
 
@@ -65,7 +59,7 @@ def resolve_options(argv=None, env=None):
     parser.add_argument(
         "--screens",
         action="store_true",
-        help="Opt-in mixed screens desktop build (compiles mixed/Lab.tsx with mixed-screens).",
+        help="Compatibility flag (desktop builds always compile mixed/Lab.tsx with mixed-screens).",
     )
     args = parser.parse_args([] if argv is None else argv)
     if args.release and args.profile is not None and args.profile != "release":
@@ -79,22 +73,30 @@ def resolve_options(argv=None, env=None):
         profile = source_env.get("PATINA_MIXED_PROFILE", "debug")
     if profile not in PROFILES:
         raise ValueError(f"Unsupported profile: {profile!r} (expected one of {PROFILES})")
-    return profile, args.screens
+    return profile, True
 
 
 def resolve_profile(argv=None, env=None):
     return resolve_options(argv, env)[0]
 
 
-def build_plan(host, machine, profile="debug", root=ROOT, screens=False):
+def _require_screens(screens):
+    if screens is not True:
+        raise ValueError(
+            "Settings-only desktop builds are retired; only mixed-screens is supported"
+        )
+
+
+def build_plan(host, machine, profile="debug", root=ROOT, screens=True):
+    _require_screens(screens)
     if profile not in PROFILES:
         raise ValueError(f"Unsupported profile: {profile!r} (expected one of {PROFILES})")
     ext = ".exe" if host == "Windows" else ""
-    base = "target/mixed-desktop-screens" if screens else "target/mixed-desktop"
+    base = "target/mixed-desktop-screens"
     directory = root / (f"{base}-release" if profile == "release" else base)
     output = directory / ("patina" + ext)
-    entry = SCREENS_ENTRY if screens else SETTINGS_ENTRY
-    feature = "mixed-screens" if screens else "mixed-ui"
+    entry = SCREENS_ENTRY
+    feature = "mixed-screens"
     flags = []
     if host == "Darwin":
         arch = {"arm64": "aarch64", "x86_64": "x86_64"}[machine]
@@ -115,7 +117,7 @@ def build_plan(host, machine, profile="debug", root=ROOT, screens=False):
     cargo_cmd.extend([*flags, "--message-format=json-render-diagnostics"])
     return {
         "profile": profile,
-        "screens": screens,
+        "screens": True,
         "entry": entry,
         "ext": ext,
         "directory": directory,
@@ -170,8 +172,9 @@ def publication_owner(directory):
         lock.rmdir()
 
 
-def publish(stage, output, profile="debug", screens=False, entry=None):
-    expected_entry = SCREENS_ENTRY if screens else SETTINGS_ENTRY
+def publish(stage, output, profile="debug", screens=True, entry=None):
+    _require_screens(screens)
+    expected_entry = SCREENS_ENTRY
     resolved_entry = expected_entry if entry is None else entry
     if resolved_entry != expected_entry:
         raise ValueError(
@@ -181,10 +184,8 @@ def publish(stage, output, profile="debug", screens=False, entry=None):
         app = next((m for m in map(json.loads, log)
                     if m.get("executable") and m["target"]["name"] == "iptv-app"), None)
     features = set(app["features"]) if app else set()
-    forbidden_features = {"test-support", "mixed-pilot"}
-    if not screens:
-        forbidden_features.add("mixed-screens")
-    required_features = {"mixed-ui", "mixed-screens"} if screens else {"mixed-ui"}
+    forbidden_features = {"mixed-ui", "test-support", "mixed-pilot"}
+    required_features = {"mixed-screens"}
     if not app or not required_features.issubset(features) or (features & forbidden_features):
         raise ValueError("Unexpected desktop artifact or features")
     binary = Path(app["executable"])
@@ -194,18 +195,11 @@ def publish(stage, output, profile="debug", screens=False, entry=None):
         present = f"/screens/settings_view/{component}.rs" in inputs
         if present != (component not in ("view", "editors")):
             raise ValueError(f"Unexpected Settings renderer dependency: {component}")
-    if screens:
-        if "/playback/pip_window/native.rs" in inputs:
-            raise ValueError("Unexpected native PiP chrome dependency in screens build")
-        for bridge_dep in SCREENS_BRIDGE_DEPS:
-            if bridge_dep not in inputs:
-                raise ValueError(f"Missing screens bridge dependency: {bridge_dep}")
-    else:
-        for lab_only in SETTINGS_ONLY_EXCLUDED_DEPS:
-            if lab_only in inputs:
-                raise ValueError(
-                    f"Unexpected experimental lab dependency in Settings-only build: {lab_only}"
-                )
+    if "/playback/pip_window/native.rs" in inputs:
+        raise ValueError("Unexpected native PiP chrome dependency in screens build")
+    for bridge_dep in SCREENS_BRIDGE_DEPS:
+        if bridge_dep not in inputs:
+            raise ValueError(f"Missing screens bridge dependency: {bridge_dep}")
 
     bundle = (stage / "bundle.js").read_bytes()
     if not bundle:
@@ -220,7 +214,7 @@ def publish(stage, output, profile="debug", screens=False, entry=None):
             if image.find(bundle) == -1:
                 raise ValueError("Desktop executable lacks the requested bundle")
             binary_sha256 = hashlib.sha256(image).hexdigest()
-    verify_bundle_payload(bundle.decode("utf-8"), screens=screens, subject="desktop")
+    verify_bundle_payload(bundle.decode("utf-8"), screens=True, subject="desktop")
     manifest = {
         "profile": profile,
         "entry": resolved_entry,
@@ -277,8 +271,7 @@ def main(argv=None):
         with (stage / "build.jsonl").open("wb") as log:
             subprocess.run(plan["cargo_cmd"], stdout=log, env=env, check=True)
         publish(stage, output, profile=profile, screens=screens, entry=plan["entry"])
-    mode = f"{profile}, screens" if screens else profile
-    print(f"Built {output} ({mode})")
+    print(f"Built {output} ({profile}, screens)")
 
 
 
