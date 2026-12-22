@@ -2942,19 +2942,25 @@ fn recordings_keyboard_action_cursor_highlights_target_and_isolates_windows() {
         return;
     }
     let Some(home) = isolated!() else { return };
-    let mut fixture = start_with_store(home, |_| {}, 3, 2, |store| {
-        assert!(
-            store
-                .transition_recording(
-                    iptv_core::recording::JobId(891),
-                    iptv_core::recording::Status::Scheduled,
-                    iptv_core::recording::Status::Completed,
-                    4096,
-                    "",
-                )
-                .unwrap()
-        );
-    });
+    let mut fixture = start_with_store(
+        home,
+        |_| {},
+        3,
+        2,
+        |store| {
+            assert!(
+                store
+                    .transition_recording(
+                        iptv_core::recording::JobId(891),
+                        iptv_core::recording::Status::Scheduled,
+                        iptv_core::recording::Status::Completed,
+                        4096,
+                        "",
+                    )
+                    .unwrap()
+            );
+        },
+    );
 
     let app = &mut fixture.app;
     step(app.press_key("mod+n"));
