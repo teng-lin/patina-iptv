@@ -95,6 +95,11 @@ class Artifacts(unittest.TestCase):
 
 class NativeArtifacts(unittest.TestCase):
     def setUp(self):
+        previous = os.environ.pop("PATINA_ANDROID_RENDERER", None)
+        if previous is not None:
+            self.addCleanup(os.environ.__setitem__, "PATINA_ANDROID_RENDERER", previous)
+        else:
+            self.addCleanup(os.environ.pop, "PATINA_ANDROID_RENDERER", None)
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.inputs = root / "inputs"
         self.output = root / "output/nsh"
@@ -110,13 +115,62 @@ class NativeArtifacts(unittest.TestCase):
             library.write_bytes(header)
             (shard / "assets/nsh").mkdir(parents=True)
             (shard / "assets/nsh/app.json").write_text('{"id":"example.test"}')
+            (shard / "assets/nsh/bundle.nshc").write_bytes(b"synthetic-nsh-bytecode")
+            (shard / "renderer").write_text("mixed-screens\n")
             (shard / "commit.txt").write_text("synthetic-commit\n")
 
     def test_stages_both_libraries_and_one_copy_of_assets(self):
         MERGE(self.inputs, self.output, "synthetic-commit")
         self.assertEqual({str(path.relative_to(self.output)) for path in self.output.rglob("*") if path.is_file()}, {
-            "assets/nsh/app.json", "jniLibs/arm64-v8a/libnsh.so", "jniLibs/armeabi-v7a/libnsh.so",
+            "assets/nsh/app.json", "assets/nsh/bundle.nshc", "renderer",
+            "jniLibs/arm64-v8a/libnsh.so", "jniLibs/armeabi-v7a/libnsh.so",
         })
+        self.assertEqual((self.output / "renderer").read_text().strip(), "mixed-screens")
+
+    def test_rust_rollback_stages_without_bundle_and_preserves_stamp(self):
+        for shard in self.shards.values():
+            (shard / "renderer").write_text("rust\n")
+            (shard / "assets/nsh/bundle.nshc").unlink()
+        MERGE(self.inputs, self.output, "synthetic-commit", renderer="rust")
+        self.assertEqual({str(path.relative_to(self.output)) for path in self.output.rglob("*") if path.is_file()}, {
+            "assets/nsh/app.json", "renderer",
+            "jniLibs/arm64-v8a/libnsh.so", "jniLibs/armeabi-v7a/libnsh.so",
+        })
+        self.assertEqual((self.output / "renderer").read_text().strip(), "rust")
+
+    def test_missing_or_mismatched_renderer_stamp_fails_before_staging(self):
+        (self.shards["armeabi-v7a"] / "renderer").unlink()
+        with self.assertRaisesRegex(ValueError, "missing renderer stamp"):
+            MERGE(self.inputs, self.output, "synthetic-commit")
+        self.assertFalse(self.output.exists())
+
+        (self.shards["armeabi-v7a"] / "renderer").write_text("rust\n")
+        with self.assertRaisesRegex(ValueError, "renderer stamp"):
+            MERGE(self.inputs, self.output, "synthetic-commit")
+        self.assertFalse(self.output.exists())
+
+        with self.assertRaisesRegex(ValueError, "unsupported renderer"):
+            MERGE(self.inputs, self.output, "synthetic-commit", renderer="bogus")
+        self.assertFalse(self.output.exists())
+
+    def test_bundle_presence_and_identity_are_enforced_per_renderer(self):
+        (self.shards["arm64-v8a"] / "assets/nsh/bundle.nshc").write_bytes(b"different-bytecode")
+        with self.assertRaisesRegex(ValueError, "different NSH assets"):
+            MERGE(self.inputs, self.output, "synthetic-commit")
+        self.assertFalse(self.output.exists())
+
+        for shard in self.shards.values():
+            (shard / "assets/nsh/bundle.nshc").unlink()
+        with self.assertRaisesRegex(ValueError, "missing or empty bundle.nshc"):
+            MERGE(self.inputs, self.output, "synthetic-commit")
+        self.assertFalse(self.output.exists())
+
+        for shard in self.shards.values():
+            (shard / "renderer").write_text("rust\n")
+            (shard / "assets/nsh/bundle.nshc").write_bytes(b"stale-bytecode")
+        with self.assertRaisesRegex(ValueError, "unexpected bundle.nshc"):
+            MERGE(self.inputs, self.output, "synthetic-commit", renderer="rust")
+        self.assertFalse(self.output.exists())
 
     def test_tunnel_and_runtime_must_match_each_shard(self):
         for abi, shard in self.shards.items():

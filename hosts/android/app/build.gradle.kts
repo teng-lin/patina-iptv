@@ -198,9 +198,14 @@ androidComponents {
     }
 }
 
-fun assertStagedNsh(stageDir: File, expectedRenderer: String, expectedAppId: String) {
+fun assertStagedNsh(
+    stageDir: File,
+    expectedRenderer: String,
+    expectedAppId: String,
+    requireRendererStamp: Boolean,
+) {
     val rendererFile = File(stageDir, "renderer")
-    if (rendererFile.exists()) {
+    if (rendererFile.isFile) {
         val actualRenderer = rendererFile.readText().trim()
         if (actualRenderer != expectedRenderer) {
             throw GradleException(
@@ -208,6 +213,11 @@ fun assertStagedNsh(stageDir: File, expectedRenderer: String, expectedAppId: Str
                     "requested renderer '$expectedRenderer'. Re-run tools/sync-host.sh.",
             )
         }
+    } else if (requireRendererStamp) {
+        throw GradleException(
+            "Missing staged Android renderer stamp $rendererFile. " +
+                "Re-run tools/sync-host.sh or tools/ci/merge-android-native.py.",
+        )
     }
     val appJsonFile = File(stageDir, "assets/nsh/app.json")
     if (!appJsonFile.isFile || appJsonFile.length() == 0L) {
@@ -250,8 +260,9 @@ val verifyStagedNshAssets by tasks.registering {
     val stageDir = nshStageDir
     val expectedRenderer = if (tsxAssetBundle) "mixed-screens" else "rust"
     val expectedAppId = if (mixedTsxPilot) "com.hantekllc.iptvrs.mixed" else "com.hantekllc.iptvrs"
+    val requireStamp = !mixedTsxPilot
     doLast {
-        assertStagedNsh(stageDir, expectedRenderer, expectedAppId)
+        assertStagedNsh(stageDir, expectedRenderer, expectedAppId, requireStamp)
     }
 }
 
@@ -259,9 +270,10 @@ val verifyStagedNshIfPresent by tasks.registering {
     val stageDir = nshStageDir
     val expectedRenderer = if (tsxAssetBundle) "mixed-screens" else "rust"
     val expectedAppId = if (mixedTsxPilot) "com.hantekllc.iptvrs.mixed" else "com.hantekllc.iptvrs"
+    val requireStamp = !mixedTsxPilot
     onlyIf { stageDir.exists() }
     doLast {
-        assertStagedNsh(stageDir, expectedRenderer, expectedAppId)
+        assertStagedNsh(stageDir, expectedRenderer, expectedAppId, requireStamp)
     }
 }
 
