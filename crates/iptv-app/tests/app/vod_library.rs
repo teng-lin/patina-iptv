@@ -3277,9 +3277,10 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         step(app.wait_for(&format!("{peer} >> text:Saved VOD action 1")));
     }
     step(app.press(&peer_block(peer)));
-    step(app.wait_for("text:Choose a new PIN"));
-    step(app.back());
-    step(app.wait_for_gone("text:Choose a new PIN", Duration::from_secs(5)));
+    let peer_pin = format!("{peer} >> id:parental-layer >> text:Choose a new PIN");
+    step(app.wait_for(&peer_pin));
+    step(app.press(&format!("{peer} >> id:parental-cancel")));
+    step(app.wait_for_gone(&peer_pin, Duration::from_secs(5)));
     step(app.wait_for(&peer_block(peer)));
     if replay {
         // The captured action was retired by the cover even though this detail
@@ -3303,16 +3304,22 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         replay_action(&mut app, replacement, 3);
     }
     step(app.press(&peer_block(replacement)));
-    step(app.wait_for("text:Choose a new PIN"));
-    step(app.back());
-    step(app.wait_for_gone("text:Choose a new PIN", Duration::from_secs(5)));
+    let replacement_pin = format!("{replacement} >> id:parental-layer >> text:Choose a new PIN");
+    step(app.wait_for(&replacement_pin));
+    step(app.press(&format!("{replacement} >> id:parental-cancel")));
+    step(app.wait_for_gone(&replacement_pin, Duration::from_secs(5)));
     step(app.wait_for(&peer_block(replacement)));
     assert_eq!(app.screen().id(&main_title).unwrap(), main_node);
 
     // The typed season control stays with the existing native virtualized list.
-    step(app.back());
+    let close = format!("{replacement} >> id:vod-screen >> label:Close");
+    step(app.press(&close));
     step(app.wait_for(&format!("{replacement} >> id:vod-title")));
-    step(app.back());
+    step(app.press(&close));
+    step(app.wait_for_gone(
+        &format!("{replacement} >> id:vod-screen"),
+        Duration::from_secs(5),
+    ));
     crate::desktop_workflows::open_window_rail_item(&mut app, replacement, "Shows");
     step(app.press(&format!(
         "{replacement} >> id:vod-title >> text:/Generated Voyage/"
