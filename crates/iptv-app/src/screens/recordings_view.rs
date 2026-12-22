@@ -356,10 +356,9 @@ pub(crate) fn mixed_layer(
                             .pb_safe_area()
                             .bg(rgb(style::WINDOW))
                             .child(
-                                view().flex_shrink_0().child(when(
-                                    move || !confirming.get(),
-                                    render_chrome,
-                                )),
+                                view()
+                                    .flex_shrink_0()
+                                    .child(when(move || !confirming.get(), render_chrome)),
                             )
                             .child(
                                 view()

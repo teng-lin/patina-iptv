@@ -181,15 +181,6 @@ mod test_support {
             self.covered.set(covered);
         }
 
-        pub(crate) fn cancel_confirmation(&self) {
-            self.model.store.back();
-        }
-
-        pub(crate) fn confirm_delete(&self) {
-            let choice = self.model.store.read_screen(|s| s.delete_choice()).unwrap();
-            self.model.store.confirm_delete(choice);
-        }
-
         pub(crate) fn visible_count(&self) -> usize {
             self.model.store.read_screen(|s| s.visible().count())
         }
