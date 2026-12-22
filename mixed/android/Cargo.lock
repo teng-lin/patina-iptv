@@ -4888,6 +4888,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-android-mixed-screens"
+version = "0.1.0"
+dependencies = [
+ "iptv-app",
+ "nsh-core",
+]
+
+[[package]]
 name = "pbkdf2"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

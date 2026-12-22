@@ -1,4 +1,4 @@
-# TSX Settings on the iOS simulator
+# TSX pilots on the iOS simulator
 
 This opt-in builder targets Apple Silicon Macs with Xcode, the arm64 iOS
 simulator SDK, the pinned Rust toolchain and the NSH sibling at `nsh.rev`.
@@ -11,15 +11,21 @@ python3 mixed/ios/build_ios.py --nsh ../nsh-patina/target/release/nsh
 ```
 
 The command prints a verified app path under `target/mixed-ios/`. It checks
-the linked simulator platform, Settings bytecode, signature and Keychain
+the native Cargo dev profile, linked simulator platform, bytecode, signature and Keychain
 entitlement. The runner uses the normal Patina bundle identifier and native
 credential broker. **Use a disposable simulator** to keep the pilot separate
 from existing Patina data. The builder never installs or launches the app.
 
-The pilot reuses the mobile Settings entry and registers the Rust UI and
-player components. The shipping app stays on its existing startup path.
-Package checks alone cannot establish touch behavior, persistence or device
-compatibility.
+The default pilot reuses the mobile Settings entry. Pass `--screens` to
+build the shared `MobileScreens.tsx` entry for Search, Recordings, Sports and
+Settings on surface 0. Both modes register the existing Rust UI and player
+components. The shipping app stays on its existing startup path. Package
+checks alone cannot establish touch behavior, persistence or device compatibility.
+
+Use `--bundle-only` with either mode to compile and verify TSX without MPVKit,
+Xcode or a native build. For an offline graph check, use
+`python3 mixed/ios/preflight.py --features mixed-ui,nsh-platform-ios/js` for
+Settings and `python3 mixed/ios/preflight.py --screens` for MobileScreens.
 
 Run `python3 mixed/ios/build_ios_test.py` for the portable artifact checks.
 The separate `python3 mixed/ios/preflight_test.py` suite requires the pinned
