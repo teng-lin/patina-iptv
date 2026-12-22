@@ -866,6 +866,31 @@ class TsxPreviewRenderer(unittest.TestCase):
             finally:
                 os.chdir(cwd)
 
+    def test_preview_version_accepts_nightly_but_rejects_unrecognized_suffix(self):
+        from tools import preview_bundle
+
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            (repo / "nsh.rev").write_text("24aaed6cad66d4456cbaae5145694dd9c1aafae0", encoding="utf-8")
+            with mock.patch.object(preview_bundle.subprocess, "check_output") as version:
+                version.return_value = "nsh 0.9.0 (24aaed6 nightly 2026-12-22)"
+                self.assertEqual(preview_bundle.verify_nsh_cli("nsh", root=repo), "nsh")
+                version.return_value = "nsh 0.9.0 (24aaed6 dirty)"
+                with self.assertRaisesRegex(SystemExit, "does not match nsh.rev"):
+                    preview_bundle.verify_nsh_cli("nsh", root=repo)
+
+    def test_cache_directory_is_preserved_and_rejected_before_compilation(self):
+        from tools import preview_bundle
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "bundle.js"
+            target.mkdir()
+            with mock.patch.object(preview_bundle, "nsh_cli") as cli:
+                with self.assertRaisesRegex(SystemExit, "expected a file"):
+                    preview_bundle.prepare_ui_bundle("tsx", None, False, target=target, tool_name="preview")
+                cli.assert_not_called()
+            self.assertTrue(target.is_dir())
+
     def test_failed_rebuild_discards_stale_cached_bundle_and_exits_cleanly(self):
         from tools import preview_bundle
 

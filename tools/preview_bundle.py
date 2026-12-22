@@ -73,7 +73,7 @@ def verify_nsh_cli(cli, root=ROOT):
         ).strip()
     except (OSError, subprocess.SubprocessError) as error:
         raise SystemExit(f"cannot inspect NSH CLI version at {cli}: {error}") from error
-    match = re.match(r"^nsh \S+ \(([0-9a-f]{7,40})(?:\s|\))", version)
+    match = re.fullmatch(r"nsh \S+ \(([0-9a-f]{7,40})(?: nightly \d{4}-\d{2}-\d{2})?\)", version)
     if not match or not revision.startswith(match.group(1)):
         raise SystemExit(f"NSH CLI at {cli} ({version}) does not match nsh.rev ({revision})")
     return cli
@@ -129,6 +129,8 @@ def prepare_ui_bundle(
         return target
     if target.is_file() or target.is_symlink():
         target.unlink()
+    elif target.exists():
+        raise SystemExit(f"{target}: expected a file for the preview bundle")
     cli = nsh_cli(platform_name=platform_name, root=root)
     if cli is None:
         raise SystemExit(
