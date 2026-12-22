@@ -22,8 +22,8 @@ fn embedded_bytecode() -> Result<&'static [u8], &'static str> {
         return Err("corrupt embedded UI bytecode header");
     }
     let len = u64::from_le_bytes([
-        framed[16], framed[17], framed[18], framed[19],
-        framed[20], framed[21], framed[22], framed[23],
+        framed[16], framed[17], framed[18], framed[19], framed[20], framed[21], framed[22],
+        framed[23],
     ]) as usize;
     let payload = &framed[24..];
     if len == 0 || len != payload.len() {

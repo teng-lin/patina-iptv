@@ -59,6 +59,5 @@ fn main() {
         !manifest_bytes.is_empty(),
         "PATINA_IOS_SHIPPING_MANIFEST must not be empty"
     );
-    fs::write(out.join("shipping-nsh.json"), manifest_bytes)
-        .expect("stage iOS shipping manifest");
+    fs::write(out.join("shipping-nsh.json"), manifest_bytes).expect("stage iOS shipping manifest");
 }
