@@ -3656,6 +3656,7 @@ fn quit_confirmation_covers_the_recording_delete_backdrop() {
         |_| {},
         3,
         2,
+        Os::Linux,
         |store| {
             assert!(
                 store
@@ -3845,6 +3846,7 @@ fn recordings_replacement_window_rejects_the_retired_confirmation() {
         |_| {},
         3,
         2,
+        Os::Linux,
         |store| {
             for job in [JobId(890), JobId(891)] {
                 assert!(
