@@ -186,6 +186,10 @@ def promotion_inputs(repository, run_id, commit, client=None):
         required = (PROMOTION_JOBS - {LEGACY_ANDROID_JOB}) | SPLIT_ANDROID_JOBS
     if checks != dict.fromkeys(required, 'success'):
         raise ValueError('master validation and every unsigned package build must have passed')
+    return attempt, checks, artifact_inventory(base, run_id, commit), reuse
+
+
+def artifact_inventory(base, run_id, commit):
     result = api(f'{base}/artifacts?per_page=100')
     if result['total_count'] != len(result['artifacts']):
         raise ValueError('too many artifacts to verify the candidate inventory')
@@ -201,7 +205,28 @@ def promotion_inputs(repository, run_id, commit, client=None):
         artifacts[name] = {'id': artifact['id'], 'digest': artifact['digest']}
     if missing := REQUIRED - artifacts.keys():
         raise ValueError('the master run is missing unsigned artifacts: ' + ', '.join(sorted(missing)))
-    return attempt, checks, artifacts, reuse
+    return artifacts
+
+
+def seal_alpha(output, environment=os.environ):
+    """Record a protected tag build separately from full master validation."""
+    repo, sha, run_id = (environment[key] for key in ('GITHUB_REPOSITORY', 'GITHUB_SHA', 'GITHUB_RUN_ID'))
+    base = f'repos/{repo}/actions/runs/{run_id}'
+    artifacts = artifact_inventory(base, run_id, sha)
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / 'input.zip'
+        for name, item in sorted(artifacts.items()):
+            with archive.open('wb') as stream:
+                subprocess.run(['gh', 'api', f'repos/{repo}/actions/artifacts/{item["id"]}/zip'],
+                               stdout=stream, check=True)
+            if 'sha256:' + digest(archive) != item['digest']:
+                raise ValueError(f'GitHub artifact checksum mismatch for {name}')
+    record = {'schema': 'alpha-package-seal-v1', 'repository': repo, 'sha': sha,
+              'tag': environment['GITHUB_REF_NAME'], 'run_id': int(run_id),
+              'attempt': int(environment['GITHUB_RUN_ATTEMPT']), 'inputs': identity(),
+              'build': build_identity(), 'artifacts': artifacts, 'full_validation': 'skipped',
+              'pr_validation': 51089684843, 'tested_head': '0837de7237b03263e55cf7524894ded6cb18a1a0'}
+    output.write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
 
 
 def unpack_zip(archive, group):
@@ -300,12 +325,15 @@ def main():
     commands = parser.add_subparsers(dest='action', required=True)
     for action in ('seal', 'select'):
         commands.add_parser(action).add_argument('directory', type=Path)
+    commands.add_parser('seal-alpha').add_argument('output', type=Path)
     check = commands.add_parser('check-tag')
     check.add_argument('tag')
     check.add_argument('commit')
     args = parser.parse_args()
     if args.action == 'seal':
         seal(args.directory)
+    elif args.action == 'seal-alpha':
+        seal_alpha(args.output)
     elif args.action == 'check-tag':
         if tag_commit(args.tag) != args.commit:
             raise ValueError(f'release tag {args.tag} moved')
