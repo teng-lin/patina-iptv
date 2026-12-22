@@ -1009,4 +1009,367 @@ mod tests {
         peer_new_owner.dispose();
         main_owner.dispose();
     }
+
+    struct FocusFixture {
+        store: PlaylistsStore,
+        input: Signal<crate::Input>,
+        covered: Signal<bool>,
+        touches: Rc<Cell<usize>>,
+        add_opened: Rc<Cell<usize>>,
+        state: Rc<FakePlaylistsState>,
+    }
+
+    fn open_for_focus(playlists: Vec<Playlist>) -> (nsh_core::element::Owner, FocusFixture) {
+        let state = Rc::new(FakePlaylistsState::default());
+        *state.playlists.borrow_mut() = playlists;
+        let add_opened = Rc::new(Cell::new(0usize));
+        let add_flag = Rc::clone(&add_opened);
+        let touches = Rc::new(Cell::new(0usize));
+        let touches_hook = Rc::clone(&touches);
+        let state_for_root = Rc::clone(&state);
+
+        let (owner, (store, input, covered)) = create_root(move || {
+            let store = PlaylistsStore::new(
+                FakePlaylistsPort {
+                    state: state_for_root,
+                },
+                ReadyTasks,
+                NoKeyboard,
+                PlaylistsHooks {
+                    request_settings_access: Rc::new(|done| done()),
+                    settings_guarded: Rc::new(|done| done()),
+                    picks_files: Rc::new(|| true),
+                    wizard_is_open: Rc::new(|| false),
+                    open_add_wizard: Rc::new(move || add_flag.set(add_flag.get() + 1)),
+                    open_custom_groups: Rc::new(|_| {}),
+                    open_epg_sources: Rc::new(|_| {}),
+                    open_organization: Rc::new(|_| {}),
+                    open_playlist_order: Rc::new(|_| {}),
+                    return_to_browse: Rc::new(|| {}),
+                },
+            );
+            let covered = signal(false);
+            let input = signal(crate::Input::Keys);
+            let kit = Kit::new(
+                ThemeFacts::new(signal(crate::theme::Theme::default())),
+                InputFacts::new(input),
+            );
+            let _frame = bind(
+                0,
+                Model::mount(store, kit, move || covered.get()),
+                TouchHook::new(move || touches_hook.set(touches_hook.get() + 1)),
+            );
+            (store, input, covered)
+        });
+        store.sync_library(LibrarySync {
+            shown: Some(SourceId(1)),
+            all: false,
+            activity: BTreeMap::new(),
+        });
+        store.open();
+
+        (
+            owner,
+            FocusFixture {
+                store,
+                input,
+                covered,
+                touches,
+                add_opened,
+                state,
+            },
+        )
+    }
+
+    #[test]
+    fn focus_cursor_moves_keep_command_version_stable_while_sequential_confirm_reopen_fences_stale()
+    {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let (
+            owner,
+            FocusFixture {
+                store,
+                input,
+                add_opened,
+                state,
+                ..
+            },
+        ) = open_for_focus(vec![
+            sample_playlist(1, "Alpha"),
+            sample_playlist(2, "Beta"),
+        ]);
+
+        // In Layer::List, moving keyboard focus across header actions updates
+        //    the painted highlight without bumping `version`, so a queued pointer press on
+        //    `+ Add playlist` still dispatches.
+        let list_before = current_frame(0);
+        assert!(list_before.open);
+        let add_action = list_before
+            .actions
+            .iter()
+            .find(|a| a.id == "playlists-action-add")
+            .expect("Add action")
+            .action;
+        store.key(iptv_nav::Action::MoveDown);
+        let list_after_move = current_frame(0);
+        assert_eq!(
+            list_after_move.version, list_before.version,
+            "keyboard focus movement in Layer::List must not bump command version"
+        );
+        dispatch(PlaylistsCommand {
+            surface: list_before.surface,
+            mount: list_before.mount,
+            version: list_before.version,
+            action: add_action,
+        });
+        assert_eq!(add_opened.get(), 1);
+
+        // In Layer::Actions and Layer::Confirm: moving keyboard focus
+        //    repaints `focused` when keys_shown is true, keeps `version` stable so queued
+        //    pointer presses still dispatch, and preserves Rust keyboard Select semantics.
+        store.tap(Item::Playlist(SourceId(1)));
+        let actions_frame = current_frame(0);
+        assert_eq!(actions_frame.sheet_kind, "actions");
+        assert!(actions_frame.sheet_actions[0].focused);
+        store.key(iptv_nav::Action::MoveDown);
+        let actions_after_key = current_frame(0);
+        assert_eq!(
+            actions_after_key.version, actions_frame.version,
+            "keyboard focus movement in Layer::Actions must not bump command version"
+        );
+        assert!(!actions_after_key.sheet_actions[0].focused);
+        assert!(actions_after_key.sheet_actions[1].focused);
+        let delete_act = actions_frame
+            .sheet_actions
+            .iter()
+            .find(|a| a.title == "Delete")
+            .expect("Delete action")
+            .action;
+        dispatch(PlaylistsCommand {
+            surface: actions_frame.surface,
+            mount: actions_frame.mount,
+            version: actions_frame.version,
+            action: delete_act,
+        });
+        let confirm_v1 = current_frame(0);
+        assert_eq!(confirm_v1.sheet_kind, "confirm");
+        assert!(confirm_v1.sheet_actions[0].focused); // Keep it focused initially
+        assert!(!confirm_v1.sheet_actions[1].focused);
+
+        // Move focus down to Delete via keyboard: highlight moves, version stays stable.
+        store.key(iptv_nav::Action::MoveDown);
+        let confirm_after_key = current_frame(0);
+        assert_eq!(
+            confirm_after_key.version, confirm_v1.version,
+            "keyboard focus movement in Layer::Confirm must not bump command version"
+        );
+        assert!(!confirm_after_key.sheet_actions[0].focused);
+        assert!(confirm_after_key.sheet_actions[1].focused);
+
+        // Pointer mode hides focus highlights without bumping version.
+        input.set(crate::Input::Pointer);
+        let confirm_pointer = current_frame(0);
+        assert_eq!(confirm_pointer.version, confirm_v1.version);
+        assert!(!confirm_pointer.sheet_actions[0].focused);
+        assert!(!confirm_pointer.sheet_actions[1].focused);
+
+        // A sequential dismiss (Back) followed by reopen (Delete)
+        //    advances `version` across the intermediate Actions layer, rejecting stale Confirm.
+        let stale_confirm_delete = confirm_v1.sheet_actions[1].action;
+        store.key(iptv_nav::Action::Back);
+        let reopened_actions = current_frame(0);
+        assert_eq!(reopened_actions.sheet_kind, "actions");
+        assert_ne!(reopened_actions.version, confirm_v1.version);
+        let reopen_delete_act = reopened_actions
+            .sheet_actions
+            .iter()
+            .find(|a| a.title == "Delete")
+            .expect("Delete action")
+            .action;
+        dispatch(PlaylistsCommand {
+            surface: reopened_actions.surface,
+            mount: reopened_actions.mount,
+            version: reopened_actions.version,
+            action: reopen_delete_act,
+        });
+        let confirm_v2 = current_frame(0);
+        assert_eq!(confirm_v2.sheet_kind, "confirm");
+        assert!(confirm_v2.version > confirm_v1.version);
+
+        // Stale V1 Confirm(Alpha, true) is rejected; Alpha is NOT deleted.
+        dispatch(PlaylistsCommand {
+            surface: confirm_v1.surface,
+            mount: confirm_v1.mount,
+            version: confirm_v1.version,
+            action: stale_confirm_delete,
+        });
+        assert!(
+            state.calls.borrow().is_empty(),
+            "stale Confirm(Alpha, true) must not delete Alpha: {:?}",
+            state.calls.borrow()
+        );
+
+        // Stale Actions dismiss from reopened_actions is rejected on Confirm layer.
+        dispatch(PlaylistsCommand {
+            surface: reopened_actions.surface,
+            mount: reopened_actions.mount,
+            version: reopened_actions.version,
+            action: reopened_actions.sheet_dismiss,
+        });
+        assert_eq!(current_frame(0).sheet_kind, "confirm");
+
+        // Rust keyboard Select on focused Delete still deletes Alpha (target selection preserved).
+        input.set(crate::Input::Keys);
+        store.key(iptv_nav::Action::MoveDown);
+        assert!(current_frame(0).sheet_actions[1].focused);
+        store.key(iptv_nav::Action::Select);
+        assert!(
+            state.calls.borrow().iter().any(|c| c.contains("delete")),
+            "Rust keyboard Select on focused Delete must delete Alpha: {:?}",
+            state.calls.borrow()
+        );
+
+        owner.dispose();
+    }
+
+    #[test]
+    fn covered_overlay_and_inline_editor_suppress_focus_painting_and_retire_stale_stamps() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let (
+            owner,
+            FocusFixture {
+                store,
+                covered,
+                touches,
+                ..
+            },
+        ) = open_for_focus(vec![sample_playlist(1, "Alpha")]);
+
+        // 1. Layer::List: focus is painted when uncovered under Keys, cleared when covered,
+        //    and restored with a new version on uncover.
+        store.key(iptv_nav::Action::MoveDown);
+        let list_open = current_frame(0);
+        assert!(list_open.open && !list_open.covered);
+        assert!(
+            list_open.actions.iter().any(|a| a.focused),
+            "focused list action must paint before cover"
+        );
+        let stale_list_add = list_open
+            .actions
+            .iter()
+            .find(|a| a.id == "playlists-action-add")
+            .expect("Add action")
+            .action;
+
+        covered.set(true);
+        let list_covered = current_frame(0);
+        assert!(list_covered.covered);
+        assert!(
+            list_covered.actions.iter().all(|a| !a.focused),
+            "covered overlay must suppress focus painting on disabled Layer::List actions"
+        );
+        dispatch(PlaylistsCommand {
+            surface: list_open.surface,
+            mount: list_open.mount,
+            version: list_open.version,
+            action: stale_list_add,
+        });
+        assert_eq!(
+            touches.get(),
+            0,
+            "stale pre-cover list command must not touch"
+        );
+
+        covered.set(false);
+        let list_uncovered = current_frame(0);
+        assert!(!list_uncovered.covered);
+        assert!(list_uncovered.version > list_open.version);
+        assert!(
+            list_uncovered.actions.iter().any(|a| a.focused),
+            "uncovering must restore focus painting in Layer::List"
+        );
+        dispatch(PlaylistsCommand {
+            surface: list_open.surface,
+            mount: list_open.mount,
+            version: list_open.version,
+            action: stale_list_add,
+        });
+        assert_eq!(
+            touches.get(),
+            0,
+            "pre-cover list command must stay retired after uncover"
+        );
+
+        // 2. Layer::Actions: covering overlay and inline rename editor both suppress focus
+        //    painting on disabled sheet actions and retire stale stamps.
+        store.tap(Item::Playlist(SourceId(1)));
+        let actions_open = current_frame(0);
+        assert_eq!(actions_open.sheet_kind, "actions");
+        assert!(actions_open.sheet_actions.iter().any(|a| a.focused));
+        let delete_act = actions_open
+            .sheet_actions
+            .iter()
+            .find(|a| a.title == "Delete")
+            .expect("Delete action")
+            .action;
+
+        covered.set(true);
+        let actions_covered = current_frame(0);
+        assert!(actions_covered.covered);
+        assert!(
+            actions_covered.sheet_actions.iter().all(|a| !a.focused),
+            "covered overlay must suppress focus painting on Layer::Actions"
+        );
+        covered.set(false);
+        assert!(current_frame(0).sheet_actions.iter().any(|a| a.focused));
+
+        // Inline rename sets `editing == true` -> `frame.covered == true`.
+        store.act(
+            SourceId(1),
+            iptv_presentation::library::playlists::Act::Rename,
+        );
+        let actions_editing = current_frame(0);
+        assert!(actions_editing.covered);
+        assert!(
+            actions_editing.sheet_actions.iter().all(|a| !a.focused),
+            "inline rename editor must suppress focus painting on Layer::Actions"
+        );
+        dispatch(PlaylistsCommand {
+            surface: actions_open.surface,
+            mount: actions_open.mount,
+            version: actions_open.version,
+            action: delete_act,
+        });
+        assert_eq!(
+            current_frame(0).sheet_kind,
+            "actions",
+            "stale Delete command must not open Confirm while inline rename is active"
+        );
+        store.cancel_edit();
+        let actions_after_edit = current_frame(0);
+        assert!(!actions_after_edit.covered);
+        assert!(actions_after_edit.sheet_actions.iter().any(|a| a.focused));
+
+        // 3. Layer::Confirm: covering overlay suppresses focus painting on Keep/Delete.
+        store.act(
+            SourceId(1),
+            iptv_presentation::library::playlists::Act::Delete,
+        );
+        let confirm_open = current_frame(0);
+        assert_eq!(confirm_open.sheet_kind, "confirm");
+        assert!(confirm_open.sheet_actions[0].focused);
+        covered.set(true);
+        let confirm_covered = current_frame(0);
+        assert!(confirm_covered.covered);
+        assert!(
+            confirm_covered.sheet_actions.iter().all(|a| !a.focused),
+            "covered overlay must suppress focus painting on Layer::Confirm"
+        );
+        covered.set(false);
+        assert!(current_frame(0).sheet_actions[0].focused);
+
+        owner.dispose();
+    }
 }
