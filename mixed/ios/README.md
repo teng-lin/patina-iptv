@@ -33,7 +33,6 @@ behavior, persistence or device compatibility.
 Use `--bundle-only` to compile and verify TSX without MPVKit, Xcode or a
 native build. Run `python3 mixed/ios/preflight.py` for the offline simulator
 feature check, or add `--target aarch64-apple-ios` for the device graph.
-Both commands still accept `--screens`.
 
 Run `python3 mixed/ios/build_ios_test.py` for the portable artifact checks.
 The separate `python3 mixed/ios/preflight_test.py` suite requires the pinned

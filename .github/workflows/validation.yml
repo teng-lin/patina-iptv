@@ -151,6 +151,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - name: Test tier selection and failure propagation
+        if: needs.plan.outputs.helpers_full != 'true'
         run: python3 tools/ci/test-validation-plan.py
       # Only a release-prep PR (a release/v<version> branch of this repository)
       # edits CHANGELOG.md, and it must cover every PR merged since the last

@@ -168,7 +168,6 @@ jobs:
         timeout-minutes: 5
         run: >-
           python3 tools/ci/mixed-settings-smoke.py
-          --screens
           --harness-manifest "$RUNNER_TEMP/patina-harnesses.json"
           --bundle-dir "$RUNNER_TEMP/mixed-smoke"
       # A ready PR may reuse these exact draft jobs. Repeat before granting that evidence.

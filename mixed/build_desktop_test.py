@@ -1,5 +1,7 @@
 """Exercise distribution checks before publishing a desktop executable."""
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -256,19 +258,15 @@ class DesktopArtifact(unittest.TestCase):
     def _screens_deps(self):
         return self.dep.read_text()
 
-    def test_options_resolution_returns_profile_and_keeps_screens_flag_compatibility(self):
+    def test_options_resolution_returns_profile_and_rejects_obsolete_screens_flag(self):
         self.assertEqual(resolve_options([], {}), "debug")
-        self.assertEqual(resolve_options(["--screens"], {}), "debug")
         self.assertEqual(resolve_options(["--release"], {}), "release")
-        self.assertEqual(resolve_options(["--screens", "--release"], {}), "release")
-        self.assertEqual(
-            resolve_options(["--profile", "release", "--screens"], {}),
-            "release",
-        )
-        self.assertEqual(
-            resolve_options(["--screens"], {"PATINA_MIXED_PROFILE": "release"}),
-            "release",
-        )
+        self.assertEqual(resolve_options(["--profile", "release"], {}), "release")
+        self.assertEqual(resolve_options([], {"PATINA_MIXED_PROFILE": "release"}), "release")
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                resolve_options(["--screens"], {})
+        self.assertEqual(error.exception.code, 2)
 
     def test_build_plan_always_uses_screens_and_rejects_obsolete_screens_arg(self):
         screens_debug = build_plan("Linux", "x86_64", "debug", root=self.root)

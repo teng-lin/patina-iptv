@@ -102,7 +102,8 @@ dbus-secret-service = { version = "4.1", features = ["crypto-rust"] }
 dbus = "0.9"
 # Direct Cargo builds need SVG and WebP rendering for desktop controls and artwork.
 nsh-platform-linux = { workspace = true, features = ["svg", "webp"] }
-keyring = { version = "3.6.3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+# Linux talks to dbus-secret-service directly (credential_key/linux.rs) and only uses keyring::Error.
+keyring = { version = "3.6.3", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nsh-platform-macos = { workspace = true, features = ["svg"] }

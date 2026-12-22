@@ -23,7 +23,7 @@ gdbus wait --session --timeout 10 org.freedesktop.secrets
 
 def main():
     if not BINARY.is_file():
-        raise SystemExit("Build with ./mixed/build-desktop.sh --screens first")
+        raise SystemExit("Build with ./mixed/build-desktop.sh first")
     if "PATINA_MPV_LIB" in os.environ:
         os.environ["IPTV_RS_MPV_LIB_DIR"] = os.environ["PATINA_MPV_LIB"]
     shots = runpy.run_path(str(ROOT / "tools/ui-shot.py"))

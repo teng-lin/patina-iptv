@@ -64,11 +64,6 @@ class Workflows(unittest.TestCase):
         self.assertIn(step, text)
         self.assertLess(text.index("run: python3 tools/ci/validation-plan.py gate"), text.index(step))
 
-    def test_every_ci_helper_test_is_in_the_local_check_wrapper(self):
-        wrapper = (ROOT / "tools/check.sh").read_text()
-        for path in (ROOT / "tools/ci").glob("test-*.py"):
-            self.assertIn(path.relative_to(ROOT).as_posix(), wrapper)
-
     def test_helpers_lint_workflows_with_a_checksum_pinned_actionlint(self):
         text = (ROOT / ".github/workflows/validation.yml").read_text()
         self.assertIn("actionlint: ${{ steps.select.outputs.actionlint }}", text)
@@ -153,7 +148,7 @@ class Workflows(unittest.TestCase):
         self.assertIn("fetch-cli $env:NSH_CLI --platform Windows-X64", package)
         self.assertLess(package.index("mixed/check-features.py"), package.index("mixed/build_desktop.py"))
         self.assertIn('--tier mixed-screens --online', package)
-        self.assertIn('mixed/build_desktop.py" --release --screens', package)
+        self.assertIn('mixed/build_desktop.py" --release', package)
         self.assertIn("installer-screens", text)
         for name in ("release.yml", "unsigned-candidate.yml", "validation.yml"):
             self.assertNotIn("ui_mode:", (ROOT / ".github/workflows" / name).read_text())
@@ -545,7 +540,15 @@ class Workflows(unittest.TestCase):
         self.assertIn('python3 -m unittest discover -s tools -p test_version.py', skipped)
         text = (ROOT / '.github/workflows/validation.yml').read_text()
         helpers = text.split('  helpers:\n', 1)[1].split('  host:\n', 1)[0]
-        self.assertIn('for script in tools/ci/test-*.py; do python3 "$script"; done', helpers)
+        loop = 'for script in tools/ci/test-*.py; do python3 "$script"; done'
+        self.assertEqual(skipped.count(loop), 1)
+        self.assertEqual(helpers.count(loop), 1)
+        self.assertIn(
+            "- name: Test tier selection and failure propagation\n"
+            "        if: needs.plan.outputs.helpers_full != 'true'\n"
+            "        run: python3 tools/ci/test-validation-plan.py\n",
+            helpers,
+        )
         self.assertIn('python3 -m unittest discover -s tools -p test_version.py', helpers)
         for test in tests:
             if re.fullmatch(r'tools/ci/test-[^/]+\.py', test):

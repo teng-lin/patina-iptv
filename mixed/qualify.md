@@ -35,7 +35,7 @@ assistive technology interaction on the intended host.
 
 The runner’s iOS `unsupported-on-host` row is a limit of that qualifier.
 The [iOS simulator builder](ios/README.md) and `--bundle-only` verify
-simulator and bundle artifacts. Use `python3 mixed/ios/preflight.py --screens`
+simulator and bundle artifacts. Use `python3 mixed/ios/preflight.py`
 and `python3 mixed/ios/preflight_test.py` for locked dependency graph checks.
 The Android bundle and generated ARM64 runner checks give build evidence.
 Physical Android tablet and TV runs, and signed iOS/iPadOS device runs,

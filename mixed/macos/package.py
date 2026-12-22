@@ -314,10 +314,6 @@ def main():
              "and a matching artifact.json beside the binary.",
     )
     parser.add_argument(
-        "--screens", action="store_true",
-        help="Compatibility flag; macOS pilot packaging always targets mixed/Lab.tsx (mixed-screens).",
-    )
-    parser.add_argument(
         "--output", type=Path,
         help="Output .app path (defaults to the selected pilot name under target/mixed-macos).",
     )
