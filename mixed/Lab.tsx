@@ -266,6 +266,7 @@ mount(() => {
         renderPlayerStatus={playerStatusChrome}
         renderChannelPreview={channelPreviewChrome}
         renderPlayerInfo={playerInfoChrome}
+        supportsPipSoundBadge={true}
         renderPipControls={pipControlsChrome}
         guideSources={<View testID="tsx-guide-sources">{() => GuideSourcesHeader(mainGuideSources())}</View>}
         guideSourcesModal={<View testID="tsx-guide-sources-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(mainGuideSources())}</View>}

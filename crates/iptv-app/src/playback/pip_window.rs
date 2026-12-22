@@ -684,11 +684,11 @@ pub fn size_for(video: Option<(u32, u32)>) -> (f32, f32) {
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Debug, PartialEq, Default, JsObject)]
 pub struct PipControlsFrame {
+    /// Whether the hover controls are open. The badge follows the mount.
     pub open: bool,
     pub surface: u32,
     pub mount: u32,
     pub version: u32,
-    pub controls_visible: bool,
     pub sound_badge_id: String,
     pub sound_badge_label: String,
     pub sound_badge_icon: String,
@@ -798,11 +798,10 @@ impl PipControlsProjection {
 
     pub(crate) fn to_frame(self, surface: u32, mount: u32, version: u32) -> PipControlsFrame {
         PipControlsFrame {
-            open: mount != 0,
+            open: mount != 0 && self.controls_visible,
             surface,
             mount,
             version,
-            controls_visible: self.controls_visible,
             sound_badge_id: String::new(),
             sound_badge_label: String::new(),
             sound_badge_icon: String::new(),
@@ -900,7 +899,7 @@ fn mixed_controls(
                     dynamic(move || {
                         let render = render.get()?;
                         let frame = frame.get();
-                        frame.open.then(|| {
+                        (frame.mount != 0).then(|| {
                             let key = format!("pip-controls:{surface}");
                             view()
                                 .absolute()

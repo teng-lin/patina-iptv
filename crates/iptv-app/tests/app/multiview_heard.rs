@@ -1231,7 +1231,8 @@ fn one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it() {
         s.title("player-window-1") == "Desk 05"
     });
     step(app.wait_for("id:main-pip >> id:pip-muted"));
-    if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+    let mixed_pip = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    if mixed_pip {
         use iptv_presentation::pip_window::HIDE_AFTER_MS;
 
         let root = "id:main-pip >> id:tsx-pip-controls";
@@ -1243,6 +1244,18 @@ fn one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it() {
         let accessible = app.screen().accessibility(Some(&badge)).unwrap().unwrap();
         assert_eq!(accessible.label.as_deref(), Some("Muted"));
         assert!(accessible.role.is_none(), "the badge is not a control");
+        let badge_id = app.screen().id(&badge).unwrap();
+        let painted = seen.wait(
+            app,
+            "the badge's mounted pointer props",
+            Duration::from_secs(5),
+            |s| s.pip_pointer.contains_key(&badge_id),
+        );
+        assert_eq!(
+            painted.pip_pointer[&badge_id].0,
+            nsh_core::PointerEvents::None,
+            "PiP sound badge must be pointer-transparent"
+        );
         assert_eq!(
             app.screen().count("id:main-pip >> id:pip-muted").unwrap(),
             1
@@ -1344,9 +1357,42 @@ fn one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it() {
     step(app.wait_for(&listen));
     step(app.press(&listen));
     only_heard(app, &seen, 2, 1, "the window again");
-    step(app.hover("id:main-pip >> id:pip-video"));
-    step(app.wait_for("id:main-pip >> id:pip-back"));
-    step(app.press("id:main-pip >> id:pip-back"));
+    if mixed_pip {
+        use iptv_presentation::pip_window::DOUBLE_CLICK_MS;
+
+        let video = "id:main-pip >> id:pip-video";
+        let badge = "id:main-pip >> id:tsx-pip-controls >> id:pip-muted";
+        step(app.wait_for(badge));
+        let node = app.screen().id(video).unwrap();
+        let layout =
+            |app: &Headless, selector| app.screen().layout(selector).unwrap().unwrap().bounds;
+        let badge_center = layout(app, badge).center();
+        let video_bounds = layout(app, video);
+        assert!(
+            video_bounds.contains(&badge_center),
+            "the badge sits over video"
+        );
+        let at = badge_center - video_bounds.origin;
+        let drag = |app: &mut Headless, enabled| {
+            seen.wait(app, "video drag prop", Duration::from_secs(5), |s| {
+                s.pip_pointer.get(&node).and_then(|(_, drag)| *drag) == Some(enabled)
+            });
+        };
+        // The mounted badge is pointer-transparent. Exercise the video at that
+        // coordinate, where NSH would deliver a press through the badge.
+        drag(app, true);
+        step(app.press_at(video, at));
+        drag(app, false);
+        step(app.run_for(Duration::from_millis(DOUBLE_CLICK_MS + 1)));
+        drag(app, true);
+        step(app.press_at(video, at));
+        step(app.press_at(video, at));
+        step(app.wait_for_gone(video, Duration::from_secs(5)));
+    } else {
+        step(app.hover("id:main-pip >> id:pip-video"));
+        step(app.wait_for("id:main-pip >> id:pip-back"));
+        step(app.press("id:main-pip >> id:pip-back"));
+    }
     app.settle();
     let main_listen = "id:app-ui >> id:play-bar-listen";
     show_controls(app, main_listen);

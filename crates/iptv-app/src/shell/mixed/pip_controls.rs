@@ -249,8 +249,7 @@ mod tests {
             // Hover hides the command surface while the compact window keeps painting.
             shown0.set(false);
             let hidden = frame_a.get_untracked();
-            assert!(hidden.open);
-            assert!(!hidden.controls_visible);
+            assert!(!hidden.open);
             assert_eq!(hidden.mount, snap_a.mount);
             assert_ne!(hidden.version, snap_a.version);
             assert_eq!(hidden.sound_badge_id, "pip-heard");
@@ -276,7 +275,6 @@ mod tests {
             shown0.set(true);
             let snap_reshown = frame_a.get_untracked();
             assert!(snap_reshown.open);
-            assert!(snap_reshown.controls_visible);
             assert_eq!(snap_reshown.mount, snap_a.mount);
             assert_ne!(snap_reshown.version, snap_a.version);
             dispatch_command(PipControlCommand {
