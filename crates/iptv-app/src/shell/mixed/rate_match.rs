@@ -79,9 +79,11 @@ mod tests {
     use std::rc::Rc;
     use std::time::Duration;
 
+    type Scheduled = (u64, Box<dyn FnOnce()>);
+
     struct FakePort {
         now: Cell<u64>,
-        timers: RefCell<Vec<(u64, Box<dyn FnOnce()>)>>,
+        timers: RefCell<Vec<Scheduled>>,
         requests: RefCell<Vec<(Option<u32>, u64)>>,
         announcements: Cell<u32>,
     }

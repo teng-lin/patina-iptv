@@ -1210,10 +1210,8 @@ impl UpdatesStore {
         self.tasks().spawn(Box::pin(async move {
             check.await;
             let live = store.owner.is_live();
-            if live {
-                if !store.dialog_open.get_untracked() {
-                    store.focus.set(0);
-                }
+            if live && !store.dialog_open.get_untracked() {
+                store.focus.set(0);
             }
             // A joined peer still needs the completion even if the window
             // which admitted this discovery has since closed.
