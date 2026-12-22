@@ -3,6 +3,7 @@ set -euo pipefail
 umask 077
 : "${VERSION:?}"
 test -f target/ios/Patina.app/Info.plist
+python3 tools/ci/ios-release-host.py verify target/ios/Patina.app
 python3 tools/ci/check-notices.py target/ios/Patina.app mpvkit/components.json
 : "${IOS_CERTIFICATE:?}" "${IOS_PROFILE:?}" "${IOS_SIGN_IDENTITY:?}"
 keychain="$RUNNER_TEMP/release.keychain-db"

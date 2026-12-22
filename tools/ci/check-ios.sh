@@ -15,6 +15,8 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 bash tools/fetch-mpvkit.sh
 export IPTV_RS_MPVKIT="$PWD/target/mpvkit"
 cargo check --locked -p iptv-app --lib --target aarch64-apple-ios
+python3 mixed/ios/preflight.py --target aarch64-apple-ios --screens
+cargo check --locked -p iptv-app --lib --features mixed-screens,nsh-platform-ios/js --target aarch64-apple-ios
 # Build the simulator slice: its Keychain needs the entitlements iptv-app
 # links itself (#136), so check its objects carry them. This links no app;
 # docs/testing.md checks the packaged one by hand.

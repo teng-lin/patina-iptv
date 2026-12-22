@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""Exercise shipping iOS release host selection, device checks, and notices without signing."""
+import importlib.util
+import json
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location(
+    "ios_release_host", ROOT / "tools/ci/ios-release-host.py"
+)
+HOST = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(HOST)
+
+
+def fake_device_tool(args):
+    if args[:2] == ["xcrun", "lipo"]:
+        return "arm64\n"
+    if args[:2] == ["xcrun", "vtool"]:
+        return "Build version 1\n    platform IOS\n    minos 15.0\n"
+    if args[:2] == ["otool", "-X"]:
+        return "Contents of (__TEXT,__entitlements) section\n"
+    raise AssertionError(f"unexpected tool command: {args}")
+
+
+def mobile_screens_js():
+    sys.path.insert(0, str(ROOT))
+    from mixed.mobile_library import (
+        MISSING_FAVORITES_CONTROL_IDS,
+        MOBILE_MARKERS,
+        SCREENS_BUNDLE_MARKERS,
+    )
+    from mixed.desktop_artifact import SHARED_SCREENS_RENDERERS
+
+    bindings = ",".join(f'{prop}: () => "{marker}"' for prop, marker in SHARED_SCREENS_RENDERERS)
+    tokens = " ".join(
+        f'"{tok}"'
+        for tok in (
+            "patina/desktop",
+            "SettingsBridge",
+            "primarySettingsOnly",
+            "renderSettings",
+            "tsx-settings",
+            *SCREENS_BUNDLE_MARKERS,
+            *MOBILE_MARKERS,
+            *MISSING_FAVORITES_CONTROL_IDS,
+        )
+    )
+    return f"const root = {{{bindings}, primarySettingsOnly: !0}}; [{tokens}];".encode()
+
+
+def mobile_screens_bytecode():
+    return b"\x1c\x15NSHC:" + b"\x00".join(HOST.REQUIRED_IOS_BYTECODE_ATOMS) + b":END"
+
+
+class IosReleaseHostTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.manifest = json.loads((ROOT / "crates/iptv-app/nsh.json").read_text())
+        self.version = self.manifest["version"]
+        self.app = self.root / "Patina.app"
+        (self.app / "nsh").mkdir(parents=True)
+        (self.app / "Info.plist").write_bytes(
+            plistlib.dumps({
+                "CFBundleIdentifier": self.manifest["id"],
+                "CFBundleExecutable": "Patina",
+                "CFBundleSupportedPlatforms": ["iPhoneOS"],
+                "UIDeviceFamily": self.manifest["ios"]["infoPlist"]["UIDeviceFamily"],
+                "MinimumOSVersion": "15.0",
+            })
+        )
+        (self.app / "nsh/app.json").write_text(
+            json.dumps({
+                key: self.manifest[key] for key in ("id", "name", "schemes", "window")
+            }),
+            encoding="utf-8",
+        )
+        self.exe = self.app / "Patina"
+        self.exe.write_bytes(b"\xcf\xfa\xed\xfe native synthetic ios device")
+        self.exe.chmod(0o755)
+        self.evidence = self.root / "ios-release-host"
+
+    def make_candidate_evidence(self, *, bytecode=None, js=None, extra_payload=b""):
+        bytecode = mobile_screens_bytecode() if bytecode is None else bytecode
+        js = mobile_screens_js() if js is None else js
+        self.evidence.mkdir(exist_ok=True)
+        (self.evidence / "bundle.nshc").write_bytes(bytecode)
+        (self.evidence / "bundle.js").write_bytes(js)
+        candidate = self.evidence / "Patina"
+        candidate.write_bytes(
+            b"\xcf\xfa\xed\xfe " + HOST.RELEASE_MARKER + b" " + bytecode + extra_payload
+        )
+        candidate.chmod(0o755)
+        artifact = {
+            "profile": "release",
+            "debug_assertions": False,
+            "opt_level": "3",
+            "target": HOST.TARGET,
+            "entry": "mixed/ios/Screens.tsx",
+            "features": ["mixed-ui", "mixed-screens", "nsh-platform-ios/js"],
+            "binary": "Patina",
+            "bundle_sha256": HOST.sha256_file(self.evidence / "bundle.nshc"),
+            "js_sha256": HOST.sha256_file(self.evidence / "bundle.js"),
+            "binary_sha256": HOST.sha256_file(candidate),
+        }
+        (self.evidence / "artifact.json").write_text(json.dumps(artifact), encoding="utf-8")
+        return candidate, artifact
+
+    def test_mode_selection_and_ambient_env_guards(self):
+        for mode in ("mixed-screens", "rust"):
+            self.assertEqual(HOST.validate_mode(mode, {}), mode)
+            self.assertEqual(HOST.validate_mode(mode, {"VERSION": self.version}), mode)
+            with self.assertRaises(ValueError):
+                HOST.validate_mode(mode, {"VERSION": "wrong"})
+        for bad in ("", "mixed-ui", "mixed-pilot", "true", "typo"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                HOST.validate_mode(bad, {})
+        for key in (
+            "PATINA_COMPILED_UI",
+            "PATINA_IOS_COMPILED_UI",
+            "PATINA_LINUX_RELEASE_HOST",
+            "PATINA_ANDROID_MIXED_UI",
+        ):
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    HOST.validate_mode("rust", {key: "1"})
+                with self.assertRaises(ValueError):
+                    HOST.validate_mode("mixed-screens", {key: "1"})
+
+    def test_native_rollback_rejects_embedded_markers_and_sidecar_bytecode(self):
+        HOST.prepare_native(self.app, tool_runner=fake_device_tool)
+        self.assertEqual(HOST.verify(self.app, "rust", tool_runner=fake_device_tool), "rust")
+        marker = json.loads((self.app / HOST.MARKER_REL).read_text())
+        self.assertEqual(marker["renderer"], "rust")
+        self.assertNotIn("bundle_sha256", marker)
+
+        for bad_marker in HOST.FORBIDDEN_RUST_MARKERS:
+            self.exe.write_bytes(b"\xcf\xfa\xed\xfe " + bad_marker)
+            with self.subTest(bad_marker=bad_marker), self.assertRaises(ValueError):
+                HOST.verify(self.app, "rust", tool_runner=fake_device_tool)
+
+        self.exe.write_bytes(b"\xcf\xfa\xed\xfe native synthetic ios device")
+        (self.app / "nsh/bundle.nshc").write_bytes(b"sidecar")
+        with self.assertRaisesRegex(ValueError, "external NSH bytecode"):
+            HOST.verify(self.app, "rust", tool_runner=fake_device_tool)
+
+    def test_device_macho_rejects_simulator_platform_wrong_arch_and_sim_entitlements(self):
+        HOST.verify_macho_device(self.exe, tool_runner=fake_device_tool)
+
+        def wrong_arch(args):
+            return "x86_64\n" if args[:2] == ["xcrun", "lipo"] else fake_device_tool(args)
+
+        with self.assertRaisesRegex(ValueError, "thin arm64"):
+            HOST.verify_macho_device(self.exe, tool_runner=wrong_arch)
+
+        def simulator_platform(args):
+            if args[:2] == ["xcrun", "vtool"]:
+                return "Build version 1\n    platform IOSSIMULATOR\n    minos 15.0\n"
+            return fake_device_tool(args)
+
+        with self.assertRaisesRegex(ValueError, "IOSSIMULATOR"):
+            HOST.verify_macho_device(self.exe, tool_runner=simulator_platform)
+
+        def sim_entitlements(args):
+            if args[:2] == ["otool", "-X"]:
+                return "0000000100000000\t3c3f786d 6c207665\n"
+            return fake_device_tool(args)
+
+        with self.assertRaisesRegex(ValueError, "__TEXT,__entitlements"):
+            HOST.verify_macho_device(self.exe, tool_runner=sim_entitlements)
+
+    def test_package_info_enforces_stock_identity_and_device_platform(self):
+        plist_path = self.app / "Info.plist"
+        original_plist = plistlib.loads(plist_path.read_bytes())
+        for field, bad_value, pattern in (
+            ("CFBundleIdentifier", "com.example.other", "CFBundleIdentifier"),
+            ("CFBundleSupportedPlatforms", ["iPhoneSimulator"], "iPhoneOS"),
+            ("UIDeviceFamily", [1], "UIDeviceFamily"),
+            ("MinimumOSVersion", "", "MinimumOSVersion"),
+        ):
+            mutated = dict(original_plist)
+            mutated[field] = bad_value
+            plist_path.write_bytes(plistlib.dumps(mutated))
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, pattern):
+                HOST.package_info(self.app, screens=True)
+        plist_path.write_bytes(plistlib.dumps(original_plist))
+
+        app_json_path = self.app / "nsh/app.json"
+        original_json = json.loads(app_json_path.read_text())
+        for option in ("dataDir", "fileTypes", "application", "links"):
+            mutated = dict(original_json, **{option: "unsupported"})
+            app_json_path.write_text(json.dumps(mutated))
+            with self.subTest(option=option), self.assertRaisesRegex(ValueError, option):
+                HOST.package_info(self.app, screens=True)
+
+    def test_candidate_install_and_verify_detect_tampering_and_desktop_leakage(self):
+        candidate, _ = self.make_candidate_evidence()
+        HOST.install_candidate(self.app, self.evidence, tool_runner=fake_device_tool)
+        self.assertEqual(
+            HOST.verify(self.app, "mixed-screens", self.evidence, tool_runner=fake_device_tool),
+            "mixed-screens",
+        )
+        # Signing runner verifies Patina.app self-contained without evidence dir.
+        self.assertEqual(
+            HOST.verify(self.app, tool_runner=fake_device_tool),
+            "mixed-screens",
+        )
+        with self.assertRaises(ValueError):
+            HOST.verify(self.app, "rust", tool_runner=fake_device_tool)
+
+        # Missing required bytecode atom fails closed.
+        tampered = candidate.read_bytes().replace(b"renderBackup", b"missingXXXXX")
+        self.exe.write_bytes(tampered)
+        with self.assertRaisesRegex(ValueError, "renderBackup"):
+            HOST.verify(self.app, tool_runner=fake_device_tool)
+
+        # Desktop-only PiP leakage fails closed.
+        self.exe.write_bytes(candidate.read_bytes() + b" supportsPipSoundBadge")
+        with self.assertRaisesRegex(ValueError, "desktop-only"):
+            HOST.verify(self.app, tool_runner=fake_device_tool)
+
+        # Restoring executable and tampering evidence fails evidence verification.
+        self.exe.write_bytes(candidate.read_bytes())
+        (self.evidence / "bundle.nshc").write_bytes(b"corrupted")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            HOST.verify(self.app, "mixed-screens", self.evidence, tool_runner=fake_device_tool)
+
+    def test_checked_release_runner_enforces_release_profile_and_rejects_fixtures(self):
+        manifest = self.root / "runner/Cargo.toml"
+        exe = self.root / "patina-ios-release"
+        base_records = [
+            {
+                "reason": "compiler-artifact",
+                "manifest_path": str(ROOT / "crates/iptv-app/Cargo.toml"),
+                "target": {"name": "iptv_app", "kind": ["lib"]},
+                "features": ["mixed-ui", "mixed-screens"],
+            },
+            {
+                "reason": "compiler-artifact",
+                "manifest_path": str(HOST.NSH / "crates/nsh-platform-ios/Cargo.toml"),
+                "target": {"name": "nsh_platform_ios", "kind": ["lib"]},
+                "features": ["js", "svg"],
+            },
+            {
+                "reason": "compiler-artifact",
+                "manifest_path": str(HOST.NSH / "crates/nsh-engine/Cargo.toml"),
+                "target": {"name": "nsh_engine", "kind": ["lib"]},
+                "features": ["js-core"],
+            },
+            {
+                "reason": "compiler-artifact",
+                "manifest_path": str(manifest),
+                "target": {"name": HOST.RUNNER, "kind": ["bin"]},
+                "features": [],
+                "profile": {"test": False, "debug_assertions": False, "opt_level": "3"},
+                "executable": str(exe),
+            },
+        ]
+        built, opt_level, _ = HOST.checked_release_runner(base_records, manifest)
+        self.assertEqual(built, exe)
+        self.assertEqual(opt_level, "3")
+
+        # Debug profile rejected.
+        bad_debug = [dict(r) for r in base_records]
+        bad_debug[-1]["profile"] = {"test": False, "debug_assertions": True, "opt_level": "0"}
+        with self.assertRaisesRegex(ValueError, "release profile"):
+            HOST.checked_release_runner(bad_debug, manifest)
+
+        # Fixture feature rejected.
+        bad_fixture = [dict(r) for r in base_records]
+        bad_fixture[0]["features"] = ["mixed-ui", "mixed-screens", "test-support"]
+        with self.assertRaisesRegex(ValueError, "fixture"):
+            HOST.checked_release_runner(bad_fixture, manifest)
+
+    def test_notices_audit_and_require_quickjs_inventory_entries(self):
+        notices = self.root / "notices"
+        notices.mkdir()
+        cmds = HOST.notice_commands(notices, {"IPTV_DENY_ADVISORIES": "false"})
+        self.assertIn("--features", cmds["deny"])
+        self.assertIn(HOST.IOS_FEATURES, cmds["deny"])
+        self.assertIn("bans", cmds["deny"])
+        self.assertIn(HOST.IOS_WORKSPACE_FEATURES, cmds["about"])
+        self.assertIn(HOST.IOS_WORKSPACE_FEATURES, cmds["metadata"])
+
+        # Missing quickjs-jit in generated inventory fails closed.
+        def fake_run(cmd, **kwargs):
+            if "about" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout="<html>notices</html>", stderr="")
+            if "metadata" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+            if any("component-inventory.py" in str(a) for a in cmd):
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout=json.dumps({"components": [{"name": "nsh-js"}]}), stderr=""
+                )
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with mock.patch.object(HOST.subprocess, "run", side_effect=fake_run):
+            with self.assertRaisesRegex(ValueError, "quickjs-jit"):
+                HOST.update_notices("mixed-screens", notices)
+
+    def test_ios_scripts_and_runner_contracts(self):
+        prepare = (ROOT / "tools/ci/prepare-ios.sh").read_text(encoding="utf-8")
+        self.assertIn("renderer=${PATINA_IOS_RENDERER-mixed-screens}", prepare)
+        self.assertLess(
+            prepare.index("ios-release-host.py validate"),
+            prepare.index('"$NSH" package . --target ios'),
+        )
+        self.assertLess(
+            prepare.index("ios-release-host.py prepare"),
+            prepare.index("bash tools/ci/notices.sh"),
+        )
+        self.assertLess(
+            prepare.index("ios-release-host.py notices"),
+            prepare.index("cp -R target/notices target/ios/Patina.app/notices"),
+        )
+        self.assertIn("ios-release-host.py verify", prepare)
+
+        package = (ROOT / "tools/ci/package-ios.sh").read_text(encoding="utf-8")
+        self.assertLess(
+            package.index("ios-release-host.py verify target/ios/Patina.app"),
+            package.index("codesign --force"),
+        )
+
+        check = (ROOT / "tools/ci/check-ios.sh").read_text(encoding="utf-8")
+        self.assertIn("mixed/ios/preflight.py --target aarch64-apple-ios --screens", check)
+        self.assertIn("--features mixed-screens,nsh-platform-ios/js --target aarch64-apple-ios", check)
+
+        runner_toml = (ROOT / "mixed/ios/release-runner/Cargo.toml").read_text(encoding="utf-8")
+        self.assertNotIn("nsh-ios-app", runner_toml)
+        self.assertIn('not(target_abi = "sim")', runner_toml)
+        runner_main = (ROOT / "mixed/ios/release-runner/src/main.rs").read_text(encoding="utf-8")
+        self.assertIn("patina-ios-release-host-v1", runner_main)
+        self.assertIn("iptv_app::mixed::screens_registry()", runner_main)
+        self.assertIn("iptv_app::components", runner_main)
+        self.assertIn("nsh_platform_ios::Bundle::bytecode", runner_main)
+        self.assertNotIn("updates::launch", runner_main)
+
+
+if __name__ == "__main__":
+    unittest.main()
