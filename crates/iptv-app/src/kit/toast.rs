@@ -22,28 +22,41 @@ struct Action {
     run: Box<dyn FnOnce()>,
 }
 
+#[derive(Default)]
+struct Notices {
+    slots: Vec<Option<Notice>>,
+    next_id: u64,
+}
+
 thread_local! {
     /// Each window's notice line, by its player surface (0 is the main
     /// window's), made with the window under its owner.
-    static NOTICES: std::cell::RefCell<Vec<Option<Notice>>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+    static NOTICES: std::cell::RefCell<Notices> = Default::default();
     /// The window the viewer used last (a key in it, or it took the focus):
     /// where a notice without a window of its own shows.
     static ACTIVE: Cell<usize> = const { Cell::new(0) };
 }
 
+fn next_notice_id() -> u64 {
+    NOTICES.with(|n| {
+        let mut n = n.borrow_mut();
+        n.next_id += 1;
+        n.next_id
+    })
+}
+
 fn register(surface: usize, notice: Option<Notice>) {
     NOTICES.with(|n| {
         let mut n = n.borrow_mut();
-        if n.len() <= surface {
-            n.resize(surface + 1, None);
+        if n.slots.len() <= surface {
+            n.slots.resize(surface + 1, None);
         }
-        n[surface] = notice;
+        n.slots[surface] = notice;
     });
 }
 
 fn notice_of(surface: usize) -> Option<Notice> {
-    NOTICES.with(|n| n.borrow().get(surface).copied().flatten())
+    NOTICES.with(|n| n.borrow().slots.get(surface).copied().flatten())
 }
 
 /// The viewer is using the window on `surface` (a key in it, or it took the
@@ -61,6 +74,7 @@ pub(crate) fn active() -> usize {
 /// layer's owner, which its timers run under.
 #[derive(Clone, Copy)]
 pub(crate) struct Notice {
+    id: u64,
     text: Signal<Option<Message>>,
     shown: Signal<u64>,
     focused: Signal<bool>,
@@ -109,6 +123,7 @@ impl Notice {
     /// Made with the layer, under its owner.
     pub(crate) fn new() -> Self {
         Self {
+            id: next_notice_id(),
             text: nsh_core::element::signal_with(None, nsh_core::element::SignalEquals::Never),
             shown: signal(0),
             focused: signal(false),
@@ -159,8 +174,20 @@ pub(crate) fn mount(surface: usize) -> Notice {
         set_active(0);
     }
     cleanup(move || {
-        register(surface, None);
-        if ACTIVE.with(Cell::get) == surface {
+        let removed = NOTICES.with(|n| {
+            let mut n = n.borrow_mut();
+            if n.slots
+                .get(surface)
+                .and_then(|slot| *slot)
+                .is_some_and(|cur| cur.id == state.id)
+            {
+                n.slots[surface] = None;
+                true
+            } else {
+                false
+            }
+        });
+        if removed && ACTIVE.with(Cell::get) == surface {
             set_active(0);
         }
     });
@@ -608,4 +635,45 @@ fn show(surface: usize, text: Message, action: Option<Action>) -> Option<Dismiss
         }));
     });
     Some(Dismissal { notice, shown })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_cleanup_on_reused_surface_preserves_replacement_notice_and_active_window() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+
+        // Separate owners: late cleanup of owner_a preserves owner_b.
+        let (owner_a, _) = nsh_core::element::create_root(|| {
+            let notice = mount(1);
+            set_active(1);
+            notice
+        });
+        let (owner_b, notice_b) = nsh_core::element::create_root(|| {
+            let notice = mount(1);
+            set_active(1);
+            notice
+        });
+        owner_a.dispose();
+        assert_eq!(active(), 1);
+        assert_eq!(notice_of(1).map(|n| n.id), Some(notice_b.id));
+
+        // Same owner: replacing notice_b with notice_c under the same Owner
+        // preserves notice_c even when owner_b's cleanup runs.
+        let notice_c = owner_b.run(|| {
+            let mut n = Notice::new();
+            n.owner = owner_b;
+            register(1, Some(n));
+            n
+        });
+        owner_b.dispose();
+        assert_eq!(active(), 1);
+        assert_eq!(notice_of(1).map(|n| n.id), Some(notice_c.id));
+
+        register(1, None);
+        set_active(0);
+    }
 }

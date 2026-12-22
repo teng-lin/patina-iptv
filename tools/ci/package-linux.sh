@@ -4,11 +4,17 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 source "$root/tools/ci/locked-build-env.sh"
 cd "$root"
+# Shipping stays native unless explicitly selected by a local qualification build.
+renderer=${PATINA_LINUX_RENDERER-rust}
+python3 tools/ci/linux-release-host.py validate "$renderer" --nsh "${NSH:-}"
 out="$root/dist"
 stage="$root/target/linux-root"
 appdir="$root/target/Patina.AppDir"
 rm -rf "$stage" "$appdir" target/linux
 mkdir -p "$out" target/linux
+# Rebuilding the same version in the other profile must not leave stale
+# artifacts if the new build fails partway through.
+rm -f "$out/Patina-$VERSION-linux-x86_64".{deb,rpm,pkg.tar.zst,AppImage}
 # The AppImage's libmpv (FFmpeg and the rest linked into it) is the pinned,
 # LGPL-only runtime from tools/mpv-runtime-unix, verified by hash; never the
 # build machine's. PATINA_MPV_RUNTIME_MANIFEST and PATINA_MPV_RUNTIME_ARCHIVE
@@ -27,15 +33,24 @@ export LIBRARY_PATH="$runtime/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 # Linux release packages include the opt-in VPN engine (off by default).
 export PATINA_VPN=${PATINA_VPN:-1}
 (cd crates/iptv-app && "$NSH" package --target linux -o "$root/target/linux" .)
-bash "$root/tools/ci/notices.sh"
 native="$root/target/linux/Patina"
+evidence="$root/target/linux/release-host"
+mapfile -t executables < <(find "$native" -maxdepth 1 -type f -executable -printf '%f\n')
+test "${#executables[@]}" -eq 1
+exe=${executables[0]}
+# NSH's native package supplies the release metadata, icons and runner graph.
+# The opt-in candidate replaces only its executable with the verified embedded
+# production host, before every real installer and AppImage is assembled.
+python3 tools/ci/linux-release-host.py prepare "$renderer" "$native" "$exe" "$evidence" "$NSH"
+notice_args=()
+if [ "$renderer" = mixed-screens ]; then
+  notice_args+=(--linux-mixed-screens)
+fi
+bash "$root/tools/ci/notices.sh" "${notice_args[@]}"
 cp -R target/notices "$native/notices"
 cp LICENSE "$native/LICENSE"
 cp crates/iptv-app/fonts/OFL.txt "$native/OFL.txt"
 license=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["license"])')
-mapfile -t executables < <(find "$native" -maxdepth 1 -type f -executable -printf '%f\n')
-test "${#executables[@]}" -eq 1
-exe=${executables[0]}
 if [[ ${PATINA_VPN:-0} == 1 ]]; then
   CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
   CARGO_PROFILE_RELEASE_STRIP=symbols \
@@ -51,6 +66,7 @@ cp -a "$native/." "$stage/opt/patina/"
 mkdir -p "$stage/opt/patina/lib"
 cp "$runtime/lib/libmpv.so.2" "$stage/opt/patina/lib/"
 patchelf --set-rpath "\$ORIGIN/lib" "$stage/opt/patina/$exe"
+python3 tools/ci/linux-release-host.py verify "$renderer" "$stage/opt/patina" "$evidence"
 python3 tools/mpv-runtime-unix/runtime.py notices --runtime "$runtime" \
   --output "$stage/opt/patina/notices/mpv-runtime"
 cat > "$stage/usr/bin/patina" <<'LAUNCHER'
@@ -179,4 +195,5 @@ python3 tools/ci/linux-native-notices.py "$appdir" "$VERSION" "$runtime"
 python3 tools/ci/check-notices.py "$appdir" mpv-runtime/components.json
 python3 tools/ci/check-notices.py "$appdir" native/components.json
 python3 tools/ci/check-notices.py "$appdir" native/sources.json
+python3 tools/ci/linux-release-host.py verify "$renderer" "$appdir/usr/bin" "$evidence"
 linuxdeploy --appdir "$appdir" --output appimage

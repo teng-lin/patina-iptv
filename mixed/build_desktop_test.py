@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -72,6 +73,13 @@ class DesktopArtifact(unittest.TestCase):
             with self.subTest(lab_only=lab_only):
                 self.dep.write_text(inputs + f" C:{lab_only.replace('/', chr(92))}")
                 self.reject("experimental lab dependency")
+
+    def test_screens_bridge_inventory_matches_the_branch_modules(self):
+        source = (build_desktop.ROOT / "crates/iptv-app/src/shell/mixed.rs").read_text()
+        declared = re.findall(r'#\[cfg\(feature = "mixed-screens"\)\]\s*mod (\w+);', source)
+        expected = {f"/shell/mixed/{name}.rs" for name in declared}
+        actual = {path for path in build_desktop.SCREENS_BRIDGE_DEPS if path.startswith("/shell/mixed/")}
+        self.assertEqual(actual, expected)
 
     def test_profile_selection_preserves_debug_default_and_allows_release_opt_in(self):
         self.assertEqual(resolve_profile([], {}), "debug")
