@@ -339,6 +339,7 @@ export interface GameCheckFrame {
   yesLabel: string;
   noLabel: string;
   focus: string;
+  showFocus: boolean;
   width: number;
   maxWidth: number;
   marginRight: number;

@@ -41,10 +41,13 @@ fn clicks_reach_the_guide_under_the_hidden_layers() {
         .unwrap();
     std::fs::write(root.join("settings.json"), settings.to_json_string()).unwrap();
 
-    let config = EngineConfig {
+    let mut config = EngineConfig {
         viewport: Size::new(px(1280.0), px(720.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
+    // Full screen and the volume slider are desktop controls. NSH defaults to iOS.
+    config.environment.idiom = Idiom::Desktop;
+    config.environment.os = nsh_core::platform::Os::Linux;
     let mut app = Headless::start_controlled(config).unwrap();
     let opened = crate::recorded::Recorded::<Vec<String>>::default();
     let seen = opened.clone();
@@ -146,21 +149,18 @@ fn clicks_reach_the_guide_under_the_hidden_layers() {
         bar_buttons(&mut app, step, w);
     }
     step(app.set_viewport(Size::new(px(1280.0), px(720.0))));
+    // Hide and reopen with distinct desktop clicks, keeping the window size.
+    step(app.run_for(SEPARATE_CLICK));
     step(app.press("label:Video"));
     step(app.wait_for_gone("label:Mute", Duration::from_secs(2)));
+    step(app.run_for(SEPARATE_CLICK));
     multiview(&mut app, step);
 
-    // A TV has no pointer: a press there (an assistive one) shows the
-    // remote's card instead, whose TV guide goes back to the guide.
-    step(app.set_environment("a TV", |e| e.idiom = Idiom::Tv));
+    // Stay in the desktop window. The TV case starts with a TV host below.
+    step(app.run_for(SEPARATE_CLICK));
     step(app.press("label:Video"));
-    step(app.wait_for("text:TV guide"));
-    assert!(
-        !app.screen().matches("label:Mute").unwrap(),
-        "no play bar on a TV"
-    );
-    step(app.set_environment("a desktop", |e| e.idiom = Idiom::Desktop));
-    step(app.press("text:TV guide"));
+    step(app.wait_for("label:TV guide"));
+    step(app.press("label:TV guide"));
 
     // The retained corner Back opens the groups and the rail; a group
     // shows its channels.
@@ -197,7 +197,7 @@ fn moving_mouse(app: &mut Headless, step: impl Fn(Result<(), String>)) {
     step(app.hover("label:Video"));
     step(app.wait_for("label:Mute"));
     // A separate click, outside the desktop's double-click interval.
-    step(app.run_for(Duration::from_millis(600)));
+    step(app.run_for(SEPARATE_CLICK));
     step(app.press("label:Video"));
     step(app.wait_for_gone("label:Mute", Duration::from_secs(2)));
 
@@ -216,16 +216,22 @@ fn moving_mouse(app: &mut Headless, step: impl Fn(Result<(), String>)) {
     step(app.run_for(pause));
     step(app.hover(BESIDE));
     step(app.wait_for("label:Mute"));
-    step(app.run_for(Duration::from_millis(600)));
+    step(app.run_for(SEPARATE_CLICK));
     step(app.press("label:Video"));
     step(app.wait_for_gone("label:Mute", Duration::from_secs(2)));
 }
+
+// Advance the controlled gesture clock past the desktop double-click interval.
+// A double click would toggle OS fullscreen and override the test viewport.
+const SEPARATE_CLICK: Duration = Duration::from_millis(600);
 
 /// Presses each enabled play-bar button over full-screen video (shown by
 /// a tap), checking the popups and disabled live-only seeking.
 fn bar_buttons(app: &mut Headless, step: impl Fn(Result<(), String>), width: f32) {
     let gone = |app: &mut Headless, s: &str| app.wait_for_gone(s, Duration::from_secs(2));
     if !app.screen().matches("label:Mute").unwrap() {
+        // Reopening the bar is a separate tap outside the desktop double-click interval.
+        step(app.run_for(SEPARATE_CLICK));
         step(app.press("label:Video"));
     }
     step(app.wait_for("label:Mute"));
@@ -293,9 +299,10 @@ fn bar_buttons(app: &mut Headless, step: impl Fn(Result<(), String>), width: f32
         "the bar's picture-in-picture button"
     );
     // The overflow volume chooser follows mute changes on the visible bar
-    // (a width where touch keeps Mute and the wide slider yields).
-    step(app.set_viewport(Size::new(px(700.0), px(720.0))));
-    step(app.play_bar_option("Volume"));
+    // At 520 desktop points Mute stays on the bar and the slider moves under More.
+    step(app.set_viewport(Size::new(px(520.0), px(720.0))));
+    step(app.press("id:play-bar-more"));
+    step(app.press("id:chooser-items >> text:Volume"));
     step(app.press("id:play-bar-mute"));
     step(app.wait_for("id:chooser-items >> text:✓  0%"));
     step(app.press("id:play-bar-mute"));
@@ -327,7 +334,11 @@ fn bar_buttons(app: &mut Headless, step: impl Fn(Result<(), String>), width: f32
     );
     step(app.press("label:Video"));
     step(app.wait_for("label:Mute"));
+    // Keep these single taps outside the desktop double-click interval.
+    step(app.run_for(SEPARATE_CLICK));
     step(app.press("label:Video"));
+    step(gone(app, "label:Mute"));
+    step(app.run_for(SEPARATE_CLICK));
     // The guide leaves full screen; the playing channel's name comes back
     // (cut with two dots where the window is narrow: the harness still
     // reports the 760 pt window here).
@@ -564,6 +575,23 @@ fn back_navigation_with_mode(home: &crate::isolated::Home, device: Idiom, overla
             !app.screen().matches("label:Groups").unwrap()
                 && !app.screen().matches("label:Menu").unwrap()
         );
+        // An assistive press on TV shows the remote card instead of the play bar.
+        step(app.press("text:Test Channel One"));
+        step(app.wait_for("text:▶"));
+        step(app.press("text:Test Channel One"));
+        step(app.wait_for("label:Video"));
+        step(app.wait_for("id:player-banner"));
+        step(app.press("label:Video"));
+        step(app.wait_for_gone("id:player-banner", Duration::from_secs(2)));
+        step(app.run_for(SEPARATE_CLICK));
+        step(app.press("label:Video"));
+        step(app.wait_for("text:TV guide"));
+        assert!(
+            !app.screen().matches("label:Mute").unwrap(),
+            "no play bar on a TV"
+        );
+        step(app.press("text:TV guide"));
+        step(app.wait_for("id:guide-row >> label:Test Channel One"));
         return;
     }
     step(app.wait_for("label:Groups"));
@@ -591,7 +619,7 @@ fn back_navigation_with_mode(home: &crate::isolated::Home, device: Idiom, overla
         moving_mouse(&mut app, step);
     }
     // A separate tap, outside the desktop's double-click interval.
-    step(app.run_for(Duration::from_millis(600)));
+    step(app.run_for(SEPARATE_CLICK));
     step(app.press("label:Video"));
     step(app.wait_for("label:Mute"));
     step(app.wait_for("label:Guide"));

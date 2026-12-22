@@ -94,19 +94,17 @@ impl Notice {
     }
 
     #[cfg(feature = "mixed-screens")]
-    pub(crate) fn action_chrome(
-        self,
-        allowed: impl Fn(bool) -> bool,
-    ) -> Option<(String, bool, bool)> {
+    pub(crate) fn action_chrome(self, allowed: impl Fn(bool) -> bool) -> Option<(String, bool)> {
         self.shown.get();
         self.action.with(|action| {
             let action = action.as_ref().filter(|a| allowed(a.sports_watch))?;
-            Some((
-                action.label.clone(),
-                action.sports_watch,
-                self.focused.get(),
-            ))
+            Some((action.label.clone(), action.sports_watch))
         })
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn action_focused(self) -> bool {
+        self.focused.get()
     }
 
     pub(crate) fn generation(self) -> u64 {

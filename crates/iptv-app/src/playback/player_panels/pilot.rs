@@ -38,6 +38,8 @@ impl Projection {
         let index = id as usize;
         let action = *QUICK_ACTIONS.get(index)?;
         self.player?;
+        // An offered, dimmed Multiview pill still dispatches to press_card.
+        // The live action hook denies opening and explains why.
         self.frame.actions.iter().find(|item| item.action == id)?;
         Some(move |model: Model| {
             press_card(model.panels, index, action);

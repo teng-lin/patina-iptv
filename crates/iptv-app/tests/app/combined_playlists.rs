@@ -3314,6 +3314,20 @@ fn favorites_fixture(
     favorites: &[(&str, &str)],
     prepare: impl FnOnce(&mut Store, SourceId, SourceId),
 ) -> (Headless, std::path::PathBuf, SourceId, SourceId) {
+    favorites_fixture_with_environment(
+        home,
+        favorites,
+        prepare,
+        crate::headless::configure_mobile_editor,
+    )
+}
+
+fn favorites_fixture_with_environment(
+    home: &crate::isolated::Home,
+    favorites: &[(&str, &str)],
+    prepare: impl FnOnce(&mut Store, SourceId, SourceId),
+    configure: impl FnOnce(&mut EngineConfig),
+) -> (Headless, std::path::PathBuf, SourceId, SourceId) {
     let dir = crate::isolated::data_dir(home.path());
     std::fs::create_dir_all(&dir).unwrap();
     let mut settings = Settings::new();
@@ -3339,7 +3353,7 @@ fn favorites_fixture(
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
-    crate::headless::configure_mobile_editor(&mut config);
+    configure(&mut config);
     let app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
     (app, path, alpha, beta)
 }
@@ -3722,6 +3736,92 @@ fn mixed_missing_favorites_banner_renders_tsx_and_removes_or_falls_back() {
         || saved_favorites(&path, alpha) == expected,
     ));
     rows_in_order(&mut app, &["Shared", "Only Beta"]);
+}
+
+/// Covering a peer's banner retains its surface and leaves the main guide usable.
+#[test]
+fn covering_a_peer_missing_favorites_banner_keeps_its_surface() {
+    let Some(home) = isolated!() else { return };
+    let (mut app, _, _, _) = favorites_fixture_with_environment(
+        &home,
+        &[("Alpha", "Shared"), ("Beta", "Only Beta")],
+        |store, alpha, _| {
+            store
+                .set_favorite(
+                    alpha,
+                    &iptv_providers::ContentId::from_stored("generated-gone"),
+                    true,
+                )
+                .unwrap();
+        },
+        |config| {
+            config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+            config.environment.os = nsh_core::platform::Os::Linux;
+        },
+    );
+    let main = "id:app-ui";
+    let peer = "id:auxiliary-player-1";
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let surface_probe = std::env::var_os("PATINA_MISSING_FAVORITES_PROBE").is_some();
+    let banner = |window, surface| {
+        if surface_probe {
+            format!(
+                "{window} >> id:tsx-missing-favorites-banner-{surface} >> id:missing-favorites-banner"
+            )
+        } else if mixed {
+            format!("{window} >> id:tsx-missing-favorites-banner >> id:missing-favorites-banner")
+        } else {
+            format!("{window} >> id:missing-favorites-banner")
+        }
+    };
+    let main_banner = banner(main, 0);
+    let peer_banner = banner(peer, 1);
+
+    step(app.wait_for_within("id:guide-row", Duration::from_secs(20)));
+    step(app.press_key("mod+n"));
+    step(app.wait_for(&format!("{peer} >> id:guide-ui")));
+    for (window, banner) in [(main, &main_banner), (peer, &peer_banner)] {
+        crate::desktop_workflows::open_window_rail_item(&mut app, window, "Live TV");
+        step(app.press(&format!("{window} >> id:guide-groups >> text:Favorites")));
+        step(app.wait_for(banner));
+    }
+
+    let main_review = format!("{main_banner} >> id:missing-favorites-review");
+    let peer_review = format!("{peer_banner} >> id:missing-favorites-review");
+    step(app.press(&peer_review));
+    let keep = format!("{peer} >> id:chooser-layer >> text:Keep favorites");
+    step(app.wait_for(&keep));
+    if mixed {
+        let covered_review = format!("{peer} >> id:missing-favorites-review");
+        step(app.wait_until(
+            "the peer banner is mounted with muted actions",
+            Duration::from_secs(5),
+            |screen| {
+                screen
+                    .accessibility_state(&covered_review)
+                    .is_ok_and(|state| state.disabled)
+            },
+        ));
+        assert!(
+            app.screen().matches(&peer_banner).unwrap(),
+            "the covered banner lost its peer surface"
+        );
+    }
+    assert_eq!(
+        app.screen().press_target(&main_review).unwrap(),
+        Some(app.screen().id(&main_review).unwrap())
+    );
+    step(app.press(&keep));
+    step(app.wait_for_gone(&keep, Duration::from_secs(5)));
+    step(app.wait_until(
+        "the peer Review button accepts presses again",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .press_target(&peer_review)
+                .is_ok_and(|target| target.is_some())
+        },
+    ));
 }
 
 /// Every favorite missing: the empty Favorites say so, with the removal
