@@ -179,7 +179,7 @@ class PackageInputs(unittest.TestCase):
             binary_sha256=hashlib.sha256(binary).hexdigest(),
         )
 
-    def test_release_uses_screens_identity_with_or_without_screens_flag_and_rejects_legacy_settings(self):
+    def test_release_uses_screens_identity_and_rejects_legacy_settings(self):
         legacy_bundle = b'const p = "tsx-root-mixed-ui-v1"; /* retired Settings-only script */'
         legacy_binary = b"synthetic executable: " + legacy_bundle
         self.bundle.write_bytes(legacy_bundle)
@@ -193,21 +193,15 @@ class PackageInputs(unittest.TestCase):
         self.assert_release_rejected("release artifact")
 
         self.write_valid_screens_inputs()
-        alt_output = self.output.with_name("Patina Screens Pilot Compat.app")
         self.release()
-        self.release("--screens", "--output", str(alt_output))
-        self.assertEqual(self.verify.call_count, 2)
-        for app, check in (
-            (self.output, self.verify.call_args_list[0]),
-            (alt_output, self.verify.call_args_list[1]),
-        ):
-            with self.subTest(app=app):
-                self.assertEqual((app / "Contents/MacOS/patina").read_bytes(), self.binary.read_bytes())
-                info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-                self.assertEqual(info["CFBundleIdentifier"], "test.synthetic.settings.screens-pilot")
-                self.assertEqual(info["CFBundleName"], "Patina Screens Pilot")
-                self.assertEqual(info["CFBundleDisplayName"], "Patina Screens Pilot")
-                self.assertEqual(check.args[3]["CFBundleIdentifier"], info["CFBundleIdentifier"])
+        self.assertEqual(self.verify.call_count, 1)
+        check = self.verify.call_args_list[0]
+        self.assertEqual((self.output / "Contents/MacOS/patina").read_bytes(), self.binary.read_bytes())
+        info = plistlib.loads((self.output / "Contents/Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleIdentifier"], "test.synthetic.settings.screens-pilot")
+        self.assertEqual(info["CFBundleName"], "Patina Screens Pilot")
+        self.assertEqual(info["CFBundleDisplayName"], "Patina Screens Pilot")
+        self.assertEqual(check.args[3]["CFBundleIdentifier"], info["CFBundleIdentifier"])
 
     def test_verify_requires_matching_bundle_and_signature_identity_without_entitlements(self):
         identifier = "test.synthetic.settings.screens-pilot"
@@ -268,14 +262,17 @@ class PackageInputs(unittest.TestCase):
         ):
             with self.subTest(changes=changes):
                 self.write_screens_manifest(**changes)
-                self.assert_release_rejected(message, "--screens")
+                self.assert_release_rejected(message)
 
-    def test_screens_flag_is_accepted_in_debug_mode_for_cli_compatibility(self):
-        self.invoke("--screens")
-        self.assertTrue(self.output.is_dir())
-        info = plistlib.loads((self.output / "Contents/Info.plist").read_bytes())
-        self.assertEqual(info["CFBundleIdentifier"], "test.synthetic.settings.screens-pilot")
-        self.assertEqual(info["CFBundleName"], "Patina Screens Pilot")
+    def test_obsolete_screens_flag_is_rejected(self):
+        for extra in (("--screens",), ("--profile", "release", "--screens")):
+            with self.subTest(extra=extra):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as error:
+                        self.invoke(*extra)
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("unrecognized arguments: --screens", stderr.getvalue())
 
     def test_release_rejects_wrong_screens_metadata(self):
         for changes in (
@@ -337,7 +334,7 @@ class PackageInputs(unittest.TestCase):
         )
         (self.root / "source/nsh.json").write_text(json.dumps(real_config), encoding="utf-8")
         self.write_valid_screens_inputs()
-        self.release("--screens")
+        self.release()
 
         screens = self.output.with_name("Patina Screens Pilot.app")
         info = plistlib.loads((screens / "Contents/Info.plist").read_bytes())
@@ -437,7 +434,6 @@ class PackageInputs(unittest.TestCase):
                 "package.py",
                 "--runtime", str(self.runtime),
                 "--profile", "release",
-                "--screens",
                 "--binary", str(self.binary),
                 "--bundle", str(self.bundle),
                 "--archive", str(archive),
@@ -524,7 +520,7 @@ class PackageInputs(unittest.TestCase):
 
         with mock.patch.object(Path, "rename", fail_archive_rename):
             with self.assertRaisesRegex(OSError, "simulated archive rename failure"):
-                self.release("--screens", "--output", str(self.output), "--archive", str(archive))
+                self.release("--output", str(self.output), "--archive", str(archive))
         self.assertFalse(self.output.exists())
         self.assertFalse(archive.exists())
 
@@ -620,7 +616,7 @@ class PackageInputs(unittest.TestCase):
                         bundle_sha256=hashlib.sha256(mutated).hexdigest(),
                         binary_sha256=hashlib.sha256(binary).hexdigest(),
                     )
-                    self.assert_release_rejected(prop, "--screens")
+                    self.assert_release_rejected(prop)
         for drifted in (
             base.replace(b"tsx-root-mixed-screens-v1", b"unmarked"),
             base + b' "tsx-root-mixed-ui-v1";',
@@ -634,7 +630,7 @@ class PackageInputs(unittest.TestCase):
                     bundle_sha256=hashlib.sha256(drifted).hexdigest(),
                     binary_sha256=hashlib.sha256(binary).hexdigest(),
                 )
-                self.assert_release_rejected("profile", "--screens")
+                self.assert_release_rejected("profile")
         for stale in package.STALE_LIBRARY_SLOT_PROPS:
             with self.subTest(stale=stale):
                 mutated = base + f" get {stale}(){{}}".encode("utf-8")
@@ -645,7 +641,7 @@ class PackageInputs(unittest.TestCase):
                     bundle_sha256=hashlib.sha256(mutated).hexdigest(),
                     binary_sha256=hashlib.sha256(binary).hexdigest(),
                 )
-                self.assert_release_rejected("stale Library slot prop", "--screens")
+                self.assert_release_rejected("stale Library slot prop")
 
 
 if __name__ == "__main__":
