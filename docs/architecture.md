@@ -284,6 +284,12 @@ shorter or longer than 24 hours.
 
 ### Composing Rust and TSX views
 
+Before retiring a native view, identify the hosts that still instantiate it.
+Check strict startup, loss after mount, deliberate fallback and overlapping
+cleanup independently. A callback that reads the newest frame must first
+verify that the frame still belongs to the editor that created it.
+See [renderer retirement](plans/2026-12-22-renderer-retirement.md).
+
 The window owns the native input, focus, virtualized lists, guide grid and
 video surface. A TSX panel can render labels, layout and controls from a
 typed frame. Keep the panel's feature model next to its native view. The
