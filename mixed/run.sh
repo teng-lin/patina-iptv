@@ -50,6 +50,7 @@ settings=(
     personalization_appearance::the_about_page_shows_the_privacy_address_before_opening_and_after_browser_failure
     personalization_appearance::the_about_update_action_keeps_manual_downloads_viewer_initiated
     personalization_overlay::disabling_the_playing_playlist_keeps_the_overlay_and_player_surface
+    sports_watch::sports_agenda_chrome_keeps_native_rows_and_routes_private_scores
 )
 desktop=(
     desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
@@ -97,6 +98,7 @@ lab=(
     personalization_groups::copy_channels_from_the_guide_is_scoped_to_its_group
     personalization_groups::synced_blocked_custom_group_requests_local_pin_setup_and_completes_with_fresh_grant
     personalization_groups::unblocked_custom_group_without_pin_needs_no_prompt
+    vod_library::desktop_retries_a_failed_import_and_refreshes_an_empty_one
     sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely
     rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks
     play_bar_controls::mixed_play_bar_routes_transport_more_and_overlay_close
@@ -130,6 +132,7 @@ lab=(
     desktop_workflows::native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_identity
     sports_watch::mixed_sports_renders_events_and_routes_score_visibility
     sports_watch::mixed_sports_renders_header_status_and_routes_hub_controls
+    sports_watch::sports_agenda_chrome_keeps_native_rows_and_routes_private_scores
     search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer
     "${library[@]}"
     foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse

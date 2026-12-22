@@ -1443,6 +1443,7 @@ fn ui_layers(
                 let surface = stores.player.surface();
                 vod_view::mixed_layer(
                     crate::mixed::vod_slot(surface),
+                    crate::mixed::vod_browse_renderer(),
                     move |model| crate::mixed::bind_vod(surface, model, touch),
                     vod,
                     kit,

@@ -28,6 +28,7 @@ pub struct SportsFrame {
     pub mount: u32,
     pub version: u32,
     pub visible: bool,
+    pub agenda: bool,
     pub title: String,
     pub league: String,
     pub focused_title: String,
@@ -110,6 +111,7 @@ impl Model {
         };
 
         let focus = store.focus();
+        let agenda = self.agenda.get();
         let global_scores = store.scores(None);
         let scores_visible = global_scores == Scores::Visible;
 
@@ -122,6 +124,11 @@ impl Model {
                 let active = focus.group == group;
                 let id = group_id(&group);
                 let title = super::super::group_label(&group);
+                let details_action = if agenda {
+                    register(Action::OpenGroupOptions(group.clone()))
+                } else {
+                    0
+                };
                 let action = register(Action::SelectGroup(group));
                 SportsItem {
                     id,
@@ -132,10 +139,57 @@ impl Model {
                     is_switch: false,
                     checked: false,
                     action,
+                    details_action,
+                }
+            })
+            .collect();
+
+        let header = store.hub_header();
+        let pane = store.pane();
+        let controls = store
+            .controls()
+            .into_iter()
+            .filter(|control| {
+                !super::super::timeline::schedule_line_control(
+                    control,
+                    header.next_schedule.as_ref(),
+                )
+            })
+            .map(|control| {
+                let id = control_id(&control).to_owned();
+                let title = super::super::control_label(&control, store);
+                let active = pane == Pane::Controls(control.clone());
+                let is_switch = matches!(control, SportsControl::Scores);
+                let checked = is_switch && scores_visible;
+                let action = register(Action::Control(control));
+                SportsItem {
+                    id,
+                    title,
+                    subtitle: String::new(),
+                    score: String::new(),
+                    active,
+                    is_switch,
+                    checked,
+                    action,
                     details_action: 0,
                 }
             })
             .collect();
+
+        let mut frame = SportsFrame {
+            visible: true,
+            agenda,
+            title: super::super::group_label(&focus.group),
+            scores_visible,
+            back,
+            groups,
+            controls,
+            ..SportsFrame::default()
+        };
+        if agenda {
+            // The virtualized native agenda reads events directly from the store.
+            return SportsProjection { frame, actions };
+        }
 
         let now = store.now();
         let group_events = store.group_events(&focus.group);
@@ -171,68 +225,16 @@ impl Model {
             }
         }
 
-        let header = store.hub_header();
-        let pane = store.pane();
-        let league = super::super::header_league_text(&header);
-        let focused_title = super::super::header_focused_title_text(store, &header);
-        let event_time = super::super::header_event_time_text(store, &header);
-        let watch_state = super::super::header_watch_state_text(&header);
-        let ok_hint = super::super::header_ok_hint_text(&header);
-        let fixture_status = super::super::fixture_stale_notice(store);
-
-        let controls = store
-            .controls()
-            .into_iter()
-            .filter(|control| {
-                !super::super::timeline::schedule_line_control(
-                    control,
-                    header.next_schedule.as_ref(),
-                )
-            })
-            .map(|control| {
-                let id = control_id(&control).to_owned();
-                let title = super::super::control_label(&control, store);
-                let active = pane == Pane::Controls(control.clone());
-                let is_switch = matches!(control, SportsControl::Scores);
-                let checked = is_switch && scores_visible;
-                let action = register(Action::Control(control));
-                SportsItem {
-                    id,
-                    title,
-                    subtitle: String::new(),
-                    score: String::new(),
-                    active,
-                    is_switch,
-                    checked,
-                    action,
-                    details_action: 0,
-                }
-            })
-            .collect();
-
-        let empty_message = if events.is_empty() {
-            super::super::empty_state_text(store)
-        } else {
-            String::new()
-        };
-
-        let frame = SportsFrame {
-            visible: true,
-            title: super::super::group_label(&focus.group),
-            league,
-            focused_title,
-            event_time,
-            watch_state,
-            ok_hint,
-            fixture_status,
-            empty_message,
-            scores_visible,
-            back,
-            groups,
-            controls,
-            events,
-            ..SportsFrame::default()
-        };
+        if events.is_empty() {
+            frame.empty_message = super::super::empty_state_text(store);
+        }
+        frame.events = events;
+        frame.league = super::super::header_league_text(&header);
+        frame.focused_title = super::super::header_focused_title_text(store, &header);
+        frame.event_time = super::super::header_event_time_text(store, &header);
+        frame.watch_state = super::super::header_watch_state_text(&header);
+        frame.ok_hint = super::super::header_ok_hint_text(&header);
+        frame.fixture_status = super::super::fixture_stale_notice(store);
         SportsProjection { frame, actions }
     }
 }

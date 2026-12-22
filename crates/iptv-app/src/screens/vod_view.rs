@@ -13,7 +13,10 @@ use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
 use crate::stores::vod::{VodMessage, VodStatusFact, VodStore};
 
+mod browse_copy;
 mod browser;
+#[cfg(feature = "mixed-screens")]
+pub(crate) use browse_copy::VodBrowseText;
 mod empty;
 #[cfg(feature = "mixed-screens")]
 pub(crate) mod model;
@@ -707,6 +710,7 @@ fn layer_with_detail_info(
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
     detail_info: impl Fn(Scale) -> AnyElement + Copy + 'static,
+    browse_renderer: Option<Prop<Option<Renderer<browse_copy::VodBrowseText>>>>,
     tsx_detail_active: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let size = Scale::new();
@@ -715,7 +719,16 @@ fn layer_with_detail_info(
         move || {
             when(
                 move || store.chrome().in_browser,
-                move || browser::screen(store, kit, touch, size, covered),
+                move || {
+                    browser::screen(
+                        store,
+                        kit,
+                        touch,
+                        size,
+                        covered,
+                        browse_copy::BrowseCopy::new(browse_renderer),
+                    )
+                },
             )
             .otherwise(move || {
                 when(
@@ -760,6 +773,7 @@ pub(crate) fn layer(
         touch,
         covered,
         move |size| browser::hero_info(store, size).into_element(),
+        None,
         || false,
     )
 }
@@ -767,22 +781,24 @@ pub(crate) fn layer(
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
     slot: Option<Prop<Option<Slot>>>,
+    browse_renderer: Option<Prop<Option<Renderer<browse_copy::VodBrowseText>>>>,
     bind: impl Fn(model::Model) + Copy + 'static,
     store: VodStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    let Some(slot) = slot else {
-        return layer(store, kit, touch, covered).into_element();
-    };
-    let tsx_active = move || slot.get().is_some() && store.chrome().has_details;
+    let tsx_active =
+        move || slot.is_some_and(|slot| slot.get().is_some()) && store.chrome().has_details;
     layer_with_detail_info(
         store,
         kit,
         touch,
         covered,
         move |size| {
+            let Some(slot) = slot else {
+                return browser::hero_info(store, size).into_element();
+            };
             when(tsx_active, move || {
                 bind(model::Model::mount(store, kit, size, computed(covered)));
                 slot.place(|slot| slot)
@@ -790,6 +806,7 @@ pub(crate) fn mixed_layer(
             .otherwise(move || browser::hero_info(store, size))
             .into_element()
         },
+        browse_renderer,
         tsx_active,
     )
     .into_element()
@@ -889,7 +906,7 @@ mod tests {
             "Fallback plot text.",
         )]);
         if props.use_mixed_none {
-            mixed_layer(None, |_| {}, store, kit, touch, || false).into_element()
+            mixed_layer(None, None, |_| {}, store, kit, touch, || false).into_element()
         } else {
             layer(store, kit, touch, || false).into_element()
         }
@@ -952,6 +969,7 @@ mod tests {
             .flex_1()
             .child(mixed_layer(
                 Some(props.vod_detail),
+                None,
                 move |model: model::Model| crate::mixed::bind_vod(0, model, touch),
                 store,
                 kit,

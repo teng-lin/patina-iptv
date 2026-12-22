@@ -534,7 +534,7 @@ mod tests {
         host.dispose();
     }
     #[test]
-    fn sports_header_commands_retire_when_agenda_or_missing_slot_replaces_header() {
+    fn sports_commands_retire_when_chrome_layout_or_slot_changes() {
         let rt = Runtime::default();
         let _entered = rt.enter();
         let (owner, ()) = create_root(|| {
@@ -571,37 +571,48 @@ mod tests {
 
             let wide = frame.get_untracked();
             assert!(wide.visible);
+            assert!(!wide.agenda);
             assert!(!wide.scores_visible);
 
-            // The native agenda replaces the TSX header in a tall window.
-            // Dispatch must reject the old callback even without an intermediate frame read.
-            nsh_core::element::batch(|| {
+            // Resizing retires the wide actions before JS observes the new layout.
+            let agenda = nsh_core::element::batch(|| {
                 viewport.set(Size::new(px(800.0), px(1280.0)));
-                assert!(crate::kit::layout::sports_agenda());
                 assert!(!dispatch(toggle(&wide)));
                 assert_eq!(touches.get(), 0);
-                assert!(!frame.get_untracked().visible);
-                viewport.set(Size::new(px(1280.0), px(800.0)));
+                frame.get_untracked()
             });
-            let restored = frame.get_untracked();
-            assert!(restored.visible);
-            assert!(restored.version > wide.version);
-            assert!(!dispatch(toggle(&wide)));
-            assert_eq!(touches.get(), 0);
+            assert!(agenda.visible && agenda.agenda);
+            assert_eq!(agenda.mount, wide.mount);
+            assert!(agenda.version > wide.version);
+            assert!(agenda.events.is_empty());
+            assert!(agenda.groups.iter().all(|group| group.details_action != 0));
+            assert!(dispatch(toggle(&agenda)));
+            assert_eq!(touches.get(), 1);
+            let shown = frame.get_untracked();
+            assert!(shown.scores_visible);
+            assert!(shown.events.is_empty() && shown.event_time.is_empty());
 
-            // A missing JS slot also switches to the native header.
+            viewport.set(Size::new(px(1280.0), px(800.0)));
+            assert!(!dispatch(toggle(&shown)));
+            let restored = frame.get_untracked();
+            assert!(restored.visible && !restored.agenda);
+            assert!(restored.version > shown.version);
+            assert!(!dispatch(toggle(&wide)));
+            assert_eq!(touches.get(), 1);
+
+            // Omitting the JS slot retires commands until the chrome is installed again.
             slot_present.set(false);
             assert!(!dispatch(toggle(&restored)));
             assert!(!frame.get_untracked().visible);
-            assert_eq!(touches.get(), 0);
+            assert_eq!(touches.get(), 1);
             slot_present.set(true);
             let fresh = frame.get_untracked();
             assert!(fresh.visible);
             assert!(fresh.version > restored.version);
             assert!(!dispatch(toggle(&restored)));
             assert!(dispatch(toggle(&fresh)));
-            assert_eq!(touches.get(), 1);
-            assert!(frame.get_untracked().scores_visible);
+            assert_eq!(touches.get(), 2);
+            assert!(!frame.get_untracked().scores_visible);
         });
         owner.dispose();
     }
