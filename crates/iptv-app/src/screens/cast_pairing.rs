@@ -106,14 +106,13 @@ impl PinChromeModel {
 
 /// Optional lab renderer installed by the composition root.
 #[cfg(feature = "mixed-screens")]
+type RenderSlot = Box<dyn Fn() -> AnyElement>;
+#[cfg(feature = "mixed-screens")]
+type FallbackSlot = Box<dyn FnOnce() -> View>;
+#[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy)]
 pub(crate) struct CastPairingSlot(
-    pub(crate)  fn(
-        PinChromeModel,
-        TouchHook,
-        Box<dyn Fn() -> AnyElement>,
-        Box<dyn FnOnce() -> View>,
-    ) -> AnyElement,
+    pub(crate) fn(PinChromeModel, TouchHook, RenderSlot, FallbackSlot) -> AnyElement,
 );
 
 /// What the commands cannot say: a missing firewall CLI, an undetected subnet, IPv6.

@@ -170,7 +170,7 @@ pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
                 nsh_core::element::desktop::current_window().id() == "main",
                 model,
                 touch,
-                move || render_input(),
+                render_input,
                 fallback,
             )
         },
@@ -182,7 +182,7 @@ pub fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
                 nsh_core::element::desktop::current_window().id() == "main",
                 model,
                 touch,
-                move || render_body(),
+                render_body,
                 fallback,
             )
         },

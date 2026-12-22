@@ -232,6 +232,24 @@ export interface Item {
   delete: number;
 }
 
+export interface MultiviewCommand {
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface MultiviewMenuFrame {
+  mount: number;
+  version: number;
+  labels: (string)[];
+  focused: number;
+  rowHeight: number;
+  rowGap: number;
+  rowInset: number;
+  radius: number;
+  textSize: number;
+}
+
 export interface ParentalChromeFrame {
   mount: number;
   revision: number;
@@ -288,6 +306,30 @@ export interface PlayBarSelection {
   mount: number;
   version: number;
   action: number;
+}
+
+export interface PlayerPanelAction {
+  action: number;
+  label: string;
+  description?: string | null;
+  focused: boolean;
+  disabled: boolean;
+}
+
+export interface PlayerPanelCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface PlayerPanelFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  actions: (PlayerPanelAction)[];
+  focusBorder: string;
+  focusFill: string;
 }
 
 export interface PlaylistsActionItem {
@@ -519,6 +561,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerGuideSourcesModal2?: JSX.Element;
   peerGuideSources3?: JSX.Element;
   peerGuideSourcesModal3?: JSX.Element;
+  multiviewMenu?: JSX.Element;
   recordings?: JSX.Element;
   peerRecordings?: JSX.Element;
   peerRecordings2?: JSX.Element;
@@ -558,6 +601,10 @@ export interface MixedRootProps extends ComponentHostProps {
   wizard?: JSX.Element;
   castPairing?: JSX.Element;
   parental?: JSX.Element;
+  playerPanel?: JSX.Element;
+  peerPlayerPanel?: JSX.Element;
+  peerPlayerPanel2?: JSX.Element;
+  peerPlayerPanel3?: JSX.Element;
 }
 
 export declare const MixedRoot: ((props: MixedRootProps) => JSX.Element);
@@ -624,6 +671,13 @@ export interface GuideSourcesPilotModule {
 
 export declare const GuideSourcesPilot: GuideSourcesPilotModule;
 
+export interface MultiviewPilotModule {
+  frame(): Promise<Accessor<MultiviewMenuFrame>>;
+  send(command: MultiviewCommand): Promise<boolean>;
+}
+
+export declare const MultiviewPilot: MultiviewPilotModule;
+
 export interface ParentalPilotModule {
   frame(): Promise<Accessor<ParentalChromeFrame>>;
   cancel(mount: number, revision: number): void;
@@ -637,6 +691,13 @@ export interface PlayBarPilotModule {
 }
 
 export declare const PlayBarPilot: PlayBarPilotModule;
+
+export interface PlayerPanelsPilotModule {
+  frame(surface: number): Promise<Accessor<PlayerPanelFrame>>;
+  send(command: PlayerPanelCommand): Promise<boolean>;
+}
+
+export declare const PlayerPanelsPilot: PlayerPanelsPilotModule;
 
 export interface PlaylistsPilotModule {
   frame(surface: number): Promise<Accessor<PlaylistsFrame>>;

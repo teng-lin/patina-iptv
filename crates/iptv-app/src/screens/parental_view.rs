@@ -44,14 +44,13 @@ pub(crate) struct ParentalChromeModel {
 
 /// Optional lab renderer installed by the composition root.
 #[cfg(feature = "mixed-screens")]
+type RenderSlot = Box<dyn Fn() -> AnyElement>;
+#[cfg(feature = "mixed-screens")]
+type FallbackSlot = Box<dyn FnOnce() -> View>;
+#[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy)]
 pub(crate) struct ParentalChromeSlot(
-    pub(crate)  fn(
-        ParentalChromeModel,
-        TouchHook,
-        Box<dyn Fn() -> AnyElement>,
-        Box<dyn FnOnce() -> View>,
-    ) -> AnyElement,
+    pub(crate) fn(ParentalChromeModel, TouchHook, RenderSlot, FallbackSlot) -> AnyElement,
 );
 
 #[cfg(feature = "mixed-screens")]
