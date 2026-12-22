@@ -357,7 +357,9 @@ impl Model {
                 }
             }
         }
+        let mut editor_conflict_revision = 0;
         if let Some(e) = store.text_editor() {
+            editor_conflict_revision = e.conflict_revision;
             f.form = "text".into();
             f.commit = register(Action::Editor(Edit::CommitText));
             f.subject = e.subject.into();
@@ -372,6 +374,7 @@ impl Model {
             f.message = e.question.into();
             f.save = e.subject.into();
         } else if let Some(e) = store.number_editor() {
+            editor_conflict_revision = e.conflict_revision;
             f.form = "number".into();
             f.message = store
                 .hint(self.kit.is_none_or(|kit| kit.keys_shown()))
@@ -384,6 +387,7 @@ impl Model {
             f.amount = e.shown;
             f.range = e.range;
         } else if let Some(e) = store.choice_editor() {
+            editor_conflict_revision = e.conflict_revision;
             f.form = "choice".into();
             f.message = store
                 .hint(self.kit.is_none_or(|kit| kit.keys_shown()))
@@ -480,12 +484,9 @@ impl Model {
                 f.rows.push(item);
             }
         }
-        let editor_conflict_revision = if f.close == 0 {
+        if f.close == 0 {
             f.dismiss = register(Action::Editor(Edit::Cancel));
-            store.editor_conflict_revision()
-        } else {
-            0
-        };
+        }
         Projection {
             frame: f,
             actions,

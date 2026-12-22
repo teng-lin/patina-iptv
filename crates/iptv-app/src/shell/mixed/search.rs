@@ -188,8 +188,8 @@ impl SearchPilot {
 
 #[cfg(all(test, feature = "mixed-pilot"))]
 mod tests {
-    use crate::kit::facts::TouchHook;
     use super::*;
+    use crate::kit::facts::TouchHook;
     use nsh_core::element::{computed, signal};
     #[test]
     fn search_close_captured_before_observed_cover_cannot_close_uncovered_search() {

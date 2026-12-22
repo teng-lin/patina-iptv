@@ -203,6 +203,8 @@ pub(crate) struct ChoiceEditorView {
     pub(crate) focus: usize,
     pub(crate) selected: usize,
     pub(crate) options: Vec<(String, Option<u32>)>,
+    #[cfg(feature = "mixed-ui")]
+    pub(crate) conflict_revision: u64,
 }
 
 /// Projected number/duration stepper editor state.
@@ -211,6 +213,8 @@ pub(crate) struct NumberEditorView {
     pub(crate) subject: &'static str,
     pub(crate) shown: String,
     pub(crate) range: String,
+    #[cfg(feature = "mixed-ui")]
+    pub(crate) conflict_revision: u64,
 }
 
 /// Projected text editor state.
@@ -219,6 +223,8 @@ pub(crate) struct TextEditorView {
     pub(crate) subject: &'static str,
     pub(crate) text: String,
     pub(crate) invalid: bool,
+    #[cfg(feature = "mixed-ui")]
+    pub(crate) conflict_revision: u64,
 }
 
 /// Projected confirmation dialog state.
@@ -775,7 +781,7 @@ impl SettingsStore {
     /// Identity of the current draft's conflict re-anchor, independent of
     /// background redraws and ordinary edits to the draft.
     #[cfg(feature = "mixed-ui")]
-    pub(crate) fn editor_conflict_revision(&self) -> u64 {
+    fn editor_conflict_revision(&self) -> u64 {
         self.draft
             .with(|draft| draft.as_ref().map_or(0, |draft| draft.conflict_revision))
     }
@@ -1527,6 +1533,8 @@ impl SettingsStore {
                 focus: *focus,
                 selected: *selected,
                 options,
+                #[cfg(feature = "mixed-ui")]
+                conflict_revision: self.editor_conflict_revision(),
             })
         })
     }
@@ -1556,6 +1564,8 @@ impl SettingsStore {
                 subject: words::label(e.key()),
                 shown,
                 range,
+                #[cfg(feature = "mixed-ui")]
+                conflict_revision: self.editor_conflict_revision(),
             })
         })
     }
@@ -1566,6 +1576,8 @@ impl SettingsStore {
                 subject: tr("Search"),
                 text,
                 invalid: false,
+                #[cfg(feature = "mixed-ui")]
+                conflict_revision: 0,
             });
         }
         self.screen.with(|s| {
@@ -1577,6 +1589,8 @@ impl SettingsStore {
                 subject: words::label(e.key()),
                 text: text.clone(),
                 invalid: *invalid,
+                #[cfg(feature = "mixed-ui")]
+                conflict_revision: self.editor_conflict_revision(),
             })
         })
     }
