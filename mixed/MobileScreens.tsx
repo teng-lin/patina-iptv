@@ -4,7 +4,7 @@
 import { mount, nativeModule, View } from "nsh";
 import { Backup } from "./Backup";
 import { CustomGroups, customGroupsFrame } from "./CustomGroups";
-import { MenuBody } from "./Menu";
+import { menuChromeRenderers } from "./Menu";
 import { Rail, railFrame } from "./Rail";
 import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
@@ -13,52 +13,48 @@ import { pickerChromeRenderers } from "./PickerChrome";
 import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
 import { recordingsChrome } from "./Recordings";
 import { RemoteEditor } from "./RemoteEditor";
-import { Sports, sportsFrame } from "./Sports";
+import { sportsChrome } from "./Sports";
 import { Wizard } from "./Wizard";
 import { searchChromeRenderers } from "./Search";
-import type { MenuCommand, RemoteEditorCommand, SearchCommand } from "./native";
+import type { RemoteEditorCommand, SearchCommand } from "./native";
 import { editorFor } from "./TextEditor";
 import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
-  BackupPilot, GuideRepairPilot, GuideSourcesPilot, MenuPilot,
+  BackupPilot, GuideRepairPilot, GuideSourcesPilot,
   MixedRoot, PlaylistsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
 export async function mountMobileScreens() {
   const [
     backup, guideRepair, guideSources, playlists, wizard,
-    sportsMain, mainSettings,
+    mainSettings,
     customGroups, remoteEditor,
-    rail, menu, playlistMenu,
+    rail,
   ] = await Promise.all([
     BackupPilot.frame(0),
     GuideRepairPilot.frame(0),
     GuideSourcesPilot.frame(0),
     PlaylistsPilot.frame(0),
     WizardPilot.frame(0),
-    sportsFrame(0),
     SettingsBridge.frame(0),
     customGroupsFrame(),
     RemoteEditorPilot.frame(),
     railFrame(0),
-    MenuPilot.menuFrame(0),
-    MenuPilot.playlistMenuFrame(0),
   ]);
 
-  const sendMenu = (command: MenuCommand) => MenuPilot.sendMenu(command);
-  const sendPlaylistMenu = (command: MenuCommand) => MenuPilot.sendPlaylistMenu(command);
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
   const sendRemote = (command: RemoteEditorCommand) => RemoteEditorPilot.send(command);
   mount(() => {
     const search = searchChromeRenderers(sendSearch);
+    const menu = menuChromeRenderers();
     const guide = pickerChromeRenderers(true);
     const channel = pickerChromeRenderers(false);
     return (
       <MixedRoot
         rail={<View style={{ flex: 1 }}>{() => Rail(rail())}</View>}
-        menu={<View testID="tsx-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(menu(), sendMenu)}</View>}
-        playlistMenu={<View testID="tsx-playlist-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(playlistMenu(), sendPlaylistMenu)}</View>}
+        renderMenu={menu.menu}
+        renderPlaylistMenu={menu.playlistMenu}
         backup={
           <View testID="tsx-backup" style={{ flex: 1 }}>
             {() => Backup(backup())}
@@ -104,11 +100,7 @@ export async function mountMobileScreens() {
         renderSearchHint={search.hint}
         renderSearchHistory={search.history}
         renderSearchResults={search.results}
-        sports={
-          <View testID="tsx-sports" style={{ flex: 1 }}>
-            {() => Sports(sportsMain())}
-          </View>
-        }
+        renderSports={sportsChrome}
         renderRecordings={recordingsChrome}
         renderSettings={({ surface }) =>
           surface === 0 ? (

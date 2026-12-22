@@ -16,7 +16,7 @@ from mixed.mobile_library import (
     DESKTOP_NAVIGATION_MARKERS, EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS,
     LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS, LIBRARY_RENDERER_PROP, LIBRARY_VIEW_SLOTS,
     MOBILE_MARKERS, MOBILE_SLOT_BRIDGE_DEPS, MOBILE_SLOTS, MOBILE_VIEW_SLOTS,
-    NAVIGATION_FRAME_CALLS, slot_bundle_problems,
+    NAVIGATION_FRAME_CALLS, NAVIGATION_RENDERER_PROPS, SPORTS_STALE_MARKERS, slot_bundle_problems,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -133,9 +133,12 @@ def check_app_entry(
             "settings=",
             "recordings=",
             "RecordingsPilot.frame(",
+            "sports=", *SPORTS_STALE_MARKERS,
             "PickerChrome.guideFrame(", "PickerChrome.channelFrame(",
             "guideAssignTitle=", "guideAssignActions=",
             "channelPickerTitle=", "channelPickerActions=",
+            "MenuPilot.menuFrame(", "MenuPilot.playlistMenuFrame(", "MenuPilot.descriptionFrame(",
+            "menu=", "playlistMenu=", "description=", "renderDescription=",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
         required_tokens = (
@@ -146,15 +149,16 @@ def check_app_entry(
             "./Sports",
             "SettingsBridge.frame(0)",
             "recordingsChrome",
-            "sportsFrame(0)",
+            "sportsChrome",
             "SearchPilot.send",
             "searchChromeRenderers",
+            "menuChromeRenderers",
             "pickerChromeRenderers",
             "MixedRoot",
             "tsx-settings",
-            "tsx-sports",
             "renderSettings=",
             "renderRecordings=",
+            "renderSports={sportsChrome}",
             "renderSearchTitle=",
             "renderSearchControls=",
             "renderSearchHint=",
@@ -165,7 +169,7 @@ def check_app_entry(
             *EDITOR_FRAME_CALLS,
             *NAVIGATION_FRAME_CALLS,
             *(f"{slot}=" for slot in MOBILE_VIEW_SLOTS),
-            *(f"{prop}=" for prop in EDITOR_RENDERER_PROPS),
+            *(f"{prop}=" for prop in (*EDITOR_RENDERER_PROPS, *NAVIGATION_RENDERER_PROPS)),
         )
         label = "Android screens entry"
         checked_source = combined
@@ -180,12 +184,25 @@ def check_app_entry(
             "channels=",
             "sports=",
             "settings=",
+            "renderSports=",
+            "sportsChrome", "SportsPilot", "tsx-sports",
+            *SPORTS_STALE_MARKERS,
             "recordings=",
             "renderRecordings=",
             "recordingsChrome",
             "RecordingsPilot.frame(",
             "guideInspect=",
             "GuideInspectPilot.frame(",
+            "MenuPilot.menuFrame(",
+            "MenuPilot.playlistMenuFrame(",
+            "MenuPilot.descriptionFrame(",
+            "menu=",
+            "playlistMenu=",
+            "description=",
+            "renderMenu=",
+            "renderPlaylistMenu=",
+            "renderDescription=",
+            "menuChromeRenderers",
             "searchTitle=",
             "searchControls=",
             "searchHint=",
@@ -256,12 +273,14 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "renderSettings",
             "renderRecordings",
             "renderGuideInspect",
+            "renderSports",
             "renderSearchTitle",
             "renderSearchControls",
             "renderSearchHint",
             "renderSearchHistory",
             "renderSearchResults",
             *EDITOR_RENDERER_PROPS,
+            *NAVIGATION_RENDERER_PROPS,
         )
         forbidden_tokens = (
             "nsh/desktop",
@@ -270,7 +289,9 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "peerSearch",
             "NativeGuideGrid",
             "NativeChannelList",
+            "renderDescription",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
+            *SPORTS_STALE_MARKERS,
         )
     else:
         required_tokens = (
@@ -291,7 +312,11 @@ def check_bundle_stage(stage: Path, screens: bool = False):
             "SearchPilot",
             "renderSearchTitle",
             *EDITOR_RENDERER_PROPS,
+            *NAVIGATION_RENDERER_PROPS,
+            "renderDescription",
+            "renderSports", "SportsPilot", "tsx-sports",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
+            *SPORTS_STALE_MARKERS,
         )
     for required in required_tokens:
         if required not in bundle:

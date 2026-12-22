@@ -127,10 +127,11 @@ class ArtifactIdentity(unittest.TestCase):
         screens = (
             settings + " SearchPilot; RecordingsPilot; SportsPilot; renderRecordings; renderGuideInspect; "
             '"tsx-search-title"; "tsx-search-results"; "tsx-sports"; "tsx-recordings"; '
-            "renderSearchTitle; renderSearchControls; renderSearchHint; "
+            "renderSports; renderSearchTitle; renderSearchControls; renderSearchHint; "
             "renderSearchHistory; renderSearchResults; "
             "renderGuideAssignTitle; renderGuideAssignActions; "
             "renderChannelPickerTitle; renderChannelPickerActions; "
+            "renderMenu; renderPlaylistMenu; "
             + "; ".join((*MOBILE_PILOTS, *(f"`{id_}`" for id_ in MOBILE_SLOTS.values())))
         )
         with tempfile.TemporaryDirectory() as scratch:
@@ -146,15 +147,15 @@ class ArtifactIdentity(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected SearchPilot"):
                 build_ios.check_bundle(bundle)
             for token in (
-                "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot",
+                "nsh/desktop", "peerSettings", "NativeGuideGrid", "UpdatesPilot", "renderDescription",
                 "peerGuideInspect", "peerGuideSources", "guideAssignPeer", "channelPickerPeer",
-                *DESKTOP_NAVIGATION_MARKERS,
+                *DESKTOP_NAVIGATION_MARKERS, *build_ios.SPORTS_STALE_MARKERS,
             ):
                 with self.subTest(token=token):
                     js.write_text(f'{screens} "{token}";')
                     with self.assertRaisesRegex(ValueError, token):
                         build_ios.check_bundle(bundle, screens=True)
-            for marker in MOBILE_MARKERS:
+            for marker in (*MOBILE_MARKERS, "renderSports"):
                 with self.subTest(marker=marker):
                     literal = f"`{marker}`" if marker in MOBILE_SLOTS.values() else marker
                     js.write_text(screens.replace(literal, ""))
@@ -165,7 +166,7 @@ class ArtifactIdentity(unittest.TestCase):
                     js.write_text(f"{screens} {stale}")
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):
                         build_ios.check_bundle(bundle, screens=True)
-            for marker in (*EDITOR_SLOTS.values(), *NAVIGATION_SLOTS.values()):
+            for marker in (*EDITOR_SLOTS.values(), *NAVIGATION_SLOTS.values(), "renderSports", "SportsPilot"):
                 with self.subTest(marker=marker):
                     js.write_text(f'{settings} "{marker}";')
                     with self.assertRaisesRegex(ValueError, f"unexpected {marker}"):

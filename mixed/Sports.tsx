@@ -5,8 +5,12 @@ import type { SportsFrame, SportsItem } from "./native";
 const { SportsPilot } =
   nativeModule<typeof import("./native")>("patina/desktop");
 
-export async function sportsFrame(surface: number) {
-  return SportsPilot.frame(surface);
+export function sportsChrome(panel: SportsFrame) {
+  return (
+    <View testID="tsx-sports" style={{ flex: 1 }}>
+      {Sports(panel)}
+    </View>
+  );
 }
 
 export function Sports(panel: SportsFrame) {

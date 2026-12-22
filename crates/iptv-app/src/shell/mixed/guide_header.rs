@@ -1,10 +1,11 @@
 //! NSH transport for the Guide header, ruler label, and empty-state
 //! mixed-screens TSX slice.
 //!
-//! One slot per supported surface, one mount lease per opening. Commands are
+//! Three optional renderers share one mount lease per Guide surface. Commands are
 //! resolved strictly against the `(surface, mount, version)` projection that
 //! emitted them.
 
+pub use crate::guide::header::model::pilot::GuideSurface;
 use crate::guide::header::model::{
     Model,
     pilot::{GuideHeaderFrame as Frame, Projection},
@@ -18,13 +19,6 @@ pub struct GuideHeaderCommand {
     pub mount: u32,
     pub version: u32,
     pub action: u32,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct GuideHeaderSlots {
-    pub details: Prop<Option<Slot>>,
-    pub ruler: Prop<Option<Slot>>,
-    pub empty: Prop<Option<Slot>>,
 }
 
 use super::session::{Panel, Sessions, Stamp};
@@ -51,8 +45,9 @@ impl Panel for Model {
     }
 }
 
-pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
+pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<Frame> {
     Sessions::bind(surface, model, Some(touch));
+    Sessions::<Model>::frame(surface as u32)
 }
 
 fn dispatch(command: GuideHeaderCommand) {

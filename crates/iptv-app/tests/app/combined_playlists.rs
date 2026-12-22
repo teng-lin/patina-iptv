@@ -3669,7 +3669,11 @@ fn an_empty_favorites_view_of_missing_favorites_offers_their_removal() {
     crate::personalization::group(&mut app, "Favorites");
     step(app.wait_for("text:Your favorite from Alpha isn't in its latest update."));
     assert!(!app.screen().matches("id:missing-favorites-banner").unwrap());
-    step(app.press_key("enter"));
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        step(app.press("id:tsx-guide-empty-state >> id:missing-favorites-remove"));
+    } else {
+        step(app.press_key("enter"));
+    }
     step(app.wait_for("id:chooser-layer >> text:Remove 1"));
     step(app.press("id:chooser-layer >> text:Remove 1"));
     step(app.wait_for("text:/^No favorite channels yet/"));

@@ -2935,54 +2935,75 @@ fn native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_ide
 #[cfg(feature = "mixed-pilot")]
 #[test]
 fn mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions() {
-    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
-        return;
-    }
     let Some(home) = isolated!() else { return };
+    let projected = std::env::var_os("PATINA_LAB_SLOTS").is_some();
     let mut fixture = start_without_recordings(home);
     let app = &mut fixture.app;
+    let detail = if projected {
+        "id:guide-header >> id:tsx-guide-header-details"
+    } else {
+        "id:guide-header >> id:guide-header-details"
+    };
+    let title = format!("{detail} >> id:guide-header-program");
+    let now = if projected {
+        "id:tsx-guide-ruler-label >> id:guide-ruler-now"
+    } else {
+        "id:guide-ui >> role:button[Now]"
+    };
+    let empty = if projected {
+        "id:tsx-guide-empty-state >> id:guide-empty-message"
+    } else {
+        "id:guide-ui >> text:/No favorite channels yet/"
+    };
+    let gone = Duration::from_secs(5);
 
-    // 1. TSX Guide header details, native preview, and native time pointer all mount together.
     step(app.wait_for("id:guide-header >> id:guide-preview"));
-    step(app.wait_for("id:guide-header >> id:tsx-guide-header-details >> id:guide-header-channel"));
-    let title = "id:tsx-guide-header-details >> id:guide-header-program";
-    step(app.wait_for(title));
-    let title_id = app.screen().id(title).unwrap();
-    step(app.wait_for("id:guide-header >> id:tsx-guide-header-details >> id:guide-header-times"));
-    step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-datetime"));
+    step(app.wait_for(&format!("{detail} >> id:guide-header-channel")));
+    step(app.wait_for(&title));
+    let title_id = app.screen().id(&title).unwrap();
     step(app.wait_for("id:guide-now-marker"));
+    if projected {
+        step(app.wait_for(&format!("{detail} >> id:guide-header-times")));
+        step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-datetime"));
+        step(app.wait_for("id:native-guide-host >> id:guide-row"));
+    }
 
-    // 2. Title context action opens the native program menu and closes cleanly.
-    step(app.right_click(title));
+    step(app.right_click(&title));
     step(app.wait_for("id:menu-panel >> text:Add to favorites"));
     step(app.back());
     menu_closed(app);
 
-    // 3. Browsing forward in time reveals the TSX Now button; pressing it returns to now.
     step(app.press_key("right"));
     step(app.press_key("shift+right"));
     step(app.press_key("shift+right"));
-    step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-now"));
-    step(app.press("id:tsx-guide-ruler-label >> id:guide-ruler-now"));
-    step(app.wait_for_gone(
-        "id:tsx-guide-ruler-label >> id:guide-ruler-now",
-        Duration::from_secs(5),
-    ));
+    step(app.wait_for(now));
+    step(app.press(now));
+    step(app.wait_for_gone(now, gone));
 
-    // The same press target stays mounted while focus and ruler data repaint.
-    assert_eq!(app.screen().id(title).unwrap(), title_id);
+    // The program press target survives cover and ruler frame updates.
+    assert_eq!(app.screen().id(&title).unwrap(), title_id);
 
-    // 4. Switching to an empty group (Favorites) renders the TSX empty state.
     step(app.press_key("tab"));
     step(app.press("text:Favorites"));
-    step(app.wait_for("id:tsx-guide-empty-state >> id:guide-empty-state"));
-    step(app.wait_for("id:tsx-guide-empty-state >> text:/No favorite channels yet/"));
+    step(app.wait_for(empty));
+    if projected {
+        step(app.wait_for("id:tsx-guide-empty-state >> text:/No favorite channels yet/"));
+    } else {
+        for region in [
+            "tsx-guide-header-details",
+            "tsx-guide-ruler-label",
+            "tsx-guide-empty-state",
+        ] {
+            step(app.wait_for_gone(&format!("id:{region}"), gone));
+        }
+    }
 
-    // 5. Narrow width preserves stacked preview, header details, and ruler label.
     step(app.set_viewport(Size::new(px(480.0), px(800.0))));
     step(app.wait_for("id:guide-header >> id:guide-preview"));
-    step(app.wait_for("id:tsx-guide-header-details >> id:guide-header-details"));
-    step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-datetime"));
+    step(app.wait_for(detail));
+    if projected {
+        step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-datetime"));
+    }
 }
 
 #[cfg(feature = "mixed-pilot")]
@@ -3016,8 +3037,48 @@ fn mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces() {
         )));
     }
 
-    // Close peer 2 (surface 2), verify peer 3 stays mounted, then reopen and verify
-    // surface 2 reuses its Guide Header slot cleanly.
+    // The latest window owns these keyboard actions. Removing its Now action
+    // and selecting an empty group leave the other windows on their own Guide.
+    let peer = "id:auxiliary-player-3";
+    let peer_now = format!("{peer} >> id:tsx-guide-ruler-label >> role:button[Now]");
+    step(app.press_key("right"));
+    step(app.press_key("shift+right"));
+    step(app.press_key("shift+right"));
+    step(app.wait_for(&peer_now));
+    for window in [
+        "id:app-ui",
+        "id:auxiliary-player-1",
+        "id:auxiliary-player-2",
+    ] {
+        step(app.wait_for_gone(
+            &format!("{window} >> id:tsx-guide-ruler-label >> role:button[Now]"),
+            Duration::from_secs(5),
+        ));
+    }
+    step(app.press(&peer_now));
+    step(app.wait_for_gone(&peer_now, Duration::from_secs(5)));
+    step(app.press_key("tab"));
+    step(app.press(&format!("{peer} >> text:Favorites")));
+    step(app.wait_for(&format!(
+        "{peer} >> id:tsx-guide-empty-state >> id:guide-empty-message"
+    )));
+    for window in [
+        "id:app-ui",
+        "id:auxiliary-player-1",
+        "id:auxiliary-player-2",
+    ] {
+        step(app.wait_for(&format!("{window} >> id:guide-row")));
+        step(app.wait_for_gone(
+            &format!("{window} >> id:tsx-guide-empty-state >> id:guide-empty-message"),
+            Duration::from_secs(5),
+        ));
+    }
+
+    // Close peer 2, then reopen a Guide on its freed surface.
+    let retired = app
+        .screen()
+        .id("id:auxiliary-player-2 >> id:tsx-guide-header-details >> id:guide-header-program")
+        .unwrap();
     step(app.press_window_close("player-window-2"));
     step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(5)));
     step(app.wait_for(
@@ -3032,6 +3093,14 @@ fn mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces() {
             "id:auxiliary-player-4 >> id:tsx-guide-ruler-label >> id:guide-ruler-datetime",
         ),
     );
+
+    let replacement =
+        "id:auxiliary-player-4 >> id:tsx-guide-header-details >> id:guide-header-program";
+    step(app.wait_until(
+        "the reused Guide has a fresh press target",
+        Duration::from_secs(5),
+        |screen| screen.id(replacement).is_ok_and(|node| node != retired),
+    ));
 
     // Tune on the reused surface 2 (`auxiliary-player-4`), open the Picture size chooser
     // and verify the TSX chooser mounts and cancels cleanly on the reused slot.
@@ -4105,10 +4174,10 @@ fn mixed_menus_playlist_menu_and_description_route_across_windows_and_preserve_g
     step(app.wait_for("id:auxiliary-player-1 >> id:menu-panel >> text:Add to favorites"));
     if lab {
         step(app.wait_for(
-            "id:auxiliary-player-1 >> id:menu-panel >> id:tsx-peer-menu >> id:menu-scroll-viewport",
+            "id:auxiliary-player-1 >> id:menu-panel >> id:tsx-menu >> id:menu-scroll-viewport",
         ));
     } else {
-        assert!(!app.screen().matches("id:tsx-peer-menu").unwrap());
+        assert!(!app.screen().matches("id:tsx-menu").unwrap());
     }
     step(app.press("id:auxiliary-player-1 >> id:menu-panel >> text:Add to favorites"));
     step(app.wait_for_gone(

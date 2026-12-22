@@ -172,8 +172,8 @@ sed -E '/^[[:space:]]*(backup|guideRepair|guideSources|guideSourcesModal|playlis
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library/bundle.js" \
     "$bin" --exact "${library_fallbacks[@]}" --test-threads=1
 
-# Both mobile wrappers use the same ordinary editor slots. A missing action
-# slot must send the picker back to its complete native title and actions.
+# Both mobile wrappers must detect omitted editor and Sports chrome.
+# Reuse each omitted bundle to exercise the corresponding native controls.
 editor_dir="$dir/editor-slots"
 mkdir -p "$editor_dir/ios" "$editor_dir/android"
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$editor_dir/"
@@ -197,12 +197,13 @@ while IFS='|' read -r slot workflow selector; do
         env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
             PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
     done
-done <<'EDITOR_SLOTS'
+done <<'MOBILE_CHROME'
 renderGuideAssignActions|cov_sources_assign::choosing_a_channels_guide_data|id:tsx-guide-assign-actions >> role:option[Showing every guide channel]
 renderChannelPickerActions|multiview_menu::changing_picker_group_or_query_reveals_selection_after_touch_scrolling|id:tsx-channel-picker-actions >> role:button[Clear]
 customGroups|personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus|id:custom-groups-screen >> id:tsx-custom-groups >> role:button[New group]
 remoteEditor|keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once|id:tsx-remote-editor
-EDITOR_SLOTS
+renderSports|sports_watch::mixed_sports_renders_events_and_routes_score_visibility|id:tsx-sports >> id:sports-header
+MOBILE_CHROME
 
 # Dropping a typed renderer must select the complete native implementation.
 # Use the same bundle for the failed TSX selector and the native journey.
@@ -239,12 +240,12 @@ while IFS='|' read -r slot workflow control; do
     grep -Fq "\`$control\` showing never happened" "$omitted.log"
 done <<NAVIGATION_SLOTS
 rail|$navigation|id:navigation-rail >> id:tsx-navigation-rail >> role:tab[Search]
-menu|$navigation|id:menu-panel >> id:tsx-menu >> text:Add to favorites
-playlistMenu|$playlist_navigation|id:menu-panel >> id:tsx-playlist-menu >> role:checkbox[Alpha]
+renderMenu|$navigation|id:menu-panel >> id:tsx-menu >> text:Add to favorites
+renderPlaylistMenu|$playlist_navigation|id:menu-panel >> id:tsx-playlist-menu >> role:checkbox[Alpha]
 NAVIGATION_SLOTS
 
 # The mobile bundle still routes Welcome and typed Search with native navigation.
-sed -E '/^[[:space:]]*(rail|menu|playlistMenu)=\{/d' mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+sed -E '/^[[:space:]]*(rail|renderMenu|renderPlaylistMenu)=\{/d' mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
 for platform in ipad android; do
     entry=ios/Screens.tsx
     if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
@@ -253,3 +254,31 @@ for platform in ipad android; do
     env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" \
         PATINA_MIXED_BUNDLE="$fallback/bundle.js" "$bin" --exact --test-threads=1 "$navigation" "$playlist_navigation"
 done
+
+# Omitting desktop renderDescription must fail mounted Lab assertions and fall back cleanly.
+sed '/^[[:space:]]*renderDescription={/d' mixed/Lab.tsx >"$editor_dir/Lab.tsx"
+"$cli" build "$editor_dir/Lab.tsx" -o "$editor_dir/no-description"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$editor_dir/no-description/bundle.js" \
+    "$bin" --exact recordings::upcoming_guide_menu_and_search_open_the_same_airing_details \
+    >"$editor_dir/no-description.log" 2>&1; then
+    echo "Missing renderDescription escaped desktop Lab verification" >&2
+    exit 1
+fi
+grep -Fq '`id:description-layer >> id:tsx-description-card` showing never happened' "$editor_dir/no-description.log"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$editor_dir/no-description/bundle.js" \
+    "$bin" --exact recordings::upcoming_guide_menu_and_search_open_the_same_airing_details
+
+# The desktop peer must exercise the typed Sports renderer. With the prop
+# omitted the same window workflow must work through its native header.
+peer_sports=sports_watch::mixed_sports_keeps_peer_navigation_local_and_survives_surface_reuse
+sed '/^[[:space:]]*renderSports={sportsChrome}/d' mixed/Lab.tsx >"$dir/native-sports-peer.tsx"
+"$cli" build "$dir/native-sports-peer.tsx" -o "$dir/native-sports-peer"
+peer_bundle="$dir/native-sports-peer/bundle.js"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$peer_bundle" \
+    "$bin" --exact "$peer_sports" >"$dir/no-typed-sports-peer.log" 2>&1; then
+    echo "Missing Sports renderer escaped the mounted peer verification" >&2
+    exit 1
+fi
+grep -Fq 'id:auxiliary-player-1 >> id:sports-screen >> id:tsx-sports >> text:Show scores` showing never happened' \
+    "$dir/no-typed-sports-peer.log"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$peer_bundle" "$bin" --exact "$peer_sports"
