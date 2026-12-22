@@ -3230,6 +3230,12 @@ fn sports_agenda_chrome_keeps_native_rows_and_routes_private_scores() {
     );
     step(app.wait_for(&format!("{controls} >> role:button[Find a team or league]")));
     step(app.wait_for_gone(&show, WAIT));
+
+    step(app.long_press(&league));
+    wait_panel_title(app, "NBA");
+    step(app.press("id:menu-panel >> role:menuitem[Hide group]"));
+    step(app.wait_for_gone(&league, WAIT));
+    step(app.wait_for(&favorites));
     assert_eq!(player_node(app), player);
 }
 

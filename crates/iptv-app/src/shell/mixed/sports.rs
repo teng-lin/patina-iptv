@@ -129,6 +129,66 @@ mod tests {
     }
 
     #[test]
+    fn removed_group_options_are_rejected_by_the_session_and_live_model() {
+        #[component]
+        fn Probe() -> impl IntoElement {
+            crate::kit::viewport::provide(Size::new(px(650.0), px(1000.0)));
+            let (store, _) = test_store();
+            let group = GroupKey::League(LeagueKey("nba".into()));
+            store.publish(Some(Snapshot {
+                events: vec![event("game-alpha", "Northport", "Lake City", None)],
+                ..Snapshot::default()
+            }));
+            let model = Model::mount(store, computed(|| false), computed(|| true));
+            bind(0, model, TouchHook::new(|| {}));
+            let frame = Sessions::<Model>::frame(0);
+            let before = frame.get_untracked();
+            assert!(before.agenda);
+            let tab = before
+                .groups
+                .iter()
+                .find(|tab| tab.id == "sports-group-league-nba")
+                .unwrap();
+            let command = || SportsCommand {
+                surface: before.surface,
+                mount: before.mount,
+                version: before.version,
+                action: tab.details_action,
+            };
+            assert_ne!(tab.details_action, 0);
+            assert!(dispatch(command()));
+            assert_eq!(store.focus().group, group);
+
+            store.publish(Some(Snapshot::default()));
+            assert!(!store.groups().contains(&group));
+            let after = frame.get_untracked();
+            assert!(
+                after
+                    .groups
+                    .iter()
+                    .all(|tab| tab.id != "sports-group-league-nba")
+            );
+            assert_ne!(before.version, after.version);
+            assert!(
+                !dispatch(command()),
+                "removed group kept its stamped command"
+            );
+            assert!(
+                !model.apply(Action::OpenGroupOptions(group)),
+                "the live model reported success for removed group options"
+            );
+
+            view().child(text("checked removed sports group"))
+        }
+
+        let mut app = crate::test_support::headless::Headless::start_controlled(
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<Probe>()),
+        )
+        .unwrap();
+        app.wait_for("text:checked removed sports group").unwrap();
+    }
+
+    #[test]
     fn reactive_updates_score_privacy_stale_navigation_and_replacement_isolation() {
         let rt = Runtime::default();
         let _entered = rt.enter();
