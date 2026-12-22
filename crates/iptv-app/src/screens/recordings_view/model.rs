@@ -131,6 +131,10 @@ mod test_support {
             }
         }
 
+        pub(crate) fn store(&self) -> RecordingsStore {
+            self.model.store
+        }
+
         pub(crate) fn open_actions(&self) {
             let id = self.model.store.read_screen(|s| s.focused().unwrap().id);
             self.model.store.select_job(id);

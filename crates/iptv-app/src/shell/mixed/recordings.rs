@@ -286,6 +286,118 @@ mod tests {
     }
 
     #[test]
+    fn parental_overlay_retires_the_covered_recordings_commands() {
+        use crate::kit::overlay::Overlay;
+        use crate::stores::{
+            fakes::{
+                NoTasks,
+                parental::{FakeParentalPort, FakeParentalState},
+            },
+            parental::{ParentalHooks, ParentalStore},
+            ports::{KeyboardPort, NoticePort, StoreNotice},
+            window::FixtureStores,
+        };
+        use iptv_core::parental::Target;
+        use iptv_presentation::parental::Phase;
+        use nsh_core::prelude::computed;
+        use std::rc::Rc;
+
+        struct NoUi;
+        impl NoticePort for NoUi {
+            fn notify(&self, notice: StoreNotice) {
+                panic!("unexpected parental notice: {notice:?}");
+            }
+        }
+        impl KeyboardPort for NoUi {
+            fn dismiss_keyboard(&self) {}
+        }
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let harness = RecordingsHarness::open(vec![sample_job(
+            10,
+            "Generated recording",
+            Status::Completed,
+        )]);
+        let owner = harness.owner;
+        let store = harness.store();
+        let (touch, touches) = RecordingsHarness::touch_hook();
+        let covered = move || Overlay::Recordings.accessibility_covered(owner);
+        let parental = owner.run(|| {
+            let parental = ParentalStore::new(
+                FakeParentalPort {
+                    state: Rc::new(FakeParentalState::default()),
+                },
+                NoTasks,
+                NoUi,
+                NoUi,
+                ParentalHooks::default(),
+            );
+            FixtureStores::default()
+                .with(store)
+                .with(parental)
+                .provide();
+            bind(0, super::Model::mount(store, computed(covered)), touch);
+            parental
+        });
+        harness.open_actions();
+        let before = current_frame(0);
+        let delete = before
+            .actions
+            .iter()
+            .find(|a| a.title.contains("Delete"))
+            .unwrap()
+            .action;
+        let send = |frame: &super::Frame, action| {
+            dispatch(RecordingsCommand {
+                surface: frame.surface,
+                mount: frame.mount,
+                version: frame.version,
+                action,
+            })
+        };
+        assert!(before.open);
+        assert!(!covered());
+        harness.clear_calls();
+
+        parental.show(Target::live(1, "generated"), Phase::Unlock, || {
+            panic!("not granted")
+        });
+        assert!(parental.is_open());
+        assert!(covered());
+        send(&before, before.close);
+        send(&before, delete);
+        assert!(harness.is_open());
+        assert!(!harness.has_delete_confirmation());
+        assert!(harness.calls().is_empty());
+        assert_eq!(touches.get(), 0);
+        assert!(!current_frame(0).open);
+
+        parental.abort();
+        assert!(!parental.is_open());
+        assert!(!covered());
+        let fresh = current_frame(0);
+        assert!(fresh.open);
+        assert_eq!(fresh.mount, before.mount);
+        assert!(fresh.version > before.version);
+        send(&before, before.close);
+        send(&before, delete);
+        assert!(harness.is_open());
+        assert!(!harness.has_delete_confirmation());
+        assert_eq!(touches.get(), 0);
+        let fresh_delete = fresh
+            .actions
+            .iter()
+            .find(|a| a.title.contains("Delete"))
+            .unwrap()
+            .action;
+        send(&fresh, fresh_delete);
+        assert!(harness.has_delete_confirmation());
+        assert_eq!(touches.get(), 1);
+        harness.dispose();
+    }
+
+    #[test]
     fn four_surfaces_dispatch_independent_actions_and_reject_cross_window_stale_commands() {
         let rt = Runtime::default();
         let _entered = rt.enter();
