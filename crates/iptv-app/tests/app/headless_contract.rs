@@ -2353,18 +2353,17 @@ fn failure_names_the_store_lane_and_its_oldest_wait() {
 #[test]
 fn failure_does_not_call_a_busy_writer_idle() {
     let Some(home) = isolated!() else { return };
-    let mut fixture = crate::personalization::start(home, iptv_settings::Settings::default());
-    let app = &mut fixture.app;
-    // The app's startup still reads and writes the store (the guide window,
-    // the stored source's load): hold the writer only once that work has
-    // ended, or it queues behind the hold and the lane is not empty.
-    app.wait_outside(
-        "the startup's store work to end",
-        Duration::from_secs(10),
-        || iptv_import::work_ledger::held() == 0,
-    )
-    .unwrap();
-    let writer = iptv_app::hold_writer();
+    // Use the real store without an App startup. The startup's background
+    // readers can enqueue after the held-work count reaches zero, which would
+    // make a whole-store "nothing queued" assertion depend on their timing.
+    let runtime = iptv_runtime::Runtime::new(iptv_runtime::Ports::new(home.data_dir(), |_| {
+        Ok(iptv_store_sqlite::DatabaseKey::from_bytes([0x41; 32]))
+    }));
+    runtime.start_services();
+    let mut app =
+        Headless::start_controlled(EngineConfig::new(Root::of::<SinglePressApp>())).unwrap();
+    app.wait_for("id:once-btn").unwrap();
+    let writer = runtime.host_handle().hold_writer().unwrap();
     assert!(writer.wait_entered(crate::isolated::scaled_duration(Duration::from_secs(5))));
     assert!(
         iptv_runtime::open_store_lanes()
