@@ -33,6 +33,20 @@ impl Projection {
     }
 }
 
+/// The lease passed to the renderer stays equal while the Guide frame repaints.
+/// The mounted TSX view reads the frame for this surface separately.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, JsObject)]
+pub struct GuideSurface {
+    pub surface: u32,
+    pub mount: u32,
+}
+
+impl GuideSurface {
+    pub(crate) fn key(self) -> String {
+        format!("{}:{}", self.surface, self.mount)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct GuideHeaderFrame {
     pub surface: u32,

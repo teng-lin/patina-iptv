@@ -27,6 +27,7 @@ done
 "$cli" build "$mobile_source/ios/Screens.tsx" -o target/mixed/mobile
 "$cli" build "$mobile_source/android/Screens.tsx" -o target/mixed/android
 settings=(
+    desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
     desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
     keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
     desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility
@@ -116,6 +117,7 @@ lab=(
     personalization_order::restoring_provider_order_cannot_reorder_a_replacement_playlist
     desktop_workflows::a_secondary_chooser_reopens_its_child_and_applies_the_focused_choice
     personalization_overlay::a_host_that_asks_before_leaving_confirms_back_on_the_welcome_screen
+    combined_playlists::an_empty_favorites_view_of_missing_favorites_offers_their_removal
     desktop_workflows::mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces
     desktop_workflows::mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions
     desktop_workflows::search_chrome_is_independent_across_desktop_windows_and_surface_reuse

@@ -445,6 +445,12 @@ export interface GuideSourcesFrame {
   actions: (GuideSourcesActionItem)[];
 }
 
+/** The lease passed to the renderer stays equal while the Guide frame repaints. The mounted TSX view reads the frame for this surface separately. */
+export interface GuideSurface {
+  surface: number;
+  mount: number;
+}
+
 export interface Item {
   id: string;
   title: string;
@@ -889,18 +895,9 @@ export interface WizardRow {
 export interface MixedRootProps extends ComponentHostProps {
   customGroups?: JSX.Element;
   guide?: JSX.Element;
-  guideHeaderDetails?: JSX.Element;
-  guideRulerLabel?: JSX.Element;
-  guideEmptyState?: JSX.Element;
-  peerGuideHeaderDetails?: JSX.Element;
-  peerGuideRulerLabel?: JSX.Element;
-  peerGuideEmptyState?: JSX.Element;
-  peerGuideHeaderDetails2?: JSX.Element;
-  peerGuideRulerLabel2?: JSX.Element;
-  peerGuideEmptyState2?: JSX.Element;
-  peerGuideHeaderDetails3?: JSX.Element;
-  peerGuideRulerLabel3?: JSX.Element;
-  peerGuideEmptyState3?: JSX.Element;
+  renderGuideHeader?: (value: GuideSurface) => JSX.Element;
+  renderGuideRuler?: (value: GuideSurface) => JSX.Element;
+  renderGuideEmpty?: (value: GuideSurface) => JSX.Element;
   channels?: JSX.Element;
   rail?: JSX.Element;
   peerRail?: JSX.Element;

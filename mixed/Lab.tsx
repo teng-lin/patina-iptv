@@ -9,7 +9,7 @@ import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { menuChromeRenderers } from "./Menu";
 import { pickerChromeRenderers } from "./PickerChrome";
 import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
-import { guideHeaderChrome } from "./GuideHeader";
+import { guideHeaderRenderers } from "./GuideHeader";
 import { recordingsChrome } from "./Recordings";
 import { Rail, railFrame } from "./Rail";
 import { RemoteEditor } from "./RemoteEditor";
@@ -116,10 +116,10 @@ const [
 mount(() => {
   const [org, orgPeer, orgPeer2, orgPeer3] = [organizationMain, organizationPeer, organizationPeer2, organizationPeer3].map((read) => organizationChrome(read, OrganizationPilot));
   const sendGuideHeader = (command: GuideHeaderCommand) => GuideHeaderPilot.send(command);
-  const [guideHeader, peerGuideHeader, peerGuideHeader2, peerGuideHeader3] =
-    [guideHeaderMain, guideHeaderPeer, guideHeaderPeer2, guideHeaderPeer3].map((frame) =>
-      guideHeaderChrome(frame, sendGuideHeader),
-    );
+  const guideHeader = guideHeaderRenderers(
+    [guideHeaderMain, guideHeaderPeer, guideHeaderPeer2, guideHeaderPeer3],
+    sendGuideHeader,
+  );
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
   const menu = menuChromeRenderers();
   const guidePicker = pickerChromeRenderers(true);
@@ -170,18 +170,9 @@ mount(() => {
         peerLeaveItems2={chooserSlot(leavePeer2, true)}
         peerChooserItems3={chooserSlot(chooserPeer3, false)}
         peerLeaveItems3={chooserSlot(leavePeer3, true)}
-        guideHeaderDetails={guideHeader.details}
-        guideRulerLabel={guideHeader.ruler}
-        guideEmptyState={guideHeader.empty}
-        peerGuideHeaderDetails={peerGuideHeader.details}
-        peerGuideRulerLabel={peerGuideHeader.ruler}
-        peerGuideEmptyState={peerGuideHeader.empty}
-        peerGuideHeaderDetails2={peerGuideHeader2.details}
-        peerGuideRulerLabel2={peerGuideHeader2.ruler}
-        peerGuideEmptyState2={peerGuideHeader2.empty}
-        peerGuideHeaderDetails3={peerGuideHeader3.details}
-        peerGuideRulerLabel3={peerGuideHeader3.ruler}
-        peerGuideEmptyState3={peerGuideHeader3.empty}
+        renderGuideHeader={guideHeader.header}
+        renderGuideRuler={guideHeader.ruler}
+        renderGuideEmpty={guideHeader.empty}
         renderMenu={menu.menu}
         renderPlaylistMenu={menu.playlistMenu}
         renderDescription={menu.description}

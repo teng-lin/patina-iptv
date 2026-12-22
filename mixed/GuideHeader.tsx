@@ -1,6 +1,6 @@
 import { cleanup, computed, Text, View, type Accessor } from "nsh";
 
-import type { GuideHeaderCommand, GuideHeaderFrame } from "./native";
+import type { GuideHeaderCommand, GuideHeaderFrame, GuideSurface } from "./native";
 import { PATINA_THEME } from "./settingsTheme";
 
 type SendCommand = (command: GuideHeaderCommand) => void;
@@ -15,12 +15,16 @@ function sendAction(panel: GuideHeaderFrame, action: number, send: SendCommand) 
   });
 }
 
-function GuideHeaderDetails(read: Accessor<GuideHeaderFrame>, mount: number, send: SendCommand) {
+function ownsFrame(panel: GuideHeaderFrame, lease: GuideSurface) {
+  return panel.visible && panel.surface === lease.surface && panel.mount === lease.mount;
+}
+
+function GuideHeaderDetails(read: Accessor<GuideHeaderFrame>, lease: GuideSurface, send: SendCommand) {
   let live = true;
   cleanup(() => { live = false; });
   const openMenu = () => {
     const panel = read();
-    if (live && panel.mount === mount) sendAction(panel, panel.openMenu, send);
+    if (live && ownsFrame(panel, lease)) sendAction(panel, panel.openMenu, send);
   };
   const accent = () => read().accentColor || PATINA_THEME.focusedCell;
 
@@ -307,46 +311,62 @@ export function GuideEmptyState(panel: GuideHeaderFrame, send: SendCommand) {
   );
 }
 
-export function guideHeaderChrome(
-  frame: Accessor<GuideHeaderFrame>,
+export function guideHeaderRenderers(
+  frames: readonly Accessor<GuideHeaderFrame>[],
   send: SendCommand,
 ) {
-  // Keep the press target mounted through guide paint updates during a gesture.
-  const mounted = computed(() => frame().mount);
   return {
-    details: (
-      <View
-        testID="tsx-guide-header-details"
-        style={{ flex: 1, minHeight: 0, overflow: "hidden" }}
-      >
-        {() => {
-          const mount = mounted();
-          return mount ? GuideHeaderDetails(frame, mount, send) : null;
-        }}
-      </View>
-    ),
-    ruler: (
-      <View
-        testID="tsx-guide-ruler-label"
-        style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}
-      >
-        {() => GuideRulerLabel(frame(), send)}
-      </View>
-    ),
-    empty: (
-      <View
-        testID="tsx-guide-empty-state"
-        style={{
-          position: "absolute",
-          top: 0,
-          right: 0,
-          bottom: 0,
-          left: 0,
-          pointerEvents: "box-none",
-        }}
-      >
-        {() => GuideEmptyState(frame(), send)}
-      </View>
-    ),
+    header: (lease: GuideSurface) => {
+      const read = frames[lease.surface];
+      if (!read) return null;
+      // Only a new lease replaces the press target. Paint updates flow through
+      // the accessor, including updates between pointer-down and a context action.
+      const mounted = computed(() => ownsFrame(read(), lease));
+      return (
+        <View
+          testID="tsx-guide-header-details"
+          style={{ flex: 1, minHeight: 0, overflow: "hidden" }}
+        >
+          {() => mounted() ? GuideHeaderDetails(read, lease, send) : null}
+        </View>
+      );
+    },
+    ruler: (lease: GuideSurface) => {
+      const read = frames[lease.surface];
+      if (!read) return null;
+      return (
+        <View
+          testID="tsx-guide-ruler-label"
+          style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}
+        >
+          {() => {
+            const panel = read();
+            return ownsFrame(panel, lease) ? GuideRulerLabel(panel, send) : null;
+          }}
+        </View>
+      );
+    },
+    empty: (lease: GuideSurface) => {
+      const read = frames[lease.surface];
+      if (!read) return null;
+      return (
+        <View
+          testID="tsx-guide-empty-state"
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            pointerEvents: "box-none",
+          }}
+        >
+          {() => {
+            const panel = read();
+            return ownsFrame(panel, lease) ? GuideEmptyState(panel, send) : null;
+          }}
+        </View>
+      );
+    },
   };
 }

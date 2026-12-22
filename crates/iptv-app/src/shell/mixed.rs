@@ -62,29 +62,11 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub guide: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub guide_header_details: Prop<Option<Slot>>,
+    pub render_guide_header: Prop<Option<Renderer<guide_header::GuideSurface>>>,
     #[cfg(feature = "mixed-screens")]
-    pub guide_ruler_label: Prop<Option<Slot>>,
+    pub render_guide_ruler: Prop<Option<Renderer<guide_header::GuideSurface>>>,
     #[cfg(feature = "mixed-screens")]
-    pub guide_empty_state: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_header_details: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_ruler_label: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_empty_state: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_header_details_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_ruler_label_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_empty_state_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_header_details_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_ruler_label_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_empty_state_3: Prop<Option<Slot>>,
+    pub render_guide_empty: Prop<Option<Renderer<guide_header::GuideSurface>>>,
     #[cfg(feature = "mixed-screens")]
     pub channels: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -447,37 +429,26 @@ pub(crate) fn chooser_slot(surface: usize, leave: bool) -> Option<Prop<Option<Sl
 }
 
 #[cfg(feature = "mixed-screens")]
-pub(crate) use guide_header::{GuideHeaderSlots, bind as bind_guide_header};
+pub(crate) use guide_header::bind as bind_guide_header;
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn guide_header_slots(surface: usize) -> Option<GuideHeaderSlots> {
+pub(crate) struct GuideRenderers {
+    pub(crate) header: Option<Renderer<guide_header::GuideSurface>>,
+    pub(crate) ruler: Option<Renderer<guide_header::GuideSurface>>,
+    pub(crate) empty: Option<Renderer<guide_header::GuideSurface>>,
+}
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn guide_renderers(surface: usize) -> Option<GuideRenderers> {
+    if surface >= crate::playback::player::SURFACES {
+        return None;
+    }
     let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    let slots = match surface {
-        0 => GuideHeaderSlots {
-            details: props.guide_header_details,
-            ruler: props.guide_ruler_label,
-            empty: props.guide_empty_state,
-        },
-        1 => GuideHeaderSlots {
-            details: props.peer_guide_header_details,
-            ruler: props.peer_guide_ruler_label,
-            empty: props.peer_guide_empty_state,
-        },
-        2 => GuideHeaderSlots {
-            details: props.peer_guide_header_details_2,
-            ruler: props.peer_guide_ruler_label_2,
-            empty: props.peer_guide_empty_state_2,
-        },
-        3 => GuideHeaderSlots {
-            details: props.peer_guide_header_details_3,
-            ruler: props.peer_guide_ruler_label_3,
-            empty: props.peer_guide_empty_state_3,
-        },
-        _ => return None,
+    let renderers = GuideRenderers {
+        header: props.render_guide_header.get_untracked(),
+        ruler: props.render_guide_ruler.get_untracked(),
+        empty: props.render_guide_empty.get_untracked(),
     };
-    (slots.details.get_untracked().is_some()
-        || slots.ruler.get_untracked().is_some()
-        || slots.empty.get_untracked().is_some())
-    .then_some(slots)
+    (renderers.header.is_some() || renderers.ruler.is_some() || renderers.empty.is_some())
+        .then_some(renderers)
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use rail::bind as bind_rail;
