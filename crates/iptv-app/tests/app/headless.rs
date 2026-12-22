@@ -12,6 +12,54 @@ use nsh_core::{EventKind, EventPayload, KeyEvent, ROOT_ID};
 use nsh_tv::RemoteKey;
 use std::time::Duration;
 
+/// Replay a desktop click whose small final mouse move is queued at release.
+/// NSH delivers the queued move before the press callback in the same turn.
+#[cfg(feature = "mixed-pilot")]
+pub(crate) fn press_with_queued_mouse_move(app: &mut Headless, selector: &str) {
+    use nsh_core::{MouseEvent, Point, Points, PressEvent};
+
+    app.wait_for(selector).unwrap();
+    let screen = app.screen();
+    let root = screen.id("id:main-ui").unwrap();
+    let target = screen.press_target(selector).unwrap().unwrap();
+    let nodes = screen.layout_nodes();
+    let bounds = |id| nodes.iter().find(|node| node.id == id).unwrap().bounds;
+    let root_origin = bounds(root).origin;
+    let bounds = bounds(target);
+    let release = bounds.center();
+    let anchor = Point::new(Points(release.x.0 - 5.0), release.y);
+    assert!(bounds.contains(&anchor));
+    let control = app.engine().control();
+    let mouse = |at| {
+        EventPayload::Mouse(MouseEvent::new(
+            at - root_origin,
+            at,
+            Default::default(),
+            None,
+        ))
+    };
+
+    // Anchor and deliver a stationary move. At this same app-clock instant
+    // the next move is throttled until the release, even across engine turns.
+    let now = app.clock().now();
+    control.dispatch_event(root, EventKind::MouseEnter, mouse(anchor));
+    control.dispatch_event(root, EventKind::MouseMove, mouse(anchor));
+    control.dispatch_event(root, EventKind::MouseEnter, mouse(anchor));
+    assert!(app.settle());
+    assert_eq!(app.clock().now(), now);
+    control.dispatch_event(root, EventKind::MouseMove, mouse(release));
+    control.dispatch_event(
+        target,
+        EventKind::Press,
+        EventPayload::Press(PressEvent {
+            position: release - bounds.origin,
+            page_position: release,
+            clicks: 1,
+            ..PressEvent::default()
+        }),
+    );
+}
+
 /// A raw remote key phase ([`AppHeadlessExt::remote_phase`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyPhase {

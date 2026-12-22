@@ -62,7 +62,7 @@ PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$dir/no-native-slots/bundle.js" "$bin" -
 # Replay a captured TSX menu press after its tile's player slot has been reused.
 # Use the native Sports hub to reach its context menu's Add to multiview.
 python3 mixed/multiview_probe.py "$dir/Multiview.tsx"
-sed '/sports={<View/d' mixed/Lab.tsx >"$dir/multiview-probe.tsx"
+sed '/renderSports={/d' mixed/Lab.tsx >"$dir/multiview-probe.tsx"
 "$cli" build "$dir/multiview-probe.tsx" -o "$dir/multiview-probe"
 multiview=(
     multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command
@@ -142,9 +142,10 @@ PATINA_MIXED_BUNDLE="$dir/dim-tabs/bundle.js" "$bin" --exact \
 # Removing a migrated library slot must fail its mounted Lab and mobile
 # workflows at the TSX control. Keep the other slots intact in each control.
 library_dir="$dir/library-slots"
-mkdir -p "$library_dir/ios"
+mkdir -p "$library_dir/ios" "$library_dir/android"
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$library_dir/"
 cp mixed/ios/Screens.tsx "$library_dir/ios/"
+cp mixed/android/Screens.tsx "$library_dir/android/"
 library_fallbacks=()
 while IFS='|' read -r slot workflow selector; do
     library_fallbacks+=("$workflow")
@@ -153,8 +154,14 @@ while IFS='|' read -r slot workflow selector; do
         -e "/^[[:space:]]*$slot=\{\$/,/^[[:space:]]*\}\$/d" \
         -e "/^[[:space:]]*$slot=\{.+\}$/d" \
         mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
-    for entry in Lab.tsx ios/Screens.tsx; do
-        omitted="$library_dir/no-$slot-$(basename "$entry" .tsx)"
+    entries=(Lab.tsx ios/Screens.tsx)
+    if [[ "$slot" == renderBackup || "$slot" == renderWizard || "$slot" == renderGuideRepair ||
+          "$slot" == renderPlaylists || "$slot" == renderPlaylistsModal ]]; then
+        entries+=(android/Screens.tsx)
+    fi
+    for entry in "${entries[@]}"; do
+        label=${entry%.tsx}
+        omitted="$library_dir/no-$slot-${label//\//-}"
         "$cli" build "$library_dir/$entry" -o "$omitted"
         if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
             "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
@@ -164,26 +171,65 @@ while IFS='|' read -r slot workflow selector; do
         grep -Fq "\`$selector\` showing never happened" "$omitted.log"
     done
 done <<'LIBRARY_SLOTS'
-backup|backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library|id:tsx-backup >> id:restore-review >> id:backup-schedule
-playlists|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
-playlistsModal|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
-wizard|desktop_workflows::wizard_entry_add_back_and_cancellation|id:tsx-wizard >> id:wizard-welcome
-guideRepair|foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback|id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-pilot-panel
+renderBackup|backup_restore::backup_export_cancel_restore_and_restart_preserve_personalized_library|id:tsx-backup >> id:restore-review >> id:backup-schedule
+renderPlaylists|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
+renderPlaylistsModal|desktop_workflows::mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet|id:tsx-playlists >> id:playlists-pilot-header
+renderWizard|desktop_workflows::wizard_entry_add_back_and_cancellation|id:tsx-wizard >> id:wizard-welcome
+renderGuideRepair|foundation_repair::inspected_candidate_applies_verifies_and_undoes_during_uninterrupted_viewer_playback|id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-pilot-panel
 renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
 guideSources|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 guideSourcesModal|foundation_inspection::mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal|id:app-ui >> id:guide-sources-screen >> id:tsx-guide-sources >> id:guide-sources-title
 LIBRARY_SLOTS
 
-# The mobile entry is also valid with its optional library slots omitted.
-# Run the same journeys with the native control assertions enabled.
-sed -E '/^[[:space:]]*(backup|guideRepair|guideSources|guideSourcesModal|playlists|playlistsModal|wizard)=\{$/,/^[[:space:]]*\}$/d; /renderGuideInspect=/d' \
-    mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
-"$cli" build "$library_dir/ios/Screens.tsx" -o "$library_dir/native-library"
-env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library/bundle.js" \
-    "$bin" --exact "${library_fallbacks[@]}" --test-threads=1
+# Keep the retired window's actual typed command in JS after its view is gone.
+# The normal Lab and mobile bundles never import this fixture.
+peer_library_dir="$dir/peer-library"
+mkdir -p "$peer_library_dir/test-fixtures"
+cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$peer_library_dir/"
+cp mixed/test-fixtures/PeerLibraryProbe.tsx "$peer_library_dir/test-fixtures/"
+sed -e '/^import { nativeModule }/a\
+import { peerLibraryProbes } from "./test-fixtures/PeerLibraryProbe";
+' -e '/^mount(() => {/a\
+  const peerLibrary = peerLibraryProbes();
+' -e 's/{renderBackup}/{peerLibrary.backup}/; s/{renderWizard}/{peerLibrary.wizard}/' \
+    mixed/Lab.tsx >"$peer_library_dir/Lab.tsx"
+"$cli" build "$peer_library_dir/Lab.tsx" -o "$peer_library_dir/bundle"
+PATINA_LAB_SLOTS=1 PATINA_PEER_LIBRARY_REPLAY=1 PATINA_MIXED_BUNDLE="$peer_library_dir/bundle/bundle.js" \
+    "$bin" --exact desktop_workflows::peer_wizard_renderer_is_window_local_and_rejects_a_retired_mount \
+    desktop_workflows::peer_backup_renderer_is_window_local_and_rejects_a_retired_mount --test-threads=1
 
-# Both mobile wrappers use the same ordinary editor slots. A missing action
-# slot must send the picker back to its complete native title and actions.
+# The mobile entry is also valid with its optional library slots omitted.
+# The four-window inspection journey also proves that Settings is native in
+# peer windows, despite the mobile renderer being mounted in the main window.
+peer_inspection=foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse
+check_workflows "$bin" "$peer_inspection" "${library_fallbacks[@]}"
+sed -E '/^[[:space:]]*(guideSources|guideSourcesModal)=\{$/,/^[[:space:]]*\}$/d; /render(Backup|GuideInspect|GuideRepair|Playlists|PlaylistsModal|Wizard)=/d' \
+    mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
+for platform in ios android; do
+    fallback="$library_dir/native-library-$platform"
+    "$cli" build "$library_dir/$platform/Screens.tsx" -o "$fallback"
+    env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$fallback/bundle.js" \
+        "$bin" --exact "${library_fallbacks[@]}" "$peer_inspection" --test-threads=1
+done
+
+# Disprove the primary-surface capability with a mounted renderer that would
+# claim peer Settings. Observe whether the native peer tab mounts.
+cp "$library_dir/MobileScreens.tsx" "$library_dir/MobileScreens.native.tsx"
+sed 's/primarySettingsOnly={true}/primarySettingsOnly={false}/' "$library_dir/MobileScreens.native.tsx" >"$library_dir/MobileScreens.tsx"
+grep -Fq 'primarySettingsOnly={false}' "$library_dir/MobileScreens.tsx"
+for platform in ios android; do
+    bad="$library_dir/peer-settings-$platform"
+    "$cli" build "$library_dir/$platform/Screens.tsx" -o "$bad"
+    if env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$bad/bundle.js" \
+        "$bin" --exact "$peer_inspection" >"$bad.log" 2>&1; then
+        echo "Missing primary Settings capability escaped $platform mounted peer verification" >&2
+        exit 1
+    fi
+    grep -Fq '`id:auxiliary-player-1 >> id:settings-content >> role:tab[Playlists]` showing never happened' "$bad.log"
+done
+
+# Both mobile wrappers must detect omitted editor and Sports chrome.
+# Reuse each omitted bundle to exercise the corresponding native controls.
 editor_dir="$dir/editor-slots"
 mkdir -p "$editor_dir/ios" "$editor_dir/android"
 cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$editor_dir/"
@@ -207,12 +253,13 @@ while IFS='|' read -r slot workflow selector; do
         env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
             PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
     done
-done <<'EDITOR_SLOTS'
+done <<'MOBILE_CHROME'
 renderGuideAssignActions|cov_sources_assign::choosing_a_channels_guide_data|id:tsx-guide-assign-actions >> role:option[Showing every guide channel]
 renderChannelPickerActions|multiview_menu::changing_picker_group_or_query_reveals_selection_after_touch_scrolling|id:tsx-channel-picker-actions >> role:button[Clear]
-customGroups|personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus|id:custom-groups-screen >> id:tsx-custom-groups >> role:button[New group]
-remoteEditor|keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once|id:tsx-remote-editor
-EDITOR_SLOTS
+renderCustomGroups|personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus|id:custom-groups-screen >> id:tsx-custom-groups >> role:button[New group]
+renderRemoteEditor|keyboard_remote_settings::a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once|id:tsx-remote-editor
+renderSports|sports_watch::mixed_sports_renders_events_and_routes_score_visibility|id:tsx-sports >> id:sports-header
+MOBILE_CHROME
 
 # Dropping a typed renderer must select the complete native implementation.
 # Use the same bundle for the failed TSX selector and the native journey.
@@ -237,6 +284,7 @@ while IFS='|' read -r slot workflow selector; do
 done <<'RENDERERS'
 renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount|id:guide-inspection-screen >> id:tsx-guide-inspect >> id:guide-inspect-title
 renderMissingFavoritesBanner|combined_playlists::mixed_missing_favorites_banner_renders_tsx_and_removes_or_falls_back|id:tsx-missing-favorites-banner >> id:missing-favorites-banner
+renderPlayerStatus|play_bar_controls::mixed_mobile_player_status_mounts_fences_and_falls_back|id:tsx-player-status >> id:player-retry
 renderSearchControls|search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer|id:search-screen >> id:tsx-search-clear
 RENDERERS
 
@@ -255,8 +303,8 @@ while IFS='|' read -r slot workflow control; do
     grep -Fq "\`$control\` showing never happened" "$omitted.log"
 done <<NAVIGATION_SLOTS
 rail|$navigation|id:navigation-rail >> id:tsx-navigation-rail >> role:tab[Search]
-menu|$navigation|id:menu-panel >> id:tsx-menu >> text:Add to favorites
-playlistMenu|$playlist_navigation|id:menu-panel >> id:tsx-playlist-menu >> role:checkbox[Alpha]
+renderMenu|$navigation|id:menu-panel >> id:tsx-menu >> text:Add to favorites
+renderPlaylistMenu|$playlist_navigation|id:menu-panel >> id:tsx-playlist-menu >> role:checkbox[Alpha]
 NAVIGATION_SLOTS
 
 # Playback slots have native fallbacks. Both mobile wrappers must mount the
@@ -303,7 +351,7 @@ for platform in ipad android; do
 done
 
 # The mobile bundle still routes Welcome and typed Search with native navigation.
-sed -E '/^[[:space:]]*(rail|menu|playlistMenu)=\{/d' mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+sed -E '/^[[:space:]]*(rail|renderMenu|renderPlaylistMenu)=\{/d' mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
 for platform in ipad android; do
     entry=ios/Screens.tsx
     if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
@@ -330,10 +378,10 @@ while IFS='|' read -r slot workflow selector; do
     fi
     grep -Fq "\`$selector\` showing never happened" "$omitted.log"
 done <<PARITY_SLOTS
-description|$tablet_navigation|id:description-layer >> id:tsx-description-card >> text:Gala Evening
-guideHeaderDetails|$tablet_navigation|id:tsx-guide-header-details >> id:guide-header-channel
-guideRulerLabel|$tablet_navigation|id:tsx-guide-ruler-label >> id:guide-ruler-datetime
-guideEmptyState|$tablet_navigation|id:tsx-guide-empty-state >> text:/No favorite channels yet/
+renderDescription|$tablet_navigation|id:description-layer >> id:tsx-description-card >> text:Gala Evening
+renderGuideHeader|$tablet_navigation|id:tsx-guide-header-details >> id:guide-header-channel
+renderGuideRuler|$tablet_navigation|id:tsx-guide-ruler-label >> id:guide-ruler-datetime
+renderGuideEmpty|$tablet_navigation|id:tsx-guide-empty-state >> text:/No favorite channels yet/
 chooserItems|$tablet_navigation|id:tsx-chooser-items >> role:option[/Stretch to fill/]
 favoritesHeader|$favorites|id:favorites-editor >> id:tsx-favorites-header
 favoritesMenu|$favorites|id:favorites-clear-confirmation >> id:tsx-favorites-menu
@@ -344,7 +392,7 @@ deviceSync|$sync|id:device-sync-pilot >> id:sync-failure
 PARITY_SLOTS
 
 # Keep the mobile bundle mounted and verify the same routes with their Rust controls.
-sed -E '/^[[:space:]]*(description|guideHeaderDetails|guideRulerLabel|guideEmptyState|chooserItems|favoritesHeader|favoritesMenu|organizationHeader|organizationControls|organizationModal|deviceSync)=\{/d' \
+sed -E '/^[[:space:]]*(renderDescription|renderGuideHeader|renderGuideRuler|renderGuideEmpty|chooserItems|favoritesHeader|favoritesMenu|organizationHeader|organizationControls|organizationModal|deviceSync)=\{/d' \
     mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
 for platform in ipad android; do
     entry=ios/Screens.tsx
@@ -412,6 +460,7 @@ fi
 grep -Fq "\`id:exit-confirmation >> id:tsx-exit-confirmation\` showing never happened" "$omitted.log"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$exit_workflow"
 IPTV_TEST_PLATFORM=android PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" "$bin" --exact "$workflow"
+
 # Omitting Cast Pairing or Parental chrome from Lab.tsx must fail the mounted TSX
 # assertions and fall back cleanly to the native sensitive PIN/pairing flows.
 pinpair_dir="$dir/pinpair-slots"
@@ -433,3 +482,88 @@ done <<'PINPAIR_SLOTS'
 castPairing|casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes|id:tsx-cast-pairing-card
 parental|parental::parental_setting_without_pin_requires_setup_under_default_policy|id:tsx-parental-chrome
 PINPAIR_SLOTS
+
+# Recovery remains usable without its optional Lab renderer. A mounted Lab
+# workflow must detect that omission, and reject a command from before Retry.
+recovery=corrupt_library_recovery::wrong_key_shows_credential_store_retry_and_never_offers_start_fresh
+check_workflows "$bin" "$recovery"
+recovery_dir="$dir/startup-recovery"
+mkdir -p "$recovery_dir"
+cp mixed/*.ts mixed/*.tsx "$recovery_dir/"
+sed '/renderStartupRecovery={startupRecoveryChrome}/d' mixed/Lab.tsx >"$recovery_dir/no-startup-recovery.tsx"
+"$cli" build "$recovery_dir/no-startup-recovery.tsx" -o "$recovery_dir/no-startup-recovery"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$recovery_dir/no-startup-recovery/bundle.js" \
+    "$bin" --exact "$recovery" >"$recovery_dir/no-startup-recovery.log" 2>&1; then
+    echo "Missing startup recovery renderer escaped detection" >&2
+    exit 1
+fi
+grep -Fq 'id:tsx-startup-recovery >> id:store-recovery-retry` showing never happened' "$recovery_dir/no-startup-recovery.log"
+PATINA_MIXED_BUNDLE="$recovery_dir/no-startup-recovery/bundle.js" "$bin" --exact "$recovery"
+
+python3 mixed/recovery-probe.py "$recovery_dir/Recovery.tsx"
+"$cli" build "$recovery_dir/Lab.tsx" -o "$recovery_dir/replay"
+PATINA_STALE_RECOVERY_PROBE=1 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$recovery_dir/replay/bundle.js" \
+    "$bin" --exact "$recovery"
+
+# Exercise both mobile entry points with the same omission and stale-command probes.
+for platform in ipad android; do
+    entry=ios
+    if [ "$platform" = android ]; then
+        entry=android
+    fi
+    mobile_dir="$recovery_dir/$entry"
+    mkdir -p "$mobile_dir"
+    cp "mixed/$entry/Screens.tsx" "$mobile_dir/"
+    "$cli" build "$mobile_dir/Screens.tsx" -o "$mobile_dir/replay"
+    IPTV_TEST_PLATFORM="$platform" PATINA_STALE_RECOVERY_PROBE=1 PATINA_LAB_SLOTS=1 \
+        PATINA_MIXED_BUNDLE="$mobile_dir/replay/bundle.js" "$bin" --exact "$recovery"
+done
+cp mixed/Recovery.tsx "$recovery_dir/"
+sed '/renderStartupRecovery={startupRecoveryChrome}/d; /recoveryDialog={<View>/d' \
+    mixed/MobileScreens.tsx >"$recovery_dir/MobileScreens.tsx"
+for platform in ipad android; do
+    entry=ios
+    if [ "$platform" = android ]; then
+        entry=android
+    fi
+    mobile_dir="$recovery_dir/$entry"
+    "$cli" build "$mobile_dir/Screens.tsx" -o "$mobile_dir/no-startup-recovery"
+    if IPTV_TEST_PLATFORM="$platform" PATINA_LAB_SLOTS=1 \
+        PATINA_MIXED_BUNDLE="$mobile_dir/no-startup-recovery/bundle.js" \
+        "$bin" --exact "$recovery" >"$mobile_dir/no-startup-recovery.log" 2>&1; then
+        echo "Missing mobile startup recovery renderer escaped detection ($platform)" >&2
+        exit 1
+    fi
+    grep -Fq 'id:tsx-startup-recovery >> id:store-recovery-retry` showing never happened' \
+        "$mobile_dir/no-startup-recovery.log"
+    IPTV_TEST_PLATFORM="$platform" PATINA_MIXED_BUNDLE="$mobile_dir/no-startup-recovery/bundle.js" \
+        "$bin" --exact "$recovery"
+done
+
+# Omitting desktop renderDescription must fail mounted Lab assertions and fall back cleanly.
+sed '/^[[:space:]]*renderDescription={/d' mixed/Lab.tsx >"$editor_dir/Lab.tsx"
+"$cli" build "$editor_dir/Lab.tsx" -o "$editor_dir/no-description"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$editor_dir/no-description/bundle.js" \
+    "$bin" --exact recordings::upcoming_guide_menu_and_search_open_the_same_airing_details \
+    >"$editor_dir/no-description.log" 2>&1; then
+    echo "Missing renderDescription escaped desktop Lab verification" >&2
+    exit 1
+fi
+grep -Fq '`id:description-layer >> id:tsx-description-card` showing never happened' "$editor_dir/no-description.log"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$editor_dir/no-description/bundle.js" \
+    "$bin" --exact recordings::upcoming_guide_menu_and_search_open_the_same_airing_details
+
+# The desktop peer must exercise the typed Sports renderer. With the prop
+# omitted the same window workflow must work through its native header.
+peer_sports=sports_watch::mixed_sports_keeps_peer_navigation_local_and_survives_surface_reuse
+sed '/^[[:space:]]*renderSports={sportsChrome}/d' mixed/Lab.tsx >"$dir/native-sports-peer.tsx"
+"$cli" build "$dir/native-sports-peer.tsx" -o "$dir/native-sports-peer"
+peer_bundle="$dir/native-sports-peer/bundle.js"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$peer_bundle" \
+    "$bin" --exact "$peer_sports" >"$dir/no-typed-sports-peer.log" 2>&1; then
+    echo "Missing Sports renderer escaped the mounted peer verification" >&2
+    exit 1
+fi
+grep -Fq 'id:auxiliary-player-1 >> id:sports-screen >> id:tsx-sports >> text:Show scores` showing never happened' \
+    "$dir/no-typed-sports-peer.log"
+env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$peer_bundle" "$bin" --exact "$peer_sports"

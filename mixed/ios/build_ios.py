@@ -19,7 +19,8 @@ from preflight import NSH, ROOT, SHIPPED_FEATURES, app_feature_problems, fixture
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
     DESKTOP_BUNDLE_MARKERS, EDITOR_TSX, LIBRARY_TSX, NAVIGATION_TSX,
-    SCREENS_BUNDLE_MARKERS, slot_bundle_problems,
+    SCREENS_BUNDLE_MARKERS, RECOVERY_TSX, slot_bundle_problems, MOBILE_SOURCE_FORBIDDEN,
+    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, MOBILE_MARKERS, primary_settings_only_source_problems,
     PLAYBACK_TSX,
 )
 
@@ -35,7 +36,7 @@ SHARED_TSX = (
 )
 SCREENS_TSX = (
     "MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx", "VodBrowse.tsx",
-    *LIBRARY_TSX, *EDITOR_TSX, *PLAYBACK_TSX, *NAVIGATION_TSX,
+    *LIBRARY_TSX, *EDITOR_TSX, *PLAYBACK_TSX, *NAVIGATION_TSX, *RECOVERY_TSX,
 )
 CARGO_PROFILE = {"opt_level": "0", "debug_assertions": True, "test": False}
 
@@ -57,13 +58,23 @@ def check_cli(cli, revision):
         raise ValueError(f"Expected an NSH CLI built from {revision}, got {version}")
 
 
-def check_entry_source(source_path, *, screens=False):
+def check_entry_source(source_path, *, screens=False, wrapper_path=None):
     label = "iOS screens entry" if screens else "iOS Settings-only entry"
     source = Path(source_path).read_text(encoding="utf-8")
-    if "primarySettingsOnly={false}" in source:
-        raise ValueError(f"{label} must not include 'primarySettingsOnly={{false}}'")
-    if "primarySettingsOnly={true}" not in source:
-        raise ValueError(f"{label} missing 'primarySettingsOnly={{true}}'")
+    combined = source
+    if wrapper_path is not None:
+        wrapper = Path(wrapper_path).read_text(encoding="utf-8")
+        combined += "\n" + wrapper
+        if "../MobileScreens" not in wrapper or "mountMobileScreens()" not in wrapper:
+            raise ValueError(f"{label} must delegate to ../MobileScreens")
+    forbidden = (*MOBILE_SOURCE_FORBIDDEN, ANDROID_EXIT_MARKER)
+    if not screens:
+        forbidden += (*SCREENS_BUNDLE_MARKERS, *MOBILE_MARKERS, ANDROID_EXIT_PROP)
+    for marker in forbidden:
+        if marker in combined:
+            raise ValueError(f"{label} must not include {marker!r}")
+    for problem in primary_settings_only_source_problems(combined):
+        raise ValueError(f"{label} {problem}")
 
 
 def bundle_ui(cli, staging, config, *, screens=False):
@@ -75,7 +86,7 @@ def bundle_ui(cli, staging, config, *, screens=False):
     if screens:
         entry = "Screens.tsx"
         shutil.copyfile(Path(__file__).with_name(entry), source / entry)
-        check_entry_source(source.parent / "MobileScreens.tsx", screens=True)
+        check_entry_source(source.parent / "MobileScreens.tsx", screens=True, wrapper_path=source / entry)
     else:
         entry = "App.tsx"
         shutil.copyfile(ROOT / "mixed/android" / entry, source / entry)

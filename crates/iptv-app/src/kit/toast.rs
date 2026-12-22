@@ -608,8 +608,11 @@ fn perform(notice: Notice) {
 
 fn show(surface: usize, text: Message, action: Option<Action>) -> Option<Dismissal> {
     announce_for_accessibility(untracked(|| text()));
-    let notice = notice_of(surface).or_else(|| notice_of(0))?;
-    // A layer already gone (its window closed) shows nothing more.
+    // A closing window still owns its registered slot. Fall back to the
+    // main window only once the slot has been unregistered.
+    let notice = notice_of(surface)
+        .or_else(|| notice_of(0))
+        .filter(|notice| notice.owner.is_live())?;
     let duration = if action.is_some() {
         ACTION_FOR
     } else {
@@ -675,5 +678,67 @@ mod tests {
 
         register(1, None);
         set_active(0);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn disposing_peer_suppresses_notice_until_its_slot_is_removed() {
+        #[component]
+        fn DisposalProbe() -> impl IntoElement {
+            let main = mount(0);
+            let reached = signal(false);
+            let outcomes = signal([None; 2]);
+            let (peer, ()) = nsh_core::element::create_root(|| {
+                let state = mount(1);
+                let probe = move |phase: usize, message: &'static str| {
+                    let disposing = !state.owner.is_live()
+                        && notice_of(1).is_some_and(|cur| cur.id == state.id);
+                    let published = show(1, Rc::new(move || message.to_owned()), None).is_some();
+                    outcomes.update(|outcomes| outcomes[phase] = Some((disposing, published)));
+                };
+                cleanup(move || probe(1, "During peer cleanup"));
+                effect(move || {
+                    // Child cleanup runs before the peer's signals are freed.
+                    cleanup(move || probe(0, "During child cleanup"));
+                    reached.set(true);
+                });
+            });
+            cleanup(move || peer.dispose());
+
+            view()
+                .child(text(move || match outcomes.get() {
+                    [Some((true, false)), Some((true, false))] => "Closing peer suppressed",
+                    [Some((_, true)), _] => "Child cleanup published",
+                    [_, Some((_, true))] => "Peer cleanup published",
+                    [Some(_), Some(_)] => "Missed the closing peer slot",
+                    _ if reached.get() => "Peer cleanup armed",
+                    _ => "Preparing peer cleanup",
+                }))
+                .child(
+                    view()
+                        .label("Close peer")
+                        .w(px(160.0))
+                        .h(px(32.0))
+                        .on_press(move || peer.dispose()),
+                )
+                .child(
+                    view()
+                        .label("Notify after close")
+                        .w(px(160.0))
+                        .h(px(32.0))
+                        .on_press(|| notify_on(1, "After peer close")),
+                )
+                .child(render(main, 0, || Placement::Bottom, |_| true))
+        }
+
+        let config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<DisposalProbe>());
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        app.wait_for("text:Peer cleanup armed").unwrap();
+        app.press("label:Close peer").unwrap();
+        app.wait_for("text:Closing peer suppressed").unwrap();
+        app.wait_for_gone("id:app-notice", Duration::ZERO).unwrap();
+        app.press("label:Notify after close").unwrap();
+        app.wait_for("id:app-notice >> text:After peer close")
+            .unwrap();
     }
 }

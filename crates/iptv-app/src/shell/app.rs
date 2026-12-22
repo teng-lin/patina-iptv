@@ -1186,9 +1186,8 @@ fn ui_layers(
     let bar_bottom = move |pad: f32| {
         crate::root::play_bar::visible_height(ui).map_or(40.0, |height| height + pad)
     };
-    let primary_surface = stores.player.surface() == 0;
-    #[cfg(feature = "mixed-screens")]
     let surface = stores.player.surface();
+    let primary_surface = surface == 0;
     #[cfg(feature = "mixed-screens")]
     let panel_actions = move || {
         let identity = computed(move || {
@@ -1208,7 +1207,7 @@ fn ui_layers(
     let shown = move || pip::ui_shown(ui) && !pip::in_window(ui);
     let gesture = touch_zap::Gesture::new();
     view()
-        .test_id(if stores.player.surface() == 0 {
+        .test_id(if primary_surface {
             "app-ui"
         } else {
             "window-ui"
@@ -1248,7 +1247,7 @@ fn ui_layers(
                         #[cfg(feature = "mixed-screens")]
                         {
                             crate::screens::sports_view::mixed_layer(
-                                crate::mixed::sports_slot(surface),
+                                crate::mixed::sports_renderer(),
                                 move |model| crate::mixed::bind_sports(surface, model, touch),
                                 store,
                                 kit,
@@ -1281,13 +1280,40 @@ fn ui_layers(
                 .pointer_events(PointerEvents::BoxNone)
                 .accessibility_elements_hidden(move || input::InputOwner::game_check(ui))
                 .child(touch_zap::layer(panels, kit))
-                .child(player_panels::status(
-                    panels,
-                    kit,
-                    touch,
-                    move || cast.interrupted() && !cast.is_busy(),
-                    move || bar_bottom(8.0),
-                ))
+                .child({
+                    #[cfg(feature = "mixed-screens")]
+                    {
+                        let status_identity = computed(move || {
+                            let stream = ui.run(use_context::<player::Player>)?.stream(surface);
+                            Some((
+                                stream.health.with(|health| health.session()),
+                                stream.token.get(),
+                            ))
+                        });
+                        player_panels::mixed_status(
+                            surface,
+                            crate::mixed::player_status_renderer(surface),
+                            move |model| crate::mixed::bind_player_status(surface, model, touch),
+                            panels,
+                            kit,
+                            touch,
+                            status_identity,
+                            move || input::InputOwner::game_check(ui),
+                            move || cast.interrupted() && !cast.is_busy(),
+                            move || bar_bottom(8.0),
+                        )
+                    }
+                    #[cfg(not(feature = "mixed-screens"))]
+                    {
+                        player_panels::status(
+                            panels,
+                            kit,
+                            touch,
+                            move || cast.interrupted() && !cast.is_busy(),
+                            move || bar_bottom(8.0),
+                        )
+                    }
+                })
                 .child(player_panels::layer(panels, kit, touch, panel_actions)),
         )
         .child({
@@ -1333,7 +1359,6 @@ fn ui_layers(
             let covered = move || Overlay::ChannelPicker.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 multiview_picker::mixed::layer(
                     crate::mixed::picker_renderers(false),
                     move |model| crate::mixed::bind_channel_picker(surface, model, touch),
@@ -1352,7 +1377,6 @@ fn ui_layers(
             let covered = move || Overlay::Search.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 search_view::mixed_layer(
                     crate::mixed::search_renderers(),
                     move |model| crate::mixed::bind_search(surface, model),
@@ -1374,10 +1398,9 @@ fn ui_layers(
             let description_bottom = move || bar_bottom(8.0);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 menu_view::mixed_layer(
                     surface,
-                    crate::mixed::menu_slots(surface),
+                    crate::mixed::menu_renderers(),
                     crate::mixed::bind_menu,
                     crate::mixed::bind_description,
                     menu,
@@ -1408,7 +1431,7 @@ fn ui_layers(
             touch,
             chooser::Placement {
                 leave: false,
-                surface: stores.player.surface(),
+                surface,
             },
             move || bar_bottom(16.0),
             move || Overlay::Chooser.accessibility_hidden(ui),
@@ -1419,7 +1442,6 @@ fn ui_layers(
         .child({
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 play_bar::mixed_layer(
                     crate::mixed::play_bar_slot(surface),
                     move |model, volume| crate::mixed::bind_play_bar(surface, model, volume),
@@ -1437,7 +1459,6 @@ fn ui_layers(
             let covered = move || Overlay::FavoritesEditor.accessibility_hidden(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 fav_editor::mixed_layer(
                     crate::mixed::favorites_slots(surface),
                     move |model| crate::mixed::bind_favorites(surface, model),
@@ -1456,7 +1477,6 @@ fn ui_layers(
             let covered = move || crate::kit::overlay::Overlay::Settings.accessibility_covered(ui);
             #[cfg(feature = "mixed-ui")]
             {
-                let surface = stores.player.surface();
                 settings_view::mixed_layer(
                     surface,
                     crate::mixed::settings_renderer(surface),
@@ -1479,10 +1499,9 @@ fn ui_layers(
             let description_bottom = move || bar_bottom(8.0);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 menu_view::mixed_playlist_layer(
                     surface,
-                    crate::mixed::menu_slots(surface),
+                    crate::mixed::menu_renderers(),
                     crate::mixed::bind_playlist_menu,
                     crate::mixed::bind_description,
                     menu,
@@ -1511,7 +1530,6 @@ fn ui_layers(
             let covered = move || Overlay::Vod.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 vod_view::mixed_layer(
                     crate::mixed::vod_slot(surface),
                     crate::mixed::vod_browse_renderer(),
@@ -1531,7 +1549,6 @@ fn ui_layers(
             let covered = move || Overlay::Recordings.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 recordings_view::mixed_layer(
                     crate::mixed::recordings_renderer(),
                     move |model| crate::mixed::bind_recordings(surface, model, touch),
@@ -1550,7 +1567,6 @@ fn ui_layers(
             let covered = move || Overlay::GuideAssign.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 guide_assign_view::mixed::layer(
                     crate::mixed::picker_renderers(true),
                     move |model| crate::mixed::bind_guide_assign(surface, model, touch),
@@ -1571,9 +1587,8 @@ fn ui_layers(
             let covered = move || Overlay::Playlists.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 playlists_view::mixed_layer(
-                    crate::mixed::playlists_slots(surface),
+                    crate::mixed::playlists_renderers(),
                     move |model| crate::mixed::bind_playlists(surface, model, touch),
                     covered,
                     playlists,
@@ -1586,33 +1601,58 @@ fn ui_layers(
                 playlists_view::layer(playlists, kit, touch, covered)
             }
         })
-        .child(remote_editor::layer(remote_editor, kit, touch, move || {
-            Overlay::RemoteEditor.accessibility_covered(ui)
-        }))
-        .child(custom_groups::layer(custom_groups, kit, touch, move || {
-            Overlay::CustomGroups.accessibility_covered(ui)
-        }))
         .child({
+            let covered = move || Overlay::RemoteEditor.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
-            let surface = stores.player.surface();
-            organization_view::layer(
-                organization,
-                crate::root::chrome::kit(ui),
-                touch,
-                move || Overlay::Organization.accessibility_covered(ui),
-                move || crate::root::organization::inline_layout(ui),
-                #[cfg(feature = "mixed-screens")]
-                crate::mixed::organization_slots(surface),
-                #[cfg(feature = "mixed-screens")]
-                move |model| crate::mixed::bind_organization(surface, model, touch),
-            )
+            {
+                remote_editor::mixed_layer(
+                    crate::mixed::remote_editor_renderer(),
+                    move |model| crate::mixed::bind_remote_editor(surface, model, touch),
+                    remote_editor,
+                    kit,
+                    touch,
+                    covered,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                remote_editor::layer(remote_editor, kit, touch, covered)
+            }
         })
+        .child({
+            let covered = move || Overlay::CustomGroups.accessibility_covered(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                custom_groups::mixed_layer(
+                    crate::mixed::custom_groups_renderer(),
+                    move |model| crate::mixed::bind_custom_groups(surface, model, touch),
+                    custom_groups,
+                    kit,
+                    touch,
+                    covered,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                custom_groups::layer(custom_groups, kit, touch, covered)
+            }
+        })
+        .child(organization_view::layer(
+            organization,
+            crate::root::chrome::kit(ui),
+            touch,
+            move || Overlay::Organization.accessibility_covered(ui),
+            move || crate::root::organization::inline_layout(ui),
+            #[cfg(feature = "mixed-screens")]
+            crate::mixed::organization_slots(surface),
+            #[cfg(feature = "mixed-screens")]
+            move |model| crate::mixed::bind_organization(surface, model, touch),
+        ))
         .child({
             let covered = move || Overlay::GuideSources.accessibility_covered(ui);
             let epg_kit = crate::root::chrome::kit(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 epg_sources_view::mixed_layer(
                     crate::mixed::guide_sources_slots(surface),
                     move |model| crate::mixed::bind_guide_sources(surface, model, touch),
@@ -1631,7 +1671,6 @@ fn ui_layers(
             let covered = move || Overlay::GuideInspection.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 guide_inspect_view::mixed_layer(
                     crate::mixed::guide_inspect_renderer(),
                     move |model| crate::mixed::bind_guide_inspect(surface, model, touch),
@@ -1650,9 +1689,8 @@ fn ui_layers(
             let covered = move || Overlay::GuideRepair.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 guide_repair_view::mixed_layer(
-                    crate::mixed::guide_repair_slot(surface),
+                    crate::mixed::guide_repair_renderer(),
                     move |model| crate::mixed::bind_guide_repair(surface, model, touch),
                     covered,
                     guide_repair,
@@ -1670,9 +1708,8 @@ fn ui_layers(
             let away_in_sports = move || crate::root::sports::exploring(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 wizard_view::mixed_layer(
-                    crate::mixed::wizard_slot(surface),
+                    crate::mixed::wizard_renderer(),
                     move |model| crate::mixed::bind_wizard(surface, model, touch),
                     wizard,
                     kit,
@@ -1690,9 +1727,8 @@ fn ui_layers(
             let covered = move || Overlay::RestoreReview.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 backup::mixed_layer(
-                    crate::mixed::backup_slot(surface),
+                    crate::mixed::backup_renderer(),
                     move |model| crate::mixed::bind_backup(surface, model, touch),
                     covered,
                     backup,
@@ -1709,7 +1745,6 @@ fn ui_layers(
             let covered = move || Overlay::DeviceSync.accessibility_covered(ui);
             #[cfg(feature = "mixed-screens")]
             {
-                let surface = stores.player.surface();
                 crate::library_ui::device_sync::mixed_layer(
                     crate::mixed::device_sync_slot(surface),
                     move |model| crate::mixed::bind_device_sync(surface, model, touch),
@@ -1730,7 +1765,7 @@ fn ui_layers(
             touch,
             move || Overlay::AppUpdate.accessibility_covered(ui),
             #[cfg(feature = "mixed-screens")]
-            crate::mixed::updates_slot(stores.player.surface()),
+            crate::mixed::updates_slot(surface),
         ))
         .child(cast_pairing::layer(cast, kit, touch, move || {
             Overlay::CastPairing.accessibility_hidden(ui)
@@ -1779,7 +1814,7 @@ fn ui_layers(
                     touch,
                     chooser::Placement {
                         leave: true,
-                        surface: stores.player.surface(),
+                        surface,
                     },
                     move || bar_bottom(16.0),
                     move || Overlay::Leave.accessibility_hidden(ui),
@@ -1787,7 +1822,7 @@ fn ui_layers(
                 )
             },
         ))
-        .child(primary_surface.then(|| notice_layer(ui, 0, menu, updates)))
+        .child(primary_surface.then(|| notice_layer(ui, surface, menu, updates)))
         .child(exit_confirmation::layer(chrome))
 }
 
@@ -1804,8 +1839,6 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
     };
     #[cfg(feature = "mixed-screens")]
     let primary_surface = guide_surface == Some(0);
-    #[cfg(feature = "mixed-screens")]
-    let guide_slots = guide_surface.and_then(crate::mixed::guide_header_slots);
     #[cfg(feature = "mixed-screens")]
     let ruler_binding = header::model::RulerBinding::new();
     let (guide_store, shared, chrome) = match stores {
@@ -1856,6 +1889,32 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
     let hidden = move || {
         crate::root::chrome::mode(ui) == ViewMode::Fullscreen || crate::root::sports::visible(ui)
     };
+    #[cfg(feature = "mixed-screens")]
+    let (guide_header, guide_chrome) = {
+        let covered = move || {
+            crate::wiring::navigation::any_overlay_open(ui)
+                || crate::root::organization::is_open(ui)
+        };
+        if let Some((surface, renderers)) = guide_surface
+            .and_then(|surface| crate::mixed::guide_renderers(surface).map(|r| (surface, r)))
+        {
+            let (header, lease) = header::mixed_header(
+                renderers.header,
+                move |model| crate::mixed::bind_guide_header(surface, model, touch),
+                ruler_binding,
+                hidden,
+                covered,
+                guide_store,
+                kit,
+                touch,
+            );
+            (header, Some((renderers.ruler, renderers.empty, lease)))
+        } else {
+            (header::header(guide_store, kit, touch).into_element(), None)
+        }
+    };
+    #[cfg(not(feature = "mixed-screens"))]
+    let guide_header = header::header(guide_store, kit, touch);
     view()
         .test_id("guide-ui")
         .flex_1()
@@ -1876,34 +1935,7 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                 PointerEvents::Auto
             }
         })
-        .child({
-            #[cfg(feature = "mixed-screens")]
-            {
-                let covered = move || {
-                    crate::wiring::navigation::any_overlay_open(ui)
-                        || crate::root::organization::is_open(ui)
-                };
-                if let (Some(surface), Some(slots)) = (guide_surface, guide_slots) {
-                    header::mixed_header(
-                        Some(slots.details),
-                        move |model| crate::mixed::bind_guide_header(surface, model, touch),
-                        ruler_binding,
-                        hidden,
-                        covered,
-                        guide_store,
-                        kit,
-                        touch,
-                    )
-                    .into_element()
-                } else {
-                    header::header(guide_store, kit, touch).into_element()
-                }
-            }
-            #[cfg(not(feature = "mixed-screens"))]
-            {
-                header::header(guide_store, kit, touch)
-            }
-        })
+        .child(guide_header)
         .child(
             view()
                 .flex_1()
@@ -1938,14 +1970,10 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                 .child({
                     #[cfg(feature = "mixed-screens")]
                     {
-                        let ruler_slot = guide_slots
-                            .map(|s| s.ruler)
-                            .filter(|s| s.get_untracked().is_some());
-                        let empty_slot = guide_slots
-                            .map(|s| s.empty)
-                            .filter(|s| s.get_untracked().is_some());
-                        let has_ruler = ruler_slot.is_some();
-                        let has_empty = empty_slot.is_some();
+                        let (ruler, empty, lease) = guide_chrome
+                            .map_or((None, None, None), |(r, e, lease)| (r, e, Some(lease)));
+                        let has_ruler = ruler.is_some();
+                        let has_empty = empty.is_some();
                         let missing_banner = guide_surface.and_then(|surface| {
                             crate::mixed::missing_favorites_renderer().map(|renderer| {
                                 grid::missing_favorites::BannerHost {
@@ -1962,11 +1990,11 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                         });
                         let size = crate::kit::scale::Scale::new();
                         let render = move || {
-                            if guide_slots.is_some() || missing_banner.is_some() {
+                            if lease.is_some() || missing_banner.is_some() {
                                 grid::mixed_guide(
                                     has_ruler,
                                     has_empty,
-                                    guide_slots.is_some().then_some(ruler_binding),
+                                    lease.is_some().then_some(ruler_binding),
                                     missing_banner,
                                     guide_store,
                                     kit,
@@ -1983,7 +2011,7 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                             view()
                                 .flex_1()
                                 .child(grid_host)
-                                .children(ruler_slot.map(|slot| {
+                                .children(ruler.zip(lease).map(|(render, lease)| {
                                     view()
                                         .test_id("guide-ruler-layer")
                                         .absolute()
@@ -2002,9 +2030,18 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                                         .flex_row()
                                         .items_center()
                                         .px(move || size.px(16.0))
-                                        .child(slot.place(|s| s.flex_1().h_full().min_w(px(0.0))))
+                                        .child(dynamic(move || {
+                                            let surface = lease.get()?;
+                                            Some(
+                                                render
+                                                    .render(surface.key(), surface)
+                                                    .flex_1()
+                                                    .h_full()
+                                                    .min_w(px(0.0)),
+                                            )
+                                        }))
                                 }))
-                                .children(empty_slot.map(|slot| {
+                                .children(empty.zip(lease).map(|(render, lease)| {
                                     view()
                                         .test_id("guide-empty-layer")
                                         .absolute()
@@ -2019,10 +2056,20 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                                             (guide_store.hooks().guide_order_open)()
                                         })
                                         .pointer_events(PointerEvents::BoxNone)
-                                        .child(slot.place(|s| {
-                                            s.absolute()
-                                                .inset_0()
-                                                .pointer_events(PointerEvents::BoxNone)
+                                        .child(dynamic(move || {
+                                            if guide_store.list_len() != 0
+                                                || guide_store.facts().game_guide.is_some()
+                                            {
+                                                return None;
+                                            }
+                                            let surface = lease.get()?;
+                                            Some(
+                                                render
+                                                    .render(surface.key(), surface)
+                                                    .absolute()
+                                                    .inset_0()
+                                                    .pointer_events(PointerEvents::BoxNone),
+                                            )
                                         }))
                                 }))
                                 .into_element()

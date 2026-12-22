@@ -13,13 +13,16 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from mixed.mobile_library import (
-    MOBILE_CONTENT_MARKERS,
-    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP,
-    EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, EDITOR_RENDERER_PROPS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
-    LIBRARY_RENDERER_PROPS, MOBILE_SLOT_BRIDGE_DEPS, LIBRARY_VIEW_SLOTS, MOBILE_VIEW_SLOTS,
-    DESKTOP_NAVIGATION_MARKERS, MOBILE_MARKERS, MOBILE_SLOTS, NAVIGATION_FRAME_CALLS,
-    PLAYBACK_FRAME_CALLS, PLAYBACK_PEER_MARKERS, slot_bundle_problems,
-    SCREENS_BUNDLE_MARKERS, DESKTOP_BUNDLE_MARKERS,
+    ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, DESKTOP_BUNDLE_MARKERS,
+    DESKTOP_NAVIGATION_MARKERS, EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS,
+    EDITOR_RENDERER_PROPS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
+    LIBRARY_RENDERER_PROPS, LIBRARY_VIEW_SLOTS, MOBILE_CONTENT_MARKERS,
+    MOBILE_MARKERS, MOBILE_SLOT_BRIDGE_DEPS, MOBILE_SLOTS, MOBILE_SOURCE_FORBIDDEN,
+    MOBILE_VIEW_SLOTS, NAVIGATION_FRAME_CALLS, NAVIGATION_RENDERER_PROPS,
+    PLAYBACK_FRAME_CALLS, PLAYBACK_PEER_MARKERS, SCREENS_BUNDLE_MARKERS,
+    SPORTS_STALE_MARKERS, primary_settings_only_source_problems,
+    slot_bundle_problems,
+    PLAYBACK_RENDERER_PROPS, RECOVERY_SOURCE_TOKENS,
 )
 
 ANDROID_DIR = ROOT / "mixed/android"
@@ -41,6 +44,8 @@ SCREENS_BRIDGE_DEPS = (
     "/screens/search_view/model.rs",
     "/screens/recordings_view/model.rs",
     "/screens/sports_view/model.rs",
+    "/shell/mixed/recovery.rs",
+    "/shell/mixed/confirmation.rs",
     *MOBILE_SLOT_BRIDGE_DEPS,
 )
 SETTINGS_ONLY_EXCLUDED_DEPS = (
@@ -52,6 +57,8 @@ SETTINGS_ONLY_EXCLUDED_DEPS = (
     "/screens/recordings_view/model/pilot.rs",
     "/screens/sports_view/model.rs",
     "/screens/sports_view/model/pilot.rs",
+    "/shell/mixed/recovery.rs",
+    "/shell/mixed/confirmation.rs",
     *MOBILE_SLOT_BRIDGE_DEPS,
 )
 
@@ -112,42 +119,7 @@ def check_app_entry(
                 raise ValueError("Android screens entry must supply ExitConfirmation")
         else:
             combined = source
-        forbidden_tokens = (
-            "nsh/desktop",
-            "<Window",
-            "peerSettings",
-            "peerRecordings",
-            "peerSearch",
-            "guide=",
-            "channels=",
-            "NativeGuideGrid",
-            "NativeChannelList",
-            "frame(1)",
-            "frame(2)",
-            "frame(3)",
-            *(call.replace("(0", f"({peer}", 1) for call in NAVIGATION_FRAME_CALLS for peer in (1, 2, 3)),
-            "ChooserPilot.frame(0, true)",
-            *(f"NotificationsPilot.toast({surface})" for surface in (1, 2, 3)),
-            *(f"vodFrame({surface})" for surface in (1, 2, 3)),
-            "searchStatus=",
-            "SearchStatus",
-            "SearchPilot.frame(",
-            "searchTitle=",
-            "searchControls=",
-            "searchHint=",
-            "searchHistory=",
-            "searchResults=",
-            "guideInspect=", "GuideInspectPilot.frame(",
-            "settings=",
-            "recordings=",
-            "RecordingsPilot.frame(",
-            "PickerChrome.guideFrame(", "PickerChrome.channelFrame(",
-            "guideAssignTitle=", "guideAssignActions=",
-            "channelPickerTitle=", "channelPickerActions=",
-            "primarySettingsOnly={false}",
-            "MissingFavoritesPilot.frame(",
-            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
-        )
+        forbidden_tokens = MOBILE_SOURCE_FORBIDDEN
         required_tokens = (
             "./Settings",
             "./TextEditor",
@@ -155,19 +127,21 @@ def check_app_entry(
             "./Recordings",
             "./Sports",
             "./VodBrowse",
+            "./PlayerStatus",
+            "renderPlayerStatus={playerStatusChrome}",
             "renderVodBrowse={vodBrowseText}",
             "SettingsBridge.frame(0)",
             "recordingsChrome",
-            "sportsFrame(0)",
+            "sportsChrome",
             "SearchPilot.send",
             "searchChromeRenderers",
+            "menuChromeRenderers",
             "pickerChromeRenderers",
             "MixedRoot",
             "tsx-settings",
-            "tsx-sports",
-            "primarySettingsOnly={true}",
             "renderSettings=",
             "renderRecordings=",
+            "renderSports={sportsChrome}",
             f"{ANDROID_EXIT_PROP}=",
             "renderSearchTitle=",
             "renderSearchControls=",
@@ -179,8 +153,9 @@ def check_app_entry(
             *EDITOR_FRAME_CALLS,
             *PLAYBACK_FRAME_CALLS,
             *NAVIGATION_FRAME_CALLS,
+            *RECOVERY_SOURCE_TOKENS,
             *(f"{slot}=" for slot in MOBILE_VIEW_SLOTS),
-            *(f"{prop}=" for prop in EDITOR_RENDERER_PROPS),
+            *(f"{prop}=" for prop in (*EDITOR_RENDERER_PROPS, *PLAYBACK_RENDERER_PROPS, *NAVIGATION_RENDERER_PROPS)),
         )
         label = "Android screens entry"
         checked_source = combined
@@ -195,12 +170,25 @@ def check_app_entry(
             "channels=",
             "sports=",
             "settings=",
+            "renderSports=",
+            "sportsChrome", "SportsPilot", "tsx-sports",
+            *SPORTS_STALE_MARKERS,
             "recordings=",
             "renderRecordings=",
             "recordingsChrome",
             "RecordingsPilot.frame(",
             "guideInspect=",
             "GuideInspectPilot.frame(",
+            "MenuPilot.menuFrame(",
+            "MenuPilot.playlistMenuFrame(",
+            "MenuPilot.descriptionFrame(",
+            "menu=",
+            "playlistMenu=",
+            "description=",
+            "renderMenu=",
+            "renderPlaylistMenu=",
+            "renderDescription=",
+            "menuChromeRenderers",
             "searchTitle=",
             "searchControls=",
             "searchHint=",
@@ -216,7 +204,6 @@ def check_app_entry(
             "searchChromeRenderers",
             "searchStatus=",
             "searchClear=",
-            "primarySettingsOnly={false}",
             *MOBILE_MARKERS,
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *PLAYBACK_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
             *MOBILE_CONTENT_MARKERS,
@@ -227,7 +214,6 @@ def check_app_entry(
             "../TextEditor",
             "SettingsBridge.frame(0)",
             "MixedRoot",
-            "primarySettingsOnly={true}",
             "renderSettings=",
             "tsx-settings",
         )
@@ -240,6 +226,9 @@ def check_app_entry(
     for required in required_tokens:
         if required not in checked_source:
             raise ValueError(f"{label} missing {required!r}")
+
+    for problem in primary_settings_only_source_problems(checked_source):
+        raise ValueError(f"{label} {problem}")
 
     manifest = json.loads(manifest_json.read_text(encoding="utf-8"))
     if manifest.get("root") is not None:

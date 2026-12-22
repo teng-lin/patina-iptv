@@ -1,35 +1,37 @@
 // Experimental screens are exercised separately from the desktop Settings build.
 import { nativeModule } from "nsh";
-import { Backup } from "./Backup";
+import { renderBackup } from "./Backup";
 import { CastPairing } from "./CastPairing";
-import { CustomGroups, customGroupsFrame } from "./CustomGroups";
+import { customGroupsChrome } from "./CustomGroups";
 import { DeviceSync } from "./DeviceSync";
 import { GameCheck, gameCheckFrame } from "./GameCheck";
 import { guideInspectChrome } from "./GuideInspect";
-import { GuideRepair } from "./GuideRepair";
+import { guideRepairChrome } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
-import { DescriptionBody, MenuBody } from "./Menu";
+import { menuChromeRenderers } from "./Menu";
 import { pickerChromeRenderers } from "./PickerChrome";
 import { missingFavoritesChrome } from "./MissingFavorites";
 import { MultiviewMenu } from "./Multiview";
 import { ParentalChrome } from "./Parental";
 import { PlayBar } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
-import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
-import { guideHeaderChrome } from "./GuideHeader";
+import { playerStatusChrome } from "./PlayerStatus";
+import { playlistsHeaderChrome, playlistsModalChrome } from "./Playlists";
+import { guideHeaderRenderers } from "./GuideHeader";
 import { recordingsChrome } from "./Recordings";
 import { Rail, railFrame } from "./Rail";
-import { RemoteEditor } from "./RemoteEditor";
+import { remoteEditorChrome } from "./RemoteEditor";
 import { Confirmation } from "./Confirmation";
+import { startupRecoveryChrome } from "./Recovery";
 import { chooserSlot } from "./Chooser";
-import { Sports, sportsFrame } from "./Sports";
+import { sportsChrome } from "./Sports";
 import { updatesFor } from "./Updates";
-import { Wizard } from "./Wizard";
+import { renderWizard } from "./Wizard";
 import { organizationChrome } from "./Organization";
 import { favoritesChrome } from "./Favorites";
 import { Toast, pictureMode } from "./Notifications";
 import { searchChromeRenderers } from "./Search";
-import type { DescriptionCommand, GuideHeaderCommand, MenuCommand, SearchCommand } from "./native";
+import type { GuideHeaderCommand, SearchCommand } from "./native";
 import { VodDetailInfo, vodFrame } from "./Vod";
 import { vodBrowseText } from "./VodBrowse";
 import { mount, View } from "nsh";
@@ -37,16 +39,13 @@ import { Window } from "nsh/desktop";
 import { MixedRoot, SettingsBridge, settingsRenderer } from "./Settings";
 
 const {
-  BackupPilot,
   CastPairingPilot,
   ChooserPilot,
   DeviceSyncPilot,
   DialogPilot,
   FavoritesPilot,
   GuideHeaderPilot,
-  GuideRepairPilot,
   GuideSourcesPilot,
-  MenuPilot,
   MultiviewPilot,
   NativeCastPinInput,
   NativeParentalBody,
@@ -55,24 +54,15 @@ const {
   ParentalPilot,
   PlayBarPilot,
   PlayerPanelsPilot,
-  PlaylistsPilot,
-  RemoteEditorPilot,
   SearchPilot,
   UpdatesPilot,
-  WizardPilot,
   NativeGuideGrid,
   NativeChannelList,
 } = nativeModule<typeof import("./native")>("patina/desktop");
-const customGroups = await customGroupsFrame();
 const [
-  backupMain,
   castPairing,
   deviceSyncMain,
-  mainGuideRepair,
-  mainPlaylists,
   parental,
-  remoteEditor,
-  wizardMain,
   favoritesMain, favoritesPeer, favoritesPeer2, favoritesPeer3,
   organizationMain, organizationPeer, organizationPeer2, organizationPeer3,
   chooserMain, leaveMain, chooserPeer, leavePeer,
@@ -81,18 +71,6 @@ const [
   guideHeaderPeer,
   guideHeaderPeer2,
   guideHeaderPeer3,
-  menuMain,
-  menuPeer,
-  menuPeer2,
-  menuPeer3,
-  playlistMenuMain,
-  playlistMenuPeer,
-  playlistMenuPeer2,
-  playlistMenuPeer3,
-  descriptionMain,
-  descriptionPeer,
-  descriptionPeer2,
-  descriptionPeer3,
   updates,
   peerUpdates,
   peerUpdates2,
@@ -106,7 +84,6 @@ const [
   peerToast3,
   rateMatchWarning,
   pictureModeTrial,
-  sportsMain,
   vodMain,
   mainGuideSources,
   peerGuideSources,
@@ -130,14 +107,9 @@ const [
   peerRail2,
   peerRail3,
 ] = await Promise.all([
-  BackupPilot.frame(0),
   CastPairingPilot.frame(),
   DeviceSyncPilot.frame(0),
-  GuideRepairPilot.frame(0),
-  PlaylistsPilot.frame(0),
   ParentalPilot.frame(),
-  RemoteEditorPilot.frame(),
-  WizardPilot.frame(0),
   FavoritesPilot.frame(0), FavoritesPilot.frame(1),
   FavoritesPilot.frame(2), FavoritesPilot.frame(3),
   OrganizationPilot.frame(0), OrganizationPilot.frame(1), OrganizationPilot.frame(2), OrganizationPilot.frame(3),
@@ -149,18 +121,6 @@ const [
   GuideHeaderPilot.frame(1),
   GuideHeaderPilot.frame(2),
   GuideHeaderPilot.frame(3),
-  MenuPilot.menuFrame(0),
-  MenuPilot.menuFrame(1),
-  MenuPilot.menuFrame(2),
-  MenuPilot.menuFrame(3),
-  MenuPilot.playlistMenuFrame(0),
-  MenuPilot.playlistMenuFrame(1),
-  MenuPilot.playlistMenuFrame(2),
-  MenuPilot.playlistMenuFrame(3),
-  MenuPilot.descriptionFrame(0),
-  MenuPilot.descriptionFrame(1),
-  MenuPilot.descriptionFrame(2),
-  MenuPilot.descriptionFrame(3),
   UpdatesPilot.frame(0),
   UpdatesPilot.frame(1),
   UpdatesPilot.frame(2),
@@ -174,7 +134,6 @@ const [
   NotificationsPilot.toast(3),
   NotificationsPilot.warning(),
   NotificationsPilot.trial(),
-  sportsFrame(0),
   vodFrame(0),
   GuideSourcesPilot.frame(0),
   GuideSourcesPilot.frame(1),
@@ -203,17 +162,15 @@ const [
 mount(() => {
   const [org, orgPeer, orgPeer2, orgPeer3] = [organizationMain, organizationPeer, organizationPeer2, organizationPeer3].map((read) => organizationChrome(read, OrganizationPilot));
   const sendGuideHeader = (command: GuideHeaderCommand) => GuideHeaderPilot.send(command);
-  const [guideHeader, peerGuideHeader, peerGuideHeader2, peerGuideHeader3] =
-    [guideHeaderMain, guideHeaderPeer, guideHeaderPeer2, guideHeaderPeer3].map((frame) =>
-      guideHeaderChrome(frame, sendGuideHeader),
-    );
+  const guideHeader = guideHeaderRenderers(
+    [guideHeaderMain, guideHeaderPeer, guideHeaderPeer2, guideHeaderPeer3],
+    sendGuideHeader,
+  );
   const activate = (frame: ReturnType<typeof toast>) =>
     NotificationsPilot.activateToast(frame.surface, frame.mount, frame.revision);
   const trial = pictureMode(pictureModeTrial, NotificationsPilot);
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
-  const sendMenu = (command: MenuCommand) => MenuPilot.sendMenu(command);
-  const sendPlaylistMenu = (command: MenuCommand) => MenuPilot.sendPlaylistMenu(command);
-  const recordDescription = (command: DescriptionCommand) => MenuPilot.recordDescription(command);
+  const menu = menuChromeRenderers();
   const guidePicker = pickerChromeRenderers(true);
   const channelPicker = pickerChromeRenderers(false);
   const search = searchChromeRenderers(sendSearch);
@@ -223,8 +180,8 @@ mount(() => {
     <>
       <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
       <MixedRoot
-        backup={<View testID="tsx-backup" style={{ flex: 1 }}>{() => Backup(backupMain())}</View>}
-        customGroups={<View>{() => CustomGroups(customGroups())}</View>}
+        renderBackup={renderBackup}
+        renderCustomGroups={customGroupsChrome}
         deviceSync={<View testID="tsx-device-sync" style={{ flex: 1 }}>{() => DeviceSync(deviceSyncMain())}</View>}
         castPairing={
           <View testID="tsx-cast-pairing">
@@ -238,7 +195,6 @@ mount(() => {
             }
           </View>
         }
-        guideRepair={<View testID="tsx-guide-repair" style={{ width: "100%" }}>{() => GuideRepair(mainGuideRepair())}</View>}
         parental={
           <View testID="tsx-parental" style={{ flex: 1 }}>
             {() =>
@@ -250,9 +206,10 @@ mount(() => {
             }
           </View>
         }
-        playlists={<View testID="tsx-playlists" style={{ width: "100%" }}>{() => PlaylistsHeader(mainPlaylists())}</View>}
-        playlistsModal={<View testID="tsx-playlists-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => PlaylistsModal(mainPlaylists())}</View>}
-        wizard={<View testID="tsx-wizard" style={{ flex: 1 }}>{() => Wizard(wizardMain())}</View>}
+        renderGuideRepair={guideRepairChrome}
+        renderPlaylists={playlistsHeaderChrome}
+        renderPlaylistsModal={playlistsModalChrome}
+        renderWizard={renderWizard}
         renderGuideAssignTitle={guidePicker.title}
         renderGuideAssignActions={guidePicker.actions}
         renderChannelPickerTitle={channelPicker.title}
@@ -285,30 +242,12 @@ mount(() => {
         peerLeaveItems2={chooserSlot(leavePeer2, true)}
         peerChooserItems3={chooserSlot(chooserPeer3, false)}
         peerLeaveItems3={chooserSlot(leavePeer3, true)}
-        guideHeaderDetails={guideHeader.details}
-        guideRulerLabel={guideHeader.ruler}
-        guideEmptyState={guideHeader.empty}
-        peerGuideHeaderDetails={peerGuideHeader.details}
-        peerGuideRulerLabel={peerGuideHeader.ruler}
-        peerGuideEmptyState={peerGuideHeader.empty}
-        peerGuideHeaderDetails2={peerGuideHeader2.details}
-        peerGuideRulerLabel2={peerGuideHeader2.ruler}
-        peerGuideEmptyState2={peerGuideHeader2.empty}
-        peerGuideHeaderDetails3={peerGuideHeader3.details}
-        peerGuideRulerLabel3={peerGuideHeader3.ruler}
-        peerGuideEmptyState3={peerGuideHeader3.empty}
-        menu={<View testID="tsx-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(menuMain(), sendMenu)}</View>}
-        playlistMenu={<View testID="tsx-playlist-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(playlistMenuMain(), sendPlaylistMenu)}</View>}
-        description={<View testID="tsx-description" style={{ width: "100%" }}>{() => DescriptionBody(descriptionMain(), recordDescription)}</View>}
-        peerMenu={<View testID="tsx-peer-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(menuPeer(), sendMenu)}</View>}
-        peerPlaylistMenu={<View testID="tsx-peer-playlist-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(playlistMenuPeer(), sendPlaylistMenu)}</View>}
-        peerDescription={<View testID="tsx-peer-description" style={{ width: "100%" }}>{() => DescriptionBody(descriptionPeer(), recordDescription)}</View>}
-        peerMenu2={<View testID="tsx-peer-menu-2" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(menuPeer2(), sendMenu)}</View>}
-        peerPlaylistMenu2={<View testID="tsx-peer-playlist-menu-2" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(playlistMenuPeer2(), sendPlaylistMenu)}</View>}
-        peerDescription2={<View testID="tsx-peer-description-2" style={{ width: "100%" }}>{() => DescriptionBody(descriptionPeer2(), recordDescription)}</View>}
-        peerMenu3={<View testID="tsx-peer-menu-3" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(menuPeer3(), sendMenu)}</View>}
-        peerPlaylistMenu3={<View testID="tsx-peer-playlist-menu-3" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(playlistMenuPeer3(), sendPlaylistMenu)}</View>}
-        peerDescription3={<View testID="tsx-peer-description-3" style={{ width: "100%" }}>{() => DescriptionBody(descriptionPeer3(), recordDescription)}</View>}
+        renderGuideHeader={guideHeader.header}
+        renderGuideRuler={guideHeader.ruler}
+        renderGuideEmpty={guideHeader.empty}
+        renderMenu={menu.menu}
+        renderPlaylistMenu={menu.playlistMenu}
+        renderDescription={menu.description}
         renderSearchTitle={search.title}
         renderSearchControls={search.controls}
         renderSearchHint={search.hint}
@@ -316,9 +255,10 @@ mount(() => {
         renderSearchResults={search.results}
         renderVodBrowse={vodBrowseText}
         vodDetail={<View testID="tsx-vod-detail">{() => VodDetailInfo(vodMain())}</View>}
-        sports={<View testID="tsx-sports" style={{ width: "100%" }}>{() => Sports(sportsMain())}</View>}
+        renderSports={sportsChrome}
         renderGuideInspect={guideInspectChrome}
         renderMissingFavoritesBanner={missingFavoritesChrome}
+        renderPlayerStatus={playerStatusChrome}
         guideSources={<View testID="tsx-guide-sources">{() => GuideSourcesHeader(mainGuideSources())}</View>}
         guideSourcesModal={<View testID="tsx-guide-sources-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(mainGuideSources())}</View>}
         peerGuideSources={<View testID="tsx-peer-guide-sources">{() => GuideSourcesHeader(peerGuideSources())}</View>}
@@ -341,11 +281,7 @@ mount(() => {
         peerUpdates={<View testID="tsx-update-panel-1" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates)}</View>}
         peerUpdates2={<View testID="tsx-update-panel-2" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates2)}</View>}
         peerUpdates3={<View testID="tsx-update-panel-3" style={{flex:1,width:"100%"}}>{updatesFor(peerUpdates3)}</View>}
-        remoteEditor={
-          <View testID="tsx-remote-editor-host" style={{ flex: 1 }}>
-            {() => RemoteEditor(remoteEditor(), (cmd) => RemoteEditorPilot.send(cmd))}
-          </View>
-        }
+        renderRemoteEditor={remoteEditorChrome}
         gameCheck={<View testID="tsx-game-check" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "box-none" }}>{() => GameCheck(gameCheckMain())}</View>}
         toast={<View style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(toast(), activate)}</View>}
         peerToast={<View style={{maxWidth: "100%", pointerEvents: "box-none"}}>{() => Toast(peerToast(), activate)}</View>}
@@ -357,6 +293,7 @@ mount(() => {
         channels={<NativeChannelList />}
         quitDialog={<View>{() => Confirmation(quitDialog(), DialogPilot.sendQuit)}</View>}
         recoveryDialog={<View>{() => Confirmation(recoveryDialog(), DialogPilot.sendRecovery)}</View>}
+        renderStartupRecovery={startupRecoveryChrome}
         rail={<View style={{ flex: 1 }}>{() => Rail(mainRail())}</View>}
         peerRail={<View style={{ flex: 1 }}>{() => Rail(peerRail())}</View>}
         peerRail2={<View style={{ flex: 1 }}>{() => Rail(peerRail2())}</View>}

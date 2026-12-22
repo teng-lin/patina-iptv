@@ -170,12 +170,26 @@ impl Model {
         self.store.is_open()
     }
 
+    pub(crate) fn paint_focus(self, frame: &mut PlaylistsFrame) {
+        if self.kit.keys_shown() {
+            return;
+        }
+        if !frame.hint.is_empty() {
+            frame.hint = words::hint(false, Layer::List).to_owned();
+        }
+        for item in frame.actions.iter_mut().chain(&mut frame.sheet_actions) {
+            item.focused = false;
+        }
+        for field in &mut frame.sheet_fields {
+            field.focused = false;
+        }
+    }
+
     pub(crate) fn project(self) -> Projection {
         if !self.visible() {
             return Projection::default();
         }
         let store = self.store;
-        let keys_shown = self.kit.keys_shown();
         let covered_overlay = self.covered.get();
         let (layer, focus, editing, task, playlist_count, has_add, has_refresh_all, has_all) =
             store
@@ -231,7 +245,7 @@ impl Model {
             frame.close = if in_list { register(Action::Close) } else { 0 };
             frame.close_label = tr("Close").to_owned();
             frame.title = tr("Playlists").to_owned();
-            frame.hint = words::hint(keys_shown, Layer::List).to_owned();
+            frame.hint = words::hint(true, Layer::List).to_owned();
 
             let count_text = trf(
                 "{count, plural, one {# playlist} other {# playlists}}",
@@ -249,7 +263,7 @@ impl Model {
                     id: "playlists-action-add".to_owned(),
                     title: tr("+ Add playlist").to_owned(),
                     active: false,
-                    focused: in_list && focus == Some(Item::Add) && keys_shown,
+                    focused: in_list && focus == Some(Item::Add),
                     destructive: false,
                     disabled: header_disabled,
                     action: if in_list { register(Action::Add) } else { 0 },
@@ -260,7 +274,7 @@ impl Model {
                     id: "playlists-action-refresh-all".to_owned(),
                     title: tr("Refresh all playlists").to_owned(),
                     active: refreshing_count > 0,
-                    focused: in_list && focus == Some(Item::RefreshAll) && keys_shown,
+                    focused: in_list && focus == Some(Item::RefreshAll),
                     destructive: false,
                     disabled: header_disabled,
                     action: if in_list {
@@ -275,7 +289,7 @@ impl Model {
                     id: "playlists-action-all".to_owned(),
                     title: tr("All playlists").to_owned(),
                     active: showing_all,
-                    focused: in_list && focus == Some(Item::AllPlaylists) && keys_shown,
+                    focused: in_list && focus == Some(Item::AllPlaylists),
                     destructive: false,
                     disabled: header_disabled,
                     action: if in_list {
@@ -334,7 +348,7 @@ impl Model {
                         id: format!("playlist-act-{idx}"),
                         title: action_label(store, id, act, guide, running),
                         active: false,
-                        focused: focus == act && keys_shown,
+                        focused: focus == act,
                         destructive: act == Act::Delete,
                         disabled: covered,
                         action: register(Action::Act(id, act)),
@@ -370,7 +384,7 @@ impl Model {
                     id: "playlist-confirm-keep".to_owned(),
                     title: tr("Keep it").to_owned(),
                     active: false,
-                    focused: !delete && keys_shown,
+                    focused: !delete,
                     destructive: false,
                     disabled: covered,
                     action: register(Action::Confirm(id, false)),
@@ -379,7 +393,7 @@ impl Model {
                     id: "playlist-confirm-delete".to_owned(),
                     title: tr("Delete").to_owned(),
                     active: false,
-                    focused: delete && keys_shown,
+                    focused: delete,
                     destructive: true,
                     disabled: covered,
                     action: register(Action::Confirm(id, true)),
@@ -414,7 +428,7 @@ impl Model {
                                     words::param(p).to_owned(),
                                     words::param_value_with(f, p, LinkDisplay::OriginOnly),
                                     err,
-                                    focus == Some(p) && keys_shown,
+                                    focus == Some(p),
                                 )
                             })
                             .collect();
@@ -489,7 +503,7 @@ impl Model {
                         }
                         .to_owned(),
                         active: false,
-                        focused: check_focused && keys_shown,
+                        focused: check_focused,
                         destructive: false,
                         disabled: covered,
                         action: register(Action::CheckDetails(id)),

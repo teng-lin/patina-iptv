@@ -198,9 +198,9 @@ fn details(
     kit: Kit,
     touch: TouchHook,
     program: Memo<Focused>,
+    settled: Signal<Focused>,
     size: Scale,
 ) -> impl IntoElement {
-    let settled = settled(store, program);
     // Read once per focused program (a stored guide reads it from disk).
     let description = computed(move || {
         (store.hooks().guide_pages)();
@@ -479,25 +479,22 @@ pub(crate) fn header(store: GuideStore, kit: Kit, touch: TouchHook) -> impl Into
     let size = Scale::new();
     let program = focused_program(store);
     header_shell(store, kit, touch, size, move || {
-        details(store, kit, touch, program, size).into_element()
+        details(store, kit, touch, program, settled(store, program), size).into_element()
     })
 }
 
 #[cfg(feature = "mixed-screens")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn mixed_header(
-    slot: Option<Prop<Option<Slot>>>,
-    bind: impl Fn(model::Model) + Copy + 'static,
+    render: Option<Renderer<model::pilot::GuideSurface>>,
+    bind: impl FnOnce(model::Model) -> Memo<model::pilot::GuideHeaderFrame>,
     ruler: model::RulerBinding,
     hidden: impl Fn() -> bool + Copy + 'static,
     covered: impl Fn() -> bool + Copy + 'static,
     store: GuideStore,
     kit: Kit,
     touch: TouchHook,
-) -> impl IntoElement {
-    let Some(slot) = slot.filter(|s| s.get_untracked().is_some()) else {
-        return header(store, kit, touch).into_element();
-    };
+) -> (AnyElement, Memo<Option<model::pilot::GuideSurface>>) {
     let size = Scale::new();
     let program = focused_program(store);
     let settled = settled(store, program);
@@ -506,7 +503,7 @@ pub(crate) fn mixed_header(
     let keys_shown = computed(move || kit.keys_shown());
     let accent_light = computed(move || kit.with_theme(|t| t.accent.light));
     let ruler_date_color = computed(move || kit.with_theme(|t| t.guide().ruler_date));
-    bind(model::Model::mount(
+    let frame = bind(model::Model::mount(
         store,
         program,
         settled,
@@ -517,10 +514,33 @@ pub(crate) fn mixed_header(
         ruler_date_color,
         ruler,
     ));
-    header_shell(store, kit, touch, size, move || {
-        slot.place(|s| s.flex_1().min_h(px(0.0)).overflow_hidden())
-    })
-    .into_element()
+    let lease = computed(move || {
+        frame.with(|frame| {
+            (frame.visible && frame.mount != 0).then_some(model::pilot::GuideSurface {
+                surface: frame.surface,
+                mount: frame.mount,
+            })
+        })
+    });
+    let render = render.map(stored);
+    let header = header_shell(store, kit, touch, size, move || {
+        if let Some(render) = render {
+            dynamic(move || {
+                let surface = lease.get()?;
+                Some(render.with(|render| {
+                    render
+                        .render(surface.key(), surface)
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .overflow_hidden()
+                }))
+            })
+            .into_element()
+        } else {
+            details(store, kit, touch, program, settled, size).into_element()
+        }
+    });
+    (header.into_element(), lease)
 }
 
 fn focused_program(store: GuideStore) -> Memo<Focused> {

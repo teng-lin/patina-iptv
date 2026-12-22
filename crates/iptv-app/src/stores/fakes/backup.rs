@@ -293,6 +293,96 @@ fn backup_restore_review_schedule_and_cancel_flows() {
     });
 }
 
+#[cfg(feature = "mixed-screens")]
+#[test]
+fn backup_review_stays_open_when_the_restore_lease_is_busy() {
+    with_store(|_owner, store, state, tasks| {
+        store.request_restore();
+        let id = store.review_id().unwrap();
+        let view = store.view().unwrap();
+        state.allow_session.set(false);
+
+        assert!(!store.choose(id, RestoreChoice::Schedule));
+        tasks.poll_all();
+        assert_eq!(store.review_id(), Some(id));
+        assert_eq!(store.view(), Some(view));
+        assert_eq!(
+            &*state.calls.borrow(),
+            &["begin_backup", "select_import", "begin_backup"]
+        );
+
+        state.allow_session.set(true);
+        assert!(store.choose(id, RestoreChoice::Schedule));
+        tasks.poll_all();
+        assert_eq!(store.review_id(), None);
+        assert_eq!(
+            &state.calls.borrow()[3..],
+            &["begin_backup", "stage_restore", "offer_restart"]
+        );
+    });
+}
+
+#[cfg(feature = "mixed-screens")]
+#[test]
+fn backup_review_busy_retry_allows_cancel_and_rejects_stale_schedule() {
+    with_store(|_owner, store, state, tasks| {
+        store.request_restore();
+        let id = store.review_id().unwrap();
+        let view = store.view().unwrap();
+        state.allow_session.set(false);
+
+        assert!(!store.choose(id, RestoreChoice::Schedule));
+        tasks.poll_all();
+        assert_eq!(store.review_id(), Some(id));
+        assert_eq!(store.view(), Some(view));
+
+        assert!(store.choose(id, RestoreChoice::Cancel));
+        tasks.poll_all();
+        assert_eq!(store.review_id(), None);
+        assert!(!store.is_open());
+
+        state.allow_session.set(true);
+        assert!(!store.choose(id, RestoreChoice::Schedule));
+        tasks.poll_all();
+        assert_eq!(
+            &*state.calls.borrow(),
+            &["begin_backup", "select_import", "begin_backup"]
+        );
+    });
+}
+
+#[cfg(feature = "mixed-screens")]
+#[test]
+fn backup_review_preserves_a_restore_scheduled_while_waiting() {
+    with_store(|_owner, store, state, tasks| {
+        store.request_restore();
+        let review = store.review_id().unwrap();
+        store.request_restore();
+        assert_eq!(store.review_id(), Some(review));
+        state.restore_pending.set(true);
+        assert!(store.choose(review, RestoreChoice::Schedule));
+        tasks.poll_all();
+        assert!(!store.is_open());
+        assert_eq!(
+            state
+                .calls
+                .borrow()
+                .iter()
+                .filter(|call| *call == "begin_backup")
+                .count(),
+            2,
+            "confirmation must reacquire the runtime operation lease"
+        );
+        assert!(!state.calls.borrow().iter().any(|c| c == "stage_restore"));
+        assert!(
+            state
+                .notices
+                .borrow()
+                .contains(&StoreNotice::BackupReviewSuperseded)
+        );
+    });
+}
+
 #[test]
 fn backup_stale_review_buttons_cannot_answer_a_reopened_file() {
     with_store(|_owner, store, state, tasks| {

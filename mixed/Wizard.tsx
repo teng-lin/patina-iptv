@@ -1,11 +1,11 @@
-import { nativeModule } from "nsh";
+import { nativeModule, View } from "nsh";
 
 import type { WizardFrame } from "./native";
 import { LibraryPanel } from "./LibraryPanel";
 
 const { WizardPilot } = nativeModule<typeof import("./native")>("patina/desktop");
 
-export function Wizard(panel: WizardFrame) {
+function Wizard(panel: WizardFrame) {
   if (!panel.open) return null;
 
   return (
@@ -32,4 +32,8 @@ export function Wizard(panel: WizardFrame) {
       }
     />
   );
+}
+
+export function renderWizard(panel: WizardFrame) {
+  return <View testID="tsx-wizard" style={{ flex: 1 }}>{Wizard(panel)}</View>;
 }

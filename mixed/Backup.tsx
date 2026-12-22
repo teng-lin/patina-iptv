@@ -1,11 +1,11 @@
-import { nativeModule } from "nsh";
+import { nativeModule, View } from "nsh";
 
 import type { BackupFrame } from "./native";
 import { LibraryPanel } from "./LibraryPanel";
 
 const { BackupPilot } = nativeModule<typeof import("./native")>("patina/desktop");
 
-export function Backup(panel: BackupFrame) {
+function Backup(panel: BackupFrame) {
   if (!panel.open) return null;
 
   return (
@@ -37,4 +37,8 @@ export function Backup(panel: BackupFrame) {
       }
     />
   );
+}
+
+export function renderBackup(panel: BackupFrame) {
+  return <View testID="tsx-backup" style={{ flex: 1 }}>{Backup(panel)}</View>;
 }

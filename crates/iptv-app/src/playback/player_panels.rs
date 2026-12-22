@@ -34,7 +34,14 @@ pub(crate) mod pilot;
 mod status;
 mod words;
 
+#[cfg(feature = "mixed-screens")]
+pub use status::PlayerStatusFrame;
+#[cfg(not(feature = "mixed-screens"))]
 pub use status::status;
+#[cfg(feature = "mixed-screens")]
+pub(crate) use status::{
+    PlayerStatusRenderer, StatusActionIdentity, StatusActionStamp, StatusModel, mixed_status,
+};
 
 const WHITE: u32 = 0xFFFFFF;
 /// Panel fill over video: the theme's panel color, mostly opaque.

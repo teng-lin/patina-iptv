@@ -103,8 +103,21 @@ pub(super) enum Notice {
     Rejection(iptv_runtime::backup::error::Rejection),
 }
 
+/// Identity is preserved by recovery edits and renewed when startup reports a failure.
+#[derive(Clone, Default)]
+pub(super) struct FailureId(std::rc::Rc<()>);
+
+impl PartialEq for FailureId {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for FailureId {}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct StoreFailure {
+    pub(super) id: FailureId,
     pub(super) path: Option<std::path::PathBuf>,
     pub(super) suppress_path_in_details: bool,
     pub(super) cause: Cause,
@@ -231,6 +244,7 @@ fn store_failed_in(
     crate::root::chrome::apply(
         owner,
         crate::root::chrome::ChromeCommand::SetStoreStartupFailure(Some(StoreFailure {
+            id: FailureId::default(),
             path,
             suppress_path_in_details,
             cause,
@@ -458,6 +472,7 @@ mod tests {
         chrome::apply(
             owner,
             ChromeCommand::SetStoreStartupFailure(Some(StoreFailure {
+                id: FailureId::default(),
                 path: Some(PathBuf::from(path)),
                 suppress_path_in_details: true,
                 cause,
