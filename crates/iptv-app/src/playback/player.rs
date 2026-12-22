@@ -1277,11 +1277,9 @@ pub(crate) fn stop_recording_for_delete(
     ui: Owner,
     id: iptv_core::recording::JobId,
     replacement: Option<&iptv_core::parental::Target>,
-) {
-    let Some(player) = crate::root::player::try_player(ui) else {
-        return;
-    };
-    let Some((source, target)) = player.recorded.with_untracked(|playing| {
+) -> Option<Box<dyn FnOnce()>> {
+    let player = crate::root::player::try_player(ui)?;
+    let (source, target) = player.recorded.with_untracked(|playing| {
         playing
             .as_ref()
             .filter(|(job, _)| job.id == id)
@@ -1291,18 +1289,23 @@ pub(crate) fn stop_recording_for_delete(
                     iptv_core::parental::Target::recording(&job.request),
                 )
             })
-    }) else {
-        return;
-    };
+    })?;
 
     let surface = window_surface(ui);
     crate::playback::seek::cancel(ui);
     crate::playback::on_demand::flush(ui, player, crate::playback::on_demand::Flush::Close);
     let runtime = runtime();
     runtime.close_recording_playback_source(surface, &source);
-    if surface == 0 && Some(&target) != replacement {
-        runtime.parental_content_left(&target);
-    }
+    // The replacement may still fail or be canceled. Its request owns the
+    // release until activation takes over.
+    let keep_grant = Some(&target) == replacement;
+    let release = move || runtime.parental_release_recording_grant(&target);
+    let release = if keep_grant {
+        Some(Box::new(release) as Box<dyn FnOnce()>)
+    } else {
+        release();
+        None
+    };
     player.clear_on_demand();
     clear_stopped_stream(player, surface);
     if surface == 0 {
@@ -1313,6 +1316,7 @@ pub(crate) fn stop_recording_for_delete(
     } else {
         finish_stopped_window(ui, surface);
     }
+    release
 }
 
 /// Surface `surface` plays nothing (surface 0 keeps its channel's key;
