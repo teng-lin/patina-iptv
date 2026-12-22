@@ -761,6 +761,7 @@ fn layer_with_detail_info(
     )
 }
 
+#[cfg(any(not(feature = "mixed-screens"), feature = "test-support"))]
 pub(crate) fn layer(
     store: VodStore,
     kit: Kit,
