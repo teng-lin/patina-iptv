@@ -121,6 +121,7 @@ class SyncHostTest(unittest.TestCase):
         return subprocess.run(
             ["bash", str(repo / "tools/sync-host.sh"), *args],
             cwd=repo,
+            timeout=30,
             env=env,
             capture_output=True,
             text=True,
