@@ -374,6 +374,7 @@
         "crates/iptv-app/examples/library_preview.rs",
         "crates/iptv-app/examples/guide_window_preview.rs",
         "crates/iptv-app/examples/page_state.rs",
+        "crates/iptv-app/src/test_support/pages.rs",
         "tools/ui-shot.py"
       ],
       "marker_checks": [

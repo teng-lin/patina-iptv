@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -182,6 +183,21 @@ def verify(repo_root: Path, inventory_path: Path) -> list[str]:
                 errors.append(
                     f"still-native host requires Rust Settings export {sub!r} in {rel}"
                 )
+
+    # Track direct calls even when their original host has been retired. The
+    # shell wiring is removed with the renderer itself. This is a lexical
+    # check for qualified calls, not a resolver for aliases or macros.
+    pending = {path for entry in entries if not entry.get("retirement_ready")
+               for path in entry.get("entry_paths") or []}
+    call = re.compile(r"\bsettings_view\s*::\s*layer\s*\(")
+    for pattern in ("crates/*/src/**/*.rs", "crates/*/examples/**/*.rs",
+                    "crates/*/tests/**/*.rs", "hosts/*/src/**/*.rs"):
+        for source in sorted(repo_root.glob(pattern)):
+            rel = source.relative_to(repo_root).as_posix()
+            if rel in pending or rel == "crates/iptv-app/src/shell/app.rs":
+                continue
+            if call.search(source.read_text(encoding="utf-8")):
+                errors.append(f"direct Rust Settings caller requires an unretired inventory entry: {rel}")
 
     # Rule 3: Fail closed on untracked hosts, packaging scripts, or Rust App examples.
     discovered = _discover_required_paths(repo_root)
