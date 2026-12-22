@@ -97,9 +97,22 @@ pub trait AppHeadlessExt {
     fn wait_for_settings_renderer_mode(&mut self, expect_tsx: bool) -> Result<(), String>;
 
     /// Open a Settings page by its stable `page_key` (TSX `id:page-<key>` with
-    /// `id:active-page-<key>` confirmation when mixed; `role:tab[<label>]` when
-    /// native).
+    /// visible `role:tab[<label>]`, tab text, and `id:active-page-<key>`
+    /// confirmation when mixed; `role:tab[<label>]` when native).
     fn open_settings_page(&mut self, page_key: &str, label: &str) -> Result<(), String>;
+
+    /// Wait for a Settings row by its stable `key`, visible `label`, and
+    /// accessibility `role` (`"switch"`, `"button"`, `"checkbox"`) in a single
+    /// frame check (positive TSX ID + visible text + role when mixed; visible
+    /// text + role when native).
+    fn wait_for_settings_row(&mut self, key: &str, label: &str, role: &str) -> Result<(), String>;
+
+    /// Wait for a Settings row (`wait_for_settings_row`) and press it.
+    fn press_settings_row(&mut self, key: &str, label: &str, role: &str) -> Result<(), String>;
+
+    /// Wait for a Settings editor button (positive TSX ID + `role:button[<label>]`
+    /// + visible text in one frame check) and press it.
+    fn press_settings_editor_button(&mut self, tsx_id: &str, label: &str) -> Result<(), String>;
 
     /// Settings → Playlists (the rail's Settings, then its Playlists page).
     fn open_settings_playlists(&mut self) -> Result<(), String>;
@@ -336,11 +349,68 @@ impl AppHeadlessExt for Headless {
     fn open_settings_page(&mut self, page_key: &str, label: &str) -> Result<(), String> {
         self.wait_for_settings_renderer()?;
         let tab = settings_page_selector(page_key, label);
+        if mixed_settings_active() {
+            let visible_tab = format!("id:settings-content >> role:tab[{label}]");
+            let tab_text = format!("id:tsx-settings >> id:page-{page_key} >> text:{label}");
+            if !self.screen().matches(&visible_tab)? || !self.screen().matches(&tab_text)? {
+                return Err(format!(
+                    "expected visible TSX Settings tab {label:?} ({visible_tab}, {tab_text})"
+                ));
+            }
+        }
         self.press(&tab)?;
         if mixed_settings_active() {
             self.wait_for(&format!("id:tsx-settings >> id:active-page-{page_key}"))?;
         }
         Ok(())
+    }
+
+    fn wait_for_settings_row(&mut self, key: &str, label: &str, role: &str) -> Result<(), String> {
+        let row = settings_row_selector(key, label);
+        let mixed = mixed_settings_active();
+        let role_sel = if mixed {
+            format!("id:tsx-settings >> id:settings-content >> role:{role}[/^{label}/]")
+        } else {
+            format!("id:settings-content >> role:{role}[/^{label}/]")
+        };
+        let text_sel = mixed.then(|| format!("id:tsx-settings >> id:row-{key} >> text:{label}"));
+        self.wait_until(
+            &format!("settings row {key} ({label})"),
+            Duration::from_secs(5),
+            |screen| {
+                screen.matches(&row).unwrap_or(false)
+                    && screen.matches(&role_sel).unwrap_or(false)
+                    && text_sel
+                        .as_ref()
+                        .is_none_or(|sel| screen.matches(sel).unwrap_or(false))
+            },
+        )
+    }
+
+    fn press_settings_row(&mut self, key: &str, label: &str, role: &str) -> Result<(), String> {
+        self.wait_for_settings_row(key, label, role)?;
+        self.press(&settings_row_selector(key, label))
+    }
+
+    fn press_settings_editor_button(&mut self, tsx_id: &str, label: &str) -> Result<(), String> {
+        let button = settings_editor_button_selector(tsx_id, label);
+        let editor = settings_editor_selector();
+        let role_sel = format!("{editor} >> role:button[{label}]");
+        let text_sel = if mixed_settings_active() {
+            format!("{editor} >> id:{tsx_id} >> text:{label}")
+        } else {
+            format!("{editor} >> text:{label}")
+        };
+        self.wait_until(
+            &format!("settings editor button {tsx_id} ({label})"),
+            Duration::from_secs(5),
+            |screen| {
+                screen.matches(&button).unwrap_or(false)
+                    && screen.matches(&role_sel).unwrap_or(false)
+                    && screen.matches(&text_sel).unwrap_or(false)
+            },
+        )?;
+        self.press(&button)
     }
 
     fn open_settings_playlists(&mut self) -> Result<(), String> {

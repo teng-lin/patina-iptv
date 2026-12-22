@@ -312,10 +312,11 @@ fn settings(app: &mut Headless, home: &Path) {
     open_menu(app);
     step(app.press(MENU_SETTINGS));
     step(app.wait_for_settings_renderer());
-    step(app.wait_for(&crate::headless::settings_row_selector(
+    step(app.wait_for_settings_row(
         "general.resume_last_channel",
         "Play the last channel on start",
-    )));
+        "switch",
+    ));
     if mixed {
         step(app.wait_for("id:tsx-settings >> id:active-page-general"));
         step(app.wait_for("id:tsx-settings >> id:row-list"));
@@ -414,12 +415,12 @@ fn settings(app: &mut Headless, home: &Path) {
     open_menu(app);
     step(app.press(MENU_SETTINGS));
     step(app.wait_for_settings_renderer());
-    step(app.wait_for(&crate::headless::settings_row_selector(
-        "remote.customize",
-        "Edit keyboard shortcuts",
-    )));
+    step(app.wait_for_settings_row("remote.customize", "Edit keyboard shortcuts", "button"));
+    let edit_keys =
+        crate::headless::settings_row_selector("remote.customize", "Edit keyboard shortcuts");
     step(app.press_key("backspace"));
     step(app.wait_for_gone("text:Edit keyboard shortcuts", GONE));
+    step(app.wait_for_gone(&edit_keys, GONE));
     if mixed {
         step(app.wait_for_gone("id:tsx-settings", GONE));
     }
@@ -430,10 +431,9 @@ fn appearance(app: &mut Headless, home: &Path) {
     // A color: the choice at the right, the current one ticked, each with
     // its swatch; a tap picks.
     step(app.open_settings_page("appearance", "Appearance"));
-    let accent_row = crate::headless::settings_row_selector("appearance.accent", "Accent color");
-    step(app.wait_for(&accent_row));
+    step(app.wait_for_settings_row("appearance.accent", "Accent color", "button"));
     row_value(app, "Accent color", "Blue");
-    step(app.press(&accent_row));
+    step(app.press_settings_row("appearance.accent", "Accent color", "button"));
     step(app.wait_for(crate::headless::settings_editor_selector()));
     if mixed {
         step(app.wait_for("id:tsx-settings >> id:swatch-option-0"));
@@ -451,10 +451,7 @@ fn appearance(app: &mut Headless, home: &Path) {
     row_value(app, "Accent color", "Red");
     saved(app, home, "appearance.accent", Value::color("red"));
     // By keys: OK opens, Down moves, OK picks; Back cancels.
-    step(app.press(&crate::headless::settings_row_selector(
-        "appearance.background",
-        "Background color",
-    )));
+    step(app.press_settings_row("appearance.background", "Background color", "button"));
     step(app.wait_for(crate::headless::settings_editor_selector()));
     step(app.wait_for("text:✓  Dark"));
     step(app.back());
@@ -475,25 +472,21 @@ fn appearance(app: &mut Headless, home: &Path) {
     // Cancel keeps the old value, Keep (or OK) the new one.
     let label = "Video showing through screens";
     let trans_row = crate::headless::settings_row_selector("appearance.ui_transparency", label);
-    let plus = crate::headless::settings_editor_button_selector("plus", "+");
-    let minus = crate::headless::settings_editor_button_selector("minus", "−");
-    let cancel = crate::headless::settings_editor_button_selector("cancel", "Cancel");
-    let keep = crate::headless::settings_editor_button_selector("save", "Keep");
+    step(app.wait_for_settings_row("appearance.ui_transparency", label, "button"));
     row_value(app, label, "20 %");
     step(app.press(&trans_row));
     step(app.wait_for(crate::headless::settings_editor_selector()));
     step(app.wait_for("text:From 0 % to 80 %, in steps of 5 %"));
     step(app.wait_for("text:◀  20 %  ▶"));
-    step(app.press(&plus));
+    step(app.press_settings_editor_button("plus", "+"));
     step(app.wait_for("text:◀  25 %  ▶"));
-    step(app.press(&cancel));
+    step(app.press_settings_editor_button("cancel", "Cancel"));
     step(app.wait_for_gone("text:◀  25 %  ▶", GONE));
     row_value(app, label, "20 %");
     step(app.press(&trans_row));
-    step(app.wait_for(&minus));
-    step(app.press(&minus));
+    step(app.press_settings_editor_button("minus", "−"));
     step(app.wait_for("text:◀  15 %  ▶"));
-    step(app.press(&keep));
+    step(app.press_settings_editor_button("save", "Keep"));
     row_value(app, label, "15 %");
     saved(app, home, "appearance.ui_transparency", Value::Int(15));
     step(app.press(&trans_row));
@@ -525,10 +518,7 @@ fn guide_data(app: &mut Headless, home: &Path) {
             "{retired}"
         );
     }
-    step(app.press(&crate::headless::settings_row_selector(
-        "epg.manage_sources",
-        "Guide sources",
-    )));
+    step(app.press_settings_row("epg.manage_sources", "Guide sources", "button"));
     let sources = "text:/^Guide data · /";
     step(app.wait_for(sources));
     step(app.press("text:Update the guide now"));
@@ -608,10 +598,7 @@ fn other_pages(app: &mut Headless) {
     // the settings (its own test, tests/app/library_management.rs, edits
     // them); Back closes it.
     step(app.open_settings_page("remote", "Keyboard"));
-    let edit_keys =
-        crate::headless::settings_row_selector("remote.customize", "Edit keyboard shortcuts");
-    step(app.wait_for(&edit_keys));
-    step(app.press(&edit_keys));
+    step(app.press_settings_row("remote.customize", "Edit keyboard shortcuts", "button"));
     step(app.wait_for("text:Keyboard shortcuts"));
     step(app.back());
     step(app.wait_for_gone("id:remote-editor-screen", GONE));
@@ -648,7 +635,7 @@ fn leaving(app: &mut Headless) {
     step(app.open_settings_page("general", "General"));
     let label = "Play the last channel on start";
     let resume_row = crate::headless::settings_row_selector("general.resume_last_channel", label);
-    step(app.wait_for(&resume_row));
+    step(app.wait_for_settings_row("general.resume_last_channel", label, "switch"));
     assert!(!app.shows("Press Back twice to leave"));
     assert!(!app.shows("Time for the second Back"));
     // A switch tells its state (`settings` above turned this one off).
