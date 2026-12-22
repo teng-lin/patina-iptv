@@ -1534,6 +1534,7 @@ fn ui_layers(
                     crate::mixed::vod_detail_renderer(),
                     crate::mixed::vod_browse_renderer(),
                     move |model| crate::mixed::bind_vod(surface, model, touch),
+                    move |model| crate::mixed::bind_vod_browse(surface, model, touch),
                     vod,
                     kit,
                     touch,

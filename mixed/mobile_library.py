@@ -226,7 +226,14 @@ MOBILE_SLOT_BRIDGE_DEPS = (
 )
 
 MOBILE_CONTENT_MARKERS = (
-    "renderVodBrowse", "tsx-vod-browse-heading", "tsx-vod-browse-empty", "sports-agenda-chrome",
+    "renderVodBrowse",
+    "VodBrowsePilot",
+    "tsx-vod-browse-heading",
+    "tsx-vod-browse-empty",
+    "tsx-vod-browse-nav",
+    "tsx-vod-browse-source",
+    "tsx-vod-browse-tools",
+    "sports-agenda-chrome",
 )
 
 # Both mobile wrappers mount the same Screens entry. Keep their artifact

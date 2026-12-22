@@ -6,14 +6,22 @@
 //! and re-checked against the current store target before dispatch.
 
 use crate::kit::facts::TouchHook;
-pub(crate) use crate::screens::vod_view::VodBrowseText;
 use crate::screens::vod_view::model::{Model, Projection, VodFrame};
+pub(crate) use crate::screens::vod_view::{BrowseModel, BrowseProjection, VodBrowseFrame};
 use nsh_core::prelude::*;
 
 #[derive(JsObject)]
 pub struct VodCommand {
     pub surface: u32,
     pub mount: u32,
+    pub action: u32,
+}
+
+#[derive(JsObject)]
+pub struct VodBrowseCommand {
+    pub surface: u32,
+    pub mount: u32,
+    pub version: u32,
     pub action: u32,
 }
 
@@ -66,6 +74,60 @@ pub struct VodPilot;
 impl VodPilot {
     pub fn send(command: VodCommand, _cx: &mut ModuleCx) {
         dispatch(command);
+    }
+}
+
+impl Panel for BrowseModel {
+    type Projection = BrowseProjection;
+    type Frame = VodBrowseFrame;
+
+    fn visible(self) -> bool {
+        BrowseModel::visible(self)
+    }
+
+    fn project(self) -> Self::Projection {
+        BrowseModel::project(self)
+    }
+
+    fn frame(p: &Self::Projection, stamp: Stamp) -> Self::Frame {
+        BrowseModel::frame(p, stamp.surface, stamp.mount, stamp.version)
+    }
+
+    fn paint(self, frame: &mut Self::Frame) {
+        BrowseModel::paint(self, frame);
+    }
+}
+
+pub(crate) fn bind_browse(
+    surface: usize,
+    model: BrowseModel,
+    touch: TouchHook,
+) -> Memo<VodBrowseFrame> {
+    Sessions::bind(surface, model.with_touch(touch), None);
+    Sessions::<BrowseModel>::frame(surface as u32)
+}
+
+fn dispatch_browse(command: VodBrowseCommand) -> bool {
+    if command.mount == 0 || command.version == 0 || command.action == 0 {
+        return false;
+    }
+    Sessions::<BrowseModel>::send(
+        Stamp {
+            surface: command.surface,
+            mount: command.mount,
+            version: command.version,
+        },
+        |p| p.resolve(command.action),
+    )
+}
+
+#[module]
+pub struct VodBrowsePilot;
+
+#[module]
+impl VodBrowsePilot {
+    pub fn send(command: VodBrowseCommand, _cx: &mut ModuleCx) {
+        dispatch_browse(command);
     }
 }
 
@@ -794,5 +856,550 @@ mod tests {
 
         replacement.dispose();
         assert!(!current_frame(0).visible);
+    }
+
+    #[test]
+    fn browse_controls_keep_stable_stamp_across_paint_and_reject_stale_covered_and_cross_surface() {
+        use super::{BrowseModel, VodBrowseCommand, bind_browse, dispatch_browse};
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::kit::scale::Scale;
+        use crate::screens::vod_view::{ACTION_OPEN_CATEGORIES, ACTION_SORT};
+        use crate::stores::fakes::playback_controllers_tests::seeded::{
+            SeedOptions, run_seeded_async,
+        };
+        use iptv_core::vod::Sort;
+        use nsh_core::prelude::*;
+
+        run_seeded_async(SeedOptions::default(), |_env| {
+            Box::pin(async move {
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+
+                let h0 = VodHarness::open(
+                    vec![sample_movie("m-1", "Harbor Lights", "First plot.")],
+                    None,
+                );
+                let h2 = VodHarness::open(
+                    vec![sample_movie("m-2", "Northern Line", "Second plot.")],
+                    None,
+                );
+                let (touch_0, touches_0) = VodHarness::touch_hook();
+                let (touch_2, touches_2) = VodHarness::touch_hook();
+
+                let frame_0 = h0.owner.run(|| {
+                    bind_browse(
+                        0,
+                        BrowseModel::mount(
+                            h0.store,
+                            kit,
+                            Scale::new(),
+                            computed(move || h0.covered.get()),
+                        ),
+                        touch_0,
+                    )
+                });
+                let frame_2 = h2.owner.run(|| {
+                    bind_browse(
+                        2,
+                        BrowseModel::mount(
+                            h2.store,
+                            kit,
+                            Scale::new(),
+                            computed(move || h2.covered.get()),
+                        ),
+                        touch_2,
+                    )
+                });
+
+                let f0 = frame_0.get();
+                let f2 = frame_2.get();
+                assert_eq!(f0.surface, 0);
+                assert_eq!(f2.surface, 2);
+                assert_ne!(f0.mount, 0);
+                assert_ne!(f2.mount, 0);
+                assert_ne!(f0.mount, f2.mount);
+                assert_eq!(h0.store.chrome().sort, Sort::Name);
+
+                // 1. Panel::paint stability: moving keyboard focus repaints without bumping version,
+                //    so an in-flight pointer press with the pre-focus stamp still succeeds.
+                h0.store.set_control(Control::Sort);
+                let f0_painted = frame_0.get();
+                assert_eq!(f0_painted.mount, f0.mount);
+                assert_eq!(f0_painted.version, f0.version);
+                assert!(
+                    f0_painted
+                        .tools
+                        .iter()
+                        .find(|t| t.id == "vod-tool-sort")
+                        .is_some_and(|t| t.focused),
+                    "paint() must reflect keyboard focus on Sort tool"
+                );
+                assert!(dispatch_browse(VodBrowseCommand {
+                    surface: f0.surface,
+                    mount: f0.mount,
+                    version: f0.version,
+                    action: ACTION_SORT,
+                }));
+                assert_eq!(touches_0.get(), 1);
+                assert_ne!(h0.store.chrome().sort, Sort::Name);
+
+                // 2. After sort changes, the old stamp is retired (stale target rejected).
+                let f0_after_sort = frame_0.get();
+                assert_ne!(f0_after_sort.version, f0.version);
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: f0.surface,
+                    mount: f0.mount,
+                    version: f0.version,
+                    action: ACTION_SORT,
+                }));
+                assert_eq!(touches_0.get(), 1);
+
+                // 3. Cross-surface stamp is rejected without touching either surface.
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: 0,
+                    mount: f2.mount,
+                    version: f2.version,
+                    action: ACTION_SORT,
+                }));
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: 2,
+                    mount: f0_after_sort.mount,
+                    version: f0_after_sort.version,
+                    action: ACTION_SORT,
+                }));
+                assert_eq!(touches_2.get(), 0);
+                assert_eq!(h2.store.chrome().sort, Sort::Name);
+
+                // 4. Changing category retires stale stamps.
+                let f0_before_cat = frame_0.get();
+                h0.store
+                    .choose_category_group(iptv_presentation::vod::CatalogGroup::ContinueWatching);
+                let f0_after_cat = frame_0.get();
+                assert_ne!(f0_after_cat.version, f0_before_cat.version);
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: f0_before_cat.surface,
+                    mount: f0_before_cat.mount,
+                    version: f0_before_cat.version,
+                    action: ACTION_SORT,
+                }));
+
+                // 5. Covering surface 0 fences commands and mints a fresh version on uncover.
+                h0.covered.set(true);
+                assert_eq!(frame_0.get().mount, 0);
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: f0_after_cat.surface,
+                    mount: f0_after_cat.mount,
+                    version: f0_after_cat.version,
+                    action: ACTION_OPEN_CATEGORIES,
+                }));
+                h0.covered.set(false);
+                let f0_uncovered = frame_0.get();
+                assert_eq!(f0_uncovered.mount, f0_after_cat.mount);
+                assert_ne!(f0_uncovered.version, f0_after_cat.version);
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: f0_after_cat.surface,
+                    mount: f0_after_cat.mount,
+                    version: f0_after_cat.version,
+                    action: ACTION_OPEN_CATEGORIES,
+                }));
+
+                // 5. Reopen / replacement mount on surface 2 before disposing old owner:
+                //    delayed disposal of old owner must not clear replacement mount.
+                let h2_new = VodHarness::open(
+                    vec![sample_movie("m-3", "Replacement", "Third plot.")],
+                    None,
+                );
+                let (touch_2_new, touches_2_new) = VodHarness::touch_hook();
+                let frame_2_new = h2_new.owner.run(|| {
+                    bind_browse(
+                        2,
+                        BrowseModel::mount(
+                            h2_new.store,
+                            kit,
+                            Scale::new(),
+                            computed(move || h2_new.covered.get()),
+                        ),
+                        touch_2_new,
+                    )
+                });
+                let f2_new = frame_2_new.get();
+                assert_ne!(f2_new.mount, f2.mount);
+                h2.dispose();
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: f2.surface,
+                    mount: f2.mount,
+                    version: f2.version,
+                    action: ACTION_SORT,
+                }));
+                assert!(dispatch_browse(VodBrowseCommand {
+                    surface: f2_new.surface,
+                    mount: f2_new.mount,
+                    version: f2_new.version,
+                    action: ACTION_SORT,
+                }));
+                assert_eq!(touches_2_new.get(), 1);
+
+                // 6. Closing VOD retires the browse session.
+                h0.store.close();
+                assert_eq!(frame_0.get().mount, 0);
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: f0_uncovered.surface,
+                    mount: f0_uncovered.mount,
+                    version: f0_uncovered.version,
+                    action: ACTION_OPEN_CATEGORIES,
+                }));
+
+                h2_new.dispose();
+                h0.dispose();
+            })
+        });
+    }
+
+    #[test]
+    fn browse_controls_retire_stale_stamp_on_source_reorder_under_all_playlists() {
+        use super::{BrowseModel, VodBrowseCommand, bind_browse, dispatch_browse};
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::kit::scale::Scale;
+        use crate::screens::vod_view::ACTION_CYCLE_SOURCE;
+        use crate::stores::fakes::playback_controllers_tests::seeded::{
+            SeedOptions, run_seeded_async,
+        };
+        use iptv_core::vod::Source;
+        use nsh_core::prelude::*;
+
+        run_seeded_async(SeedOptions::default(), |_env| {
+            Box::pin(async move {
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+                let h = VodHarness::open(
+                    vec![sample_movie("m-1", "Harbor Lights", "First plot.")],
+                    None,
+                );
+                let (touch, touches) = VodHarness::touch_hook();
+                let frame = h.owner.run(|| {
+                    bind_browse(
+                        0,
+                        BrowseModel::mount(
+                            h.store,
+                            kit,
+                            Scale::new(),
+                            computed(move || h.covered.get()),
+                        ),
+                        touch,
+                    )
+                });
+                h.state.borrow_mut().sources = vec![
+                    Source {
+                        id: 1,
+                        name: "Alpha".into(),
+                    },
+                    Source {
+                        id: 2,
+                        name: "Beta".into(),
+                    },
+                ];
+                h.store.reload(false);
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+
+                let f_all_12 = frame.get();
+                assert_eq!(f_all_12.source_label, "All playlists");
+                h.state.borrow_mut().sources = vec![
+                    Source {
+                        id: 2,
+                        name: "Beta".into(),
+                    },
+                    Source {
+                        id: 1,
+                        name: "Alpha".into(),
+                    },
+                ];
+                h.store.reload(false);
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+
+                let f_all_21 = frame.get();
+                assert_eq!(f_all_21.source_label, "All playlists");
+                assert_ne!(
+                    f_all_21.version, f_all_12.version,
+                    "reordering sources under All playlists must bump BrowseProjection version"
+                );
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: f_all_12.surface,
+                    mount: f_all_12.mount,
+                    version: f_all_12.version,
+                    action: ACTION_CYCLE_SOURCE,
+                }));
+                assert_eq!(touches.get(), 0);
+                assert_eq!(h.store.catalog().source_name, None);
+                h.dispose();
+            })
+        });
+    }
+
+    #[test]
+    fn browse_controls_retire_stale_stamp_on_same_name_source_replacement() {
+        use super::{BrowseModel, VodBrowseCommand, bind_browse, dispatch_browse};
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::kit::scale::Scale;
+        use crate::screens::vod_view::ACTION_SORT;
+        use crate::stores::fakes::playback_controllers_tests::seeded::{
+            SeedOptions, run_seeded_async,
+        };
+        use iptv_core::vod::{Sort, Source};
+        use nsh_core::prelude::*;
+
+        run_seeded_async(SeedOptions::default(), |_env| {
+            Box::pin(async move {
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+                let h = VodHarness::open(
+                    vec![sample_movie("m-1", "Harbor Lights", "First plot.")],
+                    None,
+                );
+                let (touch, _touches) = VodHarness::touch_hook();
+                let frame = h.owner.run(|| {
+                    bind_browse(
+                        0,
+                        BrowseModel::mount(
+                            h.store,
+                            kit,
+                            Scale::new(),
+                            computed(move || h.covered.get()),
+                        ),
+                        touch,
+                    )
+                });
+                h.state.borrow_mut().sources = vec![
+                    Source {
+                        id: 1,
+                        name: "Provider".into(),
+                    },
+                    Source {
+                        id: 2,
+                        name: "Provider".into(),
+                    },
+                ];
+                h.store.reload(false);
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+                h.store.cycle_source();
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+
+                let f_src1 = frame.get();
+                assert_eq!(f_src1.source_label, "Provider");
+                h.store.cycle_source();
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+
+                let f_src2 = frame.get();
+                assert_eq!(f_src2.source_label, "Provider");
+                assert_ne!(
+                    f_src2.version, f_src1.version,
+                    "switching between same-named sources must bump BrowseProjection version"
+                );
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: f_src1.surface,
+                    mount: f_src1.mount,
+                    version: f_src1.version,
+                    action: ACTION_SORT,
+                }));
+                assert_eq!(h.store.chrome().sort, Sort::Name);
+                h.dispose();
+            })
+        });
+    }
+
+    #[test]
+    fn browse_controls_retire_stale_stamp_on_active_search_while_preserving_focus_repaint() {
+        use super::{BrowseModel, VodBrowseCommand, bind_browse, dispatch_browse};
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::kit::scale::Scale;
+        use crate::screens::vod_view::{ACTION_OPEN_CATEGORIES, ACTION_SORT};
+        use crate::stores::fakes::playback_controllers_tests::seeded::{
+            SeedOptions, run_seeded_async,
+        };
+        use iptv_core::vod::Sort;
+        use nsh_core::prelude::*;
+
+        run_seeded_async(SeedOptions::default(), |_env| {
+            Box::pin(async move {
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+                let h = VodHarness::open(
+                    vec![sample_movie("m-1", "Harbor Lights", "First plot.")],
+                    None,
+                );
+                let (touch, _touches) = VodHarness::touch_hook();
+                let frame = h.owner.run(|| {
+                    bind_browse(
+                        0,
+                        BrowseModel::mount(
+                            h.store,
+                            kit,
+                            Scale::new(),
+                            computed(move || h.covered.get()),
+                        ),
+                        touch,
+                    )
+                });
+
+                let f_before_search = frame.get();
+                h.store.set_control(Control::Search);
+                let f_focus_search = frame.get();
+                assert_eq!(
+                    f_focus_search.version, f_before_search.version,
+                    "focus-only movement onto Search must preserve stamp version"
+                );
+
+                h.store.activate_control(Control::Search);
+                let f_search_open = frame.get();
+                assert_ne!(
+                    f_search_open.version, f_before_search.version,
+                    "opening search must bump BrowseProjection version"
+                );
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: f_before_search.surface,
+                    mount: f_before_search.mount,
+                    version: f_before_search.version,
+                    action: ACTION_OPEN_CATEGORIES,
+                }));
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: f_before_search.surface,
+                    mount: f_before_search.mount,
+                    version: f_before_search.version,
+                    action: ACTION_SORT,
+                }));
+                assert_eq!(h.store.chrome().sort, Sort::Name);
+
+                h.store.set_search_text("matrix");
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+                let f_search_text = frame.get();
+                assert_ne!(
+                    f_search_text.version, f_search_open.version,
+                    "typing search text must bump BrowseProjection version"
+                );
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: f_search_open.surface,
+                    mount: f_search_open.mount,
+                    version: f_search_open.version,
+                    action: ACTION_SORT,
+                }));
+                h.dispose();
+            })
+        });
+    }
+
+    #[test]
+    fn browse_controls_retire_stale_stamp_on_same_name_category_id_swap() {
+        use super::{BrowseModel, VodBrowseCommand, bind_browse, dispatch_browse};
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::kit::scale::Scale;
+        use crate::screens::vod_view::ACTION_SORT;
+        use crate::stores::fakes::playback_controllers_tests::seeded::{
+            SeedOptions, run_seeded_async,
+        };
+        use iptv_core::vod::{Category, Sort};
+        use iptv_presentation::vod::CatalogGroup;
+        use nsh_core::prelude::*;
+
+        run_seeded_async(SeedOptions::default(), |_env| {
+            Box::pin(async move {
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+                let h = VodHarness::open(
+                    vec![sample_movie("m-1", "Harbor Lights", "First plot.")],
+                    None,
+                );
+                let (touch, _touches) = VodHarness::touch_hook();
+                let frame = h.owner.run(|| {
+                    bind_browse(
+                        0,
+                        BrowseModel::mount(
+                            h.store,
+                            kit,
+                            Scale::new(),
+                            computed(move || h.covered.get()),
+                        ),
+                        touch,
+                    )
+                });
+                h.state.borrow_mut().categories = vec![Category {
+                    source: 1,
+                    id: "cat-a".into(),
+                    name: "Action".into(),
+                    adult: false,
+                }];
+                h.store.reload(false);
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+                h.store.choose_category_group(CatalogGroup::Category {
+                    source: 1,
+                    id: "cat-a".into(),
+                });
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+
+                let f_cat_a = frame.get();
+                assert_eq!(f_cat_a.text, "Action");
+                h.state.borrow_mut().categories = vec![Category {
+                    source: 1,
+                    id: "cat-b".into(),
+                    name: "Action".into(),
+                    adult: false,
+                }];
+                h.store.reload(false);
+                h.store.choose_category_group(CatalogGroup::Category {
+                    source: 1,
+                    id: "cat-b".into(),
+                });
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+
+                let f_cat_b = frame.get();
+                assert_eq!(f_cat_b.text, "Action");
+                assert_ne!(
+                    f_cat_b.version, f_cat_a.version,
+                    "swapping to a different category ID with the same name/index must bump version"
+                );
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: f_cat_a.surface,
+                    mount: f_cat_a.mount,
+                    version: f_cat_a.version,
+                    action: ACTION_SORT,
+                }));
+                assert_eq!(h.store.chrome().sort, Sort::Name);
+
+                assert!(dispatch_browse(VodBrowseCommand {
+                    surface: f_cat_b.surface,
+                    mount: f_cat_b.mount,
+                    version: f_cat_b.version,
+                    action: ACTION_SORT,
+                }));
+                assert_ne!(h.store.chrome().sort, Sort::Name);
+                h.dispose();
+            })
+        });
     }
 }

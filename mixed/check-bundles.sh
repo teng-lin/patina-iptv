@@ -349,6 +349,7 @@ renderGuideInspect|foundation_inspection::mixed_guide_inspect_renders_tsx_info_n
 renderMissingFavoritesBanner|combined_playlists::mixed_missing_favorites_banner_renders_tsx_and_removes_or_falls_back|id:tsx-missing-favorites-banner >> id:missing-favorites-banner
 renderPlayerStatus|play_bar_controls::mixed_mobile_player_status_mounts_fences_and_falls_back|id:tsx-player-status >> id:player-retry
 renderSearchControls|search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer|id:search-screen >> id:tsx-search-clear
+renderVodBrowse|vod_library::sports_stays_on_both_catalog_rails_and_right_reopens_it_from_live_tv|id:tsx-vod-browse-nav
 RENDERERS
 
 # Use the same tablet journey to prove each navigation slot is exercised.

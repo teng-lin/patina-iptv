@@ -15,8 +15,10 @@ use crate::stores::vod::{VodMessage, VodStatusFact, VodStore};
 
 mod browse_copy;
 mod browser;
+#[cfg(all(test, feature = "mixed-screens"))]
+pub(crate) use browse_copy::{ACTION_CYCLE_SOURCE, ACTION_OPEN_CATEGORIES, ACTION_SORT};
 #[cfg(feature = "mixed-screens")]
-pub(crate) use browse_copy::VodBrowseText;
+pub(crate) use browse_copy::{BrowseModel, BrowseProjection, VodBrowseFrame};
 mod empty;
 #[cfg(feature = "mixed-screens")]
 pub(crate) mod model;
@@ -728,22 +730,27 @@ fn layer_with_details(
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
     detail_content: impl Fn(Scale) -> AnyElement + Copy + 'static,
-    browse_renderer: Option<Prop<Option<Renderer<browse_copy::VodBrowseText>>>>,
+    browse_renderer: Option<Prop<Option<Renderer<browse_copy::VodBrowseFrame>>>>,
+    bind_browse: Option<
+        impl Fn(Scale, Memo<bool>) -> Memo<browse_copy::VodBrowseFrame> + Copy + 'static,
+    >,
 ) -> impl IntoElement {
     let size = Scale::new();
+    let covered_memo = computed(covered);
     when(
         move || store.is_open(),
         move || {
             when(
                 move || store.chrome().in_browser,
                 move || {
+                    let controls = bind_browse.map(|bind| bind(size, covered_memo));
                     browser::screen(
                         store,
                         kit,
                         touch,
                         size,
                         covered,
-                        browse_copy::BrowseCopy::new(browse_renderer),
+                        browse_copy::BrowseCopy::new(browse_renderer, controls),
                     )
                 },
             )
@@ -785,6 +792,7 @@ pub(crate) fn layer(
         covered,
         move |size| native_details(store, kit, touch, size),
         None,
+        None::<fn(Scale, Memo<bool>) -> Memo<browse_copy::VodBrowseFrame>>,
     )
 }
 
@@ -794,8 +802,9 @@ pub(crate) type VodDetailRenderer = Prop<Option<Renderer<model::VodFrame>>>;
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
     render: Option<VodDetailRenderer>,
-    browse_renderer: Option<Prop<Option<Renderer<browse_copy::VodBrowseText>>>>,
+    browse_renderer: Option<Prop<Option<Renderer<browse_copy::VodBrowseFrame>>>>,
     bind: impl Fn(model::Model) -> Memo<model::VodFrame> + Copy + 'static,
+    bind_browse: impl Fn(browse_copy::BrowseModel) -> Memo<browse_copy::VodBrowseFrame> + Copy + 'static,
     store: VodStore,
     kit: Kit,
     touch: TouchHook,
@@ -845,6 +854,14 @@ pub(crate) fn mixed_layer(
             .into_element()
         },
         browse_renderer,
+        Some(move |size, covered_memo| {
+            bind_browse(browse_copy::BrowseModel::mount(
+                store,
+                kit,
+                size,
+                covered_memo,
+            ))
+        }),
     )
     .into_element()
 }
@@ -943,7 +960,17 @@ mod tests {
             "Fallback plot text.",
         )]);
         if props.use_mixed_none {
-            mixed_layer(None, None, |_| unreachable!(), store, kit, touch, || false).into_element()
+            mixed_layer(
+                None,
+                None,
+                |_| unreachable!(),
+                |_| computed(super::VodBrowseFrame::default),
+                store,
+                kit,
+                touch,
+                || false,
+            )
+            .into_element()
         } else {
             layer(store, kit, touch, || false).into_element()
         }
@@ -1008,6 +1035,7 @@ mod tests {
                 Some(props.render_vod_detail),
                 None,
                 move |model: model::Model| crate::mixed::bind_vod(0, model, touch),
+                move |model: super::BrowseModel| crate::mixed::bind_vod_browse(0, model, touch),
                 store,
                 kit,
                 touch,

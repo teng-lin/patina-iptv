@@ -375,12 +375,20 @@ fn sports_stays_on_both_catalog_rails_and_right_reopens_it_from_live_tv() {
         return;
     };
     let (_server, _) = seed_discovery(&home);
-    let mut app = Headless::start_controlled(engine(Idiom::Desktop)).unwrap();
+    let mut app =
+        Headless::start_controlled(crate::headless::settings_config(engine(Idiom::Desktop)))
+            .unwrap();
     step(app.wait_for("id:guide-row >> text:Generated live"));
     let surface = player(&app);
 
     crate::browse_fixture::open_rail_item(&mut app, "Movies");
     step(app.wait_for("id:vod-screen >> label:/^Generated Aurora ·/"));
+    if cfg!(feature = "mixed-screens")
+        && std::env::var_os("PATINA_LAB_SLOTS").is_some()
+        && std::env::var_os("PATINA_MIXED_BUNDLE").is_some()
+    {
+        step(app.wait_for("id:tsx-vod-browse-nav"));
+    }
     let sports = "id:vod-screen >> role:tab[Sports]";
     step(app.wait_for(sports));
     step(app.press("id:vod-screen >> role:tab[Shows]"));
@@ -3055,6 +3063,7 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         step(app.press_key("mod+n"));
         step(app.wait_for(&format!("id:auxiliary-player-{id} >> id:guide-ui")));
     }
+    let mounted_browse = expects_mixed_browse();
     let heading = browse_text("heading");
     let mut peer_headings = Vec::new();
     for id in 1..iptv_core::multiview::MAX_SURFACES {
@@ -3077,6 +3086,33 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
     let aurora = format!("{main} >> id:vod-title >> text:/Generated Aurora/");
     let beacon = format!("{main} >> id:vod-title >> text:/Generated Beacon/");
     step(app.wait_for(&aurora));
+    let verify_browse = |app: &mut Headless| {
+        if mounted_browse {
+            step(app.wait_for(&format!("{main} >> id:tsx-vod-browse-source")));
+            step(app.wait_for(&format!("{main} >> id:tsx-vod-browse-nav")));
+            step(app.wait_for(&format!("{main} >> id:tsx-vod-browse-tools")));
+            step(app.wait_for("id:auxiliary-player-1 >> id:tsx-vod-browse-nav"));
+            step(app.wait_for("id:auxiliary-player-1 >> id:tsx-vod-browse-tools"));
+            step(app.wait_for(&format!(
+                "{main} >> id:tsx-vod-browse-tools >> label:Sort · Name"
+            )));
+            step(app.press(&format!("{main} >> id:vod-tool-sort")));
+            step(app.wait_for(&format!(
+                "{main} >> id:tsx-vod-browse-tools >> label:Sort · Recently added"
+            )));
+            assert!(
+                app.screen()
+                    .matches(
+                        "id:auxiliary-player-1 >> id:tsx-vod-browse-tools >> label:Sort · Name"
+                    )
+                    .unwrap(),
+                "sorting main VOD browse must not mutate peer surface 1 sort tool"
+            );
+        } else {
+            assert_eq!(app.screen().count("id:tsx-vod-browse-nav").unwrap(), 0);
+            assert_eq!(app.screen().count("id:tsx-vod-browse-tools").unwrap(), 0);
+        }
+    };
     step(app.press(&aurora));
     step(app.wait_for_gone(&main_heading, Duration::from_secs(5)));
 
@@ -3170,6 +3206,7 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         assert_eq!(app.screen().id(&grid).unwrap(), grid_node);
         step(app.press(&format!("{main} >> id:vod-browse-heading")));
         step(app.wait_for(&format!("{main} >> id:vod-category")));
+        verify_browse(&mut app);
         step(app.press(&beacon));
         step(app.wait_for_gone(&main_heading, Duration::from_secs(5)));
         step(app.wait_for("id:tsx-vod-detail >> id:vod-pilot-detail-header"));
@@ -3206,6 +3243,9 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
         step(app.back());
         step(app.wait_for(&main_heading));
         step(app.wait_for(&beacon));
+        step(app.press(&format!("{main} >> id:vod-browse-heading")));
+        step(app.wait_for(&format!("{main} >> id:vod-category")));
+        verify_browse(&mut app);
         step(app.press(&beacon));
         step(app.wait_for_gone(&main_heading, Duration::from_secs(5)));
         step(app.wait_for(&format!("{native_detail} >> text:Generated Beacon")));
@@ -3221,6 +3261,16 @@ fn mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_
     }
 
     let peer = "id:auxiliary-player-1";
+    if mounted_browse {
+        step(app.press(&format!("{peer} >> id:vod-nav-shows")));
+        step(app.wait_for(&format!(
+            "{peer} >> id:vod-browse-heading >> text:All shows"
+        )));
+        step(app.press(&format!("{peer} >> id:vod-nav-movies")));
+        step(app.wait_for(&format!(
+            "{peer} >> id:vod-browse-heading >> text:All movies"
+        )));
+    }
     let detail_title = |window: &str, title: &str| {
         let header = if mounted_tsx {
             "id:tsx-vod-detail >> id:vod-pilot-detail-header"

@@ -39,6 +39,7 @@ pub(crate) struct FakeVodState {
     pub(crate) parental_reply: Option<futures_channel::oneshot::Receiver<bool>>,
     pub(crate) trailer_reply: Option<futures_channel::oneshot::Receiver<()>>,
     pub(crate) cards: Vec<Card>,
+    pub(crate) sources: Vec<iptv_core::vod::Source>,
     /// The category each catalog read asked for, in order.
     pub(crate) categories: Vec<iptv_core::vod::Category>,
     pub(crate) catalog_asked: Vec<Option<(i64, String)>>,
@@ -106,7 +107,7 @@ impl VodPort for FakeVodPort {
             ListQuery::Catalog { offset, .. } => (
                 offset,
                 usize::MAX,
-                Some((Vec::new(), state.categories.clone())),
+                Some((state.sources.clone(), state.categories.clone())),
             ),
             ListQuery::Discovery(query) => (query.offset, query.bounded_limit() as usize, None),
             ListQuery::Around { key, .. } => {

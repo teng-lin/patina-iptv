@@ -28,7 +28,7 @@ fn rail_labels(store: VodStore) -> bool {
     store.chrome().control == Control::Navigation && !store.chrome().one_pane
 }
 
-fn navigation(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
+fn native_navigation(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
     view()
         .w(move || size.px(if rail_labels(store) { 275.0 } else { 70.0 }))
         .h_full()
@@ -176,7 +176,24 @@ fn category_control(
         })
 }
 
-fn categories(store: VodStore, touch: TouchHook, size: Scale) -> impl IntoElement {
+fn navigation(
+    store: VodStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    copy: BrowseCopy,
+) -> AnyElement {
+    copy.control(Part::Navigation, move || {
+        native_navigation(store, kit, touch, size)
+    })
+}
+
+fn categories(
+    store: VodStore,
+    touch: TouchHook,
+    size: Scale,
+    copy: BrowseCopy,
+) -> impl IntoElement {
     when(
         move || store.chrome().shows_categories,
         move || {
@@ -191,21 +208,23 @@ fn categories(store: VodStore, touch: TouchHook, size: Scale) -> impl IntoElemen
                 .h_full()
                 .px(move || size.px(20.0))
                 .pt(move || size.px(210.0))
-                .child(category_button(
-                    touch,
-                    size,
-                    move || {
-                        store
-                            .catalog()
-                            .source_name
-                            .unwrap_or_else(|| tr("All playlists").into())
-                    },
-                    move || store.chrome().control == Control::Source,
-                    move || {
-                        store.set_control(Control::Source);
-                        store.cycle_source();
-                    },
-                ))
+                .child(copy.control(Part::Source, move || {
+                    category_button(
+                        touch,
+                        size,
+                        move || {
+                            store
+                                .catalog()
+                                .source_name
+                                .unwrap_or_else(|| tr("All playlists").into())
+                        },
+                        move || store.chrome().control == Control::Source,
+                        move || {
+                            store.set_control(Control::Source);
+                            store.cycle_source();
+                        },
+                    )
+                }))
                 .child(
                     list(
                         move || store.catalog().category_count,
@@ -271,7 +290,7 @@ fn summary(card: &Card) -> String {
     parts.join(" · ")
 }
 
-fn tools(store: VodStore, touch: TouchHook, size: Scale) -> View {
+fn native_tools(store: VodStore, touch: TouchHook, size: Scale) -> View {
     view().flex_row().gap(move || size.px(12.0)).children(
         [Control::Search, Control::Sort]
             .into_iter()
@@ -371,6 +390,16 @@ pub(super) fn hero_with_info(
     size: Scale,
     info: impl Fn(Scale) -> AnyElement + Copy + 'static,
 ) -> View {
+    hero_with_controls(store, touch, size, BrowseCopy::default(), info)
+}
+
+fn hero_with_controls(
+    store: VodStore,
+    touch: TouchHook,
+    size: Scale,
+    copy: BrowseCopy,
+    info: impl Fn(Scale) -> AnyElement + Copy + 'static,
+) -> View {
     view()
         .h(move || {
             size.px(if store.chrome().one_pane {
@@ -401,6 +430,7 @@ pub(super) fn hero_with_info(
                     .child(view().absolute().inset_0().bg(crate::tint(0, 172)))
             },
         ))
+        .child(info(size))
         .child(when(
             move || !store.chrome().has_details,
             move || {
@@ -408,14 +438,13 @@ pub(super) fn hero_with_info(
                     .absolute()
                     .right(px(0.0))
                     .top(move || size.px(20.0))
-                    .child(tools(store, touch, size))
+                    .child(copy.control(Part::Tools, move || native_tools(store, touch, size)))
             },
         ))
-        .child(info(size))
 }
 
-pub(super) fn hero(store: VodStore, touch: TouchHook, size: Scale) -> View {
-    hero_with_info(store, touch, size, move |size| {
+fn hero(store: VodStore, touch: TouchHook, size: Scale, copy: BrowseCopy) -> View {
+    hero_with_controls(store, touch, size, copy, move |size| {
         hero_info(store, size).into_element()
     })
 }
@@ -610,27 +639,33 @@ fn category_heading(
     when(
         move || !store.chrome().one_pane,
         move || {
-            let label = computed(move || -> SharedString {
-                let catalog = store.catalog();
-                if catalog.continue_watching {
-                    tr("Continue watching").into()
-                } else {
-                    catalog
-                        .active_category_name
-                        .map(SharedString::from)
-                        .unwrap_or_else(|| all_label(store.chrome().kind).into())
-                }
-            });
-            category_control(
-                touch,
-                size,
-                label,
-                || false,
-                move || store.open_categories(),
-            )
-            .px(px(0.0))
-            .test_id("vod-browse-heading")
-            .child(copy.text(Part::Heading, size, move || label.get()))
+            copy.control(Part::Heading, move || {
+                let label = computed(move || -> SharedString {
+                    let catalog = store.catalog();
+                    if catalog.continue_watching {
+                        tr("Continue watching").into()
+                    } else {
+                        catalog
+                            .active_category_name
+                            .map(SharedString::from)
+                            .unwrap_or_else(|| all_label(store.chrome().kind).into())
+                    }
+                });
+                category_control(
+                    touch,
+                    size,
+                    label,
+                    || false,
+                    move || store.open_categories(),
+                )
+                .px(px(0.0))
+                .test_id("vod-browse-heading")
+                .child(
+                    ui_kit::label(size, move || label.get())
+                        .number_of_lines(1)
+                        .test_id("vod-browse-heading-native"),
+                )
+            })
         },
     )
 }
@@ -665,15 +700,15 @@ pub(super) fn screen(
         .accessibility_elements_hidden(covered)
         .child(when(
             move || store.chrome().shows_navigation,
-            move || navigation(store, kit, touch, size),
+            move || navigation(store, kit, touch, size, copy),
         ))
-        .child(categories(store, touch, size))
+        .child(categories(store, touch, size, copy))
         .child(
             view()
                 .flex_1()
                 .min_w(px(0.0))
                 .px(move || size.px(30.0))
-                .child(hero(store, touch, size))
+                .child(hero(store, touch, size, copy))
                 .child(
                     view()
                         .flex_row()
