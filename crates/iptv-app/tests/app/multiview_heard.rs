@@ -1231,6 +1231,37 @@ fn one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it() {
         s.title("player-window-1") == "Desk 05"
     });
     step(app.wait_for("id:main-pip >> id:pip-muted"));
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        use iptv_presentation::pip_window::HIDE_AFTER_MS;
+
+        let root = "id:main-pip >> id:tsx-pip-controls";
+        let badge = format!("{root} >> id:pip-muted");
+        let back = format!("{root} >> id:pip-back");
+        let peer_badge = format!("{} >> id:tsx-pip-controls >> id:pip-muted", aux(2));
+        step(app.wait_for(&badge));
+        step(app.wait_for(&peer_badge));
+        let accessible = app.screen().accessibility(Some(&badge)).unwrap().unwrap();
+        assert_eq!(accessible.label.as_deref(), Some("Muted"));
+        assert!(accessible.role.is_none(), "the badge is not a control");
+        assert_eq!(
+            app.screen().count("id:main-pip >> id:pip-muted").unwrap(),
+            1
+        );
+        assert!(!app.screen().matches(&back).unwrap());
+
+        // Hover at the badge reaches the existing video hover handler.
+        step(app.hover(&badge));
+        step(app.wait_for(&back));
+        step(app.run_for(Duration::from_millis(HIDE_AFTER_MS - 1)));
+        assert!(app.screen().matches(&back).unwrap());
+        step(app.run_until(
+            "the PiP buttons hide while the sound badge remains",
+            Duration::from_millis(100),
+            |screen| !screen.matches(&back).unwrap(),
+        ));
+        assert!(app.screen().matches(&badge).unwrap());
+        assert!(app.screen().matches(&peer_badge).unwrap());
+    }
     assert!(
         app.screen()
             .matches(&format!("{} >> id:pip-muted", aux(2)))

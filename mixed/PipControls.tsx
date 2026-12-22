@@ -52,9 +52,8 @@ export function PipControls(frame: PipControlsFrame) {
     </View>
   );
 
-  return (
+  const controls = frame.controlsVisible ? (
     <View
-      testID="tsx-pip-controls"
       style={{
         position: "absolute",
         top: 0,
@@ -104,6 +103,40 @@ export function PipControls(frame: PipControlsFrame) {
           ? button("pip-next", frame.nextLabel, frame.nextIcon, 32, ACTION_NEXT)
           : null}
       </View>
+    </View>
+  ) : null;
+
+  return (
+    <View
+      testID="tsx-pip-controls"
+      style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, pointerEvents: "box-none" }}
+    >
+      {frame.soundBadgeId ? (
+        <View
+          testID={frame.soundBadgeId}
+          accessible
+          accessibilityLabel={frame.soundBadgeLabel}
+          style={{
+            position: "absolute",
+            left: 8,
+            bottom: 8,
+            width: 24,
+            height: 24,
+            borderRadius: 12,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: "#00000099",
+            pointerEvents: "none",
+          }}
+        >
+          <Image
+            accessible={false}
+            src={`data:image/svg+xml,${encodeURIComponent(frame.soundBadgeIcon)}`}
+            style={{ width: 14, height: 14 }}
+          />
+        </View>
+      ) : null}
+      {controls}
     </View>
   );
 }

@@ -406,7 +406,6 @@ pub(crate) fn chrome(
                 .window_drag(move || drags.get())
                 .on_press(move |e: &PressEvent| clicked(store, touch, hover, drags, e.clicks)),
         )
-        .child(sound_badge(store))
         .child({
             #[cfg(feature = "mixed-screens")]
             {
@@ -421,42 +420,70 @@ pub(crate) fn chrome(
             }
             #[cfg(not(feature = "mixed-screens"))]
             {
-                when(move || shown.get(), move || controls(store, touch))
+                native_chrome(store, shown, touch)
             }
         })
 }
 
-/// Whether this window is heard, while there is a choice: a speaker, or
-/// a muted one. It takes no presses.
-fn sound_badge(store: PipStore) -> impl IntoElement {
-    let badge = move |id: &'static str, name: fn() -> &'static str, icon: Icon| {
-        view()
-            .test_id(id)
-            .label(name)
-            .absolute()
-            .left(px(8.0))
-            .bottom(px(8.0))
-            .w(px(24.0))
-            .h(px(24.0))
-            .rounded(px(12.0))
-            .items_center()
-            .justify_center()
-            .bg(tint(0x000000, 0x99))
-            .pointer_events(PointerEvents::None)
-            .child(svg(icons::src(icon)).size(px(14.0)).text_color(rgb(WHITE)))
-    };
+fn native_chrome(store: PipStore, shown: Signal<bool>, touch: TouchHook) -> impl IntoElement {
     view()
         .absolute()
         .inset_0()
-        .pointer_events(PointerEvents::None)
-        .child(when(
-            move || store.listen_choice() && store.listen_sounding(),
-            move || badge("pip-heard", || tr("Sound on"), Icon::Volume),
-        ))
-        .child(when(
-            move || store.listen_choice() && !store.listen_sounding(),
-            move || badge("pip-muted", || tr("Muted"), Icon::Muted),
-        ))
+        .pointer_events(PointerEvents::BoxNone)
+        .child(sound_badge(store))
+        .child(when(move || shown.get(), move || controls(store, touch)))
+}
+
+#[derive(Clone, Copy)]
+struct SoundBadge {
+    id: &'static str,
+    label: fn() -> &'static str,
+    icon: Icon,
+}
+
+fn sound_badge_state(store: PipStore) -> Option<SoundBadge> {
+    store.listen_choice().then(|| {
+        if store.listen_sounding() {
+            SoundBadge {
+                id: "pip-heard",
+                label: || tr("Sound on"),
+                icon: Icon::Volume,
+            }
+        } else {
+            SoundBadge {
+                id: "pip-muted",
+                label: || tr("Muted"),
+                icon: Icon::Muted,
+            }
+        }
+    })
+}
+
+/// A passive indication of whether the compact player is heard.
+fn sound_badge(store: PipStore) -> impl IntoElement {
+    dynamic(move || {
+        let badge = sound_badge_state(store)?;
+        Some(
+            view()
+                .test_id(badge.id)
+                .label(badge.label)
+                .absolute()
+                .left(px(8.0))
+                .bottom(px(8.0))
+                .w(px(24.0))
+                .h(px(24.0))
+                .rounded(px(12.0))
+                .items_center()
+                .justify_center()
+                .bg(tint(0x000000, 0x99))
+                .pointer_events(PointerEvents::None)
+                .child(
+                    svg(icons::src(badge.icon))
+                        .size(px(14.0))
+                        .text_color(rgb(WHITE)),
+                ),
+        )
+    })
 }
 
 /// The pointer moved over the window: the controls show, and hide after
@@ -661,6 +688,10 @@ pub struct PipControlsFrame {
     pub surface: u32,
     pub mount: u32,
     pub version: u32,
+    pub controls_visible: bool,
+    pub sound_badge_id: String,
+    pub sound_badge_label: String,
+    pub sound_badge_icon: String,
     pub back_label: String,
     pub back_icon: String,
     pub close_label: String,
@@ -710,6 +741,7 @@ pub(crate) struct PipControlsProjection {
     // A retune can preserve every visible control. Keep its identity in the
     // command version without sending it to the renderer.
     playback: Option<(u64, u64)>,
+    controls_visible: bool,
     pub(crate) listen_visible: bool,
     pub(crate) zappable: bool,
     pub(crate) paused: bool,
@@ -726,7 +758,7 @@ impl PipControlsProjection {
             PipControlAction::Listen => self.listen_visible,
             PipControlAction::Previous | PipControlAction::Next => self.zappable,
         };
-        allowed.then_some(move |model: PipControlsModel| {
+        (self.controls_visible && allowed).then_some(move |model: PipControlsModel| {
             if !model.store.in_window_untracked() {
                 return;
             }
@@ -765,30 +797,33 @@ impl PipControlsProjection {
     }
 
     pub(crate) fn to_frame(self, surface: u32, mount: u32, version: u32) -> PipControlsFrame {
-        let icon = |which: Icon| icons::markup(which).replace("currentColor", "#FFFFFF");
         PipControlsFrame {
             open: mount != 0,
             surface,
             mount,
             version,
+            controls_visible: self.controls_visible,
+            sound_badge_id: String::new(),
+            sound_badge_label: String::new(),
+            sound_badge_icon: String::new(),
             back_label: tr("Back to the app").into(),
-            back_icon: icon(Icon::BackToApp),
+            back_icon: pip_icon(Icon::BackToApp),
             close_label: tr("Close").into(),
-            close_icon: icon(Icon::Close),
+            close_icon: pip_icon(Icon::Close),
             listen_visible: self.listen_visible,
             listen_label: tr("Listen to this").into(),
-            listen_icon: icon(Icon::Volume),
+            listen_icon: pip_icon(Icon::Volume),
             zappable: self.zappable,
             previous_label: tr("Previous channel").into(),
-            previous_icon: icon(Icon::ChannelPrevious),
+            previous_icon: pip_icon(Icon::ChannelPrevious),
             play_label: if self.paused {
                 tr("Play").into()
             } else {
                 tr("Pause").into()
             },
-            play_icon: icon(if self.paused { Icon::Play } else { Icon::Pause }),
+            play_icon: pip_icon(if self.paused { Icon::Play } else { Icon::Pause }),
             next_label: tr("Next channel").into(),
-            next_icon: icon(Icon::ChannelNext),
+            next_icon: pip_icon(Icon::ChannelNext),
             scrim_bg: "#00000040".into(),
         }
     }
@@ -805,17 +840,32 @@ pub(crate) struct PipControlsModel {
 #[cfg(feature = "mixed-screens")]
 impl PipControlsModel {
     pub(crate) fn visible(self) -> bool {
-        self.shown.get() && self.store.in_window()
+        self.store.in_window()
+    }
+
+    // Sound output can change without changing the target or eligibility of a press.
+    pub(crate) fn paint(self, frame: &mut PipControlsFrame) {
+        if let Some(badge) = sound_badge_state(self.store) {
+            frame.sound_badge_id = badge.id.into();
+            frame.sound_badge_label = (badge.label)().into();
+            frame.sound_badge_icon = pip_icon(badge.icon);
+        }
     }
 
     pub(crate) fn project(self) -> PipControlsProjection {
         PipControlsProjection {
             playback: self.store.playback_identity(),
+            controls_visible: self.shown.get(),
             listen_visible: self.store.listen_choice() && !self.store.listen_heard(),
             zappable: self.store.zappable(),
             paused: self.store.paused(),
         }
     }
+}
+
+#[cfg(feature = "mixed-screens")]
+fn pip_icon(which: Icon) -> String {
+    icons::markup(which).replace("currentColor", "#FFFFFF")
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -831,7 +881,7 @@ fn mixed_controls(
     touch: TouchHook,
 ) -> AnyElement {
     let Some(render) = render else {
-        return when(move || shown.get(), move || controls(store, touch)).into_element();
+        return native_chrome(store, shown, touch).into_element();
     };
     let model = PipControlsModel {
         store,
@@ -867,7 +917,7 @@ fn mixed_controls(
                     })
                 },
             )
-            .otherwise(move || when(move || shown.get(), move || controls(store, touch))),
+            .otherwise(move || native_chrome(store, shown, touch)),
         )
         .into_element()
 }

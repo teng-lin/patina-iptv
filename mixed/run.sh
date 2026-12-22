@@ -161,6 +161,7 @@ lab=(
     desktop_workflows::mixed_player_info_actions_follow_focus_and_reject_retired_sessions
     multiview_by_device::a_dimmed_info_multiview_action_explains_the_limit_and_opens_when_available
     cov_mpv_pip_window::the_pip_windows_controls_follow_the_pointer
+    multiview_heard::one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it
     multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command
     guide_player_windows::a_player_windows_star_offers_undo_in_that_window
     guide_player_windows::a_replacement_toast_keeps_its_own_expiry
