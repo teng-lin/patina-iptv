@@ -26,6 +26,7 @@ SCREENS_BUNDLE = (
     b'const recovery = () => View({testID:"tsx-startup-recovery"});'
     b'const vodBrowseFn = () => View({testID:"tsx-vod-browse-nav"});'
     b'const vodDetailFn = () => View({testID:"tsx-vod-detail"});'
+    b'const recordingsFn = () => View({testID:"recording-delete-confirmation"});'
     b'MixedRoot({'
     b'renderBackup:backupFn,'
     b'renderGuideInspect:inspectFn,'
@@ -37,7 +38,7 @@ SCREENS_BUNDLE = (
     b'renderPlayerStatus:status,'
     b'renderStartupRecovery:recovery,'
     b'renderVodBrowse:vodBrowseFn,'
-    b'renderVodDetail:vodDetailFn'
+    b'renderVodDetail:vodDetailFn,renderRecordings:recordingsFn'
     b'});'
 )
 
@@ -353,6 +354,7 @@ class DesktopArtifact(unittest.TestCase):
             (b"renderStartupRecovery", b"recovery", b"tsx-startup-recovery"),
             (b"renderVodBrowse", b"vodBrowseFn", b"tsx-vod-browse-nav"),
             (b"renderVodDetail", b"vodDetailFn", b"tsx-vod-detail"),
+            (b"renderRecordings", b"recordingsFn", b"recording-delete-confirmation"),
         ):
             assignment = prop + b":" + binding
             for missing, script in (
@@ -414,6 +416,7 @@ class DesktopArtifact(unittest.TestCase):
             ("renderStartupRecovery", "startupRecoveryChrome", "Recovery.tsx"),
             ("renderVodBrowse", "vodBrowseText", "VodBrowse.tsx"),
             ("renderVodDetail", "renderVodDetail", "Vod.tsx"),
+            ("renderRecordings", "recordingsChrome", "Recordings.tsx"),
         ):
             with self.subTest(prop=prop):
                 self.assertIn(f"{prop}={{{binding}}}", lab)

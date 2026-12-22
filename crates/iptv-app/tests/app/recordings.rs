@@ -221,6 +221,9 @@ fn fixture_at(
     } else {
         nsh_core::platform::Os::Android
     };
+    if idiom == Idiom::Pad {
+        crate::headless::configure_mobile_editor(&mut config);
+    }
     let mut app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
     step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
     step(app.open_guide_groups());
@@ -344,6 +347,11 @@ fn exercise(home: crate::isolated::Home, idiom: Idiom) {
     step(app.back());
     step(app.wait_for_gone("text:Manage favorites…", Duration::from_secs(2)));
 
+    if idiom == Idiom::Pad && std::env::var_os("IPTV_TEST_PLATFORM").is_some() {
+        // Handhelds show Recordings after the library's one-second refresh
+        // discovers the seeded jobs. The rail wait observes the worker result.
+        step(app.run_for(Duration::from_secs(1)));
+    }
     crate::browse_fixture::open_rail_item(&mut app, "Recordings");
     step(app.wait_for("id:recordings-screen"));
     // Newest start first.
@@ -411,10 +419,22 @@ fn exercise(home: crate::isolated::Home, idiom: Idiom) {
         ));
         step(app.press(DELETE_JOB));
     }
-    step(app.wait_for("id:recording-delete-confirmation"));
-    // Back cancels and a later attempt needs its own confirmation.
-    step(app.back());
-    step(app.wait_for_gone("id:recording-delete-confirmation", Duration::from_secs(2)));
+    let lab = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let native_dialog = "id:recording-delete-confirmation";
+    let mixed_dialog = "id:tsx-recordings >> id:recording-delete-confirmation";
+    let dialog = if lab { mixed_dialog } else { native_dialog };
+    step(app.wait_for(dialog));
+    assert_eq!(app.screen().matches(mixed_dialog).unwrap(), lab);
+    step(app.wait_for(&format!(
+        "{dialog} >> text:Delete this recording permanently?"
+    )));
+    step(app.wait_for(&format!("{dialog} >> text:Generated scheduled recording")));
+    let cancel = format!("{dialog} >> role:button[Cancel]");
+    let confirm = format!("{dialog} >> role:button[Delete recording]");
+    step(app.wait_for(&confirm));
+    // Explicit Cancel returns to the live row, which must still admit a new request.
+    step(app.press(&cancel));
+    step(app.wait_for_gone(native_dialog, Duration::from_secs(2)));
     assert_eq!(jobs(&path).len(), 2);
     if idiom == Idiom::Tv {
         step(app.press_key("m"));
@@ -424,7 +444,7 @@ fn exercise(home: crate::isolated::Home, idiom: Idiom) {
         step(app.press_key("enter"));
     } else {
         step(app.press(DELETE_JOB));
-        step(app.press("id:recording-delete-confirmation >> text:Delete recording"));
+        step(app.press(&confirm));
     }
     wait_for_jobs(&mut app, &path, "the one-off job is deleted", |jobs| {
         jobs.len() == 1 && jobs[0].id.0 == 2

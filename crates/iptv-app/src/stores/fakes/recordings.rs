@@ -141,7 +141,15 @@ impl RecordingsPort for FakeRecordingsPort {
             }
         })
     }
-    fn delete_recording(&self, id: JobId) -> BoxFuture<Result<(), ()>> {
+    fn delete_recording(
+        &self,
+        expected: Job,
+        before_delete: Box<dyn FnOnce() -> bool>,
+    ) -> BoxFuture<Result<(), ()>> {
+        if !before_delete() {
+            return Box::pin(async { Err(()) });
+        }
+        let id = expected.id;
         self.state
             .calls
             .borrow_mut()
@@ -263,6 +271,7 @@ fn recordings_open_play_delete_and_close() {
                 checkpoint_before_playback: Rc::new(|| true),
                 play_recording: Rc::new(move |_, _, _| s1.played.set(s1.played.get() + 1)),
                 stop_playback: Rc::new(|| {}),
+                stop_recording_for_delete: Rc::new(|_, _| None),
                 return_to_player: Rc::new(|| {}),
                 now_minute: Rc::new(|| 100),
                 close_description: Rc::new(|| {}),
@@ -291,7 +300,7 @@ fn recordings_open_play_delete_and_close() {
     assert_eq!(state.played.get(), 1);
 
     // Request delete + confirm_delete calls port::delete_recording(7).
-    store.request_delete(JobId(7));
+    store.row_action(JobId(7), RecordingAction::Delete);
     if let Some(choice) = store.read_screen(|s| s.delete_choice()) {
         store.confirm_delete(choice);
     }
@@ -336,6 +345,7 @@ fn recordings_open_and_delete_failures_notify_and_preserve_job() {
                 checkpoint_before_playback: Rc::new(|| true),
                 play_recording: Rc::new(move |_, _, _| s1.played.set(s1.played.get() + 1)),
                 stop_playback: Rc::new(|| {}),
+                stop_recording_for_delete: Rc::new(|_, _| None),
                 return_to_player: Rc::new(|| {}),
                 now_minute: Rc::new(|| 100),
                 close_description: Rc::new(|| {}),
@@ -360,7 +370,7 @@ fn recordings_open_and_delete_failures_notify_and_preserve_job() {
     );
 
     // 2. delete_recording failure preserves the job and surfaces an error while open.
-    store.request_delete(JobId(7));
+    store.row_action(JobId(7), RecordingAction::Delete);
     if let Some(choice) = store.read_screen(|s| s.delete_choice()) {
         store.confirm_delete(choice);
     }

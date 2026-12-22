@@ -39,14 +39,7 @@ impl Model {
         match action {
             Action::Close => self.store.close(),
             Action::Row(id, action) => self.store.perform(id, action),
-            Action::CancelDelete(choice) => {
-                if self
-                    .store
-                    .read_screen(|s| s.delete_choice() == Some(choice))
-                {
-                    self.store.back();
-                }
-            }
+            Action::CancelDelete(choice) => self.store.cancel_delete(choice),
             Action::ConfirmDelete(choice) => self.store.confirm_delete(choice),
         }
     }
@@ -120,6 +113,7 @@ mod test_support {
                             played.played.set(played.played.get() + 1)
                         }),
                         stop_playback: Rc::new(|| {}),
+                        stop_recording_for_delete: Rc::new(|_, _| None),
                         return_to_player: Rc::new(|| {}),
                         now_minute: Rc::new(|| 100),
                         close_description: Rc::new(|| {}),

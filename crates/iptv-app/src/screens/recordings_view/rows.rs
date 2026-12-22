@@ -344,11 +344,7 @@ pub(super) fn delete_confirmation(
                             size,
                             tr("Cancel"),
                             move || store.read_screen(|s| !s.delete_selected),
-                            move || {
-                                if store.read_screen(|s| s.delete_choice() == Some(choice)) {
-                                    store.back();
-                                }
-                            },
+                            move || store.cancel_delete(choice),
                         ))
                         .child(ui_kit::button_kit(
                             kit,

@@ -983,7 +983,7 @@ async fn intent_is_idempotent_and_canceled_before_it_starts() {
     );
     until(&owner, id, |j| j.status == Status::Canceled).await;
     assert!(owner.recording_file(id).await.is_err());
-    owner.delete_recording(id).await.unwrap();
+    delete_current_recording(&owner, id).await.unwrap();
     assert!(owner.recording_jobs().await.unwrap().is_empty());
     assert!(owner.drain_services());
 }
@@ -1062,7 +1062,7 @@ async fn record_stop_play_and_delete_preserve_real_media_and_its_lease() {
         cancel.await.is_err(),
         "a stale Cancel must not stop a claimed job"
     );
-    assert!(owner.delete_recording(id).await.is_err());
+    assert!(delete_current_recording(&owner, id).await.is_err());
     assert!(!owner.recordings.shared().lock().active[&id].1.is_canceled());
     let spool = path(&owner.services(), id, true);
     let media_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
@@ -1089,12 +1089,12 @@ async fn record_stop_play_and_delete_preserve_real_media_and_its_lease() {
     owner.save_recording_progress(id, &next, newer);
     owner.save_recording_progress(id, &source, point);
     assert_eq!(owner.recording_progress(id).await.unwrap(), newer);
-    assert!(owner.delete_recording(id).await.is_err());
+    assert!(delete_current_recording(&owner, id).await.is_err());
     owner.close_recording_playback();
     // Hold admission, queue deletion before a competing playback request, then
     // release it. A new reader cannot acquire a lease during the file awaits.
     let operation = owner.recordings.shared().media_ops.lock().await;
-    let mut deleting = Box::pin(owner.delete_recording(id));
+    let mut deleting = Box::pin(owner.delete_recording(job.clone(), || true));
     let mut opening = Box::pin(owner.open_recording(id));
     std::future::poll_fn(|cx| {
         use std::future::Future;
@@ -1185,7 +1185,7 @@ async fn a_failed_final_name_keeps_partial_media_playable_and_recoverable() {
     std::fs::remove_dir(&destination).unwrap();
     recover(&owner.services()).await.unwrap();
     assert_eq!(owner.recording_file(id).await.unwrap(), destination);
-    owner.delete_recording(id).await.unwrap();
+    delete_current_recording(&owner, id).await.unwrap();
 }
 
 #[tokio::test]
@@ -2514,6 +2514,89 @@ async fn seed_completed_recording(owner: &Runtime, id: JobId, request: &Request)
     std::fs::write(path(&services, id, false), [0x47; 188]).unwrap();
 }
 
+async fn delete_current_recording(owner: &Runtime, id: JobId) -> Result<(), Error> {
+    let job = owner
+        .services()
+        .read(move |store| store.recording_job(id))
+        .await?
+        .ok_or_else(|| Error::unavailable("Recording unavailable"))?;
+    owner.delete_recording(job, || true).await
+}
+
+#[tokio::test]
+async fn deferred_delete_rejects_changed_media_and_source_before_side_effects() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = owner(&directory.path().join("catalog"));
+    let mut request = seed(&owner, "https://example.test/generated-recording.ts").await;
+    request.start = now() - 120;
+    request.end = now() - 60;
+    let id = JobId(73);
+    seed_completed_recording(&owner, id, &request).await;
+    let services = owner.services();
+    let file = path(&services, id, false);
+    let read_job = || async {
+        services
+            .read(move |store| store.recording_job(id))
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let original = read_job().await;
+    let operation = owner.recordings.shared().media_ops.lock().await;
+    let stopped = std::cell::Cell::new(false);
+    let mut deferred = Box::pin(owner.delete_recording(original, || {
+        stopped.set(true);
+        true
+    }));
+    std::future::poll_fn(|cx| {
+        use std::future::Future;
+        assert!(deferred.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    services
+        .call(move |store| {
+            assert!(store.transition_recording(
+                id,
+                Status::Completed,
+                Status::Completed,
+                376,
+                ""
+            )?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    std::fs::write(&file, [0x47; 376]).unwrap();
+    drop(operation);
+    assert!(deferred.await.is_err());
+    assert!(!stopped.get());
+    let current = read_job().await;
+    assert_eq!(current.bytes, 376);
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 376);
+
+    let source = SourceId(request.source);
+    services
+        .call(move |store| store.delete_source(source))
+        .await
+        .unwrap();
+    assert!(
+        owner
+            .delete_recording(current, || {
+                stopped.set(true);
+                true
+            })
+            .await
+            .is_err()
+    );
+    assert!(!stopped.get());
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 376);
+    let retained = read_job().await;
+    assert!(!retained.source_current);
+    owner.delete_recording(retained, || true).await.unwrap();
+    assert!(!file.exists());
+}
+
 #[tokio::test]
 async fn concurrent_surfaces_keep_independent_recording_relays_progress_and_delete_guards() {
     use iptv_core::on_demand::Progress;
@@ -2556,20 +2639,20 @@ async fn concurrent_surfaces_keep_independent_recording_relays_progress_and_dele
     owner.close_recording_playback();
     owner.save_recording_progress(id_a, &src_0, p3);
     assert_eq!(owner.recording_progress(id_a).await.unwrap(), p1);
-    assert!(owner.delete_recording(id_a).await.is_err());
+    assert!(delete_current_recording(&owner, id_a).await.is_err());
     owner.save_recording_progress_for(1, id_a, &src_1, p3);
     assert_eq!(owner.recording_progress(id_a).await.unwrap(), p3);
 
     // Source-scoped close ignores a foreign/stale source and closes only the matching one.
     assert!(!owner.close_recording_playback_source(1, &src_0));
-    assert!(owner.delete_recording(id_a).await.is_err());
+    assert!(delete_current_recording(&owner, id_a).await.is_err());
     assert!(owner.close_recording_playback_source(1, &src_1));
-    owner.delete_recording(id_a).await.unwrap();
+    delete_current_recording(&owner, id_a).await.unwrap();
 
     // Surface 2's relay on id_b remains untouched until surface 2 closes.
-    assert!(owner.delete_recording(id_b).await.is_err());
+    assert!(delete_current_recording(&owner, id_b).await.is_err());
     owner.close_recording_playback_for(2);
-    owner.delete_recording(id_b).await.unwrap();
+    delete_current_recording(&owner, id_b).await.unwrap();
     assert!(owner.drain_services());
 }
 
@@ -2613,11 +2696,11 @@ async fn closing_a_surface_while_preparing_rejects_stale_completion_and_preserve
     );
 
     // Surface 0 must not leak a lease; surface 1 must stay active.
-    owner.delete_recording(id_a).await.unwrap();
+    delete_current_recording(&owner, id_a).await.unwrap();
     let p = Progress::observed(15_000, Some(60_000), false);
     owner.save_recording_progress_for(1, id_b, &src_1, p);
     assert_eq!(owner.recording_progress(id_b).await.unwrap(), p);
-    assert!(owner.delete_recording(id_b).await.is_err());
+    assert!(delete_current_recording(&owner, id_b).await.is_err());
     owner.close_recording_playback_for(1);
     assert!(
         owner
@@ -2678,10 +2761,10 @@ async fn prepared_recording_rejects_wrong_surface_and_close_or_replacement_super
     let first = owner.open_recording_for(1, id_a).await.unwrap();
     let second = owner.open_recording_for(1, id_b).await.unwrap();
     assert!(!owner.close_recording_playback_source(1, &first));
-    assert!(owner.delete_recording(id_b).await.is_err());
-    owner.delete_recording(id_a).await.unwrap();
+    assert!(delete_current_recording(&owner, id_b).await.is_err());
+    delete_current_recording(&owner, id_a).await.unwrap();
     assert!(owner.close_recording_playback_source(1, &second));
-    owner.delete_recording(id_b).await.unwrap();
+    delete_current_recording(&owner, id_b).await.unwrap();
     assert!(owner.drain_services());
 }
 
@@ -2719,7 +2802,7 @@ async fn a_drained_ui_cannot_close_or_invalidate_its_successors_recording_playba
     old.close_recording_playback_for(0);
     assert!(!old.close_recording_playback_source(0, &current));
     assert!(
-        new.delete_recording(id_a).await.is_err(),
+        delete_current_recording(&new, id_a).await.is_err(),
         "a drained UI must not release its successor's active recording lease"
     );
     let p1 = Progress::observed(14_000, Some(60_000), false);
@@ -2737,13 +2820,13 @@ async fn a_drained_ui_cannot_close_or_invalidate_its_successors_recording_playba
     let p2 = Progress::observed(22_000, Some(60_000), false);
     new.save_recording_progress_for(1, id_b, &activated, p2);
     assert_eq!(new.recording_progress(id_b).await.unwrap(), p2);
-    assert!(new.delete_recording(id_b).await.is_err());
+    assert!(delete_current_recording(&new, id_b).await.is_err());
 
     drop(old);
     new.close_recording_playback_for(0);
     new.close_recording_playback_for(1);
-    new.delete_recording(id_a).await.unwrap();
-    new.delete_recording(id_b).await.unwrap();
+    delete_current_recording(&new, id_a).await.unwrap();
+    delete_current_recording(&new, id_b).await.unwrap();
     assert!(new.drain_services());
 }
 
@@ -2772,13 +2855,44 @@ async fn closing_previous_recording_source_preserves_a_pending_replacement_prepa
     let second = owner
         .activate_recording_for(1, prepared_second)
         .expect("closing the previous source must not invalidate the prepared replacement");
-    owner.delete_recording(id_a).await.unwrap();
-    assert!(owner.delete_recording(id_b).await.is_err());
+    delete_current_recording(&owner, id_a).await.unwrap();
+    assert!(delete_current_recording(&owner, id_b).await.is_err());
 
     let p = Progress::observed(19_000, Some(60_000), false);
     owner.save_recording_progress_for(1, id_b, &second, p);
     assert_eq!(owner.recording_progress(id_b).await.unwrap(), p);
     assert!(owner.close_recording_playback_source(1, &second));
-    owner.delete_recording(id_b).await.unwrap();
+    delete_current_recording(&owner, id_b).await.unwrap();
+    assert!(owner.drain_services());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn departing_recording_keeps_a_shared_grant_until_its_peer_leaves() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = owner(directory.path());
+    let mut first = seed(&owner, "https://example.test/generated.ts").await;
+    first.start = now() - 120;
+    first.end = now() - 60;
+    let mut second = first.clone();
+    second.start = first.end;
+    second.end = now();
+    let id_a = JobId(101);
+    let id_b = JobId(102);
+    seed_completed_recording(&owner, id_a, &first).await;
+    seed_completed_recording(&owner, id_b, &second).await;
+    let target = protect_recording(&owner, &first).await;
+
+    let source_a = owner.open_recording_for(1, id_a).await.unwrap();
+    let source_b = owner.open_recording_for(2, id_b).await.unwrap();
+    assert!(owner.close_recording_playback_source(1, &source_a));
+    owner.parental_release_recording_grant(&target);
+    assert!(
+        owner.parental_allowed(&target),
+        "a peer still plays a protected recording under the same channel grant"
+    );
+
+    assert!(owner.close_recording_playback_source(2, &source_b));
+    owner.parental_release_recording_grant(&target);
+    assert!(!owner.parental_allowed(&target));
     assert!(owner.drain_services());
 }

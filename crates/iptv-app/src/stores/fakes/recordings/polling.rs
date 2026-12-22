@@ -57,6 +57,7 @@ fn RecordingLibrary() -> impl IntoElement {
             checkpoint_before_playback: Rc::new(|| true),
             play_recording: Rc::new(|_, _, _| {}),
             stop_playback: Rc::new(|| {}),
+            stop_recording_for_delete: Rc::new(|_, _| None),
             return_to_player: Rc::new(|| {}),
             now_minute: Rc::new(|| 0),
             close_description: Rc::new(|| {}),
@@ -143,7 +144,7 @@ impl Polls {
 
     fn delete(&mut self, id: JobId) {
         self.on_store(move |store| {
-            store.request_delete(id);
+            store.row_action(id, RecordingAction::Delete);
             let choice = store.read_screen(|s| s.delete_choice()).unwrap();
             store.confirm_delete(choice);
         });

@@ -295,7 +295,11 @@ impl Runtime {
     pub async fn recording_file(&self, _id: JobId) -> Result<PathBuf, Error> {
         Err(unavailable())
     }
-    pub async fn delete_recording(&self, _id: JobId) -> Result<(), Error> {
+    pub async fn delete_recording(
+        &self,
+        _expected: Job,
+        _before_delete: impl FnOnce() -> bool,
+    ) -> Result<(), Error> {
         Err(unavailable())
     }
     /// No shared input outlives a viewer.
@@ -307,6 +311,14 @@ impl Runtime {
     }
     pub fn reserve_live_viewing(&self, surface: usize, source: SourceId, _channel: &str) -> bool {
         self.reserve_viewing(surface, source)
+    }
+    pub(crate) fn reserve_live_viewing_for_admission(
+        &self,
+        surface: usize,
+        source: SourceId,
+        channel: &str,
+    ) -> bool {
+        self.reserve_live_viewing(surface, source, channel)
     }
     /// The streams at once `source` allows: Settings' number, or with
     /// Automatic its provider's reported allowance, else 2 (#482).

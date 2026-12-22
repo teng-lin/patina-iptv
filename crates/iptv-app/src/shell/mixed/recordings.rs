@@ -24,6 +24,9 @@ impl Panel for Model {
     fn visible(self) -> bool {
         Model::visible(self)
     }
+    fn paint(self, frame: &mut Self::Frame) {
+        self.paint_focus(frame);
+    }
     fn project(self) -> Self::Projection {
         Model::project(self)
     }
@@ -67,6 +70,7 @@ impl RecordingsPilot {
 #[cfg(test)]
 mod tests {
     use iptv_core::recording::{JobId, Status};
+    use iptv_presentation::recording::RecordingAction;
     use nsh_core::element::Runtime;
 
     use super::{RecordingsCommand, bind, dispatch};
@@ -256,6 +260,82 @@ mod tests {
         assert!(harness.calls().iter().any(|c| c == "delete_recording(2)"));
 
         harness.dispose();
+    }
+
+    #[test]
+    fn delete_confirmation_rejects_hidden_superseded_and_disposed_commands() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+
+        let first = RecordingsHarness::open(vec![sample_job(10, "First", Status::Completed)]);
+        let (touch_first, touches_first) = RecordingsHarness::touch_hook();
+        first.owner.run(|| bind(0, first.model, touch_first));
+        first.store().row_action(JobId(10), RecordingAction::Delete);
+        let original = current_frame(0);
+        let confirm = |frame: &super::Frame| {
+            dispatch(RecordingsCommand {
+                surface: frame.surface,
+                mount: frame.mount,
+                version: frame.version,
+                action: frame.confirm.as_ref().unwrap().confirm_action,
+            });
+        };
+
+        // Dispatch must observe the cover even before a renderer reads its next frame.
+        let first_calls = first.calls();
+        first.set_covered(true);
+        confirm(&original);
+        first.set_covered(false);
+        confirm(&original);
+        let uncovered = current_frame(0);
+        assert!(uncovered.version > original.version);
+        assert_eq!(uncovered.confirm, original.confirm);
+        assert_eq!(first.calls(), first_calls);
+        assert_eq!(touches_first.get(), 0);
+
+        first.replace_jobs(vec![sample_job(20, "Superseding", Status::Completed)]);
+        first.store().row_action(JobId(20), RecordingAction::Delete);
+        let superseding = current_frame(0);
+        assert_eq!(
+            superseding.confirm.as_ref().unwrap().recording_title,
+            "Superseding"
+        );
+        let first_calls = first.calls();
+        confirm(&uncovered);
+        assert_eq!(current_frame(0), superseding);
+        assert_eq!(first.calls(), first_calls);
+        assert_eq!(touches_first.get(), 0);
+
+        first.dispose();
+        confirm(&superseding);
+        let replacement =
+            RecordingsHarness::open(vec![sample_job(20, "Replacement", Status::Completed)]);
+        let (touch_replacement, touches_replacement) = RecordingsHarness::touch_hook();
+        replacement
+            .owner
+            .run(|| bind(0, replacement.model, touch_replacement));
+        replacement
+            .store()
+            .row_action(JobId(20), RecordingAction::Delete);
+        let fresh = current_frame(0);
+        assert_ne!(fresh.mount, superseding.mount);
+        let replacement_calls = replacement.calls();
+        confirm(&superseding);
+        assert_eq!(current_frame(0), fresh);
+        assert_eq!(replacement.calls(), replacement_calls);
+        assert_eq!(touches_replacement.get(), 0);
+
+        confirm(&fresh);
+        let calls = replacement.calls();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| *call == "delete_recording(20)")
+                .count(),
+            1
+        );
+        assert_eq!(touches_replacement.get(), 1);
+        replacement.dispose();
     }
 
     #[test]
@@ -551,14 +631,14 @@ mod tests {
         // Keyboard Down moves the Rust action cursor and updates the projected highlight.
         harness.store().key(iptv_nav::Action::MoveDown);
         let f1 = current_frame(0);
-        assert!(f1.version > f0.version);
+        assert_eq!(f1.version, f0.version);
         assert!(!f1.actions[0].selected);
         assert!(f1.actions[1].selected);
         assert!(!f1.actions[2].selected);
 
         harness.store().key(iptv_nav::Action::MoveDown);
         let f2 = current_frame(0);
-        assert!(f2.version > f1.version);
+        assert_eq!(f2.version, f1.version);
         assert!(!f2.actions[0].selected);
         assert!(!f2.actions[1].selected);
         assert!(f2.actions[2].selected);
@@ -569,12 +649,13 @@ mod tests {
         let f3 = current_frame(0);
         assert!(f3.actions[1].selected);
         assert!(!f3.actions[2].selected);
+        assert_eq!(f3.version, f0.version);
 
         dispatch(RecordingsCommand {
-            surface: f3.surface,
-            mount: f3.mount,
-            version: f3.version,
-            action: f3.actions[2].action,
+            surface: f0.surface,
+            mount: f0.mount,
+            version: f0.version,
+            action: f0.actions[2].action,
         });
         assert!(harness.has_delete_confirmation());
         assert_eq!(touches.get(), 1);
@@ -583,6 +664,22 @@ mod tests {
             confirm_frame.confirm.is_some() && confirm_frame.actions.is_empty(),
             "TSX delete confirmation replaces action strip and retires row actions"
         );
+
+        let confirm = confirm_frame.confirm.as_ref().unwrap();
+        assert!(!confirm.confirm_selected);
+        harness.store().key(iptv_nav::Action::MoveRight);
+        let painted = current_frame(0);
+        assert!(painted.confirm.as_ref().unwrap().confirm_selected);
+        assert_eq!(painted.version, confirm_frame.version);
+        dispatch(RecordingsCommand {
+            surface: confirm_frame.surface,
+            mount: confirm_frame.mount,
+            version: confirm_frame.version,
+            action: confirm.cancel_action,
+        });
+        assert_eq!(touches.get(), 2);
+        assert_eq!(current_frame(0).confirm, None);
+        assert_eq!(harness.visible_count(), 1);
 
         harness.dispose();
     }

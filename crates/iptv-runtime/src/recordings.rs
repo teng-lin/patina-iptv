@@ -154,7 +154,15 @@ struct Lease {
     limit: u32,
     input: Option<Arc<shared::Incoming>>,
     pending: Option<u64>,
+    live: Option<LiveViewing>,
 }
+
+#[derive(Clone)]
+struct LiveViewing {
+    channel: String,
+    committed: bool,
+}
+
 impl Lease {
     fn connection(&self) -> Option<u64> {
         self.input.as_ref().map(|input| input.id).or(self.pending)
@@ -286,6 +294,7 @@ impl Data {
                 .unwrap_or(u32::MAX),
             input: None,
             pending: None,
+            live: None,
         }
     }
     fn capacity(&self, source: i64, replacing: Option<usize>) -> bool {
@@ -414,6 +423,7 @@ struct PlaybackRegistry {
 
 struct ActivePlayback {
     job: JobId,
+    target: iptv_core::parental::Target,
     ticket: u64,
     relay: iptv_net::recording_file::RecordingFile,
 }
@@ -435,13 +445,21 @@ impl PlaybackRegistry {
         surface: usize,
         ticket: u64,
         job: JobId,
+        target: iptv_core::parental::Target,
         relay: iptv_net::recording_file::RecordingFile,
     ) -> bool {
         if !self.is_current(surface, ticket) {
             return false;
         }
-        self.active
-            .insert(surface, ActivePlayback { job, ticket, relay });
+        self.active.insert(
+            surface,
+            ActivePlayback {
+                job,
+                target,
+                ticket,
+                relay,
+            },
+        );
         true
     }
 
@@ -1440,6 +1458,8 @@ impl Runtime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .bump_generation(surface);
+        #[cfg(feature = "test-support")]
+        crate::boundary_delay::wait_for_hold("recording_playback", "ticket_issued").await;
         let media_operation = Arc::clone(&self.recordings.shared().media_ops)
             .lock_owned()
             .await;
@@ -1516,7 +1536,13 @@ impl Runtime {
             .playback
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .activate(surface, prepared.ticket, prepared.id, prepared.relay);
+            .activate(
+                surface,
+                prepared.ticket,
+                prepared.id,
+                prepared.target,
+                prepared.relay,
+            );
         if !accepted {
             return Err(Error::unavailable("Recording unavailable"));
         }
@@ -1600,6 +1626,57 @@ impl Runtime {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .close_source(surface, &source.url)
     }
+    pub(crate) fn mark_live_viewing_committed(
+        &self,
+        surface: usize,
+        revision: u64,
+        target: &iptv_core::parental::Target,
+    ) {
+        if self.recordings.is_detached() {
+            return;
+        }
+        let mut data = self.recordings.shared().lock();
+        if data.viewer_revision.get(&surface) == Some(&revision)
+            && let Some(lease) = data.viewers.get_mut(&surface)
+            && lease.source == target.source
+            && let Some(live) = &mut lease.live
+            && live.channel == target.id
+        {
+            live.committed = true;
+        }
+    }
+
+    pub(crate) fn committed_live_uses_grant(&self, target: &iptv_core::parental::Target) -> bool {
+        !self.recordings.is_detached()
+            && target.kind == iptv_core::parental::ContentKind::Live
+            && self
+                .recordings
+                .shared()
+                .lock()
+                .viewers
+                .values()
+                .any(|lease| {
+                    lease.source == target.source
+                        && lease
+                            .live
+                            .as_ref()
+                            .is_some_and(|live| live.committed && live.channel == target.id)
+                })
+    }
+
+    pub(crate) fn recording_uses_grant(&self, target: &iptv_core::parental::Target) -> bool {
+        !self.recordings.is_detached()
+            && self
+                .recordings
+                .shared()
+                .playback
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .active
+                .values()
+                .any(|playback| &playback.target == target)
+    }
+
     pub async fn recording_file(&self, id: JobId) -> Result<PathBuf, Error> {
         self.recording_file_with_target(id)
             .await
@@ -1645,13 +1722,35 @@ impl Runtime {
         self.require_recording_playback(&target)?;
         Ok((file, target))
     }
-    pub async fn delete_recording(&self, id: JobId) -> Result<(), Error> {
+    pub async fn delete_recording(
+        &self,
+        expected: Job,
+        before_delete: impl FnOnce() -> bool,
+    ) -> Result<(), Error> {
         if self.recordings.is_detached() {
             return Err(Error::unavailable("Recording unavailable"));
         }
         // Admission and deletion stay mutually exclusive across store/file awaits.
         // Cancellation drops this guard too, so a failed operation cannot strand it.
         let _operation = self.recordings.shared().media_ops.lock().await;
+        #[cfg(feature = "test-support")]
+        crate::boundary_delay::wait_for_hold("recording_delete", "media_locked").await;
+        let id = expected.id;
+        let job = self
+            .services()
+            .read(move |store| store.recording_job(id))
+            .await?
+            .ok_or_else(|| Error::unavailable("Recording unavailable"))?;
+        if self.recordings.is_detached() || !job.matches_delete_target(&expected) {
+            return Err(Error::unavailable("Recording unavailable"));
+        }
+        if job.status.active() {
+            return Err(Error::unavailable("Stop or cancel this recording first"));
+        }
+        // A window may stop its own playback only after this target is validated.
+        if !before_delete() {
+            return Err(Error::unavailable("Recording unavailable"));
+        }
         if self
             .recordings
             .shared()
@@ -1663,14 +1762,6 @@ impl Runtime {
             return Err(Error::unavailable(
                 "Stop playback before deleting this recording",
             ));
-        }
-        let job = self
-            .services()
-            .read(move |store| store.recording_job(id))
-            .await?
-            .ok_or_else(|| Error::unavailable("Recording unavailable"))?;
-        if job.status.active() {
-            return Err(Error::unavailable("Stop or cancel this recording first"));
         }
         let services = self.services();
         self.services()
