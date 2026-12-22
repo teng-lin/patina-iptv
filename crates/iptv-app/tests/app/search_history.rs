@@ -333,6 +333,14 @@ fn search_clear_cancels_a_replacement_with_the_mounted_renderer() {
     step(app.press_key("mod+f"));
     step(app.wait_for(field));
     step(app.wait_for(clear));
+    if !mixed {
+        for control in ["id:tsx-search-clear", "id:tsx-search-close"] {
+            assert!(
+                !app.screen().matches(control).unwrap(),
+                "expected native Search controls"
+            );
+        }
+    }
     step(app.type_text(field, "Desk 01"));
     step(app.run_for(debounce));
     step(app.wait_for(first));

@@ -6,6 +6,9 @@
 //!
 //! Pure view over [`DeviceSyncStore`].
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod model;
+
 use nsh_core::{
     element::{AccessibilityRole, AccessibilityState, ImageSrc, svg},
     prelude::*,
@@ -54,6 +57,56 @@ pub(crate) fn layer(
             .accessibility_elements_hidden(covered)
         },
     )
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_layer(
+    slot: Option<Prop<Option<Slot>>>,
+    bind: impl Fn(model::Model) + Copy + 'static,
+    covered: impl Fn() -> bool + Copy + 'static,
+    store: DeviceSyncStore,
+    kit: Kit,
+    touch: TouchHook,
+) -> impl IntoElement {
+    if let Some(slot) = slot {
+        return when(
+            move || slot.get().is_some() && store.is_open(),
+            move || {
+                let use_tsx = computed(move || model::supports_tsx(store));
+                dynamic(move || {
+                    if use_tsx.get() {
+                        untracked(move || {
+                            bind(model::Model::mount(store).with_kit(kit).with_cover(covered));
+                            view()
+                                .test_id("device-sync-screen")
+                                .absolute()
+                                .inset_0()
+                                .accessibility_elements_hidden(covered)
+                                .child(slot.place(|s| s.flex_1().w(percentage(1.0))))
+                                .child(crate::host::qr_scan::nearby_access())
+                                .into_element()
+                        })
+                    } else {
+                        untracked(move || {
+                            Screen {
+                                store,
+                                kit,
+                                touch,
+                                size: Scale::new(),
+                                scrolling: FocusScroll::new(),
+                            }
+                            .view()
+                            .accessibility_elements_hidden(covered)
+                            .into_element()
+                        })
+                    }
+                })
+            },
+        )
+        .otherwise(move || layer(store, kit, touch, covered))
+        .into_element();
+    }
+    layer(store, kit, touch, covered).into_element()
 }
 
 #[derive(Clone, Copy)]
@@ -816,5 +869,93 @@ fn failure_text(reason: SyncFailure) -> &'static str {
         SyncFailure::ProfileExists => tr("Delete the existing VPN profile first."),
         SyncFailure::ProfileUnavailable => tr("VPN profile storage unavailable."),
         SyncFailure::LibrarySaveFailed => tr("The library could not be saved on this device."),
+    }
+}
+
+#[cfg(all(test, feature = "mixed-screens"))]
+mod tests {
+    use std::rc::Rc;
+
+    use iptv_runtime::model::{SyncPhase, SyncScope, SyncStatus};
+    use iptv_test_headless::Headless;
+    use nsh_core::prelude::*;
+
+    use super::mixed_layer;
+    use crate::host::qr_scan::{CameraKind, PhotoScan};
+    use crate::kit::facts::{InputFacts, Kit, ThemeFacts, TouchHook};
+    use crate::stores::device_sync::{
+        DeviceSyncPort, DeviceSyncStore, Extras, SetupTarget, SyncRole,
+    };
+    use crate::stores::ports::BoxFuture;
+
+    #[derive(Default)]
+    struct SyntheticPort;
+
+    impl DeviceSyncPort for SyntheticPort {
+        fn current_status(&self) -> SyncStatus {
+            SyncStatus::default()
+        }
+        fn set_scope(&self, _scope: SyncScope) {}
+        fn show_code(&self, _role: SyncRole) {}
+        fn answer(&self, _id: u64, _approve: bool) {}
+        fn find_devices(&self, _role: SyncRole) {}
+        fn use_code(&self, _role: SyncRole, _code: &str) {}
+        fn send_setup(&self, _target: SetupTarget, _extras: Extras) -> Box<dyn FnOnce()> {
+            Box::new(|| {})
+        }
+        fn connect(&self, _id: &str, _number: Option<String>) {}
+        fn cancel(&self) {}
+        fn leave(&self) {}
+        fn has_text(&self) -> bool {
+            false
+        }
+        fn camera(&self) -> BoxFuture<CameraKind> {
+            Box::pin(async { CameraKind::None })
+        }
+        fn take_photo(&self) -> BoxFuture<PhotoScan> {
+            Box::pin(async { PhotoScan::Canceled })
+        }
+        fn can_share_text(&self) -> BoxFuture<bool> {
+            Box::pin(async { false })
+        }
+        fn share_text(&self, _text: String) -> BoxFuture<bool> {
+            Box::pin(async { false })
+        }
+        fn copy_text(&self, _text: String) -> BoxFuture<bool> {
+            Box::pin(async { false })
+        }
+        fn copied_text(&self) -> BoxFuture<String> {
+            Box::pin(async { String::new() })
+        }
+        fn spawn(&self, _task: BoxFuture<()>) {}
+    }
+
+    #[component]
+    fn NativeFallbackFixture() -> impl IntoElement {
+        let store = DeviceSyncStore::new(None, Rc::new(SyntheticPort));
+        store.open_share();
+        store.on_runtime_status(SyncStatus {
+            phase: SyncPhase::Sharing {
+                ticket: "PATINA-SYNC:2:SYNTHETIC-QR-SECRET".into(),
+                device_name: Some("Study PC".into()),
+                request: None,
+            },
+            ..SyncStatus::default()
+        });
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Keys)),
+        );
+        let touch = TouchHook::new(|| {});
+        mixed_layer(None, |_| {}, || false, store, kit, touch)
+    }
+
+    #[test]
+    fn mixed_layer_falls_back_to_native_and_renders_secret_qr_natively() {
+        let config =
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<NativeFallbackFixture>());
+        let mut app = Headless::start_controlled(config).unwrap();
+        app.wait_for("id:device-sync-screen").unwrap();
+        app.wait_for("id:sync-qr-code").unwrap();
     }
 }

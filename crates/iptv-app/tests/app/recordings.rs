@@ -221,7 +221,7 @@ fn fixture_at(
     } else {
         nsh_core::platform::Os::Android
     };
-    let mut app = Headless::start_controlled(config).unwrap();
+    let mut app = Headless::start_controlled(crate::headless::settings_config(config)).unwrap();
     step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
     step(app.open_guide_groups());
     step(app.press_key("right"));
@@ -549,11 +549,21 @@ fn upcoming_guide_menu_and_search_open_the_same_airing_details() {
     );
     let airing = "role:cell[Generated upcoming airing]";
     let details = "id:description-layer >> text:Generated upcoming airing";
+    let lab = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let pilot = "id:description-layer >> id:tsx-description-card";
+    let wait_for_details = |app: &mut Headless| {
+        step(app.wait_for(details));
+        if lab {
+            step(app.wait_for(pilot));
+        } else {
+            assert!(!app.screen().matches(pilot).unwrap());
+        }
+    };
     step(app.wait_for(airing));
     step(app.press_key("right"));
     assert!(app.screen().accessibility_state(airing).unwrap().selected);
     step(app.press_key("enter"));
-    step(app.wait_for(details));
+    wait_for_details(&mut app);
     assert!(
         !app.screen()
             .matches("id:description-layer >> text:Record")
@@ -564,7 +574,7 @@ fn upcoming_guide_menu_and_search_open_the_same_airing_details() {
 
     crate::personalization::open_program_menu(&mut app);
     step(app.press("id:menu-panel >> role:menuitem[Details]"));
-    step(app.wait_for(details));
+    wait_for_details(&mut app);
     step(app.back());
     step(app.wait_for_gone(details, Duration::from_secs(5)));
 
@@ -578,7 +588,7 @@ fn upcoming_guide_menu_and_search_open_the_same_airing_details() {
     let result = "id:search-screen >> role:button[/Generated upcoming airing/]";
     step(app.wait_for(result));
     step(app.press(result));
-    step(app.wait_for(details));
+    wait_for_details(&mut app);
     assert!(
         !app.screen()
             .matches("id:description-layer >> text:Record")

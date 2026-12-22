@@ -14,6 +14,11 @@ use crate::kit::navigation_rail::{ITEM_H, ItemState, RAIL_OPEN_W, item_button, i
 use crate::kit::scale::Scale;
 use crate::stores::guide::{GuideCommand, GuideStore};
 
+#[cfg(feature = "mixed-screens")]
+mod model;
+#[cfg(feature = "mixed-screens")]
+pub(crate) use model::{ActionState, Model, RailFrame};
+
 fn item_height(store: GuideStore) -> f32 {
     // Background recorder startup can mount the main window while it has no
     // surface. Keep the rail's hit targets usable when that window is shown.
@@ -44,6 +49,34 @@ pub(super) fn sports_focused(store: GuideStore) -> bool {
     focus.pane == Pane::Rail && focus.rail == RailItem::Sports
 }
 
+fn expanded(store: GuideStore) -> bool {
+    store.focus().layout_pane() == Pane::Rail
+}
+
+fn focused(store: GuideStore, kit: Kit, item: RailItem) -> bool {
+    let focus = store.focus();
+    focus.pane == Pane::Rail
+        && focus.rail == item
+        && expanded(store)
+        && (kit.keys_shown() || item == RailItem::Sports)
+}
+
+// This rail is beside the Live TV guide. The cursor can rest on another
+// destination without selecting it.
+fn selected(item: RailItem) -> bool {
+    item == RailItem::Tv
+}
+
+fn index(store: GuideStore, item: RailItem) -> Option<usize> {
+    (store.hooks().rail_items)().iter().position(|&i| i == item)
+}
+
+fn activate(store: GuideStore, item: RailItem) {
+    if let Some(i) = index(store, item) {
+        (store.hooks().tap_rail)(i);
+    }
+}
+
 fn item_view(
     store: GuideStore,
     kit: Kit,
@@ -51,44 +84,51 @@ fn item_view(
     size: Scale,
     item: RailItem,
 ) -> impl IntoElement {
-    // Its place in the rail now (discovery shelves follow imported VOD).
-    let index = move || (store.hooks().rail_items)().iter().position(|&i| i == item);
-    let open = move || store.focus().layout_pane() == Pane::Rail;
-    let focused = move || {
-        let focus = store.focus();
-        open()
-            && (kit.keys_shown() || item == RailItem::Sports)
-            && index().is_some()
-            && focus.pane == Pane::Rail
-            && focus.rail == item
-    };
-    // This rail sits beside the Live TV guide, so Live TV is the section it
-    // marks: the cursor may rest on Sports, but Sports is selected only by
-    // choosing it, which shows the hub with its own panel (#1231).
-    let selected = move || item == RailItem::Tv;
     item_button(
         kit,
         touch,
         size,
         item,
         ItemState {
-            visible: move || index().is_some(),
-            expanded: open,
-            focused,
-            selected,
+            visible: move || index(store, item).is_some(),
+            expanded: move || expanded(store),
+            focused: move || focused(store, kit, item) && index(store, item).is_some(),
+            selected: move || selected(item),
             height: move || item_height(store),
         },
-        move || {
-            if let Some(i) = index() {
-                (store.hooks().tap_rail)(i);
-            }
-        },
+        move || activate(store, item),
     )
 }
 
 /// The rail: top items, then Playlists and Settings at the bottom.
 pub(crate) fn column(store: GuideStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
     let size = Scale::new();
+    column_frame(store, kit)
+        .child(native_part(store, kit, touch, size, false))
+        .child(view().flex_1())
+        .child(native_part(store, kit, touch, size, true))
+}
+
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn mixed_column(
+    store: GuideStore,
+    kit: Kit,
+    touch: TouchHook,
+    slot: Prop<Option<Slot>>,
+    can_press: impl Fn() -> bool + Copy + 'static,
+    bind: impl Fn(Model) + Copy + 'static,
+) -> impl IntoElement {
+    when(
+        move || slot.get().is_some(),
+        move || {
+            bind(Model::mount(store, kit, can_press));
+            column_frame(store, kit).child(slot.place(|s| s))
+        },
+    )
+    .otherwise(move || column(store, kit, touch))
+}
+
+fn column_frame(store: GuideStore, kit: Kit) -> View {
     let hooks = store.hooks();
     let retain_items = hooks.rail_items.clone();
     effect(move || {
@@ -97,21 +137,6 @@ pub(crate) fn column(store: GuideStore, kit: Kit, touch: TouchHook) -> impl Into
             store.command(GuideCommand::RetainRail(items));
         }
     });
-    let part = move |bottom: bool| {
-        view().children(
-            iptv_presentation::browse::rail_items_with_sports(
-                iptv_presentation::browse::VodAvailability {
-                    shown: true,
-                    any: true,
-                    live_only: false,
-                },
-                true,
-            )
-            .into_iter()
-            .filter(move |i| i.at_bottom() == bottom)
-            .map(move |item| item_view(store, kit, touch, size, item)),
-        )
-    };
     let pointer_events = hooks.guide_chrome_pointer_events.clone();
     let surface_bg = hooks.surface_bg.clone();
     view()
@@ -122,9 +147,22 @@ pub(crate) fn column(store: GuideStore, kit: Kit, touch: TouchHook) -> impl Into
         .py(px(8.0))
         .pb_safe_area()
         .bg(move || surface_bg(kit.with_theme(|t| t.background.panel)))
-        .child(part(false))
-        .child(view().flex_1())
-        .child(part(true))
+}
+
+fn native_part(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale, bottom: bool) -> View {
+    view().children(
+        iptv_presentation::browse::rail_items_with_sports(
+            iptv_presentation::browse::VodAvailability {
+                shown: true,
+                any: true,
+                live_only: false,
+            },
+            true,
+        )
+        .into_iter()
+        .filter(move |i| i.at_bottom() == bottom)
+        .map(move |item| item_view(store, kit, touch, size, item)),
+    )
 }
 
 #[cfg(test)]

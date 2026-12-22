@@ -79,6 +79,23 @@ class FeatureMatrixTests(unittest.TestCase):
         broken = tree_fixture("mixed-screens").replace("nsh-js v0.9.0|", "")
         self.assertTrue(any("nsh-js" in error for error in problems("mixed-screens", broken)))
 
+    def test_targeted_windows_screens_query_is_locked_and_online(self):
+        calls = []
+
+        def runner(argv, **kwargs):
+            calls.append(argv)
+            fixture = tree_fixture("mixed-screens").replace("nsh-platform-linux", "nsh-platform-windows")
+            return subprocess.CompletedProcess(argv, 0, stdout=fixture, stderr="")
+
+        target = "x86_64-pc-windows-msvc"
+        self.assertEqual(matrix.check([target], tiers=["mixed-screens"], offline=False,
+                                      runner=runner, out=io.StringIO()), 0)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("--locked", calls[0])
+        self.assertNotIn("--offline", calls[0])
+        self.assertEqual(calls[0][calls[0].index("--features") + 1], "mixed-screens")
+        self.assertEqual(calls[0][calls[0].index("--target") + 1], target)
+
     def test_offline_locked_normal_queries_and_cargo_failure(self):
         calls = []
 

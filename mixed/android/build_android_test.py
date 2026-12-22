@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 import build_android as mod
+from mixed.mobile_library import DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_PILOTS, NAVIGATION_SLOTS
 
 
 def write_valid_fixture(root: Path):
@@ -171,6 +172,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             "/screens/recordings_view/model/pilot.rs",
             "/screens/sports_view/model.rs",
             "/screens/sports_view/model/pilot.rs",
+            "/shell/mixed/backup.rs",
         ):
             with tempfile.TemporaryDirectory() as tmp:
                 _, _, _, _, _, dep, jsonl = write_valid_fixture(Path(tmp))
@@ -188,23 +190,28 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'import { mount, nativeModule, View } from "nsh";\n'
             'import { Recordings } from "./Recordings";\n'
             'import { Sports, sportsFrame } from "./Sports";\n'
-            'import { searchChrome } from "./Search";\n'
+            'import { searchChromeRenderers } from "./Search";\n'
             'import { editorFor } from "./TextEditor";\n'
             'import { SettingsBridge, Settings, Pages } from "./Settings";\n'
             'const { MixedRoot, RecordingsPilot, SearchPilot } = nativeModule<typeof import("./native")>("patina/desktop");\n'
-            'const [searchMain, sportsMain, mainRecordings, main] = await Promise.all([\n'
-            '  SearchPilot.frame(0), sportsFrame(0), RecordingsPilot.frame(0), SettingsBridge.frame(0),\n'
-            ']);\n'
+            'const [sportsMain, mainRecordings, main] = await Promise.all([\n'
+            '  sportsFrame(0), RecordingsPilot.frame(0), SettingsBridge.frame(0),\n'
+            + "".join(f"  {pilot}.frame(0),\n" for pilot in mod.LIBRARY_FRAME_PILOTS)
+            + "".join(f"  {call},\n" for call in (*mod.EDITOR_FRAME_CALLS, *mod.NAVIGATION_FRAME_CALLS))
+            + ']);\n'
             'const sendSearch = (c) => SearchPilot.send(c);\n'
+            'const search = searchChromeRenderers(sendSearch);\n'
             'mount(() => {\n'
-            '  const search = searchChrome(searchMain, sendSearch);\n'
             '  return (\n'
             '    <MixedRoot\n'
-            '      searchTitle={search.title}\n'
-            '      searchControls={search.controls}\n'
-            '      searchHint={search.hint}\n'
-            '      searchHistory={search.history}\n'
-            '      searchResults={search.results}\n'
+            + "".join(f'      {slot}={{<View testID="{marker}" />}}\n'
+                      for slot, marker in mod.MOBILE_VIEW_SLOTS.items())
+            + f"      {mod.LIBRARY_RENDERER_PROP}\n"
+            + '      renderSearchTitle={search.title}\n'
+            '      renderSearchControls={search.controls}\n'
+            '      renderSearchHint={search.hint}\n'
+            '      renderSearchHistory={search.history}\n'
+            '      renderSearchResults={search.results}\n'
             '      sports={<View testID="tsx-sports" style={{ flex: 1 }}>{() => Sports(sportsMain())}</View>}\n'
             '      recordings={<View testID="tsx-recordings">{() => Recordings(mainRecordings())}</View>}\n'
             '      settings={<View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View>}\n'
@@ -215,7 +222,10 @@ class AndroidMixedChecksTest(unittest.TestCase):
         )
         (stage / "bundle.js").write_text(
             'nativeModule("patina/desktop"); SettingsBridge; RecordingsPilot; SearchPilot; SportsPilot; '
-            'MixedRoot; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-results"; "tsx-search-status";',
+            'MixedRoot; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-title"; '
+            '"tsx-search-results"; "tsx-search-status"; renderSearchTitle; renderSearchControls; '
+            'renderSearchHint; renderSearchHistory; renderSearchResults; renderGuideInspect; '
+            + "; ".join((*MOBILE_PILOTS, *(json.dumps(id_) for id_ in mod.MOBILE_SLOTS.values()))),
             encoding="utf-8",
         )
         dep.write_text(
@@ -230,6 +240,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     "/screens/search_view/model.rs",
                     "/screens/recordings_view/model.rs",
                     "/screens/sports_view/model.rs",
+                    *mod.MOBILE_SLOT_BRIDGE_DEPS,
                 )
             )
             + "\n",
@@ -250,6 +261,20 @@ class AndroidMixedChecksTest(unittest.TestCase):
         records[0]["features"] = ["mixed-ui", "mixed-screens"]
         jsonl.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
         return screens_tsx, manifest, shipping, stage, runner_lib, dep, jsonl
+
+    def test_settings_bundle_rejects_non_settings_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, _, stage, _, _, _ = write_valid_fixture(Path(tmp))
+            bundle = stage / "bundle.js"
+            settings = bundle.read_text(encoding="utf-8")
+            for marker in (
+                *EDITOR_SLOTS.values(), *NAVIGATION_SLOTS.values(), "RecordingsPilot", "SportsPilot", "renderSearchControls",
+                "NativeGuideGrid", "NativeChannelList", "UpdatesPilot", "tsx-root", "peerRecordings",
+            ):
+                with self.subTest(marker=marker):
+                    bundle.write_text(settings + "; " + json.dumps(marker), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, marker):
+                        mod.check_bundle_stage(stage)
 
     def test_real_repo_screens_entry_passes_static_checks(self):
         mod.check_app_entry(
@@ -289,8 +314,16 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'peerSettings={<View />}',
             'peerRecordings={<View />}',
             'peerSearchControls={<View />}',
+            'peerGuideInspect={<View />}',
+            "GuideInspectPilot.frame(0)", "guideInspect={<View />}",
+            'peerGuideSourcesModal={<View />}',
+            'guideAssignPeerTitle={<View />}',
+            'channelPickerPeerActions={<View />}',
             'searchStatus={<View />}',
             'SettingsBridge.frame(1)',
+            'railFrame(1)',
+            'MenuPilot.playlistMenuFrame(2)',
+            *DESKTOP_NAVIGATION_MARKERS,
         ):
             with tempfile.TemporaryDirectory() as tmp:
                 screens_tsx, manifest, shipping, _, _, _, _ = self._write_screens_fixture(Path(tmp))
@@ -301,6 +334,31 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "must not include"):
                     mod.check_app_entry(screens_tsx, manifest, shipping, screens=True)
 
+    def test_mobile_guide_sources_modal_must_be_wired_on_surface_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            screens, manifest, shipping, _, _, _, _ = self._write_screens_fixture(Path(tmp))
+            source = screens.read_text(encoding="utf-8")
+            screens.write_text(source.replace("guideSourcesModal=", "otherSlot="), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "guideSourcesModal="):
+                mod.check_app_entry(screens, manifest, shipping, screens=True)
+            screens.write_text(source.replace("GuideSourcesPilot.frame(0)", "GuideSourcesPilot.frame(1)"))
+            with self.assertRaisesRegex(ValueError, r"frame\(1\)"):
+                mod.check_app_entry(screens, manifest, shipping, screens=True)
+
+    def test_mobile_playlists_modal_must_be_wired_on_surface_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            screens, manifest, shipping, _, _, _, _ = self._write_screens_fixture(Path(tmp))
+            source = screens.read_text(encoding="utf-8")
+            screens.write_text(source.replace("playlistsModal=", "otherSlot="), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "playlistsModal="):
+                mod.check_app_entry(screens, manifest, shipping, screens=True)
+            screens.write_text(source.replace("playlists=", "otherSlot="), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "playlists="):
+                mod.check_app_entry(screens, manifest, shipping, screens=True)
+            screens.write_text(source.replace("PlaylistsPilot.frame(0)", "PlaylistsPilot.frame(1)"))
+            with self.assertRaisesRegex(ValueError, r"frame\(1\)"):
+                mod.check_app_entry(screens, manifest, shipping, screens=True)
+
     def test_negative_screens_bundle_rejects_missing_screen_or_desktop_leak(self):
         with tempfile.TemporaryDirectory() as tmp:
             _, _, _, stage, _, _, _ = self._write_screens_fixture(Path(tmp))
@@ -310,9 +368,27 @@ class AndroidMixedChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SportsPilot"):
                 mod.check_bundle_stage(stage, screens=True)
 
-            bundle.write_text(original + " NativeGuideGrid;", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "NativeGuideGrid"):
+            for marker in mod.MOBILE_SLOTS.values():
+                with self.subTest(marker=marker):
+                    bundle.write_text(original.replace(json.dumps(marker), ""), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, f"missing {marker}"):
+                        mod.check_bundle_stage(stage, screens=True)
+
+            bundle.write_text(original.replace("renderGuideInspect", ""), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "renderGuideInspect"):
                 mod.check_bundle_stage(stage, screens=True)
+
+            for stale in ("get guideInspect(){}", "get searchTitle(){}"):
+                with self.subTest(stale=stale):
+                    bundle.write_text(original + f" {stale}", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "stale renderer prop"):
+                        mod.check_bundle_stage(stage, screens=True)
+
+            for marker in ("NativeGuideGrid", "NativeChannelList", "UpdatesPilot", *DESKTOP_NAVIGATION_MARKERS):
+                with self.subTest(desktop_marker=marker):
+                    bundle.write_text(original + "; " + json.dumps(marker), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, marker):
+                        mod.check_bundle_stage(stage, screens=True)
 
     def test_negative_screens_cargo_rejects_missing_feature_test_flags_and_missing_bridges(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -343,6 +419,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 "/screens/search_view/model.rs",
                 "/screens/recordings_view/model.rs",
                 "/screens/sports_view/model.rs",
+                "/shell/mixed/guide_repair.rs",
             ):
                 dep.write_text(full_dep.replace(required, "/removed.rs"), encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "screens bridge dependency"):
@@ -449,6 +526,39 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 mod.check_generated_android_runner(settings_lib, screens=True)
             with self.assertRaisesRegex(ValueError, "set_app_patina_android_mixed"):
                 mod.check_generated_android_runner(screens_lib, screens=False)
+
+    def test_rejects_malformed_search_role_and_peer_leakage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            screens_tsx, manifest, shipping, stage, _, _, _ = self._write_screens_fixture(root)
+            orig = screens_tsx.read_text(encoding="utf-8")
+            for bad in ("SearchPilot.frame(0)", "searchTitle={search.title}", "peerSearch"):
+                with self.subTest(screens_bad=bad):
+                    screens_tsx.write_text(orig + f"\n// {bad}\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "must not include"):
+                        mod.check_app_entry(screens_tsx, manifest, shipping, screens=True)
+            screens_tsx.write_text(orig, encoding="utf-8")
+
+            settings_dir = root / "settings_only"
+            settings_dir.mkdir()
+            settings_tsx, settings_manifest, settings_shipping, settings_stage, _, _, _ = (
+                write_valid_fixture(settings_dir)
+            )
+            orig_settings = settings_tsx.read_text(encoding="utf-8")
+            for bad in ("renderSearchTitle={x}", "searchChromeRenderers", "peerSearch"):
+                with self.subTest(settings_bad=bad):
+                    settings_tsx.write_text(orig_settings + f"\n// {bad}\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "must not include"):
+                        mod.check_app_entry(
+                            settings_tsx, settings_manifest, settings_shipping, screens=False
+                        )
+            settings_bundle = settings_stage / "bundle.js"
+            settings_bundle.write_text(
+                settings_bundle.read_text(encoding="utf-8") + " renderSearchTitle;",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "renderSearchTitle"):
+                mod.check_bundle_stage(settings_stage, screens=False)
 
 
 if __name__ == "__main__":

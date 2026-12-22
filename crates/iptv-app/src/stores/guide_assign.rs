@@ -78,7 +78,7 @@ struct Ports {
 pub(crate) struct GuideAssignStore {
     picker: Signal<Option<Picker>>,
     incarnation: Stored<RefCell<Option<String>>>,
-    epoch: Stored<Epoch>,
+    epoch: Signal<Epoch>,
     ports: Stored<Ports>,
 }
 
@@ -92,7 +92,7 @@ impl GuideAssignStore {
         Self {
             picker: signal(None),
             incarnation: stored(RefCell::new(None)),
-            epoch: stored(Epoch::default()),
+            epoch: signal(Epoch::default()),
             ports: stored(Ports {
                 runtime: Rc::new(runtime),
                 tasks: Rc::new(tasks),
@@ -164,7 +164,7 @@ impl GuideAssignStore {
     }
 
     pub(crate) fn close(self) {
-        let Some(_) = self.epoch.try_with(Epoch::advance) else {
+        let Some(_) = self.advance_epoch() else {
             return;
         };
         let was_open = self.picker.with_untracked(Option::is_some);
@@ -279,6 +279,11 @@ impl GuideAssignStore {
 
     // --- Read-only fact projections ----------------------------------------
 
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) fn mixed_identity(self) -> u64 {
+        self.epoch.get().current()
+    }
+
     pub(crate) fn channel_name(self) -> Option<String> {
         self.read(|picker| picker.subject().name.clone())
     }
@@ -346,16 +351,22 @@ impl GuideAssignStore {
         self.ports.try_with(|ports| Rc::clone(&ports.keyboard))
     }
 
+    fn advance_epoch(self) -> Option<u64> {
+        let mut epoch = self.epoch.try_get()?;
+        let request = epoch.advance();
+        self.epoch.try_set(epoch).then_some(request)
+    }
+
     fn next_request(self) -> u64 {
-        self.epoch.try_with(|epoch| epoch.advance()).unwrap_or(0)
+        self.advance_epoch().unwrap_or(0)
     }
 
     fn is_current(self, request: u64) -> bool {
-        self.epoch.try_with(|current| current.current()) == Some(request)
+        self.epoch.try_get().map(|current| current.current()) == Some(request)
     }
 
     fn is_alive(self) -> bool {
-        self.epoch.try_with(|_| ()).is_some()
+        self.epoch.try_get().is_some()
     }
 
     fn is_typing_untracked(self) -> bool {

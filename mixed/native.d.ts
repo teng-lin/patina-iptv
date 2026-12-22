@@ -1,4 +1,4 @@
-import type { ComponentHostProps, JSX } from "nsh";
+import type { ComponentHostProps, ImageAsset, JSX } from "nsh";
 
 /** A value Rust owns, read by calling it (tracked). */
 export interface Accessor<T> {
@@ -52,12 +52,224 @@ export interface BackupRow {
   action: number;
 }
 
+export interface ChooserChoice {
+  index: number;
+  label: string;
+  checked: boolean;
+  disabled: boolean;
+  focused: boolean;
+  isAction: boolean;
+}
+
+export interface ChooserCommand {
+  surface: number;
+  mount: number;
+  revision: number;
+  index: number;
+  leave: boolean;
+}
+
+export interface ChooserFrame {
+  surface: number;
+  mount: number;
+  revision: number;
+  rows: (ChooserChoice)[];
+  rowHeight: number;
+  rowGap: number;
+  rowInset: number;
+  fontSize: number;
+}
+
 export interface Command {
   surface: number;
   mount: number;
   version: number;
   action: number;
   input: string;
+}
+
+export interface CustomGroupsAction {
+  action: number;
+  id: string;
+  label: string;
+  focused: boolean;
+  background: string;
+  color: string;
+}
+
+export interface CustomGroupsCommand {
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface CustomGroupsFrame {
+  mount: number;
+  version: number;
+  title: string;
+  caption: string;
+  status: string;
+  summary: string;
+  close?: string | null;
+  font: string;
+  titleSize: number;
+  captionSize: number;
+  bodySize: number;
+  summarySize: number;
+  itemSize: number;
+  buttonSize: number;
+  gap: number;
+  rowHeight: number;
+  rowMargin: number;
+  rowPadding: number;
+  actionsHeight: number;
+  closeHeight: number;
+  closePadding: number;
+  closeBackground: string;
+  radius: number;
+  text: string;
+  secondary: string;
+  actions: (CustomGroupsAction)[];
+}
+
+export interface DescriptionCommand {
+  surface: number;
+  mount: number;
+  version: number;
+}
+
+export interface DescriptionFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  title: string;
+  subtitle: string;
+  body: string;
+  canRecord: boolean;
+  recordLabel: string;
+  scale: number;
+  titleTextSize: number;
+  subtitleTextSize: number;
+  bodyTextSize: number;
+  buttonTextSize: number;
+  panelBg: string;
+}
+
+export interface DeviceSyncAction {
+  id: string;
+  title: string;
+  primary: boolean;
+  focused: boolean;
+  disabled: boolean;
+  action: number;
+}
+
+export interface DeviceSyncCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface DeviceSyncFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  covered: boolean;
+  kicker: string;
+  title: string;
+  subtitle: string;
+  warning: string;
+  warningTestId: string;
+  rows: (DeviceSyncRow)[];
+  actions: (DeviceSyncAction)[];
+  panelBg: string;
+  altBg: string;
+  accentLight: string;
+  textFactor: number;
+}
+
+export interface DeviceSyncRow {
+  id: string;
+  title: string;
+  subtitle: string;
+  value: string;
+  note: string;
+  focused: boolean;
+  disabled: boolean;
+  action: number;
+}
+
+export interface DialogButton {
+  id: string;
+  label: string;
+  background: string;
+  color: string;
+  focused: boolean;
+  disabled: boolean;
+}
+
+export interface DialogCommand {
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface DialogFrame {
+  mount: number;
+  version: number;
+  title: string;
+  body: string;
+  fontFamily: string;
+  titleSize: number;
+  titleColor: string;
+  titleMedium: boolean;
+  bodySize: number;
+  bodyColor: string;
+  buttonSize: number;
+  buttonHeight: number;
+  buttonPadding: number;
+  buttonRadius: number;
+  gap: number;
+  actionGap: number;
+  actionTop: number;
+  buttons: (DialogButton)[];
+}
+
+export interface FavoritesButton {
+  action: number;
+  label: string;
+  focused: boolean;
+}
+
+export interface FavoritesCommand {
+  surface: number;
+  mount: number;
+  revision: number;
+  action: number;
+}
+
+export interface FavoritesConfirmation {
+  title: string;
+  message: string;
+  buttons: (FavoritesButton)[];
+}
+
+export interface FavoritesFrame {
+  surface: number;
+  mount: number;
+  revision: number;
+  title: string;
+  hint: string;
+  toolbar: (FavoritesButton)[];
+  confirmation?: FavoritesConfirmation | null;
+  scale: number;
+  titleSize: number;
+  bodySize: number;
+  captionSize: number;
+  buttonSize: number;
 }
 
 export interface Frame {
@@ -89,6 +301,44 @@ export interface Frame {
   message: string;
   range: string;
   save: string;
+}
+
+export interface GuideHeaderCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface GuideHeaderFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  visible: boolean;
+  accentColor: string;
+  rulerDateColor: string;
+  gameTitle: string;
+  gameNotice: string;
+  channelName: string;
+  favorite: boolean;
+  programTitle: string;
+  sourceLabel: string;
+  timeSpan: string;
+  timeLeft: string;
+  live: boolean;
+  progressPct: number;
+  description: string;
+  menuLabel: string;
+  openMenu: number;
+  rulerDateTime: string;
+  rulerNowLabel: string;
+  rulerNow: number;
+  empty: boolean;
+  emptyMessage: string;
+  emptyActionId: string;
+  emptyActionLabel: string;
+  emptyActionFocused: boolean;
+  emptyAction: number;
 }
 
 export interface GuideInspectCommand {
@@ -218,6 +468,123 @@ export interface Item {
   delete: number;
 }
 
+export interface MenuCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+  context: boolean;
+}
+
+export interface MenuFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  playlist: boolean;
+  fixedHeading: string;
+  rows: (MenuRowFrame)[];
+  scale: number;
+  titleTextSize: number;
+  sectionTextSize: number;
+  itemTextSize: number;
+  captionTextSize: number;
+  altBg: string;
+  accent: string;
+}
+
+export interface MenuRowFrame {
+  action: number;
+  hasAction: boolean;
+  hasContext: boolean;
+  isHeading: boolean;
+  info: boolean;
+  enabled: boolean;
+  focused: boolean;
+  hasCheckbox: boolean;
+  checked: boolean;
+  wraps: boolean;
+  title: string;
+  subtitle: string;
+}
+
+export interface OrganizationCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+  input: string;
+  edited: boolean;
+}
+
+export interface OrganizationControl {
+  label: string;
+  action: number;
+  focused: boolean;
+}
+
+export interface OrganizationFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  placement: string;
+  title: string;
+  caption: string;
+  scope: string;
+  empty: string;
+  visibility: string;
+  close?: OrganizationControl | null;
+  controls: (OrganizationControl)[];
+  modal: string;
+  modalTitle: string;
+  choices: (OrganizationControl)[];
+  dismiss: number;
+  initial: string;
+  nameGeneration: string;
+  placeholder: string;
+  nameSave?: OrganizationControl | null;
+  nameCancel?: OrganizationControl | null;
+  commitRequest: number;
+  panelBg: string;
+  altBg: string;
+  accent: string;
+  scale: number;
+  titleSize: number;
+  captionSize: number;
+  buttonSize: number;
+}
+
+export interface PickerAction {
+  action: number;
+  title: string;
+  detail: string;
+  current: boolean;
+  focused: boolean;
+  disabled: boolean;
+}
+
+export interface PickerChromeCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface PickerChromeFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  scale: number;
+  textScale: number;
+  accent: string;
+  title: string;
+  info: string;
+  hint: string;
+  currentLabel: string;
+  actions: (PickerAction)[];
+}
+
 export interface PlaylistsActionItem {
   id: string;
   title: string;
@@ -272,6 +639,40 @@ export interface PlaylistsFrame {
   sheetActions: (PlaylistsActionItem)[];
 }
 
+export interface RailCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface RailFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  expanded: boolean;
+  gap: number;
+  margin: number;
+  padding: number;
+  radius: number;
+  iconSize: number;
+  textSize: number;
+  fontFamily: string;
+  rows: (RailRow)[];
+}
+
+export interface RailRow {
+  action: number;
+  label: string;
+  icon: string | ImageAsset;
+  bottom: boolean;
+  selected: boolean;
+  color: string;
+  background: string;
+  height: number;
+  sideMargin: number;
+}
+
 export interface RecordingsActionItem {
   id: string;
   title: string;
@@ -302,6 +703,43 @@ export interface RecordingsFrame {
   focusedStatus: string;
   focusedBusy: boolean;
   actions: (RecordingsActionItem)[];
+}
+
+export interface RemoteEditorCommand {
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface RemoteEditorFrame {
+  mount: number;
+  version: number;
+  open: boolean;
+  title: string;
+  closeLabel: string;
+  closeAction: number;
+  caption: string;
+  status: string;
+  rows: (RemoteEditorRowFrame)[];
+  confirmOpen: boolean;
+  confirmQuestion: string;
+  confirmCancelLabel: string;
+  confirmAcceptLabel: string;
+  confirmAcceptFocused: boolean;
+  confirmCancelAction: number;
+  confirmAcceptAction: number;
+  scale: number;
+  titleTextSize: number;
+  bodyTextSize: number;
+  captionTextSize: number;
+  rowTextSize: number;
+}
+
+export interface RemoteEditorRowFrame {
+  id: string;
+  label: string;
+  focused: boolean;
+  action: number;
 }
 
 export interface SearchChoice {
@@ -432,13 +870,27 @@ export interface WizardRow {
 }
 
 export interface MixedRootProps extends ComponentHostProps {
+  customGroups?: JSX.Element;
   guide?: JSX.Element;
+  guideHeaderDetails?: JSX.Element;
+  guideRulerLabel?: JSX.Element;
+  guideEmptyState?: JSX.Element;
+  peerGuideHeaderDetails?: JSX.Element;
+  peerGuideRulerLabel?: JSX.Element;
+  peerGuideEmptyState?: JSX.Element;
+  peerGuideHeaderDetails2?: JSX.Element;
+  peerGuideRulerLabel2?: JSX.Element;
+  peerGuideEmptyState2?: JSX.Element;
+  peerGuideHeaderDetails3?: JSX.Element;
+  peerGuideRulerLabel3?: JSX.Element;
+  peerGuideEmptyState3?: JSX.Element;
   channels?: JSX.Element;
+  rail?: JSX.Element;
+  peerRail?: JSX.Element;
+  peerRail2?: JSX.Element;
+  peerRail3?: JSX.Element;
   sports?: JSX.Element;
-  guideInspect?: JSX.Element;
-  peerGuideInspect?: JSX.Element;
-  peerGuideInspect2?: JSX.Element;
-  peerGuideInspect3?: JSX.Element;
+  renderGuideInspect?: (value: GuideInspectFrame) => JSX.Element;
   guideSources?: JSX.Element;
   guideSourcesModal?: JSX.Element;
   peerGuideSources?: JSX.Element;
@@ -451,36 +903,81 @@ export interface MixedRootProps extends ComponentHostProps {
   peerRecordings?: JSX.Element;
   peerRecordings2?: JSX.Element;
   peerRecordings3?: JSX.Element;
+  guideAssignTitle?: JSX.Element;
+  guideAssignActions?: JSX.Element;
+  guideAssignPeerTitle?: JSX.Element;
+  guideAssignPeerActions?: JSX.Element;
+  guideAssignPeer2Title?: JSX.Element;
+  guideAssignPeer2Actions?: JSX.Element;
+  guideAssignPeer3Title?: JSX.Element;
+  guideAssignPeer3Actions?: JSX.Element;
+  channelPickerTitle?: JSX.Element;
+  channelPickerActions?: JSX.Element;
+  channelPickerPeerTitle?: JSX.Element;
+  channelPickerPeerActions?: JSX.Element;
+  channelPickerPeer2Title?: JSX.Element;
+  channelPickerPeer2Actions?: JSX.Element;
+  channelPickerPeer3Title?: JSX.Element;
+  channelPickerPeer3Actions?: JSX.Element;
   settings?: JSX.Element;
   peerSettings?: JSX.Element;
   peerSettings2?: JSX.Element;
   peerSettings3?: JSX.Element;
   backup?: JSX.Element;
-  searchTitle?: JSX.Element;
-  searchControls?: JSX.Element;
-  searchHint?: JSX.Element;
-  searchHistory?: JSX.Element;
-  searchResults?: JSX.Element;
-  peerSearchTitle?: JSX.Element;
-  peerSearchControls?: JSX.Element;
-  peerSearchHint?: JSX.Element;
-  peerSearchHistory?: JSX.Element;
-  peerSearchResults?: JSX.Element;
-  peerSearchTitle2?: JSX.Element;
-  peerSearchControls2?: JSX.Element;
-  peerSearchHint2?: JSX.Element;
-  peerSearchHistory2?: JSX.Element;
-  peerSearchResults2?: JSX.Element;
-  peerSearchTitle3?: JSX.Element;
-  peerSearchControls3?: JSX.Element;
-  peerSearchHint3?: JSX.Element;
-  peerSearchHistory3?: JSX.Element;
-  peerSearchResults3?: JSX.Element;
+  deviceSync?: JSX.Element;
+  favoritesHeader?: JSX.Element;
+  favoritesMenu?: JSX.Element;
+  peerFavoritesHeader?: JSX.Element;
+  peerFavoritesMenu?: JSX.Element;
+  peerFavoritesHeader2?: JSX.Element;
+  peerFavoritesMenu2?: JSX.Element;
+  peerFavoritesHeader3?: JSX.Element;
+  peerFavoritesMenu3?: JSX.Element;
+  renderSearchTitle?: (value: SearchHeaderFrame) => JSX.Element;
+  renderSearchControls?: (value: SearchHeaderFrame) => JSX.Element;
+  renderSearchHint?: (value: SearchHeaderFrame) => JSX.Element;
+  renderSearchHistory?: (value: SearchHeaderFrame) => JSX.Element;
+  renderSearchResults?: (value: SearchHeaderFrame) => JSX.Element;
+  chooserItems?: JSX.Element;
+  leaveItems?: JSX.Element;
+  peerChooserItems?: JSX.Element;
+  peerLeaveItems?: JSX.Element;
+  peerChooserItems2?: JSX.Element;
+  peerLeaveItems2?: JSX.Element;
+  peerChooserItems3?: JSX.Element;
+  peerLeaveItems3?: JSX.Element;
   updatesNotes?: JSX.Element;
   guideRepair?: JSX.Element;
   playlists?: JSX.Element;
   playlistsModal?: JSX.Element;
+  remoteEditor?: JSX.Element;
   wizard?: JSX.Element;
+  quitDialog?: JSX.Element;
+  recoveryDialog?: JSX.Element;
+  organizationHeader?: JSX.Element;
+  organizationControls?: JSX.Element;
+  organizationModal?: JSX.Element;
+  peerOrganizationHeader?: JSX.Element;
+  peerOrganizationControls?: JSX.Element;
+  peerOrganizationModal?: JSX.Element;
+  peerOrganizationHeader2?: JSX.Element;
+  peerOrganizationControls2?: JSX.Element;
+  peerOrganizationModal2?: JSX.Element;
+  peerOrganizationHeader3?: JSX.Element;
+  peerOrganizationControls3?: JSX.Element;
+  peerOrganizationModal3?: JSX.Element;
+  menu?: JSX.Element;
+  playlistMenu?: JSX.Element;
+  description?: JSX.Element;
+  peerMenu?: JSX.Element;
+  peerPlaylistMenu?: JSX.Element;
+  peerDescription?: JSX.Element;
+  peerMenu2?: JSX.Element;
+  peerPlaylistMenu2?: JSX.Element;
+  peerDescription2?: JSX.Element;
+  peerMenu3?: JSX.Element;
+  peerPlaylistMenu3?: JSX.Element;
+  peerDescription3?: JSX.Element;
 }
 
 export declare const MixedRoot: ((props: MixedRootProps) => JSX.Element);
@@ -502,8 +999,51 @@ export interface BackupPilotModule {
 
 export declare const BackupPilot: BackupPilotModule;
 
+export interface ChooserPilotModule {
+  frame(surface: number, leave: boolean): Promise<Accessor<ChooserFrame>>;
+  select(command: ChooserCommand): void;
+}
+
+export declare const ChooserPilot: ChooserPilotModule;
+
+export interface CustomGroupsPilotModule {
+  frame(): Promise<Accessor<CustomGroupsFrame>>;
+  send(command: CustomGroupsCommand): void;
+}
+
+export declare const CustomGroupsPilot: CustomGroupsPilotModule;
+
+export interface DeviceSyncPilotModule {
+  frame(surface: number): Promise<Accessor<DeviceSyncFrame>>;
+  send(command: DeviceSyncCommand): void;
+}
+
+export declare const DeviceSyncPilot: DeviceSyncPilotModule;
+
+export interface DialogPilotModule {
+  quitFrame(): Promise<Accessor<DialogFrame>>;
+  recoveryFrame(): Promise<Accessor<DialogFrame>>;
+  sendQuit(command: DialogCommand): void;
+  sendRecovery(command: DialogCommand): void;
+}
+
+export declare const DialogPilot: DialogPilotModule;
+
+export interface FavoritesPilotModule {
+  frame(surface: number): Promise<Accessor<FavoritesFrame>>;
+  send(command: FavoritesCommand): void;
+}
+
+export declare const FavoritesPilot: FavoritesPilotModule;
+
+export interface GuideHeaderPilotModule {
+  frame(surface: number): Promise<Accessor<GuideHeaderFrame>>;
+  send(command: GuideHeaderCommand): void;
+}
+
+export declare const GuideHeaderPilot: GuideHeaderPilotModule;
+
 export interface GuideInspectPilotModule {
-  frame(surface: number): Promise<Accessor<GuideInspectFrame>>;
   send(command: GuideInspectCommand): void;
 }
 
@@ -523,12 +1063,47 @@ export interface GuideSourcesPilotModule {
 
 export declare const GuideSourcesPilot: GuideSourcesPilotModule;
 
+export interface MenuPilotModule {
+  menuFrame(surface: number): Promise<Accessor<MenuFrame>>;
+  playlistMenuFrame(surface: number): Promise<Accessor<MenuFrame>>;
+  descriptionFrame(surface: number): Promise<Accessor<DescriptionFrame>>;
+  sendMenu(command: MenuCommand): void;
+  sendPlaylistMenu(command: MenuCommand): void;
+  recordDescription(command: DescriptionCommand): void;
+}
+
+export declare const MenuPilot: MenuPilotModule;
+
+export interface OrganizationPilotModule {
+  frame(surface: number): Promise<Accessor<OrganizationFrame>>;
+  send(command: OrganizationCommand): void;
+  submit(command: OrganizationCommand): void;
+}
+
+export declare const OrganizationPilot: OrganizationPilotModule;
+
+export interface PickerChromeModule {
+  guideFrame(surface: number): Promise<Accessor<PickerChromeFrame>>;
+  channelFrame(surface: number): Promise<Accessor<PickerChromeFrame>>;
+  guideSend(command: PickerChromeCommand): void;
+  channelSend(command: PickerChromeCommand): void;
+}
+
+export declare const PickerChrome: PickerChromeModule;
+
 export interface PlaylistsPilotModule {
   frame(surface: number): Promise<Accessor<PlaylistsFrame>>;
   send(command: PlaylistsCommand): void;
 }
 
 export declare const PlaylistsPilot: PlaylistsPilotModule;
+
+export interface RailPilotModule {
+  frame(surface: number): Promise<Accessor<RailFrame>>;
+  press(command: RailCommand): void;
+}
+
+export declare const RailPilot: RailPilotModule;
 
 export interface RecordingsPilotModule {
   frame(surface: number): Promise<Accessor<RecordingsFrame>>;
@@ -537,8 +1112,14 @@ export interface RecordingsPilotModule {
 
 export declare const RecordingsPilot: RecordingsPilotModule;
 
+export interface RemoteEditorPilotModule {
+  frame(): Promise<Accessor<RemoteEditorFrame>>;
+  send(command: RemoteEditorCommand): void;
+}
+
+export declare const RemoteEditorPilot: RemoteEditorPilotModule;
+
 export interface SearchPilotModule {
-  frame(surface: number): Promise<Accessor<SearchHeaderFrame>>;
   send(command: SearchCommand): void;
 }
 

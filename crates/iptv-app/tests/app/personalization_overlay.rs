@@ -326,18 +326,43 @@ fn a_host_that_asks_before_leaving_confirms_back_on_the_welcome_screen() {
         ..nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
     };
     config.environment.idiom = nsh_core::platform::Idiom::Tv;
-    let mut app = crate::headless::Headless::start_controlled(config).unwrap();
+    let mut app =
+        crate::headless::Headless::start_controlled(crate::headless::settings_config(config))
+            .unwrap();
+    let lab = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let dialog = "id:leave-panel >> text:Close Patina?";
+    let no = "id:leave-items >> role:button[/^No$/]";
+    let yes = "id:leave-items >> role:button[/^Yes$/]";
+    let ask = |app: &mut crate::headless::Headless| {
+        step(app.back());
+        step(app.wait_for(dialog));
+        if lab {
+            step(app.wait_for("id:leave-panel >> id:tsx-chooser-items"));
+        }
+    };
+    let gone = |app: &mut crate::headless::Headless| {
+        step(app.wait_for_gone(dialog, Duration::from_secs(2)));
+    };
     step(app.wait_for("id:wizard-welcome"));
+    ask(&mut app);
+    if lab {
+        step(app.press_key("left"));
+        step(app.wait_for("id:leave-items >> id:tsx-chooser-focused >> text:No"));
+    }
+    step(app.press(no));
+    gone(&mut app);
+    assert_eq!(LEFT.load(Ordering::SeqCst), 0);
+    ask(&mut app);
     step(app.back());
-    step(app.wait_for("id:leave-panel >> text:Close Patina?"));
-    step(app.back());
-    step(app.wait_for_gone("text:Close Patina?", Duration::from_secs(2)));
+    gone(&mut app);
     step(app.wait_for("id:wizard-welcome"));
     assert_eq!(LEFT.load(Ordering::SeqCst), 0);
-    step(app.back());
-    step(app.wait_for("id:leave-panel >> text:Close Patina?"));
+    ask(&mut app);
     step(app.press_key("down"));
-    step(app.press_key("enter"));
-    step(app.wait_for_gone("text:Close Patina?", Duration::from_secs(2)));
+    if lab {
+        step(app.wait_for("id:leave-items >> id:tsx-chooser-focused >> text:Yes"));
+    }
+    step(app.press(yes));
+    gone(&mut app);
     assert_eq!(LEFT.load(Ordering::SeqCst), 1);
 }

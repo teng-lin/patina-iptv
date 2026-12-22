@@ -161,6 +161,10 @@ const WHITE: u32 = 0xFFFFFF;
 /// A button's fill at rest.
 const BUTTON_ALPHA: u8 = RESTING_ALPHA * 2;
 
+pub(crate) fn button_resting_fill() -> Rgba {
+    tint(WHITE, BUTTON_ALPHA)
+}
+
 /// Secondary text's color (descriptions, hints, headings).
 pub fn secondary() -> Rgba {
     Mark::Plain.secondary()
@@ -243,10 +247,7 @@ pub(crate) fn button_kit(
         .items_center()
         .justify_center()
         .rounded(px(RADIUS))
-        .bg(move || match mark() {
-            Mark::Focused => Mark::Focused.bg(),
-            _ => tint(WHITE, BUTTON_ALPHA),
-        })
+        .bg(move || button_fill(kit, mark(), false))
         .on_press(move || {
             touch.notify();
             on_press();
@@ -258,6 +259,14 @@ pub(crate) fn button_kit(
                 .max_w(percentage(1.0))
                 .text_center(),
         )
+}
+
+pub(crate) fn button_fill(kit: crate::kit::facts::Kit, mark: Mark, primary: bool) -> Rgba {
+    match mark {
+        Mark::Focused => Mark::Focused.bg(),
+        _ if primary => rgb(kit.with_theme(|theme| theme.accent.main)),
+        _ => button_resting_fill(),
+    }
 }
 
 /// Primary action button styled with the theme accent color.
@@ -282,10 +291,7 @@ pub(crate) fn primary_button_kit(
         .items_center()
         .justify_center()
         .rounded(px(RADIUS))
-        .bg(move || match mark() {
-            Mark::Focused => Mark::Focused.bg(),
-            _ => rgb(kit.with_theme(|theme| theme.accent.main)),
-        })
+        .bg(move || button_fill(kit, mark(), true))
         .on_press(move || {
             touch.notify();
             on_press();

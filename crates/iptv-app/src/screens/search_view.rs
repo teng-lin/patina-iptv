@@ -68,18 +68,20 @@ fn compact_header(size: Scale) -> bool {
 
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Copy)]
-pub(crate) struct SearchSlots {
-    pub(crate) title: Prop<Option<Slot>>,
-    pub(crate) controls: Prop<Option<Slot>>,
-    pub(crate) hint: Prop<Option<Slot>>,
-    pub(crate) history: Prop<Option<Slot>>,
-    pub(crate) results: Prop<Option<Slot>>,
+pub(crate) struct SearchRenderers {
+    pub(crate) title: Prop<Option<Renderer<model::SearchHeaderFrame>>>,
+    pub(crate) controls: Prop<Option<Renderer<model::SearchHeaderFrame>>>,
+    pub(crate) hint: Prop<Option<Renderer<model::SearchHeaderFrame>>>,
+    pub(crate) history: Prop<Option<Renderer<model::SearchHeaderFrame>>>,
+    pub(crate) results: Prop<Option<Renderer<model::SearchHeaderFrame>>>,
 }
 
 #[derive(Clone, Copy, Default)]
 struct Chrome {
     #[cfg(feature = "mixed-screens")]
-    slots: Option<SearchSlots>,
+    renderers: Option<SearchRenderers>,
+    #[cfg(feature = "mixed-screens")]
+    frame: Option<Memo<model::SearchHeaderFrame>>,
 }
 
 #[derive(Clone, Copy)]
@@ -91,20 +93,127 @@ enum Part {
     Results,
 }
 
+#[cfg(feature = "mixed-screens")]
+#[derive(PartialEq)]
+enum PartSlice {
+    Title(u32, u32, String, u32),
+    Hint(u32, u32, String, u32),
+    History(u32, u32, String, u32),
+    Controls(
+        u32,
+        u32,
+        u32,
+        u32,
+        u32,
+        Option<model::SearchChoice>,
+        Option<model::SearchChoice>,
+    ),
+    Results {
+        surface: u32,
+        mount: u32,
+        revision: u32,
+        status: String,
+        accent: String,
+        scale: u32,
+        button_text_size: u32,
+        caption_text_size: u32,
+        compact: bool,
+        tabs: Vec<model::SearchChoice>,
+        filter: Option<model::SearchChoice>,
+    },
+}
+
+#[cfg(feature = "mixed-screens")]
+impl PartSlice {
+    fn stamp(&self) -> (u32, u32) {
+        match *self {
+            Self::Title(s, m, ..)
+            | Self::Hint(s, m, ..)
+            | Self::History(s, m, ..)
+            | Self::Controls(s, m, ..)
+            | Self::Results {
+                surface: s,
+                mount: m,
+                ..
+            } => (s, m),
+        }
+    }
+}
+
 impl Chrome {
     fn place<E: IntoElement>(self, _part: Part, native: impl Fn() -> E + 'static) -> AnyElement {
         #[cfg(feature = "mixed-screens")]
-        if let Some(slots) = self.slots {
-            let slot = match _part {
-                Part::Title => slots.title,
-                Part::Controls => slots.controls,
-                Part::Hint => slots.hint,
-                Part::History => slots.history,
-                Part::Results => slots.results,
+        if let (Some(renderers), Some(frame)) = (self.renderers, self.frame) {
+            let (render, tag) = match _part {
+                Part::Title => (renderers.title, "title"),
+                Part::Controls => (renderers.controls, "controls"),
+                Part::Hint => (renderers.hint, "hint"),
+                Part::History => (renderers.history, "history"),
+                Part::Results => (renderers.results, "results"),
             };
+            // Memoize per-part frame equality so typing a query does not re-render
+            // unrelated chrome fragments (title, hint, history) in JS.
+            let part_ready = computed(move || {
+                frame.with(|f| {
+                    if f.mount == 0 {
+                        return None;
+                    }
+                    Some(match _part {
+                        Part::Title => PartSlice::Title(
+                            f.surface,
+                            f.mount,
+                            f.title.clone(),
+                            f.title_text_size.to_bits(),
+                        ),
+                        Part::Hint => PartSlice::Hint(
+                            f.surface,
+                            f.mount,
+                            f.hint.clone(),
+                            f.caption_text_size.to_bits(),
+                        ),
+                        Part::History => PartSlice::History(
+                            f.surface,
+                            f.mount,
+                            f.history.clone(),
+                            f.section_text_size.to_bits(),
+                        ),
+                        Part::Controls => PartSlice::Controls(
+                            f.surface,
+                            f.mount,
+                            f.revision,
+                            f.scale.to_bits(),
+                            f.button_text_size.to_bits(),
+                            f.clear.clone(),
+                            f.close.clone(),
+                        ),
+                        Part::Results => PartSlice::Results {
+                            surface: f.surface,
+                            mount: f.mount,
+                            revision: f.revision,
+                            status: f.status.clone(),
+                            accent: f.accent.clone(),
+                            scale: f.scale.to_bits(),
+                            button_text_size: f.button_text_size.to_bits(),
+                            caption_text_size: f.caption_text_size.to_bits(),
+                            compact: f.compact,
+                            tabs: f.tabs.clone(),
+                            filter: f.filter.clone(),
+                        },
+                    })
+                })
+            });
             return when(
-                move || slot.get().is_some(),
-                move || slot.place(|host| host.min_w(px(0.0))),
+                move || render.get().is_some(),
+                move || {
+                    view().min_w(px(0.0)).child(dynamic(move || {
+                        let render = render.get()?;
+                        let (surface, mount) =
+                            part_ready.with(|s| s.as_ref().map(PartSlice::stamp))?;
+                        let f = frame.get_untracked();
+                        let key = format!("search-{tag}:{surface}:{mount}");
+                        Some(render.render(key, f))
+                    }))
+                },
             )
             .otherwise(native)
             .into_element();
@@ -127,27 +236,27 @@ pub(crate) fn layer(
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    slots: Option<SearchSlots>,
-    bind: impl Fn(model::HeaderModel) + Copy + 'static,
+    renderers: Option<SearchRenderers>,
+    bind: impl Fn(model::HeaderModel) -> Memo<model::SearchHeaderFrame> + Copy + 'static,
     store: SearchStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    let Some(slots) = slots else {
+    let Some(renderers) = renderers else {
         return layer(store, kit, touch, covered).into_element();
     };
     when(
         move || store.is_open(),
         move || {
             let size = Scale::new();
-            bind(model::HeaderModel::new(
+            let frame = bind(model::HeaderModel::new(
                 store,
                 touch,
                 computed(covered),
                 model::Affordances {
-                    controls: computed(move || slots.controls.get().is_some()),
-                    results: computed(move || slots.results.get().is_some()),
+                    controls: computed(move || renderers.controls.get().is_some()),
+                    results: computed(move || renderers.results.get().is_some()),
                     back: computed(move || kit.back_controls()),
                 },
                 computed(move || model::HeaderLayout {
@@ -167,7 +276,10 @@ pub(crate) fn mixed_layer(
                 touch,
                 covered,
                 size,
-                Chrome { slots: Some(slots) },
+                Chrome {
+                    renderers: Some(renderers),
+                    frame: Some(frame),
+                },
             )
         },
     )

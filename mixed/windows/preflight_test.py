@@ -276,6 +276,66 @@ class WindowsPreflightTests(unittest.TestCase):
             dep.unlink()
             inspect("requires --dep-info")
 
+    def test_screens_release_requires_distinct_bundle_and_bridge_dependencies(self) -> None:
+        from mixed.build_desktop import SCREENS_BRIDGE_DEPS
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            compiled = VALID_DESKTOP_BUNDLE + b' "tsx-root-mixed-screens-v1";'
+            stage, pin, bundle, dep = self._build_synthetic_stage(root, bundle_bytes=compiled)
+            assert dep is not None
+            original = dep.read_text()
+            dep.write_text(original.rstrip() + " " + " ".join(
+                "C:/src/crates/iptv-app/src" + suffix for suffix in SCREENS_BRIDGE_DEPS
+            ) + "\n")
+            manifest = root / "artifact.json"
+            release = {
+                "profile": "release", "opt_level": "3", "debug_assertions": False,
+                "features": ["mixed-ui", "mixed-screens"], "entry": "mixed/Lab.tsx",
+                "binary": "patina.exe", "binary_sha256": _sha((stage / "Patina.exe").read_bytes()),
+                "bundle_sha256": _sha(compiled),
+            }
+            manifest.write_text(json.dumps(release))
+
+            def inspect(**kwargs):
+                return preflight.inspect_stage(stage, pin, REAL_ICO, screens=True,
+                    bundle_path=bundle, dep_info_path=dep, **kwargs)
+
+            # Use the real source tree used by the Windows workflow, not a
+            # synthetic directory invented by the inspector's source list.
+            self.assertEqual(inspect(release_artifact_path=manifest,
+                                     tsx_source_dir=REPO_ROOT / "mixed"), [])
+            source_copy = root / "sources"
+            source_copy.mkdir()
+            for source in (REPO_ROOT / "mixed").glob("*.ts*"):
+                if source.is_file():
+                    shutil.copy2(source, source_copy / source.name)
+            for name in ("LibraryPanel.tsx", "PickerChrome.tsx", "GuideHeader.tsx"):
+                with self.subTest(missing_source=name):
+                    (source_copy / name).unlink()
+                    self.assertIn(f"missing desktop TSX source file: {name}", inspect(
+                        release_artifact_path=manifest, tsx_source_dir=source_copy,
+                    ))
+                    shutil.copy2(REPO_ROOT / "mixed" / name, source_copy / name)
+            self.assertTrue(inspect())
+            full_deps = dep.read_text()
+            dep.write_text(full_deps.replace("C:/src/crates/iptv-app/src/shell/mixed/updates.rs", ""))
+            self.assertTrue(any("updates.rs" in e for e in inspect(release_artifact_path=manifest)))
+            dep.write_text(full_deps)
+            release["features"] = ["mixed-ui"]
+            manifest.write_text(json.dumps(release))
+            self.assertTrue(any("mixed-screens" in e for e in inspect(release_artifact_path=manifest)))
+            release["features"] = ["mixed-ui", "mixed-screens"]
+            manifest.write_text(json.dumps(release))
+            assert bundle is not None
+            bundle.write_bytes(compiled + b' "tsx-root-mixed-ui-v1";')
+            self.assertTrue(any("root marker" in e for e in inspect(release_artifact_path=manifest)))
+            bundle.write_bytes(compiled)
+            dep.write_text(original)
+            self.assertTrue(any("screens bridge" in e for e in inspect(release_artifact_path=manifest)))
+            self.assertIn("Rust-native/rollback Patina.exe still embeds TSX bundle bytes",
+                preflight.inspect_stage(stage, pin, REAL_ICO, bundle_path=bundle, dep_info_path=dep))
+
     def test_negative_control_missing_angle_dll_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             stage, pin, _, _ = self._build_synthetic_stage(Path(tmp))

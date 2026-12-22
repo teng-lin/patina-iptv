@@ -36,6 +36,8 @@ pub(crate) struct OrgViewMeta {
     pub(crate) is_desktop: bool,
     pub(crate) is_top_overlay: bool,
     pub(crate) panel_scope_name: String,
+    #[cfg(feature = "mixed-screens")]
+    pub(crate) opening: u64,
 }
 
 /// Narrow runtime/host/settings port for [`OrganizationStore`].
@@ -1447,6 +1449,8 @@ impl OrganizationStore {
             is_desktop: port.is_desktop(),
             is_top_overlay: (hooks.is_top_overlay)(),
             panel_scope_name,
+            #[cfg(feature = "mixed-screens")]
+            opening: self.current_epoch(),
         }
     }
 }
