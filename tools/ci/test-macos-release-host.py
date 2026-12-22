@@ -150,7 +150,7 @@ class MacosReleaseHost(unittest.TestCase):
                 "debug_assertions": False,
                 "opt_level": "3",
                 "entry": "mixed/Lab.tsx",
-                "features": ["mixed-ui", "mixed-screens"],
+                "features": ["mixed-screens"],
                 "binary": self.exe_name,
                 "binary_sha256": HOST.sha256_file(candidate),
                 "bundle_sha256": HOST.sha256_file(self.evidence / "bundle.js"),
@@ -179,7 +179,7 @@ class MacosReleaseHost(unittest.TestCase):
         manifest_path = self.evidence / "artifact.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         for bad in (
-            {"features": ["mixed-ui", "mixed-screens", "test-support"]},
+            {"features": ["mixed-screens", "test-support"]},
             {"entry": "mixed/App.tsx"},
             {"profile": "debug"},
             {"binary_sha256": "wrong"},
@@ -397,7 +397,7 @@ class MacosReleaseHost(unittest.TestCase):
                         json.dumps({
                             "target": {"name": "iptv-app"},
                             "executable": str(output),
-                            "features": ["mixed-ui", "mixed-screens"],
+                            "features": ["mixed-screens"],
                             "profile": {"test": False, "debug_assertions": False, "opt_level": "3"},
                         })
                         + "\n"
