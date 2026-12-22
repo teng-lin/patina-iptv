@@ -438,7 +438,7 @@ def _check_release_artifact(
         return
     try:
         verify_metadata(manifest, "patina.exe", screens=True)
-        if set(manifest["features"]) != {"mixed-ui", "mixed-screens"}:
+        if set(manifest["features"]) != {"mixed-screens"}:
             raise ValueError("Expected isolated mixed-screens release features")
     except ValueError as exc:
         errors.append(str(exc))
@@ -764,7 +764,7 @@ def inspect_installed_binary(
             if manifest is not None:
                 try:
                     verify_metadata(manifest, "patina.exe", screens=True)
-                    if set(manifest["features"]) != {"mixed-ui", "mixed-screens"}:
+                    if set(manifest["features"]) != {"mixed-screens"}:
                         raise ValueError("Expected isolated mixed-screens release features")
                 except ValueError as exc:
                     errors.append(str(exc))

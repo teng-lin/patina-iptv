@@ -31,7 +31,7 @@ fn load_bundle_source(path: &Path) -> Result<String, String> {
             path.display()
         ));
     }
-    desktop_bundle::read_verified(path, true)
+    desktop_bundle::read_verified(path)
         .map_err(|error| format!("cannot load {ENV_VAR} {}: {error}", path.display()))
 }
 

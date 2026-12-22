@@ -204,7 +204,7 @@ class WindowsPreflightTests(unittest.TestCase):
                     "profile": "release",
                     "opt_level": "3",
                     "debug_assertions": False,
-                    "features": ["mixed-ui", "mixed-screens"],
+                    "features": ["mixed-screens"],
                     "entry": "mixed/Lab.tsx",
                     "binary": "patina.exe",
                     "binary_sha256": _sha((stage / "Patina.exe").read_bytes()),
@@ -340,7 +340,7 @@ class WindowsPreflightTests(unittest.TestCase):
             manifest = root / "artifact.json"
             release = {
                 "profile": "release", "opt_level": "3", "debug_assertions": False,
-                "features": ["mixed-ui", "mixed-screens"], "entry": "mixed/Lab.tsx",
+                "features": ["mixed-screens"], "entry": "mixed/Lab.tsx",
                 "binary": "patina.exe", "binary_sha256": _sha((stage / "Patina.exe").read_bytes()),
                 "bundle_sha256": _sha(compiled),
             }
@@ -395,7 +395,7 @@ class WindowsPreflightTests(unittest.TestCase):
             release["features"] = ["mixed-ui"]
             manifest.write_text(json.dumps(release))
             self.assertTrue(any("mixed-screens" in e for e in inspect(release_artifact_path=manifest)))
-            release["features"] = ["mixed-ui", "mixed-screens"]
+            release["features"] = ["mixed-screens"]
             manifest.write_text(json.dumps(release))
             assert bundle is not None
             bundle.write_bytes(compiled + b' "tsx-root-mixed-ui-v1";')
@@ -838,7 +838,7 @@ class WindowsPreflightTests(unittest.TestCase):
                         "entry": "mixed/Lab.tsx",
                         "opt_level": "3",
                         "debug_assertions": False,
-                        "features": ["mixed-ui", "mixed-screens"],
+                        "features": ["mixed-screens"],
                         "binary": "patina.exe",
                         "bundle_sha256": _sha(VALID_SCREENS_BUNDLE),
                         "binary_sha256": _sha(screens_bytes),
