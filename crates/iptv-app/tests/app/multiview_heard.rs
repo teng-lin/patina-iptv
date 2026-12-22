@@ -273,6 +273,96 @@ fn three_tiles(app: &mut Headless, seen: &Observed) {
     );
 }
 
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command() {
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start(home, |_| {});
+    let app = &mut fixture.app;
+    let seen = fixture.seen.clone();
+    let probing = std::env::var_os("PATINA_MULTIVIEW_PROBE").is_some();
+    let mixed_menu = "id:tsx-multiview-menu";
+    let remove = "id:tsx-multiview-menu >> role:menuitem[Remove screen]";
+    let listen = "id:tsx-multiview-menu >> role:menuitem[Listen to this]";
+    let focus = "id:tsx-multiview-menu >> role:menuitem[Search and add]";
+
+    three_tiles(app, &seen);
+    let original_opens = opens(3);
+    step(app.press(&tile(5)));
+    step(
+        app.wait_until("Desk 05 selected", Duration::from_secs(5), |screen| {
+            screen
+                .accessibility_state(&tile(5))
+                .is_ok_and(|state| state.selected)
+        }),
+    );
+    only_heard(app, &seen, 3, 0, "a focus move does not take the sound");
+    step(app.press_key("enter"));
+    step(app.wait_for(listen));
+    step(app.press_key("down"));
+    step(app.wait_until(
+        "TSX menu shows native keyboard focus",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .accessibility_state(focus)
+                .is_ok_and(|state| state.selected)
+        },
+    ));
+    if probing {
+        step(app.press("id:multiview-capture"));
+        step(app.wait_for("id:multiview-captured"));
+    }
+    step(app.press(listen));
+    step(app.wait_for_gone(listen, Duration::from_secs(5)));
+    only_heard(app, &seen, 3, 1, "the TSX menu takes the sound");
+    assert_eq!(
+        opens(3),
+        original_opens,
+        "navigation and sound never reopen streams"
+    );
+
+    step(app.press_key("enter"));
+    step(app.wait_for(remove));
+    step(app.press(remove));
+    step(app.wait_for_gone(&tile(5), Duration::from_secs(5)));
+    heard_exactly(
+        app,
+        &seen,
+        &[0, 2],
+        &[0],
+        "removal returns sound to Desk 03",
+    );
+    menu(app, 7, "Add screen");
+    pick(app, 9);
+    step(app.wait_outside(
+        "the replacement has opened on surface 1",
+        Duration::from_secs(5),
+        || iptv_app::player_has_source(1) && iptv_app::player_opens(1) > original_opens[1],
+    ));
+    step(app.press_key("enter"));
+    step(app.wait_for(remove));
+    if probing {
+        step(app.press("id:multiview-replay"));
+        step(app.wait_for("id:multiview-rejected"));
+        step(app.wait_for(remove));
+        only_heard(
+            app,
+            &seen,
+            3,
+            0,
+            "replaying the old Remove keeps the replacement and sound",
+        );
+    }
+    step(app.press(remove));
+    step(app.wait_for_gone(mixed_menu, Duration::from_secs(5)));
+    step(app.wait_for_gone(&tile(9), Duration::from_secs(5)));
+    step(app.wait_for(&tile(7)));
+}
+
 #[test]
 fn returning_to_multiview_cancels_the_digit_from_the_full_screen_tile() {
     let Some(home) = isolated!() else { return };

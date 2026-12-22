@@ -1280,7 +1280,17 @@ fn ui_layers(
                 .child(player_panels::layer(panels, kit, touch, panel_actions)),
         )
         .child(crate::playback::game_check::layer(ui, kit, touch))
-        .child(multiview_view::layer(multiview, kit, touch))
+        .child(multiview_view::layer(multiview, kit, touch, move |scale| {
+            let native = move || multiview_view::menu_rows(multiview, kit, scale);
+            #[cfg(feature = "mixed-screens")]
+            if primary_surface {
+                return crate::mixed::multiview_rows(
+                    move || multiview_view::mixed_menu::Model::mount(multiview, kit, scale),
+                    native,
+                );
+            }
+            native()
+        }))
         .child({
             #[cfg(feature = "mixed-screens")]
             {

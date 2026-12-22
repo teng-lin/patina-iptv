@@ -8,6 +8,7 @@ import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { ParentalChrome } from "./Parental";
 import { Playlists } from "./Playlists";
 import { Recordings } from "./Recordings";
+import { MultiviewMenu } from "./Multiview";
 import { PlayBar } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
 import { Sports, sportsFrame } from "./Sports";
@@ -26,6 +27,7 @@ const {
   GuideInspectPilot,
   GuideRepairPilot,
   GuideSourcesPilot,
+  MultiviewPilot,
   NativeCastPinInput,
   NativeParentalBody,
   ParentalPilot,
@@ -60,6 +62,7 @@ const [
   peerGuideSources,
   peerGuideSources2,
   peerGuideSources3,
+  multiview,
   playBarMain,
   playBarPeer,
   playBarPeer2,
@@ -97,6 +100,7 @@ const [
   GuideSourcesPilot.frame(1),
   GuideSourcesPilot.frame(2),
   GuideSourcesPilot.frame(3),
+  MultiviewPilot.frame(),
   PlayBarPilot.frame(0),
   PlayBarPilot.frame(1),
   PlayBarPilot.frame(2),
@@ -184,6 +188,7 @@ mount(() => {
         peerGuideSourcesModal2={<View testID="tsx-peer-guide-sources-modal-2" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources2())}</View>}
         peerGuideSources3={<View testID="tsx-peer-guide-sources-3">{() => GuideSourcesHeader(peerGuideSources3())}</View>}
         peerGuideSourcesModal3={<View testID="tsx-peer-guide-sources-modal-3" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(peerGuideSources3())}</View>}
+        multiviewMenu={<View testID="tsx-multiview-menu">{() => MultiviewMenu(multiview())}</View>}
         playBar={<View style={{width:"100%"}}>{() => PlayBar(playBarMain())}</View>}
         peerPlayBar={<View style={{width:"100%"}}>{() => PlayBar(playBarPeer())}</View>}
         peerPlayBar2={<View style={{width:"100%"}}>{() => PlayBar(playBarPeer2())}</View>}

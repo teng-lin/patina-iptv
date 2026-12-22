@@ -12,6 +12,8 @@ mod guide_repair;
 #[cfg(feature = "mixed-screens")]
 mod guide_sources;
 #[cfg(feature = "mixed-screens")]
+mod multiview;
+#[cfg(feature = "mixed-screens")]
 mod parental;
 #[cfg(feature = "mixed-screens")]
 mod play_bar;
@@ -73,6 +75,8 @@ pub struct MixedRootProps {
     pub peer_guide_sources_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub peer_guide_sources_modal_3: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub multiview_menu: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub recordings: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -351,6 +355,7 @@ pub fn registry() -> Registry {
         .module::<playlists::PlaylistsPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
+        .module::<multiview::MultiviewPilot>()
         .module::<recordings::RecordingsPilot>()
         .module::<updates::UpdatesPilot>()
         .module::<wizard::WizardPilot>()
@@ -359,6 +364,8 @@ pub fn registry() -> Registry {
     r
 }
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) use multiview::rows as multiview_rows;
 #[cfg(feature = "mixed-screens")]
 pub(crate) use play_bar::bind as bind_play_bar;
 
@@ -578,6 +585,7 @@ mod tests {
                     "GuideInspectPilot",
                     "GuideRepairPilot",
                     "GuideSourcesPilot",
+                    "MultiviewPilot",
                     "ParentalPilot",
                     "PlayBarPilot",
                     "PlayerPanelsPilot",
