@@ -133,13 +133,8 @@ cp mixed/*.ts mixed/*.tsx mixed/tsconfig.json "$library_dir/"
 cp mixed/ios/Screens.tsx "$library_dir/ios/"
 cp mixed/android/Screens.tsx "$library_dir/android/"
 library_fallbacks=()
-android_library_fallbacks=()
 while IFS='|' read -r slot workflow selector; do
-    if [ "$slot" = renderGuideInspect ]; then
-        library_fallbacks+=(foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse)
-    else
-        library_fallbacks+=("$workflow")
-    fi
+    library_fallbacks+=("$workflow")
     sed "/^[[:space:]]*$slot={/d" mixed/Lab.tsx >"$library_dir/Lab.tsx"
     sed -E \
         -e "/^[[:space:]]*$slot=\{\$/,/^[[:space:]]*\}\$/d" \
@@ -149,7 +144,6 @@ while IFS='|' read -r slot workflow selector; do
     if [[ "$slot" == renderBackup || "$slot" == renderWizard || "$slot" == renderGuideRepair ||
           "$slot" == renderPlaylists || "$slot" == renderPlaylistsModal ]]; then
         entries+=(android/Screens.tsx)
-        android_library_fallbacks+=("$workflow")
     fi
     for entry in "${entries[@]}"; do
         label=${entry%.tsx}
@@ -196,13 +190,14 @@ sed -E '/^[[:space:]]*(guideSources|guideSourcesModal)=\{$/,/^[[:space:]]*\}$/d;
     mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
 "$cli" build "$library_dir/ios/Screens.tsx" -o "$library_dir/native-library"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library/bundle.js" \
-    "$bin" --exact "${library_fallbacks[@]}" --test-threads=1
+    "$bin" --exact "${library_fallbacks[@]}" \
+    foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse --test-threads=1
 
 sed -E '/^[[:space:]]*(guideSources|guideSourcesModal)=\{$/,/^[[:space:]]*\}$/d; /render(Backup|GuideInspect|GuideRepair|Playlists|PlaylistsModal|Wizard)=/d' \
     mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
 "$cli" build "$library_dir/android/Screens.tsx" -o "$library_dir/native-library-android"
 env -u PATINA_LAB_SLOTS PATINA_MIXED_BUNDLE="$library_dir/native-library-android/bundle.js" \
-    "$bin" --exact "${android_library_fallbacks[@]}" --test-threads=1
+    "$bin" --exact "${library_fallbacks[@]}" --test-threads=1
 
 # Both mobile wrappers use the same ordinary editor slots. A missing action
 # slot must send the picker back to its complete native title and actions.
