@@ -32,6 +32,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import package_check  # noqa: E402
+from mixed.desktop_artifact import SCREENS_PROFILE, SETTINGS_PROFILE  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 MIN_SQLITE_PAGE_BYTES = 4096
@@ -120,7 +121,7 @@ run_phase "$3" "$4" "$5"
 
 
 def verify_native_binary(binary: Path, bundle: Path) -> list[str]:
-    """Verify rollback target is an ELF executable that does NOT embed bundle.js."""
+    """Verify rollback target is an ELF executable that embeds neither TSX variant."""
     if not binary.is_file():
         raise ValueError(f"Missing native binary: {binary}")
     bundle_bytes = bundle.read_bytes()
@@ -130,8 +131,13 @@ def verify_native_binary(binary: Path, bundle: Path) -> list[str]:
         with mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as image:
             if bundle_bytes and image.find(bundle_bytes) != -1:
                 raise ValueError(
-                    "Native rollback binary unexpectedly embeds mixed/App.tsx bundle.js"
+                    "Native rollback binary unexpectedly embeds compiled TSX bundle.js"
                 )
+            for profile in (SETTINGS_PROFILE, SCREENS_PROFILE):
+                if image.find(profile.encode("utf-8")) != -1:
+                    raise ValueError(
+                        f"Native rollback binary unexpectedly embeds TSX profile {profile!r}"
+                    )
     dyn = subprocess.check_output(["readelf", "-d", str(binary)], text=True)
     needed = re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", dyn)
     for required in ("libmpv.so.2", "libgtk-4.so.1", "libdbus-1.so.3"):
@@ -321,13 +327,44 @@ def build_smoke_report(run_artifacts: list[str] | None = None) -> dict[str, obje
     }
 
 
+def prepare_binaries(
+    work: Path,
+    mixed_binary: Path,
+    native_binary: Path,
+    nsh_cli: Path,
+    *,
+    screens: bool = False,
+) -> tuple[Path, Path, Path]:
+    """Build the expected TSX bundle and verify both mixed and native binaries."""
+    tsx_dir = work / "tsx"
+    tsx_dir.mkdir(parents=True, exist_ok=True)
+    entry = package_check.SCREENS_ENTRY if screens else package_check.SETTINGS_ENTRY
+    bundle = package_check.build_tsx_bundle(nsh_cli, tsx_dir, entry=entry)
+
+    if screens:
+        verified_mixed = package_check.snapshot_release_binary(
+            mixed_binary, bundle, work / "verified-mixed-patina", screens=True
+        )
+        package_check.verify_embedded_binary(verified_mixed, bundle, screens=True)
+    else:
+        verified_mixed = mixed_binary
+        package_check.verify_embedded_binary(verified_mixed, bundle)
+    verify_native_binary(native_binary, bundle)
+    return verified_mixed, native_binary, bundle
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--mixed-binary",
         type=Path,
-        default=Path(os.environ.get("PATINA_LINUX_MIXED_BINARY", ROOT / "target/mixed-desktop/patina")),
+        default=None,
         help="Path to the opt-in embedded TSX Linux binary (read-only).",
+    )
+    parser.add_argument(
+        "--screens",
+        action="store_true",
+        help="Verify the opt-in release mixed/Lab.tsx screens binary and sibling artifact.json.",
     )
     parser.add_argument(
         "--native-binary",
@@ -359,19 +396,32 @@ def main() -> int:
     )
     parser.add_argument("--run-ms", type=int, default=3500)
     args = parser.parse_args()
+    if args.mixed_binary is None:
+        env_mixed = os.environ.get("PATINA_LINUX_MIXED_BINARY")
+        if env_mixed:
+            args.mixed_binary = Path(env_mixed)
+        elif args.screens:
+            args.mixed_binary = ROOT / "target/mixed-desktop-screens-release/patina"
+        else:
+            args.mixed_binary = ROOT / "target/mixed-desktop/patina"
 
     def run_in(work: Path) -> int:
-        tsx_dir = work / "tsx"
-        tsx_dir.mkdir(parents=True, exist_ok=True)
-        bundle = package_check.build_tsx_bundle(args.nsh_cli, tsx_dir)
+        verified_mixed, verified_native, _bundle = prepare_binaries(
+            work,
+            args.mixed_binary,
+            args.native_binary,
+            args.nsh_cli,
+            screens=args.screens,
+        )
 
-        package_check.verify_embedded_binary(args.mixed_binary, bundle)
-        verify_native_binary(args.native_binary, bundle)
-
-        mixed_archive = work / "Patina-mixed-linux-x86_64.tar.gz"
+        mixed_archive = work / (
+            "Patina-mixed-screens-release-linux-x86_64.tar.gz"
+            if args.screens
+            else "Patina-mixed-linux-x86_64.tar.gz"
+        )
         native_archive = work / "Patina-native-linux-x86_64.tar.gz"
-        package_check.stage_package(args.mixed_binary, args.mpv_lib, work / "stage-mixed", mixed_archive)
-        package_check.stage_package(args.native_binary, args.mpv_lib, work / "stage-native", native_archive)
+        package_check.stage_package(verified_mixed, args.mpv_lib, work / "stage-mixed", mixed_archive)
+        package_check.stage_package(verified_native, args.mpv_lib, work / "stage-native", native_archive)
 
         extract_mixed = work / "extract-mixed"
         extract_native = work / "extract-native"

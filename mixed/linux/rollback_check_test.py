@@ -1,15 +1,33 @@
 """Unit and fail-before negative-control tests for mixed/linux/rollback_check.py."""
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import package_check  # noqa: E402
 import rollback_check  # noqa: E402
+from mixed.desktop_artifact import REQUIRED_SCREENS_RENDERERS, SCREENS_PROFILE, SETTINGS_PROFILE  # noqa: E402
+
+READELF_OK = (
+    " 0x0000000000000001 (NEEDED) Shared library: [libmpv.so.2]\n"
+    " 0x0000000000000001 (NEEDED) Shared library: [libgtk-4.so.1]\n"
+    " 0x0000000000000001 (NEEDED) Shared library: [libdbus-1.so.3]\n"
+)
+
+SETTINGS_BUNDLE = f'/* synthetic settings */ "{SETTINGS_PROFILE}";'.encode("utf-8")
+SCREENS_BUNDLE = (
+    f'/* synthetic screens */ "{SCREENS_PROFILE}"; '
+    + "MixedRoot({ "
+    + ", ".join(f'{prop}: () => "{marker}"' for prop, marker in REQUIRED_SCREENS_RENDERERS)
+    + " });"
+).encode("utf-8")
 
 
 class RollbackCheckNegativeControls(unittest.TestCase):
@@ -42,6 +60,126 @@ class RollbackCheckNegativeControls(unittest.TestCase):
             mixed_elf.write_bytes(b"\x7fELF" + bundle.read_bytes())
             with self.assertRaisesRegex(ValueError, "unexpectedly embeds"):
                 rollback_check.verify_native_binary(mixed_elf, bundle)
+
+    def test_rejects_either_tsx_profile_marker_as_native_rollback_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings_bundle = root / "app-bundle.js"
+            settings_bundle.write_bytes(SETTINGS_BUNDLE)
+            screens_bundle = root / "lab-bundle.js"
+            screens_bundle.write_bytes(SCREENS_BUNDLE)
+
+            # A Settings-only TSX binary must be rejected even when checking --screens.
+            settings_elf = root / "settings-patina"
+            settings_elf.write_bytes(b"\x7fELF" + SETTINGS_BUNDLE)
+            with self.assertRaisesRegex(ValueError, SETTINGS_PROFILE):
+                rollback_check.verify_native_binary(settings_elf, screens_bundle)
+
+            # A Screens TSX binary must be rejected even when checking Settings-only.
+            screens_elf = root / "screens-patina"
+            screens_elf.write_bytes(b"\x7fELF" + SCREENS_BUNDLE)
+            with self.assertRaisesRegex(ValueError, SCREENS_PROFILE):
+                rollback_check.verify_native_binary(screens_elf, settings_bundle)
+
+    def test_screens_prepare_verifies_release_artifact_and_rejects_mismatched_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pub = root / "mixed-desktop-screens-release"
+            pub.mkdir()
+            mixed_bin = pub / "patina"
+            mixed_bytes = b"\x7fELF-screens-release-" + SCREENS_BUNDLE
+            mixed_bin.write_bytes(mixed_bytes)
+            native_bin = root / "native-patina"
+            native_bin.write_bytes(b"\x7fELF-pure-rust-native-binary")
+
+            manifest_path = pub / "artifact.json"
+            valid_manifest = {
+                "profile": "release",
+                "entry": package_check.SCREENS_ENTRY,
+                "opt_level": "3",
+                "debug_assertions": False,
+                "features": ["mixed-ui", "mixed-screens"],
+                "binary": "patina",
+                "binary_sha256": hashlib.sha256(mixed_bytes).hexdigest(),
+                "bundle_sha256": hashlib.sha256(SCREENS_BUNDLE).hexdigest(),
+            }
+            manifest_path.write_text(json.dumps(valid_manifest), encoding="utf-8")
+
+            def fake_build(_cli, stage, entry=package_check.SETTINGS_ENTRY):
+                out = stage / "bundle.js"
+                out.write_bytes(
+                    SCREENS_BUNDLE if entry == package_check.SCREENS_ENTRY else SETTINGS_BUNDLE
+                )
+                return out
+
+            with (
+                mock.patch.object(package_check, "build_tsx_bundle", side_effect=fake_build) as mock_build,
+                mock.patch.object(package_check.subprocess, "check_output", return_value=READELF_OK),
+                mock.patch.object(rollback_check.subprocess, "check_output", return_value=READELF_OK),
+            ):
+                # 1. Valid screens release artifact passes and returns verified snapshot.
+                work_ok = root / "work-ok"
+                work_ok.mkdir()
+                verified_mixed, verified_native, bundle = rollback_check.prepare_binaries(
+                    work_ok, mixed_bin, native_bin, Path("/fake/nsh"), screens=True
+                )
+                self.assertEqual(verified_mixed, work_ok / "verified-mixed-patina")
+                self.assertEqual(verified_native, native_bin)
+                self.assertTrue(bundle.is_file())
+                mock_build.assert_called_with(
+                    Path("/fake/nsh"), work_ok / "tsx", entry=package_check.SCREENS_ENTRY
+                )
+
+                # 2. Mismatched Settings-only manifest is rejected under --screens.
+                manifest_path.write_text(
+                    json.dumps({**valid_manifest, "entry": package_check.SETTINGS_ENTRY, "features": ["mixed-ui"]}),
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, "mixed-screens"):
+                    rollback_check.prepare_binaries(
+                        root / "work-bad-features", mixed_bin, native_bin, Path("/fake/nsh"), screens=True
+                    )
+
+                # 3. Mismatched binary digest is rejected under --screens.
+                manifest_path.write_text(
+                    json.dumps({**valid_manifest, "binary_sha256": "0" * 64}),
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, "binary SHA-256"):
+                    rollback_check.prepare_binaries(
+                        root / "work-bad-sha", mixed_bin, native_bin, Path("/fake/nsh"), screens=True
+                    )
+
+                # 4. Non-release / test-support manifest is rejected under --screens.
+                manifest_path.write_text(
+                    json.dumps({**valid_manifest, "profile": "debug", "debug_assertions": True}),
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, "optimized release"):
+                    rollback_check.prepare_binaries(
+                        root / "work-debug", mixed_bin, native_bin, Path("/fake/nsh"), screens=True
+                    )
+
+                # 5. Missing sibling artifact.json is rejected under --screens.
+                manifest_path.unlink()
+                with self.assertRaisesRegex(ValueError, "Cannot read release evidence"):
+                    rollback_check.prepare_binaries(
+                        root / "work-missing-manifest", mixed_bin, native_bin, Path("/fake/nsh"), screens=True
+                    )
+
+                # 6. Settings-only mode (screens=False) still verifies mixed/App.tsx without artifact.json.
+                settings_bin = root / "settings-patina"
+                settings_bin.write_bytes(b"\x7fELF-settings-" + SETTINGS_BUNDLE)
+                work_settings = root / "work-settings"
+                work_settings.mkdir()
+                vm, vn, _ = rollback_check.prepare_binaries(
+                    work_settings, settings_bin, native_bin, Path("/fake/nsh"), screens=False
+                )
+                self.assertEqual(vm, settings_bin)
+                self.assertEqual(vn, native_bin)
+                mock_build.assert_called_with(
+                    Path("/fake/nsh"), work_settings / "tsx", entry=package_check.SETTINGS_ENTRY
+                )
 
     def test_rejects_broken_candidate_missing_store_opened(self):
         broken_log = (
