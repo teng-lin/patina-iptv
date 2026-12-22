@@ -437,9 +437,7 @@ def _check_release_artifact(
     if manifest is None:
         return
     try:
-        verify_metadata(manifest, "patina.exe", screens=True)
-        if set(manifest["features"]) != {"mixed-screens"}:
-            raise ValueError("Expected isolated mixed-screens release features")
+        verify_metadata(manifest, "patina.exe")
     except ValueError as exc:
         errors.append(str(exc))
     if hashlib.sha256(exe_bytes).hexdigest() != manifest.get("binary_sha256"):
@@ -618,7 +616,7 @@ def inspect_stage(
                     if marker not in bundle_text:
                         errors.append(f"compiled desktop bundle.js missing required marker {marker!r}")
                 try:
-                    verify_bundle_payload(bundle_text, screens=True, subject="Windows")
+                    verify_bundle_payload(bundle_text, subject="Windows")
                 except ValueError as exc:
                     errors.append(str(exc))
                 if bundle_bytes not in exe_bytes:
@@ -763,9 +761,7 @@ def inspect_installed_binary(
             manifest = _load_json_object(release_artifact_path, "release artifact manifest", errors)
             if manifest is not None:
                 try:
-                    verify_metadata(manifest, "patina.exe", screens=True)
-                    if set(manifest["features"]) != {"mixed-screens"}:
-                        raise ValueError("Expected isolated mixed-screens release features")
+                    verify_metadata(manifest, "patina.exe")
                 except ValueError as exc:
                     errors.append(str(exc))
                 if hashlib.sha256(exe_bytes).hexdigest() != manifest.get("binary_sha256"):

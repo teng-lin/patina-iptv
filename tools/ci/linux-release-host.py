@@ -78,7 +78,7 @@ def verify_image(binary, mode, bundle=None):
             ):
                 raise ValueError("Linux candidate lacks the exact embedded screens bundle or packaged host marker")
             else:
-                verify_bundle_payload(bundle.decode("utf-8"), screens=True, subject="Linux")
+                verify_bundle_payload(bundle.decode("utf-8"), subject="Linux")
 
 
 def write_marker(directory, mode, name, bundle_sha=None):
@@ -100,13 +100,13 @@ def install_candidate(directory, name, evidence):
     verify_image(target, "rust")  # the actual staging input must be the native NSH runner
     manifest, bundle = candidate_evidence(evidence, name, subject="Linux")
     candidate = executable(evidence, name)
-    verify_release_inputs(candidate, candidate, bundle, screens=True)
+    verify_release_inputs(candidate, candidate, bundle)
     verify_image(candidate, "mixed-screens", bundle.read_bytes())
     # Verify before replacing the runner; publish atomically in the staging directory.
     with tempfile.TemporaryDirectory(dir=directory) as temporary:
         staged = Path(temporary) / name
         shutil.copy2(candidate, staged)
-        verify_release_inputs(candidate, staged, bundle, screens=True)
+        verify_release_inputs(candidate, staged, bundle)
         staged.replace(target)
     write_marker(directory, "mixed-screens", name, manifest["bundle_sha256"])
 
@@ -114,7 +114,7 @@ def install_candidate(directory, name, evidence):
 def build_commands(nsh, cargo, stage, target, env):
     from mixed.build_desktop import build_plan
 
-    plan = build_plan("Linux", "x86_64", profile="release", screens=True)
+    plan = build_plan("Linux", "x86_64", profile="release")
     commands = [
         [nsh, "check", plan["entry"]],
         [nsh, "build", plan["entry"], "-o", str(stage)],
@@ -160,7 +160,7 @@ def build_candidate(directory, name, evidence, nsh):
             subprocess.run(cmd, cwd=ROOT, check=True)
         with (stage / "build.jsonl").open("wb") as log:
             subprocess.run(commands[2], cwd=ROOT, env=env, stdout=log, check=True)
-        publish(stage, evidence / name, profile="release", screens=True)
+        publish(stage, evidence / name, profile="release")
     install_candidate(directory, name, evidence)
 
 

@@ -129,17 +129,9 @@ def required_screens_renderer_problems(text, *, desktop=False):
     return problems
 
 
-def _require_screens(screens):
-    if screens is not True:
-        raise ValueError(
-            "Settings-only desktop artifacts are retired; only mixed-screens is supported"
-        )
-
-
-def verify_bundle_payload(text, *, screens=True, subject="desktop"):
+def verify_bundle_payload(text, *, subject="desktop"):
     """Validate compiled desktop TSX payload against the shared profile and
     required-renderer contract matching crates/iptv-app/desktop_bundle.rs."""
-    _require_screens(screens)
     if not _has_quoted_literal(text, SCREENS_PROFILE) or _has_quoted_literal(text, SETTINGS_PROFILE):
         raise ValueError(
             f"{subject} UI bundle must contain profile {SCREENS_PROFILE!r} and exclude {SETTINGS_PROFILE!r}"
@@ -155,13 +147,11 @@ def verify_bundle_payload(text, *, screens=True, subject="desktop"):
             )
 
 
-def verify_bundle_file(path, *, screens=True, subject="desktop"):
-    _require_screens(screens)
-    verify_bundle_payload(path.read_text(encoding="utf-8"), screens=True, subject=subject)
+def verify_bundle_file(path, *, subject="desktop"):
+    verify_bundle_payload(path.read_text(encoding="utf-8"), subject=subject)
 
 
-def verify_metadata(manifest, binary_name, *, screens=True):
-    _require_screens(screens)
+def verify_metadata(manifest, binary_name):
     if (
         not isinstance(manifest, dict)
         or manifest.get("profile") != "release"
@@ -170,15 +160,7 @@ def verify_metadata(manifest, binary_name, *, screens=True):
         or manifest.get("binary") != binary_name
     ):
         raise ValueError("Expected matching optimized release artifact metadata")
-    features = manifest.get("features")
-    if (
-        not isinstance(features, list)
-        or not all(isinstance(feature, str) for feature in features)
-        or "mixed-screens" not in features
-        or "mixed-ui" in features
-        or "test-support" in features
-        or "mixed-pilot" in features
-    ):
+    if manifest.get("features") != ["mixed-screens"]:
         raise ValueError("Expected mixed-screens release artifact")
 
     if manifest.get("entry") != SCREENS_ENTRY:
@@ -194,14 +176,13 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
-def verify_release_inputs(binary, staged_binary, staged_bundle, *, screens=True):
-    _require_screens(screens)
+def verify_release_inputs(binary, staged_binary, staged_bundle):
     manifest_path = binary.parent / "artifact.json"
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise ValueError(f"Cannot read release evidence: {manifest_path}") from error
-    verify_metadata(manifest, binary.name, screens=True)
+    verify_metadata(manifest, binary.name)
     if sha256_file(staged_binary) != manifest.get("binary_sha256"):
         raise ValueError("Release artifact binary SHA-256 does not match builder evidence")
     if sha256_file(staged_bundle) != manifest.get("bundle_sha256"):
@@ -241,9 +222,7 @@ def validate_release_mode(platform, mode, env=None):
 
 def candidate_evidence(evidence, name, *, subject):
     manifest = read_json(evidence / "artifact.json")
-    verify_metadata(manifest, name, screens=True)
-    if set(manifest["features"]) != {"mixed-screens"}:
-        raise ValueError(f"{subject} release candidate must have exactly the production screens features")
+    verify_metadata(manifest, name)
     bundle = evidence / "bundle.js"
     if bundle.is_symlink() or not bundle.is_file():
         raise ValueError(f"Missing regular {subject} candidate bundle")

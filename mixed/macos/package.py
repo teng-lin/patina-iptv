@@ -72,7 +72,7 @@ def expect_bundle(binary, source):
 def verify_library_bundle(bundle_path):
     """Fail before packaging when a macOS release bundle omits required typed
     renderers, has profile drift, or carries stale pre-renderer Library props."""
-    verify_bundle_file(bundle_path, screens=True, subject="macOS")
+    verify_bundle_file(bundle_path, subject="macOS")
 
 
 def make_icon(source, destination, scratch):
@@ -401,7 +401,7 @@ def main():
                 # before the bundler rewrites and signs the staged executable.
                 staged_bundle = scratch / "bundle.js"
                 shutil.copyfile(bundle, staged_bundle)
-                verify_release_inputs(binary, exe, staged_bundle, screens=True)
+                verify_release_inputs(binary, exe, staged_bundle)
                 verify_library_bundle(staged_bundle)
                 verify_input(exe, staged_bundle, runtime, library)
                 bundle = staged_bundle
