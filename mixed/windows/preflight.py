@@ -88,6 +88,7 @@ SHARED_TSX_SOURCES = (
     "SettingsPageView.tsx",
     "TextEditor.tsx",
     "Vpn.tsx",
+    "editorIdentity.ts",
     "settingsTheme.ts",
 )
 

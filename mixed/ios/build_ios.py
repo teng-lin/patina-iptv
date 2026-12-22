@@ -32,7 +32,7 @@ BUILD = ROOT / "target/mixed-ios"
 SHIPPING = ROOT / "crates/iptv-app/nsh.json"
 SHARED_TSX = (
     "Settings.tsx", "SettingsPageView.tsx", "TextEditor.tsx", "Vpn.tsx",
-    "settingsTheme.ts", "native.d.ts",
+    "editorIdentity.ts", "settingsTheme.ts", "native.d.ts",
 )
 SCREENS_TSX = (
     "MobileScreens.tsx", "Search.tsx", "Sports.tsx", "Recordings.tsx", "VodBrowse.tsx",
