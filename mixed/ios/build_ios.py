@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -21,6 +22,7 @@ RUNNER = "patina-ios-settings"
 MINIMUM_OS = "15.0"
 BUILD = ROOT / "target/mixed-ios"
 SHIPPING = ROOT / "crates/iptv-app/nsh.json"
+SHIPPED_FEATURES = runpy.run_path(ROOT / "tools/ci/shipped-features.py")
 SHARED_TSX = (
     "Settings.tsx", "SettingsPageView.tsx", "TextEditor.tsx", "Vpn.tsx",
     "settingsTheme.ts", "native.d.ts",
@@ -66,6 +68,16 @@ def bundle_ui(cli, staging, config):
     return bundle
 
 
+def check_fixture_isolation(packages):
+    app_features = packages.get("iptv-app", set())
+    if "mixed-ui" not in app_features or {"mixed-screens", "mixed-pilot"} & app_features:
+        raise ValueError(f"Expected Settings-only iptv-app features: {sorted(app_features)}")
+    problems = SHIPPED_FEATURES["problems"](packages)
+    problems.extend(f"package {name}" for name in sorted({"nsh-testing", "nsh-dev"} & packages.keys()))
+    if problems:
+        raise ValueError(f"Unexpected fixture dependencies: {', '.join(problems)}")
+
+
 def checked_runner(records, manifest):
     expected = {
         ROOT / "crates/iptv-app/Cargo.toml": "mixed-ui",
@@ -75,20 +87,24 @@ def checked_runner(records, manifest):
     }
     binary = None
     resolved = set()
+    packages = {}
     for record in records:
         if record.get("reason") != "compiler-artifact":
             continue
         path = Path(record["manifest_path"]).resolve()
         target = record["target"]
         features = record["features"]
+        name = path.parent.name if "custom-build" in target["kind"] else target["name"].replace("_", "-")
+        packages.setdefault(name, set()).update(features)
         if path in expected and "lib" in target["kind"]:
-            if expected[path] not in features or "test-support" in features:
+            if expected[path] not in features:
                 raise ValueError(f"Unexpected features for {path.parent.name}: {features}")
             resolved.add(path)
         if path == manifest and target["name"] == RUNNER and "bin" in target["kind"]:
             binary = Path(record["executable"]) if record["executable"] else None
     if resolved != expected.keys() or binary is None:
         raise ValueError("Cargo did not report the expected mixed simulator runner and libraries")
+    check_fixture_isolation(packages)
     return binary
 
 
@@ -101,13 +117,17 @@ def build_runner(mpvkit):
     with (ROOT / "rust-toolchain.toml").open("rb") as file:
         toolchain = tomllib.load(file)["toolchain"]["channel"]
     cargo = output(["rustup", "which", "--toolchain", toolchain, "cargo"])
+    rustc = output(["rustup", "which", "--toolchain", toolchain, "rustc"])
     env = dict(
-        os.environ, RUSTUP_TOOLCHAIN=toolchain, IPTV_RS_MPVKIT=str(mpvkit),
+        os.environ, RUSTUP_TOOLCHAIN=toolchain, RUSTC=rustc, IPTV_RS_MPVKIT=str(mpvkit),
         IPHONEOS_DEPLOYMENT_TARGET=MINIMUM_OS, CARGO_PROFILE_DEV_DEBUG="0",
     )
     env.pop("PATINA_AIRPLAY_PROBE", None)
     args = ["--offline", "--manifest-path", manifest, "--target", TARGET]
-    run([cargo, "tree", *args, "--depth", "0"], env=env)
+    # Resolve the private lock and inspect normal target edges before compiling.
+    graph = run([cargo, "tree", *args, "-e", "normal,features", "--prefix", "none",
+                 "-f", "{p}|{f}", "--color", "never"], env=env, stdout=subprocess.PIPE)
+    check_fixture_isolation(SHIPPED_FEATURES["enabled"](graph.stdout))
     log = BUILD / "cargo.jsonl"
     with log.open("w") as file:
         run([cargo, "build", *args, "--locked", "--target-dir", BUILD / "cargo",
