@@ -29,6 +29,10 @@ REQUIRED_SCREENS_ONLY_RENDERERS = (
     ("renderStartupRecovery", "tsx-startup-recovery"),
     ("renderVodBrowse", "tsx-vod-browse-nav"),
     ("renderVodDetail", "tsx-vod-detail"),
+    ("renderGuideAssignTitle", "tsx-guide-assign-title"),
+    ("renderGuideAssignActions", "tsx-guide-assign-actions"),
+    ("renderChannelPickerTitle", "tsx-channel-picker-title"),
+    ("renderChannelPickerActions", "tsx-channel-picker-actions"),
 )
 
 SHARED_SCREENS_RENDERERS = (

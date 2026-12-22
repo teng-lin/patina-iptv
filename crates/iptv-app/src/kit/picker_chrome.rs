@@ -128,3 +128,58 @@ impl Renderers {
         .into_element()
     }
 }
+
+// Strict Screens validates both bindings at startup. If either disappears
+// later, show the error only while the affected picker is open.
+#[cfg(all(patina_embedded_ui, not(test)))]
+pub(crate) fn unavailable(open: impl Fn() -> bool + Copy + 'static) -> AnyElement {
+    when(open, || {
+        view()
+            .role(AccessibilityRole::Alert)
+            .child(text(crate::kit::i18n::tr(
+                "Patina’s interface is incomplete. Reinstall Patina or rebuild its Screens bundle.",
+            )))
+    })
+    .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stub_renderer() -> Prop<Option<Renderer<PickerChromeFrame>>> {
+        Prop::new(Some(Renderer::new(|_: &PickerChromeFrame| {
+            view().into_element()
+        })))
+    }
+
+    fn absent_renderer() -> Prop<Option<Renderer<PickerChromeFrame>>> {
+        Prop::new(None)
+    }
+
+    #[test]
+    fn both_picker_bindings_are_required() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (owner, ()) = nsh_core::element::create_root(|| {
+            let complete = Renderers {
+                title: stub_renderer(),
+                actions: stub_renderer(),
+            };
+            assert!(complete.present());
+
+            let missing_title = Renderers {
+                title: absent_renderer(),
+                actions: stub_renderer(),
+            };
+            assert!(!missing_title.present());
+
+            let missing_actions = Renderers {
+                title: stub_renderer(),
+                actions: absent_renderer(),
+            };
+            assert!(!missing_actions.present());
+        });
+        owner.dispose();
+    }
+}
