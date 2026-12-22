@@ -164,8 +164,14 @@ lab=(
 )
 mobile_shared=("${library[@]}" search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer)
 navigation=tablet_journey::tablet_welcome_rail_and_menu_route_through_the_primary_surface
+mobile_parity=(
+    tablet_journey::touch_alone_plays_a_channel_and_a_past_program_and_returns
+    cov_settings_screen::favorites_bulk_removal_keeps_other_lists
+    personalization_groups::guide_group_controls_and_channel_visibility_work_without_a_pin
+    device_sync::a_pasted_text_that_is_no_code_says_so_and_closing_returns_to_the_welcome_page
+)
 fallback=app_updates::mounted_updates_uses_native_fallback_when_peer_slot_is_absent
-check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "$navigation" "$fallback"
+check_workflows "$bin" "${settings[@]}" "${desktop[@]}" "${lab[@]}" "${mobile_shared[@]}" "${mobile_parity[@]}" "$navigation" "$fallback"
 env -u PATINA_MIXED_BUNDLE "$bin" --test-threads=1 --exact "${settings[@]}"
 PATINA_MIXED_BUNDLE="$PWD/target/mixed/bundle.js" "$bin" --test-threads=1 --exact "${desktop[@]}"
 PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$PWD/target/mixed/lab/bundle.js" "$bin" --test-threads=1 --exact "${lab[@]}"
@@ -180,7 +186,7 @@ for platform in ipad android; do
     check_workflows "$bin" "${mobile_editors[@]}"
     PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_shared[@]}"
     IPTV_TEST_PLATFORM="$platform" IPTV_TEST_DEVICE_SIGNALS=1 \
-        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "$navigation" "$playlist_navigation" "$inspect"
+        PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$mobile_bundle" "$bin" --test-threads=1 --exact "${mobile_editors[@]}" "${mobile_parity[@]}" "$navigation" "$playlist_navigation" "$inspect"
 done
 cargo test --locked -p iptv-app --features mixed-pilot --lib shell::mixed::
 probe_dir=$(mktemp -d "$PWD/target/mixed/player-panels-probe.XXXXXX")

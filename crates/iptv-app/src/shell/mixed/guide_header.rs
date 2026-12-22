@@ -32,6 +32,9 @@ use super::session::{Panel, Sessions, Stamp};
 impl Panel for Model {
     type Projection = Projection;
     type Frame = Frame;
+    fn paint(self, frame: &mut Self::Frame) {
+        self.paint_focus(frame);
+    }
     fn visible(self) -> bool {
         Model::visible(self)
     }
@@ -185,7 +188,7 @@ mod tests {
                     open_empty_group_settings: Rc::new(move || {
                         empty_for_hook.set(empty_for_hook.get() + 1)
                     }),
-                    ..Default::default()
+                    ..GuideHooks::default()
                 };
                 let list = Rc::new(ChannelList::new(0, vec![0]));
                 let store = GuideStore::new(list, hooks);

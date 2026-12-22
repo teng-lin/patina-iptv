@@ -3,15 +3,16 @@ import re
 
 LIBRARY_TSX = (
     "Backup.tsx", "GuideInspect.tsx", "GuideRepair.tsx", "GuideSources.tsx",
-    "LibraryPanel.tsx", "Playlists.tsx", "Wizard.tsx",
+    "LibraryPanel.tsx", "MissingFavorites.tsx", "Playlists.tsx", "Wizard.tsx",
 )
 LIBRARY_PILOTS = (
     "BackupPilot", "GuideInspectPilot", "GuideRepairPilot", "GuideSourcesPilot",
-    "PlaylistsPilot", "WizardPilot",
+    "MissingFavoritesPilot", "PlaylistsPilot", "WizardPilot",
 )
 LIBRARY_SLOTS = {
     "backup": "tsx-backup",
     "renderGuideInspect": "tsx-guide-inspect",
+    "renderMissingFavoritesBanner": "tsx-missing-favorites-banner",
     "guideRepair": "tsx-guide-repair",
     "guideSources": "tsx-guide-sources",
     "guideSourcesModal": "tsx-guide-sources-modal",
@@ -19,7 +20,7 @@ LIBRARY_SLOTS = {
     "playlistsModal": "tsx-playlists-modal",
     "wizard": "tsx-wizard",
 }
-LIBRARY_RENDERER_MARKERS = ("renderGuideInspect",)
+LIBRARY_RENDERER_MARKERS = ("renderGuideInspect", "renderMissingFavoritesBanner")
 LIBRARY_MARKERS = (*LIBRARY_PILOTS, *LIBRARY_RENDERER_MARKERS, *LIBRARY_SLOTS.values())
 LIBRARY_PEER_MARKERS = ("peerGuideInspect", "peerGuideSources")
 
@@ -65,23 +66,53 @@ PLAYBACK_FRAME_CALLS = (
     "gameCheckFrame()", "CastPairingPilot.frame()", "ParentalPilot.frame()", "vodFrame(0)",
 )
 PLAYBACK_PEER_MARKERS = ("peerPlayBar", "peerPlayerPanel", "peerToast", "peerUpdates", "UpdatesPilot")
-NAVIGATION_TSX = ("Menu.tsx", "Rail.tsx")
-NAVIGATION_PILOTS = ("MenuPilot", "RailPilot")
+NAVIGATION_TSX = (
+    "Menu.tsx", "Rail.tsx", "GuideHeader.tsx", "Favorites.tsx",
+    "Organization.tsx", "EditorButton.tsx", "Chooser.tsx", "DeviceSync.tsx",
+)
+NAVIGATION_PILOTS = (
+    "MenuPilot", "RailPilot", "GuideHeaderPilot", "FavoritesPilot",
+    "OrganizationPilot", "ChooserPilot", "DeviceSyncPilot",
+)
 NAVIGATION_SLOTS = {
     "menu": "tsx-menu",
     "playlistMenu": "tsx-playlist-menu",
     "rail": "tsx-navigation-rail",
+    "description": "tsx-description-card",
+    "guideHeaderDetails": "tsx-guide-header-details",
+    "guideRulerLabel": "tsx-guide-ruler-label",
+    "guideEmptyState": "tsx-guide-empty-state",
+    "favoritesHeader": "tsx-favorites-header",
+    "favoritesMenu": "tsx-favorites-menu",
+    "organizationHeader": "tsx-organization-header",
+    "organizationControls": "tsx-organization-controls",
+    "organizationModal": "tsx-organization-modal",
+    "chooserItems": "tsx-chooser-items",
+    "deviceSync": "tsx-device-sync",
 }
-NAVIGATION_FRAME_CALLS = ("railFrame(0)", "MenuPilot.menuFrame(0)", "MenuPilot.playlistMenuFrame(0)")
+NAVIGATION_FRAME_CALLS = (
+    "railFrame(0)", "MenuPilot.menuFrame(0)", "MenuPilot.playlistMenuFrame(0)",
+    "MenuPilot.descriptionFrame(0)", "GuideHeaderPilot.frame(0)",
+    "FavoritesPilot.frame(0)", "OrganizationPilot.frame(0)", "ChooserPilot.frame(0, false)",
+    "DeviceSyncPilot.frame(0)",
+)
 DESKTOP_NAVIGATION_MARKERS = (
     "peerMenu", "peerPlaylistMenu", "peerDescription", "peerRail",
-    "leaveItems", "quitDialog", "recoveryDialog", "tsx-root",
+    "peerGuideHeader", "peerGuideRuler", "peerGuideEmpty", "peerFavorites",
+    "peerOrganization", "peerChooserItems", "peerLeaveItems",
+    "leaveItems", "quitDialog", "recoveryDialog", "updatesNotes",
+    "DialogPilot", "UpdatesPilot", "tsx-root",
 )
 MOBILE_SLOTS = {**LIBRARY_SLOTS, **EDITOR_SLOTS, **PLAYBACK_SLOTS, **NAVIGATION_SLOTS}
-LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot != "renderGuideInspect"}
-MOBILE_VIEW_SLOTS = {slot: marker for slot, marker in MOBILE_SLOTS.items() if slot != "renderGuideInspect"}
-LIBRARY_RENDERER_PROP = "renderGuideInspect={guideInspectChrome}"
-LIBRARY_FRAME_PILOTS = tuple(pilot for pilot in LIBRARY_PILOTS if pilot != "GuideInspectPilot")
+LIBRARY_VIEW_SLOTS = {slot: marker for slot, marker in LIBRARY_SLOTS.items() if slot not in LIBRARY_RENDERER_MARKERS}
+MOBILE_VIEW_SLOTS = {slot: marker for slot, marker in MOBILE_SLOTS.items() if slot not in LIBRARY_RENDERER_MARKERS}
+LIBRARY_RENDERER_PROPS = (
+    "renderGuideInspect={guideInspectChrome}",
+    "renderMissingFavoritesBanner={missingFavoritesChrome}",
+)
+LIBRARY_FRAME_PILOTS = tuple(
+    pilot for pilot in LIBRARY_PILOTS if pilot not in ("GuideInspectPilot", "MissingFavoritesPilot")
+)
 MOBILE_PILOTS = (*LIBRARY_PILOTS, *EDITOR_PILOTS, *PLAYBACK_PILOTS, *NAVIGATION_PILOTS)
 MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.values())
 # JSX prop keys that survive minification; deleted slot props must never reappear.
@@ -97,15 +128,21 @@ STALE_RENDERER_PROPS = (
 )
 MOBILE_SLOT_BRIDGE_DEPS = (
     "/shell/mixed/backup.rs",
+    "/shell/mixed/chooser.rs",
+    "/shell/mixed/device_sync.rs",
+    "/shell/mixed/favorites.rs",
+    "/shell/mixed/guide_header.rs",
     "/shell/mixed/guide_inspect.rs",
     "/shell/mixed/guide_repair.rs",
     "/shell/mixed/guide_sources.rs",
+    "/shell/mixed/organization.rs",
     "/shell/mixed/playlists.rs",
     "/shell/mixed/wizard.rs",
     "/shell/mixed/custom_groups.rs",
     "/shell/mixed/pickers.rs",
     "/shell/mixed/remote_editor.rs",
     "/shell/mixed/menu.rs",
+    "/shell/mixed/missing_favorites.rs",
     "/shell/mixed/rail.rs",
     "/shell/mixed/play_bar.rs",
     "/shell/mixed/player_panels.rs",

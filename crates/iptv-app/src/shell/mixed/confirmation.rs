@@ -49,6 +49,7 @@ struct Projection<A> {
 
 #[derive(Clone, Copy)]
 struct Dialog<A: 'static> {
+    kit: Kit,
     view: Memo<Projection<A>>,
     mounted: MountedConfirmation<A>,
 }
@@ -56,6 +57,20 @@ struct Dialog<A: 'static> {
 impl<A: Copy + Eq + 'static> Panel for Dialog<A> {
     type Projection = Projection<A>;
     type Frame = DialogFrame;
+
+    fn paint(self, frame: &mut Self::Frame) {
+        if !self.kit.keys_shown() {
+            let prompt = self.mounted.prompt();
+            for (button, choice) in frame.buttons.iter_mut().zip(prompt.choices) {
+                if button.focused {
+                    let mark = Mark::of(false, false);
+                    button.focused = false;
+                    button.background = css(ui_kit::button_fill(self.kit, mark, choice.primary));
+                    button.color = css(mark.text());
+                }
+            }
+        }
+    }
 
     fn visible(self) -> bool {
         self.view.with(|current| current.open)
@@ -91,7 +106,7 @@ pub(crate) fn bind<A: Copy + Eq + 'static>(
             .choices
             .iter()
             .map(|button| {
-                let focused = prompt.focused == Some(button.action) && kit.keys_shown();
+                let focused = prompt.focused == Some(button.action);
                 let mark = Mark::of(focused, false);
                 DialogButton {
                     id: button.id.to_owned(),
@@ -127,7 +142,7 @@ pub(crate) fn bind<A: Copy + Eq + 'static>(
             },
         }
     });
-    Sessions::bind(0, Dialog { view, mounted }, Some(touch));
+    Sessions::bind(0, Dialog { kit, view, mounted }, Some(touch));
 }
 
 #[derive(JsObject)]

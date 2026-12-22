@@ -4155,6 +4155,8 @@ fn mixed_menus_playlist_menu_and_description_route_across_windows_and_preserve_g
         .width
         .0;
     assert!(panel_width > 200.0, "native menu-panel geometry preserved");
+    step(app.press_key("down"));
+    step(app.wait_for("id:app-ui >> id:menu-panel >> text:Add to favorites"));
     step(app.press("id:app-ui >> id:menu-panel >> text:Add to favorites"));
     step(app.wait_for_gone(
         "id:app-ui >> id:menu-panel >> text:Add to favorites",

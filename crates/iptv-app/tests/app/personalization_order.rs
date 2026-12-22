@@ -865,7 +865,43 @@ fn channel_context_reorders_inline_with_the_pointer() {
     use nsh_core::{geometry::point, platform::Idiom, prelude::px};
 
     let Some(home) = isolated!() else { return };
-    let mut fixture = start(home, Settings::new());
+    use nsh_core::prelude::PointerEvents;
+    let visibility = crate::recorded::Recorded::<std::collections::HashMap<_, _>>::default();
+    let observed = visibility.clone();
+    let mut fixture = start_with_setup(home, Settings::new(), move |app| {
+        app.observe(move |_, batch| {
+            for item in &batch.items {
+                if let nsh_core::MountItem::ViewProps { id, props } = item {
+                    observed.record(|state| {
+                        state.insert(*id, (props.accessibility.hidden, props.pointer_events));
+                    });
+                }
+            }
+        });
+    });
+    let layers_match =
+        |screen: &nsh_testing::Screen, state: &std::collections::HashMap<_, _>, hidden: bool| {
+            [
+                ("guide-ruler-layer", PointerEvents::Auto),
+                ("guide-empty-layer", PointerEvents::BoxNone),
+            ]
+            .into_iter()
+            .all(|(name, normal)| {
+                screen
+                    .layout_nodes()
+                    .iter()
+                    .find(|node| node.test_id.as_deref() == Some(name))
+                    .and_then(|node| state.get(&node.id).copied())
+                    == Some((
+                        hidden,
+                        if hidden && normal == PointerEvents::Auto {
+                            PointerEvents::None
+                        } else {
+                            normal
+                        },
+                    ))
+            })
+        };
     let app = &mut fixture.app;
     step(app.set_environment("desktop input", |env| {
         env.idiom = Idiom::Desktop;
@@ -882,6 +918,12 @@ fn channel_context_reorders_inline_with_the_pointer() {
     if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
         step(app.wait_for("id:tsx-organization-header"));
         step(app.wait_for("id:tsx-organization-controls >> text:Save"));
+        visibility.wait_with_screen(
+            app,
+            "guide overlays yield input to reordering",
+            Duration::from_secs(5),
+            |screen, state| layers_match(screen, state, true),
+        );
         step(app.back());
         step(app.wait_for("id:tsx-organization-order >> text:Keep editing"));
         step(app.press_key("up"));
@@ -896,6 +938,14 @@ fn channel_context_reorders_inline_with_the_pointer() {
     }
     step(app.press("id:organization-screen >> text:Save"));
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        visibility.wait_with_screen(
+            app,
+            "guide overlays resume after reordering",
+            Duration::from_secs(5),
+            |screen, state| layers_match(screen, state, false),
+        );
+    }
     let store = crate::isolated::open_database(&fixture.path).unwrap();
     let news = store
         .groups(fixture.source, None)

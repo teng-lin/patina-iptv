@@ -340,7 +340,12 @@ fn guide_group_controls_and_channel_visibility_work_without_a_pin() {
     use nsh_core::{geometry::point, prelude::px};
 
     let Some(home) = isolated!() else { return };
-    let mut f = start(home, Settings::new());
+    let mut f = focus_guide(launch(
+        home,
+        Settings::new(),
+        crate::headless::configure_mobile_editor,
+        |_| {},
+    ));
     let app = &mut f.app;
     group(app, "News");
     let checked = |state| {

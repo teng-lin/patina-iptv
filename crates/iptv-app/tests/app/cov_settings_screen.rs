@@ -639,7 +639,12 @@ fn leaving(app: &mut Headless) {
 #[test]
 fn favorites_bulk_removal_keeps_other_lists() {
     let Some(home) = isolated!() else { return };
-    let mut fixture = crate::personalization::start(home, iptv_settings::Settings::default());
+    let mut fixture = crate::personalization::focus_guide(crate::personalization::launch(
+        home,
+        iptv_settings::Settings::default(),
+        crate::headless::configure_mobile_editor,
+        |_| {},
+    ));
     let app = &mut fixture.app;
     let mixed = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
     let header = "id:favorites-editor";

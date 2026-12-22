@@ -4,7 +4,11 @@
 import { mount, nativeModule, View } from "nsh";
 import { Backup } from "./Backup";
 import { CastPairing } from "./CastPairing";
+import { chooserSlot } from "./Chooser";
+import { DeviceSync } from "./DeviceSync";
+import { favoritesChrome } from "./Favorites";
 import { GameCheck, gameCheckFrame } from "./GameCheck";
+import { guideHeaderChrome } from "./GuideHeader";
 import { MultiviewMenu } from "./Multiview";
 import { Toast, pictureMode } from "./Notifications";
 import { ParentalChrome } from "./Parental";
@@ -12,11 +16,13 @@ import { PlayBar } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
 import { VodDetailInfo, vodFrame } from "./Vod";
 import { CustomGroups, customGroupsFrame } from "./CustomGroups";
-import { MenuBody } from "./Menu";
+import { DescriptionBody, MenuBody } from "./Menu";
+import { missingFavoritesChrome } from "./MissingFavorites";
 import { Rail, railFrame } from "./Rail";
 import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
+import { organizationChrome } from "./Organization";
 import { pickerChrome } from "./PickerChrome";
 import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
 import { Recordings } from "./Recordings";
@@ -24,14 +30,15 @@ import { RemoteEditor } from "./RemoteEditor";
 import { Sports, sportsFrame } from "./Sports";
 import { Wizard } from "./Wizard";
 import { searchChromeRenderers } from "./Search";
-import type { MenuCommand, RemoteEditorCommand, SearchCommand } from "./native";
+import type { DescriptionCommand, GuideHeaderCommand, MenuCommand, RemoteEditorCommand, SearchCommand } from "./native";
 import { editorFor } from "./TextEditor";
 import { SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
-  BackupPilot, GuideRepairPilot, GuideSourcesPilot, MenuPilot,
-  CastPairingPilot, MultiviewPilot, NativeCastPinInput, NativeParentalBody,
-  NotificationsPilot, ParentalPilot, PlayBarPilot, PlayerPanelsPilot,
+  BackupPilot, CastPairingPilot, ChooserPilot, DeviceSyncPilot, FavoritesPilot,
+  GuideHeaderPilot, GuideRepairPilot, GuideSourcesPilot, MenuPilot,
+  MultiviewPilot, NativeCastPinInput, NativeParentalBody, NotificationsPilot,
+  OrganizationPilot, ParentalPilot, PlayBarPilot, PlayerPanelsPilot,
   MixedRoot, PickerChrome, PlaylistsPilot, RecordingsPilot, RemoteEditorPilot, SearchPilot, WizardPilot,
 } = nativeModule<typeof import("./native")>("patina/desktop");
 
@@ -40,7 +47,7 @@ export async function mountMobileScreens() {
     backup, guideRepair, guideSources, playlists, wizard,
     sportsMain, mainRecordings, mainSettings,
     guideAssign, channelPicker, customGroups, remoteEditor,
-    rail, menu, playlistMenu,
+    rail, menu, playlistMenu, description, guideHeader, favorites, organization, chooser, deviceSync,
     playBar, playerPanel, multiview, gameCheck, toast, warning, trial, castPairing, parental, vod,
   ] = await Promise.all([
     BackupPilot.frame(0),
@@ -58,6 +65,12 @@ export async function mountMobileScreens() {
     railFrame(0),
     MenuPilot.menuFrame(0),
     MenuPilot.playlistMenuFrame(0),
+    MenuPilot.descriptionFrame(0),
+    GuideHeaderPilot.frame(0),
+    FavoritesPilot.frame(0),
+    OrganizationPilot.frame(0),
+    ChooserPilot.frame(0, false),
+    DeviceSyncPilot.frame(0),
     PlayBarPilot.frame(0),
     PlayerPanelsPilot.frame(0),
     MultiviewPilot.frame(),
@@ -72,9 +85,14 @@ export async function mountMobileScreens() {
 
   const sendMenu = (command: MenuCommand) => MenuPilot.sendMenu(command);
   const sendPlaylistMenu = (command: MenuCommand) => MenuPilot.sendPlaylistMenu(command);
+  const recordDescription = (command: DescriptionCommand) => MenuPilot.recordDescription(command);
+  const sendGuideHeader = (command: GuideHeaderCommand) => GuideHeaderPilot.send(command);
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
   const sendRemote = (command: RemoteEditorCommand) => RemoteEditorPilot.send(command);
   mount(() => {
+    const header = guideHeaderChrome(guideHeader, sendGuideHeader);
+    const favoriteEditor = favoritesChrome(favorites);
+    const libraryEditor = organizationChrome(organization, OrganizationPilot);
     const search = searchChromeRenderers(sendSearch);
     const activateToast = (frame: ReturnType<typeof toast>) =>
       NotificationsPilot.activateToast(frame.surface, frame.mount, frame.revision);
@@ -86,12 +104,24 @@ export async function mountMobileScreens() {
         rail={<View style={{ flex: 1 }}>{() => Rail(rail())}</View>}
         menu={<View testID="tsx-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(menu(), sendMenu)}</View>}
         playlistMenu={<View testID="tsx-playlist-menu" style={{ flex: 1, minHeight: 0 }}>{() => MenuBody(playlistMenu(), sendPlaylistMenu)}</View>}
+        description={<View testID="tsx-description" style={{ width: "100%" }}>{() => DescriptionBody(description(), recordDescription)}</View>}
+        guideHeaderDetails={header.details}
+        guideRulerLabel={header.ruler}
+        guideEmptyState={header.empty}
+        favoritesHeader={favoriteEditor.header}
+        favoritesMenu={favoriteEditor.menu}
+        organizationHeader={libraryEditor.header}
+        organizationControls={libraryEditor.controls}
+        organizationModal={libraryEditor.modal}
+        chooserItems={chooserSlot(chooser, false)}
+        deviceSync={<View testID="tsx-device-sync" style={{ flex: 1 }}>{() => DeviceSync(deviceSync())}</View>}
         backup={
           <View testID="tsx-backup" style={{ flex: 1 }}>
             {() => Backup(backup())}
           </View>
         }
         renderGuideInspect={guideInspectChrome}
+        renderMissingFavoritesBanner={missingFavoritesChrome}
         guideRepair={
           <View testID="tsx-guide-repair" style={{ width: "100%" }}>
             {() => GuideRepair(guideRepair())}
