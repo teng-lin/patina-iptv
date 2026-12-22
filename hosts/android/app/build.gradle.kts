@@ -57,6 +57,30 @@ require(validationAppId == null || validationAppId == disposableAppId) {
     "IPTV_VALIDATION_APP_ID must be com.hantekllc.iptvrs.validation"
 }
 
+// Opt-in local debug TSX host integration (mixed/android/build_host_apk.py).
+// Uses an isolated package ID and staging dir; never allowed on release builds.
+val mixedTsxPilot = System.getenv("IPTV_MIXED_TSX_PILOT") == "1"
+require(!(mixedTsxPilot && validationAppId != null)) {
+    "IPTV_MIXED_TSX_PILOT=1 cannot be combined with IPTV_VALIDATION_APP_ID"
+}
+val nshStageDir: File = if (mixedTsxPilot) {
+    System.getenv("IPTV_MIXED_NSH_DIR")
+        ?.takeIf { it.isNotBlank() }
+        ?.let { file(it) }
+        ?: layout.buildDirectory.dir("nsh-mixed").get().asFile
+} else {
+    nshOut
+}
+val mixedAbis: List<String>? = if (mixedTsxPilot) {
+    System.getenv("IPTV_MIXED_ABI")
+        ?.split(",")
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.takeIf { it.isNotEmpty() }
+} else {
+    null
+}
+
 android {
     namespace = "com.hantekllc.iptvrs.host"
     compileSdk = 36
@@ -70,7 +94,8 @@ android {
         testInstrumentationRunner = "com.hantekllc.iptvrs.host.CastPlatformInstrumentation"
         versionCode = appVersionCode
         versionName = appVersion
-        ndk { abiFilters += listOf("x86_64", "arm64-v8a", "armeabi-v7a") }
+        buildConfigField("boolean", "MIXED_TSX_PILOT", "false")
+        ndk { abiFilters += mixedAbis ?: listOf("x86_64", "arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -86,7 +111,12 @@ android {
 
     buildTypes {
         getByName("debug") {
-            if (validationAppId != null) applicationIdSuffix = ".validation"
+            if (mixedTsxPilot) {
+                applicationIdSuffix = ".mixed"
+                buildConfigField("boolean", "MIXED_TSX_PILOT", "true")
+            } else if (validationAppId != null) {
+                applicationIdSuffix = ".validation"
+            }
         }
         // What a viewer installs: not debuggable, so ART compiles the host's
         // and Media3's Java instead of interpreting it (a debuggable APK runs
@@ -127,8 +157,8 @@ android {
     }
 
     sourceSets["main"].java.srcDirs("src/main/kotlin", "src/main/java", nshJava)
-    sourceSets["main"].jniLibs.srcDirs(File(nshOut, "jniLibs"))
-    sourceSets["main"].assets.srcDirs(File(nshOut, "assets"))
+    sourceSets["main"].jniLibs.srcDirs(File(nshStageDir, "jniLibs"))
+    sourceSets["main"].assets.srcDirs(File(nshStageDir, "assets"))
     // Debug builds only: the display-mode experiments' request and probes.
     sourceSets["debug"].java.srcDirs("src/debug/kotlin")
 
@@ -170,6 +200,16 @@ val checkReleaseSigning by tasks.registering {
 }
 // Every release build (assemble, bundle, install, lint) starts with preReleaseBuild.
 tasks.matching { it.name == "preReleaseBuild" || it.name == "preDirectReleaseBuild" }.configureEach { dependsOn(checkReleaseSigning) }
+
+tasks.matching {
+    it.name == "preReleaseBuild" || it.name == "preDirectReleaseBuild" || it.name == "preProfileBuild"
+}.configureEach {
+    doFirst {
+        require(!mixedTsxPilot) {
+            "IPTV_MIXED_TSX_PILOT=1 is only allowed for local debug builds"
+        }
+    }
+}
 
 tasks.matching { it.name == "preDirectReleaseBuild" }.configureEach {
     doFirst {

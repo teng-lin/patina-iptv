@@ -57,6 +57,21 @@ class DesktopArtifact(unittest.TestCase):
             (self.stage / "bundle.js").write_bytes(bundle)
             self.reject("requested bundle")
 
+    def test_reject_experimental_lab_dependencies(self):
+        inputs = self.dep.read_text()
+        for lab_only in (
+            "/shell/mixed/search.rs",
+            "/shell/mixed/sports.rs",
+            "/shell/mixed/recordings.rs",
+            "/screens/search_view/model.rs",
+            "/screens/recordings_view/model.rs",
+            "/screens/recordings_view/model/pilot.rs",
+            "/screens/sports_view/model.rs",
+            "/screens/sports_view/model/pilot.rs",
+        ):
+            self.dep.write_text(inputs + f" C:{lab_only.replace('/', chr(92))}")
+            self.reject("experimental lab dependency")
+
 
 if __name__ == "__main__":
     unittest.main()

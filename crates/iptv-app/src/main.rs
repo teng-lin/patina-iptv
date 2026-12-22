@@ -18,7 +18,7 @@ fn app_source() -> platform::AppSource {
     {
         platform::set_ui_sets(vec![nsh_base::registry(), iptv_app::mixed::registry()]);
         platform::AppSource::Bundle(platform::Bundle::source(
-            include_str!(env!("PATINA_COMPILED_UI")).to_owned(),
+            include_str!(concat!(env!("OUT_DIR"), "/patina-ui.js")).to_owned(),
         ))
     }
     #[cfg(not(patina_embedded_ui))]

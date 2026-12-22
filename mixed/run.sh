@@ -11,12 +11,13 @@ python3 mixed/parity_test.py
 python3 mixed/build_desktop_test.py
 "$cli" build mixed/App.tsx -o target/mixed
 cargo test --locked -p iptv-app --features mixed-pilot --test app --no-run --message-format=json >target/mixed/build.jsonl
-bin=$(app_binary)
+bin=$(app_binary target/mixed/build.jsonl)
 check_workflows "$bin" desktop_workflows::mixed_settings_types_follow_registry
 "$bin" --exact desktop_workflows::mixed_settings_types_follow_registry
 "$cli" check mixed/App.tsx
 "$cli" build mixed/Lab.tsx -o target/mixed/lab
 settings=(
+    desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
     keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
     desktop_workflows::settings_secondary_click_opens_playlist_actions_without_toggling_visibility
     cov_settings_screen::menus_favorites_and_settings
@@ -38,6 +39,7 @@ settings=(
     personalization_overlay::disabling_the_playing_playlist_keeps_the_overlay_and_player_surface
 )
 desktop=(
+    desktop_workflows::number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx
     keyboard_remote_settings::tv_remote_dpad_repeat_focus_choice_and_back_in_settings
     cov_settings_screen::mixed_tablet_touch_settings_rotation_draft_keyboard_and_stale_mount_safety
     cov_settings_screen::mixed_text_editor_hardware_ok_commits_live_draft_across_focus_keyboard_and_remote

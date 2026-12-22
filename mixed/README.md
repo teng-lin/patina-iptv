@@ -8,9 +8,16 @@ Run `python3 mixed/retirement.py` to check the host inventory and list remaining
 
 Run `./mixed/tablet-check.sh` to exercise rotation, draft retention, keyboard attachment and stale actions. Run `./mixed/remote-check.sh` to compare native and TSX focus, scrolling, selection and Back behavior. Both use synthetic input and broken bundles to check that regressions are detected. Neither requires a connected device.
 
-The opt-in Android tablet entry uses a single surface and the shared TSX Settings editor. With the Android SDK, pinned NDK and Rust ARM64 target installed, run `python3 mixed/android/build_android.py` and `python3 mixed/android/build_android_test.py`. These verify the generated runner and renderer dependencies. For an ARM64 development APK, set `PATINA_ANDROID_MIXED_UI=1` when running `nsh package mixed/android/App.tsx --target android --abi arm64-v8a`. The pilot has a separate application ID. A debug signature and the embedded bundle have been checked locally. Physical tablet behavior remains unverified.
+The opt-in Android tablet entry uses a single surface and the shared TSX Settings editor. With the Android SDK, pinned NDK and Rust ARM64 target installed, run `python3 mixed/android/build_android.py` and `python3 mixed/android/build_android_test.py`. These verify the generated runner and renderer dependencies. For the opt-in ARM64 debug host, use the generic NSH APK as input to the Gradle build. The host launches TvActivity for storage, media and credential integration. Enable VPN in both phases to include the Settings VPN tab and stage its runtime libraries.
 
-The pinned Tizen runner constructs a Rust root and has no JavaScript host. Compiling the Rust bridge for WebAssembly only verifies the transport. The macOS build still depends on local runtime libraries and needs separate packaging, signing and interactive checks.
+```sh
+PATINA_ANDROID_MIXED_UI=1 PATINA_VPN=1 nsh package mixed/android/App.tsx --target android --abi arm64-v8a -o target/mixed-input
+PATINA_VPN=1 python3 mixed/android/build_host_apk.py --apk target/mixed-input/Patina.apk --abi arm64-v8a --out target/Patina-mixed-debug.apk
+```
+
+Omit both PATINA_VPN assignments for the standard pilot. The pilot uses a separate application ID. Verify touch, keyboard and persistence on the tablet and focus and Back on TV for each candidate.
+
+The pinned Tizen runner constructs a Rust root and has no JavaScript host. Compiling the Rust bridge for WebAssembly only verifies the transport. The opt-in macOS packaging smoke test in `mixed/macos/package.py` bundles runtime libraries. Distribution signing and interactive checks remain separate.
 
 ## Waves 29–31 · Replacement gate
 

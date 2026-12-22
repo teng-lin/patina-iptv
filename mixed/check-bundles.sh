@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source mixed/env.sh
 unset PATINA_LAB_SLOTS
-bin=$(app_binary)
+bin=$(app_binary target/mixed/build.jsonl)
 dir="$PWD/target/pilot-results"
 mkdir -p "$dir"
 settings=desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently
@@ -90,7 +90,7 @@ if PATINA_MIXED_BUNDLE="$dir/unstable-tabs/bundle.js" "$bin" --exact "$keyboard"
     echo "Unstable tab identity escaped detection" >&2
     exit 1
 fi
-grep -F 'assertion `left == right` failed' "$dir/unstable-tabs.log"
+grep -F "assertion \`left == right\` failed" "$dir/unstable-tabs.log"
 
 # A long press and the More button cannot substitute for desktop right-click.
 sed '/onContextMenu={hold}/d' mixed/SettingsPageView.tsx >"$dir/SettingsPageView.tsx"

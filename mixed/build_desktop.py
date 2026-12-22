@@ -28,6 +28,18 @@ def publish(stage, output):
         present = f"/screens/settings_view/{component}.rs" in inputs
         if present != (component not in ("view", "editors")):
             raise ValueError(f"Unexpected Settings renderer dependency: {component}")
+    for lab_only in (
+        "/shell/mixed/search.rs",
+        "/shell/mixed/sports.rs",
+        "/shell/mixed/recordings.rs",
+        "/screens/search_view/model.rs",
+        "/screens/recordings_view/model.rs",
+        "/screens/recordings_view/model/pilot.rs",
+        "/screens/sports_view/model.rs",
+        "/screens/sports_view/model/pilot.rs",
+    ):
+        if lab_only in inputs:
+            raise ValueError(f"Unexpected experimental lab dependency in Settings-only build: {lab_only}")
 
     # Concurrent Cargo builds can replace the artifact before we copy it.
     # Validate the copy, then publish with a same-filesystem rename.

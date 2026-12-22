@@ -1,6 +1,6 @@
 //! Feature-local Sports Hub presenter model and typed actions.
 
-#[cfg(feature = "mixed-ui")]
+#[cfg(feature = "mixed-pilot")]
 pub(crate) mod pilot;
 
 use iptv_core::sports::EventKey;

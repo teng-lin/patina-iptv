@@ -2944,3 +2944,108 @@ fn mixed_settings_reopen_after_cancel_and_save() {
         step(app.wait_for_gone("id:settings-screen", Duration::from_secs(5)));
     }
 }
+
+/// Exercises bounded Settings number editor stepping at upper/lower boundaries,
+/// touch + keyboard paths, and commit/cancel on whichever production UI path is
+/// active (Rust native `editors::stepper` by default, or TSX `mixed/Settings.tsx`
+/// when `PATINA_MIXED_BUNDLE` is set under `--features mixed-pilot`).
+#[test]
+fn number_editor_boundary_stepping_commit_and_cancel_matches_in_rust_and_tsx() {
+    let Some(home) = isolated!() else { return };
+    let mixed = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_MIXED_BUNDLE").is_some();
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+
+    let (page_appearance, row_transparency, plus, minus, keep, cancel, scope) = if mixed {
+        (
+            "id:tsx-settings >> id:page-appearance",
+            "id:tsx-settings >> id:row-appearance.ui_transparency",
+            "id:tsx-settings >> id:plus",
+            "id:tsx-settings >> id:minus",
+            "id:tsx-settings >> id:save",
+            "id:tsx-settings >> id:cancel",
+            "id:tsx-settings",
+        )
+    } else {
+        (
+            "id:settings-screen >> role:tab[Appearance]",
+            "id:settings-screen >> text:Video showing through screens",
+            "id:settings-editor >> label:+",
+            "id:settings-editor >> label:−",
+            "id:settings-editor >> text:Keep",
+            "id:settings-editor >> text:Cancel",
+            "id:settings-editor",
+        )
+    };
+
+    open_window_rail_item(app, "id:app-ui", "Settings");
+    step(app.wait_for(page_appearance));
+    step(app.press(page_appearance));
+    step(app.wait_for(row_transparency));
+
+    // 1. Step to upper bound (80%) via PageUp (+10 steps = 70%) + two '+' presses,
+    //    then step past upper bound (+1) -> saturates at 80%; Cancel drops draft.
+    step(app.press(row_transparency));
+    step(app.wait_for(plus));
+    step(app.wait_for(&format!("{scope} >> text:◀  20 %  ▶")));
+    step(app.press_key("pageup"));
+    step(app.wait_for(&format!("{scope} >> text:◀  70 %  ▶")));
+    step(app.press(plus));
+    step(app.wait_for(&format!("{scope} >> text:◀  75 %  ▶")));
+    step(app.press(plus));
+    step(app.wait_for(&format!("{scope} >> text:◀  80 %  ▶")));
+    step(app.press(plus));
+    step(app.wait_for(&format!("{scope} >> text:◀  80 %  ▶")));
+    step(app.press(cancel));
+    step(app.wait_for_gone(plus, Duration::from_secs(5)));
+
+    // 2. Reopen (still at default 20 %), step to 80 % + one more '+' (saturates at 80 %),
+    //    then Keep -> persists 80 to settings.json.
+    step(app.press(row_transparency));
+    step(app.wait_for(plus));
+    step(app.wait_for(&format!("{scope} >> text:◀  20 %  ▶")));
+    step(app.press_key("pageup"));
+    step(app.press(plus));
+    step(app.press(plus));
+    step(app.wait_for(&format!("{scope} >> text:◀  80 %  ▶")));
+    step(app.press(plus));
+    step(app.wait_for(&format!("{scope} >> text:◀  80 %  ▶")));
+    step(app.press(keep));
+    step(app.wait_for_gone(plus, Duration::from_secs(5)));
+    wait_for_saved_global_setting(
+        app,
+        &fixture._home,
+        "appearance.ui_transparency",
+        Setting::Int(80),
+    );
+
+    // 3. Reopen at 80 %: keyboard Right at upper bound also saturates at 80 %;
+    //    PageDown to lower bound 0 % + '−' saturates at 0 %; Cancel restores the committed 80.
+    step(app.press(row_transparency));
+    step(app.wait_for(plus));
+    step(app.wait_for(&format!("{scope} >> text:◀  80 %  ▶")));
+    step(app.press_key("right"));
+    step(app.wait_for(&format!("{scope} >> text:◀  80 %  ▶")));
+    step(app.press_key("pagedown"));
+    step(app.press_key("pagedown"));
+    step(app.wait_for(&format!("{scope} >> text:◀  0 %  ▶")));
+    step(app.press(minus));
+    step(app.wait_for(&format!("{scope} >> text:◀  0 %  ▶")));
+    step(app.press(cancel));
+    step(app.wait_for_gone(plus, Duration::from_secs(5)));
+    // An immediate disk read could still see 80 even if Cancel queued a save.
+    // Reopen to observe the editor's committed state, then require a fresh write.
+    step(app.press(row_transparency));
+    step(app.wait_for(plus));
+    step(app.wait_for(&format!("{scope} >> text:◀  80 %  ▶")));
+    step(app.press(minus));
+    step(app.wait_for(&format!("{scope} >> text:◀  75 %  ▶")));
+    step(app.press(keep));
+    step(app.wait_for_gone(plus, Duration::from_secs(5)));
+    wait_for_saved_global_setting(
+        app,
+        &fixture._home,
+        "appearance.ui_transparency",
+        Setting::Int(75),
+    );
+}

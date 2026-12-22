@@ -1,0 +1,609 @@
+#!/usr/bin/env python3
+"""Synthetic positive and fail-closed negative-control tests for mixed/windows/preflight.py.
+
+Note: Passing these tests verifies portable contract and staged-artifact rules only.
+Windows-native startup, LoadLibraryExW DLL probing, Inno Setup install/uninstall,
+physical IME composition, and Windows accessibility remain UNVERIFIED on non-Windows hosts.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import preflight
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+REAL_ICO = REPO_ROOT / "crates/iptv-app/icon.ico"
+
+VALID_DESKTOP_BUNDLE = (
+    b'/* synthetic desktop bundle */ '
+    b'nativeModule("patina/desktop"); SettingsBridge.frame(0); '
+    b'MixedRoot({ settings: "tsx-settings", peerSettings: "tsx-peer" });'
+)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class WindowsPreflightTests(unittest.TestCase):
+    def _build_synthetic_stage(
+        self,
+        root: Path,
+        *,
+        include_vpn: bool = True,
+        include_angle: bool = True,
+        bundle_bytes: bytes | None = None,
+        native_dep_info: bool = False,
+    ) -> tuple[Path, Path, Path | None, Path | None]:
+        stage = root / "stage" / "Patina"
+        stage.mkdir(parents=True)
+
+        exe_payload = b"MZ\x90\x00synthetic-pe-image"
+        bundle_path: Path | None = None
+        dep_path: Path | None = None
+        if bundle_bytes is not None:
+            exe_payload += b"\x00" + bundle_bytes + b"\x00"
+            bundle_path = root / "bundle.js"
+            bundle_path.write_bytes(bundle_bytes)
+            target_release = root / "target" / "release"
+            staged_ui = target_release / "build" / "iptv-app-0123456789abcdef" / "out" / "patina-ui.js"
+            staged_ui.parent.mkdir(parents=True, exist_ok=True)
+            staged_ui.write_bytes(bundle_bytes)
+            dep_path = target_release / "iptv-app.d"
+            dep_tokens = [
+                f"C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\{part}.rs"
+                for part in ("mixed", "device", "model\\contract")
+            ]
+            dep_tokens.append(
+                "C:\\src\\target\\release\\build\\iptv-app-0123456789abcdef\\out\\patina-ui.js"
+            )
+            dep_path.write_text(
+                "C:\\src\\target\\release\\iptv-app.exe: " + " ".join(dep_tokens) + "\n",
+                encoding="utf-8",
+            )
+        elif native_dep_info:
+            dep_path = root / "target" / "release" / "iptv-app.d"
+            dep_path.parent.mkdir(parents=True, exist_ok=True)
+            dep_tokens = [
+                f"C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\{part}.rs"
+                for part in ("view", "editors", "device", "model\\contract")
+            ]
+            dep_path.write_text(
+                "C:\\src\\target\\release\\iptv-app.exe: " + " ".join(dep_tokens) + "\n",
+                encoding="utf-8",
+            )
+
+        (stage / "Patina.exe").write_bytes(exe_payload)
+        (stage / "patina-package").write_text("exe", encoding="utf-8")
+        shutil.copy2(REAL_ICO, stage / "icon.ico")
+
+        mpv_bytes = b"MZ-synthetic-libmpv-2"
+        egl_bytes = b"MZ-synthetic-libEGL"
+        gles_bytes = b"MZ-synthetic-libGLESv2"
+        (stage / "libmpv-2.dll").write_bytes(mpv_bytes)
+        if include_angle:
+            (stage / "libEGL.dll").write_bytes(egl_bytes)
+            (stage / "libGLESv2.dll").write_bytes(gles_bytes)
+
+        (stage / "vcruntime140.dll").write_bytes(b"MZ-vcruntime140")
+        (stage / "vcruntime140_1.dll").write_bytes(b"MZ-vcruntime140_1")
+        (stage / "LICENSE").write_text("MIT\n", encoding="utf-8")
+
+        notices = stage / "notices"
+        (notices / "nsh-tv").mkdir(parents=True)
+        (notices / "libmpv/licenses").mkdir(parents=True)
+        (notices / "libmpv/build-config").mkdir(parents=True)
+        (notices / "libmpv/licenses/mpv.txt").write_text("GPL", encoding="utf-8")
+        (notices / "libmpv/build-config/flags.txt").write_text("-Dlibmpv=true", encoding="utf-8")
+        (notices / "THIRD-PARTY.html").write_text("<html></html>", encoding="utf-8")
+        (notices / "components.json").write_text("{}", encoding="utf-8")
+        (notices / "OFL.txt").write_text("OFL", encoding="utf-8")
+        (notices / "NOTICE-pyatv.md").write_text("pyatv", encoding="utf-8")
+        (notices / "MSVC-RUNTIME.txt").write_text("MSVC", encoding="utf-8")
+        (notices / "nsh-tv/LICENSE").write_text("MIT", encoding="utf-8")
+        (notices / "nsh-tv/README.md").write_text("nsh-tv", encoding="utf-8")
+        (notices / "libmpv/sources.lock.json").write_text("{}", encoding="utf-8")
+        (notices / "libmpv/SOURCE.txt").write_text("src", encoding="utf-8")
+        (notices / "libmpv/NOTICE.txt").write_text("notice", encoding="utf-8")
+
+        pin_data: dict[str, object] = {
+            "schema": 1,
+            "sha256": _sha(b"zip"),
+            "dll_sha256": _sha(mpv_bytes),
+            "source_sha256": _sha(b"src"),
+            "source_url": "https://example.invalid/mpv-runtime-sources.tar.gz",
+            "tag": "mpv-runtime-synthetic",
+        }
+        build_meta: dict[str, object] = {
+            "dll_sha256": _sha(mpv_bytes),
+            "source_sha256": _sha(b"src"),
+            "source_url": "https://example.invalid/mpv-runtime-sources.tar.gz",
+            "tag": "mpv-runtime-synthetic",
+        }
+        if include_angle:
+            pin_data["egl_dll_sha256"] = _sha(egl_bytes)
+            pin_data["gles_dll_sha256"] = _sha(gles_bytes)
+            build_meta["egl_dll_sha256"] = _sha(egl_bytes)
+            build_meta["gles_dll_sha256"] = _sha(gles_bytes)
+
+        pin_path = root / "runtime.json"
+        pin_path.write_text(json.dumps(pin_data), encoding="utf-8")
+        (notices / "libmpv/components.json").write_text(
+            json.dumps({"schema": 1, "build": build_meta}), encoding="utf-8"
+        )
+
+        if include_vpn:
+            (stage / "iptv_tunnel.dll").write_bytes(b"MZ-synthetic-iptv-tunnel")
+            (notices / "native-crypto").mkdir(parents=True)
+            (notices / "native-crypto/BoringSSL-LICENSE.txt").write_text("BoringSSL", encoding="utf-8")
+            (notices / "native-crypto/AWS-LC-LICENSE.txt").write_text("AWS-LC", encoding="utf-8")
+
+        return stage, pin_path, bundle_path, dep_path
+
+    def test_real_repo_contracts_pass_and_report_unverified_native_boundary(self) -> None:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = preflight.main(["contracts", "--json"])
+        self.assertEqual(rc, 0)
+        payload = json.loads(buf.getvalue())
+        self.assertTrue(payload["ok"], payload["errors"])
+        self.assertEqual(payload["evidence_class"], "portable-static-contract-audit")
+        self.assertIn("windows_physical_ime_composition", payload["windows_native_unverified"])
+        self.assertIn("windows_accessibility_narrator_nvda", payload["windows_native_unverified"])
+        self.assertIn("windows_native_startup_and_wm_close", payload["windows_native_unverified"])
+
+    def test_synthetic_rust_stage_passes_with_and_without_vpn(self) -> None:
+        for include_vpn in (True, False):
+            with tempfile.TemporaryDirectory() as tmp:
+                stage, pin, _, dep = self._build_synthetic_stage(
+                    Path(tmp), include_vpn=include_vpn, native_dep_info=True
+                )
+                unused_bundle = Path(tmp) / "retired-bundle.js"
+                unused_bundle.write_bytes(VALID_DESKTOP_BUNDLE)
+                errors = preflight.inspect_stage(
+                    stage,
+                    pin,
+                    REAL_ICO,
+                    expect_vpn=include_vpn,
+                    expect_mixed_ui=False,
+                    bundle_path=unused_bundle,
+                    dep_info_path=dep,
+                )
+                self.assertEqual(errors, [], f"vpn={include_vpn}: {errors}")
+
+    def test_synthetic_mixed_ui_stage_passes_inspection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            src_dir = root / "mixed_src"
+            src_dir.mkdir()
+            assert bundle is not None
+            older_ts = bundle.stat().st_mtime - 60
+            for name in preflight.DESKTOP_TSX_SOURCES:
+                p = src_dir / name
+                p.write_text("// synthetic tsx\n", encoding="utf-8")
+                os.utime(p, (older_ts, older_ts))
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_vpn=True,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+                tsx_source_dir=src_dir,
+            )
+            self.assertEqual(errors, [], errors)
+
+    def test_negative_control_missing_angle_dll_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, pin, _, _ = self._build_synthetic_stage(Path(tmp))
+            (stage / "libGLESv2.dll").unlink()
+            errors = preflight.inspect_stage(stage, pin, REAL_ICO)
+            self.assertTrue(
+                any("missing pinned ANGLE DLL: libGLESv2.dll" in e for e in errors),
+                errors,
+            )
+
+    def test_negative_control_libmpv_hash_mismatch_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, pin, _, _ = self._build_synthetic_stage(Path(tmp))
+            (stage / "libmpv-2.dll").write_bytes(b"MZ-tampered-mpv")
+            errors = preflight.inspect_stage(stage, pin, REAL_ICO)
+            self.assertTrue(
+                any("libmpv-2.dll SHA-256" in e for e in errors),
+                errors,
+            )
+
+    def test_negative_control_vpn_dll_missing_or_unexpected_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, pin, _, _ = self._build_synthetic_stage(Path(tmp), include_vpn=True)
+            (stage / "iptv_tunnel.dll").unlink()
+            errors = preflight.inspect_stage(stage, pin, REAL_ICO, expect_vpn=True)
+            self.assertTrue(any("iptv_tunnel.dll" in e for e in errors), errors)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, pin, _, _ = self._build_synthetic_stage(Path(tmp), include_vpn=False)
+            (stage / "iptv_tunnel.dll").write_bytes(b"MZ-unexpected")
+            errors = preflight.inspect_stage(stage, pin, REAL_ICO, expect_vpn=False)
+            self.assertTrue(
+                any("unexpected iptv_tunnel.dll" in e for e in errors),
+                errors,
+            )
+
+    def test_negative_control_missing_vcruntime_or_notices_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, pin, _, _ = self._build_synthetic_stage(Path(tmp))
+            (stage / "vcruntime140_1.dll").unlink()
+            (stage / "notices/THIRD-PARTY.html").unlink()
+            errors = preflight.inspect_stage(stage, pin, REAL_ICO)
+            self.assertTrue(any("vcruntime140_1.dll" in e for e in errors), errors)
+            self.assertTrue(any("THIRD-PARTY.html" in e for e in errors), errors)
+
+    def test_negative_control_bad_patina_package_marker_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, pin, _, _ = self._build_synthetic_stage(Path(tmp))
+            (stage / "patina-package").write_text("exe\n", encoding="utf-8")
+            errors = preflight.inspect_stage(stage, pin, REAL_ICO)
+            self.assertTrue(any("patina-package marker" in e for e in errors), errors)
+
+    def test_negative_control_mixed_ui_missing_bundle_bytes_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                Path(tmp), bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            assert bundle is not None
+            bundle.write_bytes(VALID_DESKTOP_BUNDLE + b" /* rebuilt */")
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertTrue(
+                any("does not contain the compiled TSX bundle bytes" in e for e in errors),
+                errors,
+            )
+
+    def test_negative_control_trivial_mz_or_android_bundle_fails_closed(self) -> None:
+        for bad_bundle in (
+            b"MZ",
+            b'nativeModule("patina/desktop"); SettingsBridge; MixedRoot; tsx-settings;',
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                stage, pin, bundle, dep = self._build_synthetic_stage(
+                    Path(tmp), bundle_bytes=bad_bundle
+                )
+                errors = preflight.inspect_stage(
+                    stage,
+                    pin,
+                    REAL_ICO,
+                    expect_mixed_ui=True,
+                    bundle_path=bundle,
+                    dep_info_path=dep,
+                )
+                self.assertTrue(
+                    any("missing required marker" in e for e in errors),
+                    f"expected marker failure for {bad_bundle!r}, got {errors}",
+                )
+
+    def test_negative_control_stale_tsx_source_mtime_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            src_dir = root / "mixed_src"
+            src_dir.mkdir()
+            assert bundle is not None
+            older_ts = bundle.stat().st_mtime - 60
+            newer_ts = bundle.stat().st_mtime + 60
+            for name in preflight.DESKTOP_TSX_SOURCES:
+                p = src_dir / name
+                p.write_text("// synthetic tsx\n", encoding="utf-8")
+                ts = newer_ts if name == "Settings.tsx" else older_ts
+                os.utime(p, (ts, ts))
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+                tsx_source_dir=src_dir,
+            )
+            self.assertTrue(
+                any("stale TSX bundle: Settings.tsx is newer" in e for e in errors),
+                errors,
+            )
+
+    def test_negative_control_mixed_ui_dep_info_missing_bundle_or_has_test_support_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                Path(tmp), bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            assert dep is not None
+            dep.write_text(
+                "C:\\src\\target\\release\\iptv-app.exe: "
+                "C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\mixed.rs "
+                "C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\device.rs "
+                "C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\model\\contract.rs "
+                "C:\\src\\crates\\iptv-app\\src\\test_support.rs\n",
+                encoding="utf-8",
+            )
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertTrue(any("test_support fixture code" in e for e in errors), errors)
+            self.assertTrue(any("patina-ui.js" in e for e in errors), errors)
+
+    def test_negative_control_mixed_ui_missing_or_stale_staged_patina_ui_fails_closed(self) -> None:
+        # 1. Staged OUT_DIR/patina-ui.js referenced in .d is missing on disk.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            staged_ui = (
+                root / "target" / "release" / "build" / "iptv-app-0123456789abcdef" / "out" / "patina-ui.js"
+            )
+            staged_ui.unlink()
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertTrue(any("staged" in e and "patina-ui.js" in e for e in errors), errors)
+
+        # 2. Staged OUT_DIR/patina-ui.js bytes are stale/different from supplied --bundle.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            staged_ui = (
+                root / "target" / "release" / "build" / "iptv-app-0123456789abcdef" / "out" / "patina-ui.js"
+            )
+            staged_ui.write_bytes(VALID_DESKTOP_BUNDLE + b" /* stale */")
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertTrue(any("patina-ui.js" in e and "do not match" in e for e in errors), errors)
+
+        # 3. Dep-info referencing external bundle.js instead of staged patina-ui.js is rejected.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            assert dep is not None
+            dep.write_text(
+                "C:\\src\\target\\release\\iptv-app.exe: "
+                "C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\mixed.rs "
+                "C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\device.rs "
+                "C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\model\\contract.rs "
+                "C:\\src\\target\\mixed-desktop\\bundle.js\n",
+                encoding="utf-8",
+            )
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertTrue(any("patina-ui.js" in e for e in errors), errors)
+
+        # 4. Symlinked staged patina-ui.js is rejected.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            assert bundle is not None
+            staged_ui = (
+                root / "target" / "release" / "build" / "iptv-app-0123456789abcdef" / "out" / "patina-ui.js"
+            )
+            staged_ui.unlink()
+            staged_ui.symlink_to(bundle)
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertTrue(any("symlink" in e and "patina-ui.js" in e for e in errors), errors)
+
+        # 5. Multiple distinct patina-ui.js entries in .d are rejected.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            assert dep is not None
+            dep.write_text(
+                dep.read_text(encoding="utf-8").strip()
+                + " C:\\src\\target\\release\\build\\iptv-app-fedcba9876543210\\out\\patina-ui.js\n",
+                encoding="utf-8",
+            )
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertTrue(any("multiple" in e and "patina-ui.js" in e for e in errors), errors)
+
+    def test_synthetic_mixed_ui_windows_paths_with_spaces_and_drive_case_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                root, bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            assert dep is not None
+            dep.write_text(
+                "C:\\Users\\Build\\ Agent\\patina\\target\\release\\iptv-app.exe: "
+                "C:\\Users\\Build\\ Agent\\patina\\crates\\iptv-app\\src\\screens\\settings_view\\mixed.rs "
+                "C:\\Users\\Build\\ Agent\\patina\\crates\\iptv-app\\src\\screens\\settings_view\\device.rs "
+                "C:\\Users\\Build\\ Agent\\patina\\crates\\iptv-app\\src\\screens\\settings_view\\model\\contract.rs "
+                "c:\\Users\\Build\\ Agent\\patina\\target\\release\\build\\iptv-app-0123456789abcdef\\out\\patina-ui.js\n"
+                "c:\\Users\\Build\\ Agent\\patina\\target\\release\\build\\iptv-app-0123456789abcdef\\out\\patina-ui.js:\n",
+                encoding="utf-8",
+            )
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertEqual(errors, [])
+
+    def test_negative_control_mixed_ui_leaked_rust_renderer_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                Path(tmp), bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            assert dep is not None
+            dep.write_text(
+                dep.read_text(encoding="utf-8")
+                + " C:\\src\\crates\\iptv-app\\src\\screens\\settings_view\\view.rs",
+                encoding="utf-8",
+            )
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=True,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertTrue(
+                any("unexpected Settings renderer dependency view" in e for e in errors),
+                errors,
+            )
+
+    def test_negative_control_rollback_missing_native_renderer_or_still_embeds_tsx_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, pin, bundle, dep = self._build_synthetic_stage(
+                Path(tmp), bundle_bytes=VALID_DESKTOP_BUNDLE
+            )
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=False,
+                bundle_path=bundle,
+                dep_info_path=dep,
+            )
+            self.assertTrue(
+                any("missing native Settings renderer dependency view" in e for e in errors),
+                errors,
+            )
+            self.assertTrue(
+                any("missing native Settings renderer dependency editors" in e for e in errors),
+                errors,
+            )
+            self.assertTrue(
+                any("still embeds TSX bundle bytes" in e for e in errors),
+                errors,
+            )
+            self.assertTrue(
+                any("still references staged TSX UI 'patina-ui.js'" in e for e in errors),
+                errors,
+            )
+
+        # Rollback dep-info referencing patina-ui.js must fail even without --bundle.
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, pin, _, dep = self._build_synthetic_stage(
+                Path(tmp), native_dep_info=True
+            )
+            assert dep is not None
+            dep.write_text(
+                dep.read_text(encoding="utf-8").strip()
+                + " C:\\src\\target\\release\\build\\iptv-app-0123456789abcdef\\out\\patina-ui.js\n",
+                encoding="utf-8",
+            )
+            errors = preflight.inspect_stage(
+                stage,
+                pin,
+                REAL_ICO,
+                expect_mixed_ui=False,
+                dep_info_path=dep,
+            )
+            self.assertTrue(
+                any("still references staged TSX UI 'patina-ui.js'" in e for e in errors),
+                errors,
+            )
+
+    def test_negative_control_non_pe_executable_or_dll_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, pin, _, _ = self._build_synthetic_stage(Path(tmp))
+            (stage / "Patina.exe").write_bytes(b"\x7fELF-not-windows")
+            (stage / "vcruntime140.dll").write_bytes(b"not-a-pe-dll")
+            errors = preflight.inspect_stage(stage, pin, REAL_ICO)
+            self.assertTrue(any("Patina.exe does not start with Windows PE MZ header" in e for e in errors), errors)
+            self.assertTrue(any("vcruntime140.dll does not start with Windows PE MZ header" in e for e in errors), errors)
+
+    def test_negative_control_missing_expected_icon_corrupt_json_empty_dir_and_symlink_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, pin, _, _ = self._build_synthetic_stage(root)
+            (stage / "notices/components.json").write_text("{corrupt", encoding="utf-8")
+            (stage / "notices/libmpv/licenses/mpv.txt").unlink()
+            outside = root / "outside.txt"
+            outside.write_text("MIT\n", encoding="utf-8")
+            (stage / "LICENSE").unlink()
+            (stage / "LICENSE").symlink_to(outside)
+
+            errors = preflight.inspect_stage(stage, pin, root / "missing.ico")
+            self.assertTrue(any("expected icon file missing" in e for e in errors), errors)
+            self.assertTrue(any("invalid JSON in notices/components.json" in e for e in errors), errors)
+            self.assertTrue(any("staged directory is empty: notices/libmpv/licenses" in e for e in errors), errors)
+            self.assertTrue(any("staged file must not be a symlink: LICENSE" in e for e in errors), errors)
+
+    def test_negative_control_mutex_drift_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_repo = Path(tmp)
+            iss = fake_repo / "tools/ci/windows-installer.iss"
+            iss.parent.mkdir(parents=True)
+            iss.write_text('#define PatinaMutex "Local\\wrong.mutex"\n', encoding="utf-8")
+            errors = preflight.verify_contracts(fake_repo)
+            self.assertTrue(any("PatinaMutex" in e for e in errors), errors)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -133,6 +133,20 @@ def check_cargo_artifacts(jsonl_path: Path, expect_embedded_ui: bool = True):
                 f"Unexpected Settings renderer dependency {component} "
                 f"(present={present}, expected={expected})"
             )
+    for lab_only in (
+        "/shell/mixed/search.rs",
+        "/shell/mixed/sports.rs",
+        "/shell/mixed/recordings.rs",
+        "/screens/search_view/model.rs",
+        "/screens/recordings_view/model.rs",
+        "/screens/recordings_view/model/pilot.rs",
+        "/screens/sports_view/model.rs",
+        "/screens/sports_view/model/pilot.rs",
+    ):
+        if lab_only in inputs:
+            raise ValueError(
+                f"Unexpected experimental lab dependency in Android Settings-only build: {lab_only}"
+            )
     return dep_info
 
 
