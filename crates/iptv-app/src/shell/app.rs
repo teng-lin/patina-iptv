@@ -1421,12 +1421,25 @@ fn ui_layers(
             touch,
             move || Overlay::GuideSources.accessibility_covered(ui),
         ))
-        .child(guide_inspect_view::layer(
-            guide_inspect,
-            kit,
-            touch,
-            move || Overlay::GuideInspection.accessibility_covered(ui),
-        ))
+        .child({
+            let covered = move || Overlay::GuideInspection.accessibility_covered(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                guide_inspect_view::mixed_layer(
+                    crate::mixed::guide_inspect_slot(surface),
+                    move |model| crate::mixed::bind_guide_inspect(surface, model, touch),
+                    guide_inspect,
+                    kit,
+                    touch,
+                    covered,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                guide_inspect_view::layer(guide_inspect, kit, touch, covered)
+            }
+        })
         .child(guide_repair_view::layer(
             guide_repair,
             kit,

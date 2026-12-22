@@ -1,6 +1,7 @@
 // Experimental screens are exercised separately from the desktop Settings build.
 import { nativeModule } from "nsh";
 import { Backup } from "./Backup";
+import { GuideInspect } from "./GuideInspect";
 import { Playlists } from "./Playlists";
 import { Recordings } from "./Recordings";
 import { Sports, sportsFrame } from "./Sports";
@@ -13,7 +14,7 @@ import { Window } from "nsh/desktop";
 import { editorFor } from "./TextEditor";
 import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
 
-const { BackupPilot, PlaylistsPilot, RecordingsPilot, SearchPilot, UpdatesPilot, WizardPilot, NativeGuideGrid, NativeChannelList } =
+const { BackupPilot, GuideInspectPilot, PlaylistsPilot, RecordingsPilot, SearchPilot, UpdatesPilot, WizardPilot, NativeGuideGrid, NativeChannelList } =
   nativeModule<typeof import("./native")>("patina/desktop");
 const [
   backupMain,
@@ -25,6 +26,10 @@ const [
   searchPeer3,
   updatesNotes,
   sportsMain,
+  mainGuideInspect,
+  peerGuideInspect,
+  peerGuideInspect2,
+  peerGuideInspect3,
   mainRecordings,
   peerRecordings,
   peerRecordings2,
@@ -43,6 +48,10 @@ const [
   SearchPilot.frame(3),
   UpdatesPilot.frame(),
   sportsFrame(0),
+  GuideInspectPilot.frame(0),
+  GuideInspectPilot.frame(1),
+  GuideInspectPilot.frame(2),
+  GuideInspectPilot.frame(3),
   RecordingsPilot.frame(0),
   RecordingsPilot.frame(1),
   RecordingsPilot.frame(2),
@@ -86,6 +95,10 @@ mount(() => {
         peerSearchHistory3={peerSearch3.history}
         peerSearchResults3={peerSearch3.results}
         sports={<View testID="tsx-sports" style={{flex:1}}>{() => Sports(sportsMain())}</View>}
+        guideInspect={<View testID="tsx-guide-inspect">{() => GuideInspect(mainGuideInspect())}</View>}
+        peerGuideInspect={<View testID="tsx-peer-guide-inspect">{() => GuideInspect(peerGuideInspect())}</View>}
+        peerGuideInspect2={<View testID="tsx-peer-guide-inspect-2">{() => GuideInspect(peerGuideInspect2())}</View>}
+        peerGuideInspect3={<View testID="tsx-peer-guide-inspect-3">{() => GuideInspect(peerGuideInspect3())}</View>}
         recordings={<View testID="tsx-recordings">{() => Recordings(mainRecordings())}</View>}
         peerRecordings={<View testID="tsx-peer-recordings">{() => Recordings(peerRecordings())}</View>}
         peerRecordings2={<View testID="tsx-peer-recordings-2">{() => Recordings(peerRecordings2())}</View>}

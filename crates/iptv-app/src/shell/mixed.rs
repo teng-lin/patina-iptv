@@ -4,6 +4,8 @@ use std::rc::Rc;
 #[cfg(feature = "mixed-screens")]
 mod backup;
 #[cfg(feature = "mixed-screens")]
+mod guide_inspect;
+#[cfg(feature = "mixed-screens")]
 mod playlists;
 #[cfg(feature = "mixed-screens")]
 mod recordings;
@@ -35,6 +37,14 @@ pub struct MixedRootProps {
     pub channels: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub sports: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub guide_inspect: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_inspect: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_inspect_2: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
+    pub peer_guide_inspect_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub recordings: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -193,6 +203,7 @@ pub fn registry() -> Registry {
     r.register::<NativeChannelList>()
         .register::<NativeGuideGrid>()
         .module::<backup::BackupPilot>()
+        .module::<guide_inspect::GuideInspectPilot>()
         .module::<playlists::PlaylistsPilot>()
         .module::<search::SearchPilot>()
         .module::<sports::SportsPilot>()
@@ -270,6 +281,20 @@ pub(crate) fn playlists_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
         .and_then(|props| (surface == 0).then_some(props.playlists))
 }
 #[cfg(feature = "mixed-screens")]
+pub(crate) use guide_inspect::bind as bind_guide_inspect;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn guide_inspect_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .and_then(|props| match surface {
+            0 => Some(props.guide_inspect),
+            1 => Some(props.peer_guide_inspect),
+            2 => Some(props.peer_guide_inspect_2),
+            3 => Some(props.peer_guide_inspect_3),
+            _ => None,
+        })
+}
+#[cfg(feature = "mixed-screens")]
 pub(crate) use recordings::bind as bind_recordings;
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn recordings_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
@@ -341,6 +366,7 @@ mod tests {
                 modules,
                 vec![
                     "BackupPilot",
+                    "GuideInspectPilot",
                     "PlaylistsPilot",
                     "RecordingsPilot",
                     "SearchPilot",
