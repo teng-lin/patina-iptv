@@ -1305,7 +1305,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 search_view::mixed_layer(
-                    crate::mixed::search_slots(surface),
+                    crate::mixed::search_renderers(),
                     move |model| crate::mixed::bind_search(surface, model),
                     search,
                     kit,
@@ -1471,7 +1471,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 guide_inspect_view::mixed_layer(
-                    crate::mixed::guide_inspect_slot(surface),
+                    crate::mixed::guide_inspect_renderer(),
                     move |model| crate::mixed::bind_guide_inspect(surface, model, touch),
                     guide_inspect,
                     kit,

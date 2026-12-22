@@ -83,8 +83,16 @@ fn guide_group_rename_requires_a_custom_name_and_can_restore_a_provider_name() {
 #[test]
 fn custom_groups_filter_select_copy_move_rename_delete_and_restore_focus() {
     let Some(home) = isolated!() else { return };
-    let mut f = start(home, Settings::new());
+    let mut f = focus_guide(launch(
+        home,
+        Settings::new(),
+        crate::headless::configure_mobile_editor,
+        |_| {},
+    ));
     let app = &mut f.app;
+    if std::env::var_os("IPTV_TEST_DEVICE_SIGNALS").is_some() {
+        crate::device_signals::report(app, "tablet", true, false);
+    }
     menu(app, "New group…");
     step(app.wait_for("id:custom-groups-screen"));
     let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
@@ -94,6 +102,9 @@ fn custom_groups_filter_select_copy_move_rename_delete_and_restore_focus() {
                 "id:custom-groups-screen >> id:tsx-custom-groups >> role:button[New group]",
             ),
         );
+    } else {
+        step(app.wait_for("id:custom-groups-screen >> role:button[New group]"));
+        assert!(!app.screen().matches("id:tsx-custom-groups").unwrap());
     }
     // Blank and canceled drafts do not create groups.
     step(app.press("text:New group"));

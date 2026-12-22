@@ -6,10 +6,19 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from mixed.mobile_library import (
+    EDITOR_FRAME_CALLS, EDITOR_PEER_MARKERS, LIBRARY_FRAME_PILOTS, LIBRARY_PEER_MARKERS,
+    LIBRARY_RENDERER_PROP, LIBRARY_VIEW_SLOTS, MOBILE_SLOT_BRIDGE_DEPS, MOBILE_VIEW_SLOTS,
+    MOBILE_MARKERS, MOBILE_SLOTS, SCREENS_BUNDLE_MARKERS, DESKTOP_BUNDLE_MARKERS,
+    slot_bundle_problems,
+)
+
 ANDROID_DIR = ROOT / "mixed/android"
 SCREENS_DIR = ANDROID_DIR / "screens"
 NSH = ROOT.parent / "nsh-patina"
@@ -29,6 +38,7 @@ SCREENS_BRIDGE_DEPS = (
     "/screens/search_view/model.rs",
     "/screens/recordings_view/model.rs",
     "/screens/sports_view/model.rs",
+    *MOBILE_SLOT_BRIDGE_DEPS,
 )
 SETTINGS_ONLY_EXCLUDED_DEPS = (
     "/shell/mixed/search.rs",
@@ -39,6 +49,7 @@ SETTINGS_ONLY_EXCLUDED_DEPS = (
     "/screens/recordings_view/model/pilot.rs",
     "/screens/sports_view/model.rs",
     "/screens/sports_view/model/pilot.rs",
+    *MOBILE_SLOT_BRIDGE_DEPS,
 )
 
 
@@ -111,6 +122,14 @@ def check_app_entry(
             "frame(3)",
             "searchStatus=",
             "SearchStatus",
+            "SearchPilot.frame(",
+            "searchTitle=",
+            "searchControls=",
+            "searchHint=",
+            "searchHistory=",
+            "searchResults=",
+            "guideInspect=", "GuideInspectPilot.frame(",
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
         )
         required_tokens = (
             "./Settings",
@@ -121,18 +140,21 @@ def check_app_entry(
             "SettingsBridge.frame(0)",
             "RecordingsPilot.frame(0)",
             "sportsFrame(0)",
-            "SearchPilot.frame(0)",
             "SearchPilot.send",
-            "searchChrome",
+            "searchChromeRenderers",
             "MixedRoot",
             "tsx-settings",
             "tsx-sports",
             "tsx-recordings",
-            "searchTitle=",
-            "searchControls=",
-            "searchHint=",
-            "searchHistory=",
-            "searchResults=",
+            "renderSearchTitle=",
+            "renderSearchControls=",
+            "renderSearchHint=",
+            "renderSearchHistory=",
+            "renderSearchResults=",
+            *LIBRARY_VIEW_SLOTS.values(), LIBRARY_RENDERER_PROP,
+            *(f"{pilot}.frame(0)" for pilot in LIBRARY_FRAME_PILOTS),
+            *EDITOR_FRAME_CALLS,
+            *(f"{slot}=" for slot in MOBILE_VIEW_SLOTS),
         )
         label = "Android screens entry"
         checked_source = combined
@@ -152,8 +174,17 @@ def check_app_entry(
             "searchHint=",
             "searchHistory=",
             "searchResults=",
+            "renderSearchTitle=",
+            "renderSearchControls=",
+            "renderSearchHint=",
+            "renderSearchHistory=",
+            "renderSearchResults=",
+            "searchChromeRenderers",
             "searchStatus=",
             "searchClear=",
+            *MOBILE_MARKERS,
+            *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS,
+            *(f"{slot}=" for slot in MOBILE_SLOTS),
         )
         required_tokens = (
             "../Settings",
@@ -190,37 +221,21 @@ def check_bundle_stage(stage: Path, screens: bool = False):
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Missing or empty Android TSX build artifact: {name}")
     bundle = (stage / "bundle.js").read_text(encoding="utf-8")
+    required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "tsx-settings")
+    forbidden_tokens = DESKTOP_BUNDLE_MARKERS
     if screens:
-        required_tokens = (
-            "patina/desktop",
-            "SettingsBridge",
-            "RecordingsPilot",
-            "SearchPilot",
-            "SportsPilot",
-            "MixedRoot",
-            "tsx-settings",
-            "tsx-sports",
-            "tsx-recordings",
-            "tsx-search-results",
-            "tsx-search-status",
-        )
-        forbidden_tokens = (
-            "nsh/desktop",
-            "peerSettings",
-            "peerRecordings",
-            "peerSearch",
-            "NativeGuideGrid",
-            "NativeChannelList",
-        )
+        required_tokens += SCREENS_BUNDLE_MARKERS
     else:
-        required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "tsx-settings")
-        forbidden_tokens = ("nsh/desktop", "peerSettings")
+        forbidden_tokens += SCREENS_BUNDLE_MARKERS
     for required in required_tokens:
         if required not in bundle:
             raise ValueError(f"Compiled Android bundle missing {required!r}")
     for forbidden in forbidden_tokens:
         if forbidden in bundle:
             raise ValueError(f"Compiled Android bundle unexpectedly includes {forbidden!r}")
+    problems = slot_bundle_problems(bundle, screens=screens)
+    if problems:
+        raise ValueError("Unexpected Android mobile slots: " + ", ".join(problems))
 
 
 def check_generated_android_runner(runner_lib_rs: Path, screens: bool = False):

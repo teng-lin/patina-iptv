@@ -776,3 +776,15 @@ pub(crate) fn mount_mixed_bundle(config: &mut nsh_engine::EngineConfig) -> bool 
     config.ui_sets.push(iptv_app::mixed::registry());
     true
 }
+
+/// Match the tablet environment to the simulated mobile host for editor workflows.
+pub(crate) fn configure_mobile_editor(config: &mut nsh_engine::EngineConfig) {
+    use nsh_core::platform::{Idiom, Os};
+
+    config.environment.os = match std::env::var("IPTV_TEST_PLATFORM").as_deref() {
+        Ok("android") => Os::Android,
+        Ok("ipad") => Os::Ios,
+        _ => return,
+    };
+    config.environment.idiom = Idiom::Pad;
+}

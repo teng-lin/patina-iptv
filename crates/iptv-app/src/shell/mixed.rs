@@ -50,13 +50,7 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub sports: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub guide_inspect: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_inspect: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_inspect_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_guide_inspect_3: Prop<Option<Slot>>,
+    pub render_guide_inspect: Prop<Option<Renderer<guide_inspect::Frame>>>,
     #[cfg(feature = "mixed-screens")]
     pub guide_sources: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -120,45 +114,15 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub backup: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub search_title: Prop<Option<Slot>>,
+    pub render_search_title: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub search_controls: Prop<Option<Slot>>,
+    pub render_search_controls: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub search_hint: Prop<Option<Slot>>,
+    pub render_search_hint: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub search_history: Prop<Option<Slot>>,
+    pub render_search_history: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
     #[cfg(feature = "mixed-screens")]
-    pub search_results: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_title: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_controls: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_hint: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_history: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_results: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_title_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_controls_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_hint_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_history_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_results_2: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_title_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_controls_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_hint_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_history_3: Prop<Option<Slot>>,
-    #[cfg(feature = "mixed-screens")]
-    pub peer_search_results_3: Prop<Option<Slot>>,
+    pub render_search_results: Prop<Option<Renderer<search::SearchHeaderFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub updates_notes: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
@@ -308,42 +272,19 @@ pub fn registry() -> Registry {
 }
 
 #[cfg(feature = "mixed-screens")]
-pub(crate) use search::{SearchSlots, bind as bind_search};
+pub(crate) use search::{SearchRenderers, bind as bind_search};
 pub(crate) use settings::{bind, forward_text_ok};
 
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn search_slots(surface: usize) -> Option<SearchSlots> {
-    let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    Some(match surface {
-        0 => SearchSlots {
-            title: props.search_title,
-            controls: props.search_controls,
-            hint: props.search_hint,
-            history: props.search_history,
-            results: props.search_results,
-        },
-        1 => SearchSlots {
-            title: props.peer_search_title,
-            controls: props.peer_search_controls,
-            hint: props.peer_search_hint,
-            history: props.peer_search_history,
-            results: props.peer_search_results,
-        },
-        2 => SearchSlots {
-            title: props.peer_search_title_2,
-            controls: props.peer_search_controls_2,
-            hint: props.peer_search_hint_2,
-            history: props.peer_search_history_2,
-            results: props.peer_search_results_2,
-        },
-        3 => SearchSlots {
-            title: props.peer_search_title_3,
-            controls: props.peer_search_controls_3,
-            hint: props.peer_search_hint_3,
-            history: props.peer_search_history_3,
-            results: props.peer_search_results_3,
-        },
-        _ => return None,
+pub(crate) fn search_renderers() -> Option<SearchRenderers> {
+    global::<Option<MixedRootProps>>().with_untracked(|config| {
+        config.as_ref().map(|props| SearchRenderers {
+            title: props.render_search_title,
+            controls: props.render_search_controls,
+            hint: props.render_search_hint,
+            history: props.render_search_history,
+            results: props.render_search_results,
+        })
     })
 }
 
@@ -392,15 +333,10 @@ pub(crate) fn playlists_slots(surface: usize) -> Option<PlaylistsSlots> {
 #[cfg(feature = "mixed-screens")]
 pub(crate) use guide_inspect::bind as bind_guide_inspect;
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn guide_inspect_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
-    surface_slot(surface, |p| {
-        [
-            p.guide_inspect,
-            p.peer_guide_inspect,
-            p.peer_guide_inspect_2,
-            p.peer_guide_inspect_3,
-        ]
-    })
+pub(crate) fn guide_inspect_renderer()
+-> Option<crate::library_ui::guide_inspect_view::GuideInspectRenderer> {
+    global::<Option<MixedRootProps>>()
+        .with_untracked(|config| config.as_ref().map(|props| props.render_guide_inspect))
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use guide_repair::bind as bind_guide_repair;

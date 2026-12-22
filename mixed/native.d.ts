@@ -548,10 +548,7 @@ export interface MixedRootProps extends ComponentHostProps {
   guide?: JSX.Element;
   channels?: JSX.Element;
   sports?: JSX.Element;
-  guideInspect?: JSX.Element;
-  peerGuideInspect?: JSX.Element;
-  peerGuideInspect2?: JSX.Element;
-  peerGuideInspect3?: JSX.Element;
+  renderGuideInspect?: (value: GuideInspectFrame) => JSX.Element;
   guideSources?: JSX.Element;
   guideSourcesModal?: JSX.Element;
   peerGuideSources?: JSX.Element;
@@ -585,26 +582,11 @@ export interface MixedRootProps extends ComponentHostProps {
   peerSettings2?: JSX.Element;
   peerSettings3?: JSX.Element;
   backup?: JSX.Element;
-  searchTitle?: JSX.Element;
-  searchControls?: JSX.Element;
-  searchHint?: JSX.Element;
-  searchHistory?: JSX.Element;
-  searchResults?: JSX.Element;
-  peerSearchTitle?: JSX.Element;
-  peerSearchControls?: JSX.Element;
-  peerSearchHint?: JSX.Element;
-  peerSearchHistory?: JSX.Element;
-  peerSearchResults?: JSX.Element;
-  peerSearchTitle2?: JSX.Element;
-  peerSearchControls2?: JSX.Element;
-  peerSearchHint2?: JSX.Element;
-  peerSearchHistory2?: JSX.Element;
-  peerSearchResults2?: JSX.Element;
-  peerSearchTitle3?: JSX.Element;
-  peerSearchControls3?: JSX.Element;
-  peerSearchHint3?: JSX.Element;
-  peerSearchHistory3?: JSX.Element;
-  peerSearchResults3?: JSX.Element;
+  renderSearchTitle?: (value: SearchHeaderFrame) => JSX.Element;
+  renderSearchControls?: (value: SearchHeaderFrame) => JSX.Element;
+  renderSearchHint?: (value: SearchHeaderFrame) => JSX.Element;
+  renderSearchHistory?: (value: SearchHeaderFrame) => JSX.Element;
+  renderSearchResults?: (value: SearchHeaderFrame) => JSX.Element;
   updatesNotes?: JSX.Element;
   guideRepair?: JSX.Element;
   playlists?: JSX.Element;
@@ -640,7 +622,6 @@ export interface CustomGroupsPilotModule {
 export declare const CustomGroupsPilot: CustomGroupsPilotModule;
 
 export interface GuideInspectPilotModule {
-  frame(surface: number): Promise<Accessor<GuideInspectFrame>>;
   send(command: GuideInspectCommand): void;
 }
 
@@ -691,7 +672,6 @@ export interface RemoteEditorPilotModule {
 export declare const RemoteEditorPilot: RemoteEditorPilotModule;
 
 export interface SearchPilotModule {
-  frame(surface: number): Promise<Accessor<SearchHeaderFrame>>;
   send(command: SearchCommand): void;
 }
 

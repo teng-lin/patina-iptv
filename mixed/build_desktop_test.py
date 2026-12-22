@@ -70,8 +70,9 @@ class DesktopArtifact(unittest.TestCase):
     def test_reject_experimental_lab_dependencies(self):
         inputs = self.dep.read_text()
         for lab_only in build_desktop.SETTINGS_ONLY_EXCLUDED_DEPS:
-            self.dep.write_text(inputs + f" C:{lab_only.replace('/', chr(92))}")
-            self.reject("experimental lab dependency")
+            with self.subTest(lab_only=lab_only):
+                self.dep.write_text(inputs + f" C:{lab_only.replace('/', chr(92))}")
+                self.reject("experimental lab dependency")
 
     def test_screens_bridge_inventory_matches_the_branch_modules(self):
         source = (build_desktop.ROOT / "crates/iptv-app/src/shell/mixed.rs").read_text()
@@ -198,9 +199,8 @@ class DesktopArtifact(unittest.TestCase):
 
 
     def _screens_deps(self):
-        extra = build_desktop.SCREENS_BRIDGE_DEPS
         return self.dep.read_text() + " " + " ".join(
-            f"C:{path.replace('/', chr(92))}" for path in extra
+            f"C:{path.replace('/', chr(92))}" for path in build_desktop.SCREENS_BRIDGE_DEPS
         )
 
     def test_options_resolution_defaults_settings_only_and_supports_screens_opt_in(self):
@@ -285,11 +285,12 @@ class DesktopArtifact(unittest.TestCase):
         (self.stage / "build.jsonl").write_text(json.dumps(self.artifact) + "\n")
         full_deps = self._screens_deps()
         for required in build_desktop.SCREENS_BRIDGE_DEPS:
-            win_path = f"C:{required.replace('/', chr(92))}"
-            self.dep.write_text(full_deps.replace(win_path, ""))
-            with self.assertRaisesRegex(ValueError, "screens bridge dependency"):
-                publish(self.stage, self.output, screens=True, entry="mixed/Lab.tsx")
-            self.assertEqual(self.output.read_bytes(), b"known good")
+            with self.subTest(required=required):
+                win_path = f"C:{required.replace('/', chr(92))}"
+                self.dep.write_text(full_deps.replace(win_path, ""))
+                with self.assertRaisesRegex(ValueError, "screens bridge dependency"):
+                    publish(self.stage, self.output, screens=True, entry="mixed/Lab.tsx")
+                self.assertEqual(self.output.read_bytes(), b"known good")
 
     def test_publish_rejects_test_only_and_mismatched_features(self):
         self.dep.write_text(self._screens_deps())

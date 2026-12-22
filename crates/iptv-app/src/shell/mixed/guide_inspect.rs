@@ -1,14 +1,11 @@
 //! NSH transport for the Guide Inspect mixed-pilot panel.
 //!
-//! One slot per supported surface, one mount lease per opening. Commands are
-//! resolved strictly against the `(surface, mount, version)` projection that
-//! emitted them.
+//! One mount lease per opening. Commands resolve against the
+//! `(surface, mount, version)` projection that emitted them.
 
 use crate::kit::facts::TouchHook;
-use crate::library_ui::guide_inspect_view::model::{
-    Model,
-    pilot::{GuideInspectFrame as Frame, Projection},
-};
+pub(crate) use crate::library_ui::guide_inspect_view::model::pilot::GuideInspectFrame as Frame;
+use crate::library_ui::guide_inspect_view::model::{Model, pilot::Projection};
 use nsh_core::prelude::*;
 
 #[derive(JsObject)]
@@ -40,8 +37,9 @@ impl Panel for Model {
     }
 }
 
-pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
+pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<Frame> {
     Sessions::bind(surface, model, Some(touch));
+    Sessions::<Model>::frame(surface as u32)
 }
 
 fn dispatch(command: GuideInspectCommand) {
@@ -66,9 +64,6 @@ pub struct GuideInspectPilot;
 
 #[module]
 impl GuideInspectPilot {
-    pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<Frame> {
-        Sessions::<Model>::frame(surface)
-    }
     pub fn send(command: GuideInspectCommand, _cx: &mut ModuleCx) {
         dispatch(command);
     }
@@ -106,6 +101,19 @@ mod tests {
         fn dismiss_keyboard(&self) {}
     }
 
+    fn fixture_store(state: Rc<FakeGuideInspectState>) -> GuideInspectStore {
+        GuideInspectStore::new(
+            FakeGuideInspectPort { state },
+            ReadyTasks,
+            NoopKeyboard,
+            GuideInspectHooks {
+                add_repair: Rc::new(|_, _, _| {}),
+                reopen_repair: Rc::new(|| {}),
+                open_repair_history: Rc::new(|_, _| {}),
+            },
+        )
+    }
+
     struct Harness {
         owner: Owner,
         store: GuideInspectStore,
@@ -122,18 +130,7 @@ mod tests {
             let touches = Rc::new(Cell::new(0usize));
             let touches_for_hook = Rc::clone(&touches);
             let (owner, (store, covered, back_controls)) = create_root(move || {
-                let store = GuideInspectStore::new(
-                    FakeGuideInspectPort {
-                        state: state_for_root,
-                    },
-                    ReadyTasks,
-                    NoopKeyboard,
-                    GuideInspectHooks {
-                        add_repair: Rc::new(|_, _, _| {}),
-                        reopen_repair: Rc::new(|| {}),
-                        open_repair_history: Rc::new(|_, _| {}),
-                    },
-                );
+                let store = fixture_store(state_for_root);
                 let covered = signal(false);
                 let back_controls = signal(true);
                 let model = Model::mount(
@@ -301,15 +298,21 @@ mod tests {
         let rt = Runtime::default();
         let _entered = rt.enter();
 
-        let h = Harness::open(0);
-        let before = current_frame(0);
+        for surface in 0..crate::playback::player::SURFACES {
+            check_cover(surface);
+        }
+    }
+
+    fn check_cover(surface: usize) {
+        let h = Harness::open(surface);
+        let before = current_frame(surface);
         assert!(before.open);
         assert!(before.close > 0);
 
         // Covering overlay (e.g. GuideRepair) keeps TSX header mounted (open=true)
         // so native body does not shift, while fencing Close/Back and rejecting stale commands.
         h.covered.set(true);
-        let while_covered = current_frame(0);
+        let while_covered = current_frame(surface);
         assert!(
             while_covered.open,
             "covered GuideInspect header must stay mounted to prevent layout jump"
@@ -331,8 +334,9 @@ mod tests {
 
         // Uncovering mints a fresh version; old version remains rejected.
         h.covered.set(false);
-        let after = current_frame(0);
+        let after = current_frame(surface);
         assert!(after.open);
+        assert_eq!((after.surface, after.mount), (before.surface, before.mount));
         assert!(after.close > 0);
         assert!(after.version > while_covered.version);
         dispatch(GuideInspectCommand {
@@ -382,6 +386,13 @@ mod tests {
             version: old_frame.version,
             action: old_frame.close,
         });
+        // A current version cannot revive a command from the previous mount.
+        dispatch(GuideInspectCommand {
+            surface: old_frame.surface,
+            mount: old_frame.mount,
+            version: new_frame.version,
+            action: old_frame.close,
+        });
         assert!(replacement.store.is_open());
         assert_eq!(replacement.touches.get(), 0);
 
@@ -411,5 +422,61 @@ mod tests {
             peer.dispose();
         }
         replacement.dispose();
+    }
+
+    #[component]
+    fn RendererFixture() -> impl IntoElement {
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        let store = fixture_store(Rc::new(FakeGuideInspectState::default()));
+        store.open(SourceId(7));
+        let renderer = Renderer::new(|frame: &super::Frame| {
+            text(frame.title.clone()).test_id("fixture-inspection-chrome")
+        });
+        let render = signal(Some(renderer.clone()));
+        let touch = TouchHook::new(|| {});
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Pointer)),
+        );
+        view()
+            .child(crate::library_ui::guide_inspect_view::mixed_layer(
+                Some(render.into()),
+                move |model| bind(0, model, touch),
+                store,
+                kit,
+                touch,
+                || false,
+            ))
+            .child(text("Toggle renderer").on_press(move || {
+                render.update(|current| {
+                    *current = current.is_none().then(|| renderer.clone());
+                });
+            }))
+    }
+
+    #[test]
+    fn switching_chrome_keeps_the_native_input_and_its_draft() {
+        let config =
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<RendererFixture>());
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        let field = "id:guide-inspection-search";
+        let chrome = "id:fixture-inspection-chrome";
+        app.wait_for(chrome).unwrap();
+        app.wait_for(field).unwrap();
+        let node = app.screen().id(field).unwrap();
+        app.type_text(field, "Synthetic draft").unwrap();
+        app.wait_for("text:Synthetic draft").unwrap();
+
+        app.press("text:Toggle renderer").unwrap();
+        app.wait_for_gone(chrome, std::time::Duration::from_secs(5))
+            .unwrap();
+        app.wait_for("role:button[Close]").unwrap();
+        assert_eq!(app.screen().id(field).unwrap(), node);
+        app.wait_for("text:Synthetic draft").unwrap();
+
+        app.press("text:Toggle renderer").unwrap();
+        app.wait_for(chrome).unwrap();
+        assert_eq!(app.screen().id(field).unwrap(), node);
+        app.wait_for("text:Synthetic draft").unwrap();
     }
 }

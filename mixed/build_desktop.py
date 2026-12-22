@@ -14,26 +14,24 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 NSH = ROOT.parent / "nsh-patina"
+try:
+    from mixed.mobile_library import MOBILE_SLOT_BRIDGE_DEPS
+except ImportError:
+    from mobile_library import MOBILE_SLOT_BRIDGE_DEPS
+
 PROFILES = ("debug", "release")
 SETTINGS_ENTRY = "mixed/App.tsx"
 SCREENS_ENTRY = "mixed/Lab.tsx"
+DESKTOP_ONLY_BRIDGE_DEPS = ("/shell/mixed/updates.rs",)
 SCREENS_BRIDGE_DEPS = (
     "/shell/mixed/search.rs",
     "/shell/mixed/recordings.rs",
     "/shell/mixed/sports.rs",
-    "/shell/mixed/updates.rs",
-    "/shell/mixed/backup.rs",
-    "/shell/mixed/guide_inspect.rs",
-    "/shell/mixed/guide_repair.rs",
-    "/shell/mixed/guide_sources.rs",
-    "/shell/mixed/playlists.rs",
-    "/shell/mixed/wizard.rs",
-    "/shell/mixed/custom_groups.rs",
-    "/shell/mixed/pickers.rs",
-    "/shell/mixed/remote_editor.rs",
     "/screens/search_view/model.rs",
     "/screens/recordings_view/model.rs",
     "/screens/sports_view/model.rs",
+    *MOBILE_SLOT_BRIDGE_DEPS,
+    *DESKTOP_ONLY_BRIDGE_DEPS,
 )
 SETTINGS_ONLY_EXCLUDED_DEPS = (
     *SCREENS_BRIDGE_DEPS,

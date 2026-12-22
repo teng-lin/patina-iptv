@@ -2,7 +2,7 @@
 import { nativeModule } from "nsh";
 import { Backup } from "./Backup";
 import { CustomGroups, customGroupsFrame } from "./CustomGroups";
-import { GuideInspect } from "./GuideInspect";
+import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { pickerChrome } from "./PickerChrome";
@@ -12,7 +12,7 @@ import { RemoteEditor } from "./RemoteEditor";
 import { Sports, sportsFrame } from "./Sports";
 import { Updates } from "./Updates";
 import { Wizard } from "./Wizard";
-import { searchChrome } from "./Search";
+import { searchChromeRenderers } from "./Search";
 import type { SearchCommand } from "./native";
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
@@ -21,7 +21,6 @@ import { MixedRoot, SettingsBridge, Settings, Pages } from "./Settings";
 
 const {
   BackupPilot,
-  GuideInspectPilot,
   GuideRepairPilot,
   GuideSourcesPilot,
   PickerChrome,
@@ -41,16 +40,8 @@ const [
   mainPlaylists,
   remoteEditor,
   wizardMain,
-  searchMain,
-  searchPeer,
-  searchPeer2,
-  searchPeer3,
   updatesNotes,
   sportsMain,
-  mainGuideInspect,
-  peerGuideInspect,
-  peerGuideInspect2,
-  peerGuideInspect3,
   mainGuideSources,
   peerGuideSources,
   peerGuideSources2,
@@ -69,16 +60,8 @@ const [
   PlaylistsPilot.frame(0),
   RemoteEditorPilot.frame(),
   WizardPilot.frame(0),
-  SearchPilot.frame(0),
-  SearchPilot.frame(1),
-  SearchPilot.frame(2),
-  SearchPilot.frame(3),
   UpdatesPilot.frame(),
   sportsFrame(0),
-  GuideInspectPilot.frame(0),
-  GuideInspectPilot.frame(1),
-  GuideInspectPilot.frame(2),
-  GuideInspectPilot.frame(3),
   GuideSourcesPilot.frame(0),
   GuideSourcesPilot.frame(1),
   GuideSourcesPilot.frame(2),
@@ -98,10 +81,9 @@ const channelPickerFrames = await Promise.all([0, 1, 2, 3].map(surface => Picker
 // Patina owns the actual main window, secondary windows and native surfaces.
 mount(() => {
   const sendSearch = (command: SearchCommand) => SearchPilot.send(command);
-  const [search, peerSearch, peerSearch2, peerSearch3] =
-    [searchMain, searchPeer, searchPeer2, searchPeer3].map((frame) => searchChrome(frame, sendSearch));
   const guidePickers = guidePickerFrames.map(frame => pickerChrome(frame, true));
   const channelPickers = channelPickerFrames.map(frame => pickerChrome(frame, false));
+  const search = searchChromeRenderers(sendSearch);
   return (
     <>
       <Window id="tsx-root-mixed-screens-v1" open={false}>{null}</Window>
@@ -128,31 +110,13 @@ mount(() => {
         channelPickerPeer2Actions={channelPickers[2].actions}
         channelPickerPeer3Title={channelPickers[3].title}
         channelPickerPeer3Actions={channelPickers[3].actions}
-        searchTitle={search.title}
-        searchControls={search.controls}
-        searchHint={search.hint}
-        searchHistory={search.history}
-        searchResults={search.results}
-        peerSearchTitle={peerSearch.title}
-        peerSearchControls={peerSearch.controls}
-        peerSearchHint={peerSearch.hint}
-        peerSearchHistory={peerSearch.history}
-        peerSearchResults={peerSearch.results}
-        peerSearchTitle2={peerSearch2.title}
-        peerSearchControls2={peerSearch2.controls}
-        peerSearchHint2={peerSearch2.hint}
-        peerSearchHistory2={peerSearch2.history}
-        peerSearchResults2={peerSearch2.results}
-        peerSearchTitle3={peerSearch3.title}
-        peerSearchControls3={peerSearch3.controls}
-        peerSearchHint3={peerSearch3.hint}
-        peerSearchHistory3={peerSearch3.history}
-        peerSearchResults3={peerSearch3.results}
+        renderSearchTitle={search.title}
+        renderSearchControls={search.controls}
+        renderSearchHint={search.hint}
+        renderSearchHistory={search.history}
+        renderSearchResults={search.results}
         sports={<View testID="tsx-sports" style={{flex:1}}>{() => Sports(sportsMain())}</View>}
-        guideInspect={<View testID="tsx-guide-inspect">{() => GuideInspect(mainGuideInspect())}</View>}
-        peerGuideInspect={<View testID="tsx-peer-guide-inspect">{() => GuideInspect(peerGuideInspect())}</View>}
-        peerGuideInspect2={<View testID="tsx-peer-guide-inspect-2">{() => GuideInspect(peerGuideInspect2())}</View>}
-        peerGuideInspect3={<View testID="tsx-peer-guide-inspect-3">{() => GuideInspect(peerGuideInspect3())}</View>}
+        renderGuideInspect={guideInspectChrome}
         guideSources={<View testID="tsx-guide-sources">{() => GuideSourcesHeader(mainGuideSources())}</View>}
         guideSourcesModal={<View testID="tsx-guide-sources-modal" style={{ flex: 1, pointerEvents: "box-none" }}>{() => GuideSourcesModal(mainGuideSources())}</View>}
         peerGuideSources={<View testID="tsx-peer-guide-sources">{() => GuideSourcesHeader(peerGuideSources())}</View>}

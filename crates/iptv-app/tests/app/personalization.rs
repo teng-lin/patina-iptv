@@ -98,7 +98,7 @@ pub fn start_with_playlist(home: Home, settings: Settings, playlist: &str) -> Fi
     ))
 }
 
-fn focus_guide(mut fixture: Fixture) -> Fixture {
+pub(super) fn focus_guide(mut fixture: Fixture) -> Fixture {
     let app = &mut fixture.app;
     step(app.open_guide_groups());
     step(app.press_key("right"));

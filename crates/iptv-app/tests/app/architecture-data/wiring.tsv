@@ -35,7 +35,7 @@ callback	root/sports.rs	install	40
 callback	root/sports_tune.rs	prompt	3
 callback	root/updates.rs	hooks	7
 callback	shell/app.rs	regular_window_stores	54
-callback	shell/app.rs	ui_layers	30
+callback	shell/app.rs	ui_layers	29
 effect	root/channels_list.rs	build_channels_list_store	2
 effect	root/menu.rs	bind	1
 effect	root/multiview.rs	bind_picker	4

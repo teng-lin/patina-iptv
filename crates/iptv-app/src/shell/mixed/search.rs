@@ -8,37 +8,8 @@ use crate::screens::search_view::{
 use iptv_presentation::search::Tab;
 use nsh_core::prelude::*;
 
-pub(crate) use search_view::SearchSlots;
-
-#[derive(Clone, Debug, PartialEq, JsObject)]
-pub struct SearchChoice {
-    pub action: u32,
-    pub label: String,
-    pub selected: bool,
-    pub focused: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, JsObject)]
-pub struct SearchHeaderFrame {
-    pub surface: u32,
-    pub mount: u32,
-    pub revision: u32,
-    pub title: String,
-    pub hint: String,
-    pub history: String,
-    pub clear: Option<SearchChoice>,
-    pub close: Option<SearchChoice>,
-    pub tabs: Vec<SearchChoice>,
-    pub filter: Option<SearchChoice>,
-    pub status: String,
-    pub scale: f32,
-    pub button_text_size: f32,
-    pub caption_text_size: f32,
-    pub title_text_size: f32,
-    pub section_text_size: f32,
-    pub compact: bool,
-    pub accent: String,
-}
+pub(crate) use search_view::SearchRenderers;
+pub use search_view::model::{SearchChoice, SearchHeaderFrame};
 
 const CONTROLS: [Control; 6] = [
     Control::Clear,
@@ -132,10 +103,21 @@ impl Panel for Actions {
     }
 }
 
-pub(crate) fn bind(surface: usize, model: HeaderModel) {
+pub(crate) fn bind(surface: usize, model: HeaderModel) -> Memo<SearchHeaderFrame> {
     // The model notifies touch only after checking that the action is still live.
     Sessions::bind(surface, model, None);
     Sessions::bind(surface, Actions(model), None);
+    let visual = Sessions::<HeaderModel>::frame(surface as u32);
+    let action_stamp = Sessions::<Actions>::frame(surface as u32);
+    computed(move || {
+        let mut frame = visual.get();
+        if let Some(stamp) = action_stamp.get() {
+            frame.surface = stamp.surface;
+            frame.mount = stamp.mount;
+            frame.revision = stamp.version;
+        }
+        frame
+    })
 }
 
 #[derive(JsObject)]
@@ -167,20 +149,6 @@ fn send(command: SearchCommand) {
 pub struct SearchPilot;
 #[module]
 impl SearchPilot {
-    pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<SearchHeaderFrame> {
-        let visual = Sessions::<HeaderModel>::frame(surface);
-        let action_stamp = Sessions::<Actions>::frame(surface);
-        computed(move || {
-            let mut frame = visual.get();
-            if let Some(stamp) = action_stamp.get() {
-                frame.surface = stamp.surface;
-                frame.mount = stamp.mount;
-                frame.revision = stamp.version;
-            }
-            frame
-        })
-    }
-
     pub fn send(command: SearchCommand, _cx: &mut ModuleCx) {
         send(command);
     }
