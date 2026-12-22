@@ -1305,7 +1305,7 @@ fn ui_layers(
             {
                 let surface = stores.player.surface();
                 search_view::mixed_layer(
-                    crate::mixed::search_slots(surface),
+                    crate::mixed::search_renderers(),
                     move |model| crate::mixed::bind_search(surface, model),
                     search,
                     kit,
