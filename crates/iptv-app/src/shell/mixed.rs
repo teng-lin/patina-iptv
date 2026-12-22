@@ -156,10 +156,7 @@ pub(crate) use search::bind as bind_search;
 pub(crate) use settings::{bind, forward_text_ok};
 
 #[cfg(feature = "mixed-screens")]
-pub(crate) type SearchSlots = (Prop<Option<Slot>>, Prop<Option<Slot>>);
-
-#[cfg(feature = "mixed-screens")]
-pub(crate) fn search_slots(primary: bool) -> Option<SearchSlots> {
+pub(crate) fn search_slots(primary: bool) -> Option<crate::screens::search_view::SearchSlots> {
     primary
         .then(|| global::<Option<MixedRootProps>>().get_untracked())
         .flatten()

@@ -90,8 +90,11 @@ pub(crate) fn layer(
 }
 
 #[cfg(feature = "mixed-screens")]
+pub(crate) type SearchSlots = (Prop<Option<Slot>>, Prop<Option<Slot>>);
+
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    slots: Option<crate::mixed::SearchSlots>,
+    slots: Option<SearchSlots>,
     bind: impl Fn(model::HeaderModel) + Copy + 'static,
     store: SearchStore,
     kit: Kit,
