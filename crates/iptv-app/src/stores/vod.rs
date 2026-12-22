@@ -121,6 +121,7 @@ pub(crate) struct VodCatalogView {
     pub(crate) search_visible: bool,
     pub(crate) search_focused: bool,
     pub(crate) search_text: String,
+    pub(crate) generation: u64,
     pub(crate) source_id: Option<i64>,
     pub(crate) source_ids: Vec<i64>,
     pub(crate) source_name: Option<String>,
@@ -169,6 +170,7 @@ pub(crate) struct VodDetailsView {
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DetailTargetFacts {
+    pub(crate) generation: u64,
     pub(crate) item: Key,
     pub(crate) incarnation: String,
     pub(crate) play: Option<Key>,
@@ -494,6 +496,7 @@ impl VodStore {
                 search_visible: s.search_open || !s.query.text.is_empty(),
                 search_focused: s.control == Control::Search && s.search_open,
                 search_text: s.query.text.clone(),
+                generation: s.generation,
                 source_id: s.query.source,
                 source_ids: s.sources.iter().map(|src| src.id).collect(),
                 source_name,
@@ -586,6 +589,7 @@ impl VodStore {
                     .as_ref()
                     .filter(|_| s.open)
                     .map(|details| DetailTargetFacts {
+                        generation: s.generation,
                         item: details.item.key.clone(),
                         incarnation: details.incarnation.clone(),
                         play: play_target(s),

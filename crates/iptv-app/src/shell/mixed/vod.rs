@@ -577,6 +577,47 @@ mod tests {
     }
 
     #[test]
+    fn play_prompt_cancel_without_intermediate_frame_retires_detail_play_and_block() {
+        use crate::kit::overlay::Overlay;
+        use crate::stores::window::FixtureStores;
+        use iptv_nav::Action;
+        use nsh_core::prelude::computed;
+
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let movie = sample_movie("movie", "Generated movie", "Plot");
+        let harness = VodHarness::open(vec![movie], Some(0));
+        let owner = harness.owner;
+        let (touch, touches) = VodHarness::touch_hook();
+        owner.run(|| {
+            FixtureStores::default()
+                .with(harness.store)
+                .with(harness.parental)
+                .provide();
+            let covered = computed(move || Overlay::Vod.accessibility_covered(owner));
+            bind(0, Model::mount_unscaled(harness.store, covered), touch);
+        });
+        let before = current_frame(0);
+        harness.parental_state.has_pin.set(true);
+        harness.parental_state.check_locked.set(true);
+        // Open and cancel the parental PIN prompt within a single reactive batch so no
+        // intermediate `project()` runs while `covered == true`.
+        nsh_core::element::batch(|| {
+            assert!(dispatch(command(&before, "vod-action-play")));
+            assert!(harness.parental.is_open());
+            harness.parental.key(Action::Back);
+            assert!(!harness.parental.is_open());
+        });
+        // Pre-prompt play, restart, and block tokens must all be retired by generation bump.
+        assert!(!dispatch(command(&before, "vod-action-play")));
+        assert!(!dispatch(command(&before, "vod-action-restart")));
+        assert!(!dispatch(command(&before, "vod-action-block")));
+        assert_eq!(touches.get(), 1);
+        assert_eq!(harness.blocked_toggles.get(), 0);
+        harness.dispose();
+    }
+
+    #[test]
     fn queued_block_rejects_unobserved_polarity_change() {
         let rt = Runtime::default();
         let _entered = rt.enter();
@@ -647,7 +688,11 @@ mod tests {
         let after = current_frame(0);
         assert_eq!(after.plot, "Generated later plot");
         assert!(after.version > before.version);
-        assert!(dispatch(command(&before, "vod-action-play")));
+        // `return_from_player` bumps `s.generation` (a real player round-trip boundary),
+        // retiring pre-player Play tokens; a fresh Play command after return succeeds.
+        assert!(!dispatch(command(&before, "vod-action-play")));
+        assert_eq!(touches.get(), 0);
+        assert!(dispatch(command(&after, "vod-action-play")));
         assert_eq!(harness.state.borrow().plays, [(key, false)]);
         assert_eq!(touches.get(), 1);
         harness.dispose();
@@ -1398,6 +1443,112 @@ mod tests {
                     action: ACTION_SORT,
                 }));
                 assert_ne!(h.store.chrome().sort, Sort::Name);
+                h.dispose();
+            })
+        });
+    }
+
+    #[test]
+    fn browse_controls_retire_stale_stamp_on_same_id_source_reload_and_busy_select() {
+        use super::{BrowseModel, VodBrowseCommand, bind_browse, dispatch_browse};
+        use crate::kit::facts::{InputFacts, Kit, ThemeFacts};
+        use crate::kit::scale::Scale;
+        use crate::screens::vod_view::{ACTION_CYCLE_SOURCE, ACTION_SORT};
+        use crate::stores::fakes::playback_controllers_tests::seeded::{
+            SeedOptions, run_seeded_async,
+        };
+        use iptv_core::vod::{Sort, Source};
+        use nsh_core::prelude::*;
+
+        run_seeded_async(SeedOptions::default(), |_env| {
+            Box::pin(async move {
+                let kit = Kit::new(
+                    ThemeFacts::new(signal(crate::theme::Theme::default())),
+                    InputFacts::new(signal(crate::Input::Pointer)),
+                );
+                let movie = sample_movie("m-1", "Harbor Lights", "First plot.");
+                let key = movie.key.clone();
+                let h = VodHarness::open(vec![movie], None);
+                let (touch, touches) = VodHarness::touch_hook();
+                let frame = h.owner.run(|| {
+                    bind_browse(
+                        0,
+                        BrowseModel::mount(
+                            h.store,
+                            kit,
+                            Scale::new(),
+                            computed(move || h.covered.get()),
+                        ),
+                        touch,
+                    )
+                });
+                let flush = || async {
+                    for _ in 0..8 {
+                        tokio::task::yield_now().await;
+                    }
+                };
+                h.state.borrow_mut().sources = vec![Source {
+                    id: 1,
+                    name: "Provider".into(),
+                }];
+                h.store.reload(false);
+                flush().await;
+
+                // 1. Same-ID / same-name source reload bumps generation and retires stale stamps.
+                let before_reload = frame.get();
+                h.store.reload(false);
+                flush().await;
+                let after_reload = frame.get();
+                assert_ne!(
+                    after_reload.version, before_reload.version,
+                    "reloading same-ID source must bump BrowseProjection version"
+                );
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: before_reload.surface,
+                    mount: before_reload.mount,
+                    version: before_reload.version,
+                    action: ACTION_SORT,
+                }));
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: before_reload.surface,
+                    mount: before_reload.mount,
+                    version: before_reload.version,
+                    action: ACTION_CYCLE_SOURCE,
+                }));
+                assert_eq!(touches.get(), 0);
+                assert_eq!(h.store.chrome().sort, Sort::Name);
+
+                // 2. Starting an async detail open (busy = true, generation bumps) retires
+                //    stale pre-select stamps, while a fresh stamp during busy still works
+                //    (matching native browser.rs, which allows browse controls while loading).
+                let (reply, pending) = futures_channel::oneshot::channel();
+                h.state.borrow_mut().details_reply = Some(pending);
+                h.store.select(key);
+                assert!(h.store.chrome().busy);
+                let while_busy = frame.get();
+                assert_ne!(
+                    while_busy.version, after_reload.version,
+                    "starting select() must bump BrowseProjection version"
+                );
+                assert!(!dispatch_browse(VodBrowseCommand {
+                    surface: after_reload.surface,
+                    mount: after_reload.mount,
+                    version: after_reload.version,
+                    action: ACTION_SORT,
+                }));
+                assert_eq!(touches.get(), 0);
+                assert!(dispatch_browse(VodBrowseCommand {
+                    surface: while_busy.surface,
+                    mount: while_busy.mount,
+                    version: while_busy.version,
+                    action: ACTION_SORT,
+                }));
+                assert_eq!(touches.get(), 1);
+                assert_ne!(h.store.chrome().sort, Sort::Name);
+
+                drop(reply);
+                h.finish_pending();
+                flush().await;
                 h.dispose();
             })
         });
