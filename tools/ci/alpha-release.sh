@@ -14,7 +14,6 @@ for ref in HEAD "$GITHUB_REF" refs/remotes/origin/develop/0.3.0; do
         exit 1
     }
 done
-echo "::notice::Approved alpha.1 packaging without repeating Validation at $GITHUB_SHA"
 # Successful PR Validation 51089684843. Only documentation and this release
 # procedure may differ from the tested application. Never consume PR binaries.
 tested=0837de7237b03263e55cf7524894ded6cb18a1a0
@@ -22,3 +21,4 @@ git merge-base --is-ancestor "$tested" HEAD
 git diff --exit-code --no-renames --name-only "$tested" HEAD -- . \
     ':(exclude)docs/**' ':(exclude)CHANGELOG.md' ':(exclude).github/workflows/release.yml' \
     ':(exclude)tools/ci/alpha-release.sh' ':(exclude)tools/ci/test-release-workflow.py'
+echo "::notice::Approved alpha.1 packaging without repeating Validation at $GITHUB_SHA"
