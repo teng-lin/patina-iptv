@@ -72,6 +72,7 @@ jobs:
             ./tools/package-windows.ps1 -ScreensArtifactDir $artifact -ScreensDepInfo "$env:CARGO_TARGET_DIR/release/iptv-app.d" -QualificationDir $qualification
             $installer = Join-Path $qualification "installer/Patina-$env:VERSION-windows-x86_64-setup.exe"
           } else {
+            $env:PATINA_WINDOWS_RENDERER = 'rust'
             ./tools/package-windows.ps1
           }
           for ($index = 1; $index -le $count; $index++) {
@@ -79,6 +80,7 @@ jobs:
             if ($screens) {
               ./tools/ci/check-windows-package.ps1 -InstallerPath $installer -ScreensArtifact "$artifact/artifact.json"
             } else {
+              $env:PATINA_WINDOWS_RENDERER = 'rust'
               ./tools/ci/check-windows-package.ps1
             }
           }

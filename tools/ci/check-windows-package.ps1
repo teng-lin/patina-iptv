@@ -3,8 +3,16 @@
 param([string]$InstallerPath, [string]$ScreensArtifact)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$renderer = if (Test-Path Env:PATINA_WINDOWS_RENDERER) { $env:PATINA_WINDOWS_RENDERER } else { 'mixed-screens' }
+if ($renderer -cnotin @('mixed-screens', 'rust')) {
+    throw "PATINA_WINDOWS_RENDERER must be 'mixed-screens' or 'rust', got '$renderer'."
+}
 if ([bool]$InstallerPath -ne [bool]$ScreensArtifact) { throw 'Screens smoke requires both installer and artifact paths.' }
+if ($ScreensArtifact -and $renderer -ceq 'rust') {
+    throw 'Cannot combine PATINA_WINDOWS_RENDERER=rust with -InstallerPath/-ScreensArtifact.'
+}
 $manifest = $null
+$manifestPath = $null
 if ($ScreensArtifact) {
     # Only launch the installer produced by the isolated qualification step.
     if ($env:VERSION -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-beta\.[1-9]\d*)?$') {
@@ -28,9 +36,22 @@ if ($ScreensArtifact) {
         $manifest.debug_assertions -ne $false -or $manifest.opt_level -notin @('1', '2', '3', 's', 'z') -or
         @($manifest.features).Count -ne 2 -or $manifest.features -cnotcontains 'mixed-ui' -or
         $manifest.features -cnotcontains 'mixed-screens') { throw 'Invalid screens release manifest.' }
+    $manifestPath = $expectedArtifact
     $installers = @($candidate)
 } else {
     $installers = @(Get-ChildItem -Path "$root/dist/Patina-*-windows-x86_64-setup.exe")
+    if ($renderer -ceq 'mixed-screens') {
+        $defaultArtifact = [IO.Path]::GetFullPath((Join-Path $root 'target/mixed-desktop-screens-release/artifact.json'))
+        if (Test-Path -LiteralPath $defaultArtifact -PathType Leaf) {
+            $manifest = Get-Content -LiteralPath $defaultArtifact -Raw | ConvertFrom-Json
+            if ($manifest.profile -ne 'release' -or $manifest.entry -ne 'mixed/Lab.tsx' -or
+                $manifest.binary -ne 'patina.exe' -or $manifest.binary_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+                $manifest.debug_assertions -ne $false -or $manifest.opt_level -notin @('1', '2', '3', 's', 'z') -or
+                @($manifest.features).Count -ne 2 -or $manifest.features -cnotcontains 'mixed-ui' -or
+                $manifest.features -cnotcontains 'mixed-screens') { throw 'Invalid screens release manifest.' }
+            $manifestPath = $defaultArtifact
+        }
+    }
 }
 if ($installers.Count -ne 1) { throw 'Expected exactly one Windows release installer.' }
 $registration = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/com.hantekllc.iptvrs_is1'
@@ -136,10 +157,14 @@ public static class PatinaEngineProbe {
     }
     & python "$PSScriptRoot/check-windows-icon.py" (Join-Path $installed 'Patina.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Installed icon is missing.' }
+    $installedHash = (Get-FileHash -LiteralPath (Join-Path $installed 'Patina.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($manifest) {
-        $installedHash = (Get-FileHash -LiteralPath (Join-Path $installed 'Patina.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($installedHash -cne $manifest.binary_sha256) { throw 'Installed executable differs from the verified screens artifact.' }
     }
+    $inspectArgs = @("$root/mixed/windows/preflight.py", 'inspect-installed', (Join-Path $installed 'Patina.exe'), '--renderer', $renderer)
+    if ($manifestPath) { $inspectArgs += @('--release-artifact', $manifestPath) }
+    & python @inspectArgs
+    if ($LASTEXITCODE -ne 0) { throw "Installed Patina.exe failed $renderer renderer verification." }
     $env:LOCALAPPDATA = $profile
     $app = Start-Process -FilePath (Join-Path $installed 'Patina.exe') -WorkingDirectory $installed -WindowStyle Hidden -PassThru
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -151,7 +176,7 @@ public static class PatinaEngineProbe {
     } while ($window -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
     if ($window -eq [IntPtr]::Zero) { throw 'Installed app did not create a window.' }
     if ([PatinaPackageWindow]::GetClassLongPtrW($window, -14) -eq [IntPtr]::Zero) { throw 'App window has no icon.' }
-    if ($manifest) {
+    if ($renderer -ceq 'mixed-screens') {
         # HWND creation alone does not establish app-root readiness.
         $log = Join-Path $profile 'Patina/diagnostics/patina.log'
         $phases = @('rust root', 'settings loaded', 'store opened', 'splash hidden')
@@ -168,9 +193,10 @@ public static class PatinaEngineProbe {
             Start-Sleep -Milliseconds 250
         } while ([DateTime]::UtcNow -lt $startupDeadline)
         [ordered]@{
+            renderer = $renderer
             exe_sha256 = $installedHash
-            expected_sha256 = $manifest.binary_sha256
-            entry = $manifest.entry
+            expected_sha256 = if ($manifest) { $manifest.binary_sha256 } else { $null }
+            entry = if ($manifest) { $manifest.entry } else { 'mixed/Lab.tsx' }
             observed = $observed
             expected = $phases
             process_exited = $app.HasExited

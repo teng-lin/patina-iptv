@@ -48,6 +48,8 @@ if ($Phase -eq 'Inputs') {
 # The original package script keeps icon, locked notices, runtime/license and
 # MSVC redistribution checks. The original smoke test installs, launches and
 # uninstalls using a temporary synthetic profile.
+# The candidate handoff pilot builds the Rust-native binary via build-windows.ps1.
+$env:PATINA_WINDOWS_RENDERER = 'rust'
 ./tools/package-windows.ps1 -SkipBuild
 if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed.' }
 ./tools/ci/check-windows-package.ps1

@@ -19,8 +19,16 @@ import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
-from mixed.desktop_artifact import verify_bundle_payload, verify_metadata
+from mixed.desktop_artifact import (
+    REQUIRED_SCREENS_RENDERERS,
+    SCREENS_PROFILE,
+    SETTINGS_PROFILE,
+    verify_bundle_payload,
+    verify_metadata,
+)
 from mixed.build_desktop import SCREENS_BRIDGE_DEPS
+
+RENDERER_MODES = ("mixed-screens", "rust")
 
 REQUIRED_ICON_SIZES = {16, 24, 32, 48, 64, 128, 256}
 
@@ -323,6 +331,9 @@ def verify_contracts(repo_root: Path) -> list[str]:
 
     # 1. Core Windows build/package/workflow scripts and markers.
     markers = [
+        ("tools/package-windows.ps1", "PATINA_WINDOWS_RENDERER"),
+        ("tools/package-windows.ps1", "mixed/build_desktop.py"),
+        ("tools/package-windows.ps1", "mixed/windows/preflight.py"),
         ("tools/package-windows.ps1", "check-windows-icon.py"),
         ("tools/package-windows.ps1", "windows-notices.py"),
         ("tools/package-windows.ps1", "windows-installer.iss"),
@@ -332,6 +343,8 @@ def verify_contracts(repo_root: Path) -> list[str]:
         ("tools/package-windows.ps1", "vcruntime140_1.dll"),
         ("tools/build-windows.ps1", "fetch-mpv-windows.ps1"),
         ("tools/build-windows.ps1", "libmpv-2.dll"),
+        ("tools/ci/check-windows-package.ps1", "PATINA_WINDOWS_RENDERER"),
+        ("tools/ci/check-windows-package.ps1", "inspect-installed"),
         ("tools/ci/check-windows-package.ps1", "patina_tunnel_v1"),
         ("tools/ci/check-windows-package.ps1", "LoadLibraryExW(path, IntPtr.Zero, 0x1000 | 0x100)"),
         ("tools/ci/check-windows-package.ps1", "synthetic-settings.txt"),
@@ -710,7 +723,57 @@ def inspect_stage(
                     errors.append(
                         "Rust-native/rollback Patina.exe still embeds TSX bundle bytes"
                     )
+        elif exe_bytes and (
+            SCREENS_PROFILE.encode("utf-8") in exe_bytes
+            or SETTINGS_PROFILE.encode("utf-8") in exe_bytes
+        ):
+            errors.append("Rust-native/rollback Patina.exe still embeds a TSX UI profile marker")
 
+    return errors
+
+
+def inspect_installed_binary(
+    exe_path: Path,
+    renderer: str,
+    *,
+    release_artifact_path: Path | None = None,
+) -> list[str]:
+    """Verify an installed Windows Patina.exe matches the requested renderer mode."""
+    errors: list[str] = []
+    if renderer not in RENDERER_MODES:
+        return [f"PATINA_WINDOWS_RENDERER must be one of {RENDERER_MODES}, got {renderer!r}"]
+    if exe_path.is_symlink() or not exe_path.is_file():
+        return [f"installed executable missing or symlink: {exe_path}"]
+    exe_bytes = exe_path.read_bytes()
+    if not exe_bytes.startswith(b"MZ"):
+        errors.append("Patina.exe does not start with Windows PE MZ header")
+
+    screens_marker = SCREENS_PROFILE.encode("utf-8")
+    settings_marker = SETTINGS_PROFILE.encode("utf-8")
+    if renderer == "mixed-screens":
+        if screens_marker not in exe_bytes:
+            errors.append(f"installed mixed-screens Patina.exe missing profile marker {SCREENS_PROFILE!r}")
+        if settings_marker in exe_bytes:
+            errors.append(f"installed mixed-screens Patina.exe contains Settings-only marker {SETTINGS_PROFILE!r}")
+        for prop, marker in REQUIRED_SCREENS_RENDERERS:
+            if marker.encode("utf-8") not in exe_bytes:
+                errors.append(f"installed mixed-screens Patina.exe missing required renderer marker {marker!r} ({prop})")
+        if release_artifact_path is not None:
+            manifest = _load_json_object(release_artifact_path, "release artifact manifest", errors)
+            if manifest is not None:
+                try:
+                    verify_metadata(manifest, "patina.exe", screens=True)
+                    if set(manifest["features"]) != {"mixed-ui", "mixed-screens"}:
+                        raise ValueError("Expected isolated mixed-screens release features")
+                except ValueError as exc:
+                    errors.append(str(exc))
+                if hashlib.sha256(exe_bytes).hexdigest() != manifest.get("binary_sha256"):
+                    errors.append("installed Patina.exe SHA-256 does not match release artifact manifest")
+    else:
+        if release_artifact_path is not None:
+            errors.append("Rust-native renderer check cannot use --release-artifact")
+        if screens_marker in exe_bytes or settings_marker in exe_bytes:
+            errors.append("installed Rust-native Patina.exe unexpectedly embeds a TSX UI profile marker")
     return errors
 
 
@@ -739,6 +802,12 @@ def main(argv: list[str] | None = None) -> int:
     p_stage.add_argument("--package-marker", default="exe", help="Expected patina-package marker content")
     p_stage.add_argument("--json", action="store_true", help="Emit JSON output")
 
+    p_installed = sub.add_parser("inspect-installed", help="Inspect an installed Windows Patina.exe for the selected renderer")
+    p_installed.add_argument("exe_path", type=Path, help="Path to installed Patina.exe")
+    p_installed.add_argument("--renderer", required=True, help="Expected renderer mode (mixed-screens or rust)")
+    p_installed.add_argument("--release-artifact", type=Path, default=None, help="Optional release artifact.json for SHA-256 and metadata verification")
+    p_installed.add_argument("--json", action="store_true", help="Emit JSON output")
+
     args = parser.parse_args(argv)
     cmd = args.cmd or "contracts"
     as_json = getattr(args, "json", False)
@@ -748,6 +817,21 @@ def main(argv: list[str] | None = None) -> int:
         payload = {
             "mode": "contracts",
             "evidence_class": "portable-static-contract-audit",
+            "ok": len(errors) == 0,
+            "errors": errors,
+            "windows_native_unverified": UNVERIFIED_WINDOWS_NATIVE_CHECKS,
+        }
+    elif cmd == "inspect-installed":
+        errors = inspect_installed_binary(
+            args.exe_path,
+            args.renderer,
+            release_artifact_path=args.release_artifact,
+        )
+        payload = {
+            "mode": "inspect-installed",
+            "evidence_class": "portable-artifact-inspection",
+            "exe_path": str(args.exe_path),
+            "renderer": args.renderer,
             "ok": len(errors) == 0,
             "errors": errors,
             "windows_native_unverified": UNVERIFIED_WINDOWS_NATIVE_CHECKS,
