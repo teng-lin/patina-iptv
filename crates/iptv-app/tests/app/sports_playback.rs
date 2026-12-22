@@ -2012,8 +2012,15 @@ fn a_hub_opened_over_a_search_covers_it_and_the_search_returns_when_it_closes() 
     let app = &mut fixture.app;
     step(app.set_viewport(Size::new(px(390.0), px(740.0))));
     open_rail_item(app, "Sports hub");
-    step(app.press("id:sports-agenda-groups >> role:tab[NBA]"));
-    step(app.press("id:sports-agenda-events >> role:button[Northport – Summit]"));
+    let lab = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let nba = "id:sports-screen >> role:tab[NBA]";
+    let game = "id:sports-screen >> role:button[/^Northport (–|vs) Summit/]";
+    step(app.wait_for(nba));
+    // At this viewport even Lab uses the native Sports agenda.
+    assert!(!app.screen().matches("id:tsx-sports").unwrap());
+    step(app.press(nba));
+    step(app.wait_for(game));
+    step(app.press(game));
     wait_text(app, "menu-title", OTHER_GAME);
     step(app.press("id:menu-panel >> role:menuitem[Remind me 10 minutes before the airing]"));
     step(app.wait_for("id:menu-panel >> role:menuitem[Cancel reminder]"));
@@ -2031,6 +2038,9 @@ fn a_hub_opened_over_a_search_covers_it_and_the_search_returns_when_it_closes() 
 
     open_rail_item(app, "Search");
     step(app.wait_for("id:search-field"));
+    if lab {
+        step(app.wait_for("id:search-screen >> id:tsx-search-title"));
+    }
     step(app.type_text("id:search-field", "Northport"));
     step(app.run_for(DELAY));
     step(app.wait_for("id:search-screen"));
@@ -2061,6 +2071,9 @@ fn a_hub_opened_over_a_search_covers_it_and_the_search_returns_when_it_closes() 
         "Back from the hub's panel returns to the search"
     );
     step(app.wait_for("id:search-screen"));
+    if lab {
+        step(app.wait_for("id:search-screen >> id:tsx-search-title"));
+    }
     step(app.wait_for("id:search-screen >> role:button[/Northport/]"));
 }
 

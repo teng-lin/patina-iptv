@@ -1,6 +1,9 @@
 //! Pure view for translucent choosers over full-screen video and the leave
 //! confirmation chooser (`ChooserStore`).
 
+#[cfg(feature = "mixed-screens")]
+pub(crate) mod model;
+
 use iptv_presentation::chooser::Kind;
 use nsh_core::Checked;
 use nsh_core::prelude::*;
@@ -16,6 +19,14 @@ use crate::tint;
 
 /// Rows shown at once; longer lists scroll (seven fit a TV's 540 dp).
 const MAX_ROWS: usize = 7;
+/// Large lists keep native row recycling. The mixed list mounts its rows eagerly.
+#[cfg(feature = "mixed-screens")]
+const MAX_MIXED_ROWS: usize = 64;
+
+pub(crate) struct Placement {
+    pub(crate) leave: bool,
+    pub(crate) surface: usize,
+}
 
 /// The choosers' layer: `leave` for the question before leaving, over
 /// every screen; else the others, over the video. Each shows only its own.
@@ -23,11 +34,15 @@ pub(crate) fn layer(
     store: ChooserStore,
     kit: Kit,
     touch: TouchHook,
-    leave: bool,
+    placement: Placement,
     bottom_inset: impl Fn() -> f32 + Copy + 'static,
     covered: impl Fn() -> bool + Copy + 'static,
     airplay_slot: impl Fn() -> View + 'static,
 ) -> impl IntoElement {
+    let Placement {
+        leave,
+        surface: _surface,
+    } = placement;
     let open = move || store.is_open(leave);
     let width = signal(None);
     if !leave {
@@ -43,6 +58,61 @@ pub(crate) fn layer(
         }
     });
     let kind = move || store.kind_for(leave);
+    let list_height = move || {
+        let content = count().clamp(1, MAX_ROWS) as f32 * list_rows::pitch(size, ROW)().0;
+        let limit = crate::kit::viewport::size().height.0 * 0.7;
+        px(if limit > 0.0 {
+            content.min(limit)
+        } else {
+            content
+        })
+    };
+    let native_rows = move || {
+        nsh_core::element::list(count, move |at| row(store, kit, touch, size, at))
+            .keys(move || store.row_keys(leave))
+            .estimated_item_size(list_rows::pitch(size, ROW))
+            .element_ref(&list)
+            .test_id(items_id(leave))
+            .flex_shrink(1.0)
+            .min_h(px(0.0))
+            .h(list_height)
+    };
+    #[cfg(feature = "mixed-screens")]
+    let rows = if let Some(slot) = crate::mixed::chooser_slot(_surface, leave) {
+        let shown = computed(move || {
+            slot.get().is_some()
+                && kind().is_some_and(|kind| kind != Kind::AirPlay)
+                && count() <= MAX_MIXED_ROWS
+        });
+        let model = model::ChooserModel {
+            store,
+            touch,
+            shown,
+            covered: computed(covered),
+            style: computed(move || model::ChooserStyle {
+                keys_shown: kit.keys_shown(),
+                row_height: list_rows::pitch(size, ROW)().0 - 2.0 * size.whole(list_rows::GAP),
+                row_gap: size.whole(list_rows::GAP),
+                row_inset: size.px(list_rows::INSET).0,
+                font_size: size.text_px(crate::kit::fonts::LIST_ITEM).0,
+            }),
+        };
+        if leave {
+            crate::mixed::bind_chooser::<true>(_surface, model);
+        } else {
+            crate::mixed::bind_chooser::<false>(_surface, model);
+        }
+        when(
+            move || shown.get(),
+            move || slot.place(move |host| host.flex_shrink(1.0).min_h(px(0.0)).h(list_height)),
+        )
+        .otherwise(native_rows)
+        .into_element()
+    } else {
+        native_rows().into_element()
+    };
+    #[cfg(not(feature = "mixed-screens"))]
+    let rows = native_rows().into_element();
     // Mounted while closed: nothing in it says `PointerEvents::Auto`
     // (`channels_view::layer`).
     view()
@@ -89,17 +159,15 @@ pub(crate) fn layer(
                     store.close();
                 }),
         )
-        .child(panel(
-            store,
-            kit,
-            touch,
-            leave,
-            size,
-            list,
-            count,
-            kind,
-            airplay_slot,
-        ))
+        .child(panel(store, kit, leave, size, kind, airplay_slot, rows))
+}
+
+fn items_id(leave: bool) -> &'static str {
+    if leave {
+        "leave-items"
+    } else {
+        "chooser-items"
+    }
 }
 
 fn row(store: ChooserStore, kit: Kit, touch: TouchHook, size: Scale, at: Position) -> View {
@@ -151,17 +219,14 @@ fn row(store: ChooserStore, kit: Kit, touch: TouchHook, size: Scale, at: Positio
         )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn panel(
     store: ChooserStore,
     kit: Kit,
-    touch: TouchHook,
     leave: bool,
     size: Scale,
-    list: ElementRef,
-    count: impl Fn() -> usize + Copy + 'static,
     kind: impl Fn() -> Option<Kind> + Copy + 'static,
     airplay_slot: impl Fn() -> View + 'static,
+    rows: AnyElement,
 ) -> View {
     view()
         .test_id(if leave {
@@ -212,28 +277,5 @@ fn panel(
                     .py(move || size.px(4.0))
             },
         ))
-        .child(
-            nsh_core::element::list(count, move |at| row(store, kit, touch, size, at))
-                // Preserve a press across updates to the action list.
-                .keys(move || store.row_keys(leave))
-                .estimated_item_size(list_rows::pitch(size, ROW))
-                .element_ref(&list)
-                .test_id(if leave {
-                    "leave-items"
-                } else {
-                    "chooser-items"
-                })
-                .flex_shrink(1.0)
-                .min_h(px(0.0))
-                .h(move || {
-                    let content =
-                        count().clamp(1, MAX_ROWS) as f32 * list_rows::pitch(size, ROW)().0;
-                    let limit = crate::kit::viewport::size().height.0 * 0.7;
-                    px(if limit > 0.0 {
-                        content.min(limit)
-                    } else {
-                        content
-                    })
-                }),
-        )
+        .child(rows)
 }

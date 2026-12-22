@@ -6,6 +6,8 @@ use nsh_core::Checked;
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
+#[cfg(feature = "mixed-screens")]
+use crate::kit::fonts::CAPTION;
 use crate::kit::fonts::{
     HEADER_BODY, HEADER_TIMES, LIST_ITEM, MEDIUM, SANS, SECTION, TITLE, text_size_to_fit,
     text_width,
@@ -18,6 +20,299 @@ use crate::stores::menu::{MenuActivation, MenuPanelView, MenuStore};
 use crate::theme::{LIST_TEXT, RADIUS_LARGE};
 use crate::tint;
 use iptv_presentation::sports::PanelTag;
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct MenuSlots {
+    pub(crate) menu: Prop<Option<Slot>>,
+    pub(crate) playlist_menu: Prop<Option<Slot>>,
+    pub(crate) description: Prop<Option<Slot>>,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct MenuRowFrame {
+    pub action: u32,
+    pub has_action: bool,
+    pub has_context: bool,
+    pub is_heading: bool,
+    pub info: bool,
+    pub enabled: bool,
+    pub focused: bool,
+    pub has_checkbox: bool,
+    pub checked: bool,
+    pub wraps: bool,
+    pub title: String,
+    pub subtitle: String,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct MenuFrame {
+    pub surface: u32,
+    pub mount: u32,
+    pub version: u32,
+    pub open: bool,
+    pub playlist: bool,
+    pub fixed_heading: String,
+    pub rows: Vec<MenuRowFrame>,
+    pub scale: f32,
+    pub title_text_size: f32,
+    pub section_text_size: f32,
+    pub item_text_size: f32,
+    pub caption_text_size: f32,
+    pub alt_bg: String,
+    pub accent: String,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct DescriptionFrame {
+    pub surface: u32,
+    pub mount: u32,
+    pub version: u32,
+    pub open: bool,
+    pub title: String,
+    pub subtitle: String,
+    pub body: String,
+    pub can_record: bool,
+    pub record_label: String,
+    pub scale: f32,
+    pub title_text_size: f32,
+    pub subtitle_text_size: f32,
+    pub body_text_size: f32,
+    pub button_text_size: f32,
+    pub panel_bg: String,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MenuProjection {
+    identity: Option<(
+        iptv_presentation::menu::Target,
+        iptv_presentation::lists::ListId,
+        Option<i32>,
+        bool,
+    )>,
+    actions: Vec<Option<(MenuItem, bool)>>,
+    pub(crate) frame: MenuFrame,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl MenuProjection {
+    pub(crate) fn resolve(&self, action: u32, context: bool) -> Option<(MenuItem, bool)> {
+        let index = action.checked_sub(1)? as usize;
+        let (item, has_context) = (*self.actions.get(index)?)?;
+        if context && !has_context {
+            return None;
+        }
+        Some((item, context))
+    }
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DescriptionProjection {
+    origin: Option<iptv_presentation::menu::Origin>,
+    pub(crate) frame: DescriptionFrame,
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MenuLayout {
+    pub(crate) scale: f32,
+    pub(crate) title_text_size: f32,
+    pub(crate) section_text_size: f32,
+    pub(crate) item_text_size: f32,
+    pub(crate) caption_text_size: f32,
+    pub(crate) subtitle_text_size: f32,
+    pub(crate) body_text_size: f32,
+    pub(crate) button_text_size: f32,
+    pub(crate) alt_bg: String,
+    pub(crate) panel_bg: String,
+    pub(crate) accent: String,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl MenuLayout {
+    fn from_kit(kit: Kit, size: Scale) -> Self {
+        Self {
+            scale: size.of(1.0),
+            title_text_size: size.text_px(TITLE).0,
+            section_text_size: size.text_px(SECTION).0,
+            item_text_size: size.text_px(LIST_ITEM).0,
+            caption_text_size: size.text_px(CAPTION).0,
+            subtitle_text_size: size.text_px(HEADER_TIMES).0,
+            body_text_size: size.text_px(HEADER_BODY).0,
+            button_text_size: size.text_px(HEADER_BODY).0,
+            alt_bg: format!("#{:06X}", kit.with_theme(|t| t.background.alt)),
+            panel_bg: format!("#{:06X}", kit.with_theme(|t| t.background.panel)),
+            accent: format!("#{:06X}", kit.with_theme(|t| t.accent.main)),
+        }
+    }
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct MenuPanelModel<const PLAYLIST: bool> {
+    store: MenuStore,
+    kit: Kit,
+    hidden: Memo<bool>,
+    layout: Memo<MenuLayout>,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl<const PLAYLIST: bool> MenuPanelModel<PLAYLIST> {
+    pub(crate) fn new(
+        store: MenuStore,
+        kit: Kit,
+        hidden: Memo<bool>,
+        layout: Memo<MenuLayout>,
+    ) -> Self {
+        Self {
+            store,
+            kit,
+            hidden,
+            layout,
+        }
+    }
+
+    pub(crate) fn visible(self) -> bool {
+        !self.hidden.get()
+            && self.store.is_menu_open()
+            && !self.store.panel_view().sports_panel
+            && (self.store.is_playlist_popup_open() == PLAYLIST)
+    }
+
+    pub(crate) fn project(self) -> MenuProjection {
+        let panel = self.store.panel_view();
+        let identity = panel.ordinary_identity;
+        let keys_shown = self.kit.keys_shown();
+        let mut actions = Vec::with_capacity(panel.rows.len());
+        let mut rows = Vec::with_capacity(panel.rows.len());
+        for (index, row) in panel.rows.iter().enumerate() {
+            let has_context = row.tag == Some(PanelTag::Confirmed);
+            actions.push(row.item.map(|item| (item, has_context)));
+            rows.push(MenuRowFrame {
+                action: if row.item.is_some() {
+                    (index + 1) as u32
+                } else {
+                    0
+                },
+                has_action: row.item.is_some(),
+                has_context,
+                is_heading: row.is_heading,
+                info: row.info,
+                enabled: row.enabled,
+                focused: keys_shown && panel.focus == Some(index),
+                has_checkbox: row.playlist_checked.is_some(),
+                checked: row.playlist_checked == Some(true),
+                wraps: row.wraps,
+                title: row.title.clone(),
+                subtitle: row.subtitle.clone(),
+            });
+        }
+        let layout = self.layout.get();
+        MenuProjection {
+            identity,
+            actions,
+            frame: MenuFrame {
+                open: panel.open,
+                playlist: PLAYLIST,
+                fixed_heading: panel.fixed_heading.unwrap_or_default(),
+                rows,
+                scale: layout.scale,
+                title_text_size: layout.title_text_size,
+                section_text_size: layout.section_text_size,
+                item_text_size: layout.item_text_size,
+                caption_text_size: layout.caption_text_size,
+                alt_bg: layout.alt_bg,
+                accent: layout.accent,
+                ..MenuFrame::default()
+            },
+        }
+    }
+
+    pub(crate) fn perform(self, item: MenuItem, context: bool) {
+        self.store.perform(
+            item,
+            if context {
+                MenuActivation::CONTEXT
+            } else {
+                MenuActivation::SELECT
+            },
+        );
+    }
+}
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+pub(crate) struct DescriptionModel {
+    store: MenuStore,
+    hidden: Memo<bool>,
+    layout: Memo<MenuLayout>,
+}
+
+#[cfg(feature = "mixed-screens")]
+impl DescriptionModel {
+    pub(crate) fn new(store: MenuStore, hidden: Memo<bool>, layout: Memo<MenuLayout>) -> Self {
+        Self {
+            store,
+            hidden,
+            layout,
+        }
+    }
+
+    pub(crate) fn visible(self) -> bool {
+        !self.hidden.get() && self.store.is_description_open()
+    }
+
+    pub(crate) fn project(self) -> DescriptionProjection {
+        let desc = self.store.description_view();
+        let origin = desc.as_ref().map(|d| d.origin);
+        let layout = self.layout.get();
+        let frame = match desc {
+            Some(desc) => DescriptionFrame {
+                open: true,
+                title: desc.title,
+                subtitle: desc.subtitle,
+                body: desc.body,
+                can_record: desc.can_record,
+                record_label: tr("Record").to_owned(),
+                scale: layout.scale,
+                title_text_size: layout.title_text_size,
+                subtitle_text_size: layout.subtitle_text_size,
+                body_text_size: layout.body_text_size,
+                button_text_size: layout.button_text_size,
+                panel_bg: layout.panel_bg,
+                ..DescriptionFrame::default()
+            },
+            None => DescriptionFrame::default(),
+        };
+        DescriptionProjection { origin, frame }
+    }
+
+    pub(crate) fn record(self) {
+        self.store.record_description();
+    }
+}
+
+#[cfg(feature = "mixed-screens")]
+type MixedDescriptionHooks = (
+    usize,
+    Prop<Option<Slot>>,
+    fn(usize, DescriptionModel, TouchHook),
+);
+
+#[cfg(feature = "mixed-screens")]
+#[derive(Clone, Copy)]
+struct MixedMenuHooks<const PLAYLIST: bool> {
+    menu_slot: Prop<Option<Slot>>,
+    description_slot: Prop<Option<Slot>>,
+    bind_menu: fn(usize, MenuPanelModel<PLAYLIST>, TouchHook),
+    bind_description: fn(usize, DescriptionModel, TouchHook),
+    surface: usize,
+}
 
 /// Main context menu and program description layer (when not showing the
 /// playlist visibility popup).
@@ -33,7 +328,7 @@ pub(crate) fn layer(
     when(
         move || !store.is_playlist_popup_open(),
         move || {
-            menu_layer(
+            menu_layer::<false>(
                 store,
                 kit,
                 touch,
@@ -41,9 +336,63 @@ pub(crate) fn layer(
                 layer_covered,
                 description_hidden,
                 description_bottom,
+                #[cfg(feature = "mixed-screens")]
+                None,
             )
         },
     )
+}
+
+#[cfg(feature = "mixed-screens")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mixed_layer(
+    surface: usize,
+    slots: Option<MenuSlots>,
+    bind_menu: fn(usize, MenuPanelModel<false>, TouchHook),
+    bind_description: fn(usize, DescriptionModel, TouchHook),
+    store: MenuStore,
+    kit: Kit,
+    touch: TouchHook,
+    menu_hidden: impl Fn() -> bool + Copy + 'static,
+    layer_covered: impl Fn() -> bool + Copy + 'static,
+    description_hidden: impl Fn() -> bool + Copy + 'static,
+    description_bottom: impl Fn() -> f32 + Copy + 'static,
+) -> impl IntoElement {
+    let Some(slots) = slots else {
+        return layer(
+            store,
+            kit,
+            touch,
+            menu_hidden,
+            layer_covered,
+            description_hidden,
+            description_bottom,
+        )
+        .into_element();
+    };
+    let hooks = Some(MixedMenuHooks {
+        menu_slot: slots.menu,
+        description_slot: slots.description,
+        bind_menu,
+        bind_description,
+        surface,
+    });
+    when(
+        move || !store.is_playlist_popup_open(),
+        move || {
+            menu_layer::<false>(
+                store,
+                kit,
+                touch,
+                menu_hidden,
+                layer_covered,
+                description_hidden,
+                description_bottom,
+                hooks,
+            )
+        },
+    )
+    .into_element()
 }
 
 /// Playlist visibility popup layer (mounted above the guide sidebar).
@@ -59,7 +408,7 @@ pub(crate) fn playlist_layer(
     when(
         move || store.is_playlist_popup_open(),
         move || {
-            menu_layer(
+            menu_layer::<true>(
                 store,
                 kit,
                 touch,
@@ -67,9 +416,63 @@ pub(crate) fn playlist_layer(
                 layer_covered,
                 description_hidden,
                 description_bottom,
+                #[cfg(feature = "mixed-screens")]
+                None,
             )
         },
     )
+}
+
+#[cfg(feature = "mixed-screens")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mixed_playlist_layer(
+    surface: usize,
+    slots: Option<MenuSlots>,
+    bind_menu: fn(usize, MenuPanelModel<true>, TouchHook),
+    bind_description: fn(usize, DescriptionModel, TouchHook),
+    store: MenuStore,
+    kit: Kit,
+    touch: TouchHook,
+    menu_hidden: impl Fn() -> bool + Copy + 'static,
+    layer_covered: impl Fn() -> bool + Copy + 'static,
+    description_hidden: impl Fn() -> bool + Copy + 'static,
+    description_bottom: impl Fn() -> f32 + Copy + 'static,
+) -> impl IntoElement {
+    let Some(slots) = slots else {
+        return playlist_layer(
+            store,
+            kit,
+            touch,
+            menu_hidden,
+            layer_covered,
+            description_hidden,
+            description_bottom,
+        )
+        .into_element();
+    };
+    let hooks = Some(MixedMenuHooks {
+        menu_slot: slots.playlist_menu,
+        description_slot: slots.description,
+        bind_menu,
+        bind_description,
+        surface,
+    });
+    when(
+        move || store.is_playlist_popup_open(),
+        move || {
+            menu_layer::<true>(
+                store,
+                kit,
+                touch,
+                menu_hidden,
+                layer_covered,
+                description_hidden,
+                description_bottom,
+                hooks,
+            )
+        },
+    )
+    .into_element()
 }
 
 /// Width shared by the side panel and notices beside it.
@@ -78,7 +481,8 @@ pub(super) fn panel_width(size: Scale) -> f32 {
         .min(crate::kit::viewport::size().width.0)
 }
 
-fn menu_layer(
+#[allow(clippy::too_many_arguments)]
+fn menu_layer<const PLAYLIST: bool>(
     store: MenuStore,
     kit: Kit,
     touch: TouchHook,
@@ -86,6 +490,7 @@ fn menu_layer(
     layer_covered: impl Fn() -> bool + Copy + 'static,
     description_hidden: impl Fn() -> bool + Copy + 'static,
     description_bottom: impl Fn() -> f32 + Copy + 'static,
+    #[cfg(feature = "mixed-screens")] mixed: Option<MixedMenuHooks<PLAYLIST>>,
 ) -> impl IntoElement {
     let panel = computed(move || store.panel_view());
     let open = move || panel.with(|p| p.open);
@@ -114,6 +519,113 @@ fn menu_layer(
         }
     });
     let menu_opacity = move || if open() { 1.0_f32 } else { 0.0 };
+    let native_body = move || {
+        view()
+            .flex_1()
+            .min_h(px(0.0))
+            .child(when(
+                move || fixed_heading().is_some(),
+                move || heading_band(store, kit, touch, size, panel),
+            ))
+            .child(
+                view()
+                    .test_id("menu-scroll-viewport")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_hidden()
+                    .child(
+                        nsh_core::element::list(count, move |at| {
+                            // A recycled cell's position can change before the
+                            // host delivers a press for the row it displayed.
+                            let action = computed(move || {
+                                panel.with(|p| {
+                                    p.rows
+                                        .get(at.index())
+                                        .map(|row| (row.item, row.tag == Some(PanelTag::Confirmed)))
+                                })
+                            });
+                            let row_ref = element_ref();
+                            effect(move || {
+                                if let Some(item) = action.get().and_then(|action| action.0)
+                                    && page_focus.get() == Some(item)
+                                {
+                                    drop(request_animation_frame(move |_| {
+                                        if page_focus.get_untracked() == Some(item) {
+                                            row_ref.set_accessibility_focus();
+                                            page_focus.set(None);
+                                        }
+                                    }));
+                                }
+                            });
+                            dynamic(move || {
+                                menu_row(
+                                    store,
+                                    kit,
+                                    touch,
+                                    size,
+                                    panel,
+                                    at,
+                                    action.get().unwrap_or_default(),
+                                )
+                                .element_ref(&row_ref)
+                            })
+                        })
+                        .keys(move || {
+                            panel.with(|p| p.rows.iter().map(|r| r.key).collect::<Vec<_>>())
+                        })
+                        .estimated_item_size(list_rows::pitch(size, ROW))
+                        .element_ref(&list)
+                        .absolute()
+                        .inset_0(),
+                    ),
+            )
+            .child(when(
+                move || kit.keys_shown() && panel.with(|p| p.hint.is_some()),
+                move || {
+                    // Hints read from across the room: body size (16).
+                    ui_kit::body(size, move || {
+                        panel.with(|p| p.hint.clone().unwrap_or_default())
+                    })
+                    .test_id("menu-hint")
+                    .text_size(move || tv_hint_size(size.text_px(HEADER_BODY)))
+                    .accessible(false)
+                    .flex_shrink(0.0)
+                    .px(move || size.px(list_rows::INSET))
+                    .pt(move || size.px(8.0))
+                    .text_color(Mark::Plain.secondary())
+                },
+            ))
+    };
+    let panel_body: AnyElement = {
+        #[cfg(feature = "mixed-screens")]
+        if let Some(hooks) = mixed {
+            let slot = hooks.menu_slot;
+            when(
+                move || open() && !panel.with(|p| p.sports_panel) && slot.get().is_some(),
+                move || {
+                    (hooks.bind_menu)(
+                        hooks.surface,
+                        MenuPanelModel::<PLAYLIST>::new(
+                            store,
+                            kit,
+                            computed(menu_hidden),
+                            computed(move || MenuLayout::from_kit(kit, size)),
+                        ),
+                        touch,
+                    );
+                    slot.place(|host| host.flex_1().min_h(px(0.0)))
+                },
+            )
+            .otherwise(native_body)
+            .into_element()
+        } else {
+            native_body().into_element()
+        }
+        #[cfg(not(feature = "mixed-screens"))]
+        {
+            native_body().into_element()
+        }
+    };
     view()
         .absolute()
         .inset_0()
@@ -158,78 +670,7 @@ fn menu_layer(
                 .px(px(12.0))
                 .py(px(16.0))
                 .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
-                .child(when(
-                    move || fixed_heading().is_some(),
-                    move || heading_band(store, kit, touch, size, panel),
-                ))
-                .child(
-                    view()
-                        .test_id("menu-scroll-viewport")
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .overflow_hidden()
-                        .child(
-                            nsh_core::element::list(count, move |at| {
-                                // A recycled cell's position can change before the
-                                // host delivers a press for the row it displayed.
-                                let action = computed(move || {
-                                    panel.with(|p| {
-                                        p.rows.get(at.index()).map(|row| {
-                                            (row.item, row.tag == Some(PanelTag::Confirmed))
-                                        })
-                                    })
-                                });
-                                let row_ref = element_ref();
-                                effect(move || {
-                                    if let Some(item) = action.get().and_then(|action| action.0)
-                                        && page_focus.get() == Some(item)
-                                    {
-                                        drop(request_animation_frame(move |_| {
-                                            if page_focus.get_untracked() == Some(item) {
-                                                row_ref.set_accessibility_focus();
-                                                page_focus.set(None);
-                                            }
-                                        }));
-                                    }
-                                });
-                                dynamic(move || {
-                                    menu_row(
-                                        store,
-                                        kit,
-                                        touch,
-                                        size,
-                                        panel,
-                                        at,
-                                        action.get().unwrap_or_default(),
-                                    )
-                                    .element_ref(&row_ref)
-                                })
-                            })
-                            .keys(move || {
-                                panel.with(|p| p.rows.iter().map(|r| r.key).collect::<Vec<_>>())
-                            })
-                            .estimated_item_size(list_rows::pitch(size, ROW))
-                            .element_ref(&list)
-                            .absolute()
-                            .inset_0(),
-                        ),
-                )
-                .child(when(
-                    move || kit.keys_shown() && panel.with(|p| p.hint.is_some()),
-                    move || {
-                        // Hints read from across the room: body size (16).
-                        ui_kit::body(size, move || {
-                            panel.with(|p| p.hint.clone().unwrap_or_default())
-                        })
-                        .test_id("menu-hint")
-                        .text_size(move || tv_hint_size(size.text_px(HEADER_BODY)))
-                        .accessible(false)
-                        .flex_shrink(0.0)
-                        .px(move || size.px(list_rows::INSET))
-                        .pt(move || size.px(8.0))
-                        .text_color(Mark::Plain.secondary())
-                    },
-                )),
+                .child(panel_body),
         )
         .child(description(
             store,
@@ -237,6 +678,8 @@ fn menu_layer(
             touch,
             description_hidden,
             description_bottom,
+            #[cfg(feature = "mixed-screens")]
+            mixed.map(|h| (h.surface, h.description_slot, h.bind_description)),
         ))
 }
 
@@ -565,6 +1008,7 @@ fn description(
     touch: TouchHook,
     description_hidden: impl Fn() -> bool + Copy + 'static,
     description_bottom: impl Fn() -> f32 + Copy + 'static,
+    #[cfg(feature = "mixed-screens")] mixed: Option<MixedDescriptionHooks>,
 ) -> impl IntoElement {
     let size = Scale::new();
     let desc = computed(move || store.description_view());
@@ -575,6 +1019,77 @@ fn description(
             scrolling.reset();
         }
     });
+    let native_card = move || {
+        view()
+            .gap(px(10.0))
+            .p(px(24.0))
+            .rounded(px(RADIUS_LARGE))
+            .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
+            .child(
+                text(move || {
+                    desc.with(|d| d.as_ref().map(|d| d.title.clone()).unwrap_or_default())
+                })
+                .font_family(SANS)
+                .font_weight(MEDIUM)
+                .text_size(move || size.text_px(TITLE))
+                .text_color(rgb(LIST_TEXT)),
+            )
+            .child(
+                text(move || {
+                    desc.with(|d| d.as_ref().map(|d| d.subtitle.clone()).unwrap_or_default())
+                })
+                .font_family(SANS)
+                .text_size(move || size.text_px(HEADER_TIMES))
+                .text_color(Mark::Plain.secondary()),
+            )
+            .child(
+                text(move || desc.with(|d| d.as_ref().map(|d| d.body.clone()).unwrap_or_default()))
+                    .font_family(SANS)
+                    .text_size(move || size.text_px(HEADER_BODY))
+                    .text_color(rgb(LIST_TEXT)),
+            )
+            .child(when(
+                move || desc.with(|d| d.as_ref().is_some_and(|d| d.can_record)),
+                move || {
+                    ui_kit::button_kit(
+                        kit,
+                        touch,
+                        size,
+                        tr("Record"),
+                        || true,
+                        move || store.record_description(),
+                    )
+                },
+            ))
+    };
+    let card_body: AnyElement = {
+        #[cfg(feature = "mixed-screens")]
+        if let Some((surface, slot, bind_description)) = mixed {
+            when(
+                move || shown() && slot.get().is_some(),
+                move || {
+                    bind_description(
+                        surface,
+                        DescriptionModel::new(
+                            store,
+                            computed(description_hidden),
+                            computed(move || MenuLayout::from_kit(kit, size)),
+                        ),
+                        touch,
+                    );
+                    slot.place(|host| host.w_full())
+                },
+            )
+            .otherwise(native_card)
+            .into_element()
+        } else {
+            native_card().into_element()
+        }
+        #[cfg(not(feature = "mixed-screens"))]
+        {
+            native_card().into_element()
+        }
+    };
     view()
         .absolute()
         .inset_0()
@@ -605,56 +1120,6 @@ fn description(
                 .max_h(percentage(1.0))
                 .max_w(percentage(1.0))
                 .w(px(480.0))
-                .child(
-                    view()
-                        .gap(px(10.0))
-                        .p(px(24.0))
-                        .rounded(px(RADIUS_LARGE))
-                        .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
-                        .child(
-                            text(move || {
-                                desc.with(|d| {
-                                    d.as_ref().map(|d| d.title.clone()).unwrap_or_default()
-                                })
-                            })
-                            .font_family(SANS)
-                            .font_weight(MEDIUM)
-                            .text_size(move || size.text_px(TITLE))
-                            .text_color(rgb(LIST_TEXT)),
-                        )
-                        .child(
-                            text(move || {
-                                desc.with(|d| {
-                                    d.as_ref().map(|d| d.subtitle.clone()).unwrap_or_default()
-                                })
-                            })
-                            .font_family(SANS)
-                            .text_size(move || size.text_px(HEADER_TIMES))
-                            .text_color(Mark::Plain.secondary()),
-                        )
-                        .child(
-                            text(move || {
-                                desc.with(|d| {
-                                    d.as_ref().map(|d| d.body.clone()).unwrap_or_default()
-                                })
-                            })
-                            .font_family(SANS)
-                            .text_size(move || size.text_px(HEADER_BODY))
-                            .text_color(rgb(LIST_TEXT)),
-                        )
-                        .child(when(
-                            move || desc.with(|d| d.as_ref().is_some_and(|d| d.can_record)),
-                            move || {
-                                ui_kit::button_kit(
-                                    kit,
-                                    touch,
-                                    size,
-                                    tr("Record"),
-                                    || true,
-                                    move || store.record_description(),
-                                )
-                            },
-                        )),
-                ),
+                .child(card_body),
         )
 }

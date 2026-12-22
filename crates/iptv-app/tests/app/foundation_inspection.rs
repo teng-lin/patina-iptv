@@ -315,6 +315,8 @@ fn guide_inspect_fixture(
         // desktop fixture exercises the window action through Linux keys.
         config.environment.os = nsh_core::platform::Os::Linux;
         config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    } else {
+        crate::headless::configure_mobile_editor(&mut config);
     }
     let mounted = crate::headless::mount_mixed_bundle(&mut config);
     assert!(
@@ -350,6 +352,15 @@ fn mixed_guide_inspect_renders_tsx_info_navigation_covered_and_remount() {
     t.press("text:Update the guide now");
     t.wait("text:Guide updated", 15);
     t.press("text:Inspect guide coverage");
+
+    if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        t.wait("id:guide-inspection-screen >> role:button[Close]", 5);
+        assert!(!t.shows("id:tsx-guide-inspect"));
+        t.wait("id:guide-inspection-screen >> text:Synthetic Amber", 10);
+        t.press("id:guide-inspection-screen >> role:button[Close]");
+        t.gone("id:guide-inspection-screen", 5);
+        return;
+    }
 
     // TSX panel mounts inside guide-inspection-screen with read-only info and Close button.
     t.wait(
@@ -598,16 +609,19 @@ fn guide_inspect_composition_is_window_local_and_survives_surface_reuse() {
     t.ok("replacement editor", ready);
     if projected {
         let current = t.app.screen().id(&replacement_field).unwrap();
+        let header = inspect(replacement, "id:guide-inspect-pilot-header");
+        let close = inspect(replacement, "id:guide-inspect-close");
         t.press(&inspect(replacement, "text:Recent guide repairs"));
         let repair = format!("{replacement} >> id:guide-repair-screen");
         t.wait(&repair, 5);
-        t.wait(&title(replacement), 5);
-        t.gone(&inspect(replacement, "id:guide-inspect-close"), 5);
+        t.gone(&close, 5);
+        t.wait(&header, 5);
         t.wait(&title(WINDOWS[3]), 5);
+        t.wait(&inspect(WINDOWS[3], "id:guide-inspect-close"), 5);
         t.key("backspace");
         t.gone(&repair, 5);
-        t.wait(&inspect(replacement, "id:guide-inspect-close"), 5);
-        t.wait(&title(replacement), 5);
+        t.wait(&close, 5);
+        t.wait(&header, 5);
         assert_eq!(t.app.screen().id(&replacement_field).unwrap(), current);
     }
     t.press(&inspect(replacement, "role:button[Close]"));
@@ -708,13 +722,16 @@ fn mixed_guide_sources_renders_tsx_header_actions_modal_cover_and_dismissal() {
     t.press("text:Guide data");
 
     if std::env::var_os("PATINA_LAB_SLOTS").is_none() {
+        t.wait("id:guide-sources-screen >> role:button[Close]", 5);
+        assert!(!t.shows("id:tsx-guide-sources"));
+        t.press("id:guide-data-list >> text:1.  Synthetic guide");
         t.wait(
-            "id:guide-sources-screen >> text:Guide data · Synthetic inspection",
+            "id:guide-sources-screen >> id:guide-source-actions >> text:Switch off",
             5,
         );
-        t.gone("id:tsx-guide-sources", 5);
-        t.press("id:guide-data-list >> text:+ Add a guide source");
-        t.press("id:guide-sources-screen >> text:Cancel");
+        assert!(!t.shows("id:tsx-guide-sources-modal"));
+        t.key("backspace");
+        t.gone("id:guide-source-actions", 5);
         t.press("id:guide-sources-screen >> role:button[Close]");
         t.gone("id:guide-sources-screen", 5);
         return;

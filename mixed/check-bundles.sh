@@ -140,11 +140,10 @@ while IFS='|' read -r slot workflow selector; do
         library_fallbacks+=("$workflow")
     fi
     sed "/^[[:space:]]*$slot={/d" mixed/Lab.tsx >"$library_dir/Lab.tsx"
-    if [ "$slot" = renderGuideInspect ]; then
-        sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
-    else
-        sed -E "/^[[:space:]]*$slot=\{\$/,/^[[:space:]]*\}\$/d" mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
-    fi
+    sed -E \
+        -e "/^[[:space:]]*$slot=\{\$/,/^[[:space:]]*\}\$/d" \
+        -e "/^[[:space:]]*$slot=\{.+\}$/d" \
+        mixed/MobileScreens.tsx >"$library_dir/MobileScreens.tsx"
     for entry in Lab.tsx ios/Screens.tsx; do
         omitted="$library_dir/no-$slot-$(basename "$entry" .tsx)"
         "$cli" build "$library_dir/$entry" -o "$omitted"
@@ -225,3 +224,33 @@ done <<'RENDERERS'
 renderGuideInspect|foundation_inspection::guide_inspect_composition_is_window_local_and_survives_surface_reuse|id:app-ui >> id:guide-inspection-screen >> id:guide-inspect-pilot-header >> id:guide-inspect-title
 renderSearchControls|search_history::search_clear_cancels_a_replacement_with_the_mounted_renderer|id:search-screen >> id:tsx-search-clear
 RENDERERS
+
+# Use the same tablet journey to prove each navigation slot is exercised.
+navigation=tablet_journey::tablet_welcome_rail_and_menu_route_through_the_primary_surface
+playlist_navigation=combined_playlists::guide_playlist_checkbox_keeps_a_second_press_during_the_first_save
+while IFS='|' read -r slot workflow control; do
+    sed "/^[[:space:]]*$slot={/d" mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+    omitted="$editor_dir/no-navigation-$slot"
+    "$cli" build "$editor_dir/ios/Screens.tsx" -o "$omitted"
+    if IPTV_TEST_PLATFORM=ipad PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+        "$bin" --exact "$workflow" >"$omitted.log" 2>&1; then
+        echo "Missing $slot escaped mounted mobile navigation verification" >&2
+        exit 1
+    fi
+    grep -Fq "\`$control\` showing never happened" "$omitted.log"
+done <<NAVIGATION_SLOTS
+rail|$navigation|id:navigation-rail >> id:tsx-navigation-rail >> role:tab[Search]
+menu|$navigation|id:menu-panel >> id:tsx-menu >> text:Add to favorites
+playlistMenu|$playlist_navigation|id:menu-panel >> id:tsx-playlist-menu >> role:checkbox[Alpha]
+NAVIGATION_SLOTS
+
+# The mobile bundle still routes Welcome and typed Search with native navigation.
+sed -E '/^[[:space:]]*(rail|menu|playlistMenu)=\{/d' mixed/MobileScreens.tsx >"$editor_dir/MobileScreens.tsx"
+for platform in ipad android; do
+    entry=ios/Screens.tsx
+    if [ "$platform" = android ]; then entry=android/Screens.tsx; fi
+    fallback="$editor_dir/native-navigation-$platform"
+    "$cli" build "$editor_dir/$entry" -o "$fallback"
+    env -u PATINA_LAB_SLOTS IPTV_TEST_PLATFORM="$platform" \
+        PATINA_MIXED_BUNDLE="$fallback/bundle.js" "$bin" --exact --test-threads=1 "$navigation" "$playlist_navigation"
+done

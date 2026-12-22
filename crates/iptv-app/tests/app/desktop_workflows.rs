@@ -1252,9 +1252,17 @@ fn closing_the_main_window_during_a_capture_asks_whether_to_stop_and_quit() {
     let mut fixture = start(home, |_| {});
     let app = &mut fixture.app;
     play_then_guide(app, &fixture.seen, 3);
-    for keep in ["id:quit-confirm-keep", "back"] {
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let dialog = if mixed {
+        "id:quit-confirm >> id:tsx-confirmation"
+    } else {
+        "id:quit-confirm"
+    };
+    let keep_recording = format!("{dialog} >> id:quit-confirm-keep");
+    let stop = format!("{dialog} >> id:quit-confirm-stop");
+    for keep in [keep_recording.as_str(), "back"] {
         step(app.press_window_close("main"));
-        step(app.wait_for("id:quit-confirm"));
+        step(app.wait_for(&keep_recording));
         assert!(
             app.window_state("main").unwrap().unwrap().visible,
             "the window stays while the viewer decides"
@@ -1270,9 +1278,9 @@ fn closing_the_main_window_during_a_capture_asks_whether_to_stop_and_quit() {
         assert_eq!(active(), RECORDINGS, "the recordings go on");
     }
     step(app.press_window_close("main"));
-    step(app.wait_for("id:quit-confirm"));
+    step(app.wait_for(&stop));
     assert!(app.screen().matches("id:app-ui").unwrap());
-    step(app.press("id:quit-confirm-stop"));
+    step(app.press(&stop));
     // The database changes before the recorder's snapshot observes the stop.
     // Wait for the window to close too, within the original quit budget.
     step(
@@ -1949,6 +1957,86 @@ fn with_autoplay_dismissing_a_right_clicked_menu_tunes_nothing() {
     }
 }
 
+#[test]
+fn a_secondary_chooser_reopens_its_child_and_applies_the_focused_choice() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let seen = fixture.seen.clone();
+    let lab = cfg!(feature = "mixed-pilot") && std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    play_then_guide(app, &seen, 3);
+    step(app.right_click(&format!("id:guide-ui >> text:{}", channel(5))));
+    step(app.press("id:menu-panel >> text:Open in new window"));
+    let starting = seen.wait(app, "both players are ready", Duration::from_secs(5), |s| {
+        surface_stream(s, 1).ends_with("/5.m3u8") && s.prop(0, "pictureSize") == json!("normal")
+    });
+    let video = "id:auxiliary-player-1 >> label:Video";
+    let more = "id:auxiliary-player-1 >> id:play-bar-more";
+    let child = "id:auxiliary-player-1 >> id:chooser-panel >> text:Picture size";
+    let scope = "id:auxiliary-player-1 >> id:chooser-items";
+    step(app.press(video));
+    step(app.set_viewport(Size::new(px(490.0), px(620.0))));
+    step(app.hover(video));
+    step(app.wait_for(more));
+    let open_child = |app: &mut Headless| {
+        step(app.press(more));
+        step(app.wait_for("id:auxiliary-player-1 >> id:chooser-panel >> text:More options"));
+        if lab {
+            step(app.wait_for("id:auxiliary-player-1 >> id:tsx-chooser-items"));
+        }
+        step(app.press(&format!("{scope} >> text:/Picture size|Display/")));
+        step(app.wait_for(child));
+        step(app.wait_for(&format!("{scope} >> text:/Normal/")));
+    };
+
+    open_child(app);
+    let old_row = lab.then(|| {
+        app.screen()
+            .press_target(&format!("{scope} >> text:/Normal/"))
+            .expect("unambiguous mounted picture size choice")
+            .expect("enabled choice")
+    });
+    step(app.press_key("escape"));
+    step(app.wait_for_gone(child, Duration::from_secs(5)));
+    assert_eq!(
+        seen.wait(
+            app,
+            "the peer keeps its picture size",
+            Duration::from_secs(5),
+            |s| { s.prop(1, "pictureSize") == json!("normal") }
+        )
+        .prop(0, "pictureSize"),
+        starting.prop(0, "pictureSize")
+    );
+
+    open_child(app);
+    if let Some(old_row) = old_row {
+        let stale = format!("view:{old_row}");
+        step(app.wait_for_gone(&stale, Duration::from_secs(5)));
+        assert!(app.press_now(&stale).is_err());
+        step(app.wait_for(child));
+    }
+    for _ in 0..7 {
+        step(app.press_key("down"));
+    }
+    if lab {
+        let focused = format!("{scope} >> id:tsx-chooser-focused");
+        crate::personalization::wait_for_editor_focus(app, &focused, "2.35:1");
+    }
+    // The eighth choice starts below the visible rows. Press it after focus moves.
+    step(app.press(&format!("{scope} >> text:2.35:1")));
+    step(app.wait_for_gone(child, Duration::from_secs(5)));
+    seen.wait(
+        app,
+        "only the peer changes picture size",
+        Duration::from_secs(5),
+        |s| {
+            s.prop(1, "pictureSize") == json!("2.35:1")
+                && s.prop(0, "pictureSize") == starting.prop(0, "pictureSize")
+        },
+    );
+}
+
 /// A secondary player window's play-bar channel zap with a nonzero
 /// `guide.switch_delay` and `player.info_on_switch` off still shows its banner
 /// when the stream opens (#285): `start_secondary_admitted` must not clear
@@ -2056,8 +2144,18 @@ fn explicit_quit_replaces_the_window_close_while_the_recorder_starts() {
     fixture.seen.never("unexpected quit", |s| s.quit);
 
     reply.release();
-    step(app.wait_for("id:quit-confirm"));
+    let keep = if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        "id:quit-confirm >> id:tsx-confirmation >> id:quit-confirm-keep"
+    } else {
+        "id:quit-confirm >> id:quit-confirm-keep"
+    };
+    step(app.wait_for(keep));
+    step(app.press(keep));
+    step(app.wait_for_gone("id:quit-confirm", Duration::from_secs(5)));
     assert!(main_visible(app));
+    fixture
+        .seen
+        .never("Keep recording did not quit", |s| s.quit);
 }
 
 #[test]
@@ -2153,6 +2251,119 @@ fn open_window_rail_item(app: &mut Headless, root: &str, label: &str) {
     let item = format!("{root} >> id:navigation-rail >> label:{label}");
     step(app.wait_for(&item));
     step(app.press(&item));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn navigation_rail_matches_rust_clicks_keys_and_selection_in_each_window() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    let mixed = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let rail = if mixed {
+        "id:navigation-rail >> id:tsx-navigation-rail"
+    } else {
+        "id:navigation-rail"
+    };
+    let tab = |window: &str, label: &str| format!("{window} >> {rail} >> role:tab[{label}]");
+    let main = "id:app-ui";
+    let live = tab(main, "Live TV");
+    let search = tab(main, "Search");
+    step(app.wait_for(&live));
+
+    for surface in 1..=3 {
+        step(app.press_key("mod+n"));
+        let peer = format!("id:auxiliary-player-{surface}");
+        step(app.wait_for(&format!("{peer} >> id:guide-ui")));
+        open_window_rail_item(app, &peer, "Live TV");
+        let peer_live = tab(peer.as_str(), "Live TV");
+        step(app.wait_for(&peer_live));
+        assert!(
+            app.screen()
+                .accessibility_state(&peer_live)
+                .unwrap()
+                .selected
+        );
+    }
+
+    // Moving the keyboard cursor onto Search leaves Live TV selected.
+    // The click returns keyboard input to main after opening the peers.
+    step(app.press(&live));
+    step(app.press_key("left"));
+    let focus_fill = (iptv_app::theme::FOCUSED_CELL << 8) | 0xff;
+    step(app.wait_until(
+        "the rail's Search tab takes keyboard focus",
+        Duration::from_secs(5),
+        |screen| {
+            screen.view_style(&search).is_ok_and(|style| {
+                style.and_then(|style| style.background_color) == Some(focus_fill)
+            })
+        },
+    ));
+    assert!(app.screen().accessibility_state(&live).unwrap().selected);
+    assert!(!app.screen().accessibility_state(&search).unwrap().selected);
+    step(app.press_key("enter"));
+    step(app.wait_for("id:app-ui >> id:search-field"));
+    step(app.back_until("Search closes", 3, |screen| {
+        screen.matches("id:app-ui >> id:search-screen") == Ok(false)
+            && screen.matches(&live) == Ok(true)
+    }));
+
+    // A peer can move and activate its rail cursor without driving the main window.
+    let peer = "id:auxiliary-player-1";
+    let peer_live = tab(peer, "Live TV");
+    let peer_search = tab(peer, "Search");
+    let main_search_paint = app.screen().view_style(&search).unwrap();
+    step(app.press(&peer_live));
+    step(app.press_key("left"));
+    step(app.wait_until(
+        "the peer's Search tab takes keyboard focus",
+        Duration::from_secs(5),
+        |screen| {
+            screen.view_style(&peer_search).is_ok_and(|style| {
+                style.and_then(|style| style.background_color) == Some(focus_fill)
+            })
+        },
+    ));
+    assert_eq!(app.screen().view_style(&search).unwrap(), main_search_paint);
+    assert!(
+        app.screen()
+            .accessibility_state(&peer_live)
+            .unwrap()
+            .selected
+    );
+    assert!(
+        !app.screen()
+            .accessibility_state(&peer_search)
+            .unwrap()
+            .selected
+    );
+    step(app.press_key("enter"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:search-field"));
+    assert!(
+        !app.screen()
+            .matches("id:app-ui >> id:search-screen")
+            .unwrap()
+    );
+    step(app.press("id:auxiliary-player-1 >> id:search-screen >> role:button[Close]"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:search-screen",
+        Duration::from_secs(5),
+    ));
+
+    // Each click is dispatched through the mounted row in its own window.
+    for surface in 1..=3 {
+        let peer = format!("id:auxiliary-player-{surface}");
+        step(app.press(&tab(peer.as_str(), "Settings")));
+        step(app.wait_for(&format!("{peer} >> id:settings-screen")));
+        assert!(
+            !app.screen()
+                .matches("id:app-ui >> id:settings-screen")
+                .unwrap()
+        );
+    }
+    step(app.press(&tab(main, "Settings")));
+    step(app.wait_for("id:app-ui >> id:settings-screen"));
 }
 
 /// Waits for `settings.json` under `home` to persist `key = expected`.
@@ -2501,8 +2712,9 @@ fn a_split_guide_can_open_a_peer_that_outlives_its_opener() {
 fn mixed_settings_types_follow_registry() {
     let declarations = nsh_core::element::declarations(&iptv_app::mixed::registry(), &[]);
     assert!(!declarations.is_empty());
-    let declarations =
-        format!("import type {{ ComponentHostProps, JSX }} from \"nsh\";\n\n{declarations}");
+    let declarations = format!(
+        "import type {{ ComponentHostProps, ImageAsset, JSX }} from \"nsh\";\n\n{declarations}"
+    );
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mixed/native.d.ts");
     let declarations = format!("{}\n", declarations.trim_end());
     if std::env::var_os("PATINA_WRITE_TYPES").is_some() {
@@ -2715,6 +2927,125 @@ fn native_guide_grid_mounted_from_tsx_preserves_focus_keys_scroll_and_player_ide
         s.player(0) != Some(initial_player)
     });
     assert_eq!(iptv_app::player_opens(0), opens_after);
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_guide_header_ruler_and_empty_state_preserve_preview_grid_and_actions() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+
+    // 1. TSX Guide header details, native preview, and native time pointer all mount together.
+    step(app.wait_for("id:guide-header >> id:guide-preview"));
+    step(app.wait_for("id:guide-header >> id:tsx-guide-header-details >> id:guide-header-channel"));
+    let title = "id:tsx-guide-header-details >> id:guide-header-program";
+    step(app.wait_for(title));
+    let title_id = app.screen().id(title).unwrap();
+    step(app.wait_for("id:guide-header >> id:tsx-guide-header-details >> id:guide-header-times"));
+    step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-datetime"));
+    step(app.wait_for("id:guide-now-marker"));
+
+    // 2. Title context action opens the native program menu and closes cleanly.
+    step(app.right_click(title));
+    step(app.wait_for("id:menu-panel >> text:Add to favorites"));
+    step(app.back());
+    menu_closed(app);
+
+    // 3. Browsing forward in time reveals the TSX Now button; pressing it returns to now.
+    step(app.press_key("right"));
+    step(app.press_key("shift+right"));
+    step(app.press_key("shift+right"));
+    step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-now"));
+    step(app.press("id:tsx-guide-ruler-label >> id:guide-ruler-now"));
+    step(app.wait_for_gone(
+        "id:tsx-guide-ruler-label >> id:guide-ruler-now",
+        Duration::from_secs(5),
+    ));
+
+    // The same press target stays mounted while focus and ruler data repaint.
+    assert_eq!(app.screen().id(title).unwrap(), title_id);
+
+    // 4. Switching to an empty group (Favorites) renders the TSX empty state.
+    step(app.press_key("tab"));
+    step(app.press("text:Favorites"));
+    step(app.wait_for("id:tsx-guide-empty-state >> id:guide-empty-state"));
+    step(app.wait_for("id:tsx-guide-empty-state >> text:/No favorite channels yet/"));
+
+    // 5. Narrow width preserves stacked preview, header details, and ruler label.
+    step(app.set_viewport(Size::new(px(480.0), px(800.0))));
+    step(app.wait_for("id:guide-header >> id:guide-preview"));
+    step(app.wait_for("id:tsx-guide-header-details >> id:guide-header-details"));
+    step(app.wait_for("id:tsx-guide-ruler-label >> id:guide-ruler-datetime"));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_guide_header_and_choosers_cover_all_four_desktop_surfaces() {
+    if std::env::var_os("PATINA_MIXED_BUNDLE").is_none() {
+        return;
+    }
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+
+    // Open all three secondary desktop windows (surfaces 1, 2, 3 beside main 0).
+    for surface in 1..iptv_core::multiview::MAX_SURFACES {
+        step(app.press_key("mod+n"));
+        step(app.wait_for(&format!("id:auxiliary-player-{surface} >> id:guide-ui")));
+    }
+
+    // Verify TSX Guide Header details + TSX Ruler label mount on all 4 surfaces.
+    for window in [
+        "id:app-ui",
+        "id:auxiliary-player-1",
+        "id:auxiliary-player-2",
+        "id:auxiliary-player-3",
+    ] {
+        step(app.wait_for(&format!(
+            "{window} >> id:tsx-guide-header-details >> id:guide-header-channel"
+        )));
+        step(app.wait_for(&format!(
+            "{window} >> id:tsx-guide-ruler-label >> id:guide-ruler-datetime"
+        )));
+    }
+
+    // Close peer 2 (surface 2), verify peer 3 stays mounted, then reopen and verify
+    // surface 2 reuses its Guide Header slot cleanly.
+    step(app.press_window_close("player-window-2"));
+    step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(5)));
+    step(app.wait_for(
+        "id:auxiliary-player-3 >> id:tsx-guide-header-details >> id:guide-header-channel",
+    ));
+    step(app.press_key("mod+n"));
+    step(app.wait_for(
+        "id:auxiliary-player-4 >> id:tsx-guide-header-details >> id:guide-header-channel",
+    ));
+    step(
+        app.wait_for(
+            "id:auxiliary-player-4 >> id:tsx-guide-ruler-label >> id:guide-ruler-datetime",
+        ),
+    );
+
+    // Tune on the reused surface 2 (`auxiliary-player-4`), open the Picture size chooser
+    // and verify the TSX chooser mounts and cancels cleanly on the reused slot.
+    step(app.press(&format!(
+        "id:auxiliary-player-4 >> id:guide-ui >> text:{}",
+        channel(1)
+    )));
+    step(app.press_key("enter"));
+    step(app.run_for(SWITCH_DELAY));
+    step(app.wait_for("id:auxiliary-player-4 >> text:/Picture size/"));
+    step(app.press("id:auxiliary-player-4 >> text:/Picture size/"));
+    step(app.wait_for("id:auxiliary-player-4 >> id:tsx-chooser-items >> text:/Normal/"));
+    step(app.press_key("escape"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-4 >> id:chooser-panel >> text:Picture size",
+        Duration::from_secs(5),
+    ));
 }
 
 #[test]
@@ -3703,4 +4034,71 @@ fn mixed_playlists_header_mounts_acts_and_fences_when_covered_by_sheet() {
     step(app.wait_for("id:tsx-playlists >> id:playlists-close"));
     step(app.press("id:tsx-playlists >> id:playlists-close"));
     step(app.wait_for_gone("id:playlists-screen", Duration::from_secs(5)));
+}
+
+#[cfg(feature = "mixed-pilot")]
+#[test]
+fn mixed_menus_playlist_menu_and_description_route_across_windows_and_preserve_geometry() {
+    let Some(home) = isolated!() else { return };
+    let lab = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+
+    // 1. Ordinary Menu on main window: verify mounted TSX body, native menu-panel width,
+    //    action dispatch, and keyboard dismissal.
+    step(app.right_click(&format!("id:app-ui >> id:guide-ui >> text:{}", channel(3))));
+    step(app.wait_for("id:app-ui >> id:menu-panel >> text:Add to favorites"));
+    if lab {
+        step(app.wait_for("id:app-ui >> id:menu-panel >> id:tsx-menu >> id:menu-scroll-viewport"));
+    } else {
+        assert!(!app.screen().matches("id:tsx-menu").unwrap());
+    }
+    let panel_width = app
+        .screen()
+        .layout("id:app-ui >> id:menu-panel")
+        .unwrap()
+        .expect("menu-panel layout")
+        .bounds
+        .size
+        .width
+        .0;
+    assert!(panel_width > 200.0, "native menu-panel geometry preserved");
+    step(app.press("id:app-ui >> id:menu-panel >> text:Add to favorites"));
+    step(app.wait_for_gone(
+        "id:app-ui >> id:menu-panel >> text:Add to favorites",
+        Duration::from_secs(5),
+    ));
+
+    // Reopen ordinary menu and verify keyboard Escape closes it.
+    step(app.right_click(&format!(
+        "id:app-ui >> id:guide-ui >> text:{} >> nth=1",
+        channel(3)
+    )));
+    step(app.wait_for("id:app-ui >> id:menu-panel >> text:Remove from favorites"));
+    step(app.press_key("escape"));
+    step(app.wait_for_gone(
+        "id:app-ui >> id:menu-panel >> text:Remove from favorites",
+        Duration::from_secs(5),
+    ));
+
+    // 2. Secondary window Menu routing: independent TSX menu slot on surface 1.
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+    step(app.right_click(&format!(
+        "id:auxiliary-player-1 >> id:guide-ui >> text:{}",
+        channel(4)
+    )));
+    step(app.wait_for("id:auxiliary-player-1 >> id:menu-panel >> text:Add to favorites"));
+    if lab {
+        step(app.wait_for(
+            "id:auxiliary-player-1 >> id:menu-panel >> id:tsx-peer-menu >> id:menu-scroll-viewport",
+        ));
+    } else {
+        assert!(!app.screen().matches("id:tsx-peer-menu").unwrap());
+    }
+    step(app.press("id:auxiliary-player-1 >> id:menu-panel >> text:Add to favorites"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:menu-panel >> text:Add to favorites",
+        Duration::from_secs(5),
+    ));
 }

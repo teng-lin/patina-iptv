@@ -22,6 +22,7 @@ use iptv_presentation::guide::{PAST, STEP};
 
 const WHITE: u32 = 0xFFFFFF;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn ruler(
     store: GuideStore,
     kit: Kit,
@@ -30,6 +31,7 @@ pub(super) fn ruler(
     pan: Pan,
     now_x: Memo<Option<f32>>,
     width: Signal<f32>,
+    #[cfg(feature = "mixed-screens")] tsx_ruler_label: bool,
 ) -> impl IntoElement {
     let button = move |label: fn() -> &'static str| {
         text(label)
@@ -91,12 +93,37 @@ pub(super) fn ruler(
                     // Date and time, with Now available after browsing away.
                     view()
                         .w(move || px(column()))
+                        .h_full()
                         .flex_row()
                         .items_center()
                         .gap(move || size.px(6.0))
                         .px(move || size.px(16.0))
-                        .child(date_time(store, kit, size, pan).flex_1().min_w(px(0.0)))
-                        .child(now_button),
+                        .child({
+                            #[cfg(feature = "mixed-screens")]
+                            if tsx_ruler_label {
+                                view().flex_1().into_element()
+                            } else {
+                                view()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(move || size.px(6.0))
+                                    .child(date_time(store, kit, size, pan).flex_1().min_w(px(0.0)))
+                                    .child(now_button)
+                                    .into_element()
+                            }
+                            #[cfg(not(feature = "mixed-screens"))]
+                            view()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex_row()
+                                .items_center()
+                                .gap(move || size.px(6.0))
+                                .child(date_time(store, kit, size, pan).flex_1().min_w(px(0.0)))
+                                .child(now_button)
+                                .into_element()
+                        }),
                 )
                 .child(
                     view()

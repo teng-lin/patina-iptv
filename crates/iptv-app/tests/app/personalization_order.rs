@@ -136,6 +136,23 @@ http://example.test/e
         // once the choice is saved.
         step(app.wait_for_gone("id:organization-sort", Duration::from_secs(5)));
     };
+    let lab = std::env::var_os("PATINA_LAB_SLOTS").is_some();
+    let check_sort_focus = |app: &mut crate::Headless, labels: &[&str]| {
+        step(app.wait_for("id:tsx-organization-sort"));
+        for _ in labels {
+            step(app.press_key("up"));
+        }
+        for (index, label) in labels.iter().enumerate() {
+            if index > 0 {
+                step(app.press_key("down"));
+            }
+            wait_for_editor_focus(
+                app,
+                &format!("id:organization-choice-{index}"),
+                &format!("/^(✓ )?{label}$/"),
+            );
+        }
+    };
     let group_heading = "id:guide-groups >> role:tab[Sport]";
     let mut group_mode = "Custom order";
     for (option, label, sort, groups) in [
@@ -169,6 +186,17 @@ http://example.test/e
         let group_order = format!("id:menu-panel >> text:Group order: {group_mode}");
         step(app.wait_for(&group_order));
         step(app.press(&group_order));
+        if lab && sort == Sort::Provider {
+            check_sort_focus(
+                app,
+                &[
+                    "Playlist order",
+                    r"Name \(A–Z\)",
+                    r"Name \(Z–A\)",
+                    "Custom order",
+                ],
+            );
+        }
         pick(app, option, sort);
         step(app.open_guide_groups());
         wait_visible_order(app, &groups);
@@ -242,6 +270,21 @@ http://example.test/e
             "{texts:?}"
         );
         step(app.press(&format!("id:menu-panel >> text:{row}")));
+        if lab && sort == Sort::Provider {
+            check_sort_focus(
+                app,
+                &[
+                    "Playlist order",
+                    r"Name \(A–Z\)",
+                    r"Name \(Z–A\)",
+                    r"Last watched \(newest first\)",
+                    r"Last watched \(oldest first\)",
+                    r"Watch time \(most first\)",
+                    r"Watch time \(least first\)",
+                    "Custom order",
+                ],
+            );
+        }
         pick(app, option, sort);
         for (index, name) in channels.iter().enumerate() {
             step(app.wait_for(&format!(
@@ -836,6 +879,21 @@ fn channel_context_reorders_inline_with_the_pointer() {
     step(app.wait_for(grip));
     step(app.drag(grip, point(px(0.0), px(-51.0))));
     step(app.wait_for("id:guide-row >> nth=0 >> text:/Local B/"));
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        step(app.wait_for("id:tsx-organization-header"));
+        step(app.wait_for("id:tsx-organization-controls >> text:Save"));
+        step(app.back());
+        step(app.wait_for("id:tsx-organization-order >> text:Keep editing"));
+        step(app.press_key("up"));
+        wait_for_editor_focus(app, "id:organization-choice-0", "Save order");
+        step(app.press_key("down"));
+        wait_for_editor_focus(app, "id:organization-choice-1", "Discard changes");
+        step(app.press_key("down"));
+        wait_for_editor_focus(app, "id:organization-choice-2", "Keep editing");
+        step(app.press("id:tsx-organization-order >> text:Keep editing"));
+        step(app.wait_for_gone("id:tsx-organization-order", Duration::from_secs(5)));
+        step(app.wait_for("id:tsx-organization-controls >> text:Save"));
+    }
     step(app.press("id:organization-screen >> text:Save"));
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
     let store = crate::isolated::open_database(&fixture.path).unwrap();
@@ -938,6 +996,11 @@ fn restore_provider_order(home: crate::isolated::Home, replace: bool) {
     step(app.press("id:auxiliary-player-1 >> id:menu-panel >> text:Channel options…"));
     let reset = "id:auxiliary-player-1 >> id:organization-screen >> text:Restore provider order";
     step(app.wait_for(reset));
+    if std::env::var_os("PATINA_LAB_SLOTS").is_some() {
+        step(app.wait_for(
+            "id:auxiliary-player-1 >> id:tsx-organization-actions >> text:Restore provider order",
+        ));
+    }
     let held = hold_next("store_results", "favorite_order_read");
     step(app.press(reset));
     step(app.wait_outside("old provider order read", WAIT, || held.is_entered()));
