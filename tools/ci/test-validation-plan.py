@@ -1110,6 +1110,113 @@ class Selection(unittest.TestCase):
             with self.subTest(unrelated=unrelated):
                 self.assertFalse(v.select([unrelated])["mixed_qualify"], unrelated)
 
+    def test_shipped_tsx_packaging_and_android_screens_lock_select_exact_consumers(self):
+        # 1. Shared TSX/TS inputs ship on both desktop (Linux/macOS/Windows) and mobile (Android/iOS).
+        for path in ("mixed/Vpn.tsx", "mixed/VodBrowse.tsx", "mixed/settingsTheme.ts",
+                     "mixed/native.d.ts", "mixed/tsconfig.json"):
+            with self.subTest(shared=path):
+                plan = v.select([path])
+                self.assertEqual([e["platform"] for e in plan["package_matrix"]["include"]], ["linux", "macos"], path)
+                self.assertTrue(plan["packages"], path)
+                self.assertTrue(plan["windows-package"], path)
+                self.assertTrue(plan["android"], path)
+                self.assertTrue(plan["smoke"], path)
+                self.assertTrue(plan["ios"], path)
+                self.assertTrue(plan["mixed_qualify"], path)
+
+        # 2. Desktop-only TSX and shared desktop packaging stay off mobile lanes.
+        for path in ("mixed/Lab.tsx", "mixed/App.tsx", "mixed/build_desktop.py",
+                     "mixed/desktop_artifact.py", "mixed/check-features.py"):
+            with self.subTest(desktop=path):
+                plan = v.select([path])
+                self.assertEqual([e["platform"] for e in plan["package_matrix"]["include"]], ["linux", "macos"], path)
+                self.assertTrue(plan["windows-package"], path)
+                self.assertFalse(plan["android"], path)
+                self.assertFalse(plan["smoke"], path)
+                self.assertFalse(plan["ios"], path)
+
+        # 3. Platform-specific desktop packaging selects only its own platform.
+        linux_plan = v.select(["mixed/linux/package_check.py"])
+        self.assertEqual([e["platform"] for e in linux_plan["package_matrix"]["include"]], ["linux"])
+        self.assertFalse(linux_plan["windows-package"])
+        self.assertFalse(linux_plan["android"])
+        self.assertFalse(linux_plan["smoke"])
+        self.assertFalse(linux_plan["ios"])
+
+        macos_plan = v.select(["mixed/macos/package.py"])
+        self.assertEqual([e["platform"] for e in macos_plan["package_matrix"]["include"]], ["macos"])
+        self.assertFalse(macos_plan["windows-package"])
+        self.assertFalse(macos_plan["android"])
+        self.assertFalse(macos_plan["smoke"])
+        self.assertFalse(macos_plan["ios"])
+
+        win_plan = v.select(["mixed/windows/preflight.py"])
+        self.assertTrue(win_plan["windows-package"])
+        self.assertFalse(win_plan["packages"])
+        self.assertFalse(win_plan["android"])
+        self.assertFalse(win_plan["smoke"])
+        self.assertFalse(win_plan["ios"])
+
+        # 4. Mobile-shared TSX/packaging selects Android + smoke + iOS, not desktop installers.
+        for path in ("mixed/MobileScreens.tsx", "mixed/mobile_library.py"):
+            with self.subTest(mobile=path):
+                plan = v.select([path])
+                self.assertTrue(plan["android"], path)
+                self.assertTrue(plan["smoke"], path)
+                self.assertTrue(plan["ios"], path)
+                self.assertFalse(plan["packages"], path)
+                self.assertFalse(plan["windows-package"], path)
+
+        # 5. Android-specific TSX/bridge/packaging and android-screens.Cargo.lock select Android + smoke only.
+        for path in ("mixed/android/screens/Screens.tsx", "mixed/android/screens/nsh.json",
+                     "mixed/android/screens/bridge/Cargo.toml", "mixed/android/Cargo.lock",
+                     "mixed/android/build_android.py", "tools/ci/android-screens.Cargo.lock"):
+            with self.subTest(android=path):
+                plan = v.select([path])
+                self.assertTrue(plan["android"], path)
+                self.assertTrue(plan["smoke"], path)
+                self.assertFalse(plan["packages"], path)
+                self.assertFalse(plan["windows-package"], path)
+                self.assertFalse(plan["ios"], path)
+                if path.endswith(".lock"):
+                    self.assertTrue(plan["advisories"], path)
+
+        # 6. iOS-specific TSX/packaging selects iOS only.
+        for path in ("mixed/ios/Screens.tsx", "mixed/ios/build_ios.py", "mixed/ios/runner/Cargo.toml"):
+            with self.subTest(ios=path):
+                plan = v.select([path])
+                self.assertTrue(plan["ios"], path)
+                self.assertFalse(plan["packages"], path)
+                self.assertFalse(plan["windows-package"], path)
+                self.assertFalse(plan["android"], path)
+                self.assertFalse(plan["smoke"], path)
+
+        # 7. Doc-only and test-only / non-shipped mixed mutations stay lightweight.
+        for doc in ("mixed/README.md", "mixed/rollout.md", "mixed/linux/README.md", "mixed/ios/README.md"):
+            with self.subTest(doc=doc):
+                plan = v.select([doc])
+                self.assertTrue(plan["mixed_qualify"], doc)
+                for lane in ("host", "packages", "windows-package", "android", "smoke", "ios"):
+                    self.assertFalse(plan[lane], (doc, lane))
+        for helper in ("mixed/build_desktop_test.py", "mixed/android/build_android_test.py",
+                       "mixed/ios/build_ios_test.py", "mixed/linux/package_check_test.py",
+                       "mixed/qualify.py", "mixed/retirement-inventory.json"):
+            with self.subTest(helper=helper):
+                plan = v.select([helper])
+                self.assertTrue(plan["host"], helper)
+                self.assertTrue(plan["mixed_qualify"], helper)
+                for lane in ("packages", "windows-package", "android", "smoke", "ios"):
+                    self.assertFalse(plan[lane], (helper, lane))
+
+        # 8. Version bump files include android-screens.Cargo.lock and mixed/android/screens/nsh.json.
+        self.assertIn("tools/ci/android-screens.Cargo.lock", v.VERSION_FILES)
+        self.assertIn("mixed/android/screens/nsh.json", v.VERSION_FILES)
+        bump_plan = v.select(["Cargo.toml", "tools/ci/android-screens.Cargo.lock", "mixed/android/screens/nsh.json"],
+                             version_only=True)
+        self.assertTrue(bump_plan["version_only"])
+        self.assertTrue(bump_plan["host"])
+        self.assertFalse(bump_plan["smoke"])
+
     def assert_embedded_markdown_classified(self, root):
         found = set()
         for tree in ("crates", "hosts", "fuzz", "vendor"):
@@ -1925,7 +2032,9 @@ class VersionBump(unittest.TestCase):
         lock = VERSION_REPOSITORY["experiments/meow-rs/Cargo.lock"]
         base = self.repo.commit({
             "crates/a/Cargo.toml": '[package]\nname = "a"\nversion.workspace = true\n',
+            "mixed/android/screens/nsh.json": '{\n  "version": "0.1.4"\n}\n',
             "tools/ci/package.Cargo.lock": lock,
+            "tools/ci/android-screens.Cargo.lock": lock,
             "fuzz/Cargo.lock": lock + '\n[[package]]\nname = "fuzz"\nversion = "0.0.0"\n',
             "hosts/tizen-nsh/Cargo.lock": 'version = 4\n\n[[package]]\nname = "patina-tizen"\nversion = "0.1.4"\n',
         }, "every version file")
