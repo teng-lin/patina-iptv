@@ -127,8 +127,7 @@ pub(super) fn apply_detail_action(store: VodStore, control: Control) -> bool {
             true
         }
         Control::Seasons => {
-            store.set_control(Control::Seasons);
-            store.cycle_season(1);
+            store.activate_control(Control::Seasons);
             true
         }
         Control::Block => {
@@ -402,7 +401,7 @@ fn native_season_control(store: VodStore, kit: Kit, touch: TouchHook, size: Scal
         size,
         Control::Seasons,
         move || format!("{} {}", tr("Season"), store.details().season),
-        move || store.cycle_season(1),
+        move || store.activate_control(Control::Seasons),
     )
 }
 

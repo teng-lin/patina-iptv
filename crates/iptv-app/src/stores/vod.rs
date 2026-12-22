@@ -854,12 +854,6 @@ impl VodStore {
         }
     }
 
-    pub(crate) fn cycle_season(self, step: isize) {
-        if self.is_live() {
-            self.screen.update(|s| s.cycle_season(step));
-        }
-    }
-
     pub(crate) fn select_and_play_episode(self, row: &EpisodeRow) {
         if !self.is_live() {
             return;
