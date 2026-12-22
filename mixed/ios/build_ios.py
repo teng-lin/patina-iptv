@@ -55,6 +55,15 @@ def check_cli(cli, revision):
         raise ValueError(f"Expected an NSH CLI built from {revision}, got {version}")
 
 
+def check_entry_source(source_path, *, screens=False):
+    label = "iOS screens entry" if screens else "iOS Settings-only entry"
+    source = Path(source_path).read_text(encoding="utf-8")
+    if "primarySettingsOnly={false}" in source:
+        raise ValueError(f"{label} must not include 'primarySettingsOnly={{false}}'")
+    if "primarySettingsOnly={true}" not in source:
+        raise ValueError(f"{label} missing 'primarySettingsOnly={{true}}'")
+
+
 def bundle_ui(cli, staging, config, *, screens=False):
     source = staging / "source/ios"
     source.mkdir(parents=True)
@@ -64,9 +73,11 @@ def bundle_ui(cli, staging, config, *, screens=False):
     if screens:
         entry = "Screens.tsx"
         shutil.copyfile(Path(__file__).with_name(entry), source / entry)
+        check_entry_source(source.parent / "MobileScreens.tsx", screens=True)
     else:
         entry = "App.tsx"
         shutil.copyfile(ROOT / "mixed/android" / entry, source / entry)
+        check_entry_source(source / entry, screens=False)
     manifest = {key: config[key] for key in ("id", "appearance", "statusBar", "schemes")}
     manifest["entry"] = entry
     (source / "nsh.json").write_text(json.dumps(manifest))
@@ -78,7 +89,7 @@ def bundle_ui(cli, staging, config, *, screens=False):
 
 def check_bundle(bundle, *, screens=False):
     js = (bundle / "bundle.js").read_text()
-    required = ("patina/desktop", "SettingsBridge", "renderSettings", "tsx-settings")
+    required = ("patina/desktop", "SettingsBridge", "primarySettingsOnly", "renderSettings", "tsx-settings")
     forbidden = DESKTOP_BUNDLE_MARKERS
     if screens:
         required += SCREENS_BUNDLE_MARKERS

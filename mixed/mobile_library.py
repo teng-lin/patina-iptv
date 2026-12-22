@@ -84,6 +84,10 @@ MOBILE_MARKERS = (*MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS, *MOBILE_SLOTS.value
 # under --release and are enforced on TSX source instead.
 STALE_RENDERER_PROPS = (
     "guideInspect",
+    "guideAssignTitle",
+    "guideAssignActions",
+    "channelPickerTitle",
+    "channelPickerActions",
     "searchTitle",
     "searchControls",
     "searchHint",

@@ -123,7 +123,7 @@ class ArtifactIdentity(unittest.TestCase):
                 build_ios.checked_runner(records, manifest)
 
     def test_mobile_bundle_tiers_reject_each_other_and_desktop_symbols(self):
-        settings = 'nativeModule("patina/desktop").SettingsBridge; renderSettings; "tsx-settings";'
+        settings = 'nativeModule("patina/desktop").SettingsBridge; primarySettingsOnly; renderSettings; "tsx-settings";'
         screens = (
             settings + " SearchPilot; RecordingsPilot; SportsPilot; renderRecordings; renderGuideInspect; "
             '"tsx-search-title"; "tsx-search-results"; "tsx-search-status"; "tsx-sports"; "tsx-recordings"; '
@@ -160,7 +160,7 @@ class ArtifactIdentity(unittest.TestCase):
                     js.write_text(screens.replace(literal, ""))
                     with self.assertRaisesRegex(ValueError, f"missing {marker}"):
                         build_ios.check_bundle(bundle, screens=True)
-            for stale in ("get guideInspect(){}", "get searchTitle(){}", "guideInspect:ae"):
+            for stale in ("get guideInspect(){}", "get guideAssignTitle(){}", "get channelPickerActions(){}", "get searchTitle(){}", "guideInspect:ae"):
                 with self.subTest(stale=stale):
                     js.write_text(f"{screens} {stale}")
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):
@@ -272,6 +272,34 @@ class PinnedCompiler(unittest.TestCase):
                     self.assertEqual("--features" in command, screens)
                     if screens:
                         self.assertEqual(command[command.index("--features") + 1], "screens")
+
+    def test_primary_settings_only_source_and_bundle_mutations_are_rejected(self):
+        build_ios.check_entry_source(build_ios.ROOT / "mixed/android/App.tsx", screens=False)
+        build_ios.check_entry_source(build_ios.ROOT / "mixed/MobileScreens.tsx", screens=True)
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            for screens, rel in ((False, "mixed/android/App.tsx"), (True, "mixed/MobileScreens.tsx")):
+                with self.subTest(screens=screens):
+                    original = (build_ios.ROOT / rel).read_text(encoding="utf-8")
+                    mutated = root / f"entry-{int(screens)}.tsx"
+                    mutated.write_text(original.replace("primarySettingsOnly={true}", ""), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "missing 'primarySettingsOnly=\\{true\\}'"):
+                        build_ios.check_entry_source(mutated, screens=screens)
+                    mutated.write_text(
+                        original.replace("primarySettingsOnly={true}", "primarySettingsOnly={false}"),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(ValueError, "must not include 'primarySettingsOnly=\\{false\\}'"):
+                        build_ios.check_entry_source(mutated, screens=screens)
+
+            bundle = root / "bundle"
+            bundle.mkdir()
+            (bundle / "bundle.nshc").write_bytes(b"synthetic bytecode")
+            (bundle / "bundle.js").write_text(
+                'nativeModule("patina/desktop").SettingsBridge; renderSettings; "tsx-settings";'
+            )
+            with self.assertRaisesRegex(ValueError, "missing primarySettingsOnly"):
+                build_ios.check_bundle(bundle, screens=False)
 
 
 if __name__ == "__main__":

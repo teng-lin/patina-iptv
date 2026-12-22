@@ -16,7 +16,7 @@ def write_valid_fixture(root: Path):
         'import { SettingsBridge, Settings, Pages } from "../Settings";\n'
         'const { MixedRoot } = nativeModule<typeof import("../native")>("patina/desktop");\n'
         'const main = await SettingsBridge.frame(0);\n'
-        'mount(() => <MixedRoot renderSettings={({ surface }) => surface === 0 ? <View testID="tsx-settings">{editorFor(main, SettingsBridge, Settings, Pages)}</View> : null} />);\n',
+        'mount(() => <MixedRoot primarySettingsOnly={true}\n    renderSettings={({ surface }) => surface === 0 ? <View testID="tsx-settings">{editorFor(main, SettingsBridge, Settings, Pages)}</View> : null} />);\n',
         encoding="utf-8",
     )
     manifest = root / "nsh.json"
@@ -33,7 +33,7 @@ def write_valid_fixture(root: Path):
     stage.mkdir()
     (stage / "app.json").write_text('{"entry":"bundle.js"}', encoding="utf-8")
     (stage / "bundle.js").write_text(
-        'nativeModule("patina/desktop"); SettingsBridge; MixedRoot; renderSettings; "tsx-settings";',
+        'nativeModule("patina/desktop"); SettingsBridge; MixedRoot; primarySettingsOnly; renderSettings; "tsx-settings";',
         encoding="utf-8",
     )
     (stage / "bundle.nshc").write_bytes(b"NSHC\x01\x00\x00\x00")
@@ -206,6 +206,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'mount(() => {\n'
             '  return (\n'
             '    <MixedRoot\n'
+            '      primarySettingsOnly={true}\n'
             + "".join(f'      {slot}={{<View testID="{marker}" />}}\n'
                       for slot, marker in mod.MOBILE_VIEW_SLOTS.items())
             + f"      {mod.LIBRARY_RENDERER_PROP}\n"
@@ -228,7 +229,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
         )
         (stage / "bundle.js").write_text(
             'nativeModule("patina/desktop"); SettingsBridge; RecordingsPilot; SearchPilot; SportsPilot; '
-            'MixedRoot; renderSettings; renderRecordings; renderGuideInspect; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-title"; '
+            'MixedRoot; primarySettingsOnly; renderSettings; renderRecordings; renderGuideInspect; "tsx-settings"; "tsx-sports"; "tsx-recordings"; "tsx-search-title"; '
             '"tsx-search-results"; "tsx-search-status"; renderSearchTitle; renderSearchControls; '
             'renderSearchHint; renderSearchHistory; renderSearchResults; '
             'renderGuideAssignTitle; renderGuideAssignActions; renderChannelPickerTitle; renderChannelPickerActions; '
@@ -392,7 +393,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "renderGuideInspect"):
                 mod.check_bundle_stage(stage, screens=True)
 
-            for stale in ("get guideInspect(){}", "get searchTitle(){}"):
+            for stale in ("get guideInspect(){}", "get guideAssignTitle(){}", "get channelPickerActions(){}", "get searchTitle(){}"):
                 with self.subTest(stale=stale):
                     bundle.write_text(original + f" {stale}", encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, "stale renderer prop"):
@@ -580,6 +581,45 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     settings_bundle.write_text(orig_bundle + f" {bad};", encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, bad):
                         mod.check_bundle_stage(settings_stage, screens=False)
+
+    def test_primary_settings_only_absence_and_false_mutations_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Settings-only tier
+            (root / "settings").mkdir()
+            app_tsx, manifest, shipping, stage, _, _, _ = write_valid_fixture(root / "settings")
+            orig_app = app_tsx.read_text(encoding="utf-8")
+            app_tsx.write_text(orig_app.replace("primarySettingsOnly={true}", ""), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing 'primarySettingsOnly=\\{true\\}'"):
+                mod.check_app_entry(app_tsx, manifest, shipping, screens=False)
+            app_tsx.write_text(
+                orig_app.replace("primarySettingsOnly={true}", "primarySettingsOnly={false}"),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "must not include 'primarySettingsOnly=\\{false\\}'"):
+                mod.check_app_entry(app_tsx, manifest, shipping, screens=False)
+            bundle = stage / "bundle.js"
+            bundle.write_text(bundle.read_text(encoding="utf-8").replace("primarySettingsOnly;", ""), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing 'primarySettingsOnly'"):
+                mod.check_bundle_stage(stage, screens=False)
+
+            # Screens tier
+            (root / "screens").mkdir()
+            screens_tsx, smanifest, sshipping, sstage, _, _, _ = self._write_screens_fixture(root / "screens")
+            orig_screens = screens_tsx.read_text(encoding="utf-8")
+            screens_tsx.write_text(orig_screens.replace("primarySettingsOnly={true}", ""), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing 'primarySettingsOnly=\\{true\\}'"):
+                mod.check_app_entry(screens_tsx, smanifest, sshipping, screens=True)
+            screens_tsx.write_text(
+                orig_screens.replace("primarySettingsOnly={true}", "primarySettingsOnly={false}"),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "must not include 'primarySettingsOnly=\\{false\\}'"):
+                mod.check_app_entry(screens_tsx, smanifest, sshipping, screens=True)
+            sbundle = sstage / "bundle.js"
+            sbundle.write_text(sbundle.read_text(encoding="utf-8").replace("primarySettingsOnly;", ""), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing 'primarySettingsOnly'"):
+                mod.check_bundle_stage(sstage, screens=True)
 
 
 if __name__ == "__main__":

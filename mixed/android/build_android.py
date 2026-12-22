@@ -137,6 +137,7 @@ def check_app_entry(
             "PickerChrome.guideFrame(", "PickerChrome.channelFrame(",
             "guideAssignTitle=", "guideAssignActions=",
             "channelPickerTitle=", "channelPickerActions=",
+            "primarySettingsOnly={false}",
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
         )
         required_tokens = (
@@ -154,6 +155,7 @@ def check_app_entry(
             "MixedRoot",
             "tsx-settings",
             "tsx-sports",
+            "primarySettingsOnly={true}",
             "renderSettings=",
             "renderRecordings=",
             "renderSearchTitle=",
@@ -200,6 +202,7 @@ def check_app_entry(
             "searchChromeRenderers",
             "searchStatus=",
             "searchClear=",
+            "primarySettingsOnly={false}",
             *MOBILE_MARKERS,
             *LIBRARY_PEER_MARKERS, *EDITOR_PEER_MARKERS, *DESKTOP_NAVIGATION_MARKERS,
             *(f"{slot}=" for slot in MOBILE_SLOTS),
@@ -209,6 +212,7 @@ def check_app_entry(
             "../TextEditor",
             "SettingsBridge.frame(0)",
             "MixedRoot",
+            "primarySettingsOnly={true}",
             "renderSettings=",
             "tsx-settings",
         )
@@ -240,7 +244,7 @@ def check_bundle_stage(stage: Path, screens: bool = False):
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Missing or empty Android TSX build artifact: {name}")
     bundle = (stage / "bundle.js").read_text(encoding="utf-8")
-    required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "renderSettings", "tsx-settings")
+    required_tokens = ("patina/desktop", "SettingsBridge", "MixedRoot", "primarySettingsOnly", "renderSettings", "tsx-settings")
     forbidden_tokens = DESKTOP_BUNDLE_MARKERS
     if screens:
         required_tokens += SCREENS_BUNDLE_MARKERS
