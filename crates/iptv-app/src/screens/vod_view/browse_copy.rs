@@ -199,6 +199,8 @@ impl Default for VodBrowseFrame {
 #[cfg(feature = "mixed-screens")]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct BrowseProjection {
+    generation: u64,
+    busy: bool,
     kind: Kind,
     one_pane: bool,
     shows_navigation: bool,
@@ -256,6 +258,8 @@ impl BrowseModel {
         let chrome = self.store.chrome();
         let catalog = self.store.catalog();
         BrowseProjection {
+            generation: catalog.generation,
+            busy: chrome.busy,
             kind: chrome.kind,
             one_pane: chrome.one_pane,
             shows_navigation: chrome.shows_navigation,
