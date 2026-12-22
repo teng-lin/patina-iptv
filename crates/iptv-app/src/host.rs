@@ -104,10 +104,9 @@ pub(crate) const WINDOWS: bool = on(Platform::Windows);
 /// Linux, macOS and Windows.
 pub(crate) const DESKTOP: bool = LINUX || MACOS || WINDOWS;
 
-/// The video plane is under the whole page (a browser TV package), not a
-/// view among the app's layers: everything over a playing
-/// video, the backdrops below the video layer included, must stay
-/// transparent for the picture to show.
+/// The video plane is under the whole page, not a view among the app's
+/// layers: everything over a playing video, the backdrops below the video
+/// layer included, must stay transparent for the picture to show.
 pub(crate) fn video_under_page() -> bool {
     #[cfg(all(not(target_family = "wasm"), feature = "test-support"))]
     {
@@ -116,7 +115,7 @@ pub(crate) fn video_under_page() -> bool {
     }
     #[cfg(not(all(not(target_family = "wasm"), feature = "test-support")))]
     {
-        cfg!(all(target_family = "wasm", feature = "browser-package"))
+        false
     }
 }
 
@@ -145,10 +144,7 @@ pub(crate) async fn request_recording_notification_permission() {
     let _ = nsh_core::prelude::request_notification_permission().await;
 }
 
-/// The font files the app registers itself, WOFF2. A browser package's
-/// page loads them instead (feature `browser-package`),
-/// which keeps them out of the module.
-#[cfg(not(all(target_family = "wasm", feature = "browser-package")))]
+/// The font files the app registers itself, WOFF2.
 pub(crate) const FONT_FILES: &[(&str, &[u8])] = &[
     (
         "Roboto",
@@ -163,9 +159,6 @@ pub(crate) const FONT_FILES: &[(&str, &[u8])] = &[
         include_bytes!("../fonts/RobotoCondensed-Regular.woff2").as_slice(),
     ),
 ];
-/// The font files the app registers itself: none, the page loads them.
-#[cfg(all(target_family = "wasm", feature = "browser-package"))]
-pub(crate) const FONT_FILES: &[(&str, &[u8])] = &[];
 
 /// The startup splash's artwork: Patina's TV wordmark (`art/icon/splash.svg`),
 /// a vector drawn on the window's own background, embedded so startup needs

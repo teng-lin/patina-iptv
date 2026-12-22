@@ -28,12 +28,6 @@ test-support = ["iptv-runtime/test-support", "iptv-cast/test-support", "iptv-pla
 # Test builds only: `host::background` threads are counted in iptv-import's
 # ledger of work in flight; without it the ledger is compiled out.
 work-ledger = ["iptv-import/work-ledger"]
-# A browser package keeps its data out of the module,
-# whose size is its launch time: the interface languages' messages are
-# read per language from the package and the fonts are the page's (its
-# `fonts` option).
-# For the browser host only; native builds embed them.
-browser-package = ["iptv-presentation/external-catalog"]
 
 [dependencies]
 iptv-runtime.workspace = true
@@ -75,7 +69,7 @@ getrandom = "0.4"
 # The browser host (host/web): iptv-web's adapters.
 [target.'cfg(target_family = "wasm")'.dependencies]
 # The adapters only, without the Live TV bridge.
-iptv-web = { path = "../iptv-web", default-features = false }
+iptv-web = { path = "../iptv-web" }
 # The browser store's memory files and their persistence (host/web/store.rs).
 iptv-store-sqlite.workspace = true
 # Artwork headers (NSH's own probe is native only).
