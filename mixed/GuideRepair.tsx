@@ -21,6 +21,8 @@ export function GuideRepair(panel: GuideRepairFrame) {
   return (
     <LibraryPanel
       testID="guide-repair-pilot-panel"
+      scrollKey={`guide-repair:${panel.surface}`}
+      scrollMount={panel.mount}
       kicker={panel.kicker}
       title={panel.title}
       subtitle={panel.subtitle}

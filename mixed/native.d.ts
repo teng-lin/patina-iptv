@@ -117,6 +117,47 @@ export interface GuideInspectFrame {
   back: number;
 }
 
+export interface GuideRepairAction {
+  id: string;
+  title: string;
+  primary: boolean;
+  focused: boolean;
+  disabled: boolean;
+  action: number;
+}
+
+export interface GuideRepairCommand {
+  surface: number;
+  mount: number;
+  version: number;
+  action: number;
+}
+
+export interface GuideRepairFrame {
+  surface: number;
+  mount: number;
+  version: number;
+  open: boolean;
+  covered: boolean;
+  kicker: string;
+  title: string;
+  subtitle: string;
+  warning: string;
+  rows: (GuideRepairRow)[];
+  actions: (GuideRepairAction)[];
+}
+
+export interface GuideRepairRow {
+  id: string;
+  title: string;
+  subtitle: string;
+  value: string;
+  note: string;
+  focused: boolean;
+  disabled: boolean;
+  action: number;
+}
+
 export interface GuideSourcesActionItem {
   id: string;
   title: string;
@@ -433,6 +474,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerSearchHistory3?: JSX.Element;
   peerSearchResults3?: JSX.Element;
   updatesNotes?: JSX.Element;
+  guideRepair?: JSX.Element;
   playlists?: JSX.Element;
   wizard?: JSX.Element;
 }
@@ -462,6 +504,13 @@ export interface GuideInspectPilotModule {
 }
 
 export declare const GuideInspectPilot: GuideInspectPilotModule;
+
+export interface GuideRepairPilotModule {
+  frame(surface: number): Promise<Accessor<GuideRepairFrame>>;
+  send(command: GuideRepairCommand): void;
+}
+
+export declare const GuideRepairPilot: GuideRepairPilotModule;
 
 export interface GuideSourcesPilotModule {
   frame(surface: number): Promise<Accessor<GuideSourcesFrame>>;

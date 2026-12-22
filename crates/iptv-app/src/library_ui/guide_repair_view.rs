@@ -54,7 +54,9 @@ fn error(error: &repair_model::Error) -> &'static str {
     match error {
         repair_model::Error::Conflict(_) => tr("Guide changes conflict; inspect again"),
         repair_model::Error::UndoExpired => tr("Undo is no longer available"),
-        repair_model::Error::CompletionUnknown { .. } => tr("Save outcome is unknown; check status"),
+        repair_model::Error::CompletionUnknown { .. } => {
+            tr("Save outcome is unknown; check status")
+        }
         repair_model::Error::PlanExpired
         | repair_model::Error::PlanMissing
         | repair_model::Error::WrongDigest => tr("Guide evidence changed; inspect again"),
@@ -543,8 +545,9 @@ fn virtualized_rows(
                     kit.keys_shown()
                         && store
                             .read_screen(|s| {
-                                visible_rows
-                                    .with(|items| items.get(at.index()).is_some_and(|r| s.focus == *r))
+                                visible_rows.with(|items| {
+                                    items.get(at.index()).is_some_and(|r| s.focus == *r)
+                                })
                             })
                             .unwrap_or(false),
                     false,
@@ -643,10 +646,10 @@ mod tests {
     use std::rc::Rc;
 
     use iptv_epg::FeedId;
-    use iptv_library::{SourceId, guide_repair as model};
     use iptv_library::inspection::{
         CandidateRef, ChannelInfo, ChannelRef, InspectionError, ProbeEvidence, ProbeId, TimeWindow,
     };
+    use iptv_library::{SourceId, guide_repair as model};
     use nsh_core::{EventKind, EventPayload};
 
     use super::*;

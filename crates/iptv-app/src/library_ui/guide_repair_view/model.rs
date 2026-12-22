@@ -19,7 +19,7 @@ use crate::stores::guide_repair::GuideRepairStore;
 pub(crate) struct Model {
     store: GuideRepairStore,
     kit: Kit,
-    covered: Signal<bool>,
+    covered: Memo<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,14 +116,10 @@ impl Model {
         kit: Kit,
         covered: impl Fn() -> bool + 'static,
     ) -> Self {
-        let covered_sig = signal(false);
-        effect(move || {
-            covered_sig.set(covered());
-        });
         Self {
             store,
             kit,
-            covered: covered_sig,
+            covered: computed(covered),
         }
     }
 
@@ -167,15 +163,12 @@ impl Model {
                     p.indirect_count
                 )
             });
-            let incomplete_warning = s
-                .preview
-                .as_ref()
-                .is_some_and(|p| !p.indirect_complete)
-                .then(|| {
-                    tr("Some guide inputs are unavailable; preview effects may be incomplete")
-                        .to_owned()
-                })
-                .unwrap_or_default();
+            let incomplete_warning = if s.preview.as_ref().is_some_and(|p| !p.indirect_complete) {
+                tr("Some guide inputs are unavailable; preview effects may be incomplete")
+                    .to_owned()
+            } else {
+                String::new()
+            };
             let verification_text = s.verification.as_ref().map(|v| {
                 format!(
                     "{}: {} / {}",

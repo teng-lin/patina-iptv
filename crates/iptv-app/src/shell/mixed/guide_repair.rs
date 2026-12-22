@@ -7,9 +7,7 @@
 //! another modal covers Guide Repair.
 
 use crate::kit::facts::TouchHook;
-use crate::library_ui::guide_repair_view::model::{
-    GuideRepairFrame as Frame, Model, Projection,
-};
+use crate::library_ui::guide_repair_view::model::{GuideRepairFrame as Frame, Model, Projection};
 use nsh_core::prelude::*;
 
 use super::session::{Panel, Sessions, Stamp};
@@ -170,7 +168,8 @@ mod tests {
     }
 
     #[test]
-    fn guide_repair_pilot_rejects_stale_actions_on_source_refresh_fences_cover_and_preserves_keyboard_back() {
+    fn guide_repair_pilot_rejects_stale_actions_on_source_refresh_fences_cover_and_preserves_keyboard_back()
+     {
         let rt = Runtime::default();
         let _entered = rt.enter();
         let state = Rc::new(FakeGuideRepairState::default());
