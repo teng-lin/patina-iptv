@@ -8,7 +8,7 @@ import { guideInspectChrome } from "./GuideInspect";
 import { GuideRepair } from "./GuideRepair";
 import { GuideSourcesHeader, GuideSourcesModal } from "./GuideSources";
 import { pickerChrome } from "./PickerChrome";
-import { Playlists } from "./Playlists";
+import { PlaylistsHeader, PlaylistsModal } from "./Playlists";
 import { Recordings } from "./Recordings";
 import { RemoteEditor } from "./RemoteEditor";
 import { Sports, sportsFrame } from "./Sports";
@@ -71,8 +71,13 @@ export async function mountMobileScreens() {
           </View>
         }
         playlists={
-          <View testID="tsx-playlists" style={{ flex: 1, width: "100%" }}>
-            {() => Playlists(playlists())}
+          <View testID="tsx-playlists" style={{ width: "100%" }}>
+            {() => PlaylistsHeader(playlists())}
+          </View>
+        }
+        playlistsModal={
+          <View testID="tsx-playlists-modal" style={{ flex: 1, pointerEvents: "box-none" }}>
+            {() => PlaylistsModal(playlists())}
           </View>
         }
         wizard={

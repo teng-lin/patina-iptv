@@ -15,6 +15,7 @@ LIBRARY_SLOTS = {
     "guideSources": "tsx-guide-sources",
     "guideSourcesModal": "tsx-guide-sources-modal",
     "playlists": "tsx-playlists",
+    "playlistsModal": "tsx-playlists-modal",
     "wizard": "tsx-wizard",
 }
 LIBRARY_MARKERS = (*LIBRARY_PILOTS, *LIBRARY_SLOTS.values())

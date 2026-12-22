@@ -339,6 +339,20 @@ class AndroidMixedChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"frame\(1\)"):
                 mod.check_app_entry(screens, manifest, shipping, screens=True)
 
+    def test_mobile_playlists_modal_must_be_wired_on_surface_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            screens, manifest, shipping, _, _, _, _ = self._write_screens_fixture(Path(tmp))
+            source = screens.read_text(encoding="utf-8")
+            screens.write_text(source.replace("playlistsModal=", "otherSlot="), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "playlistsModal="):
+                mod.check_app_entry(screens, manifest, shipping, screens=True)
+            screens.write_text(source.replace("playlists=", "otherSlot="), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "playlists="):
+                mod.check_app_entry(screens, manifest, shipping, screens=True)
+            screens.write_text(source.replace("PlaylistsPilot.frame(0)", "PlaylistsPilot.frame(1)"))
+            with self.assertRaisesRegex(ValueError, r"frame\(1\)"):
+                mod.check_app_entry(screens, manifest, shipping, screens=True)
+
     def test_negative_screens_bundle_rejects_missing_screen_or_desktop_leak(self):
         with tempfile.TemporaryDirectory() as tmp:
             _, _, _, stage, _, _, _ = self._write_screens_fixture(Path(tmp))
