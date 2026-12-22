@@ -1454,12 +1454,25 @@ fn ui_layers(
                 guide_inspect_view::layer(guide_inspect, kit, touch, covered)
             }
         })
-        .child(guide_repair_view::layer(
-            guide_repair,
-            kit,
-            touch,
-            move || Overlay::GuideRepair.accessibility_covered(ui),
-        ))
+        .child({
+            let covered = move || Overlay::GuideRepair.accessibility_covered(ui);
+            #[cfg(feature = "mixed-screens")]
+            {
+                let surface = stores.player.surface();
+                guide_repair_view::mixed_layer(
+                    crate::mixed::guide_repair_slot(surface),
+                    move |model| crate::mixed::bind_guide_repair(surface, model, touch),
+                    covered,
+                    guide_repair,
+                    kit,
+                    touch,
+                )
+            }
+            #[cfg(not(feature = "mixed-screens"))]
+            {
+                guide_repair_view::layer(guide_repair, kit, touch, covered)
+            }
+        })
         .child({
             let covered = move || Overlay::Wizard.accessibility_covered(ui);
             let away_in_sports = move || crate::root::sports::exploring(ui);

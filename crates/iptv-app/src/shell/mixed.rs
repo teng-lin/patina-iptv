@@ -6,6 +6,8 @@ mod backup;
 #[cfg(feature = "mixed-screens")]
 mod guide_inspect;
 #[cfg(feature = "mixed-screens")]
+mod guide_repair;
+#[cfg(feature = "mixed-screens")]
 mod guide_sources;
 #[cfg(feature = "mixed-screens")]
 mod playlists;
@@ -120,6 +122,8 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub updates_notes: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
+    pub guide_repair: Prop<Option<Slot>>,
+    #[cfg(feature = "mixed-screens")]
     pub playlists: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
     pub wizard: Prop<Option<Slot>>,
@@ -222,6 +226,7 @@ pub fn registry() -> Registry {
         .register::<NativeGuideGrid>()
         .module::<backup::BackupPilot>()
         .module::<guide_inspect::GuideInspectPilot>()
+        .module::<guide_repair::GuideRepairPilot>()
         .module::<guide_sources::GuideSourcesPilot>()
         .module::<playlists::PlaylistsPilot>()
         .module::<search::SearchPilot>()
@@ -314,6 +319,14 @@ pub(crate) fn guide_inspect_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
         })
 }
 #[cfg(feature = "mixed-screens")]
+pub(crate) use guide_repair::bind as bind_guide_repair;
+#[cfg(feature = "mixed-screens")]
+pub(crate) fn guide_repair_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+    global::<Option<MixedRootProps>>()
+        .get_untracked()
+        .and_then(|props| (surface == 0).then_some(props.guide_repair))
+}
+#[cfg(feature = "mixed-screens")]
 pub(crate) type GuideSourcesSlots = (Prop<Option<Slot>>, Prop<Option<Slot>>);
 #[cfg(feature = "mixed-screens")]
 pub(crate) use guide_sources::bind as bind_guide_sources;
@@ -402,6 +415,7 @@ mod tests {
                 vec![
                     "BackupPilot",
                     "GuideInspectPilot",
+                    "GuideRepairPilot",
                     "GuideSourcesPilot",
                     "PlaylistsPilot",
                     "RecordingsPilot",
