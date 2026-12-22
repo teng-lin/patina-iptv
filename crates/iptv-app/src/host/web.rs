@@ -1,4 +1,4 @@
-//! The browser TV host (Samsung Tizen first): the whole app in one Web
+//! The browser host: the whole app in one Web
 //! Worker, which the page drives (keys in, drawing and the player out).
 //!
 //! The runtime's ports use `iptv-web`'s adapters for browser fetch,
@@ -319,7 +319,7 @@ pub(crate) fn initialize() -> std::io::Result<PathBuf> {
 }
 
 /// Language `tag`'s messages, `i18n/<tag>.tsv` in the package
-/// (`hosts/tizen-nsh/build.sh` writes them from the catalog).
+/// (`tools/ci/catalog.py` writes them from the catalog).
 #[cfg(feature = "browser-package")]
 fn package_catalog(tag: &str) -> Option<String> {
     let bytes = iptv_web::adapters::package_file(&format!("i18n/{tag}.tsv"))?;

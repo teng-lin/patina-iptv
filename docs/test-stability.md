@@ -556,7 +556,7 @@ mutation the replay caught and how the schedule was exercised.
 ## Non-app tests (the other crates)
 
 The unit and integration tests of `iptv-net`, `iptv-runtime`, `iptv-cast`,
-`iptv-sync`, `iptv-tunnel`, `iptv-player-mpv`, `iptv-store-sqlite`, `iptv-tui`,
+`iptv-sync`, `iptv-tunnel`, `iptv-player-mpv`, `iptv-store-sqlite`,
 `iptv-epg`, `iptv-import` and the `iptv-app` unit tests have no harness that
 scales or pauses time for them. Categories 6, 7 and 8 apply to them directly.
 
@@ -593,7 +593,7 @@ What it scans, exactly:
 
 - **Files:** every `.rs` file under `src/` and `tests/` of `iptv-net`,
   `iptv-runtime`, `iptv-cast`, `iptv-sync`, `iptv-tunnel`, `iptv-player-mpv`,
-  `iptv-store-sqlite`, `iptv-tui`, `iptv-epg` and `iptv-import`, plus
+  `iptv-store-sqlite`, `iptv-epg` and `iptv-import`, plus
   `iptv-app/src` and `iptv-app/tests/*.rs` (not `iptv-app/tests/app/`, which
   has the scenario ratchet above).
 - **Test files, scanned whole:** a file with a path component (directory or

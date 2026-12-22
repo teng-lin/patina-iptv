@@ -102,7 +102,7 @@ STRESS_CRATES = ("iptv-store-sqlite", "iptv-sqlcipher-init", "iptv-import", "ipt
 STRESS = (*BUILD, *(f"crates/{crate}/**" for crate in STRESS_CRATES), "tools/ci/import-stress.sh")
 HOST_INPUTS = ("docs/platform-support.md", "tools/ci/lint.sh", "tools/ci/check-line-length.sh")
 OTHER_HOSTS = ("hosts/android/**", "hosts/ios/**", "hosts/linux/**", "hosts/windows/**",
-               "hosts/tizen/**", "hosts/tizen-nsh/**", "tools/bootstrap.ps1")
+               "tools/bootstrap.ps1")
 HELPER_INPUTS = ("docs/development.md", "README.md")
 MIXED_INPUTS = ("mixed/**",)
 IOS = (*BUILD, *MIXED_IOS_PACKAGING, "crates/**/*.rs", "crates/iptv-app/nsh.json", "tools/fetch-mpvkit.sh", "tools/ci/check-ios.sh",
@@ -134,7 +134,6 @@ SCOPED_CI = {
 # Every file a workspace version bump rewrites (docs/release.md).
 VERSION_FILES = ("Cargo.toml", "Cargo.lock", "crates/iptv-app/nsh.json", "mixed/android/screens/nsh.json",
                  "fuzz/Cargo.lock", "experiments/meow-rs/Cargo.lock",
-                 "hosts/tizen-nsh/Cargo.toml", "hosts/tizen-nsh/Cargo.lock",
                  "tools/ci/package.Cargo.lock", ANDROID_SCREENS_LOCK)
 COVERAGE_FLOORS = "tools/ci/coverage-floors.toml"
 # Rust compiled only into tests: integration test directories and #[cfg(test)]

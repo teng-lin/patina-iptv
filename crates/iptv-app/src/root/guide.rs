@@ -163,7 +163,6 @@ fn hooks(owner: Owner) -> GuideHooks {
         open_empty_group_settings: Rc::new(move || {
             crate::wiring::navigation::open_empty_group_settings(owner);
         }),
-        is_tui_mode: crate::host::is_tui_mode(),
     }
 }
 

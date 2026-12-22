@@ -126,7 +126,7 @@ jobs:
           trap 'rm -rf "$catalog_dir"' EXIT
           git show "${CANDIDATE_COMMIT:-HEAD}:crates/iptv-presentation/src/i18n/messages.tsv" > "$catalog_dir/messages.tsv"
           git show "${CANDIDATE_COMMIT:-HEAD}:crates/iptv-presentation/src/i18n.rs" > "$catalog_dir/i18n.rs"
-          python3 hosts/tizen-nsh/catalog.py --require-complete "$catalog_dir/messages.tsv" "$catalog_dir/i18n.rs"
+          python3 tools/ci/catalog.py --require-complete "$catalog_dir/messages.tsv" "$catalog_dir/i18n.rs"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.candidate.outputs.run != ''
         with:

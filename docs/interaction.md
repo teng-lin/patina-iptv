@@ -23,8 +23,7 @@ short.
   [pointer and wheel](#pointer-and-wheel)
 - Player: [full screen](#full-screen), [panel timeouts](#panel-timeouts),
   [getting back](#getting-back)
-  ([Samsung exit policy](#samsung-tizen-exit-policy),
-  [pending device checks](#pending-device-checks))
+  ([pending device checks](#pending-device-checks))
 - Layout: [layout classes](#layout-classes),
   [presentation changes](#what-a-presentation-change-keeps)
 - Sound and windows: [which player is heard](#which-player-is-heard),
@@ -1137,31 +1136,10 @@ own Escape rule ([Closing](#closing)).
   follows longer Android accessibility timeouts.
 - **Now (desktop):** Escape at a root does nothing; the window
   [closes](#closing) the operating system's way.
-- **Now (Samsung Tizen):** Return at the top level opens **Close Patina?**
-  ([exit policy](#samsung-tizen-exit-policy)).
+- **Now (hosts registering `confirm_leaving`):** Back at the top level opens
+  **Close Patina?** with No focused; Back or No dismisses it and Yes leaves.
 - The former `general.confirm_exit` and `general.confirm_exit_window` settings
   are not offered, and stored values are ignored.
-
-### Samsung Tizen exit policy
-
-Patina follows Samsung's [Terminating Applications
-guide](https://developer.samsung.com/smarttv/develop/guides/fundamentals/terminating-applications.html)
-for both hosts (decided 2026-11-25). Both retain the handler at their roots and
-ask "Close Patina?" with No focused; the NSH host includes recovery with details
-closed. Back or No dismisses the question and Yes leaves. The bridge moves to No
-with Left, to Yes with Right, and toggles with Up/Down; the NSH chooser clamps:
-Up or Left selects No, Down or Right selects Yes. Return elsewhere goes back,
-and neither host registers Exit, leaving it and held Return/Exit to the TV. The
-[certification
-checklist](https://developer.samsung.com/smarttv/develop/development-checklist/common.html)
-item CO-US-05 describes an immediate close for the same home-screen press, so
-Seller Office acceptance of the confirmation is an open question. If Samsung
-rejects it, both hosts change together.
-
-A system IME or popup is separate from the app-rendered exit question. App
-termination on Exit over Patina's question is an implementation inference
-pending TV observation. CO-US-04's popup-closing rule has no stated exclusion
-for app popups, so this also needs owner/Samsung clarification.
 
 ### Pending device checks
 
@@ -1172,11 +1150,6 @@ hardware; headless and emulator results do not count.
 | Target | Required observations |
 | --- | --- |
 | Android phone, API 34 or later | At the guide rail, the first-run welcome and library recovery with details closed, a committed edge gesture shows the predictive home preview and returns home, and a canceled one keeps Patina on the same screen. Forms and open recovery details still consume the first Back. |
-| Both Tizen hosts | Return shows the question in the TV's language with No focused, at the guide rail and at first-launch setup (bridge) or the first-run welcome and recovery (NSH host). OK on No and Back dismiss it; Yes exits. On the NSH host, open recovery details consumes Return first. |
-| Both Tizen hosts, Exit | Exit leaves through the system from an app page. Record what it does over Patina's question, and that it dismisses the TV's own keyboard or popup before the app ends. |
-| Both Tizen hosts, held Return/Exit | The firmware ends the app without needing Yes, from an app page and from the open question. |
-| Tizen 5.5 bridge | In a non-English TV language, the Worker loads the packaged `i18n/<tag>.tsv` and the question uses it. |
-| Seller Office | At the first submission, confirm that the home-screen confirmation is accepted (CO-US-05). |
 
 A partial phone run on 0.1.9 returned home from welcome and the guide rail, but
 repeated swipes on library recovery with details closed did not leave, and the
@@ -1186,9 +1159,7 @@ predictive preview was not verified
 Use synthetic playlists and a dedicated test application or profile, never a
 household one. Record physical and emulator runs separately, with the commit,
 NSH revision, package SHA-256, device, OS or firmware, input mode, language and
-observations. The pinned NSH Tizen renderer does not carry the app's
-accessibility metadata into its page DOM, so check popup operation and Voice
-Guide speech separately.
+observations.
 
 ## Layout classes
 

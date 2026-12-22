@@ -160,9 +160,9 @@ thread_local! {
         const { Cell::new(&i18n::LANGUAGES[0]) };
 }
 
-/// The TV's `locale` (the page's `navigator.language`), resolved to an
-/// interface language; on the TV its messages are package files
-/// (`i18n/<tag>.tsv`, written by `hosts/tizen/build.sh`).
+/// The host's `locale` (the page's `navigator.language`), resolved to an
+/// interface language; in a browser package its messages are package files
+/// (`i18n/<tag>.tsv`, written by `tools/ci/catalog.py`).
 fn set_locale(locale: &str) {
     #[cfg(target_family = "wasm")]
     i18n::set_catalog_reader(|tag| {

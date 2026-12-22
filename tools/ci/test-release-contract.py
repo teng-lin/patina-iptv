@@ -39,7 +39,6 @@ class Contract(unittest.TestCase):
         self.assertEqual(version.android_version_code('0.1.5'), 10_100_599)
         self.assertEqual(version.android_version_code('0.3.0-alpha.1'), 10_300_000)
         self.assertEqual(version.sparkle_version('0.3.0-alpha.1'), "0.3.0.0")
-        self.assertEqual(version.tizen_widget_version('0.3.0-alpha.1'), "0.3.0")
         self.assertEqual(version.android_version_code('0.3.0-beta.1'), 10_300_001)
         self.assertEqual(version.android_version_code('0.3.0-beta.2'), 10_300_002)
         self.assertEqual(version.android_version_code('0.3.0'), 10_300_099)
@@ -114,17 +113,6 @@ class Contract(unittest.TestCase):
             self.assertIsNotNone(pattern.fullmatch(valid), valid)
         for invalid in ("0.2.3-beta.0", "0.2.3-alpha.2", "01.2.3"):
             self.assertIsNone(pattern.fullmatch(invalid), invalid)
-
-    def test_tizen_widget_version_is_numeric_and_orders_beta_below_stable(self):
-        version = module("version")
-        self.assertEqual(version.tizen_widget_version("0.2.3-beta.1"), "0.2.301")
-        self.assertEqual(version.tizen_widget_version("0.2.3-beta.2"), "0.2.302")
-        self.assertEqual(version.tizen_widget_version("0.2.3"), "0.2.399")
-        self.assertEqual(version.tizen_widget_version("0.3.0-beta.1"), "0.3.1")
-        self.assertEqual(version.tizen_widget_version("0.3.0"), "0.3.99")
-        root = Path(__file__).resolve().parents[2]
-        for rel in ("hosts/tizen-nsh/build.sh", "hosts/tizen/build.sh"):
-            self.assertIn("tizen_widget_version", (root / rel).read_text())
 
     def test_changelog_requires_exact_version_and_real_release_notes(self):
         plan = module("release-plan")

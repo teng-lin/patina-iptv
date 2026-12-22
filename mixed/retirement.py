@@ -36,7 +36,7 @@ def _discover_required_paths(repo_root: Path) -> set[str]:
                 if (child / marker).is_file():
                     required.add((child / marker).relative_to(repo_root).as_posix())
                     break
-    for rel in ("crates/iptv-app/src/main.rs", "crates/iptv-tui/src/main.rs"):
+    for rel in ("crates/iptv-app/src/main.rs",):
         if (repo_root / rel).is_file():
             required.add(rel)
     for manifest in sorted((repo_root / "mixed").rglob("nsh.json")):

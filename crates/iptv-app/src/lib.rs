@@ -54,7 +54,6 @@ pub use cast_handoff_trace::{
 pub use guide::{header::debug_overlay, timeline};
 pub use host::configure_allocator;
 pub use host::diagnostics::{flush as flush_diagnostics, install as install_diagnostics};
-pub use host::set_tui_mode;
 #[cfg(feature = "test-support")]
 pub use kit::i18n::pseudo_fixed_for_test;
 /// Test support: minimizes the main desktop window.
@@ -166,9 +165,6 @@ pub fn ui_callback_counter() -> std::sync::Arc<std::sync::atomic::AtomicU64> {
         .and_then(|owner| owner.ui_callback_counter())
         .expect("ui_callback_counter needs a started app")
 }
-
-#[doc(hidden)]
-pub use iptv_runtime::execution::recovering_worker_spawn;
 
 /// Keeps the store's writer busy, as a long catalog or guide publish does,
 /// for the headless tests of what must not wait for it.

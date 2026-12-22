@@ -52,8 +52,8 @@ APP_TEST_THREADS = {"linux": LINUX_APP_TEST_THREADS, "macos": MACOS_APP_TEST_THR
 # Measured on the last 40 PR runs (2026-12-18), medians: core 23.8 min (p90 29.0), app 15.3 min (p90 18.4).
 # Core spent 10.2 min in core-tests and about 8 min in the steps below; the app part moves them
 # to even out the jobs (store-wasm-* 1.7, app-build 1.6, runtime-portable-tests 0.4, rustdoc 0.4 min).
-# The four lints below average about 40 s.
-APP_STACK_LINTS = ("runtime-wasm", "app-wasm", "web-adapters-wasm", "tizen-nsh-wasm")
+# The three lints below average about 30 s.
+APP_STACK_LINTS = ("runtime-wasm", "app-wasm", "web-adapters-wasm")
 STORE_WASM_STEPS = ("store-wasm-check", "store-wasm-clippy", "store-wasm-tests")
 # What the macOS parts move: the steps above only exist in the Linux plan, and macOS keeps app-build in core.
 MACOS_APP_PART_STEPS = ("app-tests", *APP_STACK_LINTS, "busy-guide-navigation", "busy-store-reader",
@@ -254,7 +254,7 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
         for crate in PORTABLE if host == "linux"
     )
     if host == "linux":
-        # The Tizen host's core; its TV artifact is built by hosts/tizen/build.sh.
+        # The web core crate built for WebAssembly.
         steps.append(step("web-core-wasm", "cargo", "build", "--locked", "-p", "iptv-web",
                           "--target", "wasm32-unknown-unknown"))
         # The SQLite store's browser build: its tests compile for wasm32, then
@@ -273,11 +273,6 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
         steps.append(step("app-wasm", *WASM_CLIPPY[:3], "-p", "iptv-app", *WASM_CLIPPY[3:]))
         # The adapters the shell links, without the Live TV bridge.
         steps.append(step("web-adapters-wasm", *WASM_CLIPPY[:3], "-p", "iptv-web", "--no-default-features",
-                          *WASM_CLIPPY[3:]))
-        # The Tizen runner of the NSH interface (hosts/tizen-nsh, its own
-        # workspace and lock) on the pinned toolchain; its TV module, with
-        # the rebuilt std, and its size are built by hosts/tizen-nsh/build.sh.
-        steps.append(step("tizen-nsh-wasm", *WASM_CLIPPY[:3], "--manifest-path", "hosts/tizen-nsh/Cargo.toml",
                           *WASM_CLIPPY[3:]))
         # The runtime's unit tests without its native services, on the host.
         steps.append(step("runtime-portable-tests", "cargo", "test", "--locked", "-p", "iptv-runtime",

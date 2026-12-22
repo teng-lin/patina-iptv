@@ -75,16 +75,14 @@ def validate_android_screens_runner_packages(packaged, lock_name="tools/ci/andro
         raise SystemExit(f"Regenerate {lock_name}; missing generated Android Screens runner package")
 
 
-# Workspace binaries built in CI that are not packaged into NSH runners, and
-# transitive feature-unified deps only pulled in by those unpackaged members
-# (`iptv-tui` -> `nsh-platform-tui` -> `nsh-base` enables `time/local-offset`).
+# Workspace binaries built in CI that are not packaged into NSH runners.
 # (`iptv-web` is in the runner lock: the shell's browser build depends on it.)
 # iptv-tunnel ships as a separate library built from the source lock.
 # audit-runners.sh checks its own graph. The generated runner never links it.
-UNPACKAGED_MEMBERS = {"iptv-tui", "iptv-test-headless", "iptv-tunnel"}
+UNPACKAGED_MEMBERS = {"iptv-test-headless", "iptv-tunnel"}
 # hickory-proto in the isolated engine enables once_cell/critical-section.
 # Ignore only the unified edge, never a direct runner dependency.
-UNPACKAGED_FEATURE_EDGES = {("time", "num_threads"), ("once_cell", "critical-section")}
+UNPACKAGED_FEATURE_EDGES = {("once_cell", "critical-section")}
 
 
 def main():

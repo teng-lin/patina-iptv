@@ -404,7 +404,6 @@ fn guide_inner(
     );
     #[cfg(not(feature = "mixed-screens"))]
     let missing_banner = native_missing_banner();
-    let is_tui_mode = store.hooks().is_tui_mode;
     view()
         .flex_1()
         .bg(move || (store.hooks().surface_bg)(kit.with_theme(|t| t.background.window)))
@@ -420,14 +419,7 @@ fn guide_inner(
             tsx_ruler_label,
         ))
         .child(missing_banner)
-        .child(if is_tui_mode {
-            // `nsh-platform-tui` does not implement `StickyCells`, which
-            // `wheel::trackball` relies on to pin the grid inside its
-            // 20,000 pt horizontal scroll buffer.
-            list_body.into_element()
-        } else {
-            wheel::trackball(pan, list_body).flex_1().into_element()
-        })
+        .child(wheel::trackball(pan, list_body).flex_1())
 }
 
 /// Over an empty list: what it would hold and how to fill it.

@@ -290,16 +290,14 @@ pub fn offer(device: Device, key: &str) -> Offer {
     if matches!(
         key,
         "general.chromecast_provider_url" | "general.chromecast_http_relay"
-    ) && (crate::host::is_tui_mode()
-        || !matches!(
-            host.platform,
-            iptv_core::capabilities::Platform::Android
-                | iptv_core::capabilities::Platform::Linux
-                | iptv_core::capabilities::Platform::Macos
-                | iptv_core::capabilities::Platform::Windows
-        )
-        || host.platform == iptv_core::capabilities::Platform::Android
-            && device.form_factor() == FormFactor::Tv)
+    ) && (!matches!(
+        host.platform,
+        iptv_core::capabilities::Platform::Android
+            | iptv_core::capabilities::Platform::Linux
+            | iptv_core::capabilities::Platform::Macos
+            | iptv_core::capabilities::Platform::Windows
+    ) || host.platform == iptv_core::capabilities::Platform::Android
+        && device.form_factor() == FormFactor::Tv)
     {
         return Offer::Hidden;
     }
@@ -318,15 +316,13 @@ pub fn offer(device: Device, key: &str) -> Offer {
             | "vpn.device_transfer"
             | "vpn.remove"
     ) {
-        if crate::host::is_tui_mode()
-            || !matches!(
-                host.platform,
-                iptv_core::capabilities::Platform::Android
-                    | iptv_core::capabilities::Platform::Linux
-                    | iptv_core::capabilities::Platform::Macos
-                    | iptv_core::capabilities::Platform::Windows
-            )
-        {
+        if !matches!(
+            host.platform,
+            iptv_core::capabilities::Platform::Android
+                | iptv_core::capabilities::Platform::Linux
+                | iptv_core::capabilities::Platform::Macos
+                | iptv_core::capabilities::Platform::Windows
+        ) {
             return Offer::Hidden;
         }
         let is_tv = device.form_factor() == FormFactor::Tv;
@@ -352,12 +348,10 @@ pub fn offer(device: Device, key: &str) -> Offer {
         return Offer::Hidden;
     }
     if matches!(key, "general.check_updates" | "general.app_update_channel")
-        && (crate::host::is_tui_mode()
-            || matches!(
-                host.platform,
-                iptv_core::capabilities::Platform::Ipad
-                    | iptv_core::capabilities::Platform::Unknown
-            ))
+        && matches!(
+            host.platform,
+            iptv_core::capabilities::Platform::Ipad | iptv_core::capabilities::Platform::Unknown
+        )
     {
         return Offer::Hidden;
     }
@@ -375,14 +369,13 @@ pub fn offer(device: Device, key: &str) -> Offer {
         return Offer::Hidden;
     }
     if key == "general.playback_diagnostics"
-        && (crate::host::is_tui_mode()
-            || !matches!(
-                host.platform,
-                iptv_core::capabilities::Platform::Android
-                    | iptv_core::capabilities::Platform::Linux
-                    | iptv_core::capabilities::Platform::Macos
-                    | iptv_core::capabilities::Platform::Windows
-            ))
+        && !matches!(
+            host.platform,
+            iptv_core::capabilities::Platform::Android
+                | iptv_core::capabilities::Platform::Linux
+                | iptv_core::capabilities::Platform::Macos
+                | iptv_core::capabilities::Platform::Windows
+        )
     {
         return Offer::Hidden;
     }

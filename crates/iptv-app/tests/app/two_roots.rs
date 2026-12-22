@@ -524,9 +524,14 @@ fn sports_windows(home: Home, stored: Option<bool>, default: bool, write: Sports
 
 #[test]
 fn unsupported_sports_is_hidden_even_with_an_explicit_opt_in() {
-    let Some(home) = isolated!() else { return };
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_SPORTS_UNSUPPORTED", "1")],
+    ) else {
+        return;
+    };
     use crate::{browse_fixture::open_rail_item, personalization::step};
-    iptv_app::set_tui_mode(true);
     let mut settings = Settings::new();
     settings.set("sports.enabled", Value::Bool(true)).unwrap();
     let mut fixture = personalization::start_with_playlist(home, settings, &playlist());

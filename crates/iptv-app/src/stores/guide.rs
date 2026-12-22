@@ -224,7 +224,6 @@ pub(crate) struct GuideHooks {
     pub(crate) missing_favorites_dismiss: Rc<dyn Fn()>,
     pub(crate) empty_group_settings_available: Rc<dyn Fn() -> bool>,
     pub(crate) open_empty_group_settings: Rc<dyn Fn()>,
-    pub(crate) is_tui_mode: bool,
 }
 
 #[cfg(test)]
@@ -313,7 +312,6 @@ impl Default for GuideHooks {
             missing_favorites_dismiss: Rc::new(|| {}),
             empty_group_settings_available: Rc::new(|| false),
             open_empty_group_settings: Rc::new(|| {}),
-            is_tui_mode: false,
         }
     }
 }

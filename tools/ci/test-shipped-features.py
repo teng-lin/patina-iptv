@@ -213,7 +213,7 @@ class ShippedFeatures(unittest.TestCase):
 
     def test_the_build_list_matches_the_release_recipes(self):
         names = [name for name, _ in shipped.builds()]
-        for package in ("iptv-app", "patina-android-mixed-screens", "iptv-tunnel", "iptv-web", "hosts/tizen-nsh"):
+        for package in ("iptv-app", "patina-android-mixed-screens", "iptv-tunnel", "iptv-web"):
             self.assertTrue(any(name.startswith(package + " ") for name in names), package)
         # The app ships with nsh.json's features, which are none today.
         self.assertEqual(shipped.app_features(), [])
@@ -290,7 +290,7 @@ class ReleaseRecipe(unittest.TestCase):
             self.assertNotEqual(drift_of(f"cargo build --release -p iptv-app {flags}"), [], flags)
 
     def test_an_unknown_package_target_or_platform_fails(self):
-        self.assertIn("neither in SHIPPED nor in TOOLS", drift_of("cargo build --release -p iptv-tui")[0])
+        self.assertIn("neither in SHIPPED nor in TOOLS", drift_of("cargo build --release -p iptv-test-headless")[0])
         self.assertIn("builds no package", drift_of("cargo build --release")[0])
         self.assertIn("does not list", drift_of("cargo build -p iptv-tunnel --target riscv64gc-unknown-linux-gnu")[0])
         self.assertIn("NSH_PLATFORMS", drift_of('"$NSH" package --target windows .')[0])
@@ -298,17 +298,17 @@ class ReleaseRecipe(unittest.TestCase):
 
     def test_every_way_to_call_cargo_is_read(self):
         # The round-3 review's forms: each builds an unknown package, so each must fail.
-        for line in ("cargo +stable build --release -p iptv-tui",
-                     '"$CARGO" build --release -p iptv-tui',
-                     "${CARGO} build --release -p iptv-tui",
-                     "cargo --locked build --release -p iptv-tui",
-                     "cargo --config net.offline=true build -p iptv-tui",
-                     "cargo b --release -p iptv-tui",
-                     "cargo run --release -p iptv-tui",
-                     "cargo r -p iptv-tui -- --flag",
-                     "cd x && cargo build -p iptv-tui"):
+        for line in ("cargo +stable build --release -p iptv-test-headless",
+                     '"$CARGO" build --release -p iptv-test-headless',
+                     "${CARGO} build --release -p iptv-test-headless",
+                     "cargo --locked build --release -p iptv-test-headless",
+                     "cargo --config net.offline=true build -p iptv-test-headless",
+                     "cargo b --release -p iptv-test-headless",
+                     "cargo run --release -p iptv-test-headless",
+                     "cargo r -p iptv-test-headless -- --flag",
+                     "cd x && cargo build -p iptv-test-headless"):
             found = drift_of(line)
-            self.assertTrue(found and "iptv-tui" in found[0], (line, found))
+            self.assertTrue(found and "iptv-test-headless" in found[0], (line, found))
         # A variable argument to a shipped build cannot be read, quoted or not.
         for line in ("cargo build --release -p iptv-app $EXTRA_FEATURES",
                      'cargo build --release -p iptv-app "$EXTRA"',
@@ -332,15 +332,15 @@ class ReleaseRecipe(unittest.TestCase):
     def test_every_command_on_a_chained_line_is_read(self):
         found = drift_of("cargo build -p iptv-app && cargo build -p iptv-app --features work-ledger")
         self.assertTrue(any("test-only feature" in problem for problem in found), found)
-        found = drift_of("cargo build -p iptv-app; cargo build -p iptv-tui")
-        self.assertTrue(any("iptv-tui" in problem for problem in found), found)
+        found = drift_of("cargo build -p iptv-app; cargo build -p iptv-test-headless")
+        self.assertTrue(any("iptv-test-headless" in problem for problem in found), found)
         self.assertEqual(drift_of("cargo build -p iptv-app && cargo build -p iptv-tunnel"), [])
 
     def test_attached_option_values_are_read(self):
         # Cargo 1.99.1 takes each of these spellings (checked: it reports the feature, target or package missing).
         self.assertIn("test-only feature", " ".join(drift_of("cargo build -p iptv-app -Fwork-ledger")))
         self.assertIn("does not list", " ".join(drift_of("cargo build -p iptv-app --target=riscv64gc-unknown-linux-gnu")))
-        self.assertIn("iptv-tui", " ".join(drift_of("cargo build -piptv-tui")))
+        self.assertIn("iptv-test-headless", " ".join(drift_of("cargo build -piptv-test-headless")))
         self.assertIn("x/Cargo.toml", " ".join(drift_of("cargo build --manifest-path=x/Cargo.toml")))
         self.assertEqual(drift_of('cargo build -p iptv-tunnel --target="$target"'), [])
 
@@ -371,8 +371,9 @@ class ReleaseRecipe(unittest.TestCase):
 
     def test_the_equals_spelling_of_package_is_read(self):
         # Cargo takes `-p=name` and `--package=name` as it takes `-p name`.
-        for spelling in ("-p=iptv-tui", "--package=iptv-tui", "-p iptv-tui", "--package iptv-tui"):
-            self.assertIn("iptv-tui", " ".join(drift_of(f"cargo build {spelling}") or []), spelling)
+        for spelling in ("-p=iptv-test-headless", "--package=iptv-test-headless",
+                         "-p iptv-test-headless", "--package iptv-test-headless"):
+            self.assertIn("iptv-test-headless", " ".join(drift_of(f"cargo build {spelling}") or []), spelling)
         self.assertEqual(shipped.parse("x:1", "cargo build -p=iptv-tunnel").packages, ["iptv-tunnel"])
         self.assertEqual(shipped.parse("x:1", "cargo build --package=iptv-tunnel").packages, ["iptv-tunnel"])
         self.assertIn("test-only feature", " ".join(drift_of("cargo build -p=iptv-app -F=work-ledger")))

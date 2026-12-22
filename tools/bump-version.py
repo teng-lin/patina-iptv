@@ -61,34 +61,19 @@ def bump(root, requested, dry_run=False):
         ("Cargo.lock", names, names),
         # Match UNPACKAGED_MEMBERS in check-package-lock.py. The tunnel is
         # a separate native library built from the workspace lock.
-        ("tools/ci/package.Cargo.lock", names, names - {"iptv-tui", "iptv-test-headless", "iptv-tunnel"}),
+        ("tools/ci/package.Cargo.lock", names, names - {"iptv-test-headless", "iptv-tunnel"}),
     ]
     if (root / "tools/ci/android-screens.Cargo.lock").is_file():
         locks.append((
             "tools/ci/android-screens.Cargo.lock",
             names,
-            names - {"iptv-tui", "iptv-test-headless", "iptv-tunnel"},
+            names - {"iptv-test-headless", "iptv-tunnel"},
         ))
     # Each standalone workspace names a subset of Patina crates. Keep its
     # own package version independent while updating those local crates.
     for relative in ("fuzz/Cargo.lock", "experiments/meow-rs/Cargo.lock", "mixed/android/Cargo.lock"):
         if (root / relative).is_file():
             locks.append((relative, names, set()))
-    tizen_manifest = root / "hosts/tizen-nsh/Cargo.toml"
-    if tizen_manifest.is_file():
-        original_tizen = tizen_manifest.read_text()
-        tizen = tomllib.loads(original_tizen)["package"]
-        if tizen["version"] != current:
-            raise ValueError("hosts/tizen-nsh/Cargo.toml version is out of sync")
-        updated_tizen, count = re.subn(
-            r'(^\[package\]\n(?:(?!^\[).*\n)*?^version = ")[^"\n]+("$)',
-            lambda match: match[1] + version + match[2], original_tizen, flags=re.MULTILINE,
-        )
-        if count != 1:
-            raise ValueError("Could not locate the Tizen package version")
-        changes[tizen_manifest] = updated_tizen
-        tizen_names = {tizen["name"]}
-        locks.append(("hosts/tizen-nsh/Cargo.lock", names | tizen_names, tizen_names))
 
     for relative, local_names, required in locks:
         lock = root / relative

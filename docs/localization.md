@@ -102,7 +102,7 @@ Run this command from the repository root to list incomplete rows and their
 missing locale tags:
 
 ```sh
-python3 hosts/tizen-nsh/catalog.py --check \
+python3 tools/ci/catalog.py --check \
   crates/iptv-presentation/src/i18n/messages.tsv crates/iptv-presentation/src/i18n.rs
 ```
 

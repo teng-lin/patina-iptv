@@ -49,7 +49,7 @@ Unrelated platforms do **not** block a single host's staged rollout recommendati
    - `isolated_package_fallback_verified == true`
    - non-empty `evidence_paths` that exist on disk.
 
-Global deletion of `crates/iptv-app/src/screens/settings_view/{view.rs,editors.rs}` remains separately gated by `python3 mixed/retirement.py --require-ready` across **all** hosts (including `tizen-nsh-wasm-host`, `tui-host`, test harnesses, and tooling).
+Global deletion of `crates/iptv-app/src/screens/settings_view/{view.rs,editors.rs}` remains separately gated by `python3 mixed/retirement.py --require-ready` across **all** hosts (including test harnesses, and tooling).
 
 ## Exact Revert Procedure
 

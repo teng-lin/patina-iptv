@@ -335,9 +335,6 @@ pub(crate) const fn platform_label(platform: iptv_core::capabilities::Platform) 
 /// Whether `general.send_logs` has a working user-facing delivery transport on
 /// this host (save picker, non-stub share sheet, or system clipboard).
 pub(crate) fn export_offered(host: iptv_core::capabilities::Host, create_picker: bool) -> bool {
-    if super::is_tui_mode() {
-        return false;
-    }
     if cfg!(all(target_family = "wasm", feature = "browser-package")) {
         return false;
     }
@@ -494,8 +491,8 @@ mod wasm_support {
     }
 
     pub(super) fn install(logger: &'static DiagnosticLogger) {
-        // On Tizen (`browser-package`), leave `nsh-platform-tizen`'s worker logger
-        // in place since diagnostic export is hidden there.
+        // In a browser package (`browser-package`), leave the host's worker
+        // logger in place since diagnostic export is hidden there.
         #[cfg(feature = "browser-package")]
         {
             let _ = logger;

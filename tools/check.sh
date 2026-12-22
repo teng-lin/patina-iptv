@@ -59,7 +59,6 @@ python3 tools/ci/test-macos-release-host.py
 python3 tools/ci/test-ios-release-host.py
 python3 tools/ci/test-desktop-vpn-packaging.py
 python3 tools/ci/test-crypto-native-notices.py
-python3 hosts/tizen-nsh/test_sections.py
 python3 tools/ci/check-package-lock.py
 python3 tools/ci/test-package-lock.py
 python3 tools/ci/test-ios-entitlements.py

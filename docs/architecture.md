@@ -122,7 +122,7 @@ remote / touch → input router → feature store → presentation transition
 | Application | `iptv-runtime` | Content snapshots, operations, admission, persistence, cancellation and publication. Depends on domain and adapters. |
 | Adapters | `iptv-store-sqlite`, `iptv-sqlcipher-init`, `iptv-net`, `iptv-player-mpv`, `iptv-cast`, `iptv-sync`, `iptv-tunnel`, `iptv-web` | Implement transport, storage and platform mechanisms. Depend on domain and adapters. The legacy web bridge has a feature-gated exception. |
 | View and composition | `iptv-app`, vendored `nsh-tv` | Assemble windows, bind operations and render NSH views. Can compose all four layers. |
-| Hosts and test support | `iptv-tui`, `patina-tizen`, `iptv-test-headless`, import fuzz targets | Hosts start the view and supply platform integration. The headless harness and fuzz targets have their own restricted dependency sets. |
+| Hosts and test support | `iptv-test-headless`, import fuzz targets | Hosts start the view and supply platform integration. The headless harness and fuzz targets have their own restricted dependency sets. |
 
 The executable map in [test-layers.py](../tools/ci/test-layers.py) includes
 target-specific, optional, renamed and development dependencies. Follow
@@ -497,16 +497,16 @@ directory before replacing files. See the [security model](security.md).
 
 ### Portability
 
-The [Tizen NSH host](../hosts/tizen-nsh/README.md) builds the shell with
+The browser build of `iptv-app` compiles the shell with
 the runtime's native feature disabled. A cooperative executor runs lanes
 in turns. Sliced publishes work on a copy while reads see the last commit.
 Writes wait for the swap. The browser host persists SQLite in chunks through
 IndexedDB. Blocking staged probes require workers and are unavailable there.
 
-The [legacy Tizen bridge](../hosts/tizen/README.md) uses the `bridge`
-feature of `iptv-web`. A Web Worker runs portable models with its own small
-application and a guide snapshot. The NSH host consumes only the web
-adapters. Keep the bridge's presentation dependencies behind that feature.
+The `bridge` feature of `iptv-web` runs portable models in a Web Worker with
+its own small application and a guide snapshot. The shell's browser host
+consumes only the web adapters. Keep the bridge's presentation dependencies
+behind that feature.
 
 ### The NSH boundary
 

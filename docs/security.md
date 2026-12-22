@@ -197,34 +197,20 @@ restoring encrypted files alone cannot reconstruct a lost platform credential.
 Keep an intentionally exported portable backup separately and protect it as a
 credential. No automatic telemetry or support upload is enabled.
 
-## Samsung Tizen host
+## Browser build of the app
 
-The Tizen host (`hosts/tizen`, `crates/iptv-web`) has no SQLCipher store and
-no platform credential broker. Its account (Xtream server, username and
-password, or the M3U address) is kept in the app's local storage on the TV,
-in clear, readable by anyone who can debug the app on that TV; Favorites,
-Recently watched and the stored guide are in the app's IndexedDB. Stored
-guide feed addresses are kept only as hashes, and storage keys name a
-playlist by a hash of its identity, but an M3U address with a short password
-could be recovered from that hash by trying candidates.
+The browser adapters (`crates/iptv-web`) and the browser build of `iptv-app`
+(`iptv-app`'s `host/web`) have no SQLCipher store and no platform credential
+broker.
 
-Requests go through the browser. Content-supplied destinations (guide feeds a
-playlist names, stream and logo addresses) are checked with
-`iptv_providers::content_url` before use, and a redirect the browser followed
-is checked again and may not downgrade HTTPS; the request is aborted when a
-hop is refused. The browser resolves names itself, so a public name that
-resolves to a LAN address is not detected, and the TV's player (AVPlay) and
-image loader follow redirects of streams and logos without these checks.
-Logos are not size-limited. The TV sends its own User-Agent on API requests.
+### The SQLite store in the browser
 
-### The SQLite store in the browser (NSH build)
-
-The NSH build for browser TVs runs the same SQLite store
+The browser build runs the same SQLite store
 (`crates/iptv-store-sqlite`) compiled to WebAssembly, without SQLCipher. Its
 database (sources with their credentials, the catalog with stream and logo
 addresses, the guide, favorites and history) is kept in clear: in the app's
 memory and, written by the host in 64 KiB chunks, in the app's IndexedDB,
-readable by anyone who can debug the app on that TV. A browser app has no
+readable by anyone who can debug the app. A browser app has no
 keystore, so a key the app held itself would only obscure the data; the
 store does not pretend to encrypt it. Freed pages are zeroed
 (`secure_delete`), so a deleted source's credentials are not in the chunks
@@ -241,18 +227,16 @@ take; the store gives out no other take until then, and a take dropped
 unacknowledged returns its chunks to the next one. Storage therefore always
 holds one commit's state: a crash or power loss can lose the last changes,
 never mix two commits. At launch the store refuses to open while a chunk the
-saved size calls for is missing. The Tizen host (`hosts/tizen-nsh`) loads
+saved size calls for is missing. The host loads
 the chunks and the size in one read transaction before the module starts;
 storage it could not read refuses the open rather than starting empty, which
 the first save would make permanent. A chunk with wrong bytes of the right
 length is still only caught by SQLite on use (no per-chunk checksum yet).
 
-## Browser build of the app
+### Browser network transport
 
-The NSH build for browser TVs (`iptv-app`'s `host/web`, packaged by
-`hosts/tizen-nsh`, experimental and not the default package) fetches
-through the page, like the Tizen host above, so the native transport's
-guarantees hold only in part:
+The browser build (`iptv-app`'s `host/web` and `crates/iptv-web`) fetches
+through the page, so the native transport's guarantees hold only in part:
 
 - **Destinations.** A content-supplied address is checked with
   `iptv_providers::content_url` before the request, and the final address
@@ -280,13 +264,6 @@ guarantees hold only in part:
 - **Randomness and time.** Salts, recovery codes and SQLite's randomness
   come from the Worker's `crypto.getRandomValues`; local time from the
   page's time zone.
-- **Package policy.** `hosts/tizen-nsh/app/config.xml` declares a CSP
-  (Tizen's CSP mode): scripts only from the package, inline styles and
-  `blob:` images for the renderer, `object-src 'self'` for AVPlay, and
-  `connect-src`, `img-src` and `media-src` open, as providers are
-  user-chosen hosts; the destination checks above still apply to every
-  request the app makes. The player plays only sources without request
-  headers (AVPlay cannot send the app's).
 
 ## Native assumptions and dependency exceptions
 

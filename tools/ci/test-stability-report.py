@@ -442,7 +442,7 @@ class UnitTests(unittest.TestCase):
         self.assertIn("`mod::a\\|b'c`", md)
 
     def test_wasm_lint_steps_classify_as_lint_and_wasm_tests_as_test(self):
-        for step in ("app-wasm", "runtime-wasm", "web-adapters-wasm", "tizen-nsh-wasm"):
+        for step in ("app-wasm", "runtime-wasm", "web-adapters-wasm"):
             cause, target, _ = reporter.classify_from_summary({"schema_version": 1, "step": step, "failures": []})
             self.assertEqual((cause, target), ("lint_or_compile", step))
         cause, target, _ = reporter.classify_from_summary({"schema_version": 1, "step": "wasm-tests", "failures": []})

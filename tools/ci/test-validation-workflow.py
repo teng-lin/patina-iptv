@@ -543,7 +543,6 @@ class Workflows(unittest.TestCase):
         skipped = '\n'.join(block.split('\nfi\n', 1)[0] for block in guards)
         tests = re.findall(r'python3 (\S+\.py)', skipped)
         self.assertIn('python3 -m unittest discover -s tools -p test_version.py', skipped)
-        self.assertIn('hosts/tizen-nsh/test_sections.py', tests)
         text = (ROOT / '.github/workflows/validation.yml').read_text()
         helpers = text.split('  helpers:\n', 1)[1].split('  host:\n', 1)[0]
         self.assertIn('for script in tools/ci/test-*.py; do python3 "$script"; done', helpers)
