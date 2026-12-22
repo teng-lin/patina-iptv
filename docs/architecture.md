@@ -919,6 +919,11 @@ modules. It cannot establish runtime recursion or the cost of a policy edit.
 
 ### Reading a coupling report
 
+Start with a change that proved difficult. Record which decisions, edits and
+tests it required. Use the [eight review questions](plans/2026-12-22-structural-coupling-cost.md#eight-questions-for-the-next-change)
+to distinguish a necessary dependency from avoidable coordination. Repeat
+the same change after a refactor to check whether callers have less to do.
+
 Use the same scanner revision and scope on both trees. Inspect the target
 and every caller, including imports and relative paths. Classify each
 changed dependency by what the caller must know.
