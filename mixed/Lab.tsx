@@ -32,7 +32,7 @@ import { favoritesChrome } from "./Favorites";
 import { Toast, pictureMode } from "./Notifications";
 import { searchChromeRenderers } from "./Search";
 import type { GuideHeaderCommand, SearchCommand } from "./native";
-import { VodDetailInfo, vodFrame } from "./Vod";
+import { renderVodDetail } from "./Vod";
 import { vodBrowseText } from "./VodBrowse";
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
@@ -84,7 +84,6 @@ const [
   peerToast3,
   rateMatchWarning,
   pictureModeTrial,
-  vodMain,
   mainGuideSources,
   peerGuideSources,
   peerGuideSources2,
@@ -134,7 +133,6 @@ const [
   NotificationsPilot.toast(3),
   NotificationsPilot.warning(),
   NotificationsPilot.trial(),
-  vodFrame(0),
   GuideSourcesPilot.frame(0),
   GuideSourcesPilot.frame(1),
   GuideSourcesPilot.frame(2),
@@ -254,7 +252,7 @@ mount(() => {
         renderSearchHistory={search.history}
         renderSearchResults={search.results}
         renderVodBrowse={vodBrowseText}
-        vodDetail={<View testID="tsx-vod-detail">{() => VodDetailInfo(vodMain())}</View>}
+        renderVodDetail={renderVodDetail}
         renderSports={sportsChrome}
         renderGuideInspect={guideInspectChrome}
         renderMissingFavoritesBanner={missingFavoritesChrome}

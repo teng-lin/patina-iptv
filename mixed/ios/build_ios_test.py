@@ -12,7 +12,7 @@ from unittest import mock
 import build_ios
 from mixed.mobile_library import (
     ANDROID_EXIT_MARKER, ANDROID_EXIT_PROP, ANDROID_UPDATES_MARKERS, DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS,
-    LIBRARY_RENDERER_MARKERS, MOBILE_CONTENT_MARKERS, MOBILE_MARKERS, MOBILE_PILOTS,
+    MOBILE_RENDERER_MARKERS, MOBILE_CONTENT_MARKERS, MOBILE_MARKERS, MOBILE_PILOTS,
     MOBILE_SLOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS, SPORTS_STALE_MARKERS,
     RECOVERY_BRIDGE_MARKERS, RECOVERY_IDS, RECOVERY_MARKERS,
 )
@@ -140,7 +140,7 @@ class ArtifactIdentity(unittest.TestCase):
             "renderGuideHeader; renderGuideRuler; renderGuideEmpty; "
             "renderCustomGroups; renderRemoteEditor; "
             + "; ".join((
-                *MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS,
+                *MOBILE_PILOTS, *MOBILE_RENDERER_MARKERS,
                 *RECOVERY_BRIDGE_MARKERS,
                 *(f"`{id_}`" for id_ in (*MOBILE_SLOTS.values(), *RECOVERY_IDS)),
                 *MOBILE_CONTENT_MARKERS,
@@ -211,6 +211,7 @@ class ArtifactIdentity(unittest.TestCase):
                 "missingFavoritesBanner:ae",
                 "vodBrowse:ae",
                 "exitConfirmation:ae",
+                "vodDetail:ae",
             ):
                 with self.subTest(stale=stale):
                     js.write_text(f"{screens} {stale}")

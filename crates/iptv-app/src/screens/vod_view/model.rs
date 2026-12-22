@@ -32,6 +32,10 @@ enum DetailIntent {
         next: Key,
     },
     Block(bool),
+    Season {
+        current: u32,
+        offered: Vec<u32>,
+    },
     Trailer(String),
     Retry {
         generation: u64,
@@ -53,6 +57,10 @@ impl DetailActionTarget {
                 next: target.next.clone()?,
             },
             Control::Block => DetailIntent::Block(details.is_blocked),
+            Control::Seasons if details.is_series => DetailIntent::Season {
+                current: details.season,
+                offered: target.seasons.clone(),
+            },
             Control::Trailer => DetailIntent::Trailer(target.trailer.clone()?),
             Control::Retry => {
                 let (generation, operation) = target.retry.clone()?;
@@ -143,6 +151,7 @@ pub struct VodFrame {
     pub button_radius: f32,
     pub button_text_size: f32,
     pub is_series: bool,
+    pub season_only: bool,
     pub actions: Vec<VodActionItem>,
 }
 
@@ -277,7 +286,7 @@ impl Model {
             let selected = chrome.control == spec.control;
             action_items.push(VodActionItem {
                 id: spec.id.to_owned(),
-                title: spec.label.to_owned(),
+                title: spec.label,
                 selected,
                 highlighted: selected && keys_shown,
                 action: index,

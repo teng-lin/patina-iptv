@@ -210,7 +210,7 @@ pub struct MixedRootProps {
     #[cfg(feature = "mixed-screens")]
     pub peer_updates_3: Prop<Option<Slot>>,
     #[cfg(feature = "mixed-screens")]
-    pub vod_detail: Prop<Option<Slot>>,
+    pub render_vod_detail: Prop<Option<Renderer<crate::screens::vod_view::model::VodFrame>>>,
     #[cfg(feature = "mixed-screens")]
     pub render_vod_browse: Prop<Option<Renderer<vod::VodBrowseText>>>,
     #[cfg(feature = "mixed-screens")]
@@ -913,10 +913,9 @@ pub(crate) fn wizard_renderer() -> Option<crate::library_ui::wizard_view::Wizard
 #[cfg(feature = "mixed-screens")]
 pub(crate) use vod::bind as bind_vod;
 #[cfg(feature = "mixed-screens")]
-pub(crate) fn vod_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
+pub(crate) fn vod_detail_renderer() -> Option<crate::screens::vod_view::VodDetailRenderer> {
     global::<Option<MixedRootProps>>()
-        .get_untracked()
-        .and_then(|props| (surface == 0).then_some(props.vod_detail))
+        .with_untracked(|config| config.as_ref().map(|props| props.render_vod_detail))
 }
 
 #[cfg(feature = "mixed-screens")]

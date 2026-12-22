@@ -20,7 +20,7 @@ import { ParentalChrome } from "./Parental";
 import { PlayBar } from "./PlayBar";
 import { PlayerPanels } from "./PlayerPanels";
 import { playerStatusChrome } from "./PlayerStatus";
-import { VodDetailInfo, vodFrame } from "./Vod";
+import { renderVodDetail } from "./Vod";
 import { Rail, railFrame } from "./Rail";
 import { guideInspectChrome } from "./GuideInspect";
 import { guideRepairChrome } from "./GuideRepair";
@@ -57,7 +57,7 @@ export async function mountMobileScreens({
     guideSources,
     mainSettings,
     rail, guideHeader, favorites, organization, chooser, deviceSync,
-    playBar, playerPanel, multiview, gameCheck, toast, warning, trial, castPairing, parental, vod,
+    playBar, playerPanel, multiview, gameCheck, toast, warning, trial, castPairing, parental,
     recoveryDialog,
   ] = await Promise.all([
     GuideSourcesPilot.frame(0),
@@ -77,7 +77,6 @@ export async function mountMobileScreens({
     NotificationsPilot.trial(),
     CastPairingPilot.frame(),
     ParentalPilot.frame(),
-    vodFrame(0),
     DialogPilot.recoveryFrame(),
   ]);
 
@@ -165,7 +164,7 @@ export async function mountMobileScreens({
             )}
           </View>
         }
-        vodDetail={<View testID="tsx-vod-detail">{() => VodDetailInfo(vod())}</View>}
+        renderVodDetail={renderVodDetail}
         renderRecordings={recordingsChrome}
         primarySettingsOnly={true}
         recoveryDialog={<View>{() => Confirmation(recoveryDialog(), DialogPilot.sendRecovery)}</View>}

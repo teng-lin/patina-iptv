@@ -6,7 +6,7 @@ import unittest
 
 import build_android as mod
 from mixed.mobile_library import (
-    DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, LIBRARY_RENDERER_MARKERS, MOBILE_PILOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS,
+    DESKTOP_NAVIGATION_MARKERS, EDITOR_SLOTS, MOBILE_RENDERER_MARKERS, MOBILE_PILOTS, NAVIGATION_SLOTS, PLAYBACK_SLOTS,
     RECOVERY_BRIDGE_MARKERS, RECOVERY_IDS, RECOVERY_MARKERS, RECOVERY_SOURCE_TOKENS, SPORTS_STALE_MARKERS,
 )
 
@@ -268,6 +268,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             '      renderSearchResults={search.results}\n'
             '      renderVodBrowse={vodBrowseText}\n'
             '      renderPlayerStatus={playerStatusChrome}\n'
+            '      renderVodDetail={renderVodDetail}\n'
             '      renderSports={sportsChrome}\n'
             '      renderRecordings={recordingsChrome}\n'
             '      renderSettings={({ surface }) => surface === 0 ? <View testID="tsx-settings" style={{ flex: 1, pointerEvents: "box-none" }}>{editorFor(main, SettingsBridge, Settings, Pages)}</View> : null}\n'
@@ -289,7 +290,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'renderCustomGroups; renderRemoteEditor; '
             f'{mod.ANDROID_EXIT_PROP}; "{mod.ANDROID_EXIT_MARKER}"; '
             + "; ".join((
-                *MOBILE_PILOTS, *LIBRARY_RENDERER_MARKERS,
+                *MOBILE_PILOTS, *MOBILE_RENDERER_MARKERS,
                 *RECOVERY_BRIDGE_MARKERS,
                 *(json.dumps(id_) for id_ in (*mod.MOBILE_SLOTS.values(), *RECOVERY_IDS)),
                 *(json.dumps(marker) for marker in mod.ANDROID_UPDATES_MARKERS),
@@ -475,6 +476,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             'SettingsBridge.frame(1)',
             'peerPlayBar={<View />}', 'peerPlayerPanel={<View />}', 'peerToast={<View />}',
             'UpdatesPilot.frame(1)', 'NotificationsPilot.toast(1)', 'vodFrame(2)',
+            'vodFrame(0)', 'VodPilot.frame(0)', 'vodDetail={<View />}',
             'railFrame(1)',
             'MenuPilot.menuFrame(0)',
             'MenuPilot.playlistMenuFrame(2)',
@@ -588,7 +590,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, f"missing {control}"):
                         mod.check_bundle_stage(stage, screens=True)
 
-            for marker in LIBRARY_RENDERER_MARKERS:
+            for marker in MOBILE_RENDERER_MARKERS:
                 with self.subTest(renderer=marker):
                     bundle.write_text(original.replace(marker, ""), encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, marker):
@@ -616,6 +618,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 "get missingFavoritesBanner(){}",
                 "get vodBrowse(){}",
                 "get exitConfirmation(){}",
+                "get vodDetail(){}",
             ):
                 with self.subTest(stale=stale):
                     bundle.write_text(original + f" {stale}", encoding="utf-8")

@@ -1,7 +1,7 @@
 //! NSH transport for the VOD detail header/info and ordinary detail buttons
 //! in the opt-in `mixed-screens` surface.
 //!
-//! One slot per supported surface, one mount lease per opening. Commands are
+//! One renderer per supported surface, one mount lease per opening. Commands are
 //! resolved against their semantic action token within the mounted session
 //! and re-checked against the current store target before dispatch.
 
@@ -38,8 +38,9 @@ impl Panel for Model {
     }
 }
 
-pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) {
+pub(crate) fn bind(surface: usize, model: Model, touch: TouchHook) -> Memo<VodFrame> {
     Sessions::bind(surface, model.with_touch(touch), None);
+    Sessions::<Model>::frame(surface as u32)
 }
 
 fn dispatch(command: VodCommand) -> bool {
@@ -63,9 +64,6 @@ pub struct VodPilot;
 
 #[module]
 impl VodPilot {
-    pub fn frame(surface: u32, _cx: &mut ModuleCx) -> Memo<VodFrame> {
-        Sessions::<Model>::frame(surface)
-    }
     pub fn send(command: VodCommand, _cx: &mut ModuleCx) {
         dispatch(command);
     }
@@ -478,6 +476,109 @@ mod tests {
         assert_eq!(harness.blocked_toggles.get(), 0);
         assert!(dispatch(command(&after, "vod-action-block")));
         assert_eq!(harness.blocked_toggles.get(), 1);
+        harness.dispose();
+    }
+
+    #[test]
+    fn peer_details_reject_cross_surface_closed_covered_and_reused_mount_commands() {
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let card = sample_movie("same", "Generated movie", "Generated plot");
+        let main = VodHarness::open(vec![card.clone()], Some(0));
+        let peer = VodHarness::open(vec![card.clone()], Some(0));
+        let (main_touch, main_touches) = VodHarness::touch_hook();
+        let (peer_touch, peer_touches) = VodHarness::touch_hook();
+        main.owner.run(|| bind(0, main.model, main_touch));
+        peer.owner.run(|| bind(1, peer.model, peer_touch));
+        let main_frame = current_frame(0);
+        let peer_frame = current_frame(1);
+        assert_eq!(main_frame.title, peer_frame.title);
+        assert_ne!(main_frame.mount, peer_frame.mount);
+        let mut misrouted = command(&main_frame, "vod-action-block");
+        misrouted.surface = 1;
+        assert!(!dispatch(misrouted));
+        assert_eq!(peer_touches.get(), 0);
+        assert_eq!(peer.blocked_toggles.get(), 0);
+
+        peer.covered.set(true);
+        let covered = current_frame(1);
+        assert!(covered.actions.iter().all(|action| action.action == 0));
+        assert!(!dispatch(command(&peer_frame, "vod-action-block")));
+        assert_eq!(current_frame(0), main_frame);
+        peer.covered.set(false);
+        let uncovered = current_frame(1);
+        assert!(!dispatch(command(&peer_frame, "vod-action-block")));
+        assert!(dispatch(command(&uncovered, "vod-action-block")));
+        assert_eq!(peer.blocked_toggles.get(), 1);
+        assert_eq!(main_touches.get(), 0);
+        peer.close();
+        assert!(!current_frame(1).visible);
+        assert!(!dispatch(command(&uncovered, "vod-action-block")));
+
+        let successor = VodHarness::open(vec![card], Some(0));
+        let (touch, touches) = VodHarness::touch_hook();
+        successor.owner.run(|| bind(1, successor.model, touch));
+        peer.dispose();
+        let replacement = current_frame(1);
+        assert_ne!(replacement.mount, uncovered.mount);
+        assert!(!dispatch(command(&uncovered, "vod-action-block")));
+        assert_eq!(touches.get(), 0);
+        assert!(dispatch(command(&replacement, "vod-action-block")));
+        assert_eq!(successor.blocked_toggles.get(), 1);
+        assert_eq!(current_frame(0), main_frame);
+        assert!(dispatch(command(&main_frame, "vod-action-block")));
+        assert_eq!(main.blocked_toggles.get(), 1);
+        successor.dispose();
+        main.dispose();
+    }
+
+    #[test]
+    fn detail_season_action_keeps_episode_selection_native_and_rejects_old_season() {
+        use iptv_core::vod::{Details, Episode, Key, Kind};
+        let rt = Runtime::default();
+        let _entered = rt.enter();
+        let series = sample_series("series", "Generated series", "Generated plot");
+        let episodes: Vec<_> = (1..=2)
+            .map(|season| Episode {
+                key: Key {
+                    source: 1,
+                    kind: Kind::Episode,
+                    id: format!("episode-{season}"),
+                },
+                season,
+                number: 1,
+                title: format!("Generated episode {season}"),
+                plot: None,
+                duration_secs: None,
+                progress: Default::default(),
+            })
+            .collect();
+        let first = episodes[0].key.clone();
+        let second = episodes[1].key.clone();
+        let harness = VodHarness::open(vec![series.clone()], None);
+        harness.store.return_from_player(
+            Details {
+                item: series,
+                incarnation: "synthetic".into(),
+                backdrop: None,
+                trailer: None,
+                episodes,
+                resume_episode: None,
+            },
+            &first,
+            false,
+        );
+        let (touch, touches) = VodHarness::touch_hook();
+        harness.owner.run(|| bind(0, harness.model, touch));
+        let before = current_frame(0);
+        assert_eq!(harness.store.details().season, 1);
+        assert!(dispatch(command(&before, "vod-season")));
+        assert_eq!(harness.store.details().season, 2);
+        assert_eq!(harness.store.details().selected_episode, Some(second));
+        assert_eq!(harness.store.chrome().control, Control::Seasons);
+        assert!(!dispatch(command(&before, "vod-season")));
+        assert_eq!(touches.get(), 1);
+        assert!(harness.state.borrow().plays.is_empty());
         harness.dispose();
     }
 

@@ -25,7 +25,7 @@ pub(crate) mod model;
 pub(super) struct DetailActionSpec {
     pub(super) id: &'static str,
     pub(super) control: Control,
-    pub(super) label: &'static str,
+    pub(super) label: String,
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -37,7 +37,7 @@ pub(super) fn detail_action_specs(store: VodStore) -> Vec<DetailActionSpec> {
         specs.push(DetailActionSpec {
             id: "vod-retry",
             control: Control::Retry,
-            label: tr("Retry"),
+            label: tr("Retry").to_owned(),
         });
     }
     specs.push(DetailActionSpec {
@@ -47,25 +47,26 @@ pub(super) fn detail_action_specs(store: VodStore) -> Vec<DetailActionSpec> {
             tr("Resume")
         } else {
             tr("Play")
-        },
+        }
+        .to_owned(),
     });
     specs.push(DetailActionSpec {
         id: "vod-action-restart",
         control: Control::Restart,
-        label: tr("Play from beginning"),
+        label: tr("Play from beginning").to_owned(),
     });
     if details.has_next_episode {
         specs.push(DetailActionSpec {
             id: "vod-action-next",
             control: Control::Next,
-            label: tr("Next episode"),
+            label: tr("Next episode").to_owned(),
         });
     }
     if details.has_trailer {
         specs.push(DetailActionSpec {
             id: "vod-action-trailer",
             control: Control::Trailer,
-            label: tr("Trailer"),
+            label: tr("Trailer").to_owned(),
         });
     }
     specs.push(DetailActionSpec {
@@ -75,8 +76,16 @@ pub(super) fn detail_action_specs(store: VodStore) -> Vec<DetailActionSpec> {
             tr("Unblock content")
         } else {
             tr("Block content")
-        },
+        }
+        .to_owned(),
     });
+    if details.is_series {
+        specs.push(DetailActionSpec {
+            id: "vod-season",
+            control: Control::Seasons,
+            label: format!("{} {}", tr("Season"), details.season),
+        });
+    }
     specs
 }
 
@@ -115,6 +124,11 @@ pub(super) fn apply_detail_action(store: VodStore, control: Control) -> bool {
             }
             store.set_control(Control::Trailer);
             store.activate_control(Control::Trailer);
+            true
+        }
+        Control::Seasons => {
+            store.set_control(Control::Seasons);
+            store.cycle_season(1);
             true
         }
         Control::Block => {
@@ -380,15 +394,8 @@ fn episode_row(
     })
 }
 
-fn episodes(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
-    let rows = element_ref();
-    let chosen = move || store.details().chosen_episode_index;
-    effect(move || {
-        if let Some(at) = chosen() {
-            rows.scroll_to_index(at as u32, percentage(0.5), px(0.0), false);
-        }
-    });
-    let season = button(
+fn native_season_control(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
+    button(
         store,
         kit,
         touch,
@@ -396,7 +403,23 @@ fn episodes(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl In
         Control::Seasons,
         move || format!("{} {}", tr("Season"), store.details().season),
         move || store.cycle_season(1),
-    );
+    )
+}
+
+fn episodes(
+    store: VodStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    season: AnyElement,
+) -> impl IntoElement {
+    let rows = element_ref();
+    let chosen = move || store.details().chosen_episode_index;
+    effect(move || {
+        if let Some(at) = chosen() {
+            rows.scroll_to_index(at as u32, percentage(0.5), px(0.0), false);
+        }
+    });
     let empty = when(
         move || store.details().episodes_empty,
         move || {
@@ -523,16 +546,21 @@ fn details(
     touch: TouchHook,
     size: Scale,
     detail_info: impl Fn(Scale) -> AnyElement + Copy + 'static,
-    tsx_detail_active: impl Fn() -> bool + Copy + 'static,
+    season_control: impl Fn() -> AnyElement + Copy + 'static,
+    tsx_detail_active: bool,
 ) -> impl IntoElement {
     let page = ui_kit::FocusScroll::new();
     let seasons = when(
         move || store.details().is_series,
         move || {
             page.control(
-                view()
-                    .h(move || size.px(260.0))
-                    .child(episodes(store, kit, touch, size)),
+                view().h(move || size.px(260.0)).child(episodes(
+                    store,
+                    kit,
+                    touch,
+                    size,
+                    season_control(),
+                )),
                 move || matches!(store.chrome().control, Control::Seasons | Control::Episodes),
             )
         },
@@ -546,7 +574,7 @@ fn details(
                     .h(move || px(crate::kit::viewport::size().height.0 * 0.75)),
             )
             .child(when(
-                move || !tsx_detail_active(),
+                move || !tsx_detail_active,
                 move || {
                     page.control(native_detail_actions(store, kit, touch, size), move || {
                         matches!(
@@ -571,8 +599,7 @@ fn detail_screen(
     touch: TouchHook,
     size: Scale,
     covered: impl Fn() -> bool + Copy + 'static,
-    detail_info: impl Fn(Scale) -> AnyElement + Copy + 'static,
-    tsx_detail_active: impl Fn() -> bool + Copy + 'static,
+    detail_content: impl Fn(Scale) -> AnyElement + Copy + 'static,
 ) -> View {
     view()
         .absolute()
@@ -584,14 +611,7 @@ fn detail_screen(
         .bg(move || rgb(kit.with_theme(|t| t.background.window)))
         .test_id("vod-screen")
         .accessibility_elements_hidden(covered)
-        .child(details(
-            store,
-            kit,
-            touch,
-            size,
-            detail_info,
-            tsx_detail_active,
-        ))
+        .child(detail_content(size))
         .child(when(
             move || kit.back_controls(),
             move || {
@@ -622,8 +642,7 @@ fn library_screen(
     touch: TouchHook,
     size: Scale,
     covered: impl Fn() -> bool + Copy + 'static,
-    detail_info: impl Fn(Scale) -> AnyElement + Copy + 'static,
-    tsx_detail_active: impl Fn() -> bool + Copy + 'static,
+    detail_content: impl Fn(Scale) -> AnyElement + Copy + 'static,
 ) -> View {
     let header = ui_kit::header_kit(
         kit,
@@ -689,7 +708,7 @@ fn library_screen(
     });
     let content = when(
         move || store.chrome().has_details,
-        move || details(store, kit, touch, size, detail_info, tsx_detail_active),
+        move || detail_content(size),
     )
     .otherwise(move || shelf_catalog(store, kit, touch, size));
     ui_kit::screen_kit(kit, size)
@@ -704,14 +723,13 @@ fn library_screen(
         .child(content)
 }
 
-fn layer_with_detail_info(
+fn layer_with_details(
     store: VodStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
-    detail_info: impl Fn(Scale) -> AnyElement + Copy + 'static,
+    detail_content: impl Fn(Scale) -> AnyElement + Copy + 'static,
     browse_renderer: Option<Prop<Option<Renderer<browse_copy::VodBrowseText>>>>,
-    tsx_detail_active: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let size = Scale::new();
     when(
@@ -733,32 +751,25 @@ fn layer_with_detail_info(
             .otherwise(move || {
                 when(
                     move || store.chrome().has_details,
-                    move || {
-                        detail_screen(
-                            store,
-                            kit,
-                            touch,
-                            size,
-                            covered,
-                            detail_info,
-                            tsx_detail_active,
-                        )
-                    },
+                    move || detail_screen(store, kit, touch, size, covered, detail_content),
                 )
-                .otherwise(move || {
-                    library_screen(
-                        store,
-                        kit,
-                        touch,
-                        size,
-                        covered,
-                        detail_info,
-                        tsx_detail_active,
-                    )
-                })
+                .otherwise(move || library_screen(store, kit, touch, size, covered, detail_content))
             })
         },
     )
+}
+
+fn native_details(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> AnyElement {
+    details(
+        store,
+        kit,
+        touch,
+        size,
+        move |size| browser::hero_info(store, size).into_element(),
+        move || native_season_control(store, kit, touch, size).into_element(),
+        false,
+    )
+    .into_element()
 }
 
 #[cfg(any(not(feature = "mixed-screens"), feature = "test-support"))]
@@ -768,47 +779,73 @@ pub(crate) fn layer(
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    layer_with_detail_info(
+    layer_with_details(
         store,
         kit,
         touch,
         covered,
-        move |size| browser::hero_info(store, size).into_element(),
+        move |size| native_details(store, kit, touch, size),
         None,
-        || false,
     )
 }
 
 #[cfg(feature = "mixed-screens")]
+pub(crate) type VodDetailRenderer = Prop<Option<Renderer<model::VodFrame>>>;
+
+#[cfg(feature = "mixed-screens")]
 pub(crate) fn mixed_layer(
-    slot: Option<Prop<Option<Slot>>>,
+    render: Option<VodDetailRenderer>,
     browse_renderer: Option<Prop<Option<Renderer<browse_copy::VodBrowseText>>>>,
-    bind: impl Fn(model::Model) + Copy + 'static,
+    bind: impl Fn(model::Model) -> Memo<model::VodFrame> + Copy + 'static,
     store: VodStore,
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    let tsx_active =
-        move || slot.is_some_and(|slot| slot.get().is_some()) && store.chrome().has_details;
-    layer_with_detail_info(
+    layer_with_details(
         store,
         kit,
         touch,
         covered,
         move |size| {
-            let Some(slot) = slot else {
-                return browser::hero_info(store, size).into_element();
+            let Some(render) = render else {
+                return native_details(store, kit, touch, size);
             };
-            when(tsx_active, move || {
-                bind(model::Model::mount(store, kit, size, computed(covered)));
-                slot.place(|slot| slot)
-            })
-            .otherwise(move || browser::hero_info(store, size))
+            when(
+                move || render.get().is_some(),
+                move || {
+                    let frame = bind(model::Model::mount(store, kit, size, computed(covered)));
+                    let part = move |season_only: bool| {
+                        dynamic(move || {
+                            let render = render.get()?;
+                            let mut frame = frame.get();
+                            if !frame.visible {
+                                return None;
+                            }
+                            frame.season_only = season_only;
+                            let key = format!(
+                                "vod-detail:{}:{}:{season_only}",
+                                frame.surface, frame.mount
+                            );
+                            Some(render.render(key, frame).w(percentage(1.0)))
+                        })
+                        .into_element()
+                    };
+                    details(
+                        store,
+                        kit,
+                        touch,
+                        size,
+                        move |_| part(false),
+                        move || part(true),
+                        true,
+                    )
+                },
+            )
+            .otherwise(move || native_details(store, kit, touch, size))
             .into_element()
         },
         browse_renderer,
-        tsx_active,
     )
     .into_element()
 }
@@ -907,7 +944,7 @@ mod tests {
             "Fallback plot text.",
         )]);
         if props.use_mixed_none {
-            mixed_layer(None, None, |_| {}, store, kit, touch, || false).into_element()
+            mixed_layer(None, None, |_| unreachable!(), store, kit, touch, || false).into_element()
         } else {
             layer(store, kit, touch, || false).into_element()
         }
@@ -954,7 +991,7 @@ mod tests {
 
     #[derive(Clone, PartialEq, Props)]
     struct MountedSlotHostProps {
-        pub vod_detail: Prop<Option<Slot>>,
+        pub render_vod_detail: Prop<Option<Renderer<model::VodFrame>>>,
     }
 
     #[component]
@@ -969,7 +1006,7 @@ mod tests {
         view()
             .flex_1()
             .child(mixed_layer(
-                Some(props.vod_detail),
+                Some(props.render_vod_detail),
                 None,
                 move |model: model::Model| crate::mixed::bind_vod(0, model, touch),
                 store,
@@ -1008,15 +1045,13 @@ mod tests {
         let js = r#"
             import { append, component, element, insert, prop } from "nsh:rt";
             import { mount, nativeModule } from "nsh";
-            const { MountedSlotHost, VodPilot } = nativeModule("patina/desktop");
-            const frame = await VodPilot.frame(0);
+            const { MountedSlotHost } = nativeModule("patina/desktop");
             mount(() => component(MountedSlotHost, {
-                get vodDetail() {
+                renderVodDetail(f) {
                     const slot = element("view");
                     prop(slot, "testID", "tsx-vod-detail");
                     insert(slot, () => {
-                        const f = frame();
-                        if (!f.visible) return null;
+                        if (!f.visible || f.seasonOnly) return null;
                         const box = element("view");
                         prop(box, "testID", "vod-pilot-detail-header");
                         const title = element("text");

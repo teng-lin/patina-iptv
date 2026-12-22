@@ -74,13 +74,13 @@ PLAYBACK_SLOTS = {
     "pictureModeTrial": "tsx-rate-match",
     "castPairing": "tsx-cast-pairing",
     "parental": "tsx-parental",
-    "vodDetail": "tsx-vod-detail",
+    "renderVodDetail": "tsx-vod-detail",
 }
-PLAYBACK_RENDERER_PROPS = ("renderPlayerStatus",)
+PLAYBACK_RENDERER_PROPS = ("renderPlayerStatus", "renderVodDetail")
 PLAYBACK_FRAME_CALLS = (
     "PlayBarPilot.frame(0)", "PlayerPanelsPilot.frame(0)", "MultiviewPilot.frame()",
     "NotificationsPilot.toast(0)", "NotificationsPilot.warning()", "NotificationsPilot.trial()",
-    "gameCheckFrame()", "CastPairingPilot.frame()", "ParentalPilot.frame()", "vodFrame(0)",
+    "gameCheckFrame()", "CastPairingPilot.frame()", "ParentalPilot.frame()",
 )
 PLAYBACK_PEER_MARKERS = ("peerPlayBar", "peerPlayerPanel", "peerToast", "peerUpdates")
 NAVIGATION_TSX = (
@@ -174,6 +174,7 @@ STALE_RENDERER_PROPS = (
     "guideInspect",
     "missingFavoritesBanner",
     "vodBrowse",
+    "vodDetail",
     "exitConfirmation",
     "guideAssignTitle",
     "guideAssignActions",
@@ -270,7 +271,7 @@ MOBILE_SOURCE_FORBIDDEN = (
     *(call.replace("(0", f"({surface}", 1) for call in NAVIGATION_FRAME_CALLS for surface in (1, 2, 3)),
     "ChooserPilot.frame(0, true)",
     *(f"NotificationsPilot.toast({surface})" for surface in (1, 2, 3)),
-    *(f"vodFrame({surface})" for surface in (1, 2, 3)),
+    "vodFrame(", "VodPilot.frame(",
     "searchStatus=", "SearchStatus",
 )
 

@@ -1235,6 +1235,7 @@ export interface VodFrame {
   buttonRadius: number;
   buttonTextSize: number;
   isSeries: boolean;
+  seasonOnly: boolean;
   actions: (VodActionItem)[];
 }
 
@@ -1346,7 +1347,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerUpdates?: JSX.Element;
   peerUpdates2?: JSX.Element;
   peerUpdates3?: JSX.Element;
-  vodDetail?: JSX.Element;
+  renderVodDetail?: (value: VodFrame) => JSX.Element;
   renderVodBrowse?: (value: VodBrowseText) => JSX.Element;
   renderGuideRepair?: (value: GuideRepairFrame) => JSX.Element;
   renderPlaylists?: (value: PlaylistsFrame) => JSX.Element;
@@ -1634,7 +1635,6 @@ export interface UpdatesPilotModule {
 export declare const UpdatesPilot: UpdatesPilotModule;
 
 export interface VodPilotModule {
-  frame(surface: number): Promise<Accessor<VodFrame>>;
   send(command: VodCommand): void;
 }
 

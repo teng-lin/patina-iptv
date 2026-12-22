@@ -171,6 +171,7 @@ pub(crate) struct DetailTargetFacts {
     pub(crate) play: Option<Key>,
     pub(crate) next: Option<Key>,
     pub(crate) trailer: Option<String>,
+    pub(crate) seasons: Vec<u32>,
     pub(crate) retry: Option<(u64, Operation)>,
 }
 
@@ -585,6 +586,7 @@ impl VodStore {
                         play: play_target(s),
                         next: next_target(s),
                         trailer: s.trailer_url(),
+                        seasons: details.seasons(),
                         retry: s
                             .retry_operation()
                             .map(|operation| (s.generation, operation)),

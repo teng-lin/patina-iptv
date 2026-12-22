@@ -492,16 +492,66 @@ while IFS='|' read -r slot workflow selector; do
             exit 1
         fi
         grep -Fq "\`$selector\` showing never happened" "$omitted.log"
+        if [ "$slot" = renderVodDetail ]; then
+            PATINA_LAB_SLOTS=1 PATINA_VOD_DETAIL_NATIVE=1 PATINA_MIXED_BUNDLE="$omitted/bundle.js" \
+                "$bin" --exact "$workflow"
+        fi
     done
 done <<'PLAYBACK_SLOTS'
 multiviewMenu|multiview_heard::mixed_multiview_menu_routes_focus_sound_and_rejects_a_reused_tile_command|id:tsx-multiview-menu >> role:menuitem[Listen to this]
 gameCheck|sports_watch::mixed_game_check_routes_typed_answers_and_replaces_candidate_safely|id:tsx-game-check >> id:game-check-no
 castPairing|casting::pairing_cancel_keeps_local_playback_and_retry_preserves_leading_zeroes|id:tsx-cast-pairing-card
 parental|parental::guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store|id:tsx-parental-chrome
-vodDetail|vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot|id:tsx-vod-detail >> id:vod-pilot-detail-header
+renderVodDetail|vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot|id:tsx-vod-detail >> id:vod-pilot-detail-header
 rateMatchWarning|rate_match::a_switch_after_the_dwell_and_its_trial|id:rate-match-notice >> id:tsx-toast >> text:/Back cancels/
 pictureModeTrial|rate_match::mixed_rate_match_trial_countdown_accepts_keep_across_ticks|id:tsx-rate-match >> id:keep-picture-mode
 PLAYBACK_SLOTS
+
+# The desktop entry must also detect a missing detail renderer while retaining
+# the independently mounted browse renderer, then complete its native fallback.
+vod_workflow=vod_library::mixed_vod_detail_header_preserves_native_fallback_and_updates_in_mounted_tsx_lab_slot
+check_workflows "$bin" "$vod_workflow"
+sed '/^[[:space:]]*renderVodDetail={/d' mixed/Lab.tsx >"$playback_dir/Lab.tsx"
+"$cli" build "$playback_dir/Lab.tsx" -o "$playback_dir/no-vod-Lab"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$playback_dir/no-vod-Lab/bundle.js" \
+    "$bin" --exact "$vod_workflow" >"$playback_dir/no-vod-Lab.log" 2>&1; then
+    echo "Missing VOD detail renderer escaped mounted Lab workflow" >&2
+    exit 1
+fi
+grep -Fq '`id:tsx-vod-detail >> id:vod-pilot-detail-header` showing never happened' "$playback_dir/no-vod-Lab.log"
+PATINA_LAB_SLOTS=1 PATINA_VOD_DETAIL_NATIVE=1 PATINA_MIXED_BUNDLE="$playback_dir/no-vod-Lab/bundle.js" \
+    "$bin" --exact "$vod_workflow"
+
+# Reintroduce main-only rendering to disprove the peer placement assertions.
+sed 's/renderVodDetail={renderVodDetail}/renderVodDetail={(frame) => frame.surface === 0 ? renderVodDetail(frame) : null}/' \
+    mixed/Lab.tsx >"$playback_dir/Lab.tsx"
+"$cli" build "$playback_dir/Lab.tsx" -o "$playback_dir/primary-vod-only"
+if PATINA_LAB_SLOTS=1 PATINA_MIXED_BUNDLE="$playback_dir/primary-vod-only/bundle.js" \
+    "$bin" --exact "$vod_workflow" >"$playback_dir/primary-vod-only.log" 2>&1; then
+    echo "Primary-only VOD detail renderer escaped peer verification" >&2
+    exit 1
+fi
+grep -Fq '`id:auxiliary-player-1 >> id:tsx-vod-detail >> id:vod-pilot-detail-header >> text:Generated Aurora` showing never happened' "$playback_dir/primary-vod-only.log"
+
+# Capture a genuine VOD command and replay after cover, close, and reuse.
+mkdir -p "$playback_dir/test-fixtures"
+cp mixed/test-fixtures/VodDetailProbe.tsx "$playback_dir/test-fixtures/"
+for source in Lab MobileScreens; do
+    sed -e '/^import { renderVodDetail }/a\
+import { vodDetailProbe } from "./test-fixtures/VodDetailProbe";
+' -e '/^[[:space:]]*mount(() => {/a\
+    const vodProbe = vodDetailProbe();
+' -e 's/renderVodDetail={renderVodDetail}/renderVodDetail={vodProbe}/' \
+        "mixed/$source.tsx" >"$playback_dir/$source.tsx"
+done
+for entry in Lab.tsx ios/Screens.tsx android/Screens.tsx; do
+    label=${entry%.tsx}
+    probe="$playback_dir/vod-probe-${label//\//-}"
+    "$cli" build "$playback_dir/$entry" -o "$probe"
+    PATINA_LAB_SLOTS=1 PATINA_VOD_REPLAY=1 PATINA_MIXED_BUNDLE="$probe/bundle.js" \
+        "$bin" --exact "$vod_workflow"
+done
+cp mixed/MobileScreens.tsx "$playback_dir/MobileScreens.tsx"
 
 workflow=play_bar_controls::mixed_mobile_playback_controls_keep_the_native_player_and_overlays
 # The Android-only exit toast and ordinary primary notification are independent.
