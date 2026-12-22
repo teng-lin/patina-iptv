@@ -22,6 +22,8 @@ pub(crate) struct FakeBackupState {
     pub(crate) restore_pending: Cell<bool>,
     pending_reads: Cell<usize>,
     pending_reply: RefCell<Option<oneshot::Receiver<PendingRestoreAction>>>,
+    restart_reply: RefCell<Option<oneshot::Receiver<()>>>,
+    active_sessions: Cell<usize>,
     pub(crate) allow_session: Cell<bool>,
     pub(crate) flush_ok: Cell<bool>,
     pub(crate) confirm_export: Cell<bool>,
@@ -43,6 +45,8 @@ impl Default for FakeBackupState {
             restore_pending: Cell::new(false),
             pending_reads: Cell::new(0),
             pending_reply: RefCell::new(None),
+            restart_reply: RefCell::new(None),
+            active_sessions: Cell::new(0),
             allow_session: Cell::new(true),
             flush_ok: Cell::new(true),
             confirm_export: Cell::new(true),
@@ -58,6 +62,14 @@ impl Default for FakeBackupState {
 }
 
 struct FakeSession(Rc<FakeBackupState>);
+
+impl Drop for FakeSession {
+    fn drop(&mut self) {
+        self.0
+            .active_sessions
+            .set(self.0.active_sessions.get().saturating_sub(1));
+    }
+}
 
 impl BackupSession for FakeSession {
     fn save_export(self: Box<Self>) -> BoxFuture<ExportOutcome> {
@@ -116,10 +128,12 @@ impl BackupPort for FakeBackupPort {
             .calls
             .borrow_mut()
             .push("begin_backup".to_owned());
-        self.state
-            .allow_session
-            .get()
-            .then(|| Box::new(FakeSession(Rc::clone(&self.state))) as Box<dyn BackupSession>)
+        self.state.allow_session.get().then(|| {
+            self.state
+                .active_sessions
+                .set(self.state.active_sessions.get() + 1);
+            Box::new(FakeSession(Rc::clone(&self.state))) as Box<dyn BackupSession>
+        })
     }
     fn flush_favorites(&self) -> BoxFuture<bool> {
         self.state
@@ -170,6 +184,11 @@ impl BackupPort for FakeBackupPort {
             .calls
             .borrow_mut()
             .push("offer_restart".to_owned());
+        if let Some(reply) = self.state.restart_reply.borrow_mut().take() {
+            return Box::pin(async move {
+                let _ = reply.await;
+            });
+        }
         Box::pin(async {})
     }
 }
@@ -594,4 +613,117 @@ fn tivimate_import_bypasses_replace_and_restart() {
                 .any(|s| s == "stage_restore" || s == "offer_restart")
         );
     });
+}
+
+#[test]
+fn keep_pending_restore_releases_backup_lease_before_offer_restart() {
+    with_store(|_owner, store, state, tasks| {
+        state.restore_pending.set(true);
+        state.pending_action.set(PendingRestoreAction::Keep);
+        let (restart_tx, restart_rx) = oneshot::channel();
+        state.restart_reply.replace(Some(restart_rx));
+
+        store.request_restore();
+        tasks.poll_all();
+
+        assert_eq!(
+            &*state.calls.borrow(),
+            &[
+                "begin_backup",
+                "pending_restore_dialog(true)",
+                "offer_restart",
+            ]
+        );
+        assert_eq!(
+            state.active_sessions.get(),
+            0,
+            "PendingRestoreAction::Keep must drop the backup lease before awaiting offer_restart"
+        );
+
+        restart_tx.send(()).unwrap();
+        tasks.poll_all();
+    });
+}
+
+#[cfg(feature = "mixed-screens")]
+#[test]
+fn backup_review_schedules_explicit_confirm_after_peer_schedule_and_cancel() {
+    let rt = Runtime::default();
+    let _entered = rt.enter();
+    let state = Rc::new(FakeBackupState::default());
+    let tasks = QueueTasks(Rc::new(RefCell::new(Vec::new())));
+    let (owner_a, store_a) = create_root(|| {
+        BackupStore::new(
+            FakeBackupPort {
+                state: Rc::clone(&state),
+            },
+            QueueTasks(Rc::clone(&tasks.0)),
+            LogNotices(Rc::clone(&state)),
+            BackupHooks::default(),
+        )
+    });
+    let (owner_b, store_b) = create_root(|| {
+        BackupStore::new(
+            FakeBackupPort {
+                state: Rc::clone(&state),
+            },
+            QueueTasks(Rc::clone(&tasks.0)),
+            LogNotices(Rc::clone(&state)),
+            BackupHooks::default(),
+        )
+    });
+
+    // 1. Window A opens a first restore review for ArchA (lease released while deciding).
+    state
+        .selected_name
+        .replace(Some("arch-a.patinabackup".to_owned()));
+    store_a.request_restore();
+    let review_a = store_a.review_id().expect("window A review open");
+    assert_eq!(state.active_sessions.get(), 0);
+
+    // 2. Window B opens a first restore review for ArchB and schedules it.
+    state
+        .selected_name
+        .replace(Some("arch-b.patinabackup".to_owned()));
+    store_b.request_restore();
+    let review_b = store_b.review_id().expect("window B review open");
+    assert!(store_b.choose(review_b, RestoreChoice::Schedule));
+    tasks.poll_all();
+    state.restore_pending.set(true);
+    assert!(!store_b.is_open());
+
+    // 3. Window B explicitly cancels its pending restore (no restore is pending now).
+    state.pending_action.set(PendingRestoreAction::Cancel);
+    store_b.request_restore();
+    tasks.poll_all();
+    state.restore_pending.set(false);
+    assert!(
+        state
+            .notices
+            .borrow()
+            .contains(&StoreNotice::BackupRestoreCanceled)
+    );
+
+    // 4. User explicitly confirms Window A's still-visible review for ArchA.
+    // Because no restore is pending, this explicit confirmation schedules ArchA.
+    state.notices.borrow_mut().clear();
+    assert!(store_a.choose(review_a, RestoreChoice::Schedule));
+    tasks.poll_all();
+    assert!(!store_a.is_open());
+    assert_eq!(state.active_sessions.get(), 0);
+    assert!(
+        state
+            .notices
+            .borrow()
+            .contains(&StoreNotice::BackupRestoreScheduled)
+    );
+    assert!(
+        !state
+            .notices
+            .borrow()
+            .contains(&StoreNotice::BackupReviewSuperseded)
+    );
+
+    owner_b.dispose();
+    owner_a.dispose();
 }
