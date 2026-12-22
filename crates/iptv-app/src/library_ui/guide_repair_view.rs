@@ -142,6 +142,72 @@ fn detail(store: GuideRepairStore, row: &Row) -> String {
     }
 }
 
+pub(super) fn outcome_text(
+    outcome: &repair_model::Outcome,
+    verification: Option<&repair_model::Verification>,
+) -> &'static str {
+    if outcome.commit.undone {
+        tr("Guide changes undone")
+    } else if verification.is_some_and(|v| v.verified_coverage) {
+        tr("Guide coverage verified")
+    } else if outcome.effective == repair_model::Effective::Failed {
+        tr("Guide choices saved; guide refresh failed")
+    } else {
+        tr("Guide choices saved; verification pending")
+    }
+}
+
+pub(super) fn summary_text(preview: &repair_model::Preview) -> String {
+    format!(
+        "{}: {} · {}: {}",
+        tr("Guide data"),
+        preview.mapping_count,
+        tr("Other channels affected"),
+        preview.indirect_count
+    )
+}
+
+pub(super) fn verification_text(verification: &repair_model::Verification) -> String {
+    format!(
+        "{}: {} / {}",
+        tr("Program coverage available"),
+        verification.programs_available,
+        verification.channels
+    )
+}
+
+pub(super) fn feed_title(feed: &repair_model::FeedPreview) -> String {
+    if feed.name.is_empty() {
+        tr("Guide sources").into()
+    } else {
+        feed.name.clone()
+    }
+}
+
+pub(super) fn feed_detail(feed: &repair_model::FeedPreview) -> String {
+    let switch = |enabled| if enabled { tr("On") } else { tr("Off") };
+    let position = |n: u32| format!("#{}", n + 1);
+    [
+        Some(format!(
+            "{} → {}",
+            feed.before_enabled.map(switch).unwrap_or(tr("Add")),
+            feed.after_enabled.map(switch).unwrap_or(tr("Remove")),
+        )),
+        sides(
+            feed.before_shift_minutes.map(|n| n.to_string()),
+            feed.after_shift_minutes.map(|n| n.to_string()),
+        ),
+        sides(
+            feed.before_position.map(position),
+            feed.after_position.map(position),
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
 fn outcome(store: GuideRepairStore, size: Scale) -> impl IntoElement {
     when(
         move || store.read_screen(|s| s.outcome.is_some()).unwrap_or(false),
@@ -149,20 +215,11 @@ fn outcome(store: GuideRepairStore, size: Scale) -> impl IntoElement {
             ui_kit::caption(size, move || {
                 store
                     .read_screen(|s| {
-                        if s.outcome.as_ref().is_some_and(|o| o.commit.undone) {
-                            tr("Guide changes undone")
-                        } else if s.verification.as_ref().is_some_and(|v| v.verified_coverage) {
-                            tr("Guide coverage verified")
-                        } else if s
-                            .outcome
+                        s.outcome
                             .as_ref()
-                            .is_some_and(|o| o.effective == repair_model::Effective::Failed)
-                        {
-                            tr("Guide choices saved; guide refresh failed")
-                        } else {
-                            tr("Guide choices saved; verification pending")
-                        }
+                            .map(|o| outcome_text(o, s.verification.as_ref()))
                     })
+                    .flatten()
                     .unwrap_or_default()
             })
             .test_id("guide-repair-outcome")
@@ -176,17 +233,7 @@ fn summary(store: GuideRepairStore, size: Scale) -> impl IntoElement {
         move || {
             ui_kit::caption(size, move || {
                 store
-                    .read_screen(|s| {
-                        s.preview.as_ref().map(|p| {
-                            format!(
-                                "{}: {} · {}: {}",
-                                tr("Guide data"),
-                                p.mapping_count,
-                                tr("Other channels affected"),
-                                p.indirect_count
-                            )
-                        })
-                    })
+                    .read_screen(|s| s.preview.as_ref().map(summary_text))
                     .flatten()
                     .unwrap_or_default()
             })
@@ -223,43 +270,10 @@ fn feeds(store: GuideRepairStore, size: Scale) -> impl IntoElement {
                     list_rows::row(size, ROW_TWO, || Mark::of(false, false))
                         .test_id("guide-repair-feed")
                         .child(ui_kit::label(size, move || {
-                            feed()
-                                .map(|f| {
-                                    if f.name.is_empty() {
-                                        tr("Guide sources").into()
-                                    } else {
-                                        f.name
-                                    }
-                                })
-                                .unwrap_or_default()
+                            feed().map(|f| feed_title(&f)).unwrap_or_default()
                         }))
                         .child(ui_kit::detail(size, move || {
-                            feed()
-                                .map(|f| {
-                                    let switch =
-                                        |enabled| if enabled { tr("On") } else { tr("Off") };
-                                    let position = |n: u32| format!("#{}", n + 1);
-                                    [
-                                        Some(format!(
-                                            "{} → {}",
-                                            f.before_enabled.map(switch).unwrap_or(tr("Add")),
-                                            f.after_enabled.map(switch).unwrap_or(tr("Remove")),
-                                        )),
-                                        sides(
-                                            f.before_shift_minutes.map(|n| n.to_string()),
-                                            f.after_shift_minutes.map(|n| n.to_string()),
-                                        ),
-                                        sides(
-                                            f.before_position.map(position),
-                                            f.after_position.map(position),
-                                        ),
-                                    ]
-                                    .into_iter()
-                                    .flatten()
-                                    .collect::<Vec<_>>()
-                                    .join(" · ")
-                                })
-                                .unwrap_or_default()
+                            feed().map(|f| feed_detail(&f)).unwrap_or_default()
                         }))
                 },
             )
@@ -512,16 +526,7 @@ pub(crate) fn layer(
                     move || {
                         ui_kit::caption(size, move || {
                             store
-                                .read_screen(|s| {
-                                    s.verification.as_ref().map(|v| {
-                                        format!(
-                                            "{}: {} / {}",
-                                            tr("Program coverage available"),
-                                            v.programs_available,
-                                            v.channels
-                                        )
-                                    })
-                                })
+                                .read_screen(|s| s.verification.as_ref().map(verification_text))
                                 .flatten()
                                 .unwrap_or_default()
                         })
@@ -585,7 +590,6 @@ pub(crate) fn mixed_layer(
                             render.render(key, frame).w(percentage(1.0))
                         })
                     }))
-                    .child(feeds(store, size))
                     .child(indirect(store, size))
                     .child(virtualized_rows(store, kit, touch, size))
             },
@@ -1399,6 +1403,100 @@ mod tests {
             "text:Remove · Generated page channel 1",
             "text:Remove · Generated page channel 201",
             model::MAX_MAPPING_CHANGES,
+        );
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[component]
+    fn MixedNarrowFeedsFixture() -> impl IntoElement {
+        let state = Rc::new(FakeGuideRepairState::default());
+        let store = GuideRepairStore::new(
+            FakeGuideRepairPort {
+                state: Rc::clone(&state),
+            },
+            ReadyTasks,
+            Quiet,
+            GuideRepairHooks {
+                protected_settings_if: Rc::new(|current, run| {
+                    if current() {
+                        run();
+                    }
+                }),
+                dismiss_inspection_input: Rc::new(|| {}),
+                inspection_cancel_token: Rc::new(|| None),
+            },
+        );
+        previewed(&state, store);
+        store.activate(Row::Preview);
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Pointer)),
+        );
+        let touch = TouchHook::new(|| {});
+        let renderer = Renderer::new(|frame: &super::model::GuideRepairFrame| {
+            let mut panel = view()
+                .test_id("tsx-guide-repair")
+                .flex_col()
+                .w(percentage(1.0));
+            for row in &frame.rows {
+                let mut item = view()
+                    .test_id(&row.id)
+                    .flex_col()
+                    .child(text(row.title.clone()));
+                if !row.subtitle.is_empty() {
+                    item = item.child(text(row.subtitle.clone()));
+                }
+                panel = panel.child(item);
+            }
+            panel.into_element()
+        });
+        view().w(px(390.0)).h(px(844.0)).child(mixed_layer(
+            Some(Prop::new(Some(renderer))),
+            move |m| crate::mixed::bind_guide_repair(0, m, touch),
+            || false,
+            store,
+            kit,
+            touch,
+        ))
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn mixed_layer_renders_feeds_in_renderer_without_duplicate_native_feeds_at_narrow_width() {
+        let config = nsh_engine::EngineConfig {
+            viewport: Size::new(px(390.0), px(844.0)),
+            ..nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<MixedNarrowFeedsFixture>())
+        };
+        let mut app = Headless::start_controlled(config).unwrap();
+        app.wait_for("id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-feed")
+            .unwrap();
+        let screen = app.screen();
+        assert!(screen.shows("Guide data: 2 · Other channels affected: 5"));
+        assert!(screen.shows("Generated Feed"));
+        assert!(screen.shows("Add → On · 30 · #3"));
+        assert!(screen.shows("Generated Removed"));
+        assert!(screen.shows("On → Remove · 0 · #1"));
+        assert!(screen.shows("Guide sources"));
+        assert!(screen.shows("On → Off · 0 → 30 · #1 → #3"));
+        // Exactly 3 projected feeds inside tsx-guide-repair; no duplicate native feeds list.
+        assert!(
+            screen
+                .matches(
+                    "id:guide-repair-screen >> id:tsx-guide-repair >> id:guide-repair-feed >> nth=2"
+                )
+                .unwrap()
+        );
+        assert!(
+            !screen
+                .matches("id:guide-repair-screen >> id:guide-repair-feed >> nth=3")
+                .unwrap(),
+            "mixed_layer must not render a duplicate native feeds list alongside the TSX renderer"
+        );
+        // Virtualized indirect neighbour rows stay native below the TSX summary.
+        assert!(
+            screen
+                .matches("id:guide-repair-screen >> id:guide-repair-indirect-row")
+                .unwrap()
         );
     }
 }
