@@ -845,7 +845,8 @@ fn actual_about_check_shows_notes_retains_result_and_recovers_from_failed_check(
     settings
         .set("general.app_update_frequency", Value::choice("never"))
         .unwrap();
-    if env!("CARGO_PKG_VERSION").contains('-') {
+    let installed = env!("CARGO_PKG_VERSION");
+    if installed.contains("-beta.") {
         settings
             .set("general.app_update_channel", Value::choice("beta"))
             .unwrap();
@@ -896,9 +897,19 @@ fn actual_about_check_shows_notes_retains_result_and_recovers_from_failed_check(
         .press_target("id:app-update-panel >> text:Later")
         .unwrap()
         .unwrap();
-    api.serve(200, release(env!("CARGO_PKG_VERSION"), true));
+    // Neither feed offers an alpha. An installed alpha is ahead of the
+    // preceding stable release, while a stable or beta can match its feed.
+    let (eligible, expected) = if installed.ends_with("-alpha.1") {
+        (
+            "0.2.4",
+            "text:This build is newer than the latest public release.",
+        )
+    } else {
+        (installed, "text:Patina is up to date.")
+    };
+    api.serve(200, release(eligible, true));
     refresh(app);
-    step(app.wait_for("text:Patina is up to date."));
+    step(app.wait_for(expected));
     assert!(!app.screen().matches("text:Skip this version").unwrap());
     assert_eq!(
         app.screen()
@@ -2406,7 +2417,18 @@ fn update_channel_defaults_to_stable_and_beta_channel_offers_prereleases() {
         "published_at": "2026-12-05T12:00:00Z",
         "assets": [],
     });
-    let body = serde_json::to_string(&serde_json::json!([stable_entry, beta_entry])).unwrap();
+    // A higher alpha must not displace the selected stable or beta release.
+    let alpha_entry = serde_json::json!({
+        "tag_name": "v10.0.0-alpha.1",
+        "draft": false,
+        "prerelease": true,
+        "html_url": "https://github.com/teng-lin/patina-iptv/releases/tag/v10.0.0-alpha.1",
+        "body": "Manual preview",
+        "published_at": "2026-12-06T12:00:00Z",
+        "assets": [],
+    });
+    let body =
+        serde_json::to_string(&serde_json::json!([alpha_entry, stable_entry, beta_entry])).unwrap();
     api.serve(200, body);
 
     // Default channel is Stable: beta pre-release is ignored.
