@@ -72,6 +72,7 @@ TEST_SUITES: tuple[TestSuiteSpec, ...] = (
     TestSuiteSpec("mixed/android/build_android_test.py", "script-fixture", ("android",)),
     TestSuiteSpec("mixed/android/build_host_apk_test.py", "script-fixture", ("android",)),
     TestSuiteSpec("mixed/android/vpn_check_test.py", "script-fixture", ("android",)),
+    TestSuiteSpec("mixed/ios/build_ios_test.py", "script-fixture", ("ios",)),
 )
 
 # Fast, device-free live repo checks.
