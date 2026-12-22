@@ -9,8 +9,7 @@ own IPTV playlists feel at home. Pick up a remote, tap the screen, or
 reach for your mouse and keyboard.
 
 For Android TV, Android phones and tablets, Linux, macOS, Windows (experimental) and
-iPad, and Live TV on Samsung Tizen TVs (experimental, see
-[hosts/tizen](hosts/tizen/README.md)). Built in Rust with
+iPad. Built in Rust with
 [Native Shell (NSH)](https://github.com/longbridge/nsh).
 
 Inspired by TiviMate’s TV guide experience, Patina is an independent
@@ -111,8 +110,8 @@ custom groups and history.
 - **Interface languages:** 11 language options with system-language detection
   and a live language picker; [coverage and translation guide](docs/localization.md).
 - **Private by default:** on desktop, iPad and Android the local catalog,
-  including credentials, is encrypted with SQLCipher (browser TVs have no
-  keystore; see [security](docs/security.md#samsung-tizen-host)); HTTPS is
+  including credentials, is encrypted with SQLCipher (browser builds have no
+  keystore; see [security](docs/security.md#browser-build-of-the-app)); HTTPS is
   the default transport. Desktop and Android support whole-app backup and
   restore with a `.ptn` file (legacy `.patinabackup` files still restore). Backups keep the TV guide's setup and
   the app downloads the guide programs again after a restore.
@@ -698,17 +697,16 @@ directory stays playable.
 | `crates/iptv-tunnel` | Optional native app VPN engine and DNS transport |
 | `crates/iptv-store-sqlite` | SQLite store: encrypted natively, in-memory chunk files in the browser |
 | `crates/iptv-sqlcipher-init` | Native SQLCipher initialization barrier |
-| `crates/iptv-web` | Browser adapters and Live TV web bridge for Samsung Tizen |
+| `crates/iptv-web` | Browser adapters and Live TV web bridge |
 | `crates/iptv-app` | NSH app: screens, theme, video layer (libmpv on desktop and iPad) |
 | `crates/iptv-test-headless` | Dev-only headless test wrapper shared by `iptv-app` unit and scenario tests |
-| `crates/iptv-tui` | Terminal host for synthetic-playlist inspection |
 | `vendor/nsh-tv` | Vendored Android TV raw key-event adapter for NSH |
 | `hosts/android` | Kotlin host with the Media3 player |
 | `tools/` | Bootstrap, mock servers, fixtures, packaging and CI scripts |
 
 All crates under `crates/` except `iptv-app`, `iptv-cast`, `iptv-net`,
 `iptv-store-sqlite`, `iptv-sqlcipher-init`, `iptv-player-mpv`, `iptv-runtime`,
-`iptv-tui`, `iptv-tunnel` and `iptv-web` are sans-IO and build for `wasm32-unknown-unknown`.
+`iptv-tunnel` and `iptv-web` are sans-IO and build for `wasm32-unknown-unknown`.
 `iptv-store-sqlite` (through `sqlite-wasm-rs`, without SQLCipher), `iptv-web`,
 `iptv-runtime` (without its `native` feature) and `iptv-app` (web host) also
 build for `wasm32-unknown-unknown`.

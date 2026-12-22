@@ -1,8 +1,8 @@
-//! Web application layer of iptv-rs, for TV web runtimes (Samsung Tizen).
+//! Web application layer of iptv-rs, for browser web runtimes.
 //!
 //! The portable core runs in WebAssembly inside a Web Worker. The page's
-//! JavaScript (`hosts/tizen`) renders the views this emits, sends remote
-//! keys and plays streams with the TV's native player; the worker's
+//! JavaScript renders the views this emits, sends remote
+//! keys and plays streams with the host's player; the worker's
 //! JavaScript performs the HTTP requests the import describes.
 //!
 //! - `host`: the imports the module calls (fetch, chunks, timers, storage,

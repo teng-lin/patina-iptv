@@ -1,6 +1,6 @@
 [package]
 name = "iptv-web"
-description = "Web application layer of iptv-rs for browser TV runtimes (Samsung Tizen): the portable core in WebAssembly behind a JavaScript host, with the network as a sans-IO Fetch adapter. No NSH."
+description = "Web application layer of iptv-rs for browser runtimes: the portable core in WebAssembly behind a JavaScript host, with the network as a sans-IO Fetch adapter. No NSH."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,7 @@ default = ["bridge"]
 # The Live TV bridge (the frozen JavaScript host's application: `app`,
 # `store` and the `command` export). An application on the real runtime
 # takes only the adapters and their delivery exports, without it.
-# Its messages are package files (`i18n/<tag>.tsv`, hosts/tizen/build.sh),
+# Its messages are package files (`i18n/<tag>.tsv`, written by tools/ci/catalog.py),
 # read through `package` when a language is first shown.
 bridge = ["dep:iptv-nav", "dep:iptv-presentation", "iptv-presentation/external-catalog"]
 

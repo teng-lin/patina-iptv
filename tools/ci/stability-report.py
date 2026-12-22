@@ -205,7 +205,7 @@ def classify_from_summary(summary):
             return "source_lint_test", test_name, detail
         return "test_failure", test_name, detail
     step_lower = step.lower()
-    if step_lower in ("app-wasm", "runtime-wasm", "web-adapters-wasm", "tizen-nsh-wasm"):
+    if step_lower in ("app-wasm", "runtime-wasm", "web-adapters-wasm"):
         return "lint_or_compile", step, step
     if any(token in step_lower for token in ("clippy", "format", "fmt", "rustdoc")):
         return "lint_or_compile", step or "lint", step or "lint"

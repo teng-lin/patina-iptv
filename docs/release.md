@@ -244,11 +244,10 @@ Run `python3 tools/bump-version.py patch` (or `minor`, `major`, or an explicit
 version such as `0.2.1`) from the repository root using Python 3.11 or newer.
 Add `--dry-run` to preview. The script also accepts an absolute path when
 invoked from another directory.
-The command updates the workspace version in `Cargo.toml`, the Tizen host
-manifest and the NSH packaging version in `crates/iptv-app/nsh.json`. It
-updates local package versions in `Cargo.lock`, `tools/ci/package.Cargo.lock`,
-`hosts/tizen-nsh/Cargo.lock`, `fuzz/Cargo.lock` and
-`experiments/meow-rs/Cargo.lock`. Third-party dependencies stay pinned.
+The command updates the workspace version in `Cargo.toml` and the NSH
+packaging version in `crates/iptv-app/nsh.json`. It updates local package
+versions in `Cargo.lock`, `tools/ci/package.Cargo.lock`, `fuzz/Cargo.lock`
+and `experiments/meow-rs/Cargo.lock`. Third-party dependencies stay pinned.
 The command does not commit, tag, or publish. Tag/version mismatch fails.
 A release also needs its `CHANGELOG.md` section, written in a release-prep pull
 request: [Release notes](#release-notes) gives the whole procedure, and
@@ -1248,7 +1247,7 @@ GitHub requests use a separate client: update requests carry no provider
 headers, playlist addresses, credentials, history or device identifiers. Release
 notes render as text. Package links must match this repository's release and the
 installation's platform, architecture and package format. Store Android builds
-do not offer a direct APK. iOS/iPadOS, Tizen and terminal builds do not use this
+do not offer a direct APK. iOS/iPadOS and terminal builds do not use this
 checker. See the [privacy policy](privacy-policy/index.html).
 
 ### Download and installation

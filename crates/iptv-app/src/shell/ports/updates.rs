@@ -86,7 +86,7 @@ impl UpdatesPort for LiveUpdatesPort {
     }
 
     fn supported(&self) -> bool {
-        !crate::host::is_tui_mode() && !crate::host::IPAD
+        !crate::host::IPAD
     }
 
     fn scheduled_enabled(&self) -> bool {

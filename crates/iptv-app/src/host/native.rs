@@ -95,22 +95,15 @@ pub(crate) fn ports(directory: PathBuf, _pairing_label: String) -> iptv_runtime:
     #[cfg(target_os = "android")]
     let sender =
         casting::android::registered().then(|| casting::Sender::new(&directory, _pairing_label));
-    let demo_key = platform_data::tui_demo_key(&directory);
-    let demo_profile = demo_key.is_some();
     let key_broker = credential_key::broker(&directory);
-    let mut ports = iptv_runtime::Ports::new(directory.clone(), move |path| match &demo_key {
-        Some(key) => Ok(key.clone()),
-        None => key_broker(path),
-    });
+    let mut ports = iptv_runtime::Ports::new(directory.clone(), key_broker);
     #[cfg(any(
         target_os = "linux",
         target_os = "android",
         target_os = "macos",
         windows
     ))]
-    if !demo_profile {
-        credential_key::vpn::control::attach(&directory, &mut ports);
-    }
+    credential_key::vpn::control::attach(&directory, &mut ports);
     ports.sports_default = || {
         crate::host::sports_supported()
             && (cfg!(feature = "sports-hub")
@@ -143,8 +136,7 @@ pub(crate) fn ports(directory: PathBuf, _pairing_label: String) -> iptv_runtime:
     if let Some(port) = TEST_NATIVE_CAST.get() {
         ports.native_cast = Some(port.clone());
     }
-    // A temporary demo profile must release its database when the UI stops.
-    ports.background_recordings = !demo_profile && crate::host::BUILT.background_recordings();
+    ports.background_recordings = crate::host::BUILT.background_recordings();
     ports.recording_schedule = recording_host::schedule;
     #[cfg(target_os = "android")]
     {
@@ -447,13 +439,7 @@ pub mod exports {
         any(target_os = "linux", target_os = "macos", windows)
     ))]
     pub use super::keep_awake::held_for_test as recording_inhibitor_held_for_test;
-    pub use super::platform_data::{exit_background_recorder_launch, prepare_tui_demo_profile};
-
-    /// Hold the first stored guide read in the terminal demo regression.
-    #[cfg(feature = "test-support")]
-    pub fn hold_tui_demo_first_screen() -> iptv_runtime::data::opening::BoundaryHold {
-        iptv_runtime::data::opening::hold_first_screen()
-    }
+    pub use super::platform_data::exit_background_recorder_launch;
     /// Use a fresh explicit synthetic profile without changing the process home.
     #[cfg(feature = "test-support")]
     pub use super::platform_data::install_test_data_dir;

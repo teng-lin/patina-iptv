@@ -53,7 +53,7 @@ class SettingsRetirementGateTests(unittest.TestCase):
             REPO_ROOT, INVENTORY_PATH
         )
         self.assertFalse(can_delete, "Rust Settings renderer must not be deletable yet")
-        self.assertEqual(len(blockers), 15)
+        self.assertEqual(len(blockers), 13)
 
     def test_new_mixed_host_requires_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -90,7 +90,7 @@ class SettingsRetirementGateTests(unittest.TestCase):
 
     def test_native_host_cannot_claim_tsx_evidence(self) -> None:
         def relabel(data):
-            host = next(e for e in data["entries"] if e["id"] == "tizen-nsh-wasm-host")
+            host = next(e for e in data["entries"] if e["id"] == "native-player-integration-tests")
             host["runtime_status"] = "tsx-device-verified"
 
         errors = self._verify_mutated_inventory(relabel)
@@ -152,12 +152,12 @@ class SettingsRetirementGateTests(unittest.TestCase):
         )
 
     def test_negative_control_ready_claim_on_still_native_host_fails_closed(self) -> None:
-        def mark_tizen_ready(data: dict) -> None:
+        def mark_native_ready(data: dict) -> None:
             for e in data["entries"]:
-                if e["id"] == "tizen-nsh-wasm-host":
+                if e["id"] == "native-player-integration-tests":
                     e["retirement_ready"] = True
 
-        errors = self._verify_mutated_inventory(mark_tizen_ready)
+        errors = self._verify_mutated_inventory(mark_native_ready)
         self.assertTrue(
             any("still-native host cannot claim retirement_ready=true" in e for e in errors),
             errors,
@@ -201,7 +201,7 @@ class SettingsRetirementGateTests(unittest.TestCase):
         payload = json.loads(buf.getvalue())
         self.assertTrue(payload["ok"])
         self.assertFalse(payload["can_delete"])
-        self.assertEqual(payload["remaining_blockers"], 15)
+        self.assertEqual(payload["remaining_blockers"], 13)
 
     def test_negative_control_untracked_ci_package_script_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

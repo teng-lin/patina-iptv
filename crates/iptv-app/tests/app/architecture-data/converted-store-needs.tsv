@@ -88,7 +88,6 @@ guide	GuideHooks::has_active_playback	playback
 guide	GuideHooks::in_archive	shared
 guide	GuideHooks::inline_order_open	organization
 guide	GuideHooks::invalidate_changed_guide_order	organization
-guide	GuideHooks::is_tui_mode	shell
 guide	GuideHooks::key_stats	shell
 guide	GuideHooks::library_version	shared
 guide	GuideHooks::list_name	guide

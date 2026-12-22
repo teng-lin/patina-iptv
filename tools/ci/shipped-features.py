@@ -28,8 +28,8 @@ instead of the shipped 210,000. This check has two parts.
 2. The feature graph. For every shipped package and every target the recipe
    builds it for, `cargo tree -e normal,features` with the features the
    recipe uses (nsh.json's for the app) must not show a forbidden feature or
-   the `iptv-test-headless` harness. The Tizen modules, which their own
-   build scripts make outside the release workflows, are queried as well.
+   the `iptv-test-headless` harness. The browser `iptv-web` module is
+   queried as well.
 
 Each run also queries a test build (the app with `test-support`) the same
 way and requires both features there (`CONTROL_REQUIRES`), so a query that
@@ -108,9 +108,7 @@ EXTRA_QUERIES = (
       for target in ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc")),
     ("iptv-app device Screens on aarch64-apple-ios",
      ["-p", "iptv-app", "--target", "aarch64-apple-ios", "--features", "mixed-screens,nsh-platform-ios/js"]),
-    (f"iptv-web on {WASM} (hosts/tizen/build.sh)", ["-p", "iptv-web", "--target", WASM]),
-    (f"hosts/tizen-nsh on {WASM} (hosts/tizen-nsh/build.sh)",
-     ["--manifest-path", "hosts/tizen-nsh/Cargo.toml", "--target", WASM]),
+    (f"iptv-web on {WASM}", ["-p", "iptv-web", "--target", WASM]),
 )
 FEATURE_FLAGS = ("--features", "-F", "--all-features", "--no-default-features")
 

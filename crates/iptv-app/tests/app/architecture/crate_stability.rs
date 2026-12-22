@@ -23,7 +23,6 @@ const CRATES: &[&str] = &[
     "iptv-runtime",
     "iptv-store-sqlite",
     "iptv-sync",
-    "iptv-tui",
     "iptv-tunnel",
 ];
 

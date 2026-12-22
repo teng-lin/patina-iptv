@@ -426,11 +426,4 @@ iptv-store-sqlite/tests/it/concurrency.rs::a_reader_reads_during_a_held_write_an
 iptv-store-sqlite/tests/it/concurrency.rs::held_mutation_writer sleep	1
 iptv-store-sqlite/tests/it/concurrency.rs::writes_that_read_first_wait_for_another_writers_commit sleep	1
 iptv-store-sqlite/tests/memory/catalog_stream_memory.rs::run elapsed-bound	1
-iptv-tui/src/player/tests/processes.rs::popup_keeps_its_player_in_guide_mode_and_retries_controls_when_ipc_appears unscaled-deadline	1
-iptv-tui/src/player/tests/processes.rs::terminal_video_reads_a_complete_frame_then_reaps_the_decoder unscaled-deadline	1
-iptv-tui/src/player/tests/processes.rs::wait_for sleep	1
-iptv-tui/src/tests.rs::child_output sleep	1
-iptv-tui/src/tests.rs::child_output unscaled-deadline	1
-iptv-tui/src/tests.rs::headless_startup_renders_the_seeded_demo_catalog sleep	2
-iptv-tui/src/tests.rs::headless_startup_renders_the_seeded_demo_catalog unscaled-deadline	1
 iptv-tunnel/src/service.rs::proxy_profiles unscaled-deadline	1

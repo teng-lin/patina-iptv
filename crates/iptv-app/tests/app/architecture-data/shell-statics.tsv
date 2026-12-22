@@ -1,7 +1,6 @@
 cast_handoff_trace.rs	CAST_OBSERVATIONS	test-support-only cast busy mirror and opt-in handoff write trace.
 guide/header.rs	ON	Debug overlay environment flag cache.
 guide/lists.rs	HINT_SHOWN	Visible navigation hint revision.
-host.rs	TUI_MODE	Host flag: TUI backend bypasses StickyCells trackball wrapper.
 host/backup_documents.rs	ANSWER	Android document picker callback.
 host/backup_documents.rs	CREATE_TEXT	Android non-stub text document creator probe signal.
 host/backup_documents.rs	OPEN	Android non-stub open-document picker probe signal.
@@ -40,7 +39,6 @@ host/native/notification_settings.rs	HOST	JNI VM/class handle for Android notifi
 host/native/platform_data.rs	ANDROID_FILES	Android files directory handle.
 host/native/platform_data.rs	HOST_STOP	The root owner's weak handle for off-thread host callbacks.
 host/native/platform_data.rs	TEST_DIRECTORY	Test-only explicit isolated storage handle.
-host/native/platform_data.rs	TUI_DEMO_PROFILE	Process-owned directory and ephemeral store key for the temporary terminal demo.
 host/native/process.rs	TRIM_IN_FLIGHT	Coalesces background glibc malloc_trim(0) requests.
 host/native/recording_host/android.rs	HOST	JNI VM/class handle for the recording host.
 host/native/simulator_entitlements.rs	ENTITLEMENTS	Immutable iOS simulator plist section.

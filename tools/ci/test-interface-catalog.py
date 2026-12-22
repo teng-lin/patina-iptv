@@ -8,7 +8,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKER = ROOT / "hosts/tizen-nsh/catalog.py"
+PACKER = ROOT / "tools/ci/catalog.py"
 LANGUAGES = ROOT / "crates/iptv-presentation/src/i18n.rs"
 
 
@@ -58,6 +58,11 @@ class CatalogTests(unittest.TestCase):
                 result = self.run_catalog("--check")
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("invalid or duplicate catalog row", result.stderr)
+
+    def test_release_workflow_runs_catalog_require_complete(self):
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn("python3 tools/ci/catalog.py --require-complete", release)
+        self.assertTrue(PACKER.is_file())
 
 
 if __name__ == "__main__":

@@ -42,7 +42,11 @@ pub(crate) async fn open_notification_settings() {
 }
 
 pub(crate) fn sports_supported() -> bool {
-    !is_tui_mode() && (DESKTOP || ANDROID || IPAD)
+    #[cfg(all(not(target_family = "wasm"), feature = "test-support"))]
+    if std::env::var_os("IPTV_TEST_SPORTS_UNSUPPORTED").as_deref() == Some("1".as_ref()) {
+        return false;
+    }
+    DESKTOP || ANDROID || IPAD
 }
 
 pub(crate) fn sports_enabled(settings: &iptv_settings::Settings) -> bool {
@@ -100,8 +104,8 @@ pub(crate) const WINDOWS: bool = on(Platform::Windows);
 /// Linux, macOS and Windows.
 pub(crate) const DESKTOP: bool = LINUX || MACOS || WINDOWS;
 
-/// The video plane is under the whole page (a browser TV package: Tizen's
-/// AVPlay), not a view among the app's layers: everything over a playing
+/// The video plane is under the whole page (a browser TV package), not a
+/// view among the app's layers: everything over a playing
 /// video, the backdrops below the video layer included, must stay
 /// transparent for the picture to show.
 pub(crate) fn video_under_page() -> bool {
@@ -142,7 +146,7 @@ pub(crate) async fn request_recording_notification_permission() {
 }
 
 /// The font files the app registers itself, WOFF2. A browser package's
-/// page loads them instead (feature `browser-package`, `hosts/tizen-nsh`),
+/// page loads them instead (feature `browser-package`),
 /// which keeps them out of the module.
 #[cfg(not(all(target_family = "wasm", feature = "browser-package")))]
 pub(crate) const FONT_FILES: &[(&str, &[u8])] = &[
@@ -176,18 +180,6 @@ pub(crate) fn splash_artwork() -> nsh_core::element::ImageSrc {
 pub use native::{configure_allocator, exports};
 #[cfg(target_family = "wasm")]
 pub use web::{configure_allocator, exports};
-
-static TUI_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Enables TUI-host layout adjustments (such as bypassing desktop horizontal
-/// `StickyCells` wrappers that `nsh-platform-tui` does not implement).
-pub fn set_tui_mode(enabled: bool) {
-    TUI_MODE.store(enabled, std::sync::atomic::Ordering::Relaxed);
-}
-
-pub(crate) fn is_tui_mode() -> bool {
-    TUI_MODE.load(std::sync::atomic::Ordering::Relaxed)
-}
 
 /// The local mock server (`tools/mock-server.py`) as the player reaches it:
 /// through the Android emulator's host alias, or on this machine. Debug

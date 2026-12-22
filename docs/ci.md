@@ -11,7 +11,7 @@ subscriptions, so each selected lane runs once. Selection and the aggregate use
 | Linux unit/integration correctness and doctests | Full suite for application/Rust changes | Full | Full |
 | iOS device/simulator adapters | Compile shared production Rust/iOS input changes with verified MPVKit | Compile | Compile |
 | Production Linux credential broker | Credential/storage/build changes, isolated DBus and disposable keyring | Full | Full |
-| Portable crates and the Tizen core (`iptv-web`) built for wasm | Once, on Linux | Once, on Linux | Once, on Linux |
+| Portable crates and the browser core (`iptv-web`) built for wasm | Once, on Linux | Once, on Linux | Once, on Linux |
 | macOS/Windows | Clippy on all targets with warnings denied, native player tests, Windows chrome and application tests, production app build; ready PRs reaching macOS app paths also run the macOS application harnesses | Full host suites | Full host suites |
 | Linux GTK PiP/context-loss and correlated first-render journeys | Ordinary host checks; no dependency on coverage | Full | Full |
 | Reader/writer/analysis independence gates | Exact isolated gates on Linux | Exact gates on every host | Exact gates on every host |
@@ -716,8 +716,6 @@ populate shared entries for each runner image and package list. Cold installs
 use the mirror's current packages. Linux packaging keeps recommended packages because it bundles runtime modules and copyright
 files from the build host. Android ARM type checking and SBOM generation use
 smaller prerequisite sets.
-The Linux host cache also covers `hosts/tizen-nsh`, which has its own workspace
-and lockfile.
 
 The Linux source archive collector runs up to three source packages at a time,
 bounds apt and download calls, and reports each source package as it starts.

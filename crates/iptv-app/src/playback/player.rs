@@ -2369,9 +2369,6 @@ fn publish_source(
     log::debug!(target: "iptv_app::source_publication", "published source to player");
     let now = crate::root::shared::now_ms(ui);
     stream.health.update(|h| h.resolved(now));
-    if surface == 0 && crate::host::is_tui_mode() {
-        player.finish_startup();
-    }
     watch_stall(ui, surface);
 }
 

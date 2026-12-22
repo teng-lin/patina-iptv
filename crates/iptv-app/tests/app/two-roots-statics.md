@@ -21,7 +21,6 @@ coverage or where to exercise the state in a focused test.
 | --- | --- | --- | --- |
 | `cast_handoff_trace.rs` `CAST_OBSERVATIONS` | Main-window cast effect updates the busy mirror under test-support. Isolated cast scenarios can enable the write trace | The busy mirror uses the last update in the process. Each trace is enabled and read by its isolated test process | Desktop held cast and receiver handoff fixtures |
 | `guide/header.rs` `ON` | Debug overlay's first environment read | Use the same launch flag | Desktop debug guide |
-| `host.rs` `TUI_MODE` | Launcher via `set_tui_mode` | Use the host's process mode | Desktop runner and diagnostics |
 | `host/diagnostics.rs` `LOGGER` | Logger installation, records, storage activation and shutdown | Share the portable buffer and keep the file sink alive for the surviving root | Desktop diagnostic file before and after closing one root |
 | `host/native.rs` `TEST_CAST` | `install_test_cast_port` | Reuse the synthetic network port installed by the scenario | Desktop casting fixture |
 | `host/native.rs` `TEST_NATIVE_CAST` | `install_test_native_cast_port` | Reuse the synthetic native port installed by the scenario | Desktop casting fixture |

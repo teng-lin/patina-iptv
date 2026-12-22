@@ -655,8 +655,7 @@ fn open_storage(logger: &'static DiagnosticLogger, directory: &Path) {
         let brief = summarize_previous_panic(&previous_panic, &roots);
         log::warn!("iptv diagnostics: previous run ended in a panic ({brief})");
     }
-    let desktop =
-        cfg!(any(target_os = "linux", target_os = "macos", windows)) && !crate::host::is_tui_mode();
+    let desktop = cfg!(any(target_os = "linux", target_os = "macos", windows));
     if desktop
         && let Ok(diag_dir) = ensure_diagnostics_dir(directory)
         && let Ok(writer) = RotatingWriter::spawn(diag_dir, ROTATE_BYTES)

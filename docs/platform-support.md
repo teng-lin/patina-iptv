@@ -98,9 +98,9 @@ TV, so gates also take three signals that can change while the app runs
 
 | Signal | Source | Gates |
 | --- | --- | --- |
-| Form factor: phone, tablet, TV or desktop | Android: the TV UI mode or the leanback feature, otherwise the physical display's smallest width (under 600 dp is a phone), never the window's, so a tablet in split screen stays a tablet ([`DeviceComponent.kt`](../hosts/android/app/src/main/kotlin/com/hantekllc/iptvrs/host/DeviceComponent.kt)). iPad: the system's idiom. Desktops: the build. Tizen: a TV. | Which capabilities exist |
+| Form factor: phone, tablet, TV or desktop | Android: the TV UI mode or the leanback feature, otherwise the physical display's smallest width (under 600 dp is a phone), never the window's, so a tablet in split screen stays a tablet ([`DeviceComponent.kt`](../hosts/android/app/src/main/kotlin/com/hantekllc/iptvrs/host/DeviceComponent.kt)). iPad: the system's idiom. Desktops: the build. Browser TV: a TV. | Which capabilities exist |
 | Window size class: compact, medium or expanded | The [layout class](../crates/iptv-presentation/src/layout.rs) of the current window at the guide's scale and text size | Layouts |
-| Connected input: a hardware keyboard, a D-pad | Android: connected keyboards and D-pads, including game controllers with hat axes. Android configuration supplies the fallback and reports hidden built-in devices. Desktops: a keyboard. Tizen: its remote's D-pad. iPad: the current `GCKeyboard` report, refreshed on attachment, detachment and activation. | Keyboard and remote features |
+| Connected input: a hardware keyboard, a D-pad | Android: connected keyboards and D-pads, including game controllers with hat axes. Android configuration supplies the fallback and reports hidden built-in devices. Desktops: a keyboard. Browser TV: a remote's D-pad. iPad: the current `GCKeyboard` report, refreshed on attachment, detachment and activation. | Keyboard and remote features |
 
 Android reports the form factor and input when the app starts and when the
 configuration, display or connected devices change. Before the first report,
@@ -203,7 +203,7 @@ way through the play bar, the control strip and the info card's action card:
 | Android TV | Two tiles. At the account's connection limit it is shown disabled, and choosing it says why. |
 | iPad | As an Android tablet: two tiles full screen on its side or upright (one above the other); left out in Split View, Slide Over or a compact window. Left out on a 2 GB iPad, by its decoder report (above). Each tile is its own `tv.player` drawing through its own OpenGL ES context on the main thread. Preview: two-tile decoding is still being measured on physical iPads (CPU, dropped frames, heat), so the decoder report's thresholds may change. |
 | Desktop | Four tiles. |
-| Tizen and other one-decoder hosts | Left out, never drawn disabled. |
+| One-decoder hosts | Left out, never drawn disabled. |
 
 The account's connection limit is reached when it allows one stream, the one
 already playing full screen; elsewhere a stream past the limit is not added:
@@ -248,7 +248,7 @@ host can keep it running (#275;
 | Desktop | Same as Android TV; the computer is kept from idle sleep during capture | Always |
 | Android phone and tablet | Play bar (the first control it moves under More), control strip, program menu, Record key; not the details' button | Once a read of the library finds recordings (media or carried-over jobs) |
 | iPad | Nowhere | Once a read of the library finds recordings |
-| Tizen (bridge and NSH host) | Nowhere | Never |
+| Browser TV | Nowhere | Never |
 
 Every entry point reads the same gate: the play bar, the control strip, the
 program menu and details, the Record key (its default binding is removed where

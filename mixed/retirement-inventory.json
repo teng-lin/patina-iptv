@@ -321,53 +321,6 @@
       ]
     },
     {
-      "id": "tizen-nsh-wasm-host",
-      "kind": "platform-release",
-      "entry_paths": [
-        "hosts/tizen-nsh/Cargo.toml",
-        "hosts/tizen-nsh/src/lib.rs",
-        ".github/workflows/ci.yml"
-      ],
-      "marker_checks": [
-        {
-          "path": "hosts/tizen-nsh/src/lib.rs",
-          "substring": "Root::of::<iptv_app::App>()"
-        }
-      ],
-      "settings_renderer": "rust-native",
-      "compile_status": "rust-native",
-      "artifact_status": "rust-native",
-      "runtime_status": "rust-native",
-      "retirement_ready": false,
-      "evidence_paths": [],
-      "blocking_evidence": [
-        "Tizen wasm32 host boots Rust iptv_app::App directly without JS bundle embedding",
-        "Requires Rust Settings renderer for Tizen TV packaging"
-      ]
-    },
-    {
-      "id": "tui-host",
-      "kind": "platform-release",
-      "entry_paths": [
-        "crates/iptv-tui/src/main.rs"
-      ],
-      "marker_checks": [
-        {
-          "path": "crates/iptv-tui/src/main.rs",
-          "substring": "Root::of::<iptv_app::App>()"
-        }
-      ],
-      "settings_renderer": "rust-native",
-      "compile_status": "rust-native",
-      "artifact_status": "rust-native",
-      "runtime_status": "rust-native",
-      "retirement_ready": false,
-      "evidence_paths": [],
-      "blocking_evidence": [
-        "crates/iptv-tui loads Rust iptv_app::App directly without MixedRoot"
-      ]
-    },
-    {
       "id": "app-headless-test-suite",
       "kind": "test-host",
       "entry_paths": [

@@ -8,7 +8,7 @@ import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFESTS = ("Cargo.toml", "hosts/tizen-nsh/Cargo.toml", "fuzz/Cargo.toml")
+MANIFESTS = ("Cargo.toml", "fuzz/Cargo.toml")
 LAYERS = {
     "iptv-core": "domain",
     "iptv-epg": "domain",
@@ -31,8 +31,6 @@ LAYERS = {
     "iptv-presentation": "presentation",
     "iptv-app": "view",
     "nsh-tv": "view",
-    "iptv-tui": "host",
-    "patina-tizen": "host",
     "iptv-import-fuzz": "fuzz",
     "iptv-test-headless": "test",
 }
@@ -55,8 +53,6 @@ NSH_USERS = {
     "iptv-player-mpv",
     "iptv-app",
     "nsh-tv",
-    "iptv-tui",
-    "patina-tizen",
     "iptv-test-headless",
 }
 

@@ -1,7 +1,7 @@
 //! The browser store: SQLite on `iptv-store-sqlite`'s memory files,
 //! restored from IndexedDB at launch and saved there in 64 KiB chunks after
 //! every commit. The host page loads the stored chunks before the module
-//! starts (`hosts/tizen-nsh`), so the open, which cannot wait, reads them
+//! starts, so the open, which cannot wait, reads them
 //! synchronously.
 //!
 //! A save is one commit's take of changed chunks, written in one IndexedDB

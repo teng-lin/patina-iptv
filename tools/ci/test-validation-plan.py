@@ -999,7 +999,7 @@ class Selection(unittest.TestCase):
         self.assertFalse(v.select(["docs/architecture.md"])["ios"])
 
     def test_markdown_and_repository_metadata_use_light_checks(self):
-        docs = ("hosts/tizen/README.md", "hosts/tizen-nsh/README.md", "crates/iptv-tui/README.md",
+        docs = (
                 "art/icon/README.md", "tools/README.md", "hosts/android/README.md", "crates/iptv-core/README.md",
                 "docs/privacy-policy/index.html", "docs/screenshots/synthetic.png", "nested/NOTES.MD")
         metadata = (".github/pull_request_template.md", ".github/ISSUE_TEMPLATE/bug.yml",
@@ -1322,7 +1322,7 @@ class Selection(unittest.TestCase):
             self.assertEqual(plan["package_matrix"]["include"], [], path)
 
     def test_synchronized_dependency_locks_do_not_select_desktop_installers(self):
-        plan = v.select(["Cargo.lock", "tools/ci/package.Cargo.lock", "fuzz/Cargo.lock", "hosts/tizen-nsh/Cargo.lock"])
+        plan = v.select(["Cargo.lock", "tools/ci/package.Cargo.lock", "fuzz/Cargo.lock"])
         for lane in ("host", "windows", "android", "helpers_full"):
             self.assertTrue(plan[lane], lane)
         self.assertFalse(plan["packages"])
@@ -1914,7 +1914,6 @@ VERSION_REPOSITORY = {
     "Cargo.lock": '# generated\nversion = 4\n\n[[package]]\nname = "a"\nversion = "0.1.4"\ndependencies = [\n "serde",\n]\n\n'
                   '[[package]]\nname = "serde"\nversion = "0.1.4"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n',
     "crates/iptv-app/nsh.json": '{\n  "app": {\n    "version": "0.1.4"\n  },\n  "version": "0.1.4",\n  "schemes": []\n}\n',
-    "hosts/tizen-nsh/Cargo.toml": '[package]\nname = "patina-tizen"\nversion = "0.1.4"\n\n[dependencies]\nx = { version = "0.1.4" }\n',
     "CHANGELOG.md": "# Changelog\n",
     v.COVERAGE_FLOORS: "a = 90.0\n",
     "crates/a/src/lib.rs": "pub fn a() {}\n",
@@ -1965,8 +1964,8 @@ class VersionBump(unittest.TestCase):
         cases = {
             "dependency moved": {"Cargo.lock": bumped(VERSION_REPOSITORY["Cargo.lock"]).replace(
                 'name = "serde"\nversion = "0.1.4"', 'name = "serde"\nversion = "0.1.5"')},
-            "dependency requirement": {"hosts/tizen-nsh/Cargo.toml": bumped(
-                VERSION_REPOSITORY["hosts/tizen-nsh/Cargo.toml"]).replace('x = { version = "0.1.4" }', 'x = { version = "0.1.5" }')},
+            "dependency requirement": {"Cargo.toml": bumped(
+                VERSION_REPOSITORY["Cargo.toml"]).replace('serde = { version = "1.0.1" }', 'serde = { version = "1.0.2" }')},
             "nested JSON version": {"crates/iptv-app/nsh.json": bumped(VERSION_REPOSITORY["crates/iptv-app/nsh.json"]).replace(
                 '    "version": "0.1.4"', '    "version": "0.1.5"')},
             "other edit": {"Cargo.toml": bumped(VERSION_REPOSITORY["Cargo.toml"]).replace('"2024"', '"2021"')},
@@ -1975,7 +1974,6 @@ class VersionBump(unittest.TestCase):
             "lock version without the manifest": {"Cargo.toml": VERSION_REPOSITORY["Cargo.toml"]},
             "probe version left behind": {"experiments/meow-rs/Cargo.lock": VERSION_REPOSITORY["experiments/meow-rs/Cargo.lock"]},
             "a version file left behind": {"Cargo.lock": VERSION_REPOSITORY["Cargo.lock"]},
-            "manifest version left behind": {"hosts/tizen-nsh/Cargo.toml": VERSION_REPOSITORY["hosts/tizen-nsh/Cargo.toml"]},
             "invalid JSON": {"crates/iptv-app/nsh.json": bumped(VERSION_REPOSITORY["crates/iptv-app/nsh.json"]).replace(
                 '"version": "0.1.5",', '"version": "0.1.5"')},
         }
@@ -2037,7 +2035,6 @@ class VersionBump(unittest.TestCase):
             "tools/ci/package.Cargo.lock": lock,
             "tools/ci/android-screens.Cargo.lock": lock,
             "fuzz/Cargo.lock": lock + '\n[[package]]\nname = "fuzz"\nversion = "0.0.0"\n',
-            "hosts/tizen-nsh/Cargo.lock": 'version = 4\n\n[[package]]\nname = "patina-tizen"\nversion = "0.1.4"\n',
         }, "every version file")
         self.assertEqual(tool.bump(self.repo.root, "patch"), ("0.1.4", "0.1.5"))
         changelog = (self.repo.root / "CHANGELOG.md").read_text() + "\n## [0.1.5] - 2026-12-01\n"

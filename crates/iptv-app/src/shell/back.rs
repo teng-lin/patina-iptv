@@ -15,10 +15,9 @@ static LEAVE: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
 /// Makes Back at the top level ask before the app leaves: a Yes/No prompt
 /// (No focused; Back closes it), and Yes calls `leave`. For a host whose
-/// platform asks for that (Samsung's Tizen TVs: an exit confirmation on
-/// Return at the app's first screen, `hosts/tizen-nsh`); elsewhere the
-/// platform's Back leaves at once. Only the first call counts; make it
-/// before the app starts.
+/// platform asks for an exit confirmation on Back at the app's first screen;
+/// elsewhere the platform's Back leaves at once. Only the first call counts;
+/// make it before the app starts.
 pub fn confirm_leaving(leave: fn()) {
     let _ = LEAVE.set(leave);
 }
