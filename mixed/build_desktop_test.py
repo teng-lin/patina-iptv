@@ -125,8 +125,12 @@ class DesktopArtifact(unittest.TestCase):
 
     def test_screens_bridge_inventory_matches_the_branch_modules(self):
         source = (build_desktop.ROOT / "crates/iptv-app/src/shell/mixed.rs").read_text()
-        declared = re.findall(r'#\[cfg\(feature = "mixed-screens"\)\]\s*mod (\w+);', source)
-        expected = {f"/shell/mixed/{name}.rs" for name in declared}
+        # The entire mixed module is gated by mixed-screens. Only sibling
+        # source files belong here, excluding the shared #[path] declaration.
+        directory = build_desktop.ROOT / "crates/iptv-app/src/shell/mixed"
+        declared = re.findall(r"^mod (\w+);", source, re.MULTILINE)
+        expected = {f"/shell/mixed/{name}.rs" for name in declared if (directory / f"{name}.rs").is_file()}
+        self.assertIn("/shell/mixed/settings.rs", expected)
         actual = {path for path in build_desktop.SCREENS_BRIDGE_DEPS if path.startswith("/shell/mixed/")}
         self.assertEqual(actual, expected)
 

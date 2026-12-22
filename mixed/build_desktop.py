@@ -24,6 +24,8 @@ except ImportError:
 PROFILES = ("debug", "release")
 SCREENS_ENTRY = "mixed/Lab.tsx"
 SCREENS_BRIDGE_DEPS = (
+    "/shell/mixed/session.rs",
+    "/shell/mixed/settings.rs",
     "/shell/mixed/search.rs",
     "/shell/mixed/recordings.rs",
     "/shell/mixed/sports.rs",
