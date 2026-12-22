@@ -80,7 +80,6 @@ Path({str(record)!r}).write_text(json.dumps({{
     "cwd": str(cwd),
     "args": args,
     "PATINA_ANDROID_MIXED_UI": os.environ.get("PATINA_ANDROID_MIXED_UI"),
-    "PATINA_ANDROID_MIXED_SCREENS": os.environ.get("PATINA_ANDROID_MIXED_SCREENS"),
     "CARGO_PROFILE_RELEASE_LTO": os.environ.get("CARGO_PROFILE_RELEASE_LTO"),
     "CARGO_PROFILE_RELEASE_OPT_LEVEL": os.environ.get("CARGO_PROFILE_RELEASE_OPT_LEVEL"),
 }}), encoding="utf-8")
@@ -110,7 +109,7 @@ class SyncHostTest(unittest.TestCase):
     def run_sync(self, repo: Path, fake_nsh: Path, *args: str, env_overrides: dict[str, str | None] | None = None):
         env = dict(os.environ)
         env["NSH"] = str(fake_nsh)
-        for key in ("PATINA_ANDROID_RENDERER", "ABIS", "PATINA_VPN", "PATINA_ANDROID_MIXED_UI", "PATINA_ANDROID_MIXED_SCREENS"):
+        for key in ("PATINA_ANDROID_RENDERER", "ABIS", "PATINA_VPN", "PATINA_ANDROID_MIXED_UI"):
             env.pop(key, None)
         if env_overrides:
             for key, value in env_overrides.items():
@@ -138,7 +137,6 @@ class SyncHostTest(unittest.TestCase):
             self.assertTrue(call["cwd"].endswith("mixed/android/screens"))
             self.assertEqual(call["args"], ["package", "--target", "android", "--abi", "x86_64,arm64-v8a"])
             self.assertEqual(call["PATINA_ANDROID_MIXED_UI"], "1")
-            self.assertEqual(call["PATINA_ANDROID_MIXED_SCREENS"], "1")
 
             staged = repo / "hosts/android/app/build/nsh"
             self.assertEqual((staged / "renderer").read_text(encoding="utf-8").strip(), "mixed-screens")
@@ -179,7 +177,6 @@ class SyncHostTest(unittest.TestCase):
                 env_overrides={
                     "PATINA_ANDROID_RENDERER": "rust",
                     "PATINA_ANDROID_MIXED_UI": "1",
-                    "PATINA_ANDROID_MIXED_SCREENS": "1",
                 },
             )
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -187,7 +184,6 @@ class SyncHostTest(unittest.TestCase):
             call = json.loads((tmp / "nsh-call.json").read_text(encoding="utf-8"))
             self.assertTrue(call["cwd"].endswith("crates/iptv-app"))
             self.assertIsNone(call["PATINA_ANDROID_MIXED_UI"])
-            self.assertIsNone(call["PATINA_ANDROID_MIXED_SCREENS"])
 
             staged = repo / "hosts/android/app/build/nsh"
             self.assertEqual((staged / "renderer").read_text(encoding="utf-8").strip(), "rust")

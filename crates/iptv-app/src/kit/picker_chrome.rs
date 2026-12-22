@@ -128,3 +128,44 @@ impl Renderers {
         .into_element()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stub_renderer() -> Prop<Option<Renderer<PickerChromeFrame>>> {
+        Prop::new(Some(Renderer::new(|_: &PickerChromeFrame| {
+            view().into_element()
+        })))
+    }
+
+    fn absent_renderer() -> Prop<Option<Renderer<PickerChromeFrame>>> {
+        Prop::new(None)
+    }
+
+    #[test]
+    fn both_picker_bindings_are_required() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (owner, ()) = nsh_core::element::create_root(|| {
+            let complete = Renderers {
+                title: stub_renderer(),
+                actions: stub_renderer(),
+            };
+            assert!(complete.present());
+
+            let missing_title = Renderers {
+                title: absent_renderer(),
+                actions: stub_renderer(),
+            };
+            assert!(!missing_title.present());
+
+            let missing_actions = Renderers {
+                title: stub_renderer(),
+                actions: absent_renderer(),
+            };
+            assert!(!missing_actions.present());
+        });
+        owner.dispose();
+    }
+}

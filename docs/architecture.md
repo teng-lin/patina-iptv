@@ -284,6 +284,12 @@ shorter or longer than 24 hours.
 
 ### Composing Rust and TSX views
 
+Before retiring a native view, identify the hosts that still instantiate it.
+Check strict startup, loss after mount, deliberate fallback and overlapping
+cleanup independently. A callback that reads the newest frame must first
+verify that the frame still belongs to the editor that created it.
+See [renderer retirement](plans/2026-12-22-renderer-retirement.md).
+
 The window owns the native input, focus, virtualized lists, guide grid and
 video surface. A TSX panel can render labels, layout and controls from a
 typed frame. Keep the panel's feature model next to its native view. The
@@ -1008,8 +1014,8 @@ A green source check cannot prove a grant was valid when a write committed.
   imports are tracked in the app inventories. Preserve window role and
   liveness checks when simplifying these paths.
 - The browser bridge shares a crate with the web adapters. The browser
-  host's `host/web/store.rs` handles storage directly. The terminal host
-  seeds synthetic data. These are explicit composition boundaries.
+  host's `host/web/store.rs` handles storage directly. These are explicit
+  composition boundaries.
 - Browser language lookup can load a package file on first use. Message
   keys also admit untyped strings. Keep translation out of business
   decisions and avoid widening either exception.

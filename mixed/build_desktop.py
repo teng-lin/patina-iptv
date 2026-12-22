@@ -195,6 +195,8 @@ def publish(stage, output, profile="debug", screens=False, entry=None):
         if present != (component not in ("view", "editors")):
             raise ValueError(f"Unexpected Settings renderer dependency: {component}")
     if screens:
+        if "/playback/pip_window/native.rs" in inputs:
+            raise ValueError("Unexpected native PiP chrome dependency in screens build")
         for bridge_dep in SCREENS_BRIDGE_DEPS:
             if bridge_dep not in inputs:
                 raise ValueError(f"Missing screens bridge dependency: {bridge_dep}")

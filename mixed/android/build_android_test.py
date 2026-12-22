@@ -105,7 +105,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             mod.check_app_entry(app_tsx, manifest, shipping)
             mod.check_bundle_stage(stage)
             mod.check_generated_android_runner(runner_lib)
-            mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True)
+            mod.check_cargo_artifacts(jsonl)
 
     def test_negative_rejects_desktop_window_or_peer_slots(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -172,7 +172,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "view"):
-                mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True)
+                mod.check_cargo_artifacts(jsonl)
 
     def test_negative_rejects_native_settings_editors_in_dep_info(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -183,7 +183,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "editors"):
-                mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True)
+                mod.check_cargo_artifacts(jsonl)
 
     def test_negative_rejects_missing_bundle_bytecode(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -212,7 +212,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                     encoding="utf-8",
                 )
                 with self.assertRaisesRegex(ValueError, "experimental lab dependency"):
-                    mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True)
+                    mod.check_cargo_artifacts(jsonl)
 
     def _write_screens_fixture(self, root: Path):
         _, manifest, shipping, stage, runner_lib, dep, jsonl = write_valid_fixture(root)
@@ -426,15 +426,13 @@ class AndroidMixedChecksTest(unittest.TestCase):
 
     def test_resolve_build_plan_separates_settings_only_and_screens(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             default_plan = mod.resolve_build_plan(screens=False, root=root)
             screens_plan = mod.resolve_build_plan(screens=True, root=root)
             self.assertEqual(default_plan["entry"], "mixed/android/App.tsx")
             self.assertEqual(default_plan["target_dir"], root / "target/mixed-android")
-            self.assertFalse(default_plan["screens"])
             self.assertEqual(screens_plan["entry"], "mixed/android/Screens.tsx")
             self.assertEqual(screens_plan["target_dir"], root / "target/mixed-android-screens")
-            self.assertTrue(screens_plan["screens"])
 
     def test_valid_screens_fixture_passes_all_verifiers(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -442,7 +440,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             mod.check_app_entry(screens_tsx, manifest, shipping, screens=True)
             mod.check_bundle_stage(stage, screens=True)
             mod.check_generated_android_runner(runner_lib, screens=True)
-            mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=True)
+            mod.check_cargo_artifacts(jsonl, screens=True)
 
     def test_negative_screens_entry_rejects_desktop_window_and_unsupported_slots(self):
         for forbidden in (
@@ -656,14 +654,14 @@ class AndroidMixedChecksTest(unittest.TestCase):
             records[0]["features"] = ["mixed-ui"]
             jsonl.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "mixed-screens"):
-                mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=True)
+                mod.check_cargo_artifacts(jsonl, screens=True)
 
             # Forbidden mixed-pilot or test-support
             for forbidden in ("mixed-pilot", "test-support"):
                 records[0]["features"] = ["mixed-ui", "mixed-screens", forbidden]
                 jsonl.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, forbidden):
-                    mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=True)
+                    mod.check_cargo_artifacts(jsonl, screens=True)
 
             # Missing mandatory bridge dependency
             records[0]["features"] = ["mixed-ui", "mixed-screens"]
@@ -683,7 +681,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
             for required in mod.SCREENS_BRIDGE_DEPS:
                 dep.write_text(full_dep.replace(required, "/removed.rs"), encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "screens bridge dependency"):
-                    mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=True)
+                    mod.check_cargo_artifacts(jsonl, screens=True)
 
     def test_rejects_transitive_fixture_artifacts_in_both_tiers(self):
         for screens in (False, True):
@@ -870,7 +868,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                         encoding="utf-8",
                     )
                     with self.assertRaisesRegex(ValueError, dep_path):
-                        mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=True)
+                        mod.check_cargo_artifacts(jsonl, screens=True)
             with self.subTest(leaked_settings_dep=dep_path):
                 with tempfile.TemporaryDirectory() as tmp:
                     _, _, _, _, _, dep, jsonl = write_valid_fixture(Path(tmp))
@@ -880,7 +878,7 @@ class AndroidMixedChecksTest(unittest.TestCase):
                         encoding="utf-8",
                     )
                     with self.assertRaisesRegex(ValueError, "experimental lab dependency"):
-                        mod.check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=False)
+                        mod.check_cargo_artifacts(jsonl, screens=False)
 
         with tempfile.TemporaryDirectory() as tmp:
             _, _, _, stage, _, _, _ = self._write_screens_fixture(Path(tmp))

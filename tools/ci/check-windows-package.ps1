@@ -4,9 +4,8 @@ param([string]$InstallerPath, [string]$ScreensArtifact, [switch]$SignedInstaller
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $renderer = if (Test-Path Env:PATINA_WINDOWS_RENDERER) { $env:PATINA_WINDOWS_RENDERER } else { 'mixed-screens' }
-if ($renderer -cnotin @('mixed-screens', 'rust')) {
-    throw "PATINA_WINDOWS_RENDERER must be 'mixed-screens' or 'rust', got '$renderer'."
-}
+& python -c "import sys; sys.path.insert(0, sys.argv[1]); from mixed.desktop_artifact import validate_release_mode; validate_release_mode('Windows', sys.argv[2], {})" $root $renderer
+if ($LASTEXITCODE -ne 0) { throw "Invalid PATINA_WINDOWS_RENDERER: '$renderer'." }
 if ([bool]$InstallerPath -ne [bool]$ScreensArtifact) { throw 'Screens smoke requires both installer and artifact paths.' }
 if ($ScreensArtifact -and $renderer -ceq 'rust') {
     throw 'Cannot combine PATINA_WINDOWS_RENDERER=rust with -InstallerPath/-ScreensArtifact.'

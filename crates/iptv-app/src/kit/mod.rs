@@ -40,3 +40,36 @@ pub(crate) mod tune_ticket;
 pub(crate) mod ui_kit;
 pub(crate) mod viewport;
 pub(crate) mod wizard_words;
+
+// Startup checks the bundle. If a binding disappears later, cover only the
+// affected surface and respect the accessibility order of the overlay stack.
+#[cfg(feature = "mixed-ui")]
+pub(crate) fn missing_renderer(
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> nsh_core::prelude::AnyElement {
+    use nsh_core::prelude::*;
+    renderer_alert(covered).absolute().inset_0().into_element()
+}
+
+#[cfg(feature = "mixed-ui")]
+pub(crate) fn renderer_alert(
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> nsh_core::prelude::View {
+    use nsh_core::prelude::*;
+    view()
+        .accessibility_elements_hidden(covered)
+        .test_id("renderer-unavailable")
+        .role(AccessibilityRole::Alert)
+        .bg(rgb(crate::theme::Theme::default().background.window))
+        .justify_center()
+        .items_center()
+        .px(px(24.0))
+        .child(
+            text(i18n::tr(
+                "Patina’s interface is incomplete. Reinstall Patina or rebuild its Screens bundle.",
+            ))
+            .text_color(rgb(crate::theme::LIST_TEXT))
+            .max_w(percentage(100.0))
+            .number_of_lines(0),
+        )
+}

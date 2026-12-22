@@ -313,11 +313,12 @@
       "runtime_status": "tsx-unverified",
       "retirement_ready": false,
       "evidence_paths": [
-        "tools/ci/test-ios-release-host.py"
+        "tools/ci/test-ios-release-host.py",
+        "crates/iptv-app/build.rs"
       ],
       "blocking_evidence": [
-        "Unsigned device compilation does not qualify an installed release. Retain native Settings and the Rust rollback.",
-        "Requires Rust Settings renderer until signed iOS/iPadOS IPA/TestFlight embedding, VoiceOver/IME, and device QA exist"
+        "Strict embedded iOS device release builds exclude the Rust Settings renderer via patina_embedded_ui, while simulator/debug builds and the explicit PATINA_IOS_RENDERER=rust native rollback still retain it.",
+        "Unsigned device compilation does not qualify an installed release; signed iOS/iPadOS IPA/TestFlight embedding, VoiceOver/IME, and device QA remain unverified."
       ]
     },
     {
@@ -325,7 +326,11 @@
       "kind": "test-host",
       "entry_paths": [
         "crates/iptv-app/tests/app/cov_settings_screen.rs",
+        "crates/iptv-app/tests/app/device_settings.rs",
+        "crates/iptv-app/tests/app/keyboard_remote_settings.rs",
+        "crates/iptv-app/tests/app/headless.rs",
         "crates/iptv-app/src/stores/settings_screen.rs",
+        "crates/iptv-app/src/shell/app/settings_route.rs",
         ".github/workflows/ci.yml"
       ],
       "marker_checks": [
@@ -341,8 +346,9 @@
       "retirement_ready": false,
       "evidence_paths": [],
       "blocking_evidence": [
-        "Headless CI test suite and settings_screen unit tests directly mount iptv_app::App and settings_view::layer",
-        "build.rs explicitly excludes patina_embedded_ui when test-support is enabled"
+        "Headless Settings suites (cov_settings_screen.rs, device_settings.rs, keyboard_remote_settings.rs) exercise the verified mixed TSX route under mixed-pilot, while explicit native control checks (non-mixed cargo test and fallback negative controls) and stores/settings_screen.rs unit tests still directly mount iptv_app::App and settings_view::layer.",
+        "The mixed Settings route mounts the native layer in tests and non-embedded builds when the TSX renderer is absent. Embedded production builds omit this fallback.",
+        "build.rs explicitly excludes patina_embedded_ui when test-support is enabled, keeping native fallback compiled into test builds."
       ]
     },
     {
@@ -375,6 +381,7 @@
         "crates/iptv-app/examples/guide_window_preview.rs",
         "crates/iptv-app/examples/page_state.rs",
         "crates/iptv-app/src/test_support/pages.rs",
+        "crates/iptv-app/src/shell/app/settings_route.rs",
         "tools/ui-shot.py"
       ],
       "marker_checks": [

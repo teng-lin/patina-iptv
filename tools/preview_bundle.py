@@ -1,6 +1,7 @@
 """Shared TSX bundle resolution and validation for desktop preview and shot tools."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -57,20 +58,44 @@ def validate_ui_bundle(path, renderer):
         raise SystemExit(f"{bundle}: {error}") from error
 
 
+def verify_nsh_cli(cli, root=ROOT):
+    """Fails closed unless `cli --version` matches `root/nsh.rev`."""
+    rev_file = Path(root) / "nsh.rev"
+    try:
+        revision = rev_file.read_text(encoding="utf-8").strip()
+    except OSError as error:
+        raise SystemExit(f"cannot read pinned NSH revision {rev_file}: {error}") from error
+    if not re.fullmatch(r"[0-9a-f]{7,40}", revision):
+        raise SystemExit(f"invalid pinned NSH revision in {rev_file}: {revision!r}")
+    try:
+        version = subprocess.check_output(
+            [cli, "--version"], text=True, stderr=subprocess.STDOUT, timeout=30
+        ).strip()
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SystemExit(f"cannot inspect NSH CLI version at {cli}: {error}") from error
+    match = re.fullmatch(r"nsh \S+ \(([0-9a-f]{7,40})(?: nightly \d{4}-\d{2}-\d{2})?\)", version)
+    if not match or not revision.startswith(match.group(1)):
+        raise SystemExit(f"NSH CLI at {cli} ({version}) does not match nsh.rev ({revision})")
+    return cli
+
+
 def nsh_cli(platform_name=None, root=ROOT):
-    """Finds the NSH CLI used to compile TSX preview bundles, or returns None."""
+    """Finds the pinned NSH CLI used to compile TSX preview bundles, or returns None."""
     is_windows = platform_name == "windows" or (platform_name is None and sys.platform == "win32")
     configured = os.environ.get("NSH_CLI")
     if configured:
-        candidate = Path(configured)
+        candidate = Path(configured).resolve()
         if candidate.is_file() and (is_windows or os.access(candidate, os.X_OK)):
-            return str(candidate)
+            return verify_nsh_cli(str(candidate), root=root)
         raise SystemExit(f"NSH_CLI points to a missing or non-executable file: {configured}")
     name = "nsh.exe" if is_windows else "nsh"
-    sibling = Path(root).parent / "nsh-patina/target/release" / name
+    sibling = (Path(root).parent / "nsh-patina/target/release" / name).resolve()
     if sibling.is_file() and (is_windows or os.access(sibling, os.X_OK)):
-        return str(sibling)
-    return shutil.which("nsh")
+        return verify_nsh_cli(str(sibling), root=root)
+    found = shutil.which("nsh")
+    if found is None:
+        return None
+    return verify_nsh_cli(str(Path(found).resolve()), root=root)
 
 
 def prepare_ui_bundle(
@@ -93,7 +118,7 @@ def prepare_ui_bundle(
         resolved = Path(ui_bundle).resolve()
         validate_ui_bundle(resolved, renderer)
         return resolved
-    target = Path(target)
+    target = Path(os.path.abspath(target))
     if no_build:
         if not target.is_file():
             raise SystemExit(
@@ -102,6 +127,10 @@ def prepare_ui_bundle(
             )
         validate_ui_bundle(target, renderer)
         return target
+    if target.is_file() or target.is_symlink():
+        target.unlink()
+    elif target.exists():
+        raise SystemExit(f"{target}: expected a file for the preview bundle")
     cli = nsh_cli(platform_name=platform_name, root=root)
     if cli is None:
         raise SystemExit(
@@ -120,7 +149,12 @@ def prepare_ui_bundle(
                         print(output, file=sys.stderr, end="")
                     raise SystemExit(f"failed to compile {entry} for --renderer {renderer}")
             else:
-                subprocess.run(command, cwd=root, check=True)
+                try:
+                    subprocess.run(command, cwd=root, check=True)
+                except (OSError, subprocess.CalledProcessError) as error:
+                    raise SystemExit(
+                        f"failed to compile {entry} for --renderer {renderer}"
+                    ) from error
         staged = Path(stage) / "bundle.js"
         validate_ui_bundle(staged, renderer)
         os.replace(staged, target)

@@ -157,6 +157,10 @@ fn main() {
             ("renderStartupRecovery", "        renderStartupRecovery={startupRecoveryChrome}\n"),
             ("renderVodBrowse", "        renderVodBrowse={vodBrowseText}\n"),
             ("renderVodDetail", "        renderVodDetail={renderVodDetail}\n"),
+            ("renderGuideAssignTitle", "        renderGuideAssignTitle={guidePicker.title}\n"),
+            ("renderGuideAssignActions", "        renderGuideAssignActions={guidePicker.actions}\n"),
+            ("renderChannelPickerTitle", "        renderChannelPickerTitle={channelPicker.title}\n"),
+            ("renderChannelPickerActions", "        renderChannelPickerActions={channelPicker.actions}\n"),
             ("renderPipControls", "        renderPipControls={pipControlsChrome}\n"),
             ("renderSportsPreview", "        renderSportsPreview={sportsPreviewChrome}\n"),
             ("renderSportsRail", "        renderSportsRail={sportsRailChrome}\n"),
@@ -202,6 +206,8 @@ fn main() {
             b"\nconst bad = { renderPlayerStatus: (void 0) };",
             b"\nconst bad = { get renderWizard() { return null; } };",
             b"\nconst bad = { get renderWizard() { return () => null; } };",
+            b"\nconst bad = { renderGuideAssignTitle: undefined };",
+            b"\nconst bad = { get renderChannelPickerActions() { return null; } };",
         ):
             with self.subTest(injection=injection):
                 mutated.write_bytes(screens + injection)
@@ -264,6 +270,10 @@ fn main() {
             b'\nrenderPlayerStatus; "tsx-player-status";',
             b'\nrenderVodBrowse; "tsx-vod-browse-nav";',
             b'\nrenderVodDetail; "tsx-vod-detail";',
+            b'\nrenderGuideAssignTitle; "tsx-guide-assign-title";',
+            b'\nrenderGuideAssignActions; "tsx-guide-assign-actions";',
+            b'\nrenderChannelPickerTitle; "tsx-channel-picker-title";',
+            b'\nrenderChannelPickerActions; "tsx-channel-picker-actions";',
         ):
             with self.subTest(suffix=suffix):
                 leaked.write_bytes(settings + suffix)

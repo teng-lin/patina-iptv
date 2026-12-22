@@ -4,7 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source mixed/env.sh
 unset PATINA_LAB_SLOTS PATINA_NATIVE_PLAYER_INFO PATINA_NATIVE_CHANNEL_PREVIEW PATINA_NATIVE_SETTINGS
-bin=$(app_binary target/mixed/build.jsonl)
+bin=$(snapshot_app_binary "$PWD/target/mixed/build.jsonl")
+trap 'unlink "$bin"' EXIT
 dir="$PWD/target/pilot-results"
 mkdir -p "$dir"
 settings=desktop_workflows::secondary_window_opens_settings_and_syncs_preferences_independently

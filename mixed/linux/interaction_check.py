@@ -89,7 +89,7 @@ def prepare_rollback(work):
     # Build the fallback from this checkout. Merely rejecting the candidate
     # bundle cannot distinguish a native binary from an older mixed binary.
     env = os.environ.copy()
-    for name in ("PATINA_COMPILED_UI", "PATINA_LINUX_RELEASE_HOST", "PATINA_ANDROID_MIXED_UI"):
+    for name in ("PATINA_COMPILED_UI", "PATINA_LINUX_RELEASE_HOST", "PATINA_MACOS_RELEASE_HOST", "PATINA_ANDROID_MIXED_UI"):
         env.pop(name, None)
     # Never read the application's ordinary release path. Another build can
     # replace its executable after Cargo exits but before we take the snapshot.

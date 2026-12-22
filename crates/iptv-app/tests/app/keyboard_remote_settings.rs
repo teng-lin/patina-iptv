@@ -94,10 +94,7 @@ fn keys_page(app: &mut Headless, page: &str, edit: &str) {
     if crate::headless::mixed_settings_active() {
         step(app.wait_for_within("id:tsx-settings >> id:active-page-remote", WAIT));
     }
-    step(app.wait_for_within(
-        &crate::headless::settings_row_selector("remote.customize", edit),
-        WAIT,
-    ));
+    step(app.wait_for_settings_row("remote.customize", edit, "button"));
     assert!(shows(app, SEEK_KEYS), "the seek keys are here");
     assert!(shows(app, "text:Channel number pause"));
     assert!(!shows(app, "text:Changed keys"), "summed up by the editor");
@@ -182,10 +179,7 @@ fn a_touch_only_phone_has_no_keys_page() {
     // Replay jumps remain available under Advanced without connected keys.
     assert!(shows(app, ADVANCED), "{listed:?}");
     step(app.open_settings_page("advanced", "Advanced"));
-    step(app.wait_for(&crate::headless::settings_row_selector(
-        "catchup.forward_step",
-        "Fast-forward jumps",
-    )));
+    step(app.wait_for_settings_row("catchup.forward_step", "Fast-forward jumps", "button"));
     assert!(!shows(app, AUTOPLAY));
     assert!(!shows(app, "text:Wait before tuning"));
 }
@@ -199,8 +193,6 @@ fn handheld_replay_jumps_are_editable_in_advanced_without_connected_keys() {
     let path = fixture.path.with_file_name("settings.json");
     let app = &mut fixture.app;
     let editor = crate::headless::settings_editor_selector();
-    let plus = crate::headless::settings_editor_button_selector("plus", "+");
-    let keep = crate::headless::settings_editor_button_selector("save", "Keep");
     device_signals::report(app, "phone", false, false);
     open_settings(app);
     for (form, size, forward_ms, rewind_ms) in [
@@ -215,24 +207,18 @@ fn handheld_replay_jumps_are_editable_in_advanced_without_connected_keys() {
             assert!(!shows(app, &format!("text:{label}")), "{form}: {label}");
         }
         step(app.open_settings_page("advanced", "Advanced"));
-        step(app.wait_for(&crate::headless::settings_row_selector(
-            "catchup.forward_step",
-            "Fast-forward jumps",
-        )));
-        step(app.wait_for(&crate::headless::settings_row_selector(
-            "catchup.rewind_step",
-            "Rewind jumps",
-        )));
+        step(app.wait_for_settings_row("catchup.forward_step", "Fast-forward jumps", "button"));
+        step(app.wait_for_settings_row("catchup.rewind_step", "Rewind jumps", "button"));
         assert!(!shows(app, "text:Time bar jumps"), "{form}");
         assert!(!shows(app, AUTOPLAY), "{form}");
         for (key, label) in [
             ("catchup.forward_step", "Fast-forward jumps"),
             ("catchup.rewind_step", "Rewind jumps"),
         ] {
-            step(app.press(&crate::headless::settings_row_selector(key, label)));
+            step(app.press_settings_row(key, label, "button"));
             step(app.wait_for(editor));
-            step(app.press(&plus));
-            step(app.press(&keep));
+            step(app.press_settings_editor_button("plus", "+"));
+            step(app.press_settings_editor_button("save", "Keep"));
             step(app.wait_for_gone(editor, WAIT));
         }
         personalization::saved_settings(app, &path, |s| {
@@ -536,6 +522,10 @@ fn tv_remote_dpad_repeat_focus_choice_and_back_in_settings() {
     if mixed {
         step(app.wait_for_within("id:tsx-settings >> id:active-option-2", WAIT));
         step(app.wait_for_within("id:tsx-settings >> id:focused-option-2", WAIT));
+        step(app.wait_for_within(
+            "id:tsx-settings >> id:settings-editor >> role:option[Blue]",
+            WAIT,
+        ));
     } else {
         step(app.wait_for_within("id:settings-editor >> text:/Blue/", WAIT));
     }
@@ -550,7 +540,7 @@ fn tv_remote_dpad_repeat_focus_choice_and_back_in_settings() {
             WAIT,
             |screen| {
                 screen
-                    .layout("id:tsx-settings >> id:focused-option-15")
+                    .layout("id:tsx-settings >> id:focused-option-15 >> text:/Yellow/")
                     .ok()
                     .flatten()
                     .is_some_and(|item| {
@@ -582,6 +572,7 @@ fn tv_remote_dpad_repeat_focus_choice_and_back_in_settings() {
     //    on Appearance with Accent color still Blue.
     step(app.back());
     if mixed {
+        step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", WAIT));
         step(app.wait_for_gone("id:tsx-settings >> id:option-0", WAIT));
         step(app.wait_for_within(
             "id:tsx-settings >> id:row-appearance.accent >> text:Blue",
@@ -601,19 +592,31 @@ fn tv_remote_dpad_repeat_focus_choice_and_back_in_settings() {
     step(app.remote_tap(RemoteKey::Ok));
     if mixed {
         step(app.wait_for_within("id:tsx-settings >> id:active-option-2", WAIT));
+        step(app.wait_for_within(
+            "id:tsx-settings >> id:settings-editor >> role:option[Blue]",
+            WAIT,
+        ));
     } else {
         step(app.wait_for_within("id:settings-editor >> text:/Blue/", WAIT));
     }
     repeat_remote(app, RemoteKey::Up, 1);
     if mixed {
         step(app.wait_for_within("id:tsx-settings >> id:focused-option-0", WAIT));
+        step(app.wait_for_within(
+            "id:tsx-settings >> id:settings-editor >> role:option[Amber]",
+            WAIT,
+        ));
         assert!(
-            visible_in_viewport(app, "id:tsx-settings >> id:focused-option-0"),
+            visible_in_viewport(
+                app,
+                "id:tsx-settings >> id:focused-option-0 >> text:/Amber/"
+            ),
             "Amber option must be visible in TV viewport"
         );
     }
     step(app.remote_tap(RemoteKey::Ok));
     if mixed {
+        step(app.wait_for_gone("id:tsx-settings >> id:settings-editor", WAIT));
         step(app.wait_for_gone("id:tsx-settings >> id:option-0", WAIT));
         step(app.wait_for_within(
             "id:tsx-settings >> id:row-appearance.accent >> text:Amber",

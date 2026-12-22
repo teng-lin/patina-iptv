@@ -184,7 +184,7 @@ pub struct MixedRootProps {
     pub render_play_bar_header:
         Prop<Option<Renderer<crate::playback::play_bar::info::PlayBarHeaderFrame>>>,
     pub render_settings: Prop<Option<Renderer<SettingsSurface>>>,
-    /// Mobile entries only acquire a Settings frame for the primary surface.
+    /// Mobile entries bind Settings and surface-indexed slots only on the primary surface.
     pub primary_settings_only: Prop<Option<bool>>,
     #[cfg(feature = "mixed-screens")]
     pub render_backup: Prop<Option<Renderer<backup_view::model::BackupFrame>>>,
@@ -331,8 +331,12 @@ mod screens_renderers;
 mod screens {
     use super::*;
 
-    #[component]
-    pub(super) fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
+    const REQUIRE_DESKTOP_PIP: bool = cfg!(patina_embedded_ui) && crate::host::DESKTOP;
+
+    pub(super) fn missing_bindings(
+        props: &MixedRootProps,
+        require_desktop_pip: bool,
+    ) -> Vec<&'static str> {
         macro_rules! collect_missing {
             ($( $group:ident { $( $field:ident => ($prop:literal, $marker:literal), )* })*) => {
                 [
@@ -345,7 +349,21 @@ mod screens {
             };
         }
 
-        let missing = screens_renderers::required_screens_renderers!(collect_missing);
+        let mut missing = screens_renderers::required_screens_renderers!(collect_missing);
+        if require_desktop_pip {
+            if props.render_pip_controls.get_untracked().is_none() {
+                missing.push("renderPipControls");
+            }
+            if props.supports_pip_sound_badge.get_untracked() != Some(true) {
+                missing.push("supportsPipSoundBadge");
+            }
+        }
+        missing
+    }
+
+    #[component]
+    pub(super) fn MixedRoot(props: MixedRootProps) -> impl IntoElement {
+        let missing = missing_bindings(&props, REQUIRE_DESKTOP_PIP);
         if missing.is_empty() {
             return mount_root(props).into_element();
         }
@@ -387,6 +405,17 @@ mod screens {
     }
 }
 
+fn install_root_props(props: MixedRootProps) {
+    let host = global::<Option<MixedRootProps>>();
+    let installed = props.clone();
+    host.set(Some(props));
+    cleanup(move || {
+        if host.with_untracked(|current| current.as_ref() == Some(&installed)) {
+            host.set(None);
+        }
+    });
+}
+
 fn mount_root(props: MixedRootProps) -> impl IntoElement {
     #[cfg(feature = "mixed-screens")]
     provide_context(crate::screens::cast_pairing::CastPairingSlot(
@@ -412,8 +441,7 @@ fn mount_root(props: MixedRootProps) -> impl IntoElement {
             )
         },
     ));
-    global::<Option<MixedRootProps>>().set(Some(props));
-    cleanup(|| global::<Option<MixedRootProps>>().set(None));
+    install_root_props(props);
     crate::shell::app::app_content()
 }
 
@@ -668,25 +696,25 @@ pub(crate) use favorites::bind as bind_favorites;
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn favorites_slots(surface: usize) -> Option<crate::guide::fav_editor::FavoritesSlots> {
     use crate::guide::fav_editor::FavoritesSlots;
-    let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    Some(match surface {
-        0 => FavoritesSlots {
-            header: props.favorites_header,
-            menu: props.favorites_menu,
-        },
-        1 => FavoritesSlots {
-            header: props.peer_favorites_header,
-            menu: props.peer_favorites_menu,
-        },
-        2 => FavoritesSlots {
-            header: props.peer_favorites_header_2,
-            menu: props.peer_favorites_menu_2,
-        },
-        3 => FavoritesSlots {
-            header: props.peer_favorites_header_3,
-            menu: props.peer_favorites_menu_3,
-        },
-        _ => return None,
+    surface_slot(surface, |p| {
+        [
+            FavoritesSlots {
+                header: p.favorites_header,
+                menu: p.favorites_menu,
+            },
+            FavoritesSlots {
+                header: p.peer_favorites_header,
+                menu: p.peer_favorites_menu,
+            },
+            FavoritesSlots {
+                header: p.peer_favorites_header_2,
+                menu: p.peer_favorites_menu_2,
+            },
+            FavoritesSlots {
+                header: p.peer_favorites_header_3,
+                menu: p.peer_favorites_menu_3,
+            },
+        ]
     })
 }
 
@@ -710,17 +738,22 @@ pub(crate) use chooser::bind as bind_chooser;
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn chooser_slot(surface: usize, leave: bool) -> Option<Prop<Option<Slot>>> {
-    let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    Some(match (surface, leave) {
-        (0, false) => props.chooser_items,
-        (0, true) => props.leave_items,
-        (1, false) => props.peer_chooser_items,
-        (1, true) => props.peer_leave_items,
-        (2, false) => props.peer_chooser_items_2,
-        (2, true) => props.peer_leave_items_2,
-        (3, false) => props.peer_chooser_items_3,
-        (3, true) => props.peer_leave_items_3,
-        _ => return None,
+    surface_slot(surface, |p| {
+        if leave {
+            [
+                p.leave_items,
+                p.peer_leave_items,
+                p.peer_leave_items_2,
+                p.peer_leave_items_3,
+            ]
+        } else {
+            [
+                p.chooser_items,
+                p.peer_chooser_items,
+                p.peer_chooser_items_2,
+                p.peer_chooser_items_3,
+            ]
+        }
     })
 }
 
@@ -735,15 +768,10 @@ pub(crate) struct GuideRenderers {
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn guide_renderers(surface: usize) -> Option<GuideRenderers> {
-    if surface >= crate::playback::player::SURFACES {
-        return None;
-    }
-    global::<Option<MixedRootProps>>().with_untracked(|config| {
-        config.as_ref().map(|props| GuideRenderers {
-            header: props.render_guide_header,
-            ruler: props.render_guide_ruler,
-            empty: props.render_guide_empty,
-        })
+    surface_route(surface, |props| GuideRenderers {
+        header: props.render_guide_header,
+        ruler: props.render_guide_ruler,
+        empty: props.render_guide_empty,
     })
 }
 #[cfg(feature = "mixed-screens")]
@@ -779,20 +807,21 @@ pub(crate) use play_bar::bind as bind_play_bar;
 pub(crate) fn play_bar_controls(
     surface: usize,
 ) -> Option<crate::playback::play_bar::MixedControls> {
-    let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    let actions = [
-        props.play_bar,
-        props.peer_play_bar,
-        props.peer_play_bar_2,
-        props.peer_play_bar_3,
-    ]
-    .get(surface)
-    .copied()?;
-    Some(crate::playback::play_bar::MixedControls {
-        surface,
-        actions,
-        header: props.render_play_bar_header,
+    surface_slot(surface, |p| {
+        [
+            (p.play_bar, p.render_play_bar_header),
+            (p.peer_play_bar, p.render_play_bar_header),
+            (p.peer_play_bar_2, p.render_play_bar_header),
+            (p.peer_play_bar_3, p.render_play_bar_header),
+        ]
     })
+    .map(
+        |(actions, header)| crate::playback::play_bar::MixedControls {
+            surface,
+            actions,
+            header,
+        },
+    )
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -805,28 +834,15 @@ pub(crate) use player_panels::bind_status as bind_player_status;
 pub(crate) fn player_status_renderer(
     surface: usize,
 ) -> Option<crate::playback::player_panels::PlayerStatusRenderer> {
-    global::<Option<MixedRootProps>>().with_untracked(|config| {
-        let props = config.as_ref()?;
-        (surface == 0 || props.primary_settings_only.get_untracked() != Some(true))
-            .then_some(props.render_player_status)
-    })
+    surface_route(surface, |props| props.render_player_status)
 }
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn channel_preview_body(surface: usize) -> crate::kit::channel_preview::PreviewBody {
-    global::<Option<MixedRootProps>>().with_untracked(|config| {
-        config
-            .as_ref()
-            .filter(|props| {
-                surface == 0 || props.primary_settings_only.get_untracked() != Some(true)
-            })
-            .map_or_else(Default::default, |props| {
-                crate::kit::channel_preview::PreviewBody::mixed(
-                    surface,
-                    props.render_channel_preview,
-                )
-            })
+    surface_route(surface, |props| {
+        crate::kit::channel_preview::PreviewBody::mixed(surface, props.render_channel_preview)
     })
+    .unwrap_or_default()
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -844,14 +860,10 @@ pub(crate) fn pip_controls_renderer() -> Option<crate::playback::pip_window::Pip
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn player_info_body(surface: usize) -> crate::playback::player_panels::InfoBody {
     use crate::playback::player_panels::InfoBody;
-    global::<Option<MixedRootProps>>().with_untracked(|config| match config.as_ref() {
-        Some(props)
-            if surface == 0 || props.primary_settings_only.get_untracked() != Some(true) =>
-        {
-            InfoBody::mixed(surface, props.render_player_info)
-        }
-        _ => InfoBody::default(),
+    surface_route(surface, |props| {
+        InfoBody::mixed(surface, props.render_player_info)
     })
+    .unwrap_or_default()
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use search::{SearchRenderers, bind as bind_search};
@@ -859,15 +871,14 @@ pub(crate) use settings::{bind, forward_text_ok};
 
 #[cfg(feature = "mixed-screens")]
 fn player_panel_slot(surface: usize) -> Option<Prop<Option<Slot>>> {
-    let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    [
-        props.player_panel,
-        props.peer_player_panel,
-        props.peer_player_panel_2,
-        props.peer_player_panel_3,
-    ]
-    .get(surface)
-    .copied()
+    surface_slot(surface, |p| {
+        [
+            p.player_panel,
+            p.peer_player_panel,
+            p.peer_player_panel_2,
+            p.peer_player_panel_3,
+        ]
+    })
 }
 
 #[cfg(feature = "mixed-screens")]
@@ -883,28 +894,43 @@ pub(crate) fn search_renderers() -> Option<SearchRenderers> {
     })
 }
 
+// Settings follows live renderer replacement. Other projections take a
+// snapshot at mount and subscribe only to their own slot after selection.
+fn tracked_surface_route<T>(surface: usize, pick: impl FnOnce(&MixedRootProps) -> T) -> Option<T> {
+    if surface >= crate::playback::player::SURFACES {
+        return None;
+    }
+    global::<Option<MixedRootProps>>().with(|config| {
+        let props = config.as_ref()?;
+        (surface == 0 || props.primary_settings_only.get() != Some(true)).then(|| pick(props))
+    })
+}
+
+#[cfg(any(feature = "mixed-screens", test))]
+fn surface_route<T>(surface: usize, pick: impl FnOnce(&MixedRootProps) -> T) -> Option<T> {
+    untracked(|| tracked_surface_route(surface, pick))
+}
+
 #[cfg(feature = "mixed-screens")]
 fn primary_slot(
     surface: usize,
-    pick: impl FnOnce(MixedRootProps) -> Prop<Option<Slot>>,
+    pick: impl FnOnce(&MixedRootProps) -> Prop<Option<Slot>>,
 ) -> Option<Prop<Option<Slot>>> {
-    (surface == 0)
-        .then(|| global::<Option<MixedRootProps>>().get_untracked().map(pick))
-        .flatten()
+    (surface == 0).then(|| surface_route(0, pick)).flatten()
 }
 
 #[cfg(feature = "mixed-screens")]
-fn surface_slot<T>(surface: usize, pick: impl FnOnce(MixedRootProps) -> [T; 4]) -> Option<T> {
-    let slots = pick(global::<Option<MixedRootProps>>().get_untracked()?);
-    slots.into_iter().nth(surface)
+fn surface_slot<T>(
+    surface: usize,
+    pick: impl FnOnce(&MixedRootProps) -> [T; crate::playback::player::SURFACES],
+) -> Option<T> {
+    surface_route(surface, pick)?.into_iter().nth(surface)
 }
 
-pub(crate) fn settings_renderer(surface: usize) -> Option<Prop<Option<Renderer<SettingsSurface>>>> {
-    global::<Option<MixedRootProps>>().with_untracked(|config| {
-        let props = config.as_ref()?;
-        (surface == 0 || props.primary_settings_only.get_untracked() != Some(true))
-            .then_some(props.render_settings)
-    })
+pub(crate) fn tracked_settings_renderer(
+    surface: usize,
+) -> Option<Prop<Option<Renderer<SettingsSurface>>>> {
+    tracked_surface_route(surface, |props| props.render_settings)
 }
 #[cfg(feature = "mixed-screens")]
 pub(crate) use sports::bind as bind_sports;
@@ -1038,31 +1064,22 @@ pub(crate) fn vod_browse_renderer() -> Option<Prop<Option<Renderer<vod::VodBrows
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn updates_lab_enabled() -> bool {
-    global::<Option<MixedRootProps>>()
-        .get_untracked()
-        .is_some_and(|props| {
-            [
-                props.updates,
-                props.peer_updates,
-                props.peer_updates_2,
-                props.peer_updates_3,
-            ]
-            .into_iter()
-            .any(|slot| slot.get_untracked().is_some())
-        })
+    (0..crate::playback::player::SURFACES)
+        .filter_map(updates_slot)
+        .any(|updates| updates.slot.get_untracked().is_some())
 }
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) fn updates_slot(surface: usize) -> Option<crate::screens::updates_view::UpdatesSlot> {
-    let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    let slot = match surface {
-        0 => props.updates,
-        1 => props.peer_updates,
-        2 => props.peer_updates_2,
-        3 => props.peer_updates_3,
-        _ => return None,
-    };
-    Some(crate::screens::updates_view::UpdatesSlot {
+    surface_slot(surface, |p| {
+        [
+            p.updates,
+            p.peer_updates,
+            p.peer_updates_2,
+            p.peer_updates_3,
+        ]
+    })
+    .map(|slot| crate::screens::updates_view::UpdatesSlot {
         surface,
         slot,
         bind: updates::bind,
@@ -1076,14 +1093,9 @@ pub(crate) fn toast(
     placement: impl Fn() -> crate::kit::toast::Placement + Copy + 'static,
     allowed: impl Fn(bool) -> bool + Copy + 'static,
 ) -> Option<AnyElement> {
-    let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    let slot = match surface {
-        0 => props.toast,
-        1 => props.peer_toast,
-        2 => props.peer_toast_2,
-        3 => props.peer_toast_3,
-        _ => return None,
-    };
+    let slot = surface_slot(surface, |p| {
+        [p.toast, p.peer_toast, p.peer_toast_2, p.peer_toast_3]
+    })?;
     slot.get_untracked()?;
     Some(notifications::toast(
         slot, surface, state, placement, allowed,
@@ -1140,34 +1152,29 @@ pub(crate) fn organization_slots(
     surface: usize,
 ) -> Option<crate::library_ui::organization_view::OrganizationSlots> {
     use crate::library_ui::organization_view::OrganizationSlots;
-    let props = global::<Option<MixedRootProps>>().get_untracked()?;
-    let (header, controls, modal) = match surface {
-        0 => (
-            props.organization_header,
-            props.organization_controls,
-            props.organization_modal,
-        ),
-        1 => (
-            props.peer_organization_header,
-            props.peer_organization_controls,
-            props.peer_organization_modal,
-        ),
-        2 => (
-            props.peer_organization_header_2,
-            props.peer_organization_controls_2,
-            props.peer_organization_modal_2,
-        ),
-        3 => (
-            props.peer_organization_header_3,
-            props.peer_organization_controls_3,
-            props.peer_organization_modal_3,
-        ),
-        _ => return None,
-    };
-    Some(OrganizationSlots {
-        header,
-        controls,
-        modal,
+    surface_slot(surface, |p| {
+        [
+            OrganizationSlots {
+                header: p.organization_header,
+                controls: p.organization_controls,
+                modal: p.organization_modal,
+            },
+            OrganizationSlots {
+                header: p.peer_organization_header,
+                controls: p.peer_organization_controls,
+                modal: p.peer_organization_modal,
+            },
+            OrganizationSlots {
+                header: p.peer_organization_header_2,
+                controls: p.peer_organization_controls_2,
+                modal: p.peer_organization_modal_2,
+            },
+            OrganizationSlots {
+                header: p.peer_organization_header_3,
+                controls: p.peer_organization_controls_3,
+                modal: p.peer_organization_modal_3,
+            },
+        ]
     })
 }
 
@@ -1254,5 +1261,279 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[cfg(feature = "mixed-screens")]
+    #[test]
+    fn desktop_pip_gate_requires_renderer_and_sound_badge_only_when_strict_desktop() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (owner, ()) = nsh_core::element::create_root(|| {
+            let empty = MixedRootProps::default();
+            let optional_missing = screens::missing_bindings(&empty, false);
+            assert!(
+                !optional_missing.contains(&"renderPipControls"),
+                "mobile/optional hosts must not require renderPipControls"
+            );
+            assert!(
+                !optional_missing.contains(&"supportsPipSoundBadge"),
+                "mobile/optional hosts must not require supportsPipSoundBadge"
+            );
+
+            let strict_missing = screens::missing_bindings(&empty, true);
+            assert!(strict_missing.contains(&"renderPipControls"));
+            assert!(strict_missing.contains(&"supportsPipSoundBadge"));
+
+            let badge_false = MixedRootProps {
+                supports_pip_sound_badge: Prop::from(Some(false)),
+                ..Default::default()
+            };
+            let false_missing = screens::missing_bindings(&badge_false, true);
+            assert!(false_missing.contains(&"renderPipControls"));
+            assert!(false_missing.contains(&"supportsPipSoundBadge"));
+
+            let badge_true = MixedRootProps {
+                supports_pip_sound_badge: Prop::from(Some(true)),
+                ..Default::default()
+            };
+            let only_renderer_missing = screens::missing_bindings(&badge_true, true);
+            assert!(only_renderer_missing.contains(&"renderPipControls"));
+            assert!(!only_renderer_missing.contains(&"supportsPipSoundBadge"));
+        });
+        owner.dispose();
+    }
+
+    #[test]
+    fn surface_route_enforces_bounds_and_primary_settings_only() {
+        use crate::playback::player::SURFACES;
+        use nsh_core::element::Runtime;
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+
+        // Unmounted root yields None for all surfaces.
+        global::<Option<MixedRootProps>>().set(None);
+        assert!(tracked_settings_renderer(0).is_none());
+        #[cfg(feature = "mixed-screens")]
+        {
+            assert!(player_status_renderer(0).is_none());
+            assert!(guide_renderers(0).is_none());
+            assert!(rail_slot(0).is_none());
+            assert!(favorites_slots(0).is_none());
+            assert!(chooser_slot(0, false).is_none());
+            assert!(play_bar_controls(0).is_none());
+            assert!(player_panel_slot(0).is_none());
+            assert!(guide_sources_slots(0).is_none());
+            assert!(updates_slot(0).is_none());
+            assert!(organization_slots(0).is_none());
+            assert!(device_sync_slot(0).is_none());
+        }
+
+        // Desktop mode (primary_settings_only = None / Some(false)): 0..SURFACES allowed,
+        // out-of-bounds rejected without panicking.
+        for primary_only in [None, Some(false)] {
+            global::<Option<MixedRootProps>>().set(Some(MixedRootProps {
+                primary_settings_only: Prop::from(primary_only),
+                ..Default::default()
+            }));
+            for surface in 0..SURFACES {
+                assert!(tracked_settings_renderer(surface).is_some());
+                #[cfg(feature = "mixed-screens")]
+                {
+                    assert!(player_status_renderer(surface).is_some());
+                    assert!(guide_renderers(surface).is_some());
+                    assert!(rail_slot(surface).is_some());
+                    assert!(favorites_slots(surface).is_some());
+                    assert!(chooser_slot(surface, false).is_some());
+                    assert!(chooser_slot(surface, true).is_some());
+                    assert!(play_bar_controls(surface).is_some());
+                    assert!(player_panel_slot(surface).is_some());
+                    assert!(guide_sources_slots(surface).is_some());
+                    assert!(updates_slot(surface).is_some());
+                    assert!(organization_slots(surface).is_some());
+                    assert_eq!(device_sync_slot(surface).is_some(), surface == 0);
+                }
+            }
+            for oob in [SURFACES, SURFACES + 1, usize::MAX] {
+                assert!(tracked_settings_renderer(oob).is_none());
+                #[cfg(feature = "mixed-screens")]
+                {
+                    assert!(player_status_renderer(oob).is_none());
+                    assert!(guide_renderers(oob).is_none());
+                    assert!(rail_slot(oob).is_none());
+                    assert!(favorites_slots(oob).is_none());
+                    assert!(chooser_slot(oob, false).is_none());
+                    assert!(play_bar_controls(oob).is_none());
+                    assert!(player_panel_slot(oob).is_none());
+                    assert!(guide_sources_slots(oob).is_none());
+                    assert!(updates_slot(oob).is_none());
+                    assert!(organization_slots(oob).is_none());
+                    assert!(device_sync_slot(oob).is_none());
+                }
+            }
+        }
+
+        // Primary-only mode (mobile): surface 0 allowed, peer surfaces 1..SURFACES rejected.
+        global::<Option<MixedRootProps>>().set(Some(MixedRootProps {
+            primary_settings_only: Prop::from(Some(true)),
+            ..Default::default()
+        }));
+        assert!(tracked_settings_renderer(0).is_some());
+        #[cfg(feature = "mixed-screens")]
+        {
+            assert!(player_status_renderer(0).is_some());
+            assert!(guide_renderers(0).is_some());
+            assert!(rail_slot(0).is_some());
+            assert!(favorites_slots(0).is_some());
+            assert!(chooser_slot(0, false).is_some());
+            assert!(play_bar_controls(0).is_some());
+            assert!(player_panel_slot(0).is_some());
+            assert!(guide_sources_slots(0).is_some());
+            assert!(updates_slot(0).is_some());
+            assert!(organization_slots(0).is_some());
+            assert!(device_sync_slot(0).is_some());
+        }
+        for peer in 1..=SURFACES {
+            assert!(tracked_settings_renderer(peer).is_none());
+            #[cfg(feature = "mixed-screens")]
+            {
+                assert!(player_status_renderer(peer).is_none());
+                assert!(guide_renderers(peer).is_none());
+                assert!(rail_slot(peer).is_none());
+                assert!(favorites_slots(peer).is_none());
+                assert!(chooser_slot(peer, false).is_none());
+                assert!(play_bar_controls(peer).is_none());
+                assert!(player_panel_slot(peer).is_none());
+                assert!(guide_sources_slots(peer).is_none());
+                assert!(updates_slot(peer).is_none());
+                assert!(organization_slots(peer).is_none());
+                assert!(device_sync_slot(peer).is_none());
+            }
+        }
+
+        global::<Option<MixedRootProps>>().set(None);
+    }
+
+    #[test]
+    fn surface_route_reads_untracked() {
+        use nsh_core::element::{Runtime, create_root};
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        global::<Option<MixedRootProps>>().set(Some(MixedRootProps::default()));
+
+        let runs = Rc::new(Cell::new(0usize));
+        let (owner, memo) = create_root({
+            let runs = Rc::clone(&runs);
+            move || {
+                computed(move || {
+                    runs.set(runs.get() + 1);
+                    surface_route(1, |_| ()).is_some()
+                })
+            }
+        });
+
+        assert!(memo.get());
+        assert_eq!(runs.get(), 1);
+
+        // Mutating MixedRootProps must not re-trigger the untracked memo,
+        // while a direct call immediately observes the updated route.
+        global::<Option<MixedRootProps>>().set(Some(MixedRootProps {
+            primary_settings_only: Prop::from(Some(true)),
+            ..Default::default()
+        }));
+        assert!(memo.get());
+        assert_eq!(runs.get(), 1);
+        assert!(surface_route(1, |_| ()).is_none());
+
+        global::<Option<MixedRootProps>>().set(None);
+        owner.dispose();
+    }
+
+    #[test]
+    fn mount_root_cleanup_clears_owned_props_on_dispose() {
+        use nsh_core::element::{Runtime, create_root};
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+
+        let (owner, props) = create_root(|| {
+            let props = MixedRootProps::default();
+            install_root_props(props.clone());
+            props
+        });
+
+        assert_eq!(tracked_settings_renderer(0), Some(props.render_settings));
+        owner.dispose();
+        assert!(global::<Option<MixedRootProps>>().get_untracked().is_none());
+        assert!(tracked_settings_renderer(0).is_none());
+    }
+
+    #[test]
+    fn mount_root_late_cleanup_keeps_overlapping_successor_props() {
+        use nsh_core::element::{Runtime, create_root};
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+
+        let (owner_a, props_a) = create_root(|| {
+            let props = MixedRootProps {
+                primary_settings_only: Prop::from(Some(false)),
+                ..Default::default()
+            };
+            install_root_props(props.clone());
+            props
+        });
+        let (owner_b, props_b) = create_root(|| {
+            let props = MixedRootProps {
+                primary_settings_only: Prop::from(Some(true)),
+                ..Default::default()
+            };
+            install_root_props(props.clone());
+            props
+        });
+
+        assert_ne!(props_a, props_b);
+        assert_eq!(tracked_settings_renderer(0), Some(props_b.render_settings));
+        assert!(tracked_settings_renderer(1).is_none());
+
+        // Disposing the superseded root must not clear the surviving successor.
+        owner_a.dispose();
+        assert_eq!(
+            global::<Option<MixedRootProps>>().get_untracked(),
+            Some(props_b.clone())
+        );
+        assert_eq!(tracked_settings_renderer(0), Some(props_b.render_settings));
+        assert!(tracked_settings_renderer(1).is_none());
+
+        // Disposing the active successor clears the global root props.
+        owner_b.dispose();
+        assert!(global::<Option<MixedRootProps>>().get_untracked().is_none());
+        assert!(tracked_settings_renderer(0).is_none());
+    }
+
+    #[test]
+    fn mount_root_successor_dispose_then_older_dispose_stays_clear() {
+        use nsh_core::element::{Runtime, create_root};
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+
+        let (owner_a, _) = create_root(|| {
+            install_root_props(MixedRootProps::default());
+        });
+        let (owner_b, props_b) = create_root(|| {
+            let props = MixedRootProps::default();
+            install_root_props(props.clone());
+            props
+        });
+
+        assert_eq!(tracked_settings_renderer(0), Some(props_b.render_settings));
+        owner_b.dispose();
+        assert!(global::<Option<MixedRootProps>>().get_untracked().is_none());
+        owner_a.dispose();
+        assert!(global::<Option<MixedRootProps>>().get_untracked().is_none());
     }
 }

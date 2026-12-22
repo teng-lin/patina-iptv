@@ -163,10 +163,12 @@
       "status": "parity-covered",
       "gating": "always-offered",
       "rust_workflows": [
-        "keyboard_remote_settings::handheld_replay_jumps_are_editable_in_advanced_without_connected_keys"
+        "keyboard_remote_settings::handheld_replay_jumps_are_editable_in_advanced_without_connected_keys",
+        "device_settings::frame_rate_matching_is_an_android_tv_advanced_row_that_says_when_the_tv_forbids_it"
       ],
       "mixed_workflows": [
         "keyboard_remote_settings::handheld_replay_jumps_are_editable_in_advanced_without_connected_keys",
+        "device_settings::frame_rate_matching_is_an_android_tv_advanced_row_that_says_when_the_tv_forbids_it",
         "desktop_workflows::mixed_settings_pages_route_other_and_cancel_vpn_import"
       ],
       "known_gaps": [

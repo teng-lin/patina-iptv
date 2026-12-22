@@ -1884,6 +1884,11 @@ class ScopedCiInputs(unittest.TestCase):
         self.assertEqual((plan["macos_host"], plan["macos_app"]), ("host", True))
         self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
 
+    def test_mixed_settings_smoke_runner_selects_only_host_lane(self):
+        plan = v.select(["tools/ci/mixed-settings-smoke.py", "tools/ci/test-mixed-settings-smoke.py"])
+        self.assertEqual([lane for lane in v.LANES if plan[lane]], ["host"])
+        self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
+
     def test_scoped_inputs_with_any_other_ci_input_select_every_pr_lane(self):
         for other in ("tools/ci/apt-install.sh", ".github/workflows/validation.yml", "tools/ci/pins.py"):
             for scoped in v.SCOPED_CI:
@@ -1898,11 +1903,13 @@ class ScopedCiInputs(unittest.TestCase):
         # Every workflow or script naming the cargo check runner belongs to a scoped lane,
         # the helpers (planner, candidates, the flaky ledger's log parser, whose tests the
         # helpers job runs for any change) or the runner's own entry points.
+        # The Linux host lane consumes the harness manifest for the Settings smoke.
         users = subprocess.check_output(["git", "grep", "-l", "check-plan.py", "--", ".github", "tools", "hosts"],
                                         cwd=v.ROOT, text=True).split()
         expected = {".github/workflows/ci.yml", ".github/workflows/package-check.yml", ".github/workflows/windows.yml",
                     "tools/build-windows.ps1", "tools/check.sh", "tools/ci/coverage.sh", "tools/ci/dependency-candidate.py",
-                    "tools/ci/release-candidate.py", "tools/ci/validation-plan.py", "tools/ci/flaky-ledger.py"}
+                    "tools/ci/release-candidate.py", "tools/ci/validation-plan.py", "tools/ci/flaky-ledger.py",
+                    "tools/ci/mixed-settings-smoke.py"}
         self.assertLessEqual({path for path in users if not re.search(r"(^|/)test[-_]", path)}, expected,
                              "a new consumer of check-plan.py: extend SCOPED_CI or drop the scope")
 

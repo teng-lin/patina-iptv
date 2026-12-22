@@ -27,6 +27,7 @@ GTK_LIFECYCLE = "native_gtk_player_shares_pip_frames_and_recreates_only_after_co
 GTK_BACK_INPUT = "native_back_keys_and_button_go_back_in_the_main_window"
 WAYLAND_CADENCE = "native_wayland_video_keeps_up_with_60hz_presentation"
 COVERAGE_FEATURES = "iptv-runtime/test-support,iptv-app/test-support"
+MIXED_APP_FEATURES = "iptv-runtime/test-support,iptv-app/mixed-pilot"
 WASM_CLIPPY = ("cargo", "clippy", "--locked", "--target", "wasm32-unknown-unknown", "--", "-D", "warnings")
 PERFORMANCE_HARNESSES = {"app", "native_player"}
 # CI can run the plan as two parallel parts. The app part owns iptv-app's two
@@ -63,7 +64,8 @@ MACOS_APP_PART_STEPS = ("app-tests", *APP_STACK_LINTS, "busy-guide-navigation", 
 WINDOWS_APP_PART_STEPS = (*MACOS_APP_PART_STEPS[:1], "busy-guide-navigation", "busy-store-reader", "app-build")
 # Linux, in plan order. app-build stays the last step: test-support builds must never replace the final
 # production configuration.
-APP_PART_STEPS = ("app-tests", *STORE_WASM_STEPS, *APP_STACK_LINTS, "runtime-portable-tests", "busy-guide-navigation",
+APP_PART_STEPS = ("app-tests", "preview-source-tests", *STORE_WASM_STEPS, *APP_STACK_LINTS, "runtime-portable-tests",
+                  "busy-guide-navigation",
                   "busy-store-reader", "workspace-rustdoc", "native-gtk-lifecycle", "native-gtk-back-input", "app-build")
 HARNESS_STEPS = ("workspace-tests", "app-tests")
 # Source-scanning tests inspect repository files and have no host-specific code;
@@ -179,6 +181,15 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
         raise ValueError("plan parts split the pr, full and Windows native tiers only")
     workspace = package_args(workspace_crates(root))
     test_args = ["--locked", "--features", COVERAGE_FEATURES, *workspace]
+    # Linux's split app job compiles the app harnesses once with mixed-pilot
+    # (a strict superset of test-support) so the TSX Settings smoke reuses the
+    # exact app binary without a second iptv-app build. Default app-tests still
+    # runs with PATINA_MIXED_BUNDLE unset, preserving all native-only coverage.
+    app_harness_args = (
+        ["--locked", "--features", MIXED_APP_FEATURES, *workspace]
+        if host == "linux" and part == "app"
+        else test_args
+    )
     app_build = step("app-build", "cargo", "build", "--locked", "-p", "iptv-app", "--timings",
                      *(["--release"] if release else []))
     app_build_steps = [] if skip_app_build else [app_build]
@@ -234,7 +245,7 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
         harnesses = [argument for name in APP_HARNESSES for argument in ("--test", name)]
         binaries = [argument for name in tested_binaries(root) for argument in ("--bin", name)]
         tests = [
-            step("app-tests", "cargo", "test", *test_args, *harnesses, "--timings", "--", *app_test_options),
+            step("app-tests", "cargo", "test", *app_harness_args, *harnesses, "--timings", "--", *app_test_options),
             step("core-tests", "cargo", "test", *test_args, "--lib", *binaries, *others, "--timings",
                  "--", *workspace_test_options),
         ]
@@ -254,6 +265,10 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
         for crate in PORTABLE if host == "linux"
     )
     if host == "linux":
+        # Both preview examples include this module. One example owns the routine test run.
+        steps.append({**step("preview-source-tests", "cargo", "test", *app_harness_args,
+                             "--example", "guide_window_preview", "--", "--format=pretty", "preview_source::tests::"),
+                      "required_suites": ["preview_source::"]})
         # The web core crate built for WebAssembly.
         steps.append(step("web-core-wasm", "cargo", "build", "--locked", "-p", "iptv-web",
                           "--target", "wasm32-unknown-unknown"))
@@ -278,9 +293,9 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
         steps.append(step("runtime-portable-tests", "cargo", "test", "--locked", "-p", "iptv-runtime",
                           "--no-default-features", "--lib", "--", "--format=pretty"))
     steps.extend([
-        step("busy-guide-navigation", "cargo", "test", *test_args,
+        step("busy-guide-navigation", "cargo", "test", *app_harness_args,
              "--test", "app", LATENCY, "--", "--ignored", "--exact", "--format=pretty"),
-        step("busy-store-reader", "cargo", "test", *test_args,
+        step("busy-store-reader", "cargo", "test", *app_harness_args,
              "--test", "app", BUSY_READER, "--", "--ignored", "--exact", "--format=pretty"),
     ])
     if host == "linux":
@@ -289,11 +304,11 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
                       "env": {"RUSTDOCFLAGS": "-D warnings"}})
         steps.append(step("workspace-doctests", "cargo", "test", *test_args, "--doc", "--", "--format=pretty"))
         steps.append(step("native-gtk-lifecycle", sys.executable, "tools/ci/run-xvfb.py",
-                          "cargo", "test", *test_args, "--test", "native_player", GTK_LIFECYCLE,
+                          "cargo", "test", *app_harness_args, "--test", "native_player", GTK_LIFECYCLE,
                           "--", "--ignored", "--exact", "--format=pretty"))
         # Real X11 key and button events: the headless scenarios call Back directly.
         steps.append(step("native-gtk-back-input", sys.executable, "tools/ci/run-xvfb.py",
-                          "cargo", "test", *test_args, "--test", "native_player", GTK_BACK_INPUT,
+                          "cargo", "test", *app_harness_args, "--test", "native_player", GTK_BACK_INPUT,
                           "--", "--ignored", "--exact", "--format=pretty"))
     # Test-support builds must never replace the final production configuration.
     steps.extend(app_build_steps)

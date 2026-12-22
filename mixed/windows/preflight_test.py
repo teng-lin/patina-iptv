@@ -939,8 +939,7 @@ class WindowsPreflightTests(unittest.TestCase):
         pkg = (REPO_ROOT / "tools/package-windows.ps1").read_text(encoding="utf-8")
         for needle in (
             "$renderer = if (Test-Path Env:PATINA_WINDOWS_RENDERER) { $env:PATINA_WINDOWS_RENDERER } else { 'mixed-screens' }",
-            "if ($renderer -cnotin @('mixed-screens', 'rust'))",
-            "if (Test-Path Env:PATINA_COMPILED_UI)",
+            "validate_release_mode('Windows', sys.argv[1])",
             "if ($qualification -and $renderer -ceq 'rust')",
             "Stale Windows installer for another version exists in dist:",
             "Remove-Item -LiteralPath $targetInstaller -Force",
@@ -967,7 +966,7 @@ class WindowsPreflightTests(unittest.TestCase):
         for needle in (
             "[switch]$SignedInstaller",
             "$renderer = if (Test-Path Env:PATINA_WINDOWS_RENDERER) { $env:PATINA_WINDOWS_RENDERER } else { 'mixed-screens' }",
-            "if ($renderer -cnotin @('mixed-screens', 'rust'))",
+            "validate_release_mode('Windows', sys.argv[2], {})",
             "if ($ScreensArtifact -and $renderer -ceq 'rust')",
             "if ($SignedInstaller -and $ScreensArtifact)",
             "if ($renderer -ceq 'mixed-screens' -and !$SignedInstaller)",
@@ -983,6 +982,9 @@ class WindowsPreflightTests(unittest.TestCase):
 
         win_wf = (REPO_ROOT / ".github/workflows/windows-package-check.yml").read_text(encoding="utf-8")
         self.assertIn("if ($env:UI_MODE -eq 'native') { $env:PATINA_WINDOWS_RENDERER = 'rust' }", win_wf)
+        for key in ("PATINA_COMPILED_UI", "PATINA_LINUX_RELEASE_HOST", "PATINA_MACOS_RELEASE_HOST", "PATINA_ANDROID_MIXED_UI"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                preflight.validate_release_mode("Windows", "mixed-screens", {key: "1"})
 
 
 if __name__ == "__main__":

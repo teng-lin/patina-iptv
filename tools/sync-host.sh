@@ -14,12 +14,11 @@ case "$renderer" in
     app="$root/mixed/android/screens"
     runtime_dir="android-release"
     export PATINA_ANDROID_MIXED_UI=1
-    export PATINA_ANDROID_MIXED_SCREENS=1
     ;;
   rust)
     app="$root/crates/iptv-app"
     runtime_dir="android-rust-release"
-    unset PATINA_ANDROID_MIXED_UI PATINA_ANDROID_MIXED_SCREENS
+    unset PATINA_ANDROID_MIXED_UI
     ;;
   *)
     echo "unsupported PATINA_ANDROID_RENDERER=$renderer (expected mixed-screens or rust)" >&2

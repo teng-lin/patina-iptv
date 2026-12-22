@@ -1593,7 +1593,7 @@ export interface MixedRootProps extends ComponentHostProps {
   peerPlayBar3?: JSX.Element;
   renderPlayBarHeader?: (value: PlayBarHeaderFrame) => JSX.Element;
   renderSettings?: (value: SettingsSurface) => JSX.Element;
-  /** Mobile entries only acquire a Settings frame for the primary surface. */
+  /** Mobile entries bind Settings and surface-indexed slots only on the primary surface. */
   primarySettingsOnly?: boolean | null;
   renderBackup?: (value: BackupFrame) => JSX.Element;
   deviceSync?: JSX.Element;

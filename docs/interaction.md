@@ -66,8 +66,8 @@ The app tracks the last input used, not the device type.
   press records finger versus mouse, trackpad or pen; on desktop, mouse movement
   anywhere (and a sideways wheel in the guide) counts as Pointer, without moving
   focus. A remote's Back counts as a key. The main window starts in Touch on
-  phones and tablets (Android and iOS) and in Keys on TVs, desktops and
-  terminals; a separate desktop player window starts in Pointer. A tablet with a
+  phones and tablets (Android and iOS) and in Keys on TVs and desktops;
+  a separate desktop player window starts in Pointer. A tablet with a
   keyboard and mouse switches between modes as each is used.
 - **Now:** the first key after touch or a pointer moves focus onto a row on
   screen if the focused channel has scrolled out of view.
@@ -1060,7 +1060,7 @@ and focus on a live channel follows the clock to the program now on air.
 - **Now:** visible Back and Close follow the input mode on hosts with a remote
   Back key: a TV used by touch or a pointer shows them, and a remote key hides
   them again. Tablets and desktops always show them, keyboard users included.
-  The play bar shows a Back button except on TVs and terminals
+  The play bar shows a Back button except on TVs
   (`Ui::back_controls`). List editing keeps its host's model (dragging with Save
   and Cancel, or OK and the arrows) whichever input drives it.
 - **Now:** closing a chooser, menu, PIN prompt or settings screen restores focus

@@ -72,10 +72,8 @@ def resolve_build_plan(screens: bool = False, target_dir: Path | None = None, ro
     resolved_dir = (target_dir or default_dir).resolve()
     app_dir = root / ("mixed/android/screens" if screens else "mixed/android")
     return {
-        "screens": screens,
         "entry": SCREENS_ENTRY if screens else SETTINGS_ENTRY,
         "nsh_entry": SCREENS_NSH_ENTRY if screens else SETTINGS_ENTRY,
-        "app_dir": app_dir,
         "manifest": app_dir / "nsh.json",
         "bridge_cargo": app_dir / "bridge/Cargo.toml",
         "runner_dir": app_dir / ".nsh/rust-describe/android",
@@ -274,7 +272,7 @@ def find_dep_info(artifact_path: Path) -> Path:
     raise ValueError(f"Unable to locate .d dep-info beside {artifact_path}")
 
 
-def check_cargo_artifacts(jsonl_path: Path, expect_embedded_ui: bool = True, screens: bool = False):
+def check_cargo_artifacts(jsonl_path: Path, *, screens: bool = False):
     iptv_app = None
     nsh_android = None
     runner = None
@@ -326,7 +324,7 @@ def check_cargo_artifacts(jsonl_path: Path, expect_embedded_ui: bool = True, scr
     inputs = dep_info.read_text(encoding="utf-8").replace("\\", "/")
     for component in ("mixed", "device", "model/contract", "view", "editors"):
         present = f"/screens/settings_view/{component}.rs" in inputs
-        expected = True if not expect_embedded_ui else component not in ("view", "editors")
+        expected = component not in ("view", "editors")
         if present != expected:
             raise ValueError(
                 f"Unexpected Settings renderer dependency {component} "
@@ -432,8 +430,6 @@ def main():
         android_env = ndk_env(base_env)
         android_env["CARGO_TARGET_DIR"] = str(target_dir / "android")
         android_env["PATINA_ANDROID_MIXED_UI"] = "1"
-        if args.screens:
-            android_env["PATINA_ANDROID_MIXED_SCREENS"] = "1"
         jsonl = stage / "check.jsonl"
         with jsonl.open("wb") as log:
             subprocess.run(
@@ -454,7 +450,7 @@ def main():
                 env=android_env,
                 check=True,
             )
-        dep_info = check_cargo_artifacts(jsonl, expect_embedded_ui=True, screens=args.screens)
+        dep_info = check_cargo_artifacts(jsonl, screens=args.screens)
         shutil.copy2(stage / "bundle.js", target_dir / "bundle.js")
         shutil.copy2(stage / "bundle.nshc", target_dir / "bundle.nshc")
     label = "screens" if args.screens else "Settings-only"

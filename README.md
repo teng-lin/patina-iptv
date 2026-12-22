@@ -614,7 +614,7 @@ stop recording while playback continues.
 Record is offered where you stay with the capture until it ends: on Android TV
 and the desktops in the play bar, the program details and the Record key; on
 Android phones and tablets under the play bar's **More** and in the program
-menu. The iPad and the Samsung TV packages do not record. **Recordings** is in
+menu. The iPad does not record. **Recordings** is in
 the rail on Android TV and the desktops; on Android phones and tablets and on
 the iPad it appears once the library holds a recording. Before a capture starts
 Patina checks the 32 GiB library budget, the free space it needs (about 3.6 GB

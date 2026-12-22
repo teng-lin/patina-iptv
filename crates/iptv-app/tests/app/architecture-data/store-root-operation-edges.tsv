@@ -361,6 +361,7 @@ playback/pip.rs	root::player::surface
 playback/pip.rs	root::player::try_player
 playback/pip.rs	root::shared::settings_version
 playback/pip_window.rs	stores::pip::PipStore
+playback/pip_window/native.rs	stores::pip::PipStore
 playback/play_bar.rs	stores::play_bar::BackDestination
 playback/play_bar.rs	stores::play_bar::PlayBarCommand
 playback/play_bar.rs	stores::play_bar::PlayBarHooks
@@ -1520,6 +1521,7 @@ shell/app.rs	stores::window::WindowSet.search
 shell/app.rs	stores::window::WindowStores
 shell/app.rs	stores::wizard::WizardHooks
 shell/app.rs	stores::wizard::WizardStore
+shell/app/settings_route.rs	stores::settings_screen::SettingsStore
 shell/back.rs	root::cast::close_pairing
 shell/back.rs	root::channels_list::back
 shell/back.rs	root::channels_list::is_open

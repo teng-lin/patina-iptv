@@ -1,4 +1,5 @@
-import { cleanup, signal, Scroll, Text, View } from "nsh";
+import { editorIdentity } from "./editorIdentity";
+import { signal, Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
 
 import type { Command, Frame, Item, SettingsBridgeModule } from "./native";
@@ -11,15 +12,17 @@ import { revealAfterLayout } from "./SettingsPageView";
 // unmount (Back, cancel, close window, or navigating away).
 export function VpnLinkSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
   const read = () => props.read();
-  const input = signal(read().initial);
-  let live = true;
-  cleanup(() => {
-    live = false;
-  });
+  const opened = read();
+  const input = signal(opened.initial);
+  const matches = editorIdentity(opened);
+
+  const busy = () => read().commit === 0;
+  const scale = () => read().textFactor || 1;
+  const altBg = () => read().altBg || "#1B2631";
 
   function send(kind: "commit" | "dismiss", submit = false) {
     const p = read();
-    if (!live || p.form !== "vpn-link") return;
+    if (!matches(p)) return;
     const action = p[kind];
     if (!action) return;
     (submit ? props.api.submit : props.api.send)({
@@ -29,6 +32,12 @@ export function VpnLinkSheet(props: { read: () => Frame; api: SettingsBridgeModu
       action,
       input: kind === "commit" ? input() : "",
     });
+  }
+
+  function onChange(value: string) {
+    const p = read();
+    if (!matches(p) || p.commit === 0) return;
+    input.set(value);
   }
 
   return (
@@ -81,64 +90,57 @@ export function VpnLinkSheet(props: { read: () => Frame; api: SettingsBridgeModu
           <Input
             testID="vpn-link-input"
             accessibilityLabel={read().subject}
+            readonly={busy()}
             value={input()}
-            onChange={({ value }) => input.set(value)}
+            onChange={({ value }) => onChange(value)}
             onSubmit={() => send("commit", true)}
             style={{
               height: 48,
               color: PATINA_THEME.listText,
-              backgroundColor: read().altBg || "#1B2631",
+              backgroundColor: altBg(),
             }}
           />
-          {() => {
-            const p = read();
-            const scale = p.textFactor || 1;
-            const altBg = p.altBg || "#1B2631";
-            const busy = p.commit === 0;
-            return (
-              <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-                <View
-                  testID="vpn-link-cancel"
-                  accessible
-                  role="button"
-                  accessibilityLabel={p.cancel}
-                  onPress={() => send("dismiss")}
-                  style={{
-                    backgroundColor: altBg,
-                    padding: 10,
-                    borderRadius: SETTINGS_LAYOUT.rowRadius,
-                  }}
-                >
-                  <Text style={{ fontSize: 16 * scale, color: PATINA_THEME.listText }}>
-                    {p.cancel}
-                  </Text>
-                </View>
-                <View
-                  testID="vpn-link-submit"
-                  accessible
-                  role="button"
-                  accessibilityState={{ disabled: busy }}
-                  accessibilityLabel={p.save}
-                  disabled={busy}
-                  onPress={() => send("commit")}
-                  style={{
-                    backgroundColor: altBg,
-                    padding: 10,
-                    borderRadius: SETTINGS_LAYOUT.rowRadius,
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 16 * scale,
-                      color: busy ? PATINA_THEME.disabledText : PATINA_THEME.listText,
-                    }}
-                  >
-                    {p.save}
-                  </Text>
-                </View>
-              </View>
-            );
-          }}
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+            <View
+              testID="vpn-link-cancel"
+              accessible
+              role="button"
+              accessibilityLabel={read().cancel}
+              onPress={() => send("dismiss")}
+              style={{
+                backgroundColor: altBg(),
+                padding: 10,
+                borderRadius: SETTINGS_LAYOUT.rowRadius,
+              }}
+            >
+              <Text style={{ fontSize: 16 * scale(), color: PATINA_THEME.listText }}>
+                {read().cancel}
+              </Text>
+            </View>
+            <View
+              testID="vpn-link-submit"
+              accessible
+              role="button"
+              accessibilityState={{ disabled: busy() }}
+              accessibilityLabel={read().save}
+              disabled={busy()}
+              onPress={() => send("commit")}
+              style={{
+                backgroundColor: altBg(),
+                padding: 10,
+                borderRadius: SETTINGS_LAYOUT.rowRadius,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 16 * scale(),
+                  color: busy() ? PATINA_THEME.disabledText : PATINA_THEME.listText,
+                }}
+              >
+                {read().save}
+              </Text>
+            </View>
+          </View>
         </Scroll>
       </View>
     </View>

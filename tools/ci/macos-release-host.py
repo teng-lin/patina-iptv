@@ -119,12 +119,7 @@ def package_info(app, *, screens=False):
 
 
 def executable(app, name):
-    if not isinstance(name, str) or not name or Path(name).name != name or name in (".", ".."):
-        raise ValueError("Invalid macOS executable name")
-    path = app / "Contents/MacOS" / name
-    if path.is_symlink() or not path.is_file() or not os.access(path, os.X_OK):
-        raise ValueError(f"Missing regular executable: {path}")
-    return path
+    return executable_in_dir(app / "Contents/MacOS", name)
 
 
 def verify_image(binary, mode, bundle=None):

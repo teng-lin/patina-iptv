@@ -26,6 +26,9 @@
 //! closing it (Super+W, Alt+F4), stops its playback: the main window comes
 //! back on its guide, a player window closes.
 
+#[cfg(any(test, not(all(patina_embedded_ui, feature = "mixed-screens"))))]
+mod native;
+
 use crate::kit::facts::TouchHook;
 use crate::kit::i18n::tr;
 use crate::stores::pip::PipStore;
@@ -43,10 +46,8 @@ use nsh_core::desktop::{
 use nsh_core::element::desktop::{WindowRef, display};
 use nsh_core::prelude::*;
 
-use crate::kit::ui_kit::icons::{self, Icon};
-use crate::tint;
+use crate::kit::ui_kit::icons::Icon;
 
-const WHITE: u32 = 0xFFFFFF;
 /// Its distance from the display's usable edges where it can be placed.
 const MARGIN: f32 = 24.0;
 /// The smallest a compact window gets (points).
@@ -420,28 +421,19 @@ pub(crate) fn chrome(
             }
             #[cfg(not(feature = "mixed-screens"))]
             {
-                native_chrome(store, shown, touch)
+                native::chrome(store, shown, touch)
             }
         })
 }
 
-fn native_chrome(store: PipStore, shown: Signal<bool>, touch: TouchHook) -> impl IntoElement {
-    view()
-        .absolute()
-        .inset_0()
-        .pointer_events(PointerEvents::BoxNone)
-        .child(sound_badge(store))
-        .child(when(move || shown.get(), move || controls(store, touch)))
-}
-
 #[derive(Clone, Copy)]
-struct SoundBadge {
-    id: &'static str,
-    label: fn() -> &'static str,
-    icon: Icon,
+pub(super) struct SoundBadge {
+    pub(super) id: &'static str,
+    pub(super) label: fn() -> &'static str,
+    pub(super) icon: Icon,
 }
 
-fn sound_badge_state(store: PipStore) -> Option<SoundBadge> {
+pub(super) fn sound_badge_state(store: PipStore) -> Option<SoundBadge> {
     store.listen_choice().then(|| {
         if store.listen_sounding() {
             SoundBadge {
@@ -456,33 +448,6 @@ fn sound_badge_state(store: PipStore) -> Option<SoundBadge> {
                 icon: Icon::Muted,
             }
         }
-    })
-}
-
-/// A passive indication of whether the compact player is heard.
-fn sound_badge(store: PipStore) -> impl IntoElement {
-    dynamic(move || {
-        let badge = sound_badge_state(store)?;
-        Some(
-            view()
-                .test_id(badge.id)
-                .label(badge.label)
-                .absolute()
-                .left(px(8.0))
-                .bottom(px(8.0))
-                .w(px(24.0))
-                .h(px(24.0))
-                .rounded(px(12.0))
-                .items_center()
-                .justify_center()
-                .bg(tint(0x000000, 0x99))
-                .pointer_events(PointerEvents::None)
-                .child(
-                    svg(icons::src(badge.icon))
-                        .size(px(14.0))
-                        .text_color(rgb(WHITE)),
-                ),
-        )
     })
 }
 
@@ -530,144 +495,6 @@ fn clicked(
             drags.try_set(true);
         }
     });
-}
-
-/// Back to the window at the top left, close at the top right, the previous
-/// channel, play/pause and the next channel in the middle, Listen to this at
-/// the bottom right.
-fn controls(store: PipStore, touch: TouchHook) -> impl IntoElement {
-    let paused = move || store.paused();
-    view()
-        .absolute()
-        .inset_0()
-        .pointer_events(PointerEvents::BoxNone)
-        .bg(tint(0x000000, 0x40))
-        .child(
-            button(
-                "pip-back",
-                || tr("Back to the app"),
-                || Icon::BackToApp,
-                32.0,
-                move || {
-                    touch.notify();
-                    store.exit_back_to_app();
-                },
-            )
-            .absolute()
-            .top(px(8.0))
-            .left(px(8.0)),
-        )
-        .child(
-            button(
-                "pip-close",
-                || tr("Close"),
-                || Icon::Close,
-                32.0,
-                move || {
-                    touch.notify();
-                    store.exit_close();
-                },
-            )
-            .absolute()
-            .top(px(8.0))
-            .right(px(8.0)),
-        )
-        .child(when(
-            move || store.listen_choice() && !store.listen_heard(),
-            move || {
-                button(
-                    "pip-listen",
-                    || tr("Listen to this"),
-                    || Icon::Volume,
-                    32.0,
-                    move || store.listen_select(),
-                )
-                .absolute()
-                .bottom(px(8.0))
-                .right(px(8.0))
-            },
-        ))
-        .child(
-            view()
-                .absolute()
-                .inset_0()
-                .items_center()
-                .justify_center()
-                .flex_row()
-                .gap(px(16.0))
-                .pointer_events(PointerEvents::BoxNone)
-                .child(when(
-                    move || store.zappable(),
-                    move || {
-                        button(
-                            "pip-previous",
-                            || tr("Previous channel"),
-                            || Icon::ChannelPrevious,
-                            32.0,
-                            move || {
-                                touch.notify();
-                                store.zap(-1);
-                            },
-                        )
-                    },
-                ))
-                .child(button(
-                    "pip-play",
-                    move || {
-                        if paused() { tr("Play") } else { tr("Pause") }
-                    },
-                    move || if paused() { Icon::Play } else { Icon::Pause },
-                    48.0,
-                    move || {
-                        touch.notify();
-                        store.toggle_paused();
-                    },
-                ))
-                .child(when(
-                    move || store.zappable(),
-                    move || {
-                        button(
-                            "pip-next",
-                            || tr("Next channel"),
-                            || Icon::ChannelNext,
-                            32.0,
-                            move || {
-                                touch.notify();
-                                store.zap(1);
-                            },
-                        )
-                    },
-                )),
-        )
-}
-
-fn button(
-    id: &'static str,
-    name: impl Fn() -> &'static str + 'static,
-    icon: impl Fn() -> Icon + 'static,
-    size: f32,
-    act: impl Fn() + 'static,
-) -> View {
-    view()
-        .role(AccessibilityRole::Button)
-        .test_id(id)
-        .w(px(size))
-        .h(px(size))
-        .rounded(px(size / 2.0))
-        .items_center()
-        .justify_center()
-        .bg(tint(0x000000, 0x99))
-        .hover(|s| s.bg(tint(0x303030, 0xE0)))
-        .label(name)
-        .on_press(move || {
-            log::info!("iptv pip window: {id}");
-            act();
-        })
-        .child(
-            svg(move || icons::src(icon()))
-                .size(px(size * 0.55))
-                .text_color(rgb(WHITE)),
-        )
 }
 
 /// The window's size when it opens (points): [`WIDTH`] wide, the stream's
@@ -864,11 +691,92 @@ impl PipControlsModel {
 
 #[cfg(feature = "mixed-screens")]
 fn pip_icon(which: Icon) -> String {
-    icons::markup(which).replace("currentColor", "#FFFFFF")
+    crate::kit::ui_kit::icons::markup(which).replace("currentColor", "#FFFFFF")
 }
 
 #[cfg(feature = "mixed-screens")]
 pub(crate) type PipControlsRenderer = Prop<Option<Renderer<PipControlsFrame>>>;
+
+#[cfg(feature = "mixed-screens")]
+fn mount_mixed(
+    surface: usize,
+    render: PipControlsRenderer,
+    bind: impl Fn(PipControlsModel) -> Memo<PipControlsFrame> + Copy + 'static,
+    model: PipControlsModel,
+) -> impl IntoElement {
+    let frame = bind(model);
+    dynamic(move || {
+        let render = render.get()?;
+        let frame = frame.get();
+        (frame.mount != 0).then(|| {
+            let key = format!("pip-controls:{surface}");
+            view()
+                .absolute()
+                .inset_0()
+                .pointer_events(PointerEvents::BoxNone)
+                .child(
+                    render
+                        .render(key, frame)
+                        .absolute()
+                        .inset_0()
+                        .pointer_events(PointerEvents::BoxNone),
+                )
+        })
+    })
+}
+
+#[cfg(feature = "mixed-screens")]
+fn embedded_fallback(shown: Signal<bool>) -> AnyElement {
+    when(
+        move || shown.get(),
+        || crate::kit::missing_renderer(|| false),
+    )
+    .into_element()
+}
+
+#[cfg(feature = "mixed-screens")]
+fn mixed_controls_with_policy(
+    surface: usize,
+    embedded: bool,
+    render: Option<PipControlsRenderer>,
+    bind: impl Fn(PipControlsModel) -> Memo<PipControlsFrame> + Copy + 'static,
+    store: PipStore,
+    shown: Signal<bool>,
+    touch: TouchHook,
+) -> AnyElement {
+    let model = PipControlsModel {
+        store,
+        shown,
+        touch,
+    };
+    let fallback = move || {
+        #[cfg(all(patina_embedded_ui, not(test)))]
+        {
+            let _ = embedded;
+            embedded_fallback(shown)
+        }
+        #[cfg(any(test, not(patina_embedded_ui)))]
+        if embedded {
+            embedded_fallback(shown)
+        } else {
+            native::chrome(store, shown, touch).into_element()
+        }
+    };
+    view()
+        .absolute()
+        .inset_0()
+        .pointer_events(PointerEvents::BoxNone)
+        .child(match render {
+            None => fallback(),
+            Some(render) => when(
+                move || render.get().is_some(),
+                move || mount_mixed(surface, render, bind, model),
+            )
+            .otherwise(fallback)
+            .into_element(),
+        })
+        .into_element()
+}
 
 #[cfg(feature = "mixed-screens")]
 fn mixed_controls(
@@ -879,46 +787,15 @@ fn mixed_controls(
     shown: Signal<bool>,
     touch: TouchHook,
 ) -> AnyElement {
-    let Some(render) = render else {
-        return native_chrome(store, shown, touch).into_element();
-    };
-    let model = PipControlsModel {
+    mixed_controls_with_policy(
+        surface,
+        cfg!(patina_embedded_ui),
+        render,
+        bind,
         store,
         shown,
         touch,
-    };
-    view()
-        .absolute()
-        .inset_0()
-        .pointer_events(PointerEvents::BoxNone)
-        .child(
-            when(
-                move || render.get().is_some(),
-                move || {
-                    let frame = bind(model);
-                    dynamic(move || {
-                        let render = render.get()?;
-                        let frame = frame.get();
-                        (frame.mount != 0).then(|| {
-                            let key = format!("pip-controls:{surface}");
-                            view()
-                                .absolute()
-                                .inset_0()
-                                .pointer_events(PointerEvents::BoxNone)
-                                .child(
-                                    render
-                                        .render(key, frame)
-                                        .absolute()
-                                        .inset_0()
-                                        .pointer_events(PointerEvents::BoxNone),
-                                )
-                        })
-                    })
-                },
-            )
-            .otherwise(move || native_chrome(store, shown, touch)),
-        )
-        .into_element()
+    )
 }
 
 #[cfg(test)]
@@ -941,5 +818,316 @@ mod tests {
             "21:9 at least"
         );
         assert_eq!(size_for(Some((0, 0))), (600.0, 338.0), "no size yet");
+    }
+
+    #[cfg(all(feature = "mixed-screens", feature = "test-support"))]
+    fn test_pip_store() -> crate::stores::pip::PipStore {
+        use crate::stores::pip::{PipHooks, PipStore};
+        use std::rc::Rc;
+
+        let store = PipStore::new(
+            true,
+            PipHooks {
+                now_ms: Rc::new(|| 0),
+                paused: Rc::new(|| false),
+                video_size: Rc::new(|| Some((1920, 1080))),
+                playback_identity: Rc::new(|| Some((1, 1))),
+                listen_choice: Rc::new(|| true),
+                listen_heard: Rc::new(|| false),
+                listen_sounding: Rc::new(|| false),
+                listen_select: Rc::new(|| {}),
+                toggle_paused: Rc::new(|| {}),
+                zappable: Rc::new(|| true),
+                zap: Rc::new(|_| {}),
+                exit_back_to_app: Rc::new(|| {}),
+                exit_close: Rc::new(|| {}),
+            },
+        );
+        store.configure_desktop();
+        store.apply_report(true, false, true);
+        store
+    }
+
+    #[cfg(all(feature = "mixed-screens", feature = "test-support"))]
+    #[test]
+    fn mixed_controls_falls_back_natively_without_renderer_and_avoids_duplicate_native_chrome() {
+        use super::{PipControlsFrame, mixed_controls};
+        use crate::kit::facts::TouchHook;
+        use nsh_core::prelude::*;
+
+        fn make_probe(render: Option<super::PipControlsRenderer>) -> impl IntoElement {
+            let store = test_pip_store();
+            let shown = signal(true);
+            let touch = TouchHook::new(|| {});
+            view().w(px(600.0)).h(px(338.0)).child(mixed_controls(
+                0,
+                render,
+                |model| crate::wiring::navigation::bind_pip_controls(0, model),
+                store,
+                shown,
+                touch,
+            ))
+        }
+
+        #[component]
+        fn AbsentPropProbe() -> impl IntoElement {
+            make_probe(None)
+        }
+
+        #[component]
+        fn OmittedRendererProbe() -> impl IntoElement {
+            make_probe(Some(Prop::new(None)))
+        }
+
+        #[component]
+        fn MountedRendererProbe() -> impl IntoElement {
+            let renderer = Renderer::new(|frame: &PipControlsFrame| {
+                let badge_id = frame.sound_badge_id.clone();
+                let open = frame.open;
+                view()
+                    .test_id("tsx-pip-controls")
+                    .absolute()
+                    .inset_0()
+                    .child(
+                        (!badge_id.is_empty())
+                            .then(|| view().test_id(&badge_id).w(px(24.0)).h(px(24.0))),
+                    )
+                    .child(open.then(|| view().test_id("pip-back").w(px(32.0)).h(px(32.0))))
+            });
+            make_probe(Some(Prop::new(Some(renderer))))
+        }
+
+        for (name, root) in [
+            (
+                "absent prop",
+                nsh_core::element::Root::of::<AbsentPropProbe>(),
+            ),
+            (
+                "omitted renderer",
+                nsh_core::element::Root::of::<OmittedRendererProbe>(),
+            ),
+        ] {
+            let mut app = crate::test_support::headless::Headless::start_controlled(
+                nsh_engine::EngineConfig::new(root),
+            )
+            .unwrap();
+            app.wait_for("id:pip-muted").unwrap();
+            app.wait_for("id:pip-back").unwrap();
+            assert!(
+                !app.screen().matches("id:tsx-pip-controls").unwrap(),
+                "{name} must keep native fallback"
+            );
+            assert_eq!(app.screen().count("id:pip-muted").unwrap(), 1);
+            assert_eq!(app.screen().count("id:pip-back").unwrap(), 1);
+        }
+
+        let mut app = crate::test_support::headless::Headless::start_controlled(
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<MountedRendererProbe>()),
+        )
+        .unwrap();
+        app.wait_for("id:tsx-pip-controls >> id:pip-muted").unwrap();
+        app.wait_for("id:tsx-pip-controls >> id:pip-back").unwrap();
+        assert_eq!(
+            app.screen().count("id:pip-muted").unwrap(),
+            1,
+            "mounted TSX renderer must not duplicate the native sound badge"
+        );
+        assert_eq!(
+            app.screen().count("id:pip-back").unwrap(),
+            1,
+            "mounted TSX renderer must not duplicate native hover controls"
+        );
+    }
+
+    #[cfg(all(feature = "mixed-screens", feature = "test-support"))]
+    #[test]
+    fn embedded_pip_fallback_respects_controls_lifetime_and_keeps_native_controls_intact() {
+        use super::{PipControlsFrame, mixed_controls_with_policy};
+        use crate::kit::facts::TouchHook;
+        use nsh_core::prelude::*;
+        use std::time::Duration;
+
+        const GONE: Duration = Duration::from_secs(2);
+
+        fn stub_renderer() -> Renderer<PipControlsFrame> {
+            Renderer::new(|frame: &PipControlsFrame| {
+                let open = frame.open;
+                view()
+                    .test_id("tsx-pip-controls")
+                    .absolute()
+                    .inset_0()
+                    .pointer_events(PointerEvents::BoxNone)
+                    .child(open.then(|| view().test_id("pip-back").w(px(32.0)).h(px(32.0))))
+            })
+        }
+
+        #[component]
+        fn Probe() -> impl IntoElement {
+            let store = test_pip_store();
+            let shown = signal(false);
+            let clicks = signal(0u32);
+            let render_sig = signal(Some(stub_renderer()));
+            let touch = TouchHook::new(|| {});
+
+            view()
+                .w(px(640.0))
+                .h(px(420.0))
+                .flex_col()
+                .child(
+                    view()
+                        .flex_row()
+                        .gap(px(4.0))
+                        .child(
+                            text("show")
+                                .test_id("btn-show")
+                                .on_press(move || shown.set(true)),
+                        )
+                        .child(
+                            text("hide")
+                                .test_id("btn-hide")
+                                .on_press(move || shown.set(false)),
+                        )
+                        .child(
+                            text("drop")
+                                .test_id("btn-drop")
+                                .on_press(move || render_sig.set(None)),
+                        )
+                        .child(
+                            text("restore")
+                                .test_id("btn-restore")
+                                .on_press(move || render_sig.set(Some(stub_renderer()))),
+                        )
+                        .child(text(move || format!("clicks={}", clicks.get())).test_id("clicks")),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .flex_row()
+                        .child(
+                            view()
+                                .flex_1()
+                                .test_id("emb-live")
+                                .child(
+                                    view()
+                                        .test_id("pip-video")
+                                        .absolute()
+                                        .inset_0()
+                                        .on_press(move || clicks.set(clicks.get_untracked() + 1)),
+                                )
+                                .child(mixed_controls_with_policy(
+                                    0,
+                                    true,
+                                    Some(Prop::from(render_sig)),
+                                    |m| crate::wiring::navigation::bind_pip_controls(0, m),
+                                    store,
+                                    shown,
+                                    touch,
+                                )),
+                        )
+                        .child(view().flex_1().test_id("emb-none").child(
+                            mixed_controls_with_policy(
+                                1,
+                                true,
+                                None,
+                                |m| crate::wiring::navigation::bind_pip_controls(1, m),
+                                store,
+                                shown,
+                                touch,
+                            ),
+                        ))
+                        .child(view().flex_1().test_id("native-ctl").child(
+                            mixed_controls_with_policy(
+                                2,
+                                false,
+                                None,
+                                |m| crate::wiring::navigation::bind_pip_controls(2, m),
+                                store,
+                                shown,
+                                touch,
+                            ),
+                        )),
+                )
+        }
+
+        let mut app =
+            crate::test_support::headless::Headless::start_controlled(nsh_engine::EngineConfig {
+                viewport: Size::new(px(800.0), px(600.0)),
+                ..nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<Probe>())
+            })
+            .unwrap();
+
+        // While controls are hidden (shown == false), neither absent prop nor runtime drop
+        // may mount the opaque fallback over video; pip-video remains interactive.
+        app.wait_for("id:emb-live >> id:tsx-pip-controls").unwrap();
+        assert!(
+            !app.screen()
+                .matches("id:emb-none >> id:renderer-unavailable")
+                .unwrap()
+        );
+        app.press("id:btn-drop").unwrap();
+        app.wait_for_gone("id:emb-live >> id:tsx-pip-controls", GONE)
+            .unwrap();
+        assert!(
+            !app.screen()
+                .matches("id:emb-live >> id:renderer-unavailable")
+                .unwrap()
+        );
+        assert!(
+            !app.screen()
+                .matches("id:emb-none >> id:renderer-unavailable")
+                .unwrap()
+        );
+        app.press("id:emb-live >> id:pip-video").unwrap();
+        app.wait_for("text:clicks=1").unwrap();
+
+        // Native controls stay intact: badge visible, hover controls hidden until shown.
+        app.wait_for("id:native-ctl >> id:pip-muted").unwrap();
+        assert!(
+            !app.screen()
+                .matches("id:native-ctl >> id:pip-back")
+                .unwrap()
+        );
+        assert!(
+            !app.screen()
+                .matches("id:native-ctl >> id:renderer-unavailable")
+                .unwrap()
+        );
+
+        // Hover enter (shown == true): embedded fallback shows alert, native shows controls.
+        app.press("id:btn-show").unwrap();
+        app.wait_for("id:emb-live >> id:renderer-unavailable")
+            .unwrap();
+        app.wait_for("id:emb-none >> id:renderer-unavailable")
+            .unwrap();
+        app.wait_for("id:native-ctl >> id:pip-back").unwrap();
+        assert_eq!(
+            app.screen()
+                .accessibility(Some("id:emb-live >> id:renderer-unavailable"))
+                .unwrap()
+                .and_then(|node| node.role),
+            Some(AccessibilityRole::Alert),
+        );
+
+        // Hover leave (shown == false): alert and native controls both dismiss, video clickable again.
+        app.press("id:btn-hide").unwrap();
+        app.wait_for_gone("id:emb-live >> id:renderer-unavailable", GONE)
+            .unwrap();
+        app.wait_for_gone("id:emb-none >> id:renderer-unavailable", GONE)
+            .unwrap();
+        app.wait_for_gone("id:native-ctl >> id:pip-back", GONE)
+            .unwrap();
+        app.press("id:emb-live >> id:pip-video").unwrap();
+        app.wait_for("text:clicks=2").unwrap();
+
+        // Restoring the renderer recovers TSX controls on hover without showing the alert.
+        app.press("id:btn-restore").unwrap();
+        app.press("id:btn-show").unwrap();
+        app.wait_for("id:emb-live >> id:tsx-pip-controls >> id:pip-back")
+            .unwrap();
+        assert!(
+            !app.screen()
+                .matches("id:emb-live >> id:renderer-unavailable")
+                .unwrap()
+        );
     }
 }

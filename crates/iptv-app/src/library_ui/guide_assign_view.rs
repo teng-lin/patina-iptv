@@ -25,6 +25,7 @@ use crate::tint;
 
 const PANEL_W: f32 = 680.0;
 
+#[cfg(any(test, not(all(patina_embedded_ui, feature = "mixed-screens"))))]
 pub(crate) fn layer(
     store: GuideAssignStore,
     kit: Kit,
@@ -162,6 +163,7 @@ fn hint(store: GuideAssignStore, kit: Kit) -> &'static str {
     }
 }
 
+#[cfg(any(test, not(all(patina_embedded_ui, feature = "mixed-screens"))))]
 fn header(store: GuideAssignStore, kit: Kit, size: Scale) -> impl IntoElement {
     let title = move || title(store);
     view()

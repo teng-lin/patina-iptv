@@ -4,7 +4,7 @@ Linux, macOS, Windows, Android and iOS release packages use embedded Screens by 
 with `PATINA_LINUX_RENDERER=rust` for a [native rollback](rollout.md#linux-package-selection).
 On macOS set `PATINA_MACOS_RENDERER=rust` for both packaging and verification.
 On Windows set `PATINA_WINDOWS_RENDERER=rust` for the installer and its verification to use Rust.
-Plain Cargo builds and the terminal app keep their Rust interfaces.
+Plain Cargo builds keep their Rust interfaces.
 The [retirement inventory](retirement-inventory.json)
 tracks the native Settings consumers and the evidence required to remove them.
 For input ownership, stale commands and adding a second window, see
@@ -116,18 +116,32 @@ Desktop Screens [staging](../crates/iptv-app/desktop_bundle.rs) and
 bindings and marker literals, plus the desktop-only PiP controls and wide
 Sports preview and rail. The [mobile artifact checks](mobile_library.py)
 use the shared package requirements and enforce the mobile wrapper limits.
-Desktop-only renderers are outside the live startup gate. Settings-only uses
-the regular registry and its own Settings entry. A permissive headless Lab
-run can exercise deliberate omissions with that regular registry.
+At startup, strict desktop Screens also requires `renderPipControls` and
+`supportsPipSoundBadge` set to true. The wide Sports bindings remain
+desktop package checks. All strict Screens hosts require both title and
+action renderers for each of Guide assignment and Channel picker.
+Settings-only uses the regular registry and its own entry. A permissive
+headless Lab run can exercise deliberate omissions with that registry.
 
-Existing native fallbacks still apply where a view supports them. Losing
-either Playlists renderer after mount returns the whole overlay to Rust.
-VOD browse and detail, Recordings confirmation, Player Info, desktop PiP
-and wide Sports chrome have native alternatives. Updates uses the native
-panel when the host offers updates and the window has no Updates slot.
-Embedded desktop and Android builds compile out the general native
-Settings view and editors. These builds keep the native device dialogs
-and depend on the live Settings callback for the general UI.
+The [build script](../crates/iptv-app/build.rs) selects embedded UI for
+packaged desktop, Android and release iOS device builds with the matching
+bundle inputs. Test support and iOS simulators retain native paths.
+Embedded builds omit the native general Settings view and editors.
+Embedded Screens also omits duplicate picker chrome and embedded desktop
+Screens omits native PiP controls. Rust still owns device dialogs, picker
+data and selection, and the video surface. An unavailable Settings
+renderer gets an accessible alert.
+
+Fallback is specific to each view. Losing either Playlists renderer after
+mount returns the whole overlay to Rust. VOD browse and detail, Recordings
+confirmation, Player Info and wide Sports chrome have native alternatives.
+Updates uses the native panel when the host offers updates and the window
+has no Updates slot.
+
+The [Linux Settings smoke](../tools/ci/mixed-settings-smoke.py) runs
+the application harness with a TSX bundle, verifies that unexpected native
+rendering fails the check, and exercises deliberate fallback with a
+stripped bundle. A passing native test alone cannot establish TSX coverage.
 
 ## Developer checks
 

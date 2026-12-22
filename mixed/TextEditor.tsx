@@ -1,4 +1,5 @@
-import { type InputRef, type JSX, cleanup, computed, effect, signal, Text, View } from "nsh";
+import { editorIdentity } from "./editorIdentity";
+import { type InputRef, type JSX, computed, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { Frame, SettingsBridgeModule } from "./native";
 import { PATINA_THEME, SETTINGS_LAYOUT } from "./settingsTheme";
@@ -26,32 +27,37 @@ export function editorFor(read: () => Frame, api: SettingsBridgeModule, render: 
 
 function TextSheet(props: { read: () => Frame; api: SettingsBridgeModule }) {
   const read = () => props.read();
-  const draft = signal(read().initial);
+  const opened = read();
+  const draft = signal(opened.initial);
   const editedAfterSubmit = signal(false);
   let input: InputRef | null = null;
-  let seenCommit = read().commitRequest;
-  let live = true;
-  cleanup(() => { live = false; });
+  let seenCommit = opened.commitRequest;
+  const matches = editorIdentity(opened);
 
   function send(kind: "commit" | "dismiss", input = "", submit = false) {
     const p = read();
-    if (!live || p.form !== "text") return;
-    (submit ? props.api.submit : props.api.send)({ surface: p.surface, mount: p.mount, version: p.version, action: p[kind], input });
+    if (!matches(p)) return;
+    const action = p[kind];
+    if (!action) return;
+    (submit ? props.api.submit : props.api.send)({ surface: p.surface, mount: p.mount, version: p.version, action, input });
   }
 
   function onChange(value: string) {
-    if (!live) return;
+    if (!matches(read())) return;
     draft.set(value);
     editedAfterSubmit.set(true);
   }
 
   function onCommit(submit: boolean) {
+    if (!matches(read())) return;
     editedAfterSubmit.set(false);
     send("commit", draft(), submit);
   }
 
   effect(() => {
-    const req = read().commitRequest;
+    const p = read();
+    if (!matches(p)) return;
+    const req = p.commitRequest;
     if (req !== seenCommit) {
       seenCommit = req;
       onCommit(true);

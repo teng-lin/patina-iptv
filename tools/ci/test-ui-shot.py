@@ -827,6 +827,145 @@ class TsxPreviewRenderer(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 preview.prepare_ui_bundle("mixed-screens", str(tsx), True, "macos", root)
 
+    def test_nsh_cli_validates_pinned_rev_and_resolves_relative_spaced_paths(self):
+        from tools import preview_bundle
+
+        with tempfile.TemporaryDirectory(prefix="patina nsh ") as directory:
+            tmp = Path(directory)
+            repo = tmp / "repo with spaces"
+            repo.mkdir()
+            (repo / "nsh.rev").write_text("24aaed6cad66d4456cbaae5145694dd9c1aafae0\n", encoding="utf-8")
+
+            caller = tmp / "caller dir"
+            caller.mkdir()
+            good = caller / "my nsh"
+            good.write_text("#!/bin/sh\necho 'nsh 0.9.0 (24aaed6)'\n", encoding="utf-8")
+            good.chmod(0o755)
+            drifted = caller / "old nsh"
+            drifted.write_text("#!/bin/sh\necho 'nsh 0.8.0 (deadbeef)'\n", encoding="utf-8")
+            drifted.chmod(0o755)
+            path_dir = tmp / "path dir"
+            path_dir.mkdir()
+            path_drifted = path_dir / "nsh"
+            path_drifted.write_text("#!/bin/sh\necho 'nsh 0.8.0 (deadbeef)'\n", encoding="utf-8")
+            path_drifted.chmod(0o755)
+
+            cwd = os.getcwd()
+            try:
+                os.chdir(caller)
+                with mock.patch.dict(os.environ, {"NSH_CLI": "./my nsh"}):
+                    self.assertEqual(preview_bundle.nsh_cli(root=repo), str(good.resolve()))
+                with mock.patch.dict(os.environ, {"NSH_CLI": str(drifted)}):
+                    with self.assertRaisesRegex(SystemExit, "does not match nsh.rev"):
+                        preview_bundle.nsh_cli(root=repo)
+                env = {k: v for k, v in os.environ.items() if k != "NSH_CLI"}
+                env["PATH"] = f"{path_dir}{os.pathsep}{env.get('PATH', '')}"
+                with mock.patch.dict(os.environ, env, clear=True):
+                    with self.assertRaisesRegex(SystemExit, "does not match nsh.rev"):
+                        preview_bundle.nsh_cli(root=repo)
+            finally:
+                os.chdir(cwd)
+
+    def test_preview_version_accepts_nightly_but_rejects_unrecognized_suffix(self):
+        from tools import preview_bundle
+
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            (repo / "nsh.rev").write_text("24aaed6cad66d4456cbaae5145694dd9c1aafae0", encoding="utf-8")
+            with mock.patch.object(preview_bundle.subprocess, "check_output") as version:
+                version.return_value = "nsh 0.9.0 (24aaed6 nightly 2026-12-22)"
+                self.assertEqual(preview_bundle.verify_nsh_cli("nsh", root=repo), "nsh")
+                version.return_value = "nsh 0.9.0 (24aaed6 dirty)"
+                with self.assertRaisesRegex(SystemExit, "does not match nsh.rev"):
+                    preview_bundle.verify_nsh_cli("nsh", root=repo)
+
+    def test_cache_directory_is_preserved_and_rejected_before_compilation(self):
+        from tools import preview_bundle
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "bundle.js"
+            target.mkdir()
+            with mock.patch.object(preview_bundle, "nsh_cli") as cli:
+                with self.assertRaisesRegex(SystemExit, "expected a file"):
+                    preview_bundle.prepare_ui_bundle("tsx", None, False, target=target, tool_name="preview")
+                cli.assert_not_called()
+            self.assertTrue(target.is_dir())
+
+    def test_failed_rebuild_discards_stale_cached_bundle_and_exits_cleanly(self):
+        from tools import preview_bundle
+
+        with tempfile.TemporaryDirectory(prefix="patina stale ") as directory:
+            tmp = Path(directory)
+            repo = tmp / "repo with spaces"
+            repo.mkdir()
+            (repo / "nsh.rev").write_text("24aaed6cad66d4456cbaae5145694dd9c1aafae0\n", encoding="utf-8")
+            target = repo / "target with spaces/ui-bundles/tsx/bundle.js"
+            target.parent.mkdir(parents=True)
+            target.write_text('const id = "tsx-root-mixed-ui-v1";\n', encoding="utf-8")
+
+            failing = tmp / "failing nsh"
+            failing.write_text(
+                "#!/bin/sh\n"
+                'if [ "$1" = "--version" ]; then echo "nsh 0.9.0 (24aaed6)"; exit 0; fi\n'
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            failing.chmod(0o755)
+
+            with mock.patch.dict(os.environ, {"NSH_CLI": str(failing)}):
+                with self.assertRaisesRegex(SystemExit, "failed to compile"):
+                    preview_bundle.prepare_ui_bundle(
+                        "tsx", None, False, target=target, tool_name="preview-guide-windows", root=repo
+                    )
+            self.assertFalse(target.exists())
+            with self.assertRaisesRegex(SystemExit, "no tsx UI bundle is built yet"):
+                preview_bundle.prepare_ui_bundle(
+                    "tsx", None, True, target=target, tool_name="preview-guide-windows", root=repo
+                )
+
+    def test_prepare_ui_bundle_with_relative_spaced_nsh_cli_compiles_into_spaced_target(self):
+        from tools import preview_bundle
+
+        with tempfile.TemporaryDirectory(prefix="patina compile ") as directory:
+            tmp = Path(directory)
+            repo = tmp / "repo with spaces"
+            repo.mkdir()
+            (repo / "nsh.rev").write_text("24aaed6cad66d4456cbaae5145694dd9c1aafae0\n", encoding="utf-8")
+
+            caller = tmp / "caller dir"
+            caller.mkdir()
+            cli = caller / "my nsh"
+            cli.write_text(
+                "#!/bin/sh\n"
+                'if [ "$1" = "--version" ]; then echo "nsh 0.9.0 (24aaed6)"; exit 0; fi\n'
+                'if [ "$1" = "check" ]; then exit 0; fi\n'
+                'if [ "$1" = "build" ]; then\n'
+                '  out=""\n'
+                '  while [ $# -gt 0 ]; do\n'
+                '    if [ "$1" = "-o" ]; then out="$2"; shift 2; continue; fi\n'
+                "    shift\n"
+                "  done\n"
+                '  printf \'const id = "tsx-root-mixed-ui-v1";\\n\' > "$out/bundle.js"\n'
+                "  exit 0\n"
+                "fi\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            cli.chmod(0o755)
+
+            target = repo / "target with spaces/tsx/bundle.js"
+            cwd = os.getcwd()
+            try:
+                os.chdir(caller)
+                with mock.patch.dict(os.environ, {"NSH_CLI": "./my nsh"}):
+                    built = preview_bundle.prepare_ui_bundle(
+                        "tsx", None, False, target=target, tool_name="preview-guide-windows", root=repo
+                    )
+            finally:
+                os.chdir(cwd)
+            self.assertEqual(built, Path(os.path.abspath(target)))
+            self.assertTrue(built.is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

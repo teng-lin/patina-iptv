@@ -97,9 +97,22 @@ pub trait AppHeadlessExt {
     fn wait_for_settings_renderer_mode(&mut self, expect_tsx: bool) -> Result<(), String>;
 
     /// Open a Settings page by its stable `page_key` (TSX `id:page-<key>` with
-    /// `id:active-page-<key>` confirmation when mixed; `role:tab[<label>]` when
-    /// native).
+    /// visible `role:tab[<label>]`, tab text, and `id:active-page-<key>`
+    /// confirmation when mixed; `role:tab[<label>]` when native).
     fn open_settings_page(&mut self, page_key: &str, label: &str) -> Result<(), String>;
+
+    /// Wait for a Settings row by its stable `key`, visible `label`, and
+    /// accessibility `role` (`"switch"`, `"button"`, `"checkbox"`) in a single
+    /// frame check (positive TSX ID + visible text + role when mixed; visible
+    /// text + role when native).
+    fn wait_for_settings_row(&mut self, key: &str, label: &str, role: &str) -> Result<(), String>;
+
+    /// Wait for a Settings row (`wait_for_settings_row`) and press it.
+    fn press_settings_row(&mut self, key: &str, label: &str, role: &str) -> Result<(), String>;
+
+    /// Wait for a Settings editor button (positive TSX ID + `role:button[<label>]`
+    /// + visible text in one frame check) and press it.
+    fn press_settings_editor_button(&mut self, tsx_id: &str, label: &str) -> Result<(), String>;
 
     /// Settings → Playlists (the rail's Settings, then its Playlists page).
     fn open_settings_playlists(&mut self) -> Result<(), String>;
@@ -336,11 +349,36 @@ impl AppHeadlessExt for Headless {
     fn open_settings_page(&mut self, page_key: &str, label: &str) -> Result<(), String> {
         self.wait_for_settings_renderer()?;
         let tab = settings_page_selector(page_key, label);
+        if mixed_settings_active() {
+            wait_for_settings_control(self, &tab, "tab", label)?;
+        }
         self.press(&tab)?;
         if mixed_settings_active() {
             self.wait_for(&format!("id:tsx-settings >> id:active-page-{page_key}"))?;
         }
         Ok(())
+    }
+
+    fn wait_for_settings_row(&mut self, key: &str, label: &str, role: &str) -> Result<(), String> {
+        let row = settings_row_selector(key, label);
+        if mixed_settings_active() {
+            wait_for_settings_control(self, &row, role, label)
+        } else {
+            self.wait_for(&format!(
+                "id:settings-content >> role:{role} >> text:{label}"
+            ))
+        }
+    }
+
+    fn press_settings_row(&mut self, key: &str, label: &str, role: &str) -> Result<(), String> {
+        self.wait_for_settings_row(key, label, role)?;
+        self.press(&settings_row_selector(key, label))
+    }
+
+    fn press_settings_editor_button(&mut self, tsx_id: &str, label: &str) -> Result<(), String> {
+        let button = settings_editor_button_selector(tsx_id, label);
+        wait_for_settings_control(self, &button, "button", label)?;
+        self.press(&button)
     }
 
     fn open_settings_playlists(&mut self) -> Result<(), String> {
@@ -896,6 +934,30 @@ pub(crate) fn mixed_settings_active() -> bool {
     cfg!(feature = "mixed-pilot")
         && std::env::var_os("PATINA_MIXED_BUNDLE").is_some()
         && std::env::var("PATINA_NATIVE_SETTINGS").as_deref() != Ok("1")
+}
+
+// Check the named control itself. A sibling with the same text or role
+// cannot satisfy the assertion. Row names may include the value and note.
+fn wait_for_settings_control(
+    app: &mut Headless,
+    selector: &str,
+    role: &str,
+    label: &str,
+) -> Result<(), String> {
+    use nsh_core::element::PropEnum;
+    app.wait_for(&format!("{selector} >> text:{label}"))?;
+    let node = app
+        .screen()
+        .accessibility(Some(selector))?
+        .ok_or_else(|| format!("{selector} is hidden from accessibility"))?;
+    if node.role.map(|r| r.js_name()) != Some(role) || node.name.split(" · ").next() != Some(label)
+    {
+        return Err(format!(
+            "{selector}: expected {role} {label:?}, found {:?} {:?}",
+            node.role, node.name
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn settings_page_selector(page_key: &str, label: &str) -> String {

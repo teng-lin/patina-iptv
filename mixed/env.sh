@@ -15,6 +15,20 @@ app_binary() {
     python3 -c 'import json,sys;print(next(x["executable"] for x in map(json.loads,sys.stdin) if x.get("executable") and x["target"]["name"]=="app" and "test" in x["target"]["kind"]))' <"${1:?expected a Cargo build log}"
 }
 
+# Each isolated case spawns current_exe(). Run a private copy so a concurrent
+# Cargo relink cannot unlink that path between cases.
+snapshot_app_binary() {
+    local executable copy
+    executable=$(app_binary "$1") || return 1
+    copy=$(mktemp "$(dirname "$1")/app-test.XXXXXXXX") || return 1
+    if cp "$executable" "$copy" && chmod 700 "$copy"; then
+        printf '%s\n' "$copy"
+    else
+        unlink "$copy"
+        return 1
+    fi
+}
+
 check_workflows() {
     local suite=$1 workflow
     shift

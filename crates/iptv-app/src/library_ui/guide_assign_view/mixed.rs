@@ -91,13 +91,17 @@ pub(crate) fn layer(
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> AnyElement {
-    let Some(renderers) = renderers else {
-        return super::layer(store, kit, touch, covered).into_element();
-    };
     dynamic(move || {
-        if !renderers.present() {
+        let Some(renderers) = renderers.filter(|r| r.present()) else {
+            #[cfg(all(patina_embedded_ui, not(test)))]
+            return when(
+                move || store.is_open(),
+                move || crate::kit::missing_renderer(covered),
+            )
+            .into_element();
+            #[cfg(any(test, not(patina_embedded_ui)))]
             return super::layer(store, kit, touch, covered).into_element();
-        }
+        };
         when(
             move || store.is_open(),
             move || {

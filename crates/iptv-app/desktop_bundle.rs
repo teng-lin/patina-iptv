@@ -19,8 +19,7 @@ macro_rules! bundle_requirements {
 
 screens_renderers::required_screens_renderers!(bundle_requirements);
 
-// Desktop artifacts carry PiP chrome. The live root may use the native
-// controls if this binding is absent.
+// Strict desktop roots also check PiP controls and sound support at mount.
 const REQUIRED_DESKTOP_ONLY_RENDERERS: &[(&str, &str)] = &[
     ("renderPipControls", "tsx-pip-controls"),
     ("renderSportsPreview", "tsx-sports-preview"),
