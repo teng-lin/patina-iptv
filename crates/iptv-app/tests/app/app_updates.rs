@@ -2414,7 +2414,11 @@ fn update_channel_defaults_to_stable_and_beta_channel_offers_prereleases() {
     api.serve(200, body);
 
     // Default channel is Stable: beta pre-release is ignored.
-    let mut fixture = personalization::launch(home, never_update_settings(), |_| {}, |_| {});
+    let mut settings = Settings::new();
+    settings
+        .set("general.app_update_frequency", Value::choice("never"))
+        .unwrap();
+    let mut fixture = personalization::launch(home, settings, |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
     step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
